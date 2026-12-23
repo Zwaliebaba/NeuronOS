@@ -553,39 +553,47 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   names.callerToken = token({.kind = Encoding::PrincipalKind::Device, .name = names.edgeDevice}, names.mergeObject);
   names.objectToken = token({.kind = Encoding::PrincipalKind::ActiveObject, .name = names.mergeObject}, names.centralObject);
 
-  // ── The caller, which the edge's runtime starts by itself. With someone at each device, both have it ──
+  // ── The caller, which the edge's runtime starts by itself. The central one's does too where both ways are shown, and
+  // where someone sits at each ──
 
   if (!_input.callerComponent.empty())
   {
     names.callerComponent = Encoding::NameOfItem(Encoding::ItemKind::Component, _input.callerComponent);
-    const auto keepCaller = [&](Records& _store, const Crypto::Hash256& _device,
-                                const Crypto::Hash256& _token) noexcept -> std::optional<FixtureFault>
+    const auto startCaller = [&](Records& _store, const Crypto::Hash256& _device, const Crypto::Hash256& _token,
+                                 std::string_view _part) noexcept -> std::expected<void, FixtureFault>
     {
       auto imports = CallerImports(_input.callerComponent, names, _token, *mergeInterface);
       if (!imports)
       {
-        return imports.error();
+        return std::unexpected(imports.error());
+      }
+      std::vector<std::uint8_t> arguments;
+      if (!_part.empty())
+      {
+        // One argument, ended by a zero byte.
+        arguments.assign(_part.begin(), _part.end());
+        arguments.push_back(0);
       }
       const Encoding::StartedPrograms programs{.programs = {{.component = *names.callerComponent,
                                                              .app = names.app,
                                                              .holder = {.kind = Encoding::PrincipalKind::Device, .name = _device},
-                                                             .arguments = {},
+                                                             .arguments = std::move(arguments),
                                                              .imports = std::move(*imports)}}};
       builder.Commit({&_store}, {Encoding::KeptValueEntry{.service = Encoding::KeepingService::Runtime,
                                                           .name = Encoding::STARTED_PROGRAMS_NAME,
                                                           .value = builder.Take(Encoding::WriteStartedPrograms(programs))}});
-      return std::nullopt;
+      return {};
     };
-    if (const auto fault = keepCaller(edge, names.edgeDevice, names.callerToken))
+    if (auto started = startCaller(edge, names.edgeDevice, names.callerToken, _input.isBothWays ? "second" : ""); !started)
     {
-      return std::unexpected(*fault);
+      return std::unexpected(started.error());
     }
-    if (_input.isEdgeHome)
+    if (_input.isBothWays || _input.isEdgeHome)
     {
       const Crypto::Hash256 centerToken = token({.kind = Encoding::PrincipalKind::Device, .name = names.centerDevice}, names.mergeObject);
-      if (const auto fault = keepCaller(center, names.centerDevice, centerToken))
+      if (auto started = startCaller(center, names.centerDevice, centerToken, _input.isBothWays ? "first" : ""); !started)
       {
-        return std::unexpected(*fault);
+        return std::unexpected(started.error());
       }
     }
   }

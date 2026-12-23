@@ -120,8 +120,8 @@ The bounds before the finish are shared with every stranger and are unchanged.
 
 ### A fourth kind: a device whose suspension was lifted
 
-*Added with the lift that arrives by itself. **Not yet reviewed by the owner**, and it holds one choice that is the
-owner's, marked below.*
+*Added with the lift that arrives by itself. **Not yet reviewed by the owner**, but for the one choice that was the
+owner's, marked below, which is decided.*
 
 Nobody speaks with a suspended device. So a device that was suspended and then lifted never heard of the lift: its
 working key is from before the lift, every device refuses it, and it stayed out until somebody carried the signed
@@ -146,7 +146,8 @@ event to its own screen. Now a device that holds the lift hands it over.
 
 #### The owner's choice: what the lifted device is told
 
-**Built: only the lifts that name it and what those rest on.** The sending device reads its store's key events, starts
+**Decided by the owner, 2026-12-23: only the lift, as built.** That is only the lifts that name it and what those rest
+on. The sending device reads its store's key events, starts
 from the lifts, and follows what each event says it rests on. Suspensions and the inception are left out: no lift rests
 on a suspension, and the device holds its inception. Nothing that happened after the lift is among them unless the
 lift rests on it.
