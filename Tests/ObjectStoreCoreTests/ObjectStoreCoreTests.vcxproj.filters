@@ -8,6 +8,7 @@
     <ClCompile Include="ItemFetchingTests.cpp" />
     <ClCompile Include="ItemReadingTests.cpp" />
     <ClCompile Include="LargeStoreTests.cpp" />
+    <ClCompile Include="NodeKeeperTests.cpp" />
     <ClCompile Include="ObjectStoreTests.cpp" />
     <ClCompile Include="StoreIndexTests.cpp" />
     <ClCompile Include="SyncConvergenceTests.cpp" />

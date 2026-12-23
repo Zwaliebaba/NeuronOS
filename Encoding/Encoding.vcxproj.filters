@@ -4,6 +4,7 @@
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="AnswerRecord.cpp" />
     <ClCompile Include="AppManifest.cpp" />
+    <ClCompile Include="BackupMessages.cpp" />
     <ClCompile Include="BrokerGateCalls.cpp" />
     <ClCompile Include="BrokerStoreCalls.cpp" />
     <ClCompile Include="CallRecord.cpp" />
@@ -20,6 +21,8 @@
     <ClCompile Include="KnownMachines.cpp" />
     <ClCompile Include="LauncherRecords.cpp" />
     <ClCompile Include="Manifest.cpp" />
+    <ClCompile Include="NodeCalls.cpp" />
+    <ClCompile Include="NodeRecord.cpp" />
     <ClCompile Include="OwnerRequest.cpp" />
     <ClCompile Include="PieceAssembly.cpp" />
     <ClCompile Include="PeerMessages.cpp" />
@@ -39,6 +42,8 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="AnswerRecord.h" />
     <ClInclude Include="AppManifest.h" />
+    <ClInclude Include="BackupLayouts.h" />
+    <ClInclude Include="BackupMessages.h" />
     <ClInclude Include="BrokerGateCalls.h" />
     <ClInclude Include="BrokerStoreCalls.h" />
     <ClInclude Include="CallLayouts.h" />
@@ -59,6 +64,8 @@
     <ClInclude Include="LauncherRecords.h" />
     <ClInclude Include="Layout.h" />
     <ClInclude Include="Manifest.h" />
+    <ClInclude Include="NodeCalls.h" />
+    <ClInclude Include="NodeRecord.h" />
     <ClInclude Include="OwnerRequest.h" />
     <ClInclude Include="PeerAddress.h" />
     <ClInclude Include="PieceAssembly.h" />

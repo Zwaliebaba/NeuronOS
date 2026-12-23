@@ -155,6 +155,8 @@
     <ClCompile Include="ContentKeeping.cpp" />
     <ClCompile Include="ItemFetching.cpp" />
     <ClCompile Include="ItemReading.cpp" />
+    <ClCompile Include="NodeIndex.cpp" />
+    <ClCompile Include="NodeKeeper.cpp" />
     <ClCompile Include="ObjectStorage.cpp" />
     <ClCompile Include="ObjectStore.cpp" />
     <ClCompile Include="StoreAnswers.cpp" />
@@ -171,6 +173,8 @@
     <ClInclude Include="ContentKeeping.h" />
     <ClInclude Include="ItemFetching.h" />
     <ClInclude Include="ItemReading.h" />
+    <ClInclude Include="NodeIndex.h" />
+    <ClInclude Include="NodeKeeper.h" />
     <ClInclude Include="ObjectStorage.h" />
     <ClInclude Include="ObjectStore.h" />
     <ClInclude Include="StoreAnswers.h" />
