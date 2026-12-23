@@ -528,6 +528,7 @@ public:
     AreEqual(RecordVerdict::Taken, seat.Offer(house.Suspension(LAPTOP, EDGE, house.chains[EDGE].end)));
     Assert::IsTrue(seat.Known(EDGE).isSuspended);
     std::vector<Credential> later;
+    later.reserve(BrokerCore::CERTIFICATES_PER_DEVICE_MAX);
     for (std::size_t count = 0; count < BrokerCore::CERTIFICATES_PER_DEVICE_MAX; ++count)
     {
       later.push_back(CertificateFor(house.devices[LAPTOP], TestKey(78), {}, WALL_START - HOUR + count));
