@@ -316,6 +316,21 @@ public:
     Assert::IsTrue(house.Holds(chunks[1]), L"it comes again when it is wanted");
   }
 
+  TEST_METHOD(AChunkOfAnObjectInUseStaysThoughAnotherNamesItToo)
+  {
+    Household house(23);
+    const Bytes shared = Content(100 * KIB, 1);
+    const Hash256 unused = house.Written({shared});
+    const Hash256 used = house.Written({shared});
+    house.RequireRead(used, shared);
+    house.Pin({}, NO_LIMIT, 0);
+    house.world.RunFor(10 * SECOND);
+    Assert::IsTrue(house.Holds(shared), L"it gave way through the object that nobody used");
+    house.world.RunFor(2 * MINUTE);
+    Assert::IsFalse(house.Holds(shared));
+    house.RequireRead(unused, shared);
+  }
+
   TEST_METHOD(WhatNoOtherHomeDeviceHasShownStays)
   {
     // Written here while no other device can be reached.

@@ -53,9 +53,10 @@ covered by the statement of another device that is a home and was never suspende
 says that it has the change and not that it has the content, so it does not count. A chunk that no change names is never dropped.
 
 **What is not pinned gives way when there is more of it than the runtime allows**, by object, the one used longest ago first,
-down to seven eighths of what is allowed. An object that was read or written in the last minute stays. When an object was
-used is in memory only: after a start, the order is that in which the versions came. **Until the runtime has stated what is
-pinned, nothing gives way**, so a start never drops something for want of being told.
+down to seven eighths of what is allowed. An object that was read or written in the last minute stays, and so does a
+chunk of it that another object names too. When an object was used is in memory only: after a start, the order is that in
+which the versions came. **Until the runtime has stated what is pinned, nothing gives way**, so a start never drops
+something for want of being told.
 
 Dropped chunks are gone from the index at once. **The disk gets its room back when P41 writes the store anew**, so a budget
 limits what is kept and not yet what the file takes.
