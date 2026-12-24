@@ -324,6 +324,7 @@ def launcher_records():
     ("StartScreen", "ServiceStart", VERSION + u8(7) + listed([u8(1), u8(5)]) + u8(0)),
     ("LaunchInstance", "LauncherCall", VERSION + u8(1) + u64(1)),
     ("EndInstance", "LauncherCall", VERSION + u8(2) + u64(2**63 - 1)),
+    ("AskSecurityKeyProcess", "LauncherCall", VERSION + u8(3) + u64(9)),
     ("NumberInUse", "LauncherAnswer", VERSION + u8(2)),
     ("StopService", "ServiceCall", VERSION + u8(1)),
     ("InstanceProcessEnded", "ServiceCall", VERSION + u8(2) + u64(7) + u32(0xC0000005)),

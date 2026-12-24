@@ -87,7 +87,8 @@ A machine without a chip has no `Chip`. Only an installation that a person sits 
 
 **It starts for one ask and ends with it.** The broker asks the launcher for one (`AskSecurityKeyProcess`, 11 bytes
 with a number, as the runtime asks for an instance), and gets the channel to it. The launcher refuses while one runs,
-while no `Screen` runs, and after the sixth in a minute or the fortieth in an hour. After an ask that was cancelled or
+while no `Screen` runs, and after the sixth in a minute or the fortieth in an hour, and says which of these it was. It
+ends a broker that asks for an instance, and a runtime that asks for this. After an ask that was cancelled or
 ran out, which the exit status says, it waits before the next, 5 seconds at first and twice as long each time, up to
 five minutes, until one is answered. An honest first setup with two security keys takes about twenty asks: six
 credentials, eight secrets for the locks, and the trial and signing at the end. It ends the process when the `Screen`
@@ -135,14 +136,16 @@ and for `Chip`'s agreed secret. There are three asks:
 - **Windows's window belongs to the `Screen`'s.** The launcher gives the process the number of the `Screen` process,
   and it looks up that process's window itself. The launcher holds a handle on the `Screen` meanwhile, so that Windows
   can't give the number to another process. No window's number passes through a confined process.
-- **It gives up what it can.** Its token has no privileges and no administrator, at medium integrity. It may not
+- **It gives up what it can.** Its token has no privileges and no administrator, at medium integrity, and what it makes
+  is the person's. It may not
   create a process or make code at run time, and Windows loads no input methods or global hooks into it. Its job ends
   it and keeps it from the clipboard. It inherits its channel and nothing else. **This is against accidents and simple
   faults, and is no confinement**: it doesn't stop a program of the account from injecting a library, nor this process
   from having Windows start another one for it, through a scheduled task or COM.
 - **It guards the secret as far as Windows lets it.** What the key said is kept in memory that is locked and left out of
-  Windows's error reports, and a fault in the process is not reported at all. The record it goes into and the port's copy
-  of that are ordinary memory, for the moment it takes to send them. All three are wiped, and so is what Windows handed
+  Windows's error reports. The record it goes into and the port's copy of that are ordinary memory, for the moment it
+  takes to send them. An ordinary fault in the process is not reported at all. **One that ends it at once is**, such as an
+  abort or a damaged heap, and the process asks for that report to leave out the heap, where the copies are. All three are wiped, and so is what Windows handed
   over, before Windows frees it. What Windows itself copied on the way is out of our reach.
 - **Its end says whether a key answered**: 0 if one did or said that it holds a credential already, and anything else if
   not. That is all the launcher learns.
@@ -268,6 +271,8 @@ Every ask to the chip has a deadline, so that a hanging driver is an error and n
   each grant shows from the inside what it can and can't reach, as `Tests/PortProbe` does for the others; the readers
   of DER and COSE are fuzzed.
 - On the owner's machine: the chip, confined; then both security keys, with each of the three asks.
+- To try, and no condition: whether `SecurityKey` still asks when Windows loads only Microsoft's libraries into it. That
+  would keep out what a program of the account most easily injects.
 
 - Of the blinding: known answers made from ordinary agreement, and a `Chip` in a test that keeps all it sees and can't
   open the lock.

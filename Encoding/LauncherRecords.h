@@ -1,11 +1,11 @@
 // Encoding/LauncherRecords.h
 //
 // What the launcher tells the services and they tell it (ADR-056): the bytes a service is started with, the two
-// things the runtime asks of the launcher and the two things the launcher asks of a service. Calls between services
+// things the runtime asks of the launcher, the one the broker does and the two things the launcher asks of a service. Calls between services
 // are not here, and an app never sees any of this.
 //
 // The launcher is the one process that is not confined, so what it reads is as small as it can be: a call to it is
-// always LAUNCHER_CALL_BYTES long, and holds which of two things is asked and one number.
+// always LAUNCHER_CALL_BYTES long, and holds which of three things is asked and one number.
 #pragma once
 
 #include "Encoding/EncodingFault.h"
@@ -88,7 +88,7 @@ inline constexpr std::uint64_t INSTANCE_NUMBER_MAX = (std::uint64_t{1} << 63u) -
   return INSTANCE_NUMBER_MAX + 1 + static_cast<std::uint64_t>(_process);
 }
 
-// ── What the runtime asks of the launcher ──
+// ── What the runtime and the broker ask of the launcher ──
 
 /// A call to the launcher, and its answer, always have these many bytes.
 inline constexpr std::size_t LAUNCHER_CALL_BYTES = 11;
@@ -111,19 +111,35 @@ struct EndInstance
   bool operator==(const EndInstance&) const = default;
 };
 
-using LauncherCall = std::variant<LaunchInstance, EndInstance>;
+/// Start the process that asks a security key, and hand over its channel, labelled with this number (ADR-146). Only the
+/// broker may ask it, and only the runtime the two above. The process ends by itself, and its channel closes as it does.
+/// The number is the broker's own, from 1 to INSTANCE_NUMBER_MAX. It takes a new one each time, because a channel may
+/// still be on its way when its process has ended.
+struct AskSecurityKeyProcess
+{
+  std::uint64_t question = 0;
+
+  bool operator==(const AskSecurityKeyProcess&) const = default;
+};
+
+using LauncherCall = std::variant<LaunchInstance, EndInstance, AskSecurityKeyProcess>;
 
 enum class LauncherAnswer : std::uint8_t
 {
   Done = 1,
   /// An instance has this number, or had it and InstanceProcessEnded has not been sent yet.
   NumberInUse = 2,
-  /// As many instances run as the launcher starts.
+  /// As many instances run as the launcher starts, or a security key is being asked. The second is ordinary right after an
+  /// answer: that process's channel closes a little before the launcher hears that it ended.
   TooMany = 3,
   /// The platform did not start it. Nothing is left of it.
   NotStarted = 4,
   /// No instance has this number. If one had, InstanceProcessEnded is on its way.
-  NoSuchInstance = 5
+  NoSuchInstance = 5,
+  /// No security key is asked where no screen runs, because nobody sits there.
+  NoScreen = 6,
+  /// Security keys were asked too often, or the last question wasn't answered. Later it is started again.
+  TooSoon = 7
 };
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteLauncherCall(const LauncherCall& _call) noexcept;

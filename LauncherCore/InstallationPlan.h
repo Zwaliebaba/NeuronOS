@@ -58,6 +58,8 @@ struct InstallationPlan
   std::array<ServicePlan, SERVICE_COUNT> services;
   /// An instance is granted nothing.
   std::string_view instanceProgram;
+  /// The process that asks a security key is granted that alone (ADR-146).
+  std::string_view securityKeyProgram;
 };
 
 /// What an installation is. A test may put its own programs in place of these.
@@ -95,6 +97,7 @@ inline constexpr InstallationPlan NEURONCORE_PLAN{
      .isForAPerson = true},
   }},
   .instanceProgram = "Instance",
+  .securityKeyProgram = "SecurityKey",
 };
 
 /// The other end of a planned channel, or Launcher if `_service` has neither end of it.

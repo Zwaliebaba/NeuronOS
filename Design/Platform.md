@@ -62,7 +62,7 @@ of them, and the other documents point here.
 | **Placement scheduler** | installation | The description of your machines, as this device holds it | Ranks the machines that may run a piece of work ([Execution.md](Execution.md#placement)). It decides nothing about what may leave. |
 | **Screen** | installation that a person sits at | The window, and one channel, to the runtime. No key of yours, no content key, no socket. | Nothing. It turns what is to be shown into pixels, and passes on what you type and click ([ADR-123](ADR/ADR-123-who-holds-the-window.md), [ADR-106](ADR/ADR-106-the-screens-process.md)). |
 | **Chip** *(proposed, not built)* | installation on a machine with a TPM | Two capabilities and a folder that Windows's key store asks for, and one channel, to the broker. It keeps no authorization and no secret between two asks. | That a key is in the chip and can't be copied out ([ADR-146](ADR/ADR-146-who-reaches-the-chip-and-the-security-keys.md)). |
-| **Security key** *(proposed, not built)* | one question to a security key, where a person sits | One channel, to the broker, and nothing kept. **It is not confined**, because Windows lets no confined process ask. | That the answer came by USB or NFC. It reads one record of one size, and passes on unread what the key said ([ADR-146](ADR/ADR-146-who-reaches-the-chip-and-the-security-keys.md)). |
+| **Security key** *(built, and nothing asks for it yet)* | one question to a security key, where a person sits | One channel, to the broker, and nothing kept. **It is not confined**, because Windows lets no confined process ask. | That the answer came by USB or NFC. It reads one record of one size, and passes on unread what the key said ([ADR-146](ADR/ADR-146-who-reaches-the-chip-and-the-security-keys.md)). |
 | **Instance** | started app or activation | One flat memory, and one channel, to the runtime | Nothing. It interprets P-code. |
 
 The identity broker, the object store, the runtime and the placement scheduler are the
@@ -176,9 +176,10 @@ by keeping each process to what it was handed.
   and Landlock, when that port is written. Each port's ADR says what its mechanism stops and what
   it does not.
 - **The launcher is not confined** *(follows)*. It starts every other process, the instances
-  included, holds nothing else, and reads only fixed-shape requests from the runtime. Today it is the
-  only one. Under [ADR-146](ADR/ADR-146-who-reaches-the-chip-and-the-security-keys.md), which is
-  proposed, a second is there while a person is asked for a security key.
+  included, holds nothing else, and reads only fixed-shape requests, from the runtime and the broker. A
+  second one is there while a person is asked for a security key
+  ([ADR-146](ADR/ADR-146-who-reaches-the-chip-and-the-security-keys.md)). The broker doesn't ask for
+  it yet, so today the launcher is the only one.
 - **A port that can't confine a process is not a port** *(follows)*. Confinement is part of the
   contract, not a hardening step for later. With it, a fault in the interpreter gives an attacker a
   process that can compute and can use the one channel it already held, and nothing more.

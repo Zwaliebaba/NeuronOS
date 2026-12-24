@@ -4,9 +4,9 @@
 // confined to its row of the plan, hands each its channels to the others, starts an instance when the runtime asks and
 // hands the runtime its channel, replaces what ends, and stops everything when the person asks.
 //
-// It is the one process that is not confined, so it holds nothing worth taking and reads as little as it can: its
-// command line, which is the person's, and calls of a fixed size from the runtime. It reads no content, no key and no
-// datagram, and no other service can call it at all.
+// It is not confined, and neither is the process it starts to ask a security key (ADR-146), but no other. So it holds
+// nothing worth taking and reads as little as it can: its command line, which is the person's, and calls of a fixed size
+// from the runtime and the broker. It reads no content, no key and no datagram, and no other service can call it at all.
 #pragma once
 
 #include "Encoding/LauncherRecords.h"
@@ -14,6 +14,7 @@
 #include "LauncherCore/InstallationPlan.h"
 #include "LauncherCore/LauncherOptions.h"
 #include "LauncherCore/RestartDelay.h"
+#include "LauncherCore/SecurityKeyLimit.h"
 #include "Platform/Event.h"
 #include "Platform/Identifiers.h"
 #include "Platform/Port.h"
@@ -109,14 +110,17 @@ private:
   void RestartAll(std::uint64_t _delayNanoseconds) noexcept;
   /// Ends the instances of a runtime that is gone. Nobody is told.
   void DropInstances() noexcept;
+  /// Ends the process that asks a security key, if there is one. Windows's window goes with it.
+  void EndSecurityKey() noexcept;
 
   // ── Calls ──
   /// Takes everything that has arrived on the links. True if there was anything.
   bool TakeCallEvents() noexcept;
   void OnCallEvent(std::size_t _index, const Ipc::CallEvent& _event) noexcept;
-  void OnRuntimeCall(std::size_t _index, const Ipc::CallArrived& _arrived) noexcept;
+  void OnCall(std::size_t _index, const Ipc::CallArrived& _arrived) noexcept;
   [[nodiscard]] Encoding::LauncherAnswer Carry(const Encoding::LaunchInstance& _start) noexcept;
   [[nodiscard]] Encoding::LauncherAnswer Carry(const Encoding::EndInstance& _stop) noexcept;
+  [[nodiscard]] Encoding::LauncherAnswer Carry(const Encoding::AskSecurityKeyProcess& _ask) noexcept;
   void ReportEndedInstances() noexcept;
 
   // ── Stopping ──
@@ -149,6 +153,9 @@ private:
 
   std::map<Platform::ProcessId, Instance> m_instances;
   std::deque<Encoding::InstanceProcessEnded> m_endedInstances; // not yet reported
+
+  std::optional<Platform::ProcessId> m_securityKey; // the process that asks one, until its end is heard of
+  SecurityKeyLimit m_securityKeyLimit;
 
   std::uint64_t m_stopDeadlineNanoseconds = 0;
   std::size_t m_stillToStop = 0; // the services before this one in the plan, which stop later

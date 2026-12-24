@@ -24,7 +24,7 @@ template <> struct LastNumber<InstallationProcess>
 
 template <> struct LastNumber<LauncherAnswer>
 {
-  static constexpr LauncherAnswer VALUE = LauncherAnswer::NoSuchInstance;
+  static constexpr LauncherAnswer VALUE = LauncherAnswer::TooSoon;
 };
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NetworkAddress>& _address) noexcept
@@ -60,25 +60,30 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Require(!_start.peerAddress || _start.service == InstallationProcess::Broker, EncodingFault::Contradiction);
 }
 
-template <class Archive> void DescribeInstance(Archive& _archive, typename Archive::template Field<std::uint64_t>& _instance) noexcept
+template <class Archive> void DescribeNumber(Archive& _archive, typename Archive::template Field<std::uint64_t>& _number) noexcept
 {
-  _archive.U64(_instance);
-  _archive.Require(_instance >= 1 && _instance <= INSTANCE_NUMBER_MAX, EncodingFault::UnknownNumber);
+  _archive.U64(_number);
+  _archive.Require(_number >= 1 && _number <= INSTANCE_NUMBER_MAX, EncodingFault::UnknownNumber);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<LaunchInstance>& _start) noexcept
 {
-  DescribeInstance(_archive, _start.instance);
+  DescribeNumber(_archive, _start.instance);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<EndInstance>& _stop) noexcept
 {
-  DescribeInstance(_archive, _stop.instance);
+  DescribeNumber(_archive, _stop.instance);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskSecurityKeyProcess>& _ask) noexcept
+{
+  DescribeNumber(_archive, _ask.question);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<InstanceProcessEnded>& _ended) noexcept
 {
-  DescribeInstance(_archive, _ended.instance);
+  DescribeNumber(_archive, _ended.instance);
   _archive.U32(_ended.exitStatus);
 }
 
