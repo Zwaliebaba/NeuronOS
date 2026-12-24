@@ -272,8 +272,9 @@ defended against from outside.
   reads the code, so what MSVC alone accepts is a cost that port will pay.
 - **A port calls only what the platform itself documents and ships** (AGENTS.md R14): its system
   calls or its system libraries, its sockets, and its key store for keys inside the TPM alone
-  ([ADR-105](ADR/ADR-105-reaching-the-tpm-through-windows.md)). A port is the one place a platform's
-  own headers are included.
+  ([ADR-105](ADR/ADR-105-reaching-the-tpm-through-windows.md)), and its WebAuthn for security keys
+  alone ([ADR-145](ADR/ADR-145-reaching-a-security-key-through-windows.md)). A port is the one place
+  a platform's own headers are included.
 - **On Windows, the oldest it supports is Windows 11 and Windows Server 2022** *(owner's
   decision; ADR-025)*.
 - **It is built and run on x86_64 and arm64** *(owner's decision; ADR-016,
@@ -312,7 +313,8 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   ([Identity.md](Identity.md#principals)). A phone's key hardware gives that. A TPM under Windows
   does not by itself: a key with no secret of its own can be used by whoever starts the machine,
   from any system they start it with, unless the disk is encrypted by the platform or the key is
-  tied to a secret from sign-in that the TPM itself guards against guessing.
+  tied to a secret from sign-in that the TPM itself guards against guessing. The design for that is
+  [ADR-144](ADR/ADR-144-unlocking-a-device.md): a PIN of NeuronCore's own, which the TPM guards.
 - **Installing and updating**: how NeuronCore gets onto a machine, how a release is signed and
   checked, a floor below which nothing rolls back, and what the platform's own signing rules demand.
 - **Accessibility, and text that is composed**, as Japanese and Chinese are written. NeuronCore
