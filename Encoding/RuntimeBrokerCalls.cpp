@@ -132,6 +132,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<KeepingKeyFound>& _found) noexcept
 {
   _archive.Hash(_found.key);
+  DescribeTime(_archive, _found.timeNanoseconds);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<OwnerAnswered>& _answered) noexcept

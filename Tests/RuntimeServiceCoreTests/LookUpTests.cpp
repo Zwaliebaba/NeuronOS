@@ -36,12 +36,20 @@ namespace
 
 constexpr std::uint64_t END_SECONDS = 30;
 constexpr std::uint64_t SKEW_SECONDS = 20;
+/// How long a record stays after its end and the skew. Every test here runs with forgetting on: a second after each
+/// start and every twenty minutes from then the runtime looks for what may go (ADR-115). The searches below run for some
+/// forty minutes of their own time, so a run has a few looks, and each look is a place for a fault.
+constexpr std::uint64_t KEEP_SECONDS = 40;
+constexpr std::uint64_t FORGET_EVERY_SECONDS = 1200;
 
 [[nodiscard]] RuntimeServiceCore::RuntimeSettings ShortSettings() noexcept
 {
   RuntimeServiceCore::RuntimeSettings settings;
   settings.skewSeconds = SKEW_SECONDS;
   settings.programEndNanoseconds = END_SECONDS * ONE_SECOND;
+  settings.keepRecordsSeconds = KEEP_SECONDS;
+  settings.forgetFirstNanoseconds = ONE_SECOND;
+  settings.forgetEveryNanoseconds = FORGET_EVERY_SECONDS * ONE_SECOND;
   return settings;
 }
 

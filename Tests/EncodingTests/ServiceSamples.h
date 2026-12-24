@@ -153,7 +153,7 @@ inline constexpr std::string_view SAMPLE_EPOCH_FOUND =
   "11111111111111111111111111e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5";
 
 inline constexpr std::string_view SAMPLE_KEEPING_KEY_FOUND =
-  "010001000000000109e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6";
+  "010001000000000109e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e60000b49376e2fa18";
 
 inline constexpr std::string_view SAMPLE_OWNER_ANSWERED =
   "01000100000000010a0100000038";

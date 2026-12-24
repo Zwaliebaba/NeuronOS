@@ -324,6 +324,7 @@ void Rig::Take(Item _item)
       const auto request = Encoding::ReadRuntimeToBroker(call.record);
       isLate = request && std::holds_alternative<Encoding::SendCall>(*request) && m_world.lateSends.contains(m_world.sendCount + 1);
     }
+    m_world.brokerNanoseconds = BrokerNanoseconds();
     auto answer = m_world.Serve(call.to, call.record);
     if (isLate)
     {

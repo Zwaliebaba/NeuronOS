@@ -395,9 +395,14 @@ public:
   bool isKeyGivenAtStart = true;                               // the runtime has its keeping key before the first call comes
   std::vector<Encoding::GrantedCapability> grantedFirst;       // to the objects here, before what they always hold
 
+  /// What the broker takes the time to be. Whoever runs the world sets it before the broker is asked.
+  std::uint64_t brokerNanoseconds = std::uint64_t{1'800'000'000} * 1'000'000'000;
+
   // What lasts through a crash of the runtime.
   std::map<Crypto::Hash256, std::vector<std::uint8_t>> kept;
   std::map<Crypto::Hash256, Encoding::ServedIntent> served;
+  std::uint64_t forgottenThroughSeconds = 0; // the store's mark (ADR-115), which lasts as what it covers does not
+  std::uint64_t forgetCount = 0;             // how often the runtime asked the store to forget
   std::map<Crypto::Hash256, StoredObject> objects;
   std::map<Crypto::Hash256, std::vector<std::uint8_t>> chunks;
   Ledger ledger;

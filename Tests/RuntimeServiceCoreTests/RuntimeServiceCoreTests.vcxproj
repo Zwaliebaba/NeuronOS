@@ -141,6 +141,7 @@
     <ClCompile Include="AppTests.cpp" />
     <ClCompile Include="BlobSealTests.cpp" />
     <ClCompile Include="CrashTests.cpp" />
+    <ClCompile Include="ForgettingTests.cpp" />
     <ClCompile Include="LookUpTests.cpp" />
     <ClCompile Include="ProgramTests.cpp" />
     <ClCompile Include="RecordTests.cpp" />

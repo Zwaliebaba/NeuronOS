@@ -254,6 +254,9 @@ struct EpochFound
 struct KeepingKeyFound
 {
   SecretKeyBytes key{}; // a secret, as an epoch's key is
+  /// What the broker takes the time to be, as with every call it hands over (ServeCall). The runtime has asked for the
+  /// key before it does anything, so it has a time before it judges or forgets anything. Never zero.
+  std::uint64_t timeNanoseconds = 0;
 
   bool operator==(const KeepingKeyFound&) const = default;
 };

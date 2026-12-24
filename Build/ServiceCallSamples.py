@@ -132,7 +132,7 @@ def runtime_and_broker():
       "ChangesJudged": done(6, u64(6) + listed([u8(1), u8(2), u8(3), u8(4)])),
       "DeviceReached": done(7),
       "EpochFound": done(8, name(0xA2) + name(0x11) + bytes([0xE5]) * 32),
-      "KeepingKeyFound": done(9, bytes([0xE6]) * 32),
+      "KeepingKeyFound": done(9, bytes([0xE6]) * 32 + u64(START)),
       "OwnerAnswered": done(10, sized(b"\x38")),
       "ObjectCreated": done(11, optional(link(8, 0x48)) + NOT_REFUSED),
       "NoWrapForThisDevice": refused(REJECTED, NO_WRAP),

@@ -178,6 +178,10 @@ private:
       }
       return;
     }
+    if (const std::int64_t wall = m_port.WallClockNanoseconds(); wall > 0)
+    {
+      m_world.brokerNanoseconds = static_cast<std::uint64_t>(wall);
+    }
     auto answer = m_world.Serve(_key.first, _arrived.record);
     if (!answer)
     {
