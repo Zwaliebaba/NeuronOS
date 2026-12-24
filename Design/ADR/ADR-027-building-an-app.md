@@ -76,9 +76,10 @@ The rules the answer has to fit:
 - **CI checks that every app built its component.** After the solution builds in Debug|x64, a step
   fails when an app has no `x64\Debug\<Name>.component`. A Utility project whose target never ran
   builds green and writes nothing, the same trap as a test suite with no tests (AGENTS.md §3).
-- **The target is written out in the app's project.** One app does not make a shared `.props` file.
-  The second app does: it moves the target into a file both import, rather than copying it. *That was
-  not done: there are five apps, and each project has its own copy.*
+- **The target is in `Build/App.targets`, which every app's project imports last.** An app's project says
+  what the app is made of, and nothing of how it is built. The checker holds each to that import and to
+  no target of its own. With one app the target stood in its project. The apps that followed copied it,
+  and five had a copy each before it was moved. A change to the file builds every app again.
 
 ## Consequences
 
