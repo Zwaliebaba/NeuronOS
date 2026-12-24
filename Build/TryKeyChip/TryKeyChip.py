@@ -11,7 +11,12 @@ What it answers (ADR-105, and "What it rests on" in ADR-144):
 2. Can a key need an authorization that we hand over, with no window of Windows's?
 3. Does the TPM count a wrong one? This gives ONE wrong authorization. A TPM that Windows set up takes 32 before it
    locks, and forgets one every 10 minutes. --wrong-tries, which is not part of the ordinary run, gives five.
-4. Does a program confined as NeuronCore's broker is reach the TPM? KeyChipConfined-*.exe beside this file does that.
+4. Does Windows keep the value with which the count can be set back? This reads the names and sizes in the registry,
+   never the value, and never resets anything. Without administrator rights Windows may refuse to say. --look, run as
+   administrator, answers this question alone and uses no key.
+5. Is a key of the TPM kept as a file, so that a copy put back after the key was deleted works again? This is tried
+   with a test key's own file.
+6. Does a program confined as NeuronCore's broker is reach the TPM? KeyChipConfined-*.exe beside this file does that.
 
 The curve arithmetic below is only here to check the TPM's answers against a second source. It is not constant-time
 and must never be used for a real key.
@@ -22,6 +27,7 @@ and must never be used for a real key.
 import argparse
 import ctypes
 import hashlib
+import os
 import pathlib
 import platform
 import secrets
@@ -410,6 +416,104 @@ def say_account(report):
         report.say("          this PC's TPM policy: none set, so Windows's defaults")
 
 
+def registry_values(path):
+    """The names, types and sizes under a key and the keys in it, never the bytes."""
+    import winreg
+
+    advapi = ctypes.WinDLL("advapi32.dll")
+    advapi.RegEnumValueW.argtypes = [ctypes.c_void_p, ctypes.c_uint32] + [ctypes.c_void_p] * 6
+    found, refused = [], []
+    waiting = [path]
+    while waiting:
+        current = waiting.pop()
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, current) as key:
+                key_count, value_count, _ = winreg.QueryInfoKey(key)
+                waiting += [current + "\\" + winreg.EnumKey(key, index) for index in range(key_count)]
+                for index in range(value_count):
+                    name, length = ctypes.create_unicode_buffer(16384), ctypes.c_uint32(16384)
+                    kind, size = ctypes.c_uint32(0), ctypes.c_uint32(0)
+                    # No buffer for the data: Windows gives its size alone.
+                    status = advapi.RegEnumValueW(
+                        int(key), index, name, ctypes.byref(length), None, ctypes.byref(kind), None, ctypes.byref(size)
+                    )
+                    if status == 0:
+                        found.append((current, name.value, kind.value, size.value))
+        except FileNotFoundError:
+            pass
+        except PermissionError:
+            refused.append(current)
+    return found, refused
+
+
+def look_for_lockout_authorization(report):
+    """Whether Windows keeps what resets the TPM's count. Says names and sizes, and reads one number: the level."""
+    import winreg
+
+    base = r"SYSTEM\CurrentControlSet\Services\TPM"
+    for path in (r"SOFTWARE\Policies\Microsoft\TPM", base, base + r"\WMI", base + r"\WMI\Admin"):
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path) as key:
+                level = winreg.QueryValueEx(key, "OSManagedAuthLevel")[0]
+                report.say(f"          OSManagedAuthLevel is {level} (HKLM\\{path})")
+        except OSError:
+            pass
+    found, refused = registry_values(base)
+    kept = [item for item in found if any(word in item[1].lower() for word in ("auth", "lockout", "owner"))]
+    for path, name, kind, size in kept:
+        report.say(f"          kept: HKLM\\{path}, {name}, type {kind}, {size} bytes")
+    if not kept:
+        report.say("          no value whose name speaks of an authorization was found where Windows keeps the TPM's")
+    for path in refused:
+        report.say(f"          not readable without administrator rights: HKLM\\{path}")
+
+
+def key_files():
+    folder = pathlib.Path(os.environ["LOCALAPPDATA"], "Microsoft", "Crypto", "PCPKSP")
+    return {path for path in folder.rglob("*") if path.is_file()}
+
+
+def check_copy_comes_back(store, report, prefix):
+    """Deletes a test key and puts a copy of its file back. For information: neither answer is a failure."""
+    name = f"{prefix} key to copy"
+    before = key_files()
+    store.free(store.create("ECDH_P256", name))
+    path = None
+    try:
+        new = key_files() - before
+        if len(new) != 1:
+            report.say(f"          the test key is not one file under PCPKSP: {len(new)} new files. Nothing was copied")
+            return
+        path = new.pop()
+        copy = path.read_bytes()
+        report.say(f"          a key is one file under PCPKSP, {path.suffix}, {len(copy)} bytes")
+        store.delete(store.open(name))
+        if path.exists():
+            report.say("          deleting the key left its file")
+            return
+        try:
+            store.free(store.open(name))
+            report.say("          the deleted key still opens without its file")
+            return
+        except Refused as error:
+            report.say(f"          deleted, it doesn't open ({error})")
+        path.write_bytes(copy)
+        try:
+            authorized_agreement(store, name, None)
+            report.say("          A COPY OF A DELETED KEY, PUT BACK, WORKS AGAIN")
+        except Refused as error:
+            report.say(f"          a copy of a deleted key, put back, does not work ({error})")
+    except OSError as error:
+        report.say(f"          the copy could not be tried ({error})")
+    finally:
+        try:
+            store.delete(store.open(name))
+        except Refused:
+            # Gone already, or a copy that doesn't open: then the file that this trial wrote goes.
+            if path is not None:
+                path.unlink(missing_ok=True)
+
+
 def authorized_agreement(store, name, authorization):
     """One agreement with the key opened under `authorization`. True if the raw secret is right."""
     key = store.open(name, authorization)
@@ -442,7 +546,7 @@ def with_test_key(store, report, algorithm, name, authorization, body):
             store.delete(store.open(name))
             return True, "deleted"
 
-        report.check(f"deleting {name.rsplit(' key ', 1)[-1]}", delete)
+        report.check(f"deleting the key {name.rsplit(' key ', 1)[-1]}", delete)
 
 
 def check_authorization(store, report, prefix, wrong_tries):
@@ -601,6 +705,11 @@ def run(report, is_rehearsal, wrong_tries):
             report.say("          keys with an authorization: left out, Windows's software keys have none")
         else:
             check_authorization(store, report, prefix, wrong_tries)
+            look_for_lockout_authorization(report)
+            try:
+                check_copy_comes_back(store, report, prefix)
+            except (Refused, ValueError) as error:
+                report.say(f"          the copy could not be tried ({error})")
     finally:
         store.free(store.provider)
     check_confined(report, is_rehearsal)
@@ -620,12 +729,17 @@ def main():
     parser = argparse.ArgumentParser(description="Tries what NeuronCore needs from this PC's TPM.")
     parser.add_argument("--rehearse", action="store_true", help="use Windows's software keys, to test this script")
     parser.add_argument("--wrong-tries", action="store_true", help="give five wrong authorizations; ask first")
+    parser.add_argument("--look", action="store_true", help="only look for a kept lockout authorization")
     arguments = parser.parse_args()
     is_rehearsal = arguments.rehearse
     if sys.platform != "win32":
         sys.exit("This runs on Windows only.")
     report = Report()
     report.say(f"TryKeyChip 2, Windows {platform.version()}, {machine()}, Python {platform.python_version()}")
+    if arguments.look:
+        say_account(report)
+        look_for_lockout_authorization(report)
+        return 0
     is_good = run(report, is_rehearsal, 5 if arguments.wrong_tries else 1)
     path = pathlib.Path(__file__).resolve().with_suffix(".txt")
     try:

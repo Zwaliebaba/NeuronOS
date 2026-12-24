@@ -261,9 +261,10 @@ int Trial(const std::wstring& _kind, const wchar_t* _provider)
     const char* says;
     std::vector<const wchar_t*> names;
   };
-  const std::array<CapabilitySet, 4> sets = {{
+  const std::array<CapabilitySet, 5> sets = {{
     {"no capability, as the broker is today", {}},
     {"lpacCryptoServices", {L"lpacCryptoServices"}},
+    {"registryRead", {L"registryRead"}},
     {"lpacCryptoServices and registryRead", {L"lpacCryptoServices", L"registryRead"}},
     {"lpacCryptoServices, registryRead and lpacCom", {L"lpacCryptoServices", L"registryRead", L"lpacCom"}},
   }};

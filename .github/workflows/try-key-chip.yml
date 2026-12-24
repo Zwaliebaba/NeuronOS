@@ -36,4 +36,5 @@ jobs:
         if: always()
         run: |
           python Build\TryKeyChip\TryKeyChip.py
+          python Build\TryKeyChip\TryKeyChip.py --look
           exit 0
