@@ -103,7 +103,9 @@ public key of a scalar, agreeing, blinding a point and unblinding
 the job's limit went from 30 to 40 minutes for them. Before CI saw them they were run in the container under
 Valgrind's memcheck with the secrets marked as undefined, which reports every branch and every address that depends on
 one: built by g++ 13.3 and by clang 18.1, at `-O2` and at `-O3`, each operation has exactly one such branch, the last
-one, on whether the answer was taken or refused. That is the one thing the design lets show.
+one, on whether the answer was taken or refused. That is the one thing the design lets show. On ARM64 their time is
+measured and their steps are not recorded, as for every other primitive: nothing here says that MSVC's code for ARM64
+has no such branch.
 
 ## What it doesn't show
 

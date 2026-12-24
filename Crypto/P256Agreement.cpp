@@ -17,7 +17,8 @@
 // of that many times the point, taken from a table of 0 to 15 times it.
 //
 // What a function here leaves on the stack is wiped where it is a whole number or point. The limbs that a single
-// product passes through are not, as in Crypto/FieldElement25519.cpp: the next product writes over them.
+// product passes through are not, as in Crypto/FieldElement25519.cpp: the next product writes over them, and after
+// the last one, which holds the answer's y, a product of nothing secret is made for that.
 #include "pch.h"
 #include "Crypto/P256Agreement.h"
 
@@ -514,8 +515,8 @@ Number CurveRightSide(const Number& _x, const Number& _curveB) noexcept
 // Reads a point in SEC 1's uncompressed form, and says 1 when it is one of the curve.
 Flag ReadPoint(std::span<const std::uint8_t, P256_POINT_BYTES> _bytes, const Number& _curveB, Point& _outPoint) noexcept
 {
-  const Number x = FromBytes(_bytes.subspan<1, COORDINATE_BYTES>());
-  const Number y = FromBytes(_bytes.subspan<1 + COORDINATE_BYTES, COORDINATE_BYTES>());
+  Number x = FromBytes(_bytes.subspan<1, COORDINATE_BYTES>());
+  Number y = FromBytes(_bytes.subspan<1 + COORDINATE_BYTES, COORDINATE_BYTES>());
   Flag isPoint = IsZeroFlag(std::uint64_t{_bytes[0]} ^ UNCOMPRESSED);
   isPoint &= IsBelowFlag(x, FIELD.value) & IsBelowFlag(y, FIELD.value);
   // A coordinate that is not below p is multiplied all the same, and the answer is then not used.
@@ -523,6 +524,8 @@ Flag ReadPoint(std::span<const std::uint8_t, P256_POINT_BYTES> _bytes, const Num
   Number left = MultiplyInField(_outPoint.y, _outPoint.y);
   Number right = CurveRightSide(_outPoint.x, _curveB);
   isPoint &= IsEqualFlag(left, right);
+  SecureWipeObject(x);
+  SecureWipeObject(y);
   SecureWipeObject(left);
   SecureWipeObject(right);
   return isPoint;
@@ -555,6 +558,10 @@ Flag WritePoint(const Point& _point, std::span<std::uint8_t, COORDINATE_BYTES> _
   Number y = OutOfField(MultiplyInField(_point.y, inverse));
   ToBytes(x, _outX);
   ToBytes(y, _outY);
+  // The limbs that the last product went through are y itself, and no product would come after it to write over
+  // them. This one does.
+  Number after = OutOfField(FIELD.one);
+  SecureWipeObject(after);
   SecureWipeObject(inverse);
   SecureWipeObject(x);
   SecureWipeObject(y);
@@ -651,7 +658,9 @@ bool P256Unblind(std::span<const std::uint8_t, P256_SHARED_BYTES> _blindedShared
   Number blinding{};
   isDone &= ReadScalar(_blinding, blinding);
   // The inverse of a scalar is a scalar. Of a number that is none, this is some number, and the answer is not used.
-  Number inverse = InvertScalar(Choose(MaskOf(isDone), blinding, ORDER.one));
+  Number taken = Choose(MaskOf(isDone), blinding, ORDER.one);
+  Number inverse = InvertScalar(taken);
+  SecureWipeObject(taken);
   SecretBytes<COORDINATE_BYTES> inverseBytes;
   ToBytes(inverse, inverseBytes.Fill());
   SecretBytes<COORDINATE_BYTES> y;

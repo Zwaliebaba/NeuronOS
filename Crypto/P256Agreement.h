@@ -61,6 +61,11 @@ inline constexpr std::size_t P256_SHARED_BYTES = 32;
 /// False, and zeros, when `_blinding` is no scalar, or when `_blindedShared` is not below p or is the x of no point of
 /// the curve. Whoever answered then did not agree with the blinded point, and must not be asked again with the same
 /// blinding. An x that does belong to the curve is taken, whoever made it, and says nothing about the answer.
+///
+/// Whoever answers can choose the result among the ones it knows: the blinded point's own x comes back as the x of the
+/// point itself. So the result may open what is there, a record that only the right secret opens, and nothing new is
+/// ever sealed under it. And a blinding is used for one question: a second answer under the same blinding is refused
+/// by the caller, not here.
 [[nodiscard]] bool P256Unblind(std::span<const std::uint8_t, P256_SHARED_BYTES> _blindedShared,
                                std::span<const std::uint8_t, P256_SCALAR_BYTES> _blinding,
                                SecretBytes<P256_SHARED_BYTES>& _outShared) noexcept;
