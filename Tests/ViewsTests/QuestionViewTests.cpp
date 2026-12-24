@@ -11,6 +11,7 @@
 #include "Views/QuestionView.h"
 #include "Views/SigningText.h"
 #include "Views/WorkspaceView.h"
+#include "WorkspaceCore/Tasks.h"
 
 #include <cstdint>
 #include <optional>
@@ -94,6 +95,34 @@ struct Asked
   std::uint64_t picture = 0;
   std::uint64_t question = 0;
 };
+
+/// Turns the pages of a question in windows of several sizes. The screen says of each page whether all of it is seen.
+void ExpectEveryPageWhole(const Views::QuestionText& _text, const Views::ShownWorkspace& _workspace, const Drawing::FontSet& _fonts)
+{
+  for (const ScreenCore::WindowSize window :
+       {ScreenCore::WindowSize{1280, 720, 96}, {1024, 600, 96}, {2560, 1440, 192}, {1500, 900, 144}, {700, 560, 96}})
+  {
+    const Encoding::SurfaceChanged surface = ScreenCore::RoomIn(window);
+    const Views::Room room{.width = static_cast<std::int32_t>(surface.widthSteps / 64),
+                           .height = static_cast<std::int32_t>(surface.heightSteps / 64)};
+    Views::WorkspaceView behind;
+    behind.SetRoom(room);
+    const auto workspacePicture = behind.Draw(_workspace);
+    Asked asked(_text, room);
+    for (bool isLast = false; !isLast;)
+    {
+      const Encoding::ShowPicture picture{.number = 1,
+                                          .workspace = Held(workspacePicture).list,
+                                          .app = {},
+                                          .request = Encoding::RequestPicture{.list = asked.Look(), .question = asked.question}};
+      const auto shown = ScreenCore::ShownPicture::Make(picture, _fonts, window);
+      Assert::IsTrue(Held(shown).IsQuestionWhole(), L"a page can't be answered");
+      isLast = ButtonsIn(asked.Look(), "Next page").empty();
+      if (!isLast)
+        asked.Press("Next page");
+    }
+  }
+}
 
 } // namespace
 
@@ -256,30 +285,17 @@ public:
     for (std::uint8_t number = 100; number < 112; ++number)
       objects.push_back(Named(number));
     Views::ShownWorkspace workspace = SmallWorkspace();
-    workspace.tasks[0].goals = {"WWWWWWWWWWWW MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM and-so-on-and-so-on"};
-    const auto text = Views::TextOfApproval(Held(Encoding::WriteApproval(HostingApproval(objects))), workspace);
-    for (const ScreenCore::WindowSize window :
-         {ScreenCore::WindowSize{1280, 720, 96}, {1024, 600, 96}, {2560, 1440, 192}, {1500, 900, 144}, {700, 560, 96}})
+    // As long as a goal can be, with every second letter of it spelled out, or with the widest letter alone.
+    std::string mixed;
+    while (mixed.size() + 3 <= WorkspaceCore::GOAL_BYTES_MAX)
+      mixed += "pа";
+    for (const std::string& goal :
+         {std::string("WWWWWWWWWWWW MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM and-so-on-and-so-on"), mixed,
+          std::string(WorkspaceCore::GOAL_BYTES_MAX, 'W')})
     {
-      const Encoding::SurfaceChanged surface = ScreenCore::RoomIn(window);
-      const Views::Room room{.width = static_cast<std::int32_t>(surface.widthSteps / 64),
-                             .height = static_cast<std::int32_t>(surface.heightSteps / 64)};
-      Views::WorkspaceView behind;
-      behind.SetRoom(room);
-      const auto workspacePicture = behind.Draw(workspace);
-      Asked asked(Held(text), room);
-      for (bool isLast = false; !isLast;)
-      {
-        const Encoding::ShowPicture picture{.number = 1,
-                                            .workspace = Held(workspacePicture).list,
-                                            .app = {},
-                                            .request = Encoding::RequestPicture{.list = asked.Look(), .question = asked.question}};
-        const auto shown = ScreenCore::ShownPicture::Make(picture, fonts, window);
-        Assert::IsTrue(Held(shown).IsQuestionWhole(), L"a page can't be answered");
-        isLast = ButtonsIn(asked.Look(), "Next page").empty();
-        if (!isLast)
-          asked.Press("Next page");
-      }
+      workspace.tasks[0].goals = {goal};
+      const auto text = Views::TextOfApproval(Held(Encoding::WriteApproval(HostingApproval(objects))), workspace);
+      ExpectEveryPageWhole(Held(text), workspace, fonts);
     }
   }
 };
