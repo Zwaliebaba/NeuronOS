@@ -61,7 +61,7 @@ struct FixtureInput
   /// number instead of from `seed`, so that a tool that draws it gives each installation keys of its own. The root keys
   /// and the recovery key still come from `seed`: they stand for what a person carries. `edgeRecords` is then empty, and
   /// so are the names that are the edge's.
-  std::optional<FixtureSeed> centerOnlySeed;
+  std::optional<FixtureSeed> centerOnlySeed = std::nullopt;
 };
 
 /// The names everything in a fixture goes by.

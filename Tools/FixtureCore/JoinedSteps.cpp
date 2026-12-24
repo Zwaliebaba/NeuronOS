@@ -115,14 +115,21 @@ void Look(std::span<const std::uint8_t> _record, Held& _held) noexcept
   }
 }
 
+struct MergeObjectHeld
+{
+  Crypto::Hash256 name{};
+  Crypto::Hash256 app{};
+  Crypto::Hash256 task{};
+};
+
 /// The fixture's merge object: the one object that merges and that a component runs.
-[[nodiscard]] std::optional<std::pair<Crypto::Hash256, Encoding::CreateObject>> MergeObject(const Held& _held) noexcept
+[[nodiscard]] std::optional<MergeObjectHeld> MergeObject(const Held& _held) noexcept
 {
   for (const auto& [name, created] : _held.objects)
   {
-    if (std::holds_alternative<Encoding::MergeMode>(created.mode) && created.binding)
+    if (std::holds_alternative<Encoding::MergeMode>(created.mode) && created.binding && created.owningTask)
     {
-      return std::pair{name, created};
+      return MergeObjectHeld{.name = name, .app = created.binding->app, .task = *created.owningTask};
     }
   }
   return std::nullopt;
@@ -151,7 +158,7 @@ std::expected<bool, FixtureFault> RunJoinedStep(Platform::Port& _port, JoinedSte
     const auto object = MergeObject(*held);
     const auto newest =
       std::find_if(held->added.rbegin(), held->added.rend(), [&keys](const Crypto::Hash256& _device) { return _device != keys.device; });
-    if (!object || !object->second.owningTask || newest == held->added.rend() || keys.workingKeys.empty() ||
+    if (!object || newest == held->added.rend() || keys.workingKeys.empty() ||
         keys.workingKeys.front().Bytes().size() != sizeof(Crypto::Hash256) || clock <= 0)
     {
       return false;
@@ -160,9 +167,9 @@ std::expected<bool, FixtureFault> RunJoinedStep(Platform::Port& _port, JoinedSte
     std::ranges::copy(keys.workingKeys.front().Bytes(), secret.begin());
     auto grant = GrantJoinedDevice({.signer = {.device = keys.device, .certificate = keys.certificate},
                                     .workingSecret = secret,
-                                    .task = *object->second.owningTask,
-                                    .app = object->second.binding->app,
-                                    .mergeObject = object->first,
+                                    .task = object->task,
+                                    .app = object->app,
+                                    .mergeObject = object->name,
                                     .device = *newest,
                                     .issuedAtNanoseconds = static_cast<std::uint64_t>(clock)});
     Crypto::SecureWipeObject(secret);
@@ -182,12 +189,16 @@ std::expected<bool, FixtureFault> RunJoinedStep(Platform::Port& _port, JoinedSte
                                                      _token.second.target.kind == Encoding::TargetKind::Object;
                                             });
     const auto object = token != held->tokens.end() ? held->objects.find(token->second.target.name) : held->objects.end();
-    if (object == held->objects.end() || !object->second.binding)
+    if (object == held->objects.end())
     {
       return false;
     }
-    auto start =
-      StartCallerAtJoinedDevice(_mergeComponent, _callerComponent, object->second.binding->app, object->first, keys.device, token->first);
+    const std::optional<Encoding::ActiveBinding>& binding = object->second.binding;
+    if (!binding)
+    {
+      return false;
+    }
+    auto start = StartCallerAtJoinedDevice(_mergeComponent, _callerComponent, binding->app, object->first, keys.device, token->first);
     if (!start)
     {
       return std::unexpected(start.error());
