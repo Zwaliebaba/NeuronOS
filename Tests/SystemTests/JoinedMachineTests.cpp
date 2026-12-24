@@ -447,6 +447,37 @@ public:
                    L"devices that never run cost the others a quarter more work, or more");
   }
 
+  TEST_METHOD(AJoinedMachineRunsTheDemonstratorsCallerWithWhatTheCenterGivesIt)
+  {
+    Joining joining;
+    joining.StartAfterTheDemonstrator();
+    Homes& homes = joining.homes;
+    const Hash256 device = joining.Join();
+    joining.RequireBothSync();
+    const DemonstratorComponents& components = Demonstrator();
+    const FixtureCore::FixtureInput input{.seed = FIXTURE_SEED,
+                                          .issuedAtSeconds = 1'800'000'000,
+                                          .mergeComponent = components.tally,
+                                          .centralComponent = components.ledger,
+                                          .callerComponent = components.caller,
+                                          .helperComponents = {}};
+    const auto grant = FixtureCore::GrantJoinedDevice(input, Fixture().names, device);
+    Assert::IsTrue(grant.has_value());
+    const auto start = FixtureCore::StartCallerAtJoinedDevice(input, Fixture().names, device, grant->callerToken);
+    Assert::IsTrue(start.has_value());
+    homes.Stop(At::Center);
+    homes.Append(At::Center, grant->centerRecords);
+    homes.RemoveScreen(At::Center);
+    homes.Launch(At::Center);
+    homes.Wait(60 * SECOND); // the grant reaches the new device
+    homes.Stop(At::Newcomer);
+    homes.Append(At::Newcomer, {*start});
+    homes.RemoveScreen(At::Newcomer);
+    homes.Launch(At::Newcomer);
+    homes.RequireSaid(At::Newcomer, "program 1 ended with status 0", 200 * SECOND);
+    Assert::IsTrue(!homes.LinesOf(At::Center, "ledger: posted 1, total 2").empty(), L"the center did not post the new device's entry");
+  }
+
   TEST_METHOD(AnEmptyInstallationJoinsTheCenterByACodeAndSyncsBothWays)
   {
     Joining joining;

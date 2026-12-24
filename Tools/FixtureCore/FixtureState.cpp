@@ -647,4 +647,90 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   return state;
 }
 
+std::expected<JoinedGrant, FixtureFault> GrantJoinedDevice(const FixtureInput& _input, const FixtureNames& _names,
+                                                           const Crypto::Hash256& _device) noexcept
+{
+  if (_input.issuedAtSeconds == 0 || _input.issuedAtSeconds > UINT64_MAX / NANOSECONDS_PER_SECOND - LIFETIME_SECONDS)
+  {
+    return std::unexpected(FixtureFault::NotEncoded);
+  }
+  const std::uint64_t issuedAt = _input.issuedAtSeconds * NANOSECONDS_PER_SECOND;
+  const std::uint64_t expiresAt = issuedAt + LIFETIME_SECONDS * NANOSECONDS_PER_SECOND;
+  Builder builder;
+  Records records;
+  const SignerKey centerWorking(FixtureSecret(_input.seed, "center working key"));
+  const Encoding::SigningDevice signer{.device = _names.centerDevice, .certificate = _names.centerCertificate};
+  const Encoding::LogPosition position;
+  const auto add = [&](Encoding::CredentialKind _kind, Crypto::HashKind _hashKind, const std::vector<std::uint8_t>& _bytes) noexcept
+  {
+    const Crypto::Hash256 name = Crypto::HashOf(_hashKind, _bytes);
+    builder.Commit({&records}, {Encoding::CredentialEntry{.kind = _kind, .credential = _bytes},
+                                Encoding::SignatureEntry{.signatures = builder.Sign(centerWorking, name)}});
+    return name;
+  };
+  for (const Crypto::Hash256& object : {_names.app, _names.mergeObject})
+  {
+    const Encoding::HostingDecision decision{.object = object,
+                                             .host = _device,
+                                             .task = _names.task,
+                                             .signer = signer,
+                                             .position = position,
+                                             .issuedAtNanoseconds = issuedAt,
+                                             .expiresAtNanoseconds = expiresAt,
+                                             .after = {},
+                                             .approval = std::nullopt,
+                                             .renewalOf = std::nullopt};
+    (void)add(Encoding::CredentialKind::HostingDecision, Crypto::HashKind::HostingDecision,
+              builder.Take(Encoding::WriteHostingDecision(decision)));
+  }
+  const Encoding::Token record{.issuer = {.kind = Encoding::PrincipalKind::Device, .name = _names.centerDevice},
+                               .signer = signer,
+                               .authority = std::nullopt,
+                               .holder = {.kind = Encoding::PrincipalKind::Device, .name = _device},
+                               .target = {.kind = Encoding::TargetKind::Object, .name = _names.mergeObject},
+                               .rights = Encoding::RIGHT_INVOKE,
+                               .caveats = {},
+                               .issuedAtNanoseconds = issuedAt,
+                               .expiresAtNanoseconds = expiresAt};
+  const Crypto::Hash256 token =
+    add(Encoding::CredentialKind::Token, Crypto::HashKind::Token, builder.Take(Encoding::WriteToken(record)));
+  if (builder.HasFailed())
+  {
+    return std::unexpected(FixtureFault::NotEncoded);
+  }
+  return JoinedGrant{.centerRecords = std::move(records), .callerToken = token};
+}
+
+std::expected<std::vector<std::uint8_t>, FixtureFault> StartCallerAtJoinedDevice(const FixtureInput& _input, const FixtureNames& _names,
+                                                                                 const Crypto::Hash256& _device,
+                                                                                 const Crypto::Hash256& _callerToken) noexcept
+{
+  const auto mergeInterface = ExportedInterfaceOf(_input.mergeComponent);
+  if (!mergeInterface || _input.callerComponent.empty())
+  {
+    return std::unexpected(FixtureFault::ComponentRefused);
+  }
+  auto imports = CallerImports(_input.callerComponent, _names, _callerToken, *mergeInterface);
+  if (!imports)
+  {
+    return std::unexpected(imports.error());
+  }
+  Builder builder;
+  Records records;
+  const Encoding::StartedPrograms programs{
+    .programs = {{.component = Encoding::NameOfItem(Encoding::ItemKind::Component, _input.callerComponent),
+                  .app = _names.app,
+                  .holder = {.kind = Encoding::PrincipalKind::Device, .name = _device},
+                  .arguments = {},
+                  .imports = std::move(*imports)}}};
+  builder.Commit({&records}, {Encoding::KeptValueEntry{.service = Encoding::KeepingService::Runtime,
+                                                       .name = Encoding::STARTED_PROGRAMS_NAME,
+                                                       .value = builder.Take(Encoding::WriteStartedPrograms(programs))}});
+  if (builder.HasFailed())
+  {
+    return std::unexpected(FixtureFault::NotEncoded);
+  }
+  return std::move(records.front());
+}
+
 } // namespace Neuron::FixtureCore

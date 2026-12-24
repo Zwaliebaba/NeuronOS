@@ -86,4 +86,21 @@ struct FixtureState
 
 [[nodiscard]] std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _input) noexcept;
 
+/// What the center's device gives a device that joined it by a code (Design/Demonstrator.md): the decisions that it
+/// may host the app and the merge object, and the token its caller invokes that object with. Appended to the center's
+/// store while it is stopped, and synced to the new device from there. `_names` are the fixture's.
+struct JoinedGrant
+{
+  std::vector<std::vector<std::uint8_t>> centerRecords;
+  Crypto::Hash256 callerToken{};
+};
+
+[[nodiscard]] std::expected<JoinedGrant, FixtureFault> GrantJoinedDevice(const FixtureInput& _input, const FixtureNames& _names,
+                                                                         const Crypto::Hash256& _device) noexcept;
+
+/// The record that has the joined device's runtime start the caller, appended to its store while it is stopped.
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, FixtureFault>
+StartCallerAtJoinedDevice(const FixtureInput& _input, const FixtureNames& _names, const Crypto::Hash256& _device,
+                          const Crypto::Hash256& _callerToken) noexcept;
+
 } // namespace Neuron::FixtureCore

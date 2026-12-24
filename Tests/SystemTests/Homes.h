@@ -417,6 +417,12 @@ public:
     return stepCount;
   }
   /// From its next start on, the stand-in for the screen runs there in the runtime's place.
+  /// The real runtime runs there from its next start.
+  void RemoveScreen(At _at)
+  {
+    m_hasScreen[Index(_at)] = false;
+    m_hasStandIn[Index(_at)] = false;
+  }
   void PutScreen(At _at)
   {
     m_hasScreen[Index(_at)] = true;
@@ -600,6 +606,16 @@ public:
       }
     }
     return entries;
+  }
+
+  void Append(At _at, const std::vector<Bytes>& _records)
+  {
+    const auto process = m_simulation.Launch(m_machines[Index(_at)], "Fixture", "");
+    Platform::Port& port = m_simulation.PortOf(process);
+    const Bytes installation(HOME.begin(), HOME.end());
+    Assert::IsTrue(port.OpenInstallation(installation).has_value());
+    Assert::IsTrue(FixtureCore::AppendToStore(port, _records, 30 * SECOND).has_value(), L"the records must be appended");
+    m_simulation.Crash(process);
   }
 
   [[nodiscard]] std::vector<Bytes> StoreRecordsOf(At _at) const
