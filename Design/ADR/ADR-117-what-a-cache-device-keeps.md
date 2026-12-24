@@ -82,6 +82,14 @@ by, and this device holds the key to every epoch in it.** It needs, for each of 
 version, and of any other its heads; of each version the manifest and every chunk; every epoch's record; and a wrap of
 the epoch's key for this device, either in the record or in a grant.
 
+**A grant counts only if this device signed it, or if its broker has opened it since the store was opened.** The store can't
+open a grant. One that another device signed may wrap anything, and one that came later would stand in front of the real one
+(finding 46 of the review of [ADR-137](ADR-137-locks-that-the-backup-proves.md)). The broker says that a grant opens by asking the store to keep it (call 9), which it does
+only after it opened it. After a start it says so again, the first time that each key is asked for. The store does not write
+this down. So a device that got its keys from others is *key missing* after a start until the runtime has asked for them. Its
+broker opens them from the store, and no other device is needed for that. When the broker reads an epoch, it
+is given the grant that counts, if there is one.
+
 | State | |
 |---|---|
 | 1 Ready | nothing is missing |
@@ -145,6 +153,11 @@ every device, since a home device answers the same question.
 - **Ask a home device before each drop whether it still has the chunk.** It is a stronger proof and costs a round trip while the
   phone is running out of room, which is often when it is away. The statement is what sync goes by already.
 - **Count an item as checked because it was hashed when it came.** Then a disk that wrote it wrong would be found on the train.
+
+- **Write down which grants were opened.** Then a task would be ready right after a start. It takes a new entry in the store's
+  log, and it would be an old word on something that the broker can check again in a moment.
+- **Have the device sign a grant for itself for each key it was given**, as a home device does after an unlock (ADR-137). It would put
+  an item for each epoch on a phone's chain, which every other device then takes.
 
 ## How it was tested
 
