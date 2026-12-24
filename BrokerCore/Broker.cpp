@@ -229,6 +229,22 @@ void Broker::Service::OnRequest(Session::RequestArrived&& _request) noexcept
   {
     epochs.Receive(device, *key, [answer](Encoding::PeerKeyAnswer&& _answer) { answer(std::move(_answer)); });
   }
+  else if (auto* locks = std::get_if<Encoding::PeerLocks>(&*request))
+  {
+    // The answer says only whether to tell them again, which the teller must know (finding 42).
+    recoveryKey.Receive(device, std::move(*locks),
+                        [answer](bool _isTaken)
+                        {
+                          if (_isTaken)
+                          {
+                            answer(Encoding::PeerLocksTaken{});
+                          }
+                          else
+                          {
+                            answer(Encoding::PeerLocksNotTaken{});
+                          }
+                        });
+  }
 }
 
 Broker::Broker(Platform::Port& _port, Outside* _outside) noexcept
@@ -335,6 +351,11 @@ void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::str
   // Before anything is served: whether this device came back from a backup, and so only reads.
   m_service->restoring.Start(m_reader->TakeRecoveryNote());
   m_service->recoveryKey.Start();
+  // What a device that came back still has no key of is counted at each start, so that the list outlives one (ADR-137).
+  if (m_service->restoring.HasComeBack())
+  {
+    m_service->epochs.LookForEpochsLeft();
+  }
   std::vector<Encoding::KnownMachine> machines = m_reader->Machines().machines;
   for (Encoding::KnownMachine& node : m_service->restoring.Nodes())
   {
@@ -505,6 +526,7 @@ Platform::NextTurn Broker::EndTurn() noexcept
     m_service->restoring.Turn();
     m_service->recoveryKey.Turn();
     m_service->introduction.Turn();
+    m_service->epochs.Turn();
     m_service->lifts.Turn();
     Maintain();
     KeepAddresses();
@@ -824,7 +846,7 @@ std::uint64_t Broker::NextWakeNanoseconds() noexcept
     next = std::min(
       {next, isDue ? 0 : next, m_service->sessions.NextWakeNanoseconds(), m_service->watch.NextWakeNanoseconds(),
        m_service->pairing.NextWakeNanoseconds(), m_service->lifts.NextWakeNanoseconds(), m_service->backup.NextWakeNanoseconds(),
-       m_service->restoring.NextWakeNanoseconds(), m_service->recoveryKey.NextWakeNanoseconds(),
+       m_service->restoring.NextWakeNanoseconds(), m_service->recoveryKey.NextWakeNanoseconds(), m_service->epochs.NextWakeNanoseconds(),
        m_service->introduction.NextWakeNanoseconds(), m_service->tasks.NextWakeNanoseconds(), m_nextMaintenanceNanoseconds,
        m_service->sessions.HasAddressesToKeep() && !m_isKeepingAddresses && !m_service->identity->isReadOnly ? m_nextAddressesNanoseconds
                                                                                                              : UINT64_MAX});

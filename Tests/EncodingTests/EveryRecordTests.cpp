@@ -120,6 +120,7 @@ constexpr RoundTrip BACKUP_ANSWER = ReadAndWrite<Encoding::ReadBackupAnswer, Enc
 constexpr RoundTrip BACKUP_BOOK = ReadAndWrite<Encoding::ReadBackupBook, Encoding::WriteBackupBook>;
 constexpr RoundTrip RECOVERY_NOTE = ReadAndWrite<Encoding::ReadRecoveryNote, Encoding::WriteRecoveryNote>;
 constexpr RoundTrip RECOVERY_KEY_LOCKS = ReadAndWrite<Encoding::ReadRecoveryKeyLocks, Encoding::WriteRecoveryKeyLocks>;
+constexpr RoundTrip TOLD_LOCKS = ReadAndWrite<Encoding::ReadToldLocks, Encoding::WriteToldLocks>;
 
 constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_INCEPTION, KEY_EVENT},
@@ -191,6 +192,9 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_JOIN_CONFIRMED, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
   Sample{SAMPLE_ASK_JOIN_STATE, ReadAndWrite<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>},
   Sample{SAMPLE_JOIN_STATE_CODE_SHOWN, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
+  Sample{SAMPLE_CODE_MATCHES_A_REMOVED_DEVICE, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
+  Sample{SAMPLE_ASK_NEW_KEYS, ReadAndWrite<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>},
+  Sample{SAMPLE_NEW_KEYS_MADE, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
   Sample{SAMPLE_PAIRING_COMMIT, PEER_REQUEST},
   Sample{SAMPLE_PAIRING_OPEN, PEER_REQUEST},
   Sample{SAMPLE_PAIRING_FETCH, PEER_REQUEST},
@@ -240,6 +244,9 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_PEER_BACKUP_ANSWER, PEER_ANSWER},
   Sample{SAMPLE_PEER_ADDRESSES, PEER_REQUEST},
   Sample{SAMPLE_PEER_ADDRESSES_TAKEN, PEER_ANSWER},
+  Sample{SAMPLE_PEER_LOCKS, PEER_REQUEST},
+  Sample{SAMPLE_PEER_LOCKS_TAKEN, PEER_ANSWER},
+  Sample{SAMPLE_PEER_LOCKS_NOT_TAKEN, PEER_ANSWER},
   Sample{SAMPLE_INTRODUCTION_COMMIT, PEER_REQUEST},
   Sample{SAMPLE_INTRODUCTION_OPEN, PEER_REQUEST},
   Sample{SAMPLE_INTRODUCTION_CHALLENGE, PEER_ANSWER},
@@ -311,8 +318,11 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_RECOVERY_BEGUN, BACKUP_RESULT},
   Sample{SAMPLE_RECOVERY_STATE_SHOWN, BACKUP_RESULT},
   Sample{SAMPLE_NOTE_OF_A_RECOVERY, RECOVERY_NOTE},
+  Sample{SAMPLE_NOTE_WITH_LOCKS, RECOVERY_NOTE},
   Sample{SAMPLE_LOCKS_OF_TWO_ROOT_KEYS, RECOVERY_KEY_LOCKS},
   Sample{SAMPLE_NO_LOCKS, RECOVERY_KEY_LOCKS},
+  Sample{SAMPLE_LOCKS_OF_TWO_TELLERS, TOLD_LOCKS},
+  Sample{SAMPLE_NO_TOLD_LOCKS, TOLD_LOCKS},
   Sample{SAMPLE_ASK_RECOVERY_KEY_STATE, BACKUP_REQUEST},
   Sample{SAMPLE_ASK_UNLOCK_RECOVERY_KEY, BACKUP_REQUEST},
   Sample{SAMPLE_ASK_LOCK_RECOVERY_KEY, BACKUP_REQUEST},

@@ -132,6 +132,15 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 
 template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<PeerAddressesTaken>& /*_taken*/) noexcept {}
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PeerLocks>& _told) noexcept
+{
+  _archive.Bytes(_told.record, 1, PEER_LOCKS_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<PeerLocksTaken>& /*_taken*/) noexcept {}
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<PeerLocksNotTaken>& /*_taken*/) noexcept {}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<IntroductionCommit>& _commit) noexcept
 {
   _archive.U32(_commit.number);

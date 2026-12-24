@@ -441,6 +441,30 @@ private:
     return Done(std::move(listed));
   }
 
+  [[nodiscard]] StoreAnswer Answer(const Encoding::ListEpochsWithoutGrant& _asked) const
+  {
+    // Two at a time, so that a test with three epochs sees more than one part.
+    Encoding::EpochsWithoutGrantListed listed{.epochs = {}, .through = _asked.after, .isLast = true};
+    for (auto next = epochs.upper_bound(_asked.after); next != epochs.end(); ++next)
+    {
+      if (listed.epochs.size() == 2)
+      {
+        listed.isLast = false;
+        break;
+      }
+      const auto record = Encoding::ReadEpochRecord(next->second);
+      // It holds one grant for a group, the last. One that another device signed does not count for the asker.
+      const auto held = grants.find({next->first, _asked.keyGroup});
+      const auto grant = held != grants.end() ? Encoding::ReadKeyGrant(held->second) : std::unexpected(Encoding::EncodingFault::Truncated);
+      if (record && !(grant && grant->head.signer.device == _asked.signedBy))
+      {
+        listed.epochs.push_back({.object = record->head.object, .epoch = next->first});
+      }
+      listed.through = next->first;
+    }
+    return Done(std::move(listed));
+  }
+
   [[nodiscard]] StoreAnswer Answer(const Encoding::ReadEpoch& _asked) const
   {
     const auto record = epochs.find(_asked.epoch);

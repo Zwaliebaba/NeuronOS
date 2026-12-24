@@ -171,6 +171,42 @@ struct Scene
                    L"the event that adds the machine does not count");
     return name;
   }
+  [[nodiscard]] OwnerAnswer AskIdentity(const Encoding::IdentityRequest& _request)
+  {
+    return Ask(approver, Encoding::OwnerDesk::Identity, *Encoding::WriteIdentityRequest(_request));
+  }
+  /// A root key signed for the joining machine's keys, and the pairing ended before the machine took the log.
+  [[nodiscard]] Hash256 AddAndLetThePairingEnd()
+  {
+    Join(approver, Open());
+    const Encoding::CodeTyped first = Type(Code());
+    Assert::IsTrue(first.verdict == Encoding::CodeVerdict::Matches && Held(first.admitted).standing == Encoding::KeysStanding::New);
+    const Hash256 device = Add(Held(first.admitted));
+    static_cast<void>(machine.RunUntil([] { return false; }, BrokerCore::PAIRING_NANOSECONDS + SECOND));
+    return device;
+  }
+  /// The same machine asks again, with the keys it has. What the device says of them, and that nothing adds them again.
+  void RequireNoSecondAdding(const Hash256& _device, Encoding::KeysStanding _standing, Encoding::ServiceDetail _detail)
+  {
+    Join(approver, Open());
+    const Encoding::CodeTyped again = Type(Code());
+    Assert::IsTrue(again.verdict == Encoding::CodeVerdict::Matches);
+    const Encoding::AdmittedKeys& keys = Held(again.admitted);
+    Assert::IsTrue(keys.device == _device, L"the device does not say which device these keys are");
+    Assert::IsTrue(keys.standing == _standing, L"the device does not say how the device with these keys stands");
+    const OwnerAnswer prepared = AskIdentity(Encoding::AskPrepare{.rootKey = house.rootKeys[0].Name(),
+                                                                  .wish = Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                                                                              .nodePlace = {},
+                                                                                              .isInteractive = false,
+                                                                                              .signingKeys = keys.signingKeys,
+                                                                                              .unwrappingKeys = keys.unwrappingKeys}});
+    Assert::IsTrue(prepared.outcome == Outcome::Rejected && prepared.detail == static_cast<std::uint32_t>(_detail),
+                   L"an event that adds these keys a second time was prepared");
+    // The right second number brings the machine nothing either: the log goes only to an accepted device's keys.
+    Assert::IsTrue(Confirm(keys.confirmation));
+    static_cast<void>(machine.RunUntil([] { return false; }, 30 * SECOND));
+    RequireStillNoDevice();
+  }
   /// The approving device's store hands an event over and then holds it, as it does with what sync brought.
   void Hear(const Encoding::SignedRecord& _event)
   {
@@ -327,6 +363,60 @@ public:
                    L"the machine did not become a device");
     const auto keys = Encoding::ReadDeviceKeys(scene.JoinerStore().brokerValues.at(Encoding::KEPT_DEVICE_KEYS));
     Assert::IsTrue(keys && keys->device == device);
+  }
+
+  TEST_METHOD(TheKeysOfASuspendedDeviceAreNoNewMachines)
+  {
+    // The review's finding 20. A machine that was added and then suspended asks again with the keys it has. Signed for
+    // as a new machine it would be a second device, and the suspension would end without the lift that says which of
+    // its work counts.
+    Scene scene;
+    scene.Start();
+    const Hash256 device = scene.AddAndLetThePairingEnd();
+    Assert::IsTrue(scene.AskIdentity(Encoding::AskSuspend{device}).outcome == Outcome::Done);
+    scene.RequireNoSecondAdding(device, Encoding::KeysStanding::Suspended, Encoding::ServiceDetail::DeviceIsSuspended);
+  }
+
+  TEST_METHOD(TheKeysOfARemovedDeviceAreNoNewMachines)
+  {
+    // A removal says that these keys are yours no longer, whoever holds a copy of them. The machine comes back with new
+    // ones.
+    Scene scene;
+    scene.Start();
+    const Hash256 device = scene.AddAndLetThePairingEnd();
+    const OwnerAnswer prepared = scene.AskIdentity(Encoding::AskPrepare{
+      .rootKey = scene.house.rootKeys[0].Name(), .wish = Encoding::RemoveWish{.device = device, .isInherited = false, .keeps = {}}});
+    Assert::IsTrue(prepared.outcome == Outcome::Done);
+    const auto removal = std::get<Encoding::EventPrepared>(*Encoding::ReadIdentityResult(prepared.body));
+    const Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, removal.event);
+    const OwnerAnswer submitted =
+      scene.AskIdentity(Encoding::AskSubmit{{.record = removal.event, .signatures = scene.house.rootKeys[0].Sign(name)}});
+    Assert::IsTrue(submitted.outcome == Outcome::Done);
+    scene.RequireNoSecondAdding(device, Encoding::KeysStanding::Removed, Encoding::ServiceDetail::DeviceWasRemoved);
+  }
+
+  TEST_METHOD(AMachineThatIsNoDeviceMakesNewKeysWhenAsked)
+  {
+    // The way on for a machine whose keys no device adds again. The new keys are kept in place of the old ones, and the
+    // broker ends to start again as the machine with those.
+    Scene scene;
+    scene.Start();
+    // A device's keys are named by its log. It makes none here.
+    Assert::IsTrue(scene.Ask(scene.approver, Encoding::AskNewKeys{}).outcome == Outcome::Rejected);
+    // And not while the old keys are shown to a device that was asked to add them.
+    scene.Join(scene.approver, scene.Open());
+    Assert::IsTrue(scene.Ask(scene.joiner, Encoding::AskNewKeys{}).outcome == Outcome::Busy);
+    static_cast<void>(scene.machine.RunUntil([] { return false; }, BrokerCore::PAIRING_NANOSECONDS + SECOND));
+
+    const Bytes before = scene.JoinerStore().brokerValues.at(Encoding::KEPT_MACHINE_KEYS);
+    static_cast<void>(scene.Done<Encoding::NewKeysMade>(scene.joiner, Encoding::AskNewKeys{}));
+    const Bytes after = scene.JoinerStore().brokerValues.at(Encoding::KEPT_MACHINE_KEYS);
+    const auto keys = Encoding::ReadMachineKeys(after);
+    Assert::IsTrue(keys.has_value() && after != before, L"the store does not hold new keys for the machine");
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }),
+                   L"the broker goes on with the old keys");
+    Assert::IsTrue(scene.machine.At(scene.joiner).exitStatus == BrokerCore::EXIT_RENEWED);
+    Assert::IsFalse(scene.JoinerStore().brokerValues.contains(Encoding::KEPT_DEVICE_KEYS));
   }
 
   TEST_METHOD(SomebodyInTheMiddleFailsTo)

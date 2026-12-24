@@ -316,6 +316,9 @@ struct RecoveredDevice
   std::uint64_t generation = 0;         // of the manifest that is used
   std::uint64_t takenAtNanoseconds = 0; // when that backup was made, by that device's time
   bool isProven = false;                // the manifest is a signed link of the device's chain, at or below any cut
+  /// How many records of the recovery key's locks that manifest names (ADR-137). None: this device backed up no lock,
+  /// and if no other did, what was encrypted for the lost devices alone does not open again.
+  std::uint32_t lockRecordCount = 0;
 
   bool operator==(const RecoveredDevice&) const = default;
 };
@@ -335,8 +338,12 @@ struct RecoveryState
   /// backed up above the suspension is not read, and the backup is not called verified while one of them has more there:
   /// a suspension is any device's word, and the person lifts it or goes on without.
   std::vector<Crypto::Hash256> suspended;
-  /// The backup node held more copies of the recovery key's locks than this machine reads or keeps (ADR-136): the lock
-  /// that opens may be among those left out. Nobody signs a lock, so anyone who may write to the node can cause this.
+  /// How many records of the recovery key's locks came with backups that are proven, once there is a verdict
+  /// (ADR-137). None: no lost device backed up a lock, or none of those backups is proven, and the recovery key does
+  /// not open here.
+  std::uint32_t lockRecordCount = 0;
+  /// More such records came than this device keeps: the lock that opens may be among those left out. It takes more
+  /// lost devices with locks than a household has.
   bool areLocksCut = false;
 
   bool operator==(const RecoveryState&) const = default;
@@ -349,14 +356,42 @@ struct ShownLock
   LockSecretKind kind = LockSecretKind::SecurityKeyAfterPin;
   Crypto::Hash256 salt{};
   bool isOfRootKey = false; // the key is a root key as the log stands
+  /// The device whose record the lock is in (ADR-137): another home device that told this one its locks, or on a
+  /// device that came back a lost device whose backup brought it. None for a lock this device made or opened itself.
+  /// Another device's locks are that device's word and nobody else's: a device in other hands can bring locks that open
+  /// nothing.
+  std::optional<Crypto::Hash256> ofDevice;
 
   bool operator==(const ShownLock&) const = default;
+};
+
+/// The device's own locks, all that other home devices told and all that the lost devices' backups brought: room for
+/// every one, so that none is hidden behind those of a device in other hands.
+inline constexpr std::size_t SHOWN_LOCKS_MAX = RECOVERY_KEY_LOCKS_MAX * (1 + TOLD_LOCKS_DEVICES_MAX + RESTORED_LOCK_RECORDS_MAX);
+
+/// How many of the epochs that are left are named to the person. The count is of all of them.
+inline constexpr std::size_t EPOCHS_LEFT_SHOWN_MAX = 16;
+
+/// An epoch whose key this device has not: content under it does not open here (ADR-137).
+struct EpochLeft
+{
+  Crypto::Hash256 object{};
+  Crypto::Hash256 epoch{};
+
+  bool operator==(const EpochLeft&) const = default;
 };
 
 struct RecoveryKeyState
 {
   bool isOpen = false;
-  std::vector<ShownLock> locks; // in the order the device keeps them
+  std::vector<ShownLock> locks; // the device's own in the order it keeps them, then those that backups brought
+  /// What the device's last whole look through its store found: the epochs it has no key of, after it wrapped for
+  /// itself what the open recovery key let it. Counted anew at a start of a device that came back, and after every
+  /// opening. Not counted yet: both false and nothing listed.
+  bool areEpochsCounted = false;
+  bool isLookingAtEpochs = false;    // a look is under way, and the count is of the one before
+  std::uint64_t epochsLeftCount = 0; // of all of them
+  std::vector<EpochLeft> epochsLeft; // the first of them, at most EPOCHS_LEFT_SHOWN_MAX
 
   bool operator==(const RecoveryKeyState&) const = default;
 };

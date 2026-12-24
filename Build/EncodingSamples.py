@@ -50,7 +50,7 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "ServedMachines", "BackupRequest", "BackupResult",
            "BackupRecord", "BackupHead", "BackupQuestion", "BackupAnswer", "BackupBook", "RecoveryNote",
            "RecoveryKeyLocks",
-           "EffectOrder", "ExportDecision", "ExportPermit", "EffectApproval", "JournalEntry", "SpendingTotal", "JournalStart"]
+           "EffectOrder", "ExportDecision", "ExportPermit", "EffectApproval", "JournalEntry", "SpendingTotal", "JournalStart", "ToldLocks"]
 
 
 def u8(value):
@@ -369,11 +369,14 @@ def broker_records():
     ("PeerBackupAnswer", "PeerAnswer", VERSION + u8(8) + sized(b"\x63")),
     ("PeerAddresses", "PeerRequest", VERSION + u8(9) + listed([name(0x21) + bytes(10) + b"\xff\xff\x0a\x00\x00\x02" + u16(4100)])),
     ("PeerAddressesTaken", "PeerAnswer", VERSION + u8(9)),
-    # A storage node and a device are introduced (ADR-131). The kinds move up by one when the exchange of locks is in.
-    ("IntroductionCommit", "PeerRequest", VERSION + u8(10) + u32(87_654_321) + name(0x75)),
-    ("IntroductionOpen", "PeerRequest", VERSION + u8(11) + PAIR + name(0x76) + u8(2) + name(0x77)),
-    ("IntroductionChallenge", "PeerAnswer", VERSION + u8(10) + PAIR + name(0x78)),
-    ("IntroductionOpened", "PeerAnswer", VERSION + u8(11)),
+    ("PeerLocks", "PeerRequest", VERSION + u8(10) + sized(b"\x64\x65")),
+    ("PeerLocksTaken", "PeerAnswer", VERSION + u8(10)),
+    ("PeerLocksNotTaken", "PeerAnswer", VERSION + u8(11)),
+    # A storage node and a device are introduced (ADR-131). The eleventh answer is the other answer about the locks.
+    ("IntroductionCommit", "PeerRequest", VERSION + u8(11) + u32(87_654_321) + name(0x75)),
+    ("IntroductionOpen", "PeerRequest", VERSION + u8(12) + PAIR + name(0x76) + u8(2) + name(0x77)),
+    ("IntroductionChallenge", "PeerAnswer", VERSION + u8(12) + PAIR + name(0x78)),
+    ("IntroductionOpened", "PeerAnswer", VERSION + u8(13)),
   ]
 
 
@@ -391,13 +394,17 @@ def owner_records():
     ("JoinAt", "PairingRequest", VERSION + u8(3) + bytes(15) + u8(1) + u16(4100) + u32(12_345_678)),
     ("PairingIsOpen", "PairingResult", VERSION + u8(1) + u32(12_345_678)),
     ("ConfirmJoin", "PairingRequest", VERSION + u8(4) + u32(654_321)),
-    ("CodeMatches", "PairingResult", VERSION + u8(2) + u8(1) + u8(1) + PAIR + PAIR + u32(654_321) + u8(0)),
-    ("CodeMatchesADevice", "PairingResult", VERSION + u8(2) + u8(1) + u8(1) + PAIR + PAIR + u32(654_321) + u8(1) + name(0x31)),
+    ("CodeMatches", "PairingResult", VERSION + u8(2) + u8(1) + u8(1) + PAIR + PAIR + u32(654_321) + u8(0) + u8(1)),
+    ("CodeMatchesADevice", "PairingResult", VERSION + u8(2) + u8(1) + u8(1) + PAIR + PAIR + u32(654_321) + u8(1) + name(0x31) + u8(2)),
+    ("CodeMatchesARemovedDevice", "PairingResult",
+     VERSION + u8(2) + u8(1) + u8(1) + PAIR + PAIR + u32(654_321) + u8(1) + name(0x31) + u8(4)),
     ("CodeMismatch", "PairingResult", VERSION + u8(2) + u8(2) + u8(0)),
     ("JoinBegun", "PairingResult", VERSION + u8(3)),
     ("JoinConfirmed", "PairingResult", VERSION + u8(4) + u8(1)),
     ("AskJoinState", "PairingRequest", VERSION + u8(5)),
     ("JoinStateCodeShown", "PairingResult", VERSION + u8(5) + u8(3) + u32(123_456)),
+    ("AskNewKeys", "PairingRequest", VERSION + u8(6)),
+    ("NewKeysMade", "PairingResult", VERSION + u8(6)),
     ("OwnerAnswerDone", "OwnerAnswer", VERSION + u8(1) + u32(0) + sized(b"\x53")),
     ("OwnerAnswerRefused", "OwnerAnswer", VERSION + u8(10) + u32(208) + sized(b"")),
     ("PrepareAddition", "IdentityRequest", prepare(u8(1) + u8(1) + u8(1) + PAIR + ROOT_ONE)),
@@ -602,7 +609,7 @@ def backup_records(certificate):
   backed_object = name(0x68) + listed([name(0x69), name(0x6A)])
   frontier = listed([name(0x21)])
   manifest = device + generation + optional(name(0x6D)) + link_place(8, 0x61) + u64(START) + frontier \
-    + listed([name(0x76)]) + listed([chain_end]) + listed([backed_object])
+    + listed([name(0x76)]) + listed([chain_end]) + listed([backed_object]) + listed([name(0x7B)])
   # A stretch that does not begin its chain: a change and a key event that the device held, and a call, which no store
   # keeps. Each says the kind that is in its link, and whether it was held.
   stretch = listed([name(0xB1) + u8(LINK_KIND_CHANGE) + u8(1), name(0xB2) + u8(LINK_KIND_KEY_EVENT) + u8(1),
@@ -666,10 +673,12 @@ def recovery_records(address):
   shown = sized(permit) + sized(signature_record(hash_of(KIND_BACKUP_PERMIT, permit)))
   event = key_events()["AddHomeDevice"]
   # A device and the generation and time of its backup, which is proven: in ascending order of the devices' names.
-  devices = listed([name(0x11) + u64(2) + u64(START) + u8(1), name(0x13) + u64(1) + u64(START) + u8(0)])
+  # The first names one record of the recovery key's locks, the second none.
+  devices = listed([name(0x11) + u64(2) + u64(START) + u8(1) + u32(1), name(0x13) + u64(1) + u64(START) + u8(0) + u32(0)])
   # Awaiting the signature, with no trouble, the backup not yet judged and the device to be read-only.
   state = (u8(4) + u8(1) + u8(1) + u8(1) + sized(event) + devices + listed([name(0x13)]) + listed([name(0x13)])
-           + u8(0))
+           + u32(0) + u8(0))
+  locks = VERSION + recovery_key_records()[0][2]
   return [
     ("AskBeginRecovery", "BackupRequest", u8(8) + name(0x61) + group_name(ROOT_ONE) + backup_node + optional(checkpoint_node)),
     ("AskReadBackup", "BackupRequest", u8(9) + listed([shown])),
@@ -679,7 +688,13 @@ def recovery_records(address):
     ("RecoveryBegun", "BackupResult", u8(6) + listed([sized(permit)])),
     ("RecoveryStateShown", "BackupResult", u8(7) + state),
     # Each node with its permission, the verdict NotYet, and read-only.
-    ("NoteOfARecovery", "RecoveryNote", backup_node + shown + optional(checkpoint_node + shown) + u8(1) + u8(1) + u8(0)),
+    ("NoteOfARecovery", "RecoveryNote",
+     backup_node + shown + optional(checkpoint_node + shown) + u8(1) + u8(1) + listed([]) + u8(0)),
+    # Verified and no longer read-only, with the locks two lost devices backed up, the first of them two records.
+    ("NoteWithLocks", "RecoveryNote",
+     backup_node + shown + optional(None) + u8(2) + u8(0)
+     + listed([name(0x11) + u64(2) + sized(locks), name(0x11) + u64(2) + sized(locks), name(0x13) + u64(7) + sized(locks)])
+     + u8(0)),
   ] + recovery_key_records()
 
 
@@ -690,16 +705,21 @@ def recovery_key_records():
   first, second = group_name(ROOT_ONE) , group_name(ROOT_TWO)
   low, high = sorted([first, second])
   secret = sized(bytes([0x5E]) * 32)
+  locks = name(0x61) + name(0x62) + listed([low + u8(1) + name(0x31) + sealed, high + u8(2) + name(0x32) + sealed])
   return [
-    ("LocksOfTwoRootKeys", "RecoveryKeyLocks",
-     name(0x61) + name(0x62) + listed([low + u8(1) + name(0x31) + sealed, high + u8(2) + name(0x32) + sealed])),
+    ("LocksOfTwoRootKeys", "RecoveryKeyLocks", locks),
     ("NoLocks", "RecoveryKeyLocks", name(0x61) + name(0x62) + listed([])),
+    # What two other home devices told this one they hold, in ascending order of the devices.
+    ("LocksOfTwoTellers", "ToldLocks", listed([name(0x11) + sized(VERSION + locks), name(0x13) + sized(VERSION + locks)])),
+    ("NoToldLocks", "ToldLocks", listed([])),
     ("AskRecoveryKeyState", "BackupRequest", u8(13)),
     ("AskUnlockRecoveryKey", "BackupRequest", u8(14) + first + u8(1) + secret),
     ("AskLockRecoveryKey", "BackupRequest", u8(15) + first + u8(2) + name(0x33) + secret),
     ("AskForgetRecoveryKey", "BackupRequest", u8(16)),
     ("RecoveryKeyStateShown", "BackupResult",
-     u8(8) + u8(1) + listed([low + u8(1) + name(0x31) + u8(1), high + u8(2) + name(0x32) + u8(0)])),
+     u8(8) + u8(1) + listed([low + u8(1) + name(0x31) + u8(1) + optional(None),
+                             high + u8(2) + name(0x32) + u8(0) + optional(name(0x11))])
+     + u8(1) + u8(0) + u64(3) + listed([name(0x68) + name(0xA2)])),
     # A node and a device are introduced by a code (ADR-131): two requests at the node, two at the device.
     ("AskOpenIntroduction", "BackupRequest", u8(17)),
     ("AskTypeIntroductionCode", "BackupRequest", u8(18) + u32(123_456) + optional(None)),
