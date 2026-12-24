@@ -76,6 +76,15 @@ std::expected<FixtureOptions, std::string_view> ReadFixtureOptions(std::string_v
     {
       return std::unexpected("a double quote is not closed, or something follows it at once");
     }
+    if (option == "--both-ways")
+    {
+      if (options.isBothWays)
+      {
+        return std::unexpected("there is an option that is unknown, or given twice");
+      }
+      options.isBothWays = true;
+      continue;
+    }
     SkipSpaces(_commandLine);
     if (_commandLine.empty() || !TakeWord(_commandLine, value) || value.empty())
     {
@@ -113,7 +122,147 @@ std::expected<FixtureOptions, std::string_view> ReadFixtureOptions(std::string_v
   {
     return std::unexpected("--center and --edge are two folders");
   }
+  if (options.isBothWays && options.callerComponent.empty())
+  {
+    return std::unexpected("--both-ways needs --caller");
+  }
   options.seed = *seed;
+  options.issuedAtSeconds = issuedAt.value_or(0);
+  return options;
+}
+
+namespace
+{
+
+[[nodiscard]] std::optional<Encoding::PeerAddress> ReadHexAddress(std::string_view _text) noexcept
+{
+  constexpr std::size_t DIGIT_COUNT = 32;
+  if (_text.size() < DIGIT_COUNT + 2 || _text[DIGIT_COUNT] != ':')
+  {
+    return std::nullopt;
+  }
+  Encoding::PeerAddress address;
+  for (std::size_t index = 0; index != DIGIT_COUNT; ++index)
+  {
+    const char digit = _text[index];
+    const int value = digit >= '0' && digit <= '9' ? digit - '0' : digit >= 'a' && digit <= 'f' ? digit - 'a' + 10 : -1;
+    if (value < 0)
+    {
+      return std::nullopt;
+    }
+    address.ipv6[index / 2] = static_cast<std::uint8_t>(address.ipv6[index / 2] * 16 + value);
+  }
+  const auto number = ReadNumber(_text.substr(DIGIT_COUNT + 1));
+  if (!number || *number == 0 || *number > 0xFFFF)
+  {
+    return std::nullopt;
+  }
+  address.portNumber = static_cast<std::uint16_t>(*number);
+  return address;
+}
+
+[[nodiscard]] std::optional<StandInRole> ReadRole(std::string_view _text) noexcept
+{
+  if (_text == "backup-node")
+  {
+    return StandInRole::BackupNode;
+  }
+  if (_text == "checkpoint-node")
+  {
+    return StandInRole::CheckpointNode;
+  }
+  if (_text == "center")
+  {
+    return StandInRole::Center;
+  }
+  return _text == "recover" ? std::optional(StandInRole::Recover) : std::nullopt;
+}
+
+} // namespace
+
+bool IsStandInCommandLine(std::string_view _commandLine) noexcept
+{
+  SkipSpaces(_commandLine);
+  return _commandLine.starts_with("--stand-in ") || _commandLine.starts_with("--changes ");
+}
+
+std::expected<StandInOptions, std::string_view> ReadStandInOptions(std::string_view _commandLine) noexcept
+{
+  StandInOptions options;
+  std::optional<std::uint64_t> seed;
+  std::optional<std::uint64_t> issuedAt;
+  bool isListing = false;
+  for (SkipSpaces(_commandLine); !_commandLine.empty(); SkipSpaces(_commandLine))
+  {
+    std::string_view option;
+    std::string_view value;
+    if (!TakeWord(_commandLine, option))
+    {
+      return std::unexpected("a double quote is not closed, or something follows it at once");
+    }
+    SkipSpaces(_commandLine);
+    if (_commandLine.empty() || !TakeWord(_commandLine, value) || value.empty())
+    {
+      return std::unexpected("each option is followed by its value");
+    }
+    if (option == "--seed" || option == "--time")
+    {
+      std::optional<std::uint64_t>& number = option == "--seed" ? seed : issuedAt;
+      const auto read = ReadNumber(value);
+      if (number || !read)
+      {
+        return std::unexpected("--seed and --time are each given once, as a number");
+      }
+      number = read;
+    }
+    else if (option == "--stand-in")
+    {
+      const bool isGiven = options.role.has_value();
+      options.role = ReadRole(value);
+      if (isGiven || !options.role)
+      {
+        return std::unexpected("--stand-in is given once: backup-node, checkpoint-node, center or recover");
+      }
+    }
+    else if (option == "--backup" || option == "--checkpoint")
+    {
+      auto& address = option == "--backup" ? options.backupAddress : options.checkpointAddress;
+      const bool isGiven = address.has_value();
+      address = ReadHexAddress(value);
+      if (isGiven || !address)
+      {
+        return std::unexpected("--backup and --checkpoint are each given once, as 32 hexadecimal digits, a colon and a port");
+      }
+    }
+    else
+    {
+      isListing = isListing || option == "--changes";
+      std::string* const path = option == "--installation" || option == "--changes" ? &options.installationFolder
+                                : option == "--merge"                               ? &options.mergeComponent
+                                : option == "--central"                             ? &options.centralComponent
+                                : option == "--caller"                              ? &options.callerComponent
+                                                                                    : nullptr;
+      if (path == nullptr || !path->empty())
+      {
+        return std::unexpected("there is an option that is unknown, or given twice");
+      }
+      *path = value;
+    }
+  }
+  if (isListing != !options.role || options.installationFolder.empty())
+  {
+    return std::unexpected("one of --changes and --stand-in is given, with its folder");
+  }
+  if (options.role && (!seed || !issuedAt || *issuedAt == 0 || options.mergeComponent.empty() || options.centralComponent.empty()))
+  {
+    return std::unexpected("--stand-in needs --installation, --seed, --time, --merge and --central");
+  }
+  const bool isNode = options.role == StandInRole::BackupNode || options.role == StandInRole::CheckpointNode;
+  if (options.role && !isNode && (!options.backupAddress || !options.checkpointAddress))
+  {
+    return std::unexpected("this role needs --backup and --checkpoint");
+  }
+  options.seed = seed.value_or(0);
   options.issuedAtSeconds = issuedAt.value_or(0);
   return options;
 }

@@ -138,9 +138,11 @@
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="ChannelTests.cpp" />
+    <ClCompile Include="InputQueueTests.cpp" />
     <ClCompile Include="PortTests.cpp" />
     <ClCompile Include="ProcessTests.cpp" />
     <ClCompile Include="UdpTests.cpp" />
+    <ClCompile Include="WindowTests.cpp" />
     <ClCompile Include="StoreLogTests.cpp" />
     <ClCompile Include="StoreTests.cpp" />
   </ItemGroup>
@@ -148,6 +150,7 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="SimulatedDisk.h" />
     <ClInclude Include="StoreContract.h" />
+    <ClInclude Include="WindowContract.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Platform\Platform.vcxproj">

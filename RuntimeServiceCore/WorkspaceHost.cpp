@@ -1,0 +1,1440 @@
+// RuntimeServiceCore/WorkspaceHost.cpp
+#include "pch.h"
+#include "RuntimeServiceCore/WorkspaceHost.h"
+
+#include "Crypto/HashKind.h"
+#include "Drawing/Geometry.h"
+#include "Drawing/Utf8.h"
+#include "Encoding/AppManifest.h"
+#include "Encoding/Change.h"
+#include "Ipc/Frame.h"
+#include "PCode/Outcome.h"
+#include "Views/SigningText.h"
+#include "WorkspaceCore/Entries.h"
+#include "WorkspaceCore/Names.h"
+#include "WorkspaceCore/Tasks.h"
+
+#include <algorithm>
+#include <iterator>
+#include <tuple>
+#include <string>
+#include <utility>
+#include <variant>
+
+namespace Neuron::RuntimeServiceCore
+{
+namespace
+{
+
+using Views::ShownState;
+using Views::StateKind;
+
+constexpr std::uint64_t RETRY_NANOSECONDS = 5'000'000'000;
+constexpr std::uint64_t DAY_NANOSECONDS = std::uint64_t{24} * 3600 * 1'000'000'000;
+/// How long an object may run on a device by one decision, or on a node by one approval. The person sees the day.
+constexpr std::uint64_t HOSTED_NANOSECONDS = 30 * DAY_NANOSECONDS;
+/// What one screen shows and keeps up to date (AGENTS.md R16).
+constexpr std::size_t SHOWN_OBJECTS_MAX = 4096;
+
+template <class Results, class Answer> [[nodiscard]] Results* DoneIn(std::optional<Answer>& _answer) noexcept
+{
+  return _answer && _answer->outcome == PCode::Outcome::Done && _answer->results ? std::get_if<Results>(&*_answer->results) : nullptr;
+}
+
+/// Why something was not done, for a person.
+[[nodiscard]] std::string RefusalWords(PCode::Outcome _outcome, std::uint32_t _detail) noexcept
+{
+  using Encoding::ServiceDetail;
+  switch (static_cast<ServiceDetail>(_detail))
+  {
+  case ServiceDetail::ViewNotFresh:
+    return "This device has not heard from your other devices lately. Let it sync first.";
+  case ServiceDetail::NobodySitsHere:
+    return "Only a device that someone sits at may do that.";
+  case ServiceDetail::IdentityContested:
+    return "Your root keys contradict each other. Settle that first: nothing either of them signs counts now.";
+  case ServiceDetail::NotDecidedHere:
+    return "Another device of yours decides that. Do it there.";
+  case ServiceDetail::ApprovalNeeded:
+    return "That takes an approval with a root key.";
+  case ServiceDetail::TaskSensitive:
+    return "The task is sensitive, and a rented machine never works on one.";
+  case ServiceDetail::AlreadyEnded:
+    return "That was ended for good. Ask for it anew.";
+  case ServiceDetail::EventSpent:
+    return "Something else was decided about that device meanwhile. Look at how it stands now.";
+  case ServiceDetail::NotHere:
+    return "That is not on this device.";
+  case ServiceDetail::DeviceUnknown:
+    return "That is none of your devices.";
+  case ServiceDetail::NoRoom:
+    return "There is no room left on this device.";
+  case ServiceDetail::NoWrap:
+    return "One of your devices has no key that this can be encrypted for.";
+  default:
+    break;
+  }
+  if (_outcome == PCode::Outcome::TimedOut)
+  {
+    return "No answer came. Look whether it was done before you ask again.";
+  }
+  return Views::Filled("It was refused ({}, {}).", {std::to_string(static_cast<std::uint32_t>(_outcome)), std::to_string(_detail)});
+}
+
+} // namespace
+
+WorkspaceHost::WorkspaceHost(RootKeySigner* _signer) noexcept
+  : m_signer(_signer),
+    m_reader(m_calls, [this](const Crypto::Hash256& _object) { OnObject(_object); })
+{
+}
+
+const Views::ShownWorkspace& WorkspaceHost::Shown() const noexcept
+{
+  return m_shown;
+}
+
+// ── What comes in ──
+
+void WorkspaceHost::OnScreen(const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  m_hasScreen = true;
+  m_isPictureOut = false;
+  m_isDirty = true;
+  if (!std::exchange(m_hasStarted, true))
+  {
+    AskDevices();
+    List();
+  }
+}
+
+void WorkspaceHost::OnScreenGone() noexcept
+{
+  m_hasScreen = false;
+  // Nobody can see it any more, so it is not answered.
+  m_question.reset();
+  m_view.CloseApp();
+  m_app.Follow(std::nullopt, {}, m_lastPicture + 1);
+}
+
+void WorkspaceHost::OnScreenCall(std::uint64_t _call, std::span<const std::uint8_t> _record, const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  const auto request = Encoding::ReadScreenToRuntime(_record);
+  const auto* taken = request ? std::get_if<Encoding::TakeInput>(&*request) : nullptr;
+  Encoding::ScreenToRuntimeAnswer answer{.outcome = PCode::Outcome::Rejected, .detail = 0, .results = std::nullopt};
+  if (taken != nullptr)
+  {
+    answer = {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::InputTaken{}};
+  }
+  m_calls.Answer(Neighbor::Screen, _call, Encoding::WriteScreenToRuntimeAnswer(answer).value_or(std::vector<std::uint8_t>{}));
+  if (taken != nullptr)
+  {
+    TakeInput(*taken);
+  }
+}
+
+void WorkspaceHost::OnAnswer(std::uint64_t _tag, std::span<const std::uint8_t> _record, const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  m_calls.OnAnswer(_tag, _record);
+}
+
+void WorkspaceHost::OnCallEnded(std::uint64_t _tag, const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  m_calls.OnCallEnded(_tag);
+}
+
+void WorkspaceHost::OnNotice(Neighbor _from, std::span<const std::uint8_t> _record, const Moment& _now) noexcept
+{
+  if (!m_hasStarted)
+  {
+    return;
+  }
+  m_calls.SetNow(_now);
+  if (_from == Neighbor::Broker)
+  {
+    // The body of a call is not read for this. The core does that.
+    const auto request = Encoding::ReadBrokerToRuntime(_record);
+    if (request && std::holds_alternative<Encoding::ViewChanged>(*request))
+    {
+      AskDevices();
+      AskAboutTasks();
+      m_reader.OnViewChanged();
+    }
+    return;
+  }
+  const auto request = Encoding::ReadStoreToRuntime(_record);
+  if (!request)
+  {
+    return;
+  }
+  const auto* changed = std::get_if<Encoding::ObjectChanged>(&*request);
+  const auto* synced = std::get_if<Encoding::SyncStateChanged>(&*request);
+  if (changed == nullptr && synced == nullptr)
+  {
+    return;
+  }
+  const Crypto::Hash256 object = changed != nullptr ? changed->object : synced->object;
+  if (changed != nullptr && !m_reader.IsOpen(object))
+  {
+    List(); // it may be another one, made while the devices were apart
+  }
+  if (changed != nullptr)
+  {
+    OnWrittenHere(object);
+  }
+  else
+  {
+    AskSyncAgain(object);
+  }
+}
+
+void WorkspaceHost::OnWrittenHere(const Crypto::Hash256& _object) noexcept
+{
+  AskSyncAgain(_object);
+  m_reader.OnObjectChanged(_object); // nothing, unless it is one that is read here
+}
+
+void WorkspaceHost::OnKeptIntents(std::span<const KeptIntentRecord* const> _records) noexcept
+{
+  std::map<Crypto::Hash256, KeptCounts> counts;
+  for (const KeptIntentRecord* record : _records)
+  {
+    if (record->state == KeptState::Pending)
+    {
+      ++counts[record->object].pending;
+    }
+    else if (record->state == KeptState::Resolved && record->outcome == PCode::Outcome::NeedsChecking)
+    {
+      ++counts[record->capability.object].needsChecking;
+    }
+  }
+  if (counts == m_keptCounts)
+  {
+    return;
+  }
+  m_keptCounts = std::move(counts);
+  if (m_hasStarted)
+  {
+    Gather();
+  }
+}
+
+void WorkspaceHost::OnAppsWithViews(std::vector<Crypto::Hash256> _apps) noexcept
+{
+  if (_apps != m_appsWithViews)
+  {
+    m_appsWithViews = std::move(_apps);
+    if (m_hasStarted)
+    {
+      Gather();
+    }
+  }
+}
+
+void WorkspaceHost::OnViewShown(ViewShown _shown) noexcept
+{
+  m_isDirty = m_app.OnShown(std::move(_shown)) || m_isDirty;
+}
+
+void WorkspaceHost::OnViewEnded(const ViewEnded& _ended) noexcept
+{
+  if (m_app.OnEnded(_ended))
+  {
+    m_view.CloseApp();
+    m_view.Say("The app ended by itself.", false);
+    m_isDirty = true;
+  }
+}
+
+std::vector<ViewCommand> WorkspaceHost::TakeViewCommands() noexcept
+{
+  return m_app.TakeCommands();
+}
+
+void WorkspaceHost::OnTime(const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  m_reader.OnTime();
+  if (m_retryAtNanoseconds != 0 && m_retryAtNanoseconds <= _now.monotonicNanoseconds)
+  {
+    m_retryAtNanoseconds = 0;
+    AskDevices();
+    AskAboutTasks();
+    if (!m_isListed)
+    {
+      List();
+    }
+    for (auto& [object, sync] : m_sync)
+    {
+      AskSyncOf(object);
+    }
+  }
+}
+
+std::uint64_t WorkspaceHost::NextDeadlineNanoseconds() const noexcept
+{
+  const std::uint64_t reader = m_reader.NextDeadlineNanoseconds();
+  return m_retryAtNanoseconds == 0 ? reader : std::min(reader, m_retryAtNanoseconds);
+}
+
+std::vector<Output> WorkspaceHost::TakeOutputs() noexcept
+{
+  Show();
+  return m_calls.TakeOutputs();
+}
+
+// ── What there is ──
+
+void WorkspaceHost::AskIdentity(const Encoding::IdentityRequest& _request, OnIdentity _then) noexcept
+{
+  const auto body = Encoding::WriteIdentityRequest(_request);
+  const auto request =
+    Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Identity, .body = body.value_or(std::vector<std::uint8_t>{})});
+  m_calls.AskBroker(
+    Encoding::OwnerAsks{.request = request.value_or(std::vector<std::uint8_t>{})},
+    [then = std::move(_then)](std::optional<Encoding::RuntimeToBrokerAnswer>&& _answer)
+    {
+      const auto* carried = DoneIn<Encoding::OwnerAnswered>(_answer);
+      const auto answer =
+        carried != nullptr ? Encoding::ReadOwnerAnswer(carried->answer) : std::unexpected(Encoding::EncodingFault::Truncated);
+      if (!answer)
+      {
+        then({.outcome = _answer ? _answer->outcome : PCode::Outcome::TimedOut, .detail = _answer ? _answer->detail : 0, .body = {}},
+             nullptr);
+        return;
+      }
+      const auto result = Encoding::ReadIdentityResult(answer->body);
+      then(*answer, answer->outcome == PCode::Outcome::Done && result ? &*result : nullptr);
+    });
+}
+
+void WorkspaceHost::AskTask(const Encoding::TaskRequest& _request, OnTask _then) noexcept
+{
+  const auto body = Encoding::WriteTaskRequest(_request);
+  const auto request =
+    Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Tasks, .body = body.value_or(std::vector<std::uint8_t>{})});
+  m_calls.AskBroker(
+    Encoding::OwnerAsks{.request = request.value_or(std::vector<std::uint8_t>{})},
+    [then = std::move(_then)](std::optional<Encoding::RuntimeToBrokerAnswer>&& _answer)
+    {
+      const auto* carried = DoneIn<Encoding::OwnerAnswered>(_answer);
+      const auto answer =
+        carried != nullptr ? Encoding::ReadOwnerAnswer(carried->answer) : std::unexpected(Encoding::EncodingFault::Truncated);
+      if (!answer)
+      {
+        then({.outcome = _answer ? _answer->outcome : PCode::Outcome::TimedOut, .detail = _answer ? _answer->detail : 0, .body = {}},
+             nullptr);
+        return;
+      }
+      const auto result = Encoding::ReadTaskAnswer(answer->body);
+      then(*answer, answer->outcome == PCode::Outcome::Done && result ? &*result : nullptr);
+    });
+}
+
+void WorkspaceHost::AskDevices() noexcept
+{
+  if (std::exchange(m_isAskingDevices, true))
+  {
+    m_areDevicesStale = true;
+    return;
+  }
+  m_areDevicesStale = false;
+  AskIdentity(Encoding::AskDevices{},
+              [this](const Encoding::OwnerAnswer& /*answer*/, const Encoding::IdentityResult* _result)
+              {
+                m_isAskingDevices = false;
+                if (const auto* known = _result != nullptr ? std::get_if<Encoding::DevicesKnown>(_result) : nullptr)
+                {
+                  const bool isOther = m_devices != *known;
+                  m_devices = *known;
+                  if (isOther)
+                  {
+                    for (auto& [object, sync] : m_sync)
+                    {
+                      sync.isStale = true;
+                    }
+                    Gather();
+                  }
+                }
+                else
+                {
+                  m_retryAtNanoseconds = m_calls.Now().monotonicNanoseconds + RETRY_NANOSECONDS;
+                }
+                if (m_areDevicesStale)
+                {
+                  AskDevices();
+                }
+              });
+}
+
+void WorkspaceHost::List() noexcept
+{
+  if (std::exchange(m_isListing, true))
+  {
+    m_hasUnlisted = true;
+    return;
+  }
+  m_hasUnlisted = false;
+  ListAfter(WorkspaceCore::WORKSPACE_OBJECT_TYPE, std::nullopt);
+}
+
+void WorkspaceHost::ListAfter(std::uint32_t _objectType, const std::optional<Crypto::Hash256>& _after) noexcept
+{
+  m_calls.AskStore(Encoding::ListObjects{.objectType = _objectType, .after = _after},
+                   [this, _objectType](std::optional<Encoding::RuntimeToStoreAnswer>&& _answer)
+                   {
+                     const auto* listed = DoneIn<Encoding::ObjectsListed>(_answer);
+                     if (listed == nullptr)
+                     {
+                       m_isListing = false;
+                       m_retryAtNanoseconds = m_calls.Now().monotonicNanoseconds + RETRY_NANOSECONDS;
+                       return;
+                     }
+                     const bool isWorkspace = _objectType == WorkspaceCore::WORKSPACE_OBJECT_TYPE;
+                     std::set<Crypto::Hash256>& found = isWorkspace ? m_candidates : m_foundTasks;
+                     for (const Crypto::Hash256& object : listed->objects)
+                     {
+                       if (found.size() < SHOWN_OBJECTS_MAX && found.insert(object).second && !m_reader.IsOpen(object))
+                       {
+                         m_reader.Open(object, isWorkspace ? ReadContent::Yes : ReadContent::No);
+                       }
+                     }
+                     if (!listed->isLast && !listed->objects.empty())
+                     {
+                       ListAfter(_objectType, Crypto::Hash256(listed->objects.back()));
+                       return;
+                     }
+                     if (isWorkspace)
+                     {
+                       ListAfter(Encoding::TASK_OBJECT_TYPE, std::nullopt);
+                       return;
+                     }
+                     m_isListing = false;
+                     m_isListed = true;
+                     Gather();
+                     if (m_hasUnlisted)
+                     {
+                       List();
+                     }
+                   });
+}
+
+void WorkspaceHost::AskAboutTasks() noexcept
+{
+  if (m_askedTasks.empty())
+  {
+    return;
+  }
+  if (std::exchange(m_isAskingTasks, true))
+  {
+    m_areTasksStale = true;
+    return;
+  }
+  m_areTasksStale = false;
+  AskTask(Encoding::AskTasks{.tasks = m_askedTasks},
+          [this](const Encoding::OwnerAnswer& /*answer*/, const Encoding::TaskAnswer* _result)
+          {
+            m_isAskingTasks = false;
+            if (const auto* known = _result != nullptr ? std::get_if<Encoding::TasksKnown>(_result) : nullptr)
+            {
+              m_tasks.clear();
+              for (const Encoding::KnownTask& task : known->tasks)
+              {
+                m_tasks.emplace(task.task, task);
+              }
+              m_hostings = known->hostings;
+              Gather();
+            }
+            else
+            {
+              m_retryAtNanoseconds = m_calls.Now().monotonicNanoseconds + RETRY_NANOSECONDS;
+            }
+            if (m_areTasksStale)
+            {
+              AskAboutTasks();
+            }
+          });
+}
+
+void WorkspaceHost::AskSyncAgain(const Crypto::Hash256& _object) noexcept
+{
+  if (const auto sync = m_sync.find(_object); sync != m_sync.end())
+  {
+    sync->second.isStale = true;
+    AskSyncOf(_object);
+  }
+}
+
+void WorkspaceHost::AskSyncOf(const Crypto::Hash256& _object) noexcept
+{
+  SyncFacts& sync = m_sync[_object];
+  const ReadObjectState* state = m_reader.StateOf(_object);
+  if (sync.isAsked || !sync.isStale || !m_devices || state == nullptr || !state->creation)
+  {
+    return;
+  }
+  // Every home device is to have it. What a cache or a node lacks is as it should be.
+  std::vector<Crypto::Hash256> devices;
+  for (const Encoding::KnownDevice& device : m_devices->devices)
+  {
+    if (device.role == Encoding::DeviceRole::Home && !device.isRemoved && !device.isSuspended && !device.isThisDevice)
+    {
+      devices.push_back(device.device);
+    }
+  }
+  sync.isStale = false;
+  sync.devices = devices;
+  sync.reads.clear();
+  if (devices.empty())
+  {
+    return;
+  }
+  sync.isAsked = true;
+  m_calls.AskStore(Encoding::ReadSyncState{.object = _object, .devices = std::move(devices)},
+                   [this, _object](std::optional<Encoding::RuntimeToStoreAnswer>&& _answer)
+                   {
+                     const auto found = m_sync.find(_object);
+                     if (found == m_sync.end())
+                     {
+                       return;
+                     }
+                     found->second.isAsked = false;
+                     if (const auto* read = DoneIn<Encoding::SyncStateRead>(_answer);
+                         read != nullptr && read->missingCounts.size() == found->second.devices.size())
+                     {
+                       found->second.reads = {*read};
+                       Gather();
+                     }
+                     else
+                     {
+                       found->second.isStale = true;
+                       m_retryAtNanoseconds = m_calls.Now().monotonicNanoseconds + RETRY_NANOSECONDS;
+                       return;
+                     }
+                     AskSyncOf(_object);
+                   });
+}
+
+void WorkspaceHost::OnObject(const Crypto::Hash256& _object) noexcept
+{
+  m_sync[_object].isStale = true;
+  Gather();
+}
+
+bool WorkspaceHost::IsOfYourHands(const Crypto::Hash256& _device) const noexcept
+{
+  return m_devices && std::ranges::any_of(m_devices->devices, [&_device](const Encoding::KnownDevice& _known)
+                                          { return _known.device == _device && _known.role != Encoding::DeviceRole::Node; });
+}
+
+std::vector<Crypto::Hash256> WorkspaceHost::Workspaces() const noexcept
+{
+  struct Candidate
+  {
+    bool isMadeWhereNobodySits = false;
+    Crypto::Hash256 object{};
+    auto operator<=>(const Candidate&) const = default;
+  };
+  std::vector<Candidate> found;
+  for (const Crypto::Hash256& object : m_candidates)
+  {
+    const ReadObjectState* state = m_reader.StateOf(object);
+    // Whoever made it is judged first, by the broker. The order of names is the maker's to choose.
+    if (state == nullptr || m_reader.DocumentOf(object) == nullptr || state->creationVerdict != Encoding::ChangeVerdict::Admitted ||
+        !m_devices)
+    {
+      continue;
+    }
+    if (!IsOfYourHands(state->createdBy))
+    {
+      continue;
+    }
+    const auto maker = std::ranges::find(m_devices->devices, state->createdBy, &Encoding::KnownDevice::device);
+    // One that a removed device made is still read, and nothing new goes there while there is another.
+    found.push_back({.isMadeWhereNobodySits = !maker->isInteractive || maker->isRemoved || maker->isSuspended, .object = object});
+  }
+  std::ranges::sort(found);
+  std::vector<Crypto::Hash256> workspaces;
+  std::ranges::transform(found, std::back_inserter(workspaces), &Candidate::object);
+  return workspaces;
+}
+
+std::vector<Crypto::Hash256> WorkspaceHost::BodiesOf(const Crypto::Hash256& _task) const noexcept
+{
+  std::vector<Crypto::Hash256> bodies;
+  for (const Crypto::Hash256& workspace : Workspaces())
+  {
+    for (const WorkspaceCore::ListedTask& listed : WorkspaceCore::TasksIn(*m_reader.DocumentOf(workspace)))
+    {
+      if (listed.task == _task)
+      {
+        std::ranges::copy_if(listed.bodies, std::back_inserter(bodies),
+                             [&bodies](const auto& _body) { return !std::ranges::contains(bodies, _body); });
+      }
+    }
+  }
+  return bodies;
+}
+
+void WorkspaceHost::AddStates(const Crypto::Hash256& _object, std::vector<ShownState>& _outStates) noexcept
+{
+  const auto add = [&_outStates](const ShownState& _state)
+  {
+    if (!std::ranges::contains(_outStates, _state))
+    {
+      _outStates.push_back(_state);
+    }
+  };
+  if (const auto kept = m_keptCounts.find(_object); kept != m_keptCounts.end())
+  {
+    if (kept->second.pending != 0)
+    {
+      ShownState pending{.kind = StateKind::Pending, .count = kept->second.pending};
+      if (m_devices)
+      {
+        const auto self = std::ranges::find(m_devices->devices, true, &Encoding::KnownDevice::isThisDevice);
+        pending.device = self != m_devices->devices.end() ? self->device : Crypto::Hash256{};
+      }
+      add(pending);
+    }
+    if (kept->second.needsChecking != 0)
+    {
+      add({.kind = StateKind::NeedsChecking, .count = kept->second.needsChecking});
+    }
+  }
+  const ReadObjectState* state = m_reader.StateOf(_object);
+  if (state == nullptr || !state->isRead)
+  {
+    return; // it is being read, which is no state of its own
+  }
+  if (!state->creation || state->missingCount != 0)
+  {
+    add({.kind = StateKind::NotAvailableOffline, .count = state->missingCount});
+  }
+  if (!state->creation)
+  {
+    return;
+  }
+  if (state->heldCount != 0)
+  {
+    add({.kind = StateKind::HeldForReview, .count = state->heldCount});
+  }
+  if (state->unreadableCount != 0)
+  {
+    add({.kind = StateKind::Unreadable, .count = state->unreadableCount});
+  }
+  if (const auto sync = m_sync.find(_object); sync != m_sync.end() && !sync->second.reads.empty())
+  {
+    const std::vector<std::uint64_t>& missing = sync->second.reads.front().missingCounts;
+    for (std::size_t index = 0; index < missing.size(); ++index)
+    {
+      if (missing[index] != 0)
+      {
+        add({.kind = StateKind::NotYetSynced, .count = missing[index], .device = sync->second.devices[index]});
+      }
+    }
+  }
+}
+
+Views::ShownObject WorkspaceHost::ObjectAsShown(const Crypto::Hash256& _object) noexcept
+{
+  Views::ShownObject shown;
+  shown.object = _object;
+  if (const ReadObjectState* state = m_reader.StateOf(_object); state != nullptr && state->creation)
+  {
+    shown.objectType = state->creation->objectType;
+    shown.isActive = state->creation->binding.has_value();
+    shown.hasOnePlace = !std::holds_alternative<Encoding::MergeMode>(state->creation->mode);
+  }
+  for (const Encoding::KnownHosting& hosting : m_hostings)
+  {
+    if (hosting.object == _object)
+    {
+      shown.hostings.push_back(
+        {.host = hosting.host, .expiresAtNanoseconds = hosting.expiresAtNanoseconds, .isByApproval = hosting.approval.has_value()});
+    }
+  }
+  AddStates(_object, shown.states);
+  return shown;
+}
+
+void WorkspaceHost::Gather() noexcept
+{
+  Views::ShownWorkspace shown;
+  shown.appsToOpen = m_appsWithViews;
+  std::set<Crypto::Hash256> used = m_candidates;
+  used.insert(m_foundTasks.begin(), m_foundTasks.end());
+  std::map<Crypto::Hash256, ReadContent> wanted;
+  const std::vector<Crypto::Hash256> workspaces = Workspaces();
+
+  std::map<std::string, std::set<Crypto::Hash256>> names;
+  std::map<Crypto::Hash256, std::vector<Crypto::Hash256>> tasks;
+  for (const Crypto::Hash256& workspace : workspaces)
+  {
+    const WorkspaceCore::MergeDocument& document = *m_reader.DocumentOf(workspace);
+    for (WorkspaceCore::NamedTargets& named : WorkspaceCore::NamesIn(document))
+    {
+      names[std::move(named.name)].insert(named.targets.begin(), named.targets.end());
+    }
+    for (const WorkspaceCore::ListedTask& listed : WorkspaceCore::TasksIn(document))
+    {
+      auto& bodies = tasks[listed.task];
+      bodies.insert(bodies.end(), listed.bodies.begin(), listed.bodies.end());
+    }
+    AddStates(workspace, shown.states);
+  }
+  for (const auto& [name, targets] : names)
+  {
+    shown.names.push_back({.name = name, .targets = {targets.begin(), targets.end()}});
+  }
+
+  for (const Crypto::Hash256& task : m_foundTasks)
+  {
+    const ReadObjectState* state = m_reader.StateOf(task);
+    if (state != nullptr && state->creation && state->creationVerdict == Encoding::ChangeVerdict::Admitted &&
+        IsOfYourHands(state->createdBy))
+    {
+      tasks.try_emplace(task);
+    }
+  }
+  const auto addAll = [](auto& _set, const auto& _some) { _set.insert(_some.begin(), _some.end()); };
+  std::vector<Crypto::Hash256> askedTasks;
+  for (const auto& [task, bodies] : tasks)
+  {
+    if (askedTasks.size() == Encoding::ASKED_TASKS_MAX)
+    {
+      break;
+    }
+    askedTasks.push_back(task);
+    wanted.emplace(task, ReadContent::No);
+    Views::ShownTask one;
+    one.task = task;
+    if (const ReadObjectState* state = m_reader.StateOf(task); state != nullptr && state->creation)
+    {
+      if (const auto* decided = std::get_if<Encoding::DecidedByOneDevice>(&state->creation->mode))
+      {
+        one.decidedBy = decided->device;
+      }
+    }
+    if (const auto known = m_tasks.find(task); known != m_tasks.end())
+    {
+      one.isSensitive = known->second.isSensitive;
+      one.isDecidedHere = known->second.isDecidedHere;
+    }
+    AddStates(task, one.states);
+    std::set<std::string> goals;
+    std::set<Crypto::Hash256> objects;
+    std::map<Crypto::Hash256, Crypto::Hash256> references;
+    std::set<Crypto::Hash256> apps;
+    std::size_t finished = 0;
+    for (const Crypto::Hash256& body : bodies)
+    {
+      wanted.insert_or_assign(body, ReadContent::Yes);
+      AddStates(body, one.states);
+      const WorkspaceCore::MergeDocument* document = m_reader.DocumentOf(body);
+      if (document == nullptr)
+      {
+        continue;
+      }
+      addAll(goals, WorkspaceCore::GoalsOf(*document));
+      addAll(objects, WorkspaceCore::OwnedObjectsOf(*document));
+      addAll(apps, WorkspaceCore::AppsOf(*document));
+      for (const WorkspaceCore::Reference& reference : WorkspaceCore::ReferencesOf(*document))
+      {
+        references.emplace(reference.object, reference.owners.empty() ? Crypto::Hash256{} : reference.owners.front());
+      }
+      finished += WorkspaceCore::IsFinished(*document) ? 1 : 0;
+    }
+    one.goals.assign(goals.begin(), goals.end());
+    one.isFinished = finished != 0 && finished == bodies.size();
+    // What a device may run is shown whether the body lists it or not: the body is only a list for you.
+    for (const Encoding::KnownHosting& hosting : m_hostings)
+    {
+      if (hosting.task == task)
+      {
+        objects.insert(hosting.object);
+      }
+    }
+    for (const Crypto::Hash256& object : objects)
+    {
+      wanted.emplace(object, ReadContent::No);
+      one.objects.push_back(ObjectAsShown(object));
+    }
+    for (const auto& [object, owner] : references)
+    {
+      if (!objects.contains(object))
+      {
+        wanted.emplace(object, ReadContent::No);
+        one.objects.push_back(ObjectAsShown(object));
+        one.objects.back().ownedBy = owner;
+      }
+    }
+    for (const Views::ShownObject& object : one.objects)
+    {
+      if (object.objectType == Encoding::APP_OBJECT_TYPE)
+      {
+        apps.insert(object.object); // the task holds it, whether a body lists it as an app or not
+      }
+    }
+    one.apps.assign(apps.begin(), apps.end());
+    shown.tasks.push_back(std::move(one));
+  }
+  // Open work first, then by its words, which is the same on every device.
+  std::ranges::sort(shown.tasks,
+                    [](const Views::ShownTask& _first, const Views::ShownTask& _second)
+                    {
+                      return std::tuple(_first.isFinished, Views::TaskWords(_first), _first.task) <
+                             std::tuple(_second.isFinished, Views::TaskWords(_second), _second.task);
+                    });
+
+  if (m_devices)
+  {
+    for (const Encoding::KnownDevice& device : m_devices->devices)
+    {
+      Views::ShownDevice one{.device = device.device,
+                             .role = device.role,
+                             .isInteractive = device.isInteractive,
+                             .isThisDevice = device.isThisDevice,
+                             .isRemoved = device.isRemoved,
+                             .isSuspended = device.isSuspended,
+                             .states = {}};
+      if (device.isRemoved)
+      {
+        one.states.push_back({.kind = StateKind::Removed});
+      }
+      else if (device.isSuspended)
+      {
+        one.states.push_back({.kind = StateKind::Suspended});
+      }
+      shown.devices.push_back(std::move(one));
+    }
+    shown.rootKeys = m_devices->rootKeys;
+    if (m_devices->isContested)
+    {
+      shown.identityStates.push_back({.kind = StateKind::Contested});
+    }
+  }
+  const bool isEveryBodyRead = std::ranges::all_of(wanted,
+                                                   [this](const auto& _wanted)
+                                                   {
+                                                     const ReadObjectState* state = m_reader.StateOf(_wanted.first);
+                                                     return _wanted.second == ReadContent::No || (state != nullptr && state->isRead);
+                                                   });
+  const bool isEveryCandidateRead = std::ranges::all_of(m_candidates,
+                                                        [this](const auto& _object)
+                                                        {
+                                                          const ReadObjectState* state = m_reader.StateOf(_object);
+                                                          return state != nullptr && state->isRead;
+                                                        });
+  shown.isLoaded = m_shown.isLoaded || (m_isListed && m_devices && isEveryCandidateRead && isEveryBodyRead);
+  if (shown != m_shown)
+  {
+    m_shown = std::move(shown);
+    m_isDirty = true;
+  }
+
+  // What was just named is opened now that everything above is done with the documents: opening may come back here.
+  for (const auto& [object, content] : wanted)
+  {
+    used.insert(object);
+  }
+  if (askedTasks != m_askedTasks)
+  {
+    m_askedTasks = std::move(askedTasks);
+    AskAboutTasks();
+  }
+  m_reader.KeepOnly(used);
+  std::erase_if(m_sync, [&used](const auto& _sync) { return !used.contains(_sync.first); });
+  std::size_t opened = 0;
+  for (const auto& [object, content] : wanted)
+  {
+    if (++opened <= SHOWN_OBJECTS_MAX && !m_reader.IsOpen(object))
+    {
+      m_reader.Open(object, content);
+    }
+  }
+  for (const Crypto::Hash256& object : used)
+  {
+    if (m_reader.IsOpen(object))
+    {
+      AskSyncOf(object);
+    }
+  }
+}
+
+// ── What the person wants ──
+
+void WorkspaceHost::SayRefused(PCode::Outcome _outcome, std::uint32_t _detail) noexcept
+{
+  m_view.Say(RefusalWords(_outcome, _detail), true);
+  m_isDirty = true;
+}
+
+void WorkspaceHost::Create(const Encoding::CreateObject& _creation, ThenWith _then) noexcept
+{
+  m_calls.AskBroker(Encoding::CommitCreation{.creation = _creation, .kept = {}},
+                    [this, then = std::move(_then)](std::optional<Encoding::RuntimeToBrokerAnswer>&& _answer)
+                    {
+                      const auto* created = DoneIn<Encoding::ObjectCreated>(_answer);
+                      if (created == nullptr || !created->change)
+                      {
+                        SayRefused(_answer ? _answer->outcome : PCode::Outcome::TimedOut, _answer ? _answer->detail : 0);
+                        return;
+                      }
+                      then(created->change->hash);
+                    });
+}
+
+void WorkspaceHost::Write(const Crypto::Hash256& _object, WorkspaceCore::Edit _edit, Then _then) noexcept
+{
+  m_reader.Write(_object, std::move(_edit),
+                 [this, then = std::move(_then)](PCode::Outcome _outcome, std::uint32_t _detail)
+                 {
+                   if (_outcome != PCode::Outcome::Done)
+                   {
+                     SayRefused(_outcome, _detail);
+                   }
+                   else if (then)
+                   {
+                     then();
+                   }
+                 });
+}
+
+void WorkspaceHost::WithWorkspace(ThenWith _then) noexcept
+{
+  if (const auto workspaces = Workspaces(); !workspaces.empty())
+  {
+    _then(workspaces.front());
+    return;
+  }
+  if (!m_isListed || !m_shown.isLoaded)
+  {
+    // There may be one that has not been read, and a second would be made beside it.
+    m_view.Say("Your workspace is still being read. Try again in a moment.", true);
+    m_isDirty = true;
+    return;
+  }
+  Create({.mode = Encoding::MergeMode{},
+          .objectType = WorkspaceCore::WORKSPACE_OBJECT_TYPE,
+          .owningTask = std::nullopt,
+          .binding = std::nullopt},
+         [this, then = std::move(_then)](const Crypto::Hash256& _workspace)
+         {
+           m_candidates.insert(_workspace);
+           m_reader.Open(_workspace, ReadContent::Yes);
+           then(_workspace);
+         });
+}
+
+void WorkspaceHost::CreateTask(const std::string& _goal) noexcept
+{
+  WorkspaceCore::Edit edit;
+  const auto self = m_devices ? std::ranges::find(m_devices->devices, true, &Encoding::KnownDevice::isThisDevice)
+                              : std::vector<Encoding::KnownDevice>::const_iterator{};
+  if (!m_devices || self == m_devices->devices.end() || !WorkspaceCore::SetGoal(edit, _goal))
+  {
+    SayRefused(PCode::Outcome::Rejected, 0);
+    return;
+  }
+  // The workspace first, so that one which can't be made leaves nothing behind.
+  WithWorkspace(
+    [this, device = self->device, edit](const Crypto::Hash256& /*workspace*/)
+    {
+      Create({.mode = Encoding::DecidedByOneDevice{.device = device},
+              .objectType = Encoding::TASK_OBJECT_TYPE,
+              .owningTask = std::nullopt,
+              .binding = std::nullopt},
+             [this, edit](const Crypto::Hash256& _task)
+             {
+               CreateBody(_task, edit,
+                          [this, _task]
+                          {
+                            m_view.OpenTask(_task);
+                            m_isDirty = true;
+                          });
+             });
+    });
+}
+
+void WorkspaceHost::CreateBody(const Crypto::Hash256& _task, WorkspaceCore::Edit _edit, Then _then) noexcept
+{
+  WithWorkspace(
+    [this, _task, edit = std::move(_edit), then = std::move(_then)](const Crypto::Hash256& _workspace)
+    {
+      Create(
+        {.mode = Encoding::MergeMode{}, .objectType = WorkspaceCore::TASK_BODY_OBJECT_TYPE, .owningTask = _task, .binding = std::nullopt},
+        [this, _task, _workspace, edit, then](const Crypto::Hash256& _body)
+        {
+          // It is listed once something is in it, so that no device shows a task without its goal.
+          Write(_body, edit,
+                [this, _task, _workspace, _body, then]
+                {
+                  WorkspaceCore::Edit listing;
+                  static_cast<void>(WorkspaceCore::ListTask(listing, _task, _body));
+                  Write(_workspace, std::move(listing), then);
+                });
+        });
+    });
+}
+
+void WorkspaceHost::WriteToTask(const Crypto::Hash256& _task, const std::function<bool(WorkspaceCore::Edit&)>& _write) noexcept
+{
+  WorkspaceCore::Edit edit;
+  if (!_write(edit))
+  {
+    SayRefused(PCode::Outcome::Rejected, 0);
+    return;
+  }
+  const std::vector<Crypto::Hash256> bodies = BodiesOf(_task);
+  if (bodies.empty())
+  {
+    CreateBody(_task, std::move(edit), {});
+    return;
+  }
+  for (const Crypto::Hash256& body : bodies)
+  {
+    Write(body, edit, {});
+  }
+}
+
+/// A name leads to the target alone from then on, in every workspace there is; without a target it is gone.
+void WorkspaceHost::GiveName(const std::string& _name, const std::optional<Crypto::Hash256>& _target) noexcept
+{
+  const auto clearElsewhere = [this, _name](const std::optional<Crypto::Hash256>& _but)
+  {
+    for (const Crypto::Hash256& workspace : Workspaces())
+    {
+      if (workspace != _but && !WorkspaceCore::TargetsOf(*m_reader.DocumentOf(workspace), _name).empty())
+      {
+        WorkspaceCore::Edit edit;
+        WorkspaceCore::ClearName(edit, _name);
+        Write(workspace, std::move(edit), {});
+      }
+    }
+  };
+  if (!_target)
+  {
+    clearElsewhere(std::nullopt);
+    return;
+  }
+  WithWorkspace(
+    [this, _name, target = *_target, clearElsewhere](const Crypto::Hash256& _workspace)
+    {
+      WorkspaceCore::Edit edit;
+      if (!WorkspaceCore::SetName(edit, _name, target))
+      {
+        SayRefused(PCode::Outcome::Rejected, 0);
+        return;
+      }
+      Write(_workspace, std::move(edit), [clearElsewhere, _workspace] { clearElsewhere(_workspace); });
+    });
+}
+
+void WorkspaceHost::Ask(Views::QuestionText _text, Then _onApproved) noexcept
+{
+  std::string note;
+  if (_text.isSigned && m_signer != nullptr && m_signer->IsStandIn())
+  {
+    note = "A key in software stands in for your security key here. Whoever runs this program could sign without you.";
+  }
+  m_question.emplace(OpenQuestion{.view = Views::QuestionView(std::move(_text), std::move(note), ++m_lastQuestion, m_room),
+                                  .onApproved = std::move(_onApproved)});
+  m_app.LosePresses(); // it is covered now
+  m_isDirty = true;
+}
+
+std::optional<Crypto::Hash256> WorkspaceHost::RootKeyToSignWith() noexcept
+{
+  if (m_signer != nullptr && m_devices)
+  {
+    for (const Crypto::Hash256& key : m_signer->Keys())
+    {
+      if (std::ranges::contains(m_devices->rootKeys, key))
+      {
+        return key;
+      }
+    }
+  }
+  m_view.Say("This takes your security key, and this build can’t use one yet.", true);
+  m_isDirty = true;
+  return std::nullopt;
+}
+
+void WorkspaceHost::PrepareEvent(const Encoding::KeyEventWish& _wish) noexcept
+{
+  const auto rootKey = RootKeyToSignWith();
+  if (!rootKey)
+  {
+    return;
+  }
+  AskIdentity(Encoding::AskPrepare{.rootKey = *rootKey, .wish = _wish},
+              [this, key = *rootKey](const Encoding::OwnerAnswer& _answer, const Encoding::IdentityResult* _result)
+              {
+                const auto* prepared = _result != nullptr ? std::get_if<Encoding::EventPrepared>(_result) : nullptr;
+                if (prepared == nullptr)
+                {
+                  SayRefused(_answer.outcome, _answer.detail);
+                  return;
+                }
+                auto text = Views::TextOfKeyEvent(prepared->event, key, m_shown);
+                if (!text)
+                {
+                  SayRefused(PCode::Outcome::Rejected, 0);
+                  return;
+                }
+                Ask(*std::move(text),
+                    [this, key, event = prepared->event]
+                    {
+                      auto signatures = m_signer->Sign(key, Crypto::HashOf(Crypto::HashKind::KeyEvent, event));
+                      if (!signatures)
+                      {
+                        m_view.Say("The key did not sign it. Nothing was done.", true);
+                        return;
+                      }
+                      AskIdentity(Encoding::AskSubmit{.event = {.record = event, .signatures = *std::move(signatures)}},
+                                  [this](const Encoding::OwnerAnswer& _submitted, const Encoding::IdentityResult* _what)
+                                  {
+                                    const auto* taken = _what != nullptr ? std::get_if<Encoding::EventSubmitted>(_what) : nullptr;
+                                    if (taken == nullptr || !taken->counts)
+                                    {
+                                      SayRefused(_submitted.outcome == PCode::Outcome::Done ? PCode::Outcome::Rejected : _submitted.outcome,
+                                                 _submitted.detail);
+                                      return;
+                                    }
+                                    m_view.Say("Done. Your other devices hear of it as they sync.", false);
+                                    m_isDirty = true;
+                                    AskDevices();
+                                  });
+                    });
+              });
+}
+
+void WorkspaceHost::Approve(const Crypto::Hash256& _task, const Encoding::ApprovalBody& _body, Then _then) noexcept
+{
+  const auto rootKey = RootKeyToSignWith();
+  if (!rootKey)
+  {
+    return;
+  }
+  AskTask(Encoding::DraftApproval{.task = _task, .rootKey = *rootKey, .body = _body},
+          [this, key = *rootKey, then = std::move(_then)](const Encoding::OwnerAnswer& _answer, const Encoding::TaskAnswer* _result)
+          {
+            const auto* drafted = _result != nullptr ? std::get_if<Encoding::ApprovalDrafted>(_result) : nullptr;
+            if (drafted == nullptr)
+            {
+              SayRefused(_answer.outcome, _answer.detail);
+              return;
+            }
+            auto text = Views::TextOfApproval(drafted->approval, m_shown);
+            if (!text)
+            {
+              SayRefused(PCode::Outcome::Rejected, 0);
+              return;
+            }
+            Ask(*std::move(text),
+                [this, key, approval = drafted->approval, then]
+                {
+                  auto signatures = m_signer->Sign(key, Crypto::HashOf(Crypto::HashKind::Approval, approval));
+                  if (!signatures)
+                  {
+                    m_view.Say("The key did not sign it. Nothing was done.", true);
+                    return;
+                  }
+                  AskTask(Encoding::GiveApproval{.approval = approval, .signatures = *std::move(signatures)},
+                          [this, then](const Encoding::OwnerAnswer& _given, const Encoding::TaskAnswer* _what)
+                          {
+                            if (_what == nullptr)
+                            {
+                              SayRefused(_given.outcome, _given.detail);
+                              return;
+                            }
+                            AskAboutTasks();
+                            then();
+                          });
+                });
+          });
+}
+
+void WorkspaceHost::HostObjects(std::vector<Crypto::Hash256> _objects, const Crypto::Hash256& _host,
+                                std::uint64_t _expiresAtNanoseconds) noexcept
+{
+  if (_objects.empty())
+  {
+    m_view.Say("It may run there now.", false);
+    m_isDirty = true;
+    AskAboutTasks();
+    return;
+  }
+  const Encoding::HostObject request{.object = _objects.back(),
+                                     .host = _host,
+                                     .issuedAtNanoseconds = static_cast<std::uint64_t>(m_calls.Now().wallNanoseconds),
+                                     .expiresAtNanoseconds = _expiresAtNanoseconds};
+  _objects.pop_back();
+  AskTask(request,
+          [this, rest = std::move(_objects), _host, _expiresAtNanoseconds](const Encoding::OwnerAnswer& _answer,
+                                                                           const Encoding::TaskAnswer* _result)
+          {
+            if (_result == nullptr)
+            {
+              SayRefused(_answer.outcome, _answer.detail);
+              return;
+            }
+            HostObjects(rest, _host, _expiresAtNanoseconds);
+          });
+}
+
+void WorkspaceHost::HostHere(const Crypto::Hash256& _task, const Crypto::Hash256& _object, const Crypto::Hash256& _host) noexcept
+{
+  const Views::ShownTask* task = Views::FindTask(m_shown, _task);
+  const Views::ShownDevice* device = Views::FindDevice(m_shown, _host);
+  const ReadObjectState* state = m_reader.StateOf(_object);
+  if (task == nullptr || device == nullptr || state == nullptr || !state->creation || !state->creation->binding)
+  {
+    SayRefused(PCode::Outcome::Rejected, 0);
+    return;
+  }
+  const std::uint64_t expiresAt = static_cast<std::uint64_t>(m_calls.Now().wallNanoseconds) + HOSTED_NANOSECONDS;
+  if (device->role != Encoding::DeviceRole::Node || !task->isSensitive)
+  {
+    HostObjects({_object}, _host, expiresAt);
+    return;
+  }
+  // A node on a sensitive task: you approve it with a root key, for this object and nothing beside it.
+  Approve(_task, Encoding::AllowHosting{.host = _host, .objects = {_object}, .expiresAtNanoseconds = expiresAt},
+          [this, _object, _host, expiresAt] { HostObjects({_object}, _host, expiresAt); });
+}
+
+void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
+{
+  const auto finishTask = [this](std::string _words)
+  {
+    return [this, words = std::move(_words)](const Encoding::OwnerAnswer& _answer, const Encoding::TaskAnswer* _result)
+    {
+      if (_result == nullptr)
+      {
+        SayRefused(_answer.outcome, _answer.detail);
+        return;
+      }
+      m_view.Say(words, false);
+      m_isDirty = true;
+      AskAboutTasks();
+    };
+  };
+  if (const auto* create = std::get_if<Views::CreateTaskWish>(&_wish))
+  {
+    CreateTask(create->goal);
+  }
+  else if (const auto* goal = std::get_if<Views::SetGoalWish>(&_wish))
+  {
+    // In every body the task has, so that one goal is left.
+    WriteToTask(goal->task, [goal](WorkspaceCore::Edit& _edit) { return WorkspaceCore::SetGoal(_edit, goal->goal); });
+  }
+  else if (const auto* finish = std::get_if<Views::FinishWish>(&_wish))
+  {
+    WriteToTask(finish->task,
+                [finish](WorkspaceCore::Edit& _edit)
+                {
+                  WorkspaceCore::SetFinished(_edit, finish->isFinished);
+                  return true;
+                });
+  }
+  else if (const auto* given = std::get_if<Views::GiveNameWish>(&_wish))
+  {
+    GiveName(given->name, given->target);
+  }
+  else if (const auto* cleared = std::get_if<Views::ClearNameWish>(&_wish))
+  {
+    GiveName(cleared->name, std::nullopt);
+  }
+  else if (const auto* mark = std::get_if<Views::MarkSensitiveWish>(&_wish))
+  {
+    if (!mark->isSensitive)
+    {
+      Approve(mark->task, Encoding::MarkNotSensitive{},
+              [this]
+              {
+                m_view.Say("The task is not sensitive any more.", false);
+                m_isDirty = true;
+              });
+      return;
+    }
+    const Encoding::MarkSensitive request{.task = mark->task};
+    Ask(Views::TextOfMarking(request, m_shown),
+        [this, request, finishTask] { AskTask(request, finishTask("The task is sensitive now.")); });
+  }
+  else if (const auto* host = std::get_if<Views::HostWish>(&_wish))
+  {
+    HostHere(host->task, host->object, host->host);
+  }
+  else if (const auto* stop = std::get_if<Views::StopHostingWish>(&_wish))
+  {
+    const Encoding::StopHosting request{.object = stop->object, .host = stop->host};
+    Ask(Views::TextOfStop(request, m_shown),
+        [this, request, finishTask] { AskTask(request, finishTask("It does not run there any more.")); });
+  }
+  else if (const auto* suspend = std::get_if<Views::SuspendWish>(&_wish))
+  {
+    const Encoding::AskSuspend request{.device = suspend->device};
+    Ask(Views::TextOfSuspension(request, m_shown),
+        [this, request]
+        {
+          AskIdentity(request,
+                      [this](const Encoding::OwnerAnswer& _answer, const Encoding::IdentityResult* _result)
+                      {
+                        if (_result == nullptr)
+                        {
+                          SayRefused(_answer.outcome, _answer.detail);
+                          return;
+                        }
+                        m_view.Say("The device is suspended.", false);
+                        m_isDirty = true;
+                        AskDevices();
+                      });
+        });
+  }
+  else if (const auto* lift = std::get_if<Views::LiftWish>(&_wish))
+  {
+    if (lift->isWorkAccepted)
+    {
+      PrepareEvent(Encoding::LiftWish{.device = lift->device, .accepted = Encoding::AcceptEverything{}});
+    }
+    else
+    {
+      PrepareEvent(Encoding::LiftWish{.device = lift->device, .accepted = Encoding::AcceptNothing{}});
+    }
+  }
+  else if (const auto* remove = std::get_if<Views::RemoveWish>(&_wish))
+  {
+    PrepareEvent(Encoding::RemoveWish{.device = remove->device, .isInherited = true, .keeps = {}});
+  }
+}
+
+// ── The screen ──
+
+void WorkspaceHost::TakeInput(const Encoding::TakeInput& _taken) noexcept
+{
+  if (const auto* surface = std::get_if<Encoding::SurfaceChanged>(&_taken.input))
+  {
+    const Views::Room room{.width = static_cast<std::int32_t>(surface->widthSteps / Drawing::STEPS_PER_UNIT),
+                           .height = static_cast<std::int32_t>(surface->heightSteps / Drawing::STEPS_PER_UNIT)};
+    if (room != m_room && room.width > 0 && room.height > 0)
+    {
+      m_room = room;
+      m_view.SetRoom(room);
+      if (m_question)
+      {
+        m_question->view.SetRoom(room);
+      }
+      m_isDirty = true;
+    }
+    return;
+  }
+  if (!m_question)
+  {
+    if (_taken.picture < m_inputSince && !std::holds_alternative<Encoding::PressesLost>(_taken.input))
+    {
+      return; // it was meant for a question that is gone
+    }
+    if (m_app.Take(_taken))
+    {
+      return;
+    }
+    m_isDirty = m_view.Take(_taken.input, m_shown) || m_isDirty;
+    if (const auto wish = m_view.TakeWish())
+    {
+      CarryOut(*wish);
+    }
+    return;
+  }
+  m_isDirty = m_question->view.Take(_taken) || m_isDirty;
+  if (std::holds_alternative<Encoding::PressesLost>(_taken.input))
+  {
+    static_cast<void>(m_view.Take(_taken.input, m_shown));
+    m_app.LosePresses();
+  }
+  m_lastQuestion = std::max(m_lastQuestion, m_question->view.LastNumber());
+  if (const auto answer = m_question->view.Answer())
+  {
+    const Then onApproved = std::move(m_question->onApproved);
+    m_question.reset();
+    m_inputSince = m_lastPicture + 1;
+    m_isDirty = true;
+    if (*answer == Views::QuestionAnswer::Approved)
+    {
+      onApproved();
+    }
+    else
+    {
+      m_view.Say("Nothing was done.", false);
+    }
+  }
+}
+
+void WorkspaceHost::Show() noexcept
+{
+  if (!m_hasScreen || !m_isDirty || m_isPictureOut)
+  {
+    return;
+  }
+  auto drawn = m_view.Draw(m_shown);
+  if (!drawn)
+  {
+    return;
+  }
+  Encoding::ShowPicture picture{
+    .number = ++m_lastPicture, .workspace = std::move(drawn->list), .app = std::nullopt, .request = std::nullopt};
+  if (m_question)
+  {
+    picture.request = m_question->view.Draw(picture.number);
+    if (!picture.request)
+    {
+      m_question.reset(); // it can't be shown, so it can't be answered
+      m_view.Say("There is too much to ask in one question. Nothing was done.", true);
+      drawn = m_view.Draw(m_shown);
+      if (!drawn)
+      {
+        return;
+      }
+      picture.workspace = std::move(drawn->list);
+    }
+  }
+  m_app.Follow(drawn->app, drawn->frame, picture.number);
+  if (drawn->app && drawn->frameItem)
+  {
+    std::string name = Views::NamesOf(m_shown, *drawn->app);
+    if (name.empty())
+    {
+      name = Views::Filled("App {}", {Views::ShortWords(*drawn->app)});
+    }
+    if (name.size() > Encoding::SHOWN_NAME_BYTES_MAX)
+    {
+      std::size_t end = Encoding::SHOWN_NAME_BYTES_MAX;
+      while (!Drawing::IsCodePointBoundary(name, end))
+      {
+        --end;
+      }
+      name.resize(end);
+    }
+    picture.app = m_app.Picture(*drawn->frameItem, name);
+  }
+  m_isDirty = false;
+  m_isPictureOut = true;
+  m_calls.AskScreen(picture,
+                    [this](std::optional<Encoding::RuntimeToScreenAnswer>&& _answer)
+                    {
+                      const auto* shown = _answer && _answer->results ? std::get_if<Encoding::PictureShown>(&*_answer->results) : nullptr;
+                      if (shown != nullptr && shown->isAppLeftOut)
+                      {
+                        m_app.OnLeftOut();
+                      }
+                      // One that was refused is not sent again as it is. The next thing that happens makes another.
+                      m_isPictureOut = false;
+                    });
+}
+
+} // namespace Neuron::RuntimeServiceCore

@@ -17,6 +17,7 @@
 #include "Tools/SimulatedPlatform/SimulatedChannel.h"
 #include "Tools/SimulatedPlatform/SimulatedNetwork.h"
 #include "Tools/SimulatedPlatform/SimulatedStore.h"
+#include "Tools/SimulatedPlatform/SimulatedWindow.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -103,6 +104,11 @@ public:
   [[nodiscard]] std::expected<void, Platform::PortFault> Flush(Platform::StoreId _store) noexcept override;
   void CloseStore(Platform::StoreId _store) noexcept override;
   [[nodiscard]] std::expected<Platform::StoreId, Platform::PortFault> RemoveStore(std::string_view _name) noexcept override;
+
+  [[nodiscard]] std::expected<Platform::WindowId, Platform::PortFault> OpenWindow(std::string_view _title) noexcept override;
+  [[nodiscard]] std::expected<void, Platform::PortFault> ShowFrame(Platform::WindowId _window, const Platform::Frame& _frame,
+                                                                   const Platform::PixelRectangle& _changed) noexcept override;
+  void CloseWindow(Platform::WindowId _window) noexcept override;
 
   [[nodiscard]] std::expected<void, Platform::PortFault> WriteLine(std::string_view _text) noexcept override;
 
@@ -201,6 +207,9 @@ private:
   };
   std::map<std::uint32_t, OpenedStore> m_stores;
   std::uint32_t m_lastStore = 0;
+
+  std::shared_ptr<SimulatedWindow> m_window;
+  std::uint32_t m_lastWindow = 0;
 
   std::deque<std::string> m_consoleLines;
   std::size_t m_consoleBytes = 0;

@@ -74,6 +74,10 @@ void TaskDecisions::Serve(std::span<const std::uint8_t> _body, std::uint64_t _de
   {
     Mark(asked, *marked);
   }
+  else if (const auto* tasks = std::get_if<Encoding::AskTasks>(&*request))
+  {
+    Tell(asked, *tasks);
+  }
 }
 
 // ── What needs the device that decides the task ──
@@ -497,6 +501,55 @@ void TaskDecisions::Issue(const std::shared_ptr<Asked>& _asked, std::function<Ju
           }
           done(made->name);
         });
+      return CheckStep::Done;
+    });
+}
+
+// ── What changes nothing ──
+
+void TaskDecisions::Tell(const std::shared_ptr<Asked>& _asked, const Encoding::AskTasks& _tasks) noexcept
+{
+  m_parts.checks.Run(
+    [this, _asked, names = _tasks.tasks](bool _isLast)
+    {
+      LocalIdentity& identity = m_parts.identity;
+      Encoding::TasksKnown known;
+      bool isMissing = false;
+      for (const Crypto::Hash256& name : names)
+      {
+        const Encoding::CreateObject* task = identity.creations.Find(name);
+        const auto sensitive = identity.authority.IsSensitive(name);
+        isMissing = isMissing || task == nullptr || (!sensitive && sensitive.error() == Refusal::CreationMissing);
+        if (task != nullptr && std::holds_alternative<Encoding::DecidedByOneDevice>(task->mode))
+        {
+          known.tasks.push_back(
+            {.task = name, .isSensitive = sensitive.value_or(true), .isDecidedHere = identity.authority.MayDecide(*task, identity.Self())});
+        }
+      }
+      for (const auto& [name, decision] : identity.credentials.HostingDecisions())
+      {
+        if (known.hostings.size() == Encoding::KNOWN_HOSTINGS_MAX || !std::ranges::binary_search(names, decision.task) ||
+            identity.credentials.IsWithdrawn(name))
+        {
+          continue;
+        }
+        const auto checked = identity.authority.CheckHosting(decision);
+        isMissing = isMissing || (!checked && checked.error() == Refusal::CreationMissing);
+        if (checked)
+        {
+          known.hostings.push_back({.decision = name,
+                                    .task = decision.task,
+                                    .object = decision.object,
+                                    .host = decision.host,
+                                    .approval = decision.approval,
+                                    .expiresAtNanoseconds = decision.expiresAtNanoseconds});
+        }
+      }
+      if (isMissing && !_isLast)
+      {
+        return CheckStep::NeedsCreations;
+      }
+      _asked->onAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(known)});
       return CheckStep::Done;
     });
 }

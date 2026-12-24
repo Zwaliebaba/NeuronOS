@@ -14,7 +14,9 @@
 #include "Platform/PortFault.h"
 #include "Platform/ProcessStart.h"
 #include "Platform/UdpAddress.h"
+#include "Platform/Windows/UserFunctions.h"
 #include "Platform/Windows/WindowsStore.h"
+#include "Platform/Windows/WindowsWindow.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -79,6 +81,11 @@ public:
   [[nodiscard]] std::expected<void, PortFault> Flush(StoreId _store) noexcept override;
   void CloseStore(StoreId _store) noexcept override;
   [[nodiscard]] std::expected<StoreId, PortFault> RemoveStore(std::string_view _name) noexcept override;
+
+  [[nodiscard]] std::expected<WindowId, PortFault> OpenWindow(std::string_view _title) noexcept override;
+  [[nodiscard]] std::expected<void, PortFault> ShowFrame(WindowId _window, const Frame& _frame,
+                                                         const PixelRectangle& _changed) noexcept override;
+  void CloseWindow(WindowId _window) noexcept override;
 
   [[nodiscard]] std::expected<void, PortFault> WriteLine(std::string_view _text) noexcept override;
 
@@ -172,6 +179,8 @@ private:
   [[nodiscard]] std::optional<Event> OnStore(std::uint32_t _store) noexcept;
   void EndStores() noexcept;
 
+  [[nodiscard]] std::optional<Event> OnWindow(std::uint32_t _window) noexcept;
+
   [[nodiscard]] std::optional<Event> OnChannelCompleted(ChannelOperation& _operation, DWORD _transferredBytes, DWORD _error) noexcept;
   [[nodiscard]] std::optional<Event> OnReadCompleted(ChannelEnd& _end, DWORD _transferredBytes, DWORD _error) noexcept;
   [[nodiscard]] std::optional<Event> OnWriteCompleted(ChannelEnd& _end, DWORD _error) noexcept;
@@ -228,6 +237,13 @@ private:
   std::uint32_t m_lastStore = 0;
   // The store whose record the last Wait returned, whose bytes stay as they were until the next.
   std::uint32_t m_deliveredStore = 0;
+
+  // The window, and those that were closed and whose threads have not ended (ADR-122). What they call is found when the
+  // first is opened.
+  std::unique_ptr<UserFunctions> m_user;
+  std::unique_ptr<WindowsWindow> m_window;
+  std::vector<std::unique_ptr<WindowsWindow>> m_closingWindows;
+  std::uint32_t m_lastWindow = 0;
 
   // The console's queue, shared with the writer thread and touched only under m_consoleLock. The writer takes lines
   // from the front, and posts ConsoleWritable to the completion port once a writer that was told Full has room again.

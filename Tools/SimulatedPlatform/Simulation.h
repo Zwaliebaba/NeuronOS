@@ -27,6 +27,7 @@
 #include "Tools/SimulatedPlatform/SimulatedNetwork.h"
 #include "Tools/SimulatedPlatform/SimulatedPort.h"
 #include "Tools/SimulatedPlatform/SimulatedStore.h"
+#include "Tools/SimulatedPlatform/SimulatedWindow.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -59,6 +60,7 @@ struct SimulationSettings
   DelayRange consoleLine{1'000, 50'000};
   LinkSettings link = {}; // between any two machines, unless SetLink says otherwise
   StoreSettings store = {};
+  WindowSettings window = {};
   std::uint64_t regionBytesMax = std::uint64_t{1} << 30u;        // for one process; beyond it the machine has no more
   std::int64_t wallClockNanoseconds = 1'800'000'000'000'000'000; // at the start, on every machine
 };
@@ -154,6 +156,11 @@ public:
   void FailStore(MachineNumber _machine, std::string_view _installation, std::string_view _store, Platform::PortFault _fault) noexcept;
 
   void SetConsole(MachineNumber _machine, ConsoleState _state) noexcept;
+
+  // ── The person at a window ──
+
+  /// The window a process has open, or none. What a test does with it is what a person does there.
+  [[nodiscard]] SimulatedWindow* WindowOf(ProcessNumber _process) noexcept;
 
   // ── Running ──
 

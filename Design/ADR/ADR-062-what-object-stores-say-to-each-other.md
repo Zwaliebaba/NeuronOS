@@ -75,9 +75,10 @@ that device ([ADR-063](ADR-063-how-a-sync-round-runs.md#which-devices-hold-a-cha
 
 ### A stretch ends where the device signed
 
-A stretch is a device, the link it starts after, up to 1024 items in order, each with what it is (a change, a key
+A stretch is a device, the link it starts after, up to 1024 items in order, each with the kind that is in its link and
+with whether the answerer gives the item ([ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md); at first: a change, a key
 event, or neither), and **the signatures over its last link**. The answerer cuts a stretch at the last link within
-reach whose signatures it holds. A link is the hash of the item, its number and the link before it, so signatures over
+reach whose signatures it holds. A link is the hash of the item, its kind, its number and the link before it, so signatures over
 the last one vouch for every item of the stretch.
 
 The folding together of names is not a signature and proves nothing to anyone. It is only ever compared with the

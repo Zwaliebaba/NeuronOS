@@ -166,6 +166,41 @@ public:
     Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED);
   }
 
+  TEST_METHOD(ThereIsNoScreenUnlessOneIsAskedFor)
+  {
+    SimulatedInstallation installation;
+    installation.LaunchAndSettle();
+    installation.Simulation().RunFor(SECOND);
+    Assert::AreEqual<std::size_t>(0, installation.CountOf("Screen: started"));
+  }
+
+  TEST_METHOD(TheScreenReachesTheRuntimeAndIsReplacedAlone)
+  {
+    SimulatedInstallation installation;
+    installation.LaunchAndSettleWithScreen();
+    installation.RequireLine("Screen: started with Launcher RuntimeService, network denied, storage denied");
+    installation.RequireLine("RuntimeService: started with Launcher Broker ObjectStore Placement Screen, network denied, storage denied");
+    const auto before = Services(installation);
+    installation.Simulation().Crash(installation.The("Screen"), 7);
+    installation.Simulation().RunFor(SECOND);
+    Assert::AreEqual<std::size_t>(0, ReplacedCount(before, Services(installation)));
+    installation.RequireLine("RuntimeService: answered by Screen", 2);
+    installation.RequireLine("Screen: answered by RuntimeService", 2);
+    Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED);
+    // It is the first to go, so that nothing is pressed on what is stopping.
+    Assert::IsTrue(StoppingOrder(installation).front() == "Screen");
+  }
+
+  TEST_METHOD(ClosingTheScreenStopsTheInstallation)
+  {
+    SimulatedInstallation installation;
+    installation.LaunchAndSettleWithScreen();
+    installation.Simulation().Crash(installation.The("Screen"), Encoding::STATUS_SCREEN_CLOSED);
+    Assert::IsTrue(installation.Simulation().RunUntil([&] { return installation.Status().has_value(); }, 5 * SECOND));
+    Assert::IsTrue(installation.Status() == LauncherCore::EXIT_STOPPED);
+    Assert::AreEqual<std::size_t>(1, installation.CountOf("Screen: started"));
+  }
+
   TEST_METHOD(AnyOtherServiceTakesEverythingWithIt)
   {
     for (const std::string_view program : {"ObjectStore", "Broker", "RuntimeService"})
@@ -185,7 +220,7 @@ public:
           return installation.CountOf(": answered by ") == 2 * GREETING_COUNT;
         },
         5 * SECOND));
-      Assert::AreEqual(LauncherCore::SERVICE_COUNT, ReplacedCount(before, Services(installation)));
+      Assert::AreEqual(SERVICE_PROGRAMS.size(), ReplacedCount(before, Services(installation)));
       static_cast<void>(installation.The("Instance"));
       Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED);
     }
@@ -331,7 +366,7 @@ public:
     Assert::AreEqual<std::size_t>(1, elsewhere.CountOf("the installation can't be opened"));
 
     LauncherCore::InstallationPlan plan = LauncherCore::NEURONCORE_PLAN;
-    plan.services.back().program = "NoSuchProgram";
+    plan.services[SERVICE_PROGRAMS.size() - 1].program = "NoSuchProgram"; // the runtime, which is the last to be started
     SimulatedInstallation incomplete(1, plan);
     incomplete.Launch();
     incomplete.Simulation().RunFor(SECOND);
@@ -384,7 +419,7 @@ public:
       Assert::IsTrue(
         installation.Simulation().RunUntil([&] { return installation.CountOf(": answered by ") == answers + GREETING_COUNT; }, 60 * SECOND),
         which.c_str());
-      Assert::AreEqual(LauncherCore::SERVICE_COUNT, ReplacedCount(services, Services(installation)), which.c_str());
+      Assert::AreEqual(SERVICE_PROGRAMS.size(), ReplacedCount(services, Services(installation)), which.c_str());
       Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED, which.c_str());
     }
   }

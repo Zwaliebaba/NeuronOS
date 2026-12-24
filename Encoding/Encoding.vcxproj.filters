@@ -41,6 +41,7 @@
     <ClCompile Include="SessionContent.cpp" />
     <ClCompile Include="SigningChain.cpp" />
     <ClCompile Include="DeviceScreen.cpp" />
+    <ClCompile Include="RuntimeScreenCalls.cpp" />
     <ClCompile Include="StartedPrograms.cpp" />
     <ClCompile Include="StoreRecord.cpp" />
     <ClCompile Include="TaskRequests.cpp" />
@@ -68,6 +69,7 @@
     <ClInclude Include="CallLayouts.h" />
     <ClInclude Include="CallRecord.h" />
     <ClInclude Include="Change.h" />
+    <ClInclude Include="ChangeLayouts.h" />
     <ClInclude Include="Chunk.h" />
     <ClInclude Include="Credentials.h" />
     <ClInclude Include="DeviceKeys.h" />
@@ -102,6 +104,7 @@
     <ClInclude Include="SharedLayouts.h" />
     <ClInclude Include="SigningChain.h" />
     <ClInclude Include="DeviceScreen.h" />
+    <ClInclude Include="RuntimeScreenCalls.h" />
     <ClInclude Include="StartedPrograms.h" />
     <ClInclude Include="StoreRecord.h" />
     <ClInclude Include="TaskRequests.h" />

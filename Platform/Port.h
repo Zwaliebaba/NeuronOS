@@ -10,7 +10,7 @@
 // and nothing of them shows.
 //
 // Every row is here for every process, and confinement decides what a process can use: a call the process was not
-// granted fails Denied. The first stage's rows only. Hardware keys and the display come with their own designs.
+// granted fails Denied. Hardware keys come with a design of their own.
 #pragma once
 
 #include "Platform/Event.h"
@@ -50,6 +50,38 @@ inline constexpr std::size_t STORE_COUNT_MAX = 16;
 /// One line of text, without its end, and how much may wait to be written.
 inline constexpr std::size_t CONSOLE_LINE_BYTES_MAX = 4096;
 inline constexpr std::size_t CONSOLE_BYTES_IN_FLIGHT_MAX = std::size_t{64} << 10u;
+
+/// The windows a process may have open at a time. One more is Exhausted.
+inline constexpr std::size_t WINDOW_COUNT_MAX = 1;
+/// A window's title, in UTF-8.
+inline constexpr std::size_t WINDOW_TITLE_BYTES_MAX = 256;
+/// The longest side of a window and of a frame, the most pixels in one, which is more than 7680 by 4320, and what a pixel
+/// takes.
+inline constexpr std::uint32_t WINDOW_SIDE_PIXELS_MAX = 16384;
+inline constexpr std::uint32_t WINDOW_PIXELS_MAX = std::uint32_t{1} << 25u;
+inline constexpr std::size_t PIXEL_BYTES = 4;
+/// What a person did at a window that may wait to be taken. Beyond it InputLost says that it was dropped.
+inline constexpr std::size_t WINDOW_INPUT_COUNT_MAX = 256;
+
+/// A picture of a whole window, in the caller's memory. Each pixel is four bytes: blue, green, red and one that is not
+/// read, with sRGB's values. Rows go from the top down, and pixels from left to right.
+/// R8: a public aggregate, so plain fields.
+struct Frame
+{
+  std::span<const std::uint8_t> pixels;
+  std::uint32_t widthPixels = 0;
+  std::uint32_t heightPixels = 0;
+  std::uint64_t rowBytes = 0; // from the start of a row to the start of the next
+};
+
+/// R8: a public aggregate, so plain fields.
+struct PixelRectangle
+{
+  std::uint32_t left = 0;
+  std::uint32_t top = 0;
+  std::uint32_t widthPixels = 0;
+  std::uint32_t heightPixels = 0;
+};
 
 /// Both ends of a new channel, held by the process that made it until it hands one over.
 struct ChannelPair
@@ -193,6 +225,24 @@ public:
   /// open is Invalid; one that another process has open ends in StoreFailed. Otherwise the answers are OpenStore's. If the
   /// number is closed first, nothing more is heard of it, and the store is whole or gone.
   [[nodiscard]] virtual std::expected<StoreId, PortFault> RemoveStore(std::string_view _name) noexcept = 0;
+
+  // ── Display and input ──
+
+  /// Opens a window with this title, which is 1 to WINDOW_TITLE_BYTES_MAX of UTF-8 with no control character in it. The
+  /// platform chooses its place and size, and draws its frame and title; a program draws everything inside.
+  /// WindowChanged follows and then what the person does there, or WindowFailed. A process that was not granted the
+  /// display is Denied.
+  [[nodiscard]] virtual std::expected<WindowId, PortFault> OpenWindow(std::string_view _title) noexcept = 0;
+
+  /// Shows a frame, whose top left is the window's. The window is black where the frame does not reach. The caller says
+  /// which part differs from the last frame it showed, and only that is read, unless the size is another than the last
+  /// one's: then the whole frame is. The pixels are copied. Full until FrameShown answers the last frame. Invalid before
+  /// WindowChanged came, for a frame of no pixels or beyond the bounds, or for a part outside the frame.
+  [[nodiscard]] virtual std::expected<void, PortFault> ShowFrame(WindowId _window, const Frame& _frame,
+                                                                 const PixelRectangle& _changed) noexcept = 0;
+
+  /// Closes a window, and nothing more is heard of it.
+  virtual void CloseWindow(WindowId _window) noexcept = 0;
 
   // ── Console ──
 

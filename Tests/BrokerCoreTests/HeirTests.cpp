@@ -24,9 +24,17 @@ using PCode::Outcome;
 /// a run's time.
 struct Written
 {
-  Written()
+  /// With other items: between the two writes the center sent a call, made a backup and handed a key on, each of which
+  /// took a number of its chain and is an item that no other device's store keeps (ADR-129).
+  explicit Written(bool _withOtherItems = false)
   {
     first = CenterWrites(house.ledger);
+    if (_withOtherItems)
+    {
+      house.Extend(CENTER, Filled(0x71), Encoding::LinkKind::Call);
+      house.Extend(CENTER, Filled(0x72), Encoding::LinkKind::BackupManifest);
+      house.Extend(CENTER, Filled(0x73), Encoding::LinkKind::KeyGrant);
+    }
     second = CenterWrites(Crypto::HashOf(Crypto::HashKind::Change, first));
   }
 
@@ -46,7 +54,7 @@ private:
                               .delegation = {},
                               .intent = {},
                               .body = Encoding::WriteObject{.object = house.ledger, .follows = {_follows}, .manifest = Filled(0x61)}});
-    house.Extend(CENTER, Crypto::HashOf(Crypto::HashKind::Change, change));
+    house.Extend(CENTER, Crypto::HashOf(Crypto::HashKind::Change, change), Encoding::LinkKind::Change);
     return change;
   }
 };
@@ -213,6 +221,26 @@ public:
     Assert::AreEqual(static_cast<std::uint32_t>(Outcome::Conflict), static_cast<std::uint32_t>(heirs.Write(second).outcome));
     Assert::AreEqual(static_cast<std::uint32_t>(Outcome::Done), static_cast<std::uint32_t>(heirs.Write(Heirs::NameOf(own)).outcome));
     Assert::IsTrue(heirs.Store().inheritedHeads == std::vector{second, Heirs::NameOf(own)});
+    Assert::IsFalse(heirs.Store().isBroken);
+  }
+
+  // P48: the removed device sent a call, made a backup and handed a key on between its writes. Its chain is worked out
+  // with what each item is, the heir starts at its end, and the heir's next write follows the removed device's last.
+  TEST_METHOD(AnHeirGoesOnAfterACallABackupAndAGrantOfTheRemovedDevice)
+  {
+    const Written written(true);
+    Heirs heirs(written);
+    heirs.Start();
+    const Hash256 second = Heirs::NameOf(heirs.second);
+    const Household::Chain& chain = heirs.house.chains[CENTER];
+    Assert::IsTrue(chain.items[chain.items.size() - 2].kind == Encoding::LinkKind::KeyGrant);
+    heirs.Inherit();
+    const auto& removed = std::get<Encoding::RemoveDevice>(heirs.removal.body);
+    Assert::IsTrue(Held(removed.heir).start == chain.end && removed.cut == chain.end);
+    Assert::IsTrue(heirs.Judge({heirs.first, heirs.second}) == std::vector{ChangeVerdict::Admitted, ChangeVerdict::Admitted});
+    Assert::AreEqual(static_cast<std::uint32_t>(Outcome::Done), static_cast<std::uint32_t>(heirs.Write(second).outcome));
+    Assert::IsTrue(heirs.Store().inheritedHeads == std::vector{second});
+    Assert::IsTrue(heirs.Judge({heirs.Store().changes.back()}) == std::vector{ChangeVerdict::Admitted});
     Assert::IsFalse(heirs.Store().isBroken);
   }
 

@@ -52,7 +52,7 @@ namespace
      .body = Encoding::SuspendDevice{
        .signer = {.device = author.Device(), .certificate = Name(0x12)}, .place = place, .device = _suspended, .cut = {}}}));
   const Hash256 name = KeyEventName(event);
-  const Hash256 link = Encoding::LinkOf(author.Device(), place, name);
+  const Hash256 link = Encoding::LinkOf(author.Device(), place, Encoding::LinkKind::KeyEvent, name);
   const auto committed = _world.Ask(_node, Encoding::BrokerToStore{Encoding::CommitEntries{
                                              {Encoding::CommitKeyEvent{event}, Encoding::CommitSignatures{SignaturesOver(link)}}}});
   if (SyncWorld::ResultsOf<Encoding::EntriesCommitted>(committed) == nullptr)

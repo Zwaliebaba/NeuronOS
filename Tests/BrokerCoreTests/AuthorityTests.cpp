@@ -442,7 +442,7 @@ public:
                             .intent = {},
                             .body = Encoding::WriteObject{.object = _object, .follows = {_object}, .manifest = Filled(8)}};
     Bytes bytes = *Encoding::WriteChange(change);
-    _house.Extend(_device, Crypto::HashOf(Crypto::HashKind::Change, bytes));
+    _house.Extend(_device, Crypto::HashOf(Crypto::HashKind::Change, bytes), Encoding::LinkKind::Change);
     return bytes;
   }
 

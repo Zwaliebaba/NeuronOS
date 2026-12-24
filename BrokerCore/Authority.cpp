@@ -729,7 +729,8 @@ HeldOrder* Authority::JudgedOrderOf(const Crypto::Hash256& _object, const Crypto
     entries.push_back({.id = write.name,
                        .follows = *write.follows,
                        .item = {.device = device,
-                                .link = {.number = write.place.number, .hash = Encoding::LinkOf(device, write.place, write.name)},
+                                .link = {.number = write.place.number,
+                                         .hash = Encoding::LinkOf(device, write.place, Encoding::LinkKind::Change, write.name)},
                                 .cites = write.position,
                                 .keyCertifiedAt = certificate->position}});
     judged.push_back(&write);
@@ -773,7 +774,7 @@ std::expected<Crypto::Hash256, Refusal> Authority::OrderHeadOf(const Crypto::Has
 }
 
 ChangeVerdict Authority::JudgeChainItem(const Encoding::SigningDevice& _signer, const Encoding::ChainPlace& _place,
-                                        std::span<const Crypto::Hash256> _position, const Crypto::Hash256& _name) const noexcept
+                                        std::span<const Crypto::Hash256> _position, const Encoding::LinkedItem& _item) const noexcept
 {
   // The same steps as the first half of JudgeChange, for an item that names no object's authority.
   const Crypto::Hash256& device = _signer.device;
@@ -783,7 +784,7 @@ ChangeVerdict Authority::JudgeChainItem(const Encoding::SigningDevice& _signer, 
   {
     return ChangeVerdict::NotYet;
   }
-  if (certificate->device != device || *held != Encoding::LinkOf(device, _place, _name))
+  if (certificate->device != device || *held != Encoding::LinkOf(device, _place, _item.kind, _item.name))
   {
     return ChangeVerdict::Refused;
   }
@@ -851,7 +852,7 @@ std::expected<ChangeVerdict, Refusal> Authority::JudgeChange(std::span<const std
     return ChangeVerdict::NotYet;
   }
   const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, _change);
-  if (certificate->device != device || *held != Encoding::LinkOf(device, change->place, name))
+  if (certificate->device != device || *held != Encoding::LinkOf(device, change->place, Encoding::LinkKind::Change, name))
   {
     return ChangeVerdict::Refused;
   }

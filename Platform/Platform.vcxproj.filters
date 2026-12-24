@@ -8,10 +8,15 @@
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="Crc32c.cpp" />
+    <ClCompile Include="FrameCopy.cpp" />
+    <ClCompile Include="InputQueue.cpp" />
     <ClCompile Include="Port.cpp" />
     <ClCompile Include="StoreLog.cpp" />
     <ClCompile Include="Program.cpp" />
     <ClCompile Include="Windows\UdpSocket.cpp">
+      <Filter>Windows</Filter>
+    </ClCompile>
+    <ClCompile Include="Windows\UserFunctions.cpp">
       <Filter>Windows</Filter>
     </ClCompile>
     <ClCompile Include="Windows\WindowsPort.cpp">
@@ -23,12 +28,18 @@
     <ClCompile Include="Windows\WindowsStoreFile.cpp">
       <Filter>Windows</Filter>
     </ClCompile>
+    <ClCompile Include="Windows\WindowsWindow.cpp">
+      <Filter>Windows</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="Crc32c.h" />
     <ClInclude Include="Event.h" />
+    <ClInclude Include="FrameCopy.h" />
     <ClInclude Include="Identifiers.h" />
+    <ClInclude Include="Input.h" />
+    <ClInclude Include="InputQueue.h" />
     <ClInclude Include="OpenPort.h" />
     <ClInclude Include="Port.h" />
     <ClInclude Include="PortFault.h" />
@@ -43,6 +54,9 @@
     <ClInclude Include="Windows\UdpSocket.h">
       <Filter>Windows</Filter>
     </ClInclude>
+    <ClInclude Include="Windows\UserFunctions.h">
+      <Filter>Windows</Filter>
+    </ClInclude>
     <ClInclude Include="Windows\WindowsPort.h">
       <Filter>Windows</Filter>
     </ClInclude>
@@ -53,6 +67,9 @@
       <Filter>Windows</Filter>
     </ClInclude>
     <ClInclude Include="Windows\WindowsStoreFile.h">
+      <Filter>Windows</Filter>
+    </ClInclude>
+    <ClInclude Include="Windows\WindowsWindow.h">
       <Filter>Windows</Filter>
     </ClInclude>
   </ItemGroup>

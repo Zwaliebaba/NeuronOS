@@ -5,6 +5,7 @@
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
 #include "Encoding/RuntimePlacementCalls.h"
+#include "Encoding/RuntimeScreenCalls.h"
 #include "Encoding/RuntimeStoreCalls.h"
 #include "Encoding/Token.h"
 #include "Ipc/Frame.h"
@@ -31,6 +32,8 @@ constexpr std::uint64_t NANOSECONDS_PER_SECOND = 1'000'000'000;
 /// The places of the operations in the interfaces of Apps/Nc, which are part of each one's hash.
 constexpr std::uint32_t CONSOLE_WRITE = 0;
 constexpr std::uint32_t WATCH_NEXT = 0;
+constexpr std::uint32_t VIEW_SHOW = 0;
+constexpr std::uint32_t VIEW_NEXT = 1;
 constexpr std::uint32_t PROGRAM_RUN = 0;
 constexpr std::uint32_t COUNTER_ADD = 0;
 constexpr std::uint32_t COUNTER_READ = 1;
@@ -44,6 +47,8 @@ constexpr std::size_t VALUE_BYTES_MAX = std::size_t{512} * 1024;
 /// The largest message an instance may send for one call, which is what one kept value holds.
 constexpr std::uint64_t MESSAGE_BYTES_MAX = Encoding::KEPT_BYTES_MAX;
 constexpr std::size_t KEPT_PER_ACTIVATION_MAX = 8;
+/// What waits for a view that doesn't ask.
+constexpr std::size_t VIEW_EVENTS_MAX = 256;
 /// The content version of what NcCounter and NcValue write.
 constexpr std::uint32_t CONTENT_VERSION = 1;
 
@@ -244,12 +249,13 @@ ProvidedInterfaces StandardInterfaces() noexcept
           .keeper = HashFromHex("3e94e570750638e32b886a33b4eebb45c53d5724aad6126d8b7484dc2e753bf5"),
           .kept = HashFromHex("e95cbfb331c0bdccbdbfb69ceb2ffb14d3319674f43e78248ce628cd1b3e18b6"),
           .watch = HashFromHex("e0af5de01c36f1bfb8a373ad9732e454f22508c7562f06239aba7314be4fcd12"),
+          .view = HashFromHex("e002f40898f15518b7e4dc1247872c3b692a4ef1aa763327958915d60fe34adb"),
           .program = HashFromHex("1af73968d92e57d31af34dd090428ec60adfb79327315f127147ca6b2a58ccea")};
 }
 
 std::vector<Crypto::Hash256> ImportableInterfaces(const ProvidedInterfaces& _interfaces) noexcept
 {
-  return {_interfaces.console, _interfaces.counter, _interfaces.value, _interfaces.keeper, _interfaces.watch};
+  return {_interfaces.console, _interfaces.counter, _interfaces.value, _interfaces.keeper, _interfaces.watch, _interfaces.view};
 }
 
 RuntimeCore::RuntimeCore(const RuntimeSettings& _settings) noexcept
@@ -403,7 +409,15 @@ void RuntimeCore::HandleStartup(What _what, const Crypto::Hash256& _name, std::s
     std::uint64_t number = 0;
     for (Encoding::StartedProgram& program : programs->programs)
     {
-      StartProgram(++number, std::move(program));
+      ++number;
+      if (std::ranges::any_of(program.imports,
+                              [](const Encoding::ProgramImport& _import) { return std::holds_alternative<Encoding::ViewImport>(_import); }))
+      {
+        m_views.push_back({.number = number, .program = std::move(program)});
+        continue;
+      }
+      const Crypto::Hash256 intent = ProgramIntent(program, number);
+      StartProgram(number, intent, std::move(program));
     }
     return;
   }
@@ -486,6 +500,35 @@ bool RuntimeCore::HasInstance(std::uint64_t _instance) const noexcept
   return m_instances.contains(_instance);
 }
 
+std::vector<const KeptIntentRecord*> RuntimeCore::KeptIntents() const noexcept
+{
+  std::vector<const KeptIntentRecord*> records;
+  records.reserve(m_kept.size());
+  for (const auto& [name, kept] : m_kept)
+  {
+    records.push_back(&kept.record);
+  }
+  return records;
+}
+
+std::vector<Crypto::Hash256> RuntimeCore::TakeWrittenObjects() noexcept
+{
+  return std::exchange(m_writtenObjects, {});
+}
+
+std::vector<Crypto::Hash256> RuntimeCore::AppsWithViews() const noexcept
+{
+  std::vector<Crypto::Hash256> apps;
+  for (const ViewProgram& view : m_views)
+  {
+    if (!std::ranges::contains(apps, view.program.app))
+    {
+      apps.push_back(view.program.app);
+    }
+  }
+  return apps;
+}
+
 bool RuntimeCore::IsStopping() const noexcept
 {
   return m_isStopping;
@@ -494,6 +537,11 @@ bool RuntimeCore::IsStopping() const noexcept
 std::uint64_t RuntimeCore::WallNanoseconds() const noexcept
 {
   return m_now.wallNanoseconds < 0 ? 0 : static_cast<std::uint64_t>(m_now.wallNanoseconds);
+}
+
+bool RuntimeCore::IsWait(const Binding& _binding) noexcept
+{
+  return std::holds_alternative<WatchBinding>(_binding) || std::holds_alternative<ViewBinding>(_binding);
 }
 
 RuntimeCore::Serving* RuntimeCore::ServingOf(std::uint64_t _id) noexcept
@@ -517,7 +565,7 @@ std::uint64_t RuntimeCore::NextDeadlineNanoseconds() const noexcept
     {
       next = std::min(next, serving.deadlineNanoseconds);
     }
-    if (serving.callOut && std::holds_alternative<WatchBinding>(serving.handles[serving.callOut->binding]))
+    if (serving.callOut && IsWait(serving.handles[serving.callOut->binding]))
     {
       next = std::min(next, serving.callOut->deadlineNanoseconds);
     }
@@ -559,7 +607,7 @@ void RuntimeCore::OnTime(const Moment& _now) noexcept
   for (auto& [id, serving] : m_servings)
   {
     // A wait for a change that did not come: nothing changed, and nothing is left to resolve (ADR-061).
-    if (serving.callOut && std::holds_alternative<WatchBinding>(serving.handles[serving.callOut->binding]) &&
+    if (serving.callOut && IsWait(serving.handles[serving.callOut->binding]) &&
         serving.callOut->deadlineNanoseconds <= m_now.monotonicNanoseconds)
     {
       AnswerCallOut(serving, PCode::Outcome::TimedOut, 0);
@@ -655,7 +703,8 @@ void RuntimeCore::OnCall(Neighbor _from, std::uint64_t _instance, std::uint64_t 
     break;
   }
   case Neighbor::Placement:
-    // Placement asks nothing (ADR-111).
+  case Neighbor::Screen:
+    // Placement asks nothing (ADR-111), and the workspace answers the screen (WorkspaceHost.h).
     answer(std::vector<std::uint8_t>{});
     break;
   case Neighbor::Instance:
@@ -688,7 +737,7 @@ void RuntimeCore::OnInstanceGone(std::uint64_t _instance, const Moment& _now) no
 
 // ── Serving a call ──
 
-void RuntimeCore::StartProgram(std::uint64_t _number, Encoding::StartedProgram _program) noexcept
+std::uint64_t RuntimeCore::StartProgram(std::uint64_t _number, const Crypto::Hash256& _intent, Encoding::StartedProgram _program) noexcept
 {
   // A program runs as an activation does, without an object of its own: under one intent, with where it got to stored
   // before its first call out, so that started again it writes under the IDs it wrote under before (ADR-060).
@@ -698,7 +747,7 @@ void RuntimeCore::StartProgram(std::uint64_t _number, Encoding::StartedProgram _
   serving.deadlineNanoseconds = Ipc::NO_DEADLINE; // each of its calls out states its own
   serving.binding.app = _program.app;
   serving.binding.component = _program.component;
-  serving.intent = ProgramIntent(_program, _number);
+  serving.intent = _intent;
   serving.call.caller = _program.holder;
   serving.call.fingerprint = *serving.intent;
   serving.call.operation = PROGRAM_RUN;
@@ -709,6 +758,7 @@ void RuntimeCore::StartProgram(std::uint64_t _number, Encoding::StartedProgram _
   serving.program = std::move(_program);
   const std::uint64_t id = serving.id;
   Begin(m_servings.emplace(id, std::move(serving)).first->second);
+  return id;
 }
 
 void RuntimeCore::OnServeCall(std::uint64_t _call, std::uint64_t _deadlineNanoseconds, Encoding::ServeCall _request) noexcept
@@ -1079,7 +1129,8 @@ void RuntimeCore::ListTargets(Serving& _serving, const LoadedApp& _app) noexcept
                                                  {
                                                    return _entry.role == PCode::InterfaceRole::Imported &&
                                                           _entry.linkKind == PCode::LinkKind::Splittable &&
-                                                          _entry.hash != m_settings.interfaces.watch;
+                                                          _entry.hash != m_settings.interfaces.watch &&
+                                                          _entry.hash != m_settings.interfaces.view;
                                                  });
   }
   if (!hasRemote)
@@ -1155,6 +1206,11 @@ std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindProgramImpor
   {
     return WatchBinding{.object = watch->object, .version = 0, .changeCount = 0, .isNotYetSynced = false, .pendingCount = 0};
   }
+  if (std::holds_alternative<Encoding::ViewImport>(_handed) && _import.hash == m_settings.interfaces.view &&
+      _import.linkKind == PCode::LinkKind::Splittable)
+  {
+    return ViewBinding{.events = _serving.eventsBefore};
+  }
   const auto* object = std::get_if<Encoding::ActiveObjectImport>(&_handed);
   if (object == nullptr || _import.hash != object->interfaceHash || _import.linkKind != PCode::LinkKind::Splittable)
   {
@@ -1190,8 +1246,9 @@ std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindImport(const
   {
     return KeeperBinding{};
   }
-  // A watch is only for a program the installation starts.
-  if (_import.linkKind != PCode::LinkKind::Splittable || _import.hash == m_settings.interfaces.watch)
+  // A watch and a view are only for a program the installation starts.
+  if (_import.linkKind != PCode::LinkKind::Splittable || _import.hash == m_settings.interfaces.watch ||
+      _import.hash == m_settings.interfaces.view)
   {
     return std::unexpected(PCode::Detail::WrongInterface);
   }
@@ -1477,6 +1534,10 @@ void RuntimeCore::CommitVersion(Serving& _serving, const Crypto::Hash256& _chunk
 
 void RuntimeCore::OnCommitted(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept
 {
+  if ((_serving.stagedAdd || _serving.stagedValue) && !std::ranges::contains(m_writtenObjects, _serving.object))
+  {
+    m_writtenObjects.push_back(_serving.object);
+  }
   // What became of a commit that got no answer is not known here. The caller asks again under the same intent, and is
   // then answered from the record or served from the same start.
   const StoredAnswer unknown{.outcome = PCode::Outcome::TimedOut, .detail = 0, .isWorkOwed = false, .values = {}};
@@ -1625,6 +1686,11 @@ void RuntimeCore::Finish(Serving& _serving, StoredAnswer _answer) noexcept
                                          std::to_string(static_cast<std::uint32_t>(_answer.outcome)) + ", detail " +
                                          std::to_string(_answer.detail)});
     }
+  }
+  if (id == m_openView)
+  {
+    m_openView = 0;
+    m_outputs.emplace_back(ViewEnded{_serving.binding.app});
   }
   const bool isPlain = !isProgram && _serving.programNumber == 0;
   LeaveUnsettledWhatIsOut(_serving);
@@ -2296,6 +2362,10 @@ void RuntimeCore::ContinueCallOut(Serving& _serving) noexcept
   {
     WatchCall(_serving);
   }
+  else if (std::holds_alternative<ViewBinding>(binding))
+  {
+    ViewCall(_serving);
+  }
   else
   {
     RemoteCall(_serving);
@@ -2784,6 +2854,151 @@ void RuntimeCore::WatchCall(Serving& _serving) noexcept
     return;
   }
   RefreshWatch(_serving);
+}
+
+// ── The view of an app ──
+
+void RuntimeCore::OpenView(const Crypto::Hash256& _app, std::int32_t _widthSteps, std::int32_t _heightSteps, const Moment& _now) noexcept
+{
+  CloseView(_now);
+  const auto view = std::ranges::find(m_views, _app, [](const ViewProgram& _view) { return _view.program.app; });
+  if (view == m_views.end() || !m_keeping)
+  {
+    m_outputs.emplace_back(ViewEnded{_app});
+    return;
+  }
+  // Another run each time, and never the one before taken up again: what the person did then is over. So it can't write
+  // under the IDs the last one wrote under, as a program that is started again does.
+  const Crypto::Hash256 intent = Encoding::DeriveIntent(ProgramIntent(view->program, view->number), WallNanoseconds());
+  Encoding::StartedProgram program = view->program;
+  m_openView = m_lastServing + 1; // it may have ended before the next line
+  if (Serving* const serving = ServingOf(StartProgram(view->number, intent, std::move(program))))
+  {
+    AddViewEvent(*serving, {.kind = ViewEventKind::Room, .across = _widthSteps, .down = _heightSteps});
+  }
+  Settle();
+}
+
+void RuntimeCore::CloseView(const Moment& _now) noexcept
+{
+  m_now = _now;
+  Serving* const serving = ServingOf(m_openView);
+  m_openView = 0;
+  if (serving == nullptr)
+  {
+    return;
+  }
+  // It may have a write under way, so it is told first. It gets no more than a moment for it.
+  AddViewEvent(*serving, {.kind = ViewEventKind::Closed});
+  serving->deadlineNanoseconds = std::min(serving->deadlineNanoseconds, After(m_now.monotonicNanoseconds, m_settings.viewEndNanoseconds));
+  Settle();
+}
+
+void RuntimeCore::OnViewEvent(ViewEvent _event, const Moment& _now) noexcept
+{
+  m_now = _now;
+  if (Serving* const serving = ServingOf(m_openView))
+  {
+    AddViewEvent(*serving, std::move(_event));
+    Settle();
+  }
+}
+
+void RuntimeCore::AddViewEvent(Serving& _serving, ViewEvent _event) noexcept
+{
+  const auto add = [](auto& _events, ViewEvent&& _new)
+  {
+    if (_events.size() >= VIEW_EVENTS_MAX)
+    {
+      // It doesn't keep up. What is lost may be the end of a press, so none of them counts, and it learns the last size.
+      ViewEvent room;
+      for (ViewEvent& event : _events)
+      {
+        room = event.kind == ViewEventKind::Room ? std::move(event) : std::move(room);
+      }
+      _events.clear();
+      _events.push_back({.kind = ViewEventKind::PressesLost});
+      if (room.kind == ViewEventKind::Room)
+      {
+        _events.push_back(std::move(room));
+      }
+    }
+    _events.push_back(std::move(_new));
+  };
+  for (Binding& binding : _serving.handles)
+  {
+    if (auto* const view = std::get_if<ViewBinding>(&binding))
+    {
+      add(view->events, std::move(_event));
+      TellView(_serving);
+      return;
+    }
+  }
+  add(_serving.eventsBefore, std::move(_event));
+}
+
+void RuntimeCore::ViewCall(Serving& _serving) noexcept
+{
+  if (!_serving.callOut)
+  {
+    return;
+  }
+  const Encoding::CallOut& request = _serving.callOut->request;
+  if (_serving.callOut->deadlineNanoseconds == Ipc::NO_DEADLINE)
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
+    return;
+  }
+  if (request.operation == VIEW_NEXT && request.values.size() == 4)
+  {
+    TellView(_serving);
+    return;
+  }
+  if (request.operation != VIEW_SHOW || request.values.size() < 4 || U32At(request.values, 0) != request.values.size() - 4)
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
+    return;
+  }
+  if (request.values.size() - 4 > Encoding::SHOWN_LIST_BYTES_MAX)
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::TooLarge));
+    return;
+  }
+  // One that was closed shows nothing any more, and hears so from its next event.
+  if (_serving.id == m_openView)
+  {
+    m_outputs.emplace_back(ViewShown{.app = _serving.binding.app, .list = {request.values.begin() + 4, request.values.end()}});
+  }
+  AnswerCallOut(_serving, PCode::Outcome::Done, 0);
+}
+
+void RuntimeCore::TellView(Serving& _serving) noexcept
+{
+  if (!_serving.callOut || _serving.callOut->request.operation != VIEW_NEXT)
+  {
+    return;
+  }
+  auto* const view = std::get_if<ViewBinding>(&_serving.handles[_serving.callOut->binding]);
+  if (view == nullptr || view->events.empty())
+  {
+    return;
+  }
+  const ViewEvent& event = view->events.front();
+  if (event.text.size() > U32At(_serving.callOut->request.values, 0))
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::ResultTooLarge));
+    return;
+  }
+  std::vector<std::uint8_t> values;
+  for (const std::uint32_t number :
+       {static_cast<std::uint32_t>(event.kind), event.item, event.textOffset, event.button, event.key, event.modifiers,
+        static_cast<std::uint32_t>(event.across), static_cast<std::uint32_t>(event.down), static_cast<std::uint32_t>(event.text.size())})
+  {
+    AppendU32(values, number);
+  }
+  values.insert(values.end(), event.text.begin(), event.text.end());
+  view->events.erase(view->events.begin());
+  AnswerCallOut(_serving, PCode::Outcome::Done, 0, std::move(values));
 }
 
 void RuntimeCore::RefreshWatch(Serving& _serving) noexcept

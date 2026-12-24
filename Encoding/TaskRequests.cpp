@@ -5,6 +5,8 @@
 #include "Encoding/Keys.h"
 #include "Encoding/SharedLayouts.h"
 
+#include <algorithm>
+
 namespace Neuron::Encoding
 {
 
@@ -37,6 +39,39 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<MarkSensitive>& _marked) noexcept
 {
   DescribeName(_archive, _marked.task);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskTasks>& _asked) noexcept
+{
+  DescribeNames(_archive, _asked.tasks, 1, ASKED_TASKS_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<KnownTask>& _task) noexcept
+{
+  DescribeName(_archive, _task.task);
+  _archive.Flag(_task.isSensitive);
+  _archive.Flag(_task.isDecidedHere);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<KnownHosting>& _hosting) noexcept
+{
+  DescribeName(_archive, _hosting.decision);
+  DescribeName(_archive, _hosting.task);
+  DescribeName(_archive, _hosting.object);
+  DescribeName(_archive, _hosting.host);
+  _archive.Optional(_hosting.approval, [&_archive](auto& _approval) { DescribeName(_archive, _approval); });
+  DescribeTime(_archive, _hosting.expiresAtNanoseconds);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<TasksKnown>& _known) noexcept
+{
+  _archive.List(_known.tasks, 0, ASKED_TASKS_MAX, [&_archive](auto& _task) { Describe(_archive, _task); });
+  _archive.List(_known.hostings, 0, KNOWN_HOSTINGS_MAX, [&_archive](auto& _hosting) { Describe(_archive, _hosting); });
+  const auto isOutOfOrder = [](const Crypto::Hash256& _one, const Crypto::Hash256& _next) { return _one >= _next; };
+  _archive.Require(std::ranges::adjacent_find(_known.tasks, isOutOfOrder, &KnownTask::task) == _known.tasks.end(),
+                   EncodingFault::NotInOrder);
+  _archive.Require(std::ranges::adjacent_find(_known.hostings, isOutOfOrder, &KnownHosting::decision) == _known.hostings.end(),
+                   EncodingFault::NotInOrder);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ApprovalDrafted>& _drafted) noexcept
