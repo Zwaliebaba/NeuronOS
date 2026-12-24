@@ -105,6 +105,60 @@ public:
     Assert::IsTrue(talk.Runtime<Encoding::ItemRead>(3).bytes == chunk);
   }
 
+  TEST_METHOD(TheEpochsWithoutAGrantThatADeviceSignedItselfAreListed)
+  {
+    // What a device that came back asks, to wrap for itself what was wrapped for lost devices only (ADR-137).
+    DeviceChain device(0x11);
+    const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
+    const FixtureEpoch epoch = EpochOf(creation.name);
+    const FixtureEpoch grant = GrantOf(epoch, Name(0x57));
+    const Hash256 signer = epoch.link.device;
+    const auto list = [](std::uint8_t _keyGroup, const Hash256& _signedBy, const Hash256& _after)
+    { return BrokerToStore{Encoding::ListEpochsWithoutGrant{.keyGroup = Name(_keyGroup), .signedBy = _signedBy, .after = _after}}; };
+    const Conversation talk({Commit({creation.entry}), list(0x57, signer, {}), Commit(EpochEntries(creation.name)), list(0x57, signer, {}),
+                             BrokerToStore{Encoding::KeepKeyGrant{grant.record}}, list(0x57, signer, {}), list(0x58, signer, {}),
+                             list(0x58, signer, epoch.name), list(0x57, Name(0x99), {})});
+    const Encoding::EpochsWithoutGrantListed none{.epochs = {}, .through = {}, .isLast = true};
+    const Encoding::EpochsWithoutGrantListed one{
+      .epochs = {{.object = creation.name, .epoch = epoch.name}}, .through = epoch.name, .isLast = true};
+    const Encoding::EpochsWithoutGrantListed passed{.epochs = {}, .through = epoch.name, .isLast = true};
+    Assert::IsTrue(talk.Broker<Encoding::EpochsWithoutGrantListed>(1) == none);
+    Assert::IsTrue(talk.Broker<Encoding::EpochsWithoutGrantListed>(3) == one);
+    // With a grant to that key group that the device signed it is listed no more, and still for another group.
+    Assert::IsTrue(talk.Broker<Encoding::EpochsWithoutGrantListed>(5) == passed);
+    Assert::IsTrue(talk.Broker<Encoding::EpochsWithoutGrantListed>(6) == one);
+    Assert::IsTrue(talk.Broker<Encoding::EpochsWithoutGrantListed>(7) == passed);
+    // A grant that another device signed does not count for this one (finding 45).
+    Assert::IsTrue(talk.Broker<Encoding::EpochsWithoutGrantListed>(8) == one);
+  }
+
+  TEST_METHOD(AnotherDevicesGrantNeverTakesThePlaceOfTheOneADeviceSignedItself)
+  {
+    // Finding 46. A grant to the same key group comes later from another device. It may open nothing.
+    DeviceChain device(0x11);
+    const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
+    const FixtureEpoch epoch = EpochOf(creation.name);
+    const FixtureEpoch grant = GrantOf(epoch, Name(0x57));
+    Encoding::KeyGrant later = *Encoding::ReadKeyGrant(grant.record);
+    later.head.signer.device = Name(0x99);
+    later.reader.bytes.front() ^= 1U;
+    const Bytes other = Written(Encoding::WriteKeyGrant(later));
+    const auto read = [&epoch](const Hash256& _signedBy)
+    { return BrokerToStore{Encoding::ReadEpoch{.epoch = epoch.name, .keyGroup = Name(0x57), .signedBy = _signedBy}}; };
+    for (const bool isOwnFirst : {true, false})
+    {
+      const Conversation talk({Commit({creation.entry}), Commit(EpochEntries(creation.name)),
+                               BrokerToStore{Encoding::KeepKeyGrant{isOwnFirst ? grant.record : other}},
+                               BrokerToStore{Encoding::KeepKeyGrant{isOwnFirst ? other : grant.record}}, read(epoch.link.device),
+                               read(Name(0x99)), read(Name(0x98))});
+      Assert::IsTrue(talk.Broker<Encoding::EpochRead>(4).grant == grant.record,
+                     L"another device's grant stands in front of the device's own");
+      Assert::IsTrue(talk.Broker<Encoding::EpochRead>(5).grant == other);
+      // A device that signed none is given the one that came last, as before.
+      Assert::IsTrue(talk.Broker<Encoding::EpochRead>(6).grant == (isOwnFirst ? other : grant.record));
+    }
+  }
+
   TEST_METHOD(AnEpochsRecordAndAGrantOfItsKeyAreKeptAndRead)
   {
     DeviceChain device(0x11);
@@ -115,12 +169,12 @@ public:
     const FixtureEpoch grant = GrantOf(epoch, Name(0x57));
     const FixtureEpoch stray = GrantOf(EpochOf(Name(0x77)), Name(0x57));
     const Encoding::ListEpochs list{.object = creation.name, .start = 0};
-    const Encoding::ReadEpoch read{.epoch = epoch.name, .keyGroup = Name(0x57)};
+    const Encoding::ReadEpoch read{.epoch = epoch.name, .keyGroup = Name(0x57), .signedBy = epoch.link.device};
     const Conversation talk(
       {Keep(chunk), Commit({creation.entry}), BrokerToStore{list}, BrokerToStore{read}, Commit({early.entry}),
        Commit(EpochEntries(creation.name)), BrokerToStore{list}, BrokerToStore{read}, BrokerToStore{Encoding::KeepKeyGrant{stray.record}},
        BrokerToStore{Encoding::KeepKeyGrant{grant.record}}, BrokerToStore{read},
-       BrokerToStore{Encoding::ReadEpoch{.epoch = epoch.name, .keyGroup = Name(0x58)}},
+       BrokerToStore{Encoding::ReadEpoch{.epoch = epoch.name, .keyGroup = Name(0x58), .signedBy = epoch.link.device}},
        Commit({Encoding::CommitKeyRecord{.kind = Encoding::KeyRecordKind::Grant, .record = grant.record},
                Encoding::CommitSignatures{SignaturesOver(ObjectStoreCore::LinkOf(grant.link.device, grant.link.link))}}),
        BrokerToStore{Encoding::ReadChain{.device = epoch.link.device, .after = 0}}});

@@ -44,6 +44,9 @@ inline constexpr std::size_t BACKUP_STRETCHES_MAX = 65536; // of one chain
 inline constexpr std::size_t BACKUP_FRONTIER_MAX = 4096;
 inline constexpr std::size_t BACKUP_LISTED_CREDENTIALS_MAX = 1024; // in one list
 inline constexpr std::size_t BACKUP_CREDENTIAL_LISTS_MAX = 1024;
+/// One record of locks for each recovery key the device holds locks of: the one the log names, and after a rotation
+/// those before it, as long as something is still wrapped for them alone (ADR-137).
+inline constexpr std::size_t BACKUP_LOCK_RECORDS_MAX = 4;
 
 // Everything else a backup holds is on the node under the name it has everywhere: a change, a chunk, a manifest of
 // chunks, a component, an epoch record, a key grant (Encoding/BackupMessages.h, NodeItemKind). The records here are
@@ -133,6 +136,10 @@ struct BackupManifest
   std::vector<Crypto::Hash256> credentialLists; // the names of the BackedCredentialList records, in order
   std::vector<BackedChainEnd> chains;           // in ascending order of their devices
   std::vector<BackedObject> objects;            // in ascending order
+  /// The names, as items of a node, of the records of the recovery key's locks this device held (ADR-137), in ascending
+  /// order. Nobody signs a lock; this names them under the device's signature, so that a machine that comes back takes
+  /// the locks this device backed up and no others in their place. None where the device held no lock.
+  std::vector<Crypto::Hash256> lockRecords;
 
   bool operator==(const BackupManifest&) const = default;
 };
