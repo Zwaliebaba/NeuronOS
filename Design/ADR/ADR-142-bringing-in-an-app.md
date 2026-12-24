@@ -2,9 +2,10 @@
 
 **Status:** the owner decided on 2026-12-24 that an app may come in at all, and that it comes in one at a time, each
 time you press a button (D16 in the [build plan](../BuildPlan.md)). The rest is not yet reviewed by the owner, and
-nothing of it is built. Taken while carrying out the build plan the owner asked for (package P57). What is said here of
-Windows was read in Microsoft's documentation and in our port, and has not been tried. An attack review of the first
-draft changed much of it, which is at the end.
+nothing of it is built. Taken while carrying out the build plan the owner asked for (package P57). What is said here
+of Windows was read in Microsoft's documentation and in our port. The pipe was tried on real Windows before anything
+is built on it, and the rest has not been. An attack review of the first draft changed much of it, which is at the
+end.
 
 ## Context
 
@@ -119,9 +120,9 @@ goes on knowing nothing of apps, and its request keeps its shape.
 - A profile is made the first time that a place is used and kept, so a start costs no write to the registry after
   that. Few places are ever used where few instances run at once.
 - A place is given again only after its process and its job have ended. Named objects end with the last process that
-  holds them, and the port already closes the profile's folder to the program at each start. **The profile's
-  key in the registry was open to the program that asked for it by its path**, to read and to write. The test that
-  was written for this decision found that on the CI runner, and the port closes the key too since then
+  holds them, and the port already closes the profile's folder to the program at each start. **The profile's key in
+  the registry was open to the program that asked for it by its path**, to read and to write. The test that was
+  written for this decision found that on the CI runner, and the port closes the key too since then
   ([ADR-025](ADR-025-the-platform-contract.md)). Without that, `Intake`, which uses one container for one stranger
   after another, would have had a place to leave something.
 - The instance's executable has to admit each container. That is one entry on the file for each place used, and the
@@ -287,10 +288,16 @@ little as possible to read wrongly.
 - A mark that was copied, with another publisher and with none, never becomes a version of the app.
 - Packages that are damaged, cut off, too large, endless and silent each cost what is stated above.
 - A version published on the other device while the question is open brings a new question, and so does a new object.
-- **On real Windows, before anything else is built**: a confined process can wait on a pipe that was made for it and
-  that nobody has opened yet. It can't act as the client that opened it. A process of low integrity, for reading alone
-  too, one in an AppContainer and one of another account are refused. **If the first fails, the door has to be made
-  otherwise, and this decision is looked at again.**
+- **On real Windows, before anything else is built**: the pipe does what this decision takes for granted. `DoorTests`
+  holds it, in CI on x64 and on ARM64 since 2026-12-24:
+  - A confined process waits on a pipe that was made for it and that nobody has opened yet, and reads what is sent.
+  - It can't read a file as the client that opened it. Windows lets it take the client's place, and then refuses the
+    file with "bad impersonation level". **It answered the same to a client that opened the pipe without the flags**,
+    most likely because the server doesn't hold the privilege to impersonate. So the flags of `HandIn` are a second
+    wall there, and the only one if a server ever held that privilege.
+  - A process of low integrity, for reading alone too, and one in another AppContainer are refused. Of other accounts
+    only the anonymous one was tried, because a test can't sign in as somebody.
+  - An attempt that was refused doesn't use up the one connection, and nobody else can make a second instance.
 
 ## Alternatives
 
