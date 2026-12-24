@@ -514,7 +514,7 @@ private:
   void Finish(Serving& _serving, StoredAnswer _answer) noexcept;
   void FinishNone(Serving& _serving, PCode::Outcome _outcome, std::uint32_t _detail = 0) noexcept;
 
-  // ── What an instance asks ──
+  // ── What an instance asks. Each interface that is handed to an app has a file of its own ──
   void OnCallOut(std::uint64_t _instance, std::uint64_t _call, std::uint64_t _deadlineNanoseconds,
                  std::span<const std::uint8_t> _record) noexcept;
   void AnswerCallOut(Serving& _serving, PCode::Outcome _outcome, std::uint32_t _detail, std::vector<std::uint8_t> _values = {}) noexcept;
@@ -523,6 +523,7 @@ private:
   void NoteThatNothingHappened(Serving& _serving, PCode::Outcome _outcome, std::uint32_t _detail) noexcept;
   void AbandonCallOut(Serving& _serving) noexcept;
   void ContinueCallOut(Serving& _serving) noexcept;
+  void ConsoleCall(Serving& _serving) noexcept;
   void WriteConsole(Serving& _serving, std::span<const std::uint8_t> _values) noexcept;
   void FlushConsole(Serving& _serving) noexcept;
   void CounterCall(Serving& _serving) noexcept;
@@ -537,6 +538,7 @@ private:
   void TellView(Serving& _serving) noexcept;
   void AddViewEvent(Serving& _serving, ViewEvent _event) noexcept;
   void RefreshWatch(Serving& _serving) noexcept;
+  void OnWatchAnswer(Serving& _serving, What _what, std::span<const std::uint8_t> _record) noexcept;
   void OnWatchRead(Serving& _serving, bool _isNotYetSynced) noexcept;
   void WakeWatchers(const Crypto::Hash256& _object) noexcept;
   void WakeWatchersOfKept() noexcept;

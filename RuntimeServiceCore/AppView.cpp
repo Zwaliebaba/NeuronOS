@@ -1,0 +1,172 @@
+// RuntimeServiceCore/AppView.cpp
+//
+// What the runtime does for Apps/Nc/NcView.h: the view of an app, which a person opens, uses and closes (ADR-107).
+#include "pch.h"
+#include "RuntimeServiceCore/RuntimeCore.h"
+#include "Encoding/RuntimeScreenCalls.h"
+#include "RuntimeServiceCore/CallParts.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+#include <variant>
+#include <vector>
+
+namespace Neuron::RuntimeServiceCore
+{
+namespace
+{
+
+/// The places of the operations in the interface, which are part of its hash.
+constexpr std::uint32_t VIEW_SHOW = 0;
+constexpr std::uint32_t VIEW_NEXT = 1;
+/// What waits for a view that doesn't ask.
+constexpr std::size_t VIEW_EVENTS_MAX = 256;
+
+} // namespace
+
+void RuntimeCore::OpenView(const Crypto::Hash256& _app, std::int32_t _widthSteps, std::int32_t _heightSteps, const Moment& _now) noexcept
+{
+  CloseView(_now);
+  const auto view = std::ranges::find(m_views, _app, [](const ViewProgram& _view) { return _view.program.app; });
+  if (view == m_views.end() || !m_keeping)
+  {
+    m_outputs.emplace_back(ViewEnded{_app});
+    return;
+  }
+  // Another run each time, and never the one before taken up again: what the person did then is over. So it can't write
+  // under the IDs the last one wrote under, as a program that is started again does.
+  const Crypto::Hash256 intent = Encoding::DeriveIntent(ProgramIntent(view->program, view->number), WallNanoseconds());
+  Encoding::StartedProgram program = view->program;
+  m_openView = m_lastServing + 1; // it may have ended before the next line
+  if (Serving* const serving = ServingOf(StartProgram(view->number, intent, std::move(program))))
+  {
+    AddViewEvent(*serving, {.kind = ViewEventKind::Room, .across = _widthSteps, .down = _heightSteps});
+  }
+  Settle();
+}
+
+void RuntimeCore::CloseView(const Moment& _now) noexcept
+{
+  m_now = _now;
+  Serving* const serving = ServingOf(m_openView);
+  m_openView = 0;
+  if (serving == nullptr)
+  {
+    return;
+  }
+  // It may have a write under way, so it is told first. It gets no more than a moment for it.
+  AddViewEvent(*serving, {.kind = ViewEventKind::Closed});
+  serving->deadlineNanoseconds = std::min(serving->deadlineNanoseconds, After(m_now.monotonicNanoseconds, m_settings.viewEndNanoseconds));
+  Settle();
+}
+
+void RuntimeCore::OnViewEvent(ViewEvent _event, const Moment& _now) noexcept
+{
+  m_now = _now;
+  if (Serving* const serving = ServingOf(m_openView))
+  {
+    AddViewEvent(*serving, std::move(_event));
+    Settle();
+  }
+}
+
+void RuntimeCore::AddViewEvent(Serving& _serving, ViewEvent _event) noexcept
+{
+  const auto add = [](auto& _events, ViewEvent&& _new)
+  {
+    if (_events.size() >= VIEW_EVENTS_MAX)
+    {
+      // It doesn't keep up. What is lost may be the end of a press, so none of them counts, and it learns the last size.
+      ViewEvent room;
+      for (ViewEvent& event : _events)
+      {
+        room = event.kind == ViewEventKind::Room ? std::move(event) : std::move(room);
+      }
+      _events.clear();
+      _events.push_back({.kind = ViewEventKind::PressesLost});
+      if (room.kind == ViewEventKind::Room)
+      {
+        _events.push_back(std::move(room));
+      }
+    }
+    _events.push_back(std::move(_new));
+  };
+  for (Binding& binding : _serving.handles)
+  {
+    if (auto* const view = std::get_if<ViewBinding>(&binding))
+    {
+      add(view->events, std::move(_event));
+      TellView(_serving);
+      return;
+    }
+  }
+  add(_serving.eventsBefore, std::move(_event));
+}
+
+void RuntimeCore::ViewCall(Serving& _serving) noexcept
+{
+  if (!_serving.callOut)
+  {
+    return;
+  }
+  const Encoding::CallOut& request = _serving.callOut->request;
+  if (_serving.callOut->deadlineNanoseconds == Ipc::NO_DEADLINE)
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
+    return;
+  }
+  if (request.operation == VIEW_NEXT && request.values.size() == 4)
+  {
+    TellView(_serving);
+    return;
+  }
+  if (request.operation != VIEW_SHOW || request.values.size() < 4 || U32At(request.values, 0) != request.values.size() - 4)
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
+    return;
+  }
+  if (request.values.size() - 4 > Encoding::SHOWN_LIST_BYTES_MAX)
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::TooLarge));
+    return;
+  }
+  // One that was closed shows nothing any more, and hears so from its next event.
+  if (_serving.id == m_openView)
+  {
+    m_outputs.emplace_back(ViewShown{.app = _serving.binding.app, .list = {request.values.begin() + 4, request.values.end()}});
+  }
+  AnswerCallOut(_serving, PCode::Outcome::Done, 0);
+}
+
+void RuntimeCore::TellView(Serving& _serving) noexcept
+{
+  if (!_serving.callOut || _serving.callOut->request.operation != VIEW_NEXT)
+  {
+    return;
+  }
+  auto* const view = std::get_if<ViewBinding>(&_serving.handles[_serving.callOut->binding]);
+  if (view == nullptr || view->events.empty())
+  {
+    return;
+  }
+  const ViewEvent& event = view->events.front();
+  if (event.text.size() > U32At(_serving.callOut->request.values, 0))
+  {
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::ResultTooLarge));
+    return;
+  }
+  std::vector<std::uint8_t> values;
+  for (const std::uint32_t number :
+       {static_cast<std::uint32_t>(event.kind), event.item, event.textOffset, event.button, event.key, event.modifiers,
+        static_cast<std::uint32_t>(event.across), static_cast<std::uint32_t>(event.down), static_cast<std::uint32_t>(event.text.size())})
+  {
+    AppendU32(values, number);
+  }
+  values.insert(values.end(), event.text.begin(), event.text.end());
+  view->events.erase(view->events.begin());
+  AnswerCallOut(_serving, PCode::Outcome::Done, 0, std::move(values));
+}
+
+} // namespace Neuron::RuntimeServiceCore

@@ -3,10 +3,16 @@
   <ItemGroup>
     <ClCompile Include="AppFrame.cpp" />
     <ClCompile Include="pch.cpp" />
+    <ClCompile Include="AppConsole.cpp" />
+    <ClCompile Include="AppCounter.cpp" />
+    <ClCompile Include="AppKeeper.cpp" />
     <ClCompile Include="AppLinks.cpp" />
     <ClCompile Include="AppLoading.cpp" />
     <ClCompile Include="AppPublication.cpp" />
+    <ClCompile Include="AppValue.cpp" />
     <ClCompile Include="AppVersions.cpp" />
+    <ClCompile Include="AppView.cpp" />
+    <ClCompile Include="AppWatch.cpp" />
     <ClCompile Include="BlobSeal.cpp" />
     <ClCompile Include="CallBook.cpp" />
     <ClCompile Include="ComponentShape.cpp" />
@@ -27,6 +33,7 @@
     <ClInclude Include="AppVersions.h" />
     <ClInclude Include="BlobSeal.h" />
     <ClInclude Include="CallBook.h" />
+    <ClInclude Include="CallParts.h" />
     <ClInclude Include="ComponentShape.h" />
     <ClInclude Include="ContentSeal.h" />
     <ClInclude Include="ObjectReader.h" />
