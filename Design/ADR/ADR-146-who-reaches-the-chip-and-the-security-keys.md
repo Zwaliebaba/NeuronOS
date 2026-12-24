@@ -65,9 +65,9 @@ A machine without a chip has no `Chip`. Only an installation that a person sits 
   `Chip` is never given the lock's own point, at the making of the lock neither: there the broker knows the point's
   number, and computes the secret from the lock key's public key. Blinding is how RFC 9497 hides an input from the
   server that evaluates it. **This use of it is ours, and the independent expert has to read it.** It takes
-  multiplying any point of P-256 in constant time, which `Crypto` doesn't have yet. The random number is from 1 to the
-  group's order less 1, new for each ask, and wiped, and its inverse too is worked out in constant time. An x that is
-  on no point of the curve is refused. The number of the lock's point is wiped as soon as the lock is made.
+  multiplying any point of P-256 in constant time, which `Crypto/P256Agreement.h` does. The random number is from 1
+  to the group's order less 1, new for each ask, and wiped, and its inverse too is worked out in constant time. An x
+  that is on no point of the curve is refused. The number of the lock's point is wiped as soon as the lock is made.
 - **Its profile is never made anew once a key may be in it.** Windows keeps the keys there, and a trial showed that
   they go with it. The port makes a profile anew today when it finds one that it hasn't closed. For this program it
   makes the profile, closes it, writes that through to the disk, and then notes in the installation's own folder that

@@ -219,6 +219,27 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   then a program that was broken into could leave something there for its next start. A profile whose
   key the port has not closed yet is therefore deleted and made anew, which happens once for those
   from before. Where Windows keeps the key is not documented, so a start fails when it is not found.
+  **Two more keys are closed with it**, both called `Children`, for AppContainers that this one would make: one below
+  the profile's key and one below `AppContainer\Mappings` and the AppContainer's SID. Each has a list of its own that
+  lets the AppContainer write, so closing the key above it changes nothing there. A test that holds every key of the
+  account against a confined process's token found them, and it now fails for any other. A profile that was deleted
+  has to be gone with all three, or the start fails.
+  **In the machine's own part of the registry a confined process can write where Windows lets every AppContainer
+  write**, and the port can't close that, because it takes an administrator. On the CI runners that is
+  `PlayReady\Troubleshooter`, below `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion`, and once more for 32-bit
+  programs. Another PC can have other such keys, since drivers and programs bring their own. What that gives away:
+  - **It is a way past the gate.** A process that was broken into can leave content there, and another program on that
+    PC that works with it can send it on.
+  - **What is written stays**, in the clear, in a file of Windows: after the process has ended, after the device was
+    locked and after the app is gone. On the runners the key's list lets every account of the PC read and change it.
+    Only encryption of the whole disk helps against a stolen one.
+  - **It can be filled.** The key is in the whole machine's registry, and the limits of the job don't count what is
+    written there. How far Windows lets that go was not measured.
+
+  That key admits the account as one of the PC's users, and the container as one of all containers. A process needs
+  both, so a restricted token that no longer counts as one of the users might close it and most of its kind at once.
+  That was not tried.
+
   Removing profiles belongs with installing, which is deferred. The hash names the container; it is not a
   defence, and two installations whose hashes collide would share their programs' SIDs.
 - **The job** kills its process when the launcher's handle closes, ends it on an unhandled

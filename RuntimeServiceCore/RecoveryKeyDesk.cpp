@@ -73,10 +73,17 @@ void RecoveryKeyDesk::Take(const Encoding::RecoveryKeyState& _state) noexcept
   {
     m_atNanoseconds = m_host.nowNanoseconds() + (_state.isOpen || _state.isLookingAtEpochs ? BUSY_NANOSECONDS : RESTING_NANOSECONDS);
   }
+  // While it is open the broker opens with it what it is asked for. What it looked through it keeps for itself.
+  const bool isMoreOpened =
+    (_state.isOpen && !(m_shown && m_shown->isOpen)) || (m_shown && m_shown->isLookingAtEpochs && !_state.isLookingAtEpochs);
   if (m_shown != _state)
   {
     m_shown = _state;
     m_host.onChanged();
+  }
+  if (isMoreOpened)
+  {
+    m_host.onKeysFound();
   }
 }
 

@@ -192,6 +192,8 @@ warns where there is none: with that key alone, your work can't be opened after 
 
 - **Opening it and locking it are questions**, each with the root key that is taken. The device that opens it then opens
   what was meant for the lost ones, for an hour at most, and the page counts what it still can't open.
+- **What had no key is read again as soon as the recovery key is open**, and once more when the broker has looked through
+  the epochs. Until 2026-12-24 a task stayed shut until the runtime started again, although the broker could open it.
 - **A lock that another device brought isn't called good.** Nobody signs a lock, so whether it opens shows only here, when
   it is opened. Where more than one stands for a root key, they are tried one after another.
 - **The secret of a lock comes from what signs with a root key** (`RootKeySigner`), which also draws the salt of a new one.

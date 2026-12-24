@@ -1242,9 +1242,7 @@ public:
     desk.Press(Side::Center, "Done");
     desk.Press(Side::Newcomer, "Stop");
     desk.Press(Side::Newcomer, "Make it one of my devices");
-    desk.Press(Side::Newcomer, "Make new keys");
-    desk.Await(Side::Newcomer, "goes on until its five minutes are over");
-    desk.pair.Simulation().RunFor(300 * SECOND);
+    // What was begun with the old keys never had its second number, so it ends with the wish and nobody waits.
     desk.Press(Side::Newcomer, "Make new keys");
     desk.AwaitGone(Side::Newcomer, "Make new keys");
     desk.MatchTheCode();
