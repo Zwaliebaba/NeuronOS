@@ -161,6 +161,30 @@ bool Grant(std::wstring& _path, PSID _container)
   return isGranted;
 }
 
+/// Makes a key and leaves it, or opens and uses one that was left, in a process of its own. True if that worked.
+bool KeepOrFind(const wchar_t* _provider, const std::wstring& _name, bool _isMade)
+{
+  NCRYPT_PROV_HANDLE provider = 0;
+  if (!Step("opening the key store", NCryptOpenStorageProvider(&provider, _provider, 0)))
+    return false;
+  bool isGood = false;
+  if (_isMade)
+  {
+    isGood = Step("making a key to keep", Make(provider, BCRYPT_ECDH_P256_ALGORITHM, _name));
+  }
+  else
+  {
+    NCRYPT_KEY_HANDLE key = 0;
+    bool isRight = false;
+    isGood = Step("finding the kept key", NCryptOpenKey(provider, &key, _name.c_str(), 0, NCRYPT_SILENT_FLAG)) &&
+             Step("using it", AgreeWithBasePoint(provider, key, isRight)) && isRight;
+    if (key != 0)
+      NCryptFreeObject(key);
+  }
+  NCryptFreeObject(provider);
+  return isGood;
+}
+
 /// Leaves an object to this account alone, as the port does (OwnerOnlySecurity in WindowsPort.cpp).
 bool LeaveToOwner(std::wstring _path, SE_OBJECT_TYPE _type, const wchar_t* _entry)
 {
@@ -319,6 +343,7 @@ int Trial(const std::wstring& _kind, const wchar_t* _provider)
     {"lpacCryptoServices and registryRead", {L"lpacCryptoServices", L"registryRead"}},
     {"lpacCryptoServices, registryRead and lpacCom", {L"lpacCryptoServices", L"registryRead", L"lpacCom"}},
   }};
+  const CapabilitySet* enough = nullptr;
   // First with the profile closed, as every service's is, and only if that is never enough with it open, to tell why.
   const auto tryAll = [&](const char* _profile, int _firstNumber)
   {
@@ -329,6 +354,7 @@ int Trial(const std::wstring& _kind, const wchar_t* _provider)
       const std::wstring arguments = L"child " + _kind + L" \"" + name + L"-" + std::to_wstring(number++) + L"\" \"" + outerName + L"\"";
       if (RunConfined(path, container, set.names, arguments) == 0)
       {
+        enough = &set;
         Say(std::string("ENOUGH ") + _profile + ": " + set.says);
         return true;
       }
@@ -351,6 +377,35 @@ int Trial(const std::wstring& _kind, const wchar_t* _provider)
       static_cast<void>(tryAll("profile open", 10));
     }
   }
+  if (result == 0)
+  {
+    // Whether a key outlives its process, and the container's profile, which the port at times makes anew.
+    const auto child = [&](const wchar_t* _mode)
+    {
+      return RunConfined(path, container, enough->names, std::wstring(_mode) + L" " + _kind + L" \"" + name + L"-kept\" \"" + outerName + L"\"") == 0;
+    };
+    Say("a key kept for the next start:");
+    if (child(L"keep"))
+    {
+      Say(std::string("FOR INFORMATION: another start of the program ") + (child(L"find") ? "FINDS its key" : "DOES NOT find its key"));
+      DeleteAppContainerProfile(CONTAINER_NAME);
+      PSID again = nullptr;
+      const bool isAnew = SUCCEEDED(CreateAppContainerProfile(CONTAINER_NAME, CONTAINER_NAME, L"NeuronCore trial", nullptr, 0, &again));
+      if (isAnew)
+        FreeSid(again);
+      if (isAnew && CloseProfile(container))
+      {
+        const bool isFound = child(L"find");
+        Say(std::string("FOR INFORMATION: a profile made anew ") + (isFound ? "KEEPS the key" : "LOSES the key"));
+        if (isFound)
+          child(L"drop");
+      }
+      else
+      {
+        Say("the profile can't be made anew");
+      }
+    }
+  }
   if (hasOuter)
   {
     NCRYPT_KEY_HANDLE outer = 0;
@@ -370,14 +425,25 @@ int Trial(const std::wstring& _kind, const wchar_t* _provider)
 int wmain(int _argumentCount, wchar_t** _arguments)
 {
   const std::vector<std::wstring> arguments(_arguments, _arguments + _argumentCount);
-  const bool isChild = arguments.size() == 5 && arguments[1] == L"child";
+  const bool isChild = arguments.size() == 5;
   if (!isChild && arguments.size() != 2)
     return 2;
   const std::wstring& kind = arguments[isChild ? 2 : 1];
   if (kind != L"tpm" && kind != L"software")
     return 2;
   const wchar_t* const provider = kind == L"tpm" ? MS_PLATFORM_CRYPTO_PROVIDER : MS_KEY_STORAGE_PROVIDER;
-  if (isChild)
+  if (isChild && arguments[1] == L"child")
     return TryKeys(provider, arguments[3], arguments[4]) ? 0 : 1;
+  if (isChild && arguments[1] == L"drop")
+  {
+    NCRYPT_PROV_HANDLE opened = 0;
+    if (!Step("opening the key store", NCryptOpenStorageProvider(&opened, provider, 0)))
+      return 1;
+    Delete(opened, arguments[3]);
+    NCryptFreeObject(opened);
+    return 0;
+  }
+  if (isChild)
+    return KeepOrFind(provider, arguments[3], arguments[1] == L"keep") ? 0 : 1;
   return Trial(kind, provider);
 }
