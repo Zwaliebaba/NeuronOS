@@ -1,0 +1,31 @@
+name: Try token
+# Temporary, on this branch only: which lowered token starts a process. Never merged.
+on:
+  push:
+    branches: [claude/project-thread-k42gmc]
+permissions:
+  contents: read
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2025-vs2026, arch: amd64 }
+          - { runner: windows-11-vs2026-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: pwsh
+        working-directory: Build/TryToken
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $install = & $vswhere -latest -products * -property installationPath
+          $devcmd = Join-Path $install 'Common7\Tools\VsDevCmd.bat'
+          cmd /c "`"$devcmd`" -arch=${{ matrix.arch }} -host_arch=${{ matrix.arch }} -no_logo && cl /nologo /std:c++latest /W3 /EHsc /O2 /MT TryToken.cpp"
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Try
+        shell: cmd
+        run: Build\TryToken\TryToken.exe
