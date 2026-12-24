@@ -296,9 +296,9 @@ struct ShownWorkspace
 
 /// The names that lead to it, each in quotes, or nothing.
 [[nodiscard]] std::string NamesOf(const ShownWorkspace& _workspace, const Crypto::Hash256& _target) noexcept;
-/// Its name, or what kind of thing it is with its short words.
 /// What counts of what is known of a machine, on one line. Empty for nothing.
 [[nodiscard]] std::string DescriptionWords(const ShownDescription& _description) noexcept;
+/// Its name, or what kind of thing it is with its short words.
 [[nodiscard]] std::string DeviceWords(const ShownWorkspace& _workspace, const Crypto::Hash256& _device) noexcept;
 [[nodiscard]] std::string ObjectWords(const ShownWorkspace& _workspace, const ShownObject& _object) noexcept;
 [[nodiscard]] std::string TaskWords(const ShownTask& _task) noexcept;

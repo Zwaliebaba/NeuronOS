@@ -1329,9 +1329,13 @@ Views::ShownDescription WorkspaceHost::DescriptionOf(const Crypto::Hash256& _dev
 {
   const Encoding::KnownDevice* const self = ThisDevice();
   const auto machines = MachinesObject(_workspaces);
-  const ReadObjectState* const state = machines ? m_reader.StateOf(*machines) : nullptr;
+  if (self == nullptr || !machines)
+  {
+    return {};
+  }
+  const ReadObjectState* const state = m_reader.StateOf(*machines);
   // The workspace could name anything, and what someone else's object says of your machines is nothing to go by.
-  if (self == nullptr || state == nullptr || !state->creation || state->creation->objectType != WorkspaceCore::MACHINES_OBJECT_TYPE ||
+  if (state == nullptr || !state->creation || state->creation->objectType != WorkspaceCore::MACHINES_OBJECT_TYPE ||
       !IsMadeByYourHands(*machines) || StateOf(*machines) != KnowledgeState::Read)
   {
     return {};

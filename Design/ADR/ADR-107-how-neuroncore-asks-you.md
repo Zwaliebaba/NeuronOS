@@ -226,6 +226,27 @@ says where an app waits.
 - **The version before can be published again** with a button beside the app. Why an app that was published doesn't start is
   not on the screen yet.
 
+### Where work runs
+
+*Added by package P37's second part. Not yet reviewed by the owner.* What placement went by and what it decided
+([ADR-094](ADR-094-how-placement-chooses-and-says-why.md), [ADR-095](ADR-095-the-description-of-your-machines.md)). **None of
+it lets a machine run anything**, and the page says so. That stays a decision with its own button and, for a node, its
+own question.
+
+- **Each machine has a page of what is known of it.** What was measured stands apart from what you typed in: its region,
+  what it costs for an hour, and its power. What nobody said is "Not known". What several devices typed apart is all
+  shown and said not to count, until you keep one or type another.
+- **On an object stands why its last call from this device went where it did**: the machine that came first, and the one
+  thing that put it before the next. Below that stands each machine that was left out, with every reason. Where no
+  machine fits it says that the call went nowhere. It is this device's own last call: another device may have had another
+  reason, and one that made no call says nothing.
+- **You prefer a machine among those that may run the object.** Where the one you preferred may no longer, the card says
+  that others do it. An object that another task owns is preferred there.
+- **What counts is set in four amounts**, not at all, a little, more and most, for each of the four things, below the list
+  of your devices. The first press starts from the usual weights (6, 1, 1, 1). They hold for all your devices, on battery
+  too, where the usual ones would count power more.
+- None of this asks a question. It can be undone by a press, and it only orders machines that were allowed already.
+
 ### A device that came back from a backup
 
 *Added by package P50.* While it only reads ([ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md), "Coming back"), its page is the
@@ -244,9 +265,6 @@ found, from when each backup is, and which device was suspended. A write that is
   elsewhere already. The view follows the broker, and shows nothing as decided because it was just asked for.
 - **Another program of your account** can open a window that looks like this one. NeuronCore can't stop that on Windows.
 - Lifting asks whether all of the work or none of it counts. Choosing up to where is not in the view.
-- **Only a view that is in the record of programs can be opened**, and only the fixture tool writes that record. Opening the
-  view of any app you publish needs a way to say in its manifest which component is the view, and to give it what it may
-  reach. One component is one or the other here, a view or the work, and an app has both.
 - **A state that comes or goes above the frame moves it.** A press that was under way then counts for nothing, because its
   release is on something else.
 - The state of your own screen, what is open and where, is not kept yet (`DeviceScreen` of ADR-087).

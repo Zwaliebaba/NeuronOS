@@ -933,6 +933,82 @@ public:
     awaitThat(names.centerDevice, std::nullopt, "and it does after a restart");
   }
 
+  TEST_METHOD(YourMachinesAreDescribedPreferredAndExplainedByPressingAndTyping)
+  {
+    const FixtureCore::FixtureNames& names = TwoHomesWithBoard().names;
+    Desk desk(45, Desk::WithBoards{});
+    const std::string center = "Device " + Views::ShortWords(names.centerDevice);
+    const std::string edge = "Device " + Views::ShortWords(names.edgeDevice);
+    // The page of the center's description, at either.
+    const auto describe = [&](Side _side)
+    {
+      desk.Press(_side, "Your devices");
+      desk.Await(_side, "What is known of it");
+      desk.pair.Simulation().RunFor(3 * SECOND);
+      const std::size_t count = desk.Seen(_side, "What is known of it").size();
+      for (std::size_t place = 0; place < count && !desk.Sees(_side, "What is known of " + center); ++place)
+      {
+        desk.Press(_side, "Your devices");
+        desk.pair.Simulation().RunFor(SECOND);
+        const Drawing::PixelRectangle box = desk.Seen(_side, "What is known of it")[place].visible;
+        desk.PressAt(_side, (box.left + box.right) / 2, (box.top + box.bottom) / 2);
+        desk.pair.Simulation().RunFor(SECOND);
+      }
+      desk.Await(_side, "What is known of " + center);
+    };
+
+    // The board at the edge reads the tally all the time, and both devices may run that.
+    desk.Await(Side::Edge, "Open App");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    desk.PressLike(Side::Edge, "Open App");
+    desk.Await(Side::Edge, std::format("The last call from this device was for {} first", edge));
+
+    // Typed at the center, shown at the edge, and the call goes to the machine that costs less.
+    describe(Side::Center);
+    desk.Press(Side::Center, "Cents an hour, like 3.5, or 0");
+    desk.Type(Side::Center, "0");
+    desk.Hit(Side::Center, Platform::Key::Enter);
+    desk.Await(Side::Center, "Costs nothing");
+    desk.Press(Side::Center, "On mains");
+    describe(Side::Edge);
+    desk.Await(Side::Edge, "Costs nothing");
+    desk.PressLike(Side::Edge, "Task "); // where the board is still open, and runs again
+    desk.Await(Side::Edge, std::format("The last call from this device was for {} first", center));
+
+    // Your choice goes before that, and taking it back undoes it.
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Edge, "Prefer " + edge);
+    desk.Await(Side::Edge, std::format("was for {} first: you prefer it.", edge));
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Edge, "Prefer none");
+    desk.Await(Side::Edge, std::format("The last call from this device was for {} first", center));
+
+    // Typed apart, both are shown until one is kept.
+    describe(Side::Edge);
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    desk.pair.CutLink();
+    for (const auto& [side, region] : {std::pair{Side::Center, "eu-west"}, std::pair{Side::Edge, "us-east"}})
+    {
+      desk.Press(side, "Small letters, digits and hyphens, like eu-west");
+      desk.Type(side, region);
+      desk.Hit(side, Platform::Key::Enter);
+      desk.Await(side, region);
+    }
+    desk.pair.RestoreLink();
+    for (const Side side : BOTH_SIDES)
+    {
+      desk.Await(side, "Your devices say different things, so none of it counts");
+      Assert::IsTrue(desk.Sees(side, "Keep eu-west") && desk.Sees(side, "Keep us-east"));
+    }
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Edge, "Keep us-east");
+    for (const Side side : BOTH_SIDES)
+    {
+      desk.AwaitGone(side, "Your devices say different things, so none of it counts");
+      Assert::IsTrue(desk.Sees(side, "us-east"));
+    }
+  }
+
   TEST_METHOD(AnAppThatImitatesAQuestionStaysInItsFrameAndIsEndedWhenItIsClosed)
   {
     Desk desk(9, WithImpostor());

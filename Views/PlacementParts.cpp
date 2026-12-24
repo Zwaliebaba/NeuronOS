@@ -394,7 +394,8 @@ std::int32_t WorkspaceView::DrawDescription(ListMaker& _maker, const ShownWorksp
   }
   y = power.Below() + 8;
   ButtonRow back(_maker, MARGIN, y, _width);
-  back.Add({.control = Control::OpenDevices}, "Back");
+  // The number tells it from the button at the side, since no two things in a list are the same target.
+  back.Add({.control = Control::OpenDevices, .number = 1}, "Back");
   return back.Below();
 }
 
@@ -473,6 +474,7 @@ bool WorkspaceView::ActOnPlacement(const Target& _target, const ShownWorkspace& 
     Encoding::RegionName region(words.begin(), words.end());
     if (Encoding::IsRegionName(region))
     {
+      m_fields.erase({.control = Control::RegionField, .first = _target.first});
       describe(std::move(region), std::nullopt, std::nullopt);
     }
     else
@@ -487,6 +489,7 @@ bool WorkspaceView::ActOnPlacement(const Target& _target, const ShownWorkspace& 
     const std::string* const kept = _target.control == Control::KeepCost ? TextOf(_target.number) : nullptr;
     if (const auto cost = ReadCost(kept != nullptr ? *kept : typed(Control::CostField)))
     {
+      m_fields.erase({.control = Control::CostField, .first = _target.first});
       describe(std::nullopt, cost, std::nullopt);
     }
     else

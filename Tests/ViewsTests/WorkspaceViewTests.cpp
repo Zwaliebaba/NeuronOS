@@ -610,6 +610,7 @@ public:
     seat.Press("Your devices");
     seat.Press("Add a device");
     static_cast<void>(seat.Wanted<Views::OpenPairingWish>());
+    Assert::AreEqual(std::size_t{1}, ButtonsIn(seat.Look(), "Back").size(), L"there is a page before the broker answers");
     seat.workspace.pairing = Views::ShownPairing{.number = 98'765'432, .admitted = {}};
     Assert::IsTrue(TextIn(seat.Look()).contains("9876 5432"));
     // Going back to it opens no other one: the number would be a new one.
@@ -789,6 +790,141 @@ public:
     // While another one waits, choosing would drop it.
     seat.workspace.package.step = Views::PackageStep::Arrived;
     Assert::IsTrue(ButtonsIn(seat.Look(), "Go on with this one …").empty());
+  }
+
+  TEST_METHOD(WhatIsTypedInOfAMachineStandsBesideWhatWasMeasured)
+  {
+    Seat seat;
+    const Crypto::Hash256 machine = seat.workspace.devices.back().device;
+    seat.workspace.devices.back().isThisDevice = false;
+    seat.Press("Your devices");
+    seat.Press("What is known of it", seat.workspace.devices.size() - 1);
+    std::string text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains("has not been measured yet") && text.contains("Not known."));
+
+    seat.Press("Small letters, digits and hyphens, like eu-west");
+    seat.Type("EU West");
+    seat.Hit(Key::Enter);
+    Assert::IsTrue(!seat.view.TakeWish() && TextIn(seat.Look()).contains("at most 32 small letters"));
+    for (int count = 0; count < 7; ++count)
+    {
+      seat.Hit(Key::Backspace);
+    }
+    seat.Type("eu-west");
+    seat.Hit(Key::Enter);
+    Assert::IsTrue(
+      seat.Wanted<Views::DescribeWish>() ==
+      Views::DescribeWish{
+        .machine = machine, .region = Encoding::RegionName{'e', 'u', '-', 'w', 'e', 's', 't'}, .costMicrocentsPerHour = {}, .energy = {}});
+    const std::array<std::pair<std::string_view, std::optional<std::uint64_t>>, 9> costs{{{"3.5", 3'500'000},
+                                                                                          {"0", 0},
+                                                                                          {"0,000001", 1},
+                                                                                          {"999999999", 999'999'999'000'000},
+                                                                                          {"1.", {}},
+                                                                                          {".5", {}},
+                                                                                          {"-1", {}},
+                                                                                          {"1.0000001", {}},
+                                                                                          {"1000000000", {}}}};
+    for (const auto& [typed, cost] : costs)
+    {
+      Seat other(seat.workspace);
+      other.Press("Your devices");
+      other.Press("What is known of it", other.workspace.devices.size() - 1);
+      other.Press("Cents an hour, like 3.5, or 0");
+      other.Type(typed);
+      other.Press("Save", 1);
+      const auto wish = other.view.TakeWish();
+      Assert::AreEqual(cost.has_value(), wish.has_value());
+      Assert::IsTrue(!wish || *wish == Views::WorkspaceWish(Views::DescribeWish{
+                                         .machine = machine, .region = {}, .costMicrocentsPerHour = cost, .energy = {}}));
+    }
+    seat.Press("On battery");
+    Assert::IsTrue(seat.Wanted<Views::DescribeWish>().energy == Encoding::EnergyState::Battery);
+
+    seat.workspace.devices.back().description = {
+      .written = {.regions = {{'a'}, {'b'}}, .costsMicrocentsPerHour = {3'500'000}, .energies = {}}, .latencyMicroseconds = 21'000};
+    text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains("takes 21 ms there and back") && text.contains("3.5 cents an hour") && text.contains("none of it counts"));
+    seat.Press("Keep b");
+    Assert::IsTrue(seat.Wanted<Views::DescribeWish>().region == Encoding::RegionName{'b'});
+    seat.Press("Back");
+    Assert::IsTrue(TextIn(seat.Look()).contains("3.5 cents an hour · 21 ms there and back"), L"what was said apart is not on the list");
+  }
+
+  TEST_METHOD(WhatCountsIsSetAndTakenBack)
+  {
+    Seat seat;
+    seat.Press("Your devices");
+    Assert::IsTrue(TextIn(seat.Look()).contains("You set nothing") && ButtonsIn(seat.Look(), "Go back to the usual").empty());
+    seat.Press("Most", 2); // of what it costs
+    const Encoding::RankingWeights first{.data = 6, .latency = 1, .cost = 6, .energy = 1};
+    Assert::IsTrue(seat.Wanted<Views::SetWeightsWish>().weights == first, L"the others stay as they usually are");
+    seat.workspace.weights = {first};
+    seat.Press("Not at all");
+    Assert::IsTrue(seat.Wanted<Views::SetWeightsWish>().weights ==
+                   Encoding::RankingWeights{.data = 0, .latency = 1, .cost = 6, .energy = 1});
+    seat.workspace.weights.push_back({.data = 1, .latency = 1, .cost = 1, .energy = 1});
+    Assert::IsTrue(TextIn(seat.Look()).contains("Your devices set this differently"));
+    seat.Press("Go back to the usual");
+    Assert::IsTrue(!seat.Wanted<Views::SetWeightsWish>().weights);
+  }
+
+  TEST_METHOD(TheObjectSaysWhyItsCallWentWhereItDid)
+  {
+    Seat seat;
+    Views::ShownObject& object = seat.workspace.tasks.front().objects.front();
+    const Crypto::Hash256 first = Named(91);
+    const Crypto::Hash256 second = Named(92);
+    object.isActive = true;
+    object.hasOnePlace = false;
+    object.hostings = {{.host = first}, {.host = second}};
+    Assert::IsTrue(!TextIn(seat.Look()).contains("The last call"));
+    const std::string one = Views::DeviceWords(seat.workspace, first);
+    const std::string other = Views::DeviceWords(seat.workspace, second);
+    seat.Press("Prefer " + other);
+    Assert::IsTrue(seat.Wanted<Views::PreferWish>() == Views::PreferWish{.object = object.object, .machine = second});
+
+    using Encoding::PlacementReason;
+    const std::array<std::pair<PlacementReason, std::string>, 9> reasons{
+      {{PlacementReason::NothingAfter, "no other may run it"},
+       {PlacementReason::Chosen, "you prefer it"},
+       {PlacementReason::Reachable, other + " was not reachable"},
+       {PlacementReason::Data, "not known to be on " + other},
+       {PlacementReason::Latency, "nearer than " + other},
+       {PlacementReason::Cost, "costs less than " + other},
+       {PlacementReason::Energy, "power is better than that of " + other},
+       {PlacementReason::ThisDevice, "it is this device"},
+       {PlacementReason::HostingOrder, "comes after it in the list"}}};
+    for (const auto& [reason, words] : reasons)
+    {
+      object.placement =
+        Views::ShownPlacement{.ranked = {.hosts = {{.device = first, .reason = reason, .penalties = {}},
+                                                   {.device = second, .reason = PlacementReason::NothingAfter, .penalties = {}}},
+                                         .leftOut = {},
+                                         .weights = {}},
+                              .isDescriptionWhole = true,
+                              .areNeedsKnown = true};
+      const std::string text = TextIn(seat.Look());
+      Assert::IsTrue(text.contains("was for " + one + " first") && text.contains(words), std::wstring(words.begin(), words.end()).c_str());
+    }
+    object.placement = Views::ShownPlacement{
+      .ranked = {.hosts = {},
+                 .leftOut = {{.device = second,
+                              .constraints = {Encoding::PlacementConstraint::Region, Encoding::PlacementConstraint::Hardware}}},
+                 .weights = {}},
+      .isDescriptionWhole = false,
+      .areNeedsKnown = false};
+    const std::string text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains("no machine fits") &&
+                   text.contains("in a region that is allowed, and it is not known to have the hardware"));
+    Assert::IsTrue(text.contains("none of it counted") && text.contains("was not known, so that left none out"));
+
+    object.preferred = {first, second};
+    Assert::IsTrue(TextIn(seat.Look()).contains("prefer different machines"));
+    object.preferred = {Named(93)};
+    Assert::IsTrue(TextIn(seat.Look()).contains("which may not run it now"));
+    seat.Press("Prefer none");
+    Assert::IsTrue(seat.Wanted<Views::PreferWish>() == Views::PreferWish{.object = object.object, .machine = std::nullopt});
   }
 
   TEST_METHOD(AnAddressIsWrittenAsItIsTyped)
