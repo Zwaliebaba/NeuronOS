@@ -2,8 +2,9 @@
 
 **Status:** proposed for package P36, 2026-12-24, second version. **Not yet reviewed by the owner.** An attack review
 did not pass the first text and passed this one as a design ([What the review changed](#what-the-review-changed)).
-Nothing is built, and the code gets a review of its own. What was measured, and what was only read, is under [What was
-tried](#what-was-tried).
+`SecurityKey`, its start by the launcher and the broker's asking and judging of one question are built, and no part of
+the broker asks yet. `Chip` isn't built. The code gets reviews of its own. What was measured, and what was only read, is
+under [What was tried](#what-was-tried).
 
 ## Context
 
@@ -248,6 +249,7 @@ answer when it cancelled:
 | Not confined, naming a window of a process confined as `Screen` | Works |
 | The same, in a job, giving up what is listed above but the rights | Works |
 | The same, without administrator rights and privileges, at medium integrity | **Works. This is `SecurityKey`** |
+| Starting it so that it may make no code, from a Debug build that was linked incrementally | **Windows doesn't start it** (error 1655): such a link adds a section that is writable and executable. So `SecurityKey` is linked whole |
 | That one, killed while Windows's window was open | The window was gone after at most 0.4 seconds, and the next question opened its window |
 | The same at low integrity, which would keep it from writing the account's files | The window appears, and no answer ever comes back |
 
