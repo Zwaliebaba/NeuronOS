@@ -80,6 +80,7 @@ another, whatever its bytes are (AGENTS.md R28).
 | Backup permit | 46 |
 | Backup record | 47 |
 | Backup head | 48 |
+| Agent delegation | 56 |
 
 Kinds 9 to 16 came with the encodings ([ADR-043](ADR/ADR-043-the-canonical-encodings.md)), and 20
 and 21 with the keys of an epoch ([ADR-049](ADR/ADR-049-epochs-grants-and-chunks.md)). 22 came with
@@ -87,9 +88,10 @@ the session between devices ([ADR-074](ADR/ADR-074-who-is-at-each-end-of-a-sessi
 publishing an app ([ADR-096](ADR/ADR-096-publishing-an-app.md)), 24 to 26 with pairing
 ([ADR-076](ADR/ADR-076-the-owners-door.md)), 28 and 29 with approvals
 ([ADR-086](ADR/ADR-086-where-what-you-decide-about-a-task-lives.md)), 42 with machines that are no
-devices ([ADR-124](ADR/ADR-124-a-session-with-a-machine-known-by-its-key.md)), and 46 to 48 with the
+devices ([ADR-124](ADR/ADR-124-a-session-with-a-machine-known-by-its-key.md)), 46 to 48 with the
 backup ([ADR-082](ADR/ADR-082-the-storage-node-and-who-may-use-it.md),
-[ADR-083](ADR/ADR-083-the-backup-and-coming-back-from-total-loss.md)). `Crypto/HashKind.h` holds the
+[ADR-083](ADR/ADR-083-the-backup-and-coming-back-from-total-loss.md)), and 56 with agents
+([ADR-090](ADR/ADR-090-agents-and-what-stops-them.md)). `Crypto/HashKind.h` holds the
 list. A number that is missing here may be kept for something still to be built
 ([BuildPlan.md](BuildPlan.md)).
 

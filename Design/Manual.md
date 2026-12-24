@@ -138,6 +138,7 @@ profile for each confined program, and nothing removes those yet.
 - Use a security key, or the chip in your PC, for your keys.
 - Bring in an app, or open one other than those the test tools put in.
 - Bring in files from Windows, such as photos, or take files out.
+- Give work to an agent, or read what one did. The parts below the screen are there.
 - Run it on anything but Windows.
 
 [Status.md](Status.md) says how much of each is there, and [BuildPlan.md](BuildPlan.md) what comes when.

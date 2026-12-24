@@ -413,7 +413,6 @@ public:
     for (std::uint32_t operation = 1; operation <= OPERATIONS; ++operation)
     {
       Encoding::SendCall call = shop.Call(shop.tool);
-      call.capability.delegation.reset(); // refused, so that nothing is served
       call.operation = operation;
       static_cast<void>(shop.machine->Ask(0, std::move(call)));
     }
@@ -421,7 +420,8 @@ public:
     const Encoding::AuditBatch batch = log.Read().at(0);
     Assert::AreEqual(Encoding::AUDIT_USES_PER_AGENT_MAX, batch.uses.size());
     Assert::AreEqual(std::size_t{1}, batch.others.size());
-    Assert::AreEqual(OPERATIONS - static_cast<std::uint32_t>(batch.uses.size()), static_cast<std::uint32_t>(batch.others[0].count));
+    // Each call is one that it sent and one that this device served.
+    Assert::AreEqual(2 * OPERATIONS - static_cast<std::uint32_t>(batch.uses.size()), static_cast<std::uint32_t>(batch.others[0].count));
   }
 };
 

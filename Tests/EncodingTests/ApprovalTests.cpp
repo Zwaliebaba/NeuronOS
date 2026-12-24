@@ -3,6 +3,7 @@
 #include "Encoding/AgentDelegation.h"
 #include "Encoding/Approval.h"
 #include "Encoding/Effect.h"
+#include "Encoding/StoreRecord.h"
 #include "Encoding/TaskRequests.h"
 #include "Encoding/Token.h"
 #include "Tests/EncodingTests/SampleValues.h"
@@ -258,7 +259,12 @@ public:
     }
     longest.position = Names(Encoding::LOG_POSITION_EVENTS_MAX);
     longest.after = Names(Encoding::GIVEN_AFTER_MAX);
-    Assert::IsTrue(Encoding::WriteAgentDelegation(longest).has_value());
+    const auto written = Encoding::WriteAgentDelegation(longest);
+    Assert::IsTrue(written.has_value());
+    // And a store takes it, which holds every kind of credential to one length.
+    const Encoding::StoreCommit commit{
+      .entries = {Encoding::CredentialEntry{.kind = Encoding::CredentialKind::AgentDelegation, .credential = *written}}};
+    Assert::IsTrue(Encoding::WriteStoreRecord(commit).has_value());
   }
 
   TEST_METHOD(WhatIsKnownOfTasksIsInOrder)

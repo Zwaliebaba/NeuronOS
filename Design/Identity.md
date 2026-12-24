@@ -648,7 +648,8 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **Undoing a thief's changes.** Changes a stolen device made and your devices had already merged,
   before it was suspended, can be undone from history. Whether recovery offers to roll back
   everything a device did after a chosen moment is deferred.
-- **Agents during recovery.** What happens to agents' delegations when your identity is recovered.
+- **Agents during recovery.** A delegation ends with the device that gave it, so after a recovery no agent works until
+  you delegate to it again ([ADR-090](ADR/ADR-090-agents-and-what-stops-them.md)). Whether the new device should offer that is deferred.
 - **More than one person.** Sharing with other people, accepting an invitation, recognizing a
   contact, withdrawing a grant across owners, global human-readable names, witnesses for key-event
   logs, isolation between owners, and payments.

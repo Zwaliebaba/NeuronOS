@@ -20,7 +20,7 @@ namespace Neuron::Encoding
 {
 
 inline constexpr std::uint16_t AGENT_DELEGATION_VERSION = 1;
-inline constexpr std::size_t AGENT_DELEGATION_BYTES_MAX = std::size_t{64} * 1024;
+inline constexpr std::size_t AGENT_DELEGATION_BYTES_MAX = std::size_t{32} * 1024; // no more than a store takes for any credential
 
 /// The type of an object that is an agent. It has no content, and nothing is ever written to it.
 inline constexpr std::uint32_t AGENT_OBJECT_TYPE = 15;

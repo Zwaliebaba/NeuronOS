@@ -105,6 +105,27 @@ public:
     Assert::IsTrue(talk.Runtime<Encoding::ItemRead>(3).bytes == chunk);
   }
 
+  TEST_METHOD(AChunkOfTheBrokersOwnIsKeptAsTheRuntimesAre)
+  {
+    // The audit log's (ADR-091): the broker seals it, and commits the version that names it next.
+    DeviceChain device(0x11);
+    const Bytes chunk = ChunkOf("what an agent did");
+    const Bytes open = TextBytes("for nobody else to read");
+    const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
+    const MadeChange write = device.Write(creation.name, {creation.name}, {ChunkName(chunk)});
+    const Conversation talk(
+      {BrokerToStore{Encoding::KeepLogChunk{.chunk = open}}, BrokerToStore{Encoding::KeepLogChunk{.chunk = chunk}}, Commit({creation.entry}),
+       Commit(EpochEntries(creation.name)), Commit({write.entry}),
+       RuntimeToStore{Encoding::ReadItem{.kind = Encoding::StoredItemKind::Chunk, .name = ChunkName(chunk), .object = creation.name}}});
+    const auto& answers = talk.machine.Told().brokerAnswers;
+    Assert::IsTrue(answers.at(0).outcome == Outcome::Rejected, L"the store took what is not sealed");
+    for (std::size_t index = 1; index < 5; ++index)
+    {
+      RequireAnswered(Outcome::Done, ServiceDetail::None, answers.at(index));
+    }
+    Assert::IsTrue(talk.Runtime<Encoding::ItemRead>(0).bytes == chunk);
+  }
+
   TEST_METHOD(TheEpochsWithoutAGrantThatADeviceSignedItselfAreListed)
   {
     // What a device that came back asks, to wrap for itself what was wrapped for lost devices only (ADR-137).
