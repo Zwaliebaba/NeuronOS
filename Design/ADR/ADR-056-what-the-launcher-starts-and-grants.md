@@ -2,7 +2,8 @@
 
 **Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-22.
 [ADR-106](ADR-106-the-screens-process.md) has since added a sixth service, the screen, which the launcher starts only
-with `--screen on`.
+with `--screen on`. [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md) proposes two more processes for key
+hardware, one of them not confined, and one call that the launcher takes from the broker.
 
 ## Context
 
