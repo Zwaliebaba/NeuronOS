@@ -172,6 +172,12 @@ order.
   with what the machine is then: a device with your work, or nobody's still.
 - **A machine whose keys a root key signed for already isn't added twice.** The pairing says so, and the device then
   only shows the second number.
+- **The keys of a device that was put out are no new machine's.** The broker says whose keys the code admitted. Those of a
+  suspended device lead to ending the suspension, where it is asked which of its work counts. Those of a removed one are
+  refused. A machine whose joining failed, and that was then removed, makes new keys at its own screen and comes as
+  another machine.
+- **What the new machine is has to be said.** Nothing is chosen beforehand, and what the last one was isn't kept: the
+  first choice would be the one that may do the most.
 - **What can't be stopped has no button for it.** Once the second number was right, the new machine only waits.
 
 ### A device that came back from a backup
@@ -184,7 +190,7 @@ found, from when each backup is, and which device was suspended. A write that is
   part is gone, that a suspension was perhaps not yours. It needs no root key, as the broker's own rule has it.
 - What was found stays on the device's card afterwards.
 - The page then says what is left to do: remove the lost devices, and give this one a storage node of its own.
-- **Beginning to come back is not on the screen.** It waits for the numbers of ADR-131 that you write down.
+- **Beginning to come back is not on the screen.** It waits for the numbers of ADR-131 that you write down, which are not built.
 
 ## What it leaves
 

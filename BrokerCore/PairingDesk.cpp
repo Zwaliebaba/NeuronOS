@@ -130,11 +130,15 @@ Encoding::PairingResult PairingDesk::TypeCode(Open& _pairing, std::uint32_t _cod
   case PairingStep::Matches:
     if (const PairingOpening* opening = approver->Admitted(now))
     {
+      // Which device these keys are already, and how it stands: a suspended or a removed one is no new machine.
+      const std::optional<KeysOwner> owner = OwnerOfKeys(m_parts.identity.log, opening->signingKeys, opening->unwrappingKeys);
       return Encoding::CodeTyped{.verdict = Encoding::CodeVerdict::Matches,
-                                 .admitted = Encoding::AdmittedKeys{.signingKeys = opening->signingKeys,
-                                                                    .unwrappingKeys = opening->unwrappingKeys,
-                                                                    .confirmation = approver->Confirmation(now).value_or(0),
-                                                                    .device = AddedAs(*opening)}};
+                                 .admitted =
+                                   Encoding::AdmittedKeys{.signingKeys = opening->signingKeys,
+                                                          .unwrappingKeys = opening->unwrappingKeys,
+                                                          .confirmation = approver->Confirmation(now).value_or(0),
+                                                          .device = owner ? std::optional<Crypto::Hash256>(owner->device) : std::nullopt,
+                                                          .standing = owner ? owner->standing : Encoding::KeysStanding::New}};
     }
     break;
   case PairingStep::Mismatch:
@@ -289,19 +293,47 @@ Encoding::PairingLog PairingDesk::PartOf(std::span<const Encoding::SignedRecord>
   return part;
 }
 
-std::optional<Crypto::Hash256> PairingDesk::AddedAs(const PairingOpening& _opening) const noexcept
+std::optional<KeysOwner> OwnerOfKeys(const KeyLog& _log, const Encoding::KeyGroup& _signingKeys,
+                                     const Encoding::KeyGroup& _unwrappingKeys) noexcept
 {
-  const KeyLog& log = m_parts.identity.log;
-  for (const Crypto::Hash256& device : log.Members())
+  const Rules::JudgedLog& judged = _log.Judged();
+  std::optional<KeysOwner> owner;
+  for (const Rules::KeyEvent& event : judged.events) // ordered by name, so every device gives the same answer
   {
-    const Encoding::AddDevice* added = log.FindDevice(device);
-    if (added != nullptr && log.IsAccepted(device) && added->signingKeys == _opening.signingKeys &&
-        added->unwrappingKeys == _opening.unwrappingKeys)
+    const Encoding::AddDevice* added = event.kind == Rules::KeyEventKind::AddDevice ? _log.FindDevice(event.id) : nullptr;
+    const Rules::DeviceStanding standing = Rules::StandingOf(judged, event.id);
+    if (added == nullptr || !standing.isYours)
     {
-      return device;
+      continue;
+    }
+    const bool hasBoth = added->signingKeys == _signingKeys && added->unwrappingKeys == _unwrappingKeys;
+    const bool hasOne = added->signingKeys == _signingKeys || added->unwrappingKeys == _unwrappingKeys;
+    Encoding::KeysStanding says = Encoding::KeysStanding::New;
+    if (standing.isRemoved)
+    {
+      says = hasOne ? Encoding::KeysStanding::Removed : says;
+    }
+    else if (!_log.IsAccepted(event.id))
+    {
+      says = hasOne ? Encoding::KeysStanding::Suspended : says;
+    }
+    else if (hasBoth)
+    {
+      says = Encoding::KeysStanding::Yours;
+    }
+    // Yours is 2, suspended 3, removed 4: the lowest wins, and of two that stand alike the first.
+    if (says != Encoding::KeysStanding::New && (!owner || says < owner->standing))
+    {
+      owner = KeysOwner{.device = event.id, .standing = says};
     }
   }
-  return std::nullopt;
+  return owner;
+}
+
+std::optional<Crypto::Hash256> PairingDesk::AddedAs(const PairingOpening& _opening) const noexcept
+{
+  const std::optional<KeysOwner> owner = OwnerOfKeys(m_parts.identity.log, _opening.signingKeys, _opening.unwrappingKeys);
+  return owner && owner->standing == Encoding::KeysStanding::Yours ? std::optional<Crypto::Hash256>(owner->device) : std::nullopt;
 }
 
 bool PairingDesk::MayApprove() const noexcept

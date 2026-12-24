@@ -115,6 +115,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.List(_manifest.credentialLists, 0, BACKUP_CREDENTIAL_LISTS_MAX, [&_archive](auto& _list) { DescribeName(_archive, _list); });
   DescribeChainEnds(_archive, _manifest.chains);
   DescribeObjects(_archive, _manifest.objects);
+  DescribeNames(_archive, _manifest.lockRecords, 0, BACKUP_LOCK_RECORDS_MAX);
 }
 
 } // namespace Neuron::Encoding

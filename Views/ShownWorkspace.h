@@ -183,10 +183,12 @@ struct ShownServing
 
 enum class PairingStep : std::uint8_t
 {
-  Number,  // the number is shown, and the code is to be typed
-  Waiting, // the code was typed before the new machine had sent its keys
-  Matches, // the second number is shown, and a root key has not signed yet
-  Added,   // it has
+  Number,    // the number is shown, and the code is to be typed
+  Waiting,   // the code was typed before the new machine had sent its keys
+  Matches,   // the second number is shown, and a root key has not signed yet
+  Added,     // it has
+  Suspended, // the keys are those of a device that you suspended, and nothing is to be signed
+  Removed,   // or of one that you removed
   Ended
 };
 

@@ -652,7 +652,7 @@ public:
     const std::vector<Encoding::PeerRequest> others{Encoding::PeerCall{},      Encoding::PeerSync{},    Encoding::PeerKeyAsk{},
                                                     Encoding::PairingCommit{}, Encoding::PairingOpen{}, Encoding::PairingFetch{},
                                                     Encoding::PeerKeyEvents{}, Encoding::PeerBackup{},  Encoding::PeerAddresses{},
-                                                    Encoding::OutsideDo{},     Encoding::OutsideFind{}};
+                                                    Encoding::PeerLocks{},     Encoding::OutsideDo{},   Encoding::OutsideFind{}};
     Assert::AreEqual(std::variant_size_v<Encoding::PeerRequest>, ofAnIntroduction.size() + others.size(),
                      L"a new message is on no list until it is put on one");
     const auto kinds = {PeerKind::Device, PeerKind::Machine,    PeerKind::Pairing, PeerKind::Reader,

@@ -81,6 +81,7 @@ enum class Control : std::uint8_t
   SecondNumberField,
   BringSecondNumber,
   StopJoining,
+  MakeNewKeys,
   OpenPairing, // at a device: add a machine to your devices
   JoinCodeField,
   TypeJoinCode,

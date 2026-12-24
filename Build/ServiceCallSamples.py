@@ -286,7 +286,7 @@ def broker_and_store():
       "CommitKeyGrant": request(1, listed([u8(10) + u8(2) + sized(b"\x35"), u8(4) + sized(b"\x23")])),
       "KeepKeyGrant": request(9, sized(b"\x35")),
       "ListEpochs": request(10, name(0x68) + u64(3)),
-      "ReadEpoch": request(11, name(0xA2) + name(0xC0)),
+      "ReadEpoch": request(11, name(0xA2) + name(0xC0) + name(0x11)),
       "ReadWrites": request(12, name(0x68) + u64(4)),
       "ReadHeldThrough": request(13, name(0x14) + u64(9)),
       "StateOrderHead": request(14, name(0x68) + name(0x69)),
@@ -294,6 +294,8 @@ def broker_and_store():
       "StateNoHeirs": request(15, NO + listed([])),
       "ServeNode": request(16, sized(b"\x61\x62")),
       "ReadForBackup": request(17, sized(b"\x64\x65")),
+      "ListEpochsWithoutGrant": request(18, name(0xC0) + name(0x11) + name(0xA1)),
+      "ListEpochsWithoutGrantFromTheFirst": request(18, name(0xC0) + name(0x11) + bytes(32)),
     },
     ("BrokerToStore", True): {
       "EntriesCommitted": done(1, NOT_REFUSED),
@@ -318,6 +320,7 @@ def broker_and_store():
       "HeirsStated": done(15),
       "NodeServed": done(16, sized(b"\x63")),
       "BackupRead": done(17, sized(b"\x66")),
+      "EpochsWithoutGrantListed": done(18, listed([name(0x68) + name(0xA2), name(0x69) + name(0xA4)]) + name(0xA7) + NO),
     },
     ("StoreToBroker", False): {
       "TakeKeyEvents": request(1, listed([SIGNED])),

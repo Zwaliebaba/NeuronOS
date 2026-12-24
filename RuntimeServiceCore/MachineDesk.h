@@ -54,6 +54,8 @@ public:
   void BringSecondNumber(std::uint32_t _number) noexcept;
   /// Stops showing it. The broker goes on until its five minutes are over, and joins nothing without the second number.
   void StopJoining() noexcept;
+  /// The broker ends once it made them, and everything here starts again as another machine.
+  void MakeNewKeys() noexcept;
 
   void OnTime() noexcept;
   /// Zero for none.

@@ -671,7 +671,8 @@ public:
     effects.outside.outcome = Outcome::Unreachable;
     Assert::AreEqual(static_cast<std::uint32_t>(Outcome::Unreachable), static_cast<std::uint32_t>(pay(20, 6).outcome));
     effects.outside.outcome = Outcome::Done;
-    effects.outside.spentMicrocents = 20;
+    // It says that it spent more than it was let, which counts for no more than that.
+    effects.outside.spentMicrocents = 5000;
     effects.Done(pay(20, 7));
     effects.Refused(pay(1, 8), ServiceDetail::AmountExceeded);
     Assert::AreEqual(std::size_t{4}, effects.outside.sent.size());

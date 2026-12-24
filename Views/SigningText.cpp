@@ -261,6 +261,17 @@ AcceptedWords(const std::variant<Encoding::AcceptNothing, Encoding::AcceptEveryt
   return "A device that keeps all your work";
 }
 
+/// What the person at a device may do there (BrokerCore/Authority.cpp).
+[[nodiscard]] std::string SittingWords(const Encoding::AddDevice& _added) noexcept
+{
+  if (!_added.isInteractive)
+  {
+    return "No";
+  }
+  return _added.role == Encoding::DeviceRole::Home ? "Yes: it may give approvals and publish apps"
+                                                   : "Yes: it may suspend your other devices and begin to add one. It gives no approvals";
+}
+
 /// Puts what an event does into the question. False if it is an event that is not asked for on a screen yet: an identity's
 /// first one, a suspension, the switch to new root keys, the accepted algorithms and the recovery key.
 [[nodiscard]] bool SayEvent(QuestionText& _text, const Encoding::KeyEvent& _event, const ShownWorkspace& _workspace) noexcept
@@ -268,8 +279,7 @@ AcceptedWords(const std::variant<Encoding::AcceptNothing, Encoding::AcceptEveryt
   if (const auto* added = std::get_if<Encoding::AddDevice>(&_event.body))
   {
     _text.title = "Add a device to your identity?";
-    _text.lines = {{.label = "Role", .text = RoleWords(*added)},
-                   {.label = "Someone sits at it", .text = added->isInteractive ? "Yes: it may give approvals and publish apps" : "No"}};
+    _text.lines = {{.label = "Role", .text = RoleWords(*added)}, {.label = "Someone sits at it", .text = SittingWords(*added)}};
     _text.approveLabel = "Add it";
     // Which machine this is was settled by the code that was typed. The key is what the signature is for.
     return AddKeyLine(_text, "Its key", added->signingKeys);
@@ -423,19 +433,23 @@ QuestionText TextOfContinuing(const Encoding::RecoveryState& _restore) noexcept
   switch (_restore.verdict)
   {
   case BackupVerdict::NotYet:
-    found = "It is still being read. What is not on this device yet is missing for good if you go on now.";
+    found = "It is still being read. What is not on this device yet is missing for good if you go on now. That can be a removal or a "
+            "suspension too, and then that device counts again.";
     break;
   case BackupVerdict::Verified:
     found = "It is whole, and the latest there is.";
     break;
   case BackupVerdict::Stale:
-    found = "It is not the latest one. A later backup was made, and what is only in that one is missing.";
+    found = "It is not the latest one. A later backup was made, and what is only in that one is missing. That can be a removal or a "
+            "suspension too, and then that device counts again.";
     break;
   case BackupVerdict::Incomplete:
-    found = "A part of it is gone or damaged. You may lack work, and also a removal or a suspension that was only in that part.";
+    found = "A part of it is gone or damaged. You may lack work, and also a removal or a suspension that was only in that part. Then "
+            "that device counts again.";
     break;
   case BackupVerdict::Unknown:
-    found = "Whether it is the latest can’t be told. A later one may have been made, and then what is only in that one is missing.";
+    found = "Whether it is the latest can’t be told. A later one may have been made, and then what is only in that one is missing. "
+            "That can be a removal or a suspension too, and then that device counts again.";
     break;
   }
   text.lines.push_back({.label = "What was found", .text = std::move(found), .isWarning = _restore.verdict != BackupVerdict::Verified});

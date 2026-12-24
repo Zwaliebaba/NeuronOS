@@ -252,6 +252,10 @@ struct ReadEpoch
 {
   Crypto::Hash256 epoch{};
   Crypto::Hash256 keyGroup{}; // whose grant is wanted: this device's unwrapping group
+  /// The device whose grant to that group is wanted first: the one that asks. A store holds one grant for each device
+  /// that signed one, so that no other device's grant takes the place of the one a device made for itself (ADR-137).
+  /// Where that device signed none, the grant that came last.
+  Crypto::Hash256 signedBy{};
 
   bool operator==(const ReadEpoch&) const = default;
 };
@@ -325,6 +329,19 @@ struct ServeNode
 
 /// What a device's broker asks its store when it backs up (ADR-083): a BackupQuestion (Encoding/BackupReading.h), which
 /// this record carries and does not read. It changes nothing in the store.
+/// The epochs of every object here of which no grant to a key group that one device signed is held, in ascending
+/// order of their names, from the first above `after` on. The record of one of them may still hold a wrap for the
+/// group, and another device's grant may be here: whoever asks reads both and sees whether they open. It is what a
+/// device that came back asks, to wrap for itself what was wrapped only for lost devices (ADR-137).
+struct ListEpochsWithoutGrant
+{
+  Crypto::Hash256 keyGroup{};
+  Crypto::Hash256 signedBy{}; // the device whose grants count: the one that asks
+  Crypto::Hash256 after{};    // all zero for the first part, then `through` of the part before
+
+  bool operator==(const ListEpochsWithoutGrant&) const = default;
+};
+
 struct ReadForBackup
 {
   std::vector<std::uint8_t> question;
@@ -332,9 +349,9 @@ struct ReadForBackup
   bool operator==(const ReadForBackup&) const = default;
 };
 
-using BrokerToStore =
-  std::variant<CommitEntries, ReadKeyEvents, ReadStoredCredentials, ReadChain, ReadKeptValue, ListKeptValues, ServeSync, ReadCreation,
-               KeepKeyGrant, ListEpochs, ReadEpoch, ReadWrites, ReadHeldThrough, StateOrderHead, StateHeirs, ServeNode, ReadForBackup>;
+using BrokerToStore = std::variant<CommitEntries, ReadKeyEvents, ReadStoredCredentials, ReadChain, ReadKeptValue, ListKeptValues, ServeSync,
+                                   ReadCreation, KeepKeyGrant, ListEpochs, ReadEpoch, ReadWrites, ReadHeldThrough, StateOrderHead,
+                                   StateHeirs, ServeNode, ReadForBackup, ListEpochsWithoutGrant>;
 
 struct EntriesCommitted
 {
@@ -399,6 +416,24 @@ struct EpochsListed
   bool operator==(const EpochsListed&) const = default;
 };
 
+struct EpochWithoutGrant
+{
+  Crypto::Hash256 object{};
+  Crypto::Hash256 epoch{}; // the name of its record
+
+  bool operator==(const EpochWithoutGrant&) const = default;
+};
+
+/// A store looks at a bounded number of epochs for one part, so a part may be empty and not the last.
+struct EpochsWithoutGrantListed
+{
+  std::vector<EpochWithoutGrant> epochs; // in ascending order of the epochs' names
+  Crypto::Hash256 through{};             // the last epoch that was looked at: what the next part is asked after
+  bool isLast = false;
+
+  bool operator==(const EpochsWithoutGrantListed&) const = default;
+};
+
 struct EpochRead
 {
   std::vector<std::uint8_t> record; // an EpochRecord
@@ -447,9 +482,10 @@ struct BackupRead
   bool operator==(const BackupRead&) const = default;
 };
 
-using BrokerToStoreAnswer = ServiceAnswer<
-  std::variant<EntriesCommitted, KeyEventsRead, StoredCredentialsRead, ChainRead, KeptValueRead, KeptValuesListed, SyncServed, CreationRead,
-               KeyGrantKept, EpochsListed, EpochRead, WritesRead, HeldThroughRead, OrderHeadStated, HeirsStated, NodeServed, BackupRead>>;
+using BrokerToStoreAnswer =
+  ServiceAnswer<std::variant<EntriesCommitted, KeyEventsRead, StoredCredentialsRead, ChainRead, KeptValueRead, KeptValuesListed, SyncServed,
+                             CreationRead, KeyGrantKept, EpochsListed, EpochRead, WritesRead, HeldThroughRead, OrderHeadStated, HeirsStated,
+                             NodeServed, BackupRead, EpochsWithoutGrantListed>>;
 
 // ── The store asks the broker ──
 

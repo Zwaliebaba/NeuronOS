@@ -93,7 +93,13 @@ std::int32_t WorkspaceView::DrawJoining(ListMaker& _maker, const ShownMachine& _
       TEXT);
   y = DrawField(_maker, Control::JoinAddressField, "Its address, like 192.168.1.20:4100", y, _width);
   y = DrawField(_maker, Control::JoinNumberField, "The number it shows", y, _width);
-  return act(Control::AskToJoin, "Ask it", "Back");
+  y = act(Control::AskToJoin, "Ask it", "Back") + 8;
+  say("If your device answers that it suspended or removed this machine, make new keys here first. It then comes as another machine. The "
+      "window closes and opens again.",
+      QUIET);
+  ButtonRow row(_maker, MARGIN, y, _width);
+  row.Add({.control = Control::MakeNewKeys}, "Make new keys");
+  return row.Below();
 }
 
 std::int32_t WorkspaceView::DrawAddDevice(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept
@@ -121,6 +127,13 @@ std::int32_t WorkspaceView::DrawAddDevice(ListMaker& _maker, const ShownWorkspac
     {
       say("Type this second number at the new machine, if you haven’t:", TEXT);
       say(DigitWords(pairing.admitted->confirmation, 6), CODE);
+    }
+  };
+  const auto sayKnown = [&]
+  {
+    if (pairing.admitted && pairing.admitted->device)
+    {
+      say(DeviceWords(_workspace, *pairing.admitted->device), BOLD);
     }
   };
   switch (pairing.step)
@@ -152,9 +165,15 @@ std::int32_t WorkspaceView::DrawAddDevice(ListMaker& _maker, const ShownWorkspac
     use(Control::UseAsNode, "A node at my place");
     use(Control::UseAsRentedNode, "A rented node");
     y = uses.Below();
-    say(UseWords(m_newDeviceUse), QUIET);
+    if (m_newDeviceUse)
+    {
+      say(UseWords(*m_newDeviceUse), QUIET);
+    }
     ButtonRow row(_maker, MARGIN, y, _width);
-    row.Add({.control = Control::AddDevice}, "Add it …", ButtonLook::Main);
+    if (m_newDeviceUse)
+    {
+      row.Add({.control = Control::AddDevice}, "Add it …", ButtonLook::Main);
+    }
     row.Add({.control = Control::EndPairing}, "Stop");
     return row.Below();
   }
@@ -163,6 +182,20 @@ std::int32_t WorkspaceView::DrawAddDevice(ListMaker& _maker, const ShownWorkspac
     saySecond();
     say("It opens your work once both are done. If it says that it has ended, begin again at both.", TEXT);
     return end("Done", ButtonLook::Main);
+  case PairingStep::Suspended:
+    say("Not added. This is a device of yours that you suspended:", BAD);
+    sayKnown();
+    say("To let it back in, end its suspension on the page of your devices. There you say which of its work counts.", TEXT);
+    return end("Your devices", ButtonLook::Main);
+  case PairingStep::Removed:
+    say("Not added. This is a device that you removed:", BAD);
+    sayKnown();
+    say(
+      "With the keys it has it can’t come back. If you want it back, and it is really in your hands: where it says that it is no device of "
+      "yours yet, make new keys there and begin again. Otherwise delete NeuronCore’s data on it first. Work that was only there is lost "
+      "with that data.",
+      TEXT);
+    break;
   case PairingStep::Ended:
     say("It has ended: the five minutes were over, or a code was wrong too often. Nothing was added since.", TEXT);
     break;
@@ -218,6 +251,9 @@ bool WorkspaceView::ActOnJoining(Control _control, const ShownWorkspace& _worksp
       sayBad("The second number has six digits.", Control::SecondNumberField);
     }
     return true;
+  case Control::MakeNewKeys:
+    m_wish = MakeNewKeysWish{};
+    return true;
   case Control::StopJoining:
     m_wish = StopJoiningWish{};
     m_isAskingToJoin = false;
@@ -228,6 +264,7 @@ bool WorkspaceView::ActOnJoining(Control _control, const ShownWorkspace& _worksp
     if (!_workspace.pairing)
     {
       m_wish = OpenPairingWish{};
+      m_newDeviceUse.reset(); // what the last one was says nothing about this one
     }
     StopTyping();
     m_page = Page::AddDevice;
@@ -253,6 +290,10 @@ bool WorkspaceView::ActOnJoining(Control _control, const ShownWorkspace& _worksp
     return true;
   case Control::AddDevice:
   {
+    if (!m_newDeviceUse)
+    {
+      return true;
+    }
     using Encoding::DeviceRole;
     using Encoding::NodePlace;
     AddDeviceWish wish;
@@ -268,6 +309,7 @@ bool WorkspaceView::ActOnJoining(Control _control, const ShownWorkspace& _worksp
     return true;
   }
   case Control::EndPairing:
+    m_newDeviceUse.reset();
     m_wish = EndPairingWish{};
     StopTyping();
     m_page = Page::Devices;
