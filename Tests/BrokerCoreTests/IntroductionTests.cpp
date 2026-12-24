@@ -192,7 +192,7 @@ struct Scene
     Assert::IsTrue(shown.verdict == IntroductionVerdict::Matches && shown.asked && !shown.confirmation);
     const auto kept = Type(_code, ROOM_BYTES);
     Assert::IsTrue(kept.verdict == IntroductionVerdict::Matches && kept.confirmation.has_value(), L"the node showed no second number");
-    return *kept.confirmation;
+    return Held(kept.confirmation);
   }
   [[nodiscard]] NodeConfirmation Confirm(std::uint32_t _confirmation, std::size_t _device = CENTER)
   {
@@ -217,7 +217,8 @@ struct Scene
   {
     const std::uint32_t number = Open();
     BrokerCore::ExchangeAsker asker(BrokerCore::INTRODUCING_KINDS,
-                                    *BrokerCore::IntroductionCommittedOf(_keys.Group(), house.identity, NodeRole::Backup), Nonce(0x33));
+                                    Held(BrokerCore::IntroductionCommittedOf(_keys.Group(), house.identity, NodeRole::Backup)),
+                                    Nonce(0x33));
     const auto answered = AskNodeAsStranger(Encoding::IntroductionCommit{number, asker.Commitment()});
     Assert::IsTrue(answered.outcome == Session::RequestOutcome::Answered);
     const auto challenge = std::get<Encoding::IntroductionChallenge>(*Encoding::ReadPeerAnswer(answered.answer));
@@ -227,12 +228,12 @@ struct Scene
       AskNodeAsStranger(Encoding::IntroductionOpen{
                           .signingKeys = _keys.Group(), .identity = house.identity, .use = NodeRole::Backup, .deviceRandom = Nonce(0x33)})
         .outcome == Session::RequestOutcome::Answered);
-    return *asker.Code();
+    return Held(asker.Code());
   }
   /// What the device at that place commits to.
   [[nodiscard]] Bytes CommittedOf(std::size_t _device, NodeRole _use) const
   {
-    return *BrokerCore::IntroductionCommittedOf(house.devices[_device].deviceKey.Group(), house.identity, _use);
+    return Held(BrokerCore::IntroductionCommittedOf(house.devices[_device].deviceKey.Group(), house.identity, _use));
   }
 
   Household house;
@@ -258,9 +259,9 @@ public:
     // The code alone puts nobody on the list: the node shows what asked, and is told the room in a request of its own.
     const auto shown = scene.Type(code);
     Assert::IsTrue(shown.verdict == IntroductionVerdict::Matches && shown.asked.has_value() && !shown.confirmation);
-    Assert::IsTrue(shown.asked->keys == scene.house.devices[CENTER].deviceKey.Group());
-    Assert::IsTrue(shown.asked->identity == scene.house.identity && shown.asked->use == NodeRole::Backup);
-    Assert::IsTrue(shown.asked->sameIdentity.empty() && shown.asked->logSays == Encoding::HoldingWord::NoLog);
+    Assert::IsTrue(Held(shown.asked).keys == scene.house.devices[CENTER].deviceKey.Group());
+    Assert::IsTrue(Held(shown.asked).identity == scene.house.identity && Held(shown.asked).use == NodeRole::Backup);
+    Assert::IsTrue(Held(shown.asked).sameIdentity.empty() && Held(shown.asked).logSays == Encoding::HoldingWord::NoLog);
     Assert::IsTrue(scene.Served().empty());
 
     const auto kept = scene.Type(code, ROOM_BYTES);
@@ -274,9 +275,9 @@ public:
                                                         .untilNanoseconds = 0});
     // The node is in the device's book only once the second number was typed there.
     Assert::IsTrue(scene.Book().empty());
-    Assert::IsTrue(scene.Confirm((*kept.confirmation + 1) % BrokerCore::PAIRING_CODE_END) == NodeConfirmation::Wrong);
+    Assert::IsTrue(scene.Confirm((Held(kept.confirmation) + 1) % BrokerCore::PAIRING_CODE_END) == NodeConfirmation::Wrong);
     Assert::IsTrue(scene.Book().empty());
-    Assert::IsTrue(scene.Confirm(*kept.confirmation) == NodeConfirmation::Added);
+    Assert::IsTrue(scene.Confirm(Held(kept.confirmation)) == NodeConfirmation::Added);
     const auto book = scene.Book();
     Assert::AreEqual(std::size_t{1}, book.size());
     Assert::IsTrue(book[0] == Encoding::NamedNode{.keys = scene.node.Group(), .address = AddressAt(NODE), .role = NodeRole::Backup});
@@ -284,7 +285,7 @@ public:
     Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.nodeStore.logs.contains(scene.house.identity); }, 2 * Machine::MINUTE),
                    L"the device's backup did not reach the node");
     // Nothing is left of the asking.
-    Assert::IsTrue(scene.Confirm(*kept.confirmation) == NodeConfirmation::Ended);
+    Assert::IsTrue(scene.Confirm(Held(kept.confirmation)) == NodeConfirmation::Ended);
   }
 
   TEST_METHOD(ACheckpointIsAskedForAndGivenAsThat)
@@ -307,7 +308,7 @@ public:
     Scene scene;
     scene.Start();
     const BrokerCore::PairingNonce nonce = Nonce(0x33);
-    const Bytes committed = *BrokerCore::IntroductionCommittedOf(scene.attacker.Group(), Filled(0x66), NodeRole::Backup);
+    const Bytes committed = Held(BrokerCore::IntroductionCommittedOf(scene.attacker.Group(), Filled(0x66), NodeRole::Backup));
     const Hash256 commitment = BrokerCore::ExchangeCommitmentOf(BrokerCore::INTRODUCING_KINDS.commitment, committed, nonce);
     // No introduction is open, and the machine serves nobody: a stranger gets no session at all.
     Assert::IsFalse(scene.machine.ReachAsStranger(NODE, scene.NodePeer()));
@@ -390,10 +391,10 @@ public:
 
     // At the device the same: the book is kept before it says added.
     scene.machine.At(CENTER).store.refusedKeptValue = Encoding::KEPT_BACKUP_BOOK;
-    const OwnerAnswer notKept = scene.AskDeskOnce(CENTER, Encoding::AskConfirmNode{*kept.confirmation});
+    const OwnerAnswer notKept = scene.AskDeskOnce(CENTER, Encoding::AskConfirmNode{Held(kept.confirmation)});
     Assert::IsTrue(notKept.outcome != Outcome::Done);
     Assert::IsTrue(scene.Book().empty());
-    Assert::IsTrue(scene.Confirm(*kept.confirmation) == NodeConfirmation::Added);
+    Assert::IsTrue(scene.Confirm(Held(kept.confirmation)) == NodeConfirmation::Added);
     Assert::AreEqual(std::size_t{1}, scene.Book().size());
   }
 
@@ -450,7 +451,7 @@ public:
     const auto served = scene.Served();
     Assert::AreEqual(std::size_t{1}, served.size());
     Assert::AreEqual(2 * ROOM_BYTES, served[0].roomBytes);
-    Assert::IsTrue(scene.Confirm(*kept.confirmation) == NodeConfirmation::Added);
+    Assert::IsTrue(scene.Confirm(Held(kept.confirmation)) == NodeConfirmation::Added);
     Assert::AreEqual(std::size_t{1}, scene.Book().size());
 
     // A listed machine sends the messages of an introduction only while one is open, like anybody.
@@ -481,8 +482,8 @@ public:
       {
         const auto shown = scene.Type(code);
         Assert::IsTrue(shown.verdict == IntroductionVerdict::Matches && shown.asked.has_value());
-        Assert::IsTrue(shown.asked->sameIdentity == std::vector{scene.house.devices[CENTER].deviceKey.Name()});
-        Assert::IsTrue(shown.asked->logSays == Encoding::HoldingWord::Names);
+        Assert::IsTrue(Held(shown.asked).sameIdentity == std::vector{scene.house.devices[CENTER].deviceKey.Name()});
+        Assert::IsTrue(Held(shown.asked).logSays == Encoding::HoldingWord::Names);
         continue;
       }
       const OwnerAnswer refused = scene.AskDesk(NODE, Encoding::AskTypeIntroductionCode{.code = code, .roomBytes = std::nullopt});
@@ -500,7 +501,7 @@ public:
     scene.Start();
     const std::uint32_t number = scene.Open();
     const BrokerCore::PairingNonce nonce = Nonce(0x33);
-    const Bytes forged = *BrokerCore::IntroductionCommittedOf(scene.attacker.Group(), scene.house.identity, NodeRole::Backup);
+    const Bytes forged = Held(BrokerCore::IntroductionCommittedOf(scene.attacker.Group(), scene.house.identity, NodeRole::Backup));
     const Hash256 commitment = BrokerCore::ExchangeCommitmentOf(BrokerCore::INTRODUCING_KINDS.commitment, forged, nonce);
     const auto committed = scene.AskNodeAsStranger(Encoding::IntroductionCommit{number, commitment});
     Assert::IsTrue(committed.outcome == Session::RequestOutcome::Answered);
@@ -692,10 +693,10 @@ public:
     BrokerCore::ExchangeApprover approver(introducing, asker.Commitment(), bound, Nonce(2), 100);
     Assert::IsTrue(asker.TakeChallenge(bound, Nonce(2)));
     Assert::IsFalse(asker.TakeChallenge(bound, Nonce(3)), L"a second challenge was taken");
-    Assert::IsTrue(approver.TypeCode(*asker.Code(), 1) == BrokerCore::PairingStep::Waiting);
+    Assert::IsTrue(approver.TypeCode(Held(asker.Code()), 1) == BrokerCore::PairingStep::Waiting);
     Assert::IsTrue(approver.TakeOpening(committed, Nonce(1)));
-    Assert::IsTrue(approver.TypeCode(*asker.Code(), 1) == BrokerCore::PairingStep::Matches);
-    Assert::IsTrue(asker.TypeConfirmation(*approver.Confirmation(1)) == BrokerCore::PairingStep::Matches);
+    Assert::IsTrue(approver.TypeCode(Held(asker.Code()), 1) == BrokerCore::PairingStep::Matches);
+    Assert::IsTrue(asker.TypeConfirmation(Held(approver.Confirmation(1))) == BrokerCore::PairingStep::Matches);
     // An approver of the other use takes the opening for no commitment of this one.
     BrokerCore::ExchangeApprover joiningApprover(joining, asker.Commitment(), bound, Nonce(2), 100);
     Assert::IsFalse(joiningApprover.TakeOpening(committed, Nonce(1)));
@@ -709,7 +710,7 @@ public:
     const auto checkpoint =
       BrokerCore::IntroductionCommittedOf(house.devices[CENTER].deviceKey.Group(), house.identity, NodeRole::Checkpoint);
     Assert::IsTrue(backup && checkpoint && *backup != *checkpoint);
-    Assert::AreEqual(2 * Crypto::HASH256_BYTES + 1, backup->size());
+    Assert::AreEqual(2 * Crypto::HASH256_BYTES + 1, Held(backup).size());
   }
 
   TEST_METHOD(ReviewAJoinUnderWayAndTheListOfWholeKeysExcludeEachOther)
