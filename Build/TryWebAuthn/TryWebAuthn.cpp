@@ -173,11 +173,12 @@ struct Confinement
   bool isDrawing = false; // as the Screen process, which may reach user32
   std::vector<const wchar_t*> capabilities{};
   bool isLimited = false; // no AppContainer, but a job and what Windows lets a process give up
-  bool isLow = false;     // low integrity and no privileges as well
+  bool isLow = false;     // low integrity
+  bool isBare = false;    // no privileges and not an administrator
 };
 
-/// This account's token with no privilege and low integrity, so that the process can write next to nothing.
-HANDLE LowToken()
+/// This account's token with less in it. Low integrity lets a process write next to nothing.
+HANDLE LowerToken(bool _isLow, bool _isBare)
 {
   HANDLE own = nullptr;
   HANDLE low = nullptr;
@@ -187,13 +188,13 @@ HANDLE LowToken()
   auto bytes = static_cast<DWORD>(administrators.size());
   CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, administrators.data(), &bytes);
   SID_AND_ATTRIBUTES denied{administrators.data(), 0};
-  const BOOL isMade = CreateRestrictedToken(own, DISABLE_MAX_PRIVILEGE, 1, &denied, 0, nullptr, 0, nullptr, &low);
+  const BOOL isMade = CreateRestrictedToken(own, _isBare ? DISABLE_MAX_PRIVILEGE : 0, _isBare ? 1 : 0, _isBare ? &denied : nullptr, 0, nullptr, 0, nullptr, &low);
   CloseHandle(own);
   if (isMade == FALSE)
     return nullptr;
-  std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> level{};
+  std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> level{}; // medium is what an ordinary program of a person has
   bytes = static_cast<DWORD>(level.size());
-  CreateWellKnownSid(WinLowLabelSid, nullptr, level.data(), &bytes);
+  CreateWellKnownSid(_isLow ? WinLowLabelSid : WinMediumLabelSid, nullptr, level.data(), &bytes);
   TOKEN_MANDATORY_LABEL label{{level.data(), SE_GROUP_INTEGRITY}};
   return SetTokenInformation(low, TokenIntegrityLevel, &label, sizeof(label) + bytes) == FALSE ? nullptr : low;
 }
@@ -270,9 +271,9 @@ void Run(const std::wstring& _path, const Confinement& _confinement, HWND _windo
                                           nullptr) != FALSE &&
                 UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &givenUp, sizeof(givenUp), nullptr, nullptr) !=
                   FALSE;
-    if (_confinement.isLow)
+    if (_confinement.isLow || _confinement.isBare)
     {
-      token = LowToken();
+      token = LowerToken(_confinement.isLow, _confinement.isBare);
       isStarted = isStarted && token != nullptr;
     }
   }
@@ -363,7 +364,6 @@ int Trial()
   const HWND window = CreateWindowExW(0, L"STATIC", L"NeuronCore trial", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 600, 400, nullptr,
                                       nullptr, nullptr, nullptr);
   SetForegroundWindow(window);
-  Run(path, {"not confined"}, window);
 
   PSID container = nullptr;
   HRESULT made = CreateAppContainerProfile(CONTAINER_NAME, CONTAINER_NAME, L"NeuronCore trial", nullptr, 0, &container);
@@ -379,11 +379,13 @@ int Trial()
   Sleep(3'000);
   const HWND held = holder.hProcess == nullptr ? nullptr : WindowOf(holder.dwProcessId);
   Say(held == nullptr ? "the confined process has no window" : "the confined process has " + Describe(held));
-  Run(path, {"not confined, asking for the confined process's window"}, held);
   Confinement limited{"in a job and with what a process can give up"};
   limited.isLimited = true;
+  limited.says = "the same, with medium integrity, no privileges and no administrator";
+  limited.isBare = true;
   Run(path, limited, held);
-  limited.says = "the same, with low integrity and no privileges";
+  limited.says = "the same, with low integrity alone";
+  limited.isBare = false;
   limited.isLow = true;
   Run(path, limited, held);
   if (holder.hProcess != nullptr)
