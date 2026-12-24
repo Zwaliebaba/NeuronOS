@@ -468,10 +468,10 @@ bool Restoring::IsAnyPassedOverForASuspension() const noexcept
                              [&isPassedOver](const auto& _source) { return std::ranges::any_of(_source.second.heads, isPassedOver); });
 }
 
-std::uint64_t Restoring::CutOf(const Crypto::Hash256& _device) const noexcept
+std::uint64_t Restoring::CutOf(const Crypto::Hash256& _device, bool _isWithSuspensions) const noexcept
 {
   const Rules::JudgedLog& judged = m_parts.identity.log.Judged();
-  const bool isSuspended = Rules::StandingOf(judged, _device).isSuspended;
+  const bool isSuspended = _isWithSuspensions && Rules::StandingOf(judged, _device).isSuspended;
   std::uint64_t cut = std::numeric_limits<std::uint64_t>::max();
   for (std::size_t index = 0; index < judged.events.size(); ++index)
   {
@@ -519,6 +519,7 @@ void Restoring::LoadCandidate(const Crypto::Hash256& _device) noexcept
   source.credentialRecords.clear();
   source.lists.clear();
   source.chains.clear();
+  source.lockRecords.clear();
   source.retryAtNanoseconds = 0;
   // What its device signed above a cut is passed over: a head is the signature over the manifest's own link.
   const std::uint64_t cut = CutOf(_device);
@@ -630,8 +631,7 @@ void Restoring::LoadStretch(const Crypto::Hash256& _device, std::uint64_t _loadN
   }
   if (_chain == ends.size())
   {
-    source->isLoading = false;
-    source->isLoaded = true;
+    LoadLocks(_device, _loadNumber, 0);
     return;
   }
   if (m_stretchCount == RESTORE_STRETCHES_MAX)
@@ -680,6 +680,165 @@ void Restoring::LoadStretch(const Crypto::Hash256& _device, std::uint64_t _loadN
                       ++m_stretchCount;
                       LoadStretch(_device, _loadNumber, _chain, _stretch + 1);
                     });
+}
+
+void Restoring::LoadLocks(const Crypto::Hash256& _device, std::uint64_t _loadNumber, std::size_t _record) noexcept
+{
+  Source* source = FindLoad(_device, _loadNumber);
+  if (source == nullptr)
+  {
+    return;
+  }
+  if (_record == source->manifest.lockRecords.size())
+  {
+    source->isLoading = false;
+    source->isLoaded = true;
+    return;
+  }
+  // The recovery key's locks as this device backed them up (ADR-137). Nobody signs a lock: what stands for them is
+  // their name in the manifest, so no other record on the node fills the place of one that does not come or is not
+  // what its name says. That is a hole, and the backup is called incomplete. The manifest stays in use all the same:
+  // the record is the same item in every backup until a lock changes, so every older manifest names it too, and
+  // dropping them all would lose everything the device wrote for the sake of a few hundred bytes (finding 35).
+  Backup().ReadItem({.kind = NodeItemKind::RecoveryKeyLocks, .name = source->manifest.lockRecords[_record]},
+                    [this, _device, _loadNumber, _record](Read _read, std::vector<std::uint8_t>&& _bytes)
+                    {
+                      Source* found = FindLoad(_device, _loadNumber);
+                      if (found == nullptr)
+                      {
+                        return;
+                      }
+                      if (_read == Read::NoAnswer)
+                      {
+                        LoadAgainLater(*found);
+                        return;
+                      }
+                      const auto locks = _read == Read::Whole ? Encoding::ReadRecoveryKeyLocks(_bytes)
+                                                              : std::expected<Encoding::RecoveryKeyLocks, Encoding::EncodingFault>(
+                                                                  std::unexpected(Encoding::EncodingFault::Truncated));
+                      if (locks && locks->identity == m_parts.identity.log.Identity())
+                      {
+                        found->lockRecords.push_back(std::move(_bytes));
+                      }
+                      else
+                      {
+                        m_hadMissing = true;
+                      }
+                      LoadLocks(_device, _loadNumber, _record + 1);
+                    });
+}
+
+bool Restoring::AddLocks() noexcept
+{
+  if (!m_note)
+  {
+    return false;
+  }
+  // From every backup that is proven by now, whatever else of it is missing: the manifest names them under its
+  // device's signature, and each record is what its name says. Each device's stay apart. What the note holds stays
+  // when nothing newer is proven: a backup may be proven long after the verdict, and after a restart fewer are proven
+  // than were (finding 36). Where they are more than are kept, those of devices that are not removed go first, and
+  // the person is told.
+  const Encoding::RecoveryNote before = *m_note;
+  const Rules::JudgedLog& judged = m_parts.identity.log.Judged();
+  for (const bool isOfRemoved : {false, true})
+  {
+    for (const auto& [device, source] : m_sources)
+    {
+      if (!source.isLoaded || !source.isProven || Rules::StandingOf(judged, device).isRemoved != isOfRemoved)
+      {
+        continue;
+      }
+      std::vector<Encoding::RestoredLocks>& locks = m_note->locks;
+      const auto ofDevice = [&device](const Encoding::RestoredLocks& _held) { return _held.device == device; };
+      // A device's records are those of the last of its manifests that is proven: when it locked anew, the lock before
+      // went out of its record, and comes back from no earlier backup (finding 38). Which is the last is said by the
+      // manifest's number in the chain, of which there is one, and not by the generation the device says of itself
+      // (finding 39). A later manifest takes the place of an earlier one only if it names a record and all it names
+      // came, so that a hole in the last never costs the locks an earlier one brought. The same manifest adds what was
+      // missing. An earlier one adds nothing.
+      const std::uint64_t number = source.manifest.place.number;
+      const std::uint64_t removalCut = CutOf(device, false);
+      const auto held = std::ranges::find_if(locks, ofDevice);
+      // What is held from above the cut of a removal was signed after the device was lost. It gives way to any proven
+      // backup at or below the cut that brought a record, and nothing from above the cut takes the place of what is
+      // held from below. A suspension's cut does not count here: a device in other hands can sign one.
+      const bool isHeldPastRemoval = held != locks.end() && held->number > removalCut;
+      const bool isWhole = !source.lockRecords.empty() && source.lockRecords.size() == source.manifest.lockRecords.size();
+      const bool isReplacing = held != locks.end() && ((isHeldPastRemoval && number <= removalCut && !source.lockRecords.empty()) ||
+                                                       (!isHeldPastRemoval && number > held->number && number <= removalCut && isWhole));
+      if (held != locks.end() && !isReplacing && number != held->number)
+      {
+        continue;
+      }
+      if (isReplacing)
+      {
+        std::erase_if(locks, ofDevice);
+      }
+      for (const std::vector<std::uint8_t>& record : source.lockRecords)
+      {
+        Encoding::RestoredLocks added{.device = device, .number = number, .record = record};
+        if (std::ranges::contains(locks, added))
+        {
+          continue;
+        }
+        // Never more of one device than one manifest names, whatever a node holds: the note must stay writable.
+        if (locks.size() == Encoding::RESTORED_LOCK_RECORDS_MAX ||
+            static_cast<std::size_t>(std::ranges::count_if(locks, ofDevice)) == Encoding::BACKUP_LOCK_RECORDS_MAX)
+        {
+          m_note->areLocksCut = true;
+          break;
+        }
+        locks.push_back(std::move(added));
+      }
+    }
+  }
+  std::ranges::stable_sort(m_note->locks, {}, &Encoding::RestoredLocks::device);
+  return *m_note != before;
+}
+
+void Restoring::ProveSources() noexcept
+{
+  std::vector<Crypto::Hash256> devices;
+  devices.reserve(m_sources.size());
+  for (const auto& [device, source] : m_sources)
+  {
+    devices.push_back(device);
+  }
+  for (const Crypto::Hash256& device : devices)
+  {
+    JudgeSource(device);
+  }
+}
+
+void Restoring::ProveOn() noexcept
+{
+  // The verdict stands, and the device still reads: chains still come back, and a backup that was not proven when the
+  // verdict was due is proven now. Its locks are taken then, or a chain that came back slowly, or one a single bad head
+  // made look incomplete, would bring everything but the way to open it (finding 36).
+  if (!m_note || m_isKeeping || m_sources.empty())
+  {
+    return;
+  }
+  const Encoding::RecoveryNote before = *m_note;
+  ProveSources();
+  if (!AddLocks())
+  {
+    return;
+  }
+  KeepNote(
+    [this, before](bool _isKept)
+    {
+      if (!_isKept && m_note)
+      {
+        *m_note = before; // added again at the next turn
+      }
+    });
+}
+
+std::span<const Encoding::RestoredLocks> Restoring::Locks() const noexcept
+{
+  return m_note ? std::span<const Encoding::RestoredLocks>(m_note->locks) : std::span<const Encoding::RestoredLocks>{};
 }
 
 // ── Answering this device's store as the lost device's store would ──
@@ -1081,6 +1240,14 @@ void Restoring::AskHeld(const Crypto::Hash256& _device, std::uint64_t _loadNumbe
 void Restoring::JudgeSource(const Crypto::Hash256& _device) noexcept
 {
   Source& source = m_sources.at(_device);
+  // A backup that is whole is given up all the same when a removal's cut comes below it: its device signed it after it
+  // was lost, and the one from before must be read in this run too (finding 40). Removals only, so that a suspension,
+  // which a device in other hands can sign, takes back no source that is whole.
+  if (source.isLoaded && !source.isJudging && source.isComplete && source.manifest.place.number > CutOf(_device, false))
+  {
+    Drop(source, false);
+    return;
+  }
   if (!source.isLoaded || source.isJudging || source.isComplete)
   {
     return;
@@ -1261,7 +1428,12 @@ Encoding::BackupVerdict Restoring::AgainstCheckpoint() const noexcept
 
 void Restoring::Judge() noexcept
 {
-  if (!m_note || m_note->verdict != BackupVerdict::NotYet || m_isKeeping)
+  if (m_note && m_note->verdict != BackupVerdict::NotYet)
+  {
+    ProveOn();
+    return;
+  }
+  if (!m_note || m_isKeeping)
   {
     return;
   }
@@ -1330,6 +1502,7 @@ void Restoring::Conclude(Encoding::BackupVerdict _verdict) noexcept
   const Encoding::RecoveryNote before = *m_note;
   m_note->verdict = _verdict;
   m_note->isReadOnly = _verdict != BackupVerdict::Verified;
+  static_cast<void>(AddLocks());
   // The device goes on by what the store keeps, and only once it keeps it: so a power cut never finds it writing under
   // a verdict that was lost.
   KeepNote(
@@ -1379,6 +1552,7 @@ Encoding::RecoveryState Restoring::State() const noexcept
   }
   state.verdict = m_note->verdict;
   state.isReadOnly = m_note->isReadOnly;
+  state.lockRecordCount = static_cast<std::uint32_t>(m_note->locks.size());
   state.areLocksCut = m_note->areLocksCut;
   state.stage = m_note->verdict == BackupVerdict::NotYet ? Encoding::RecoveryStage::Restoring : Encoding::RecoveryStage::Done;
   if (!m_readers.empty() && !m_readers.front()->IsReached() && m_note->verdict == BackupVerdict::NotYet)
@@ -1392,7 +1566,8 @@ Encoding::RecoveryState Restoring::State() const noexcept
       state.devices.push_back({.device = device,
                                .generation = source.manifest.generation,
                                .takenAtNanoseconds = source.manifest.takenAtNanoseconds,
-                               .isProven = source.isProven});
+                               .isProven = source.isProven,
+                               .lockRecordCount = static_cast<std::uint32_t>(source.manifest.lockRecords.size())});
     }
   }
   const Rules::JudgedLog& judged = m_parts.identity.log.Judged();
@@ -1430,11 +1605,14 @@ void Restoring::Serve(const Encoding::BackupRequest& _request, OnAnswer&& _onAns
   }
   // The person's decision, and nothing else ends the reading of a backup that is not verified.
   const Encoding::RecoveryNote before = *m_note;
+  m_note->isReadOnly = false;
   if (m_note->verdict == BackupVerdict::NotYet)
   {
     m_note->verdict = m_hadMissing || m_hadUnanswered ? BackupVerdict::Incomplete : BackupVerdict::Unknown;
   }
-  m_note->isReadOnly = false;
+  // The reading ends here, so what is proven by now is the last that brings locks.
+  ProveSources();
+  static_cast<void>(AddLocks());
   KeepNote(
     [this, before, onAnswer = std::move(_onAnswer)](bool _isKept)
     {

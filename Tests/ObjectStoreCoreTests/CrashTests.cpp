@@ -210,7 +210,8 @@ struct EntryFinder
   script.emplace_back(Encoding::RuntimeToStore{Encoding::ReadChanges{.object = creation.name, .start = 0}});
   script.emplace_back(
     Encoding::RuntimeToStore{Encoding::ReadItem{.kind = Encoding::StoredItemKind::Chunk, .name = one, .object = creation.name}});
-  script.emplace_back(Encoding::BrokerToStore{Encoding::ReadEpoch{.epoch = EpochOf(creation.name).name, .keyGroup = Name(0x57)}});
+  script.emplace_back(
+    Encoding::BrokerToStore{Encoding::ReadEpoch{.epoch = EpochOf(creation.name).name, .keyGroup = Name(0x57), .signedBy = Name(0x11)}});
   broker({device.Link(0x42, Encoding::LinkKind::Call), Encoding::CommitKeptValue{Encoding::KeptValueOwner::Runtime, {Name(0x04), {4}}}});
   const MadeChange third = device.Write(creation.name, {second.name}, {two}, Name(0x73));
   broker({third.entry, signedChange(third), Encoding::CommitServedIntent{Served(0x73)}});
