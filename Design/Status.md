@@ -5,8 +5,9 @@ is built. It decides nothing: where it and another document or the code differ, 
 change that builds something listed here updates its row and the date above.
 
 It was written by reading the design documents, the ADRs and the code. The last CI run on `main` at
-that commit passed. CI builds and runs x64 only, in Debug, Asan and Fuzz: Release is not built
-there, and nothing has run on ARM64 ([ADR-016](ADR/ADR-016-arm64-is-built-not-run.md)).
+that commit passed. CI builds and runs x64 in Debug, Asan and Fuzz, and ARM64 in Debug
+([ADR-139](ADR/ADR-139-arm64-is-built-and-run.md), which says what is not shown there). Release is
+built there for cryptography alone.
 
 ## In short
 

@@ -34,9 +34,10 @@ and kept values. They are small and are asked for at every turn.
 
 The index takes 1 GiB of these. That is 4.8 million items that one version each names,
 or 4.8 TB in chunks of 1 MiB. **What fills it first is signed changes**: one commit with its signature is about 4 KB, so
-some 250,000 of them. Dropping signatures that a later one covers is P41's. **A large blob that changes often fills it
-too**: every version names all of its chunks, so one of 10,000 chunks takes 320 KB for each version until P41 drops the
-old ones.
+some 250,000 of them. Signatures that a later one covers are not dropped: P41 left them, because it was not shown that a peer far behind can
+do without them ([ADR-114](ADR-114-the-store-is-written-anew.md)). **A large blob that changes often fills it
+too**: every version names all of its chunks, so one of 10,000 chunks takes 320 KB for each version. **Old versions are kept
+for ever, until the owner decides how long**; P41 drops none (ADR-114).
 
 A store that is full still opens. What it counts when a record is read again can differ from what it counted when the
 record was written, so reading again may pass the bound by an eighth. Before this, a store that was filled with links
@@ -70,12 +71,13 @@ a second on one thread of a cloud machine, with g++ at `-O2`, without the disk. 
 and nothing is answered until then.
 
 Two things would mend it, and neither is here: the port handing over only the head of a large record, or an index that is
-stored beside the file and checked against its end. P41 copies what is kept into a new store, and is where the second
-belongs. Until then a store is as large as the wait that its owner accepts.
+stored beside the file and checked against its end. P41 copies what is kept into a new store (ADR-114) and left the second out:
+it was not shown safe. Until then a store is as large as the wait that its owner accepts.
 
 ## What this leaves open
 
-- The file only grows. P41 drops what nothing needs.
+- The file only grows until the store is written anew (ADR-114), which drops what the index no longer holds. Old versions
+  and their chunks are not among that.
 - A disk that is full ends the service, which the launcher starts again, as before.
 - An item is read whole for one component or chunk. 16 MiB is the most an item has.
 

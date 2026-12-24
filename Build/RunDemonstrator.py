@@ -44,6 +44,8 @@ STEP_SECONDS_MAX = 120
 STOP_SECONDS_MAX = 30
 CUT_SECONDS_UNATTENDED = 5
 DATAGRAM_BYTES_MAX = 65535
+# The processors a program can be built for, or a PC can have (IMAGE_FILE_MACHINE_*), by the names MSBuild gives them.
+MACHINE_NAMES = {0x8664: "x64", 0xAA64: "ARM64"}
 
 RUNNING = "the installation is running"
 OWED = "caller: the object is not yet synced, writes owed: 1"
@@ -246,12 +248,12 @@ class Installation:
     return status
 
 
-def fixture_arguments(center, edge, programs):
-  return ["--seed", "1", "--center", str(center.folder), "--edge", str(edge.folder), "--merge", str(programs / "Tally.component"),
-          "--central", str(programs / "Ledger.component"), "--caller", str(programs / "Caller.component")]
+def fixture_arguments(center, edge, components):
+  return ["--seed", "1", "--center", str(center.folder), "--edge", str(edge.folder), "--merge", str(components / "Tally.component"),
+          "--central", str(components / "Ledger.component"), "--caller", str(components / "Caller.component")]
 
 
-def write_installations(center, edge, programs):
+def write_installations(center, edge, programs, components):
   for side in (center, edge):
     if side.folder.exists():
       try:
@@ -260,7 +262,7 @@ def write_installations(center, edge, programs):
         raise Failure(f"can't empty {side.folder}: {error}\n"
                       "If a Launcher.exe is still running, end it in Task Manager and try again") from error
     side.folder.mkdir(parents=True)
-  if subprocess.run([str(programs / "Fixture.exe"), *fixture_arguments(center, edge, programs)], check=False).returncode != 0:
+  if subprocess.run([str(programs / "Fixture.exe"), *fixture_arguments(center, edge, components)], check=False).returncode != 0:
     raise Failure("the two installations could not be written. The line above that begins with Fixture says why")
 
 
@@ -274,6 +276,37 @@ def start(side, programs):
 
 
 # ── The four steps ──
+
+
+def program_machine(program):
+  """The processor a program or a library is built for, from its header."""
+  data = program.read_bytes()
+  header = int.from_bytes(data[0x3C:0x40], "little")
+  return int.from_bytes(data[header + 4:header + 6], "little")
+
+
+def native_machine():
+  """This PC's own processor, also when Python itself runs under emulation."""
+  kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+  kernel.GetCurrentProcess.restype = ctypes.c_void_p
+  kernel.IsWow64Process2.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_ushort), ctypes.POINTER(ctypes.c_ushort))
+  process_machine, machine = ctypes.c_ushort(), ctypes.c_ushort()
+  if not kernel.IsWow64Process2(kernel.GetCurrentProcess(), ctypes.byref(process_machine), ctypes.byref(machine)):
+    raise Failure(f"can't tell this PC's processor: Windows error {ctypes.get_last_error()}")
+  return machine.value
+
+
+def native_platform():
+  name = MACHINE_NAMES.get(native_machine())
+  if name is None:
+    raise Failure("NeuronCore is built for x64 and ARM64 only")
+  return name
+
+
+def build_folders(platform, configuration):
+  """Where the solution leaves the programs for a platform, and the apps' components, which it builds for x64 alone
+  (ADR-027): their bytes are the same for both."""
+  return ROOT / platform / configuration, ROOT / "x64" / configuration
 
 
 def note(text):
@@ -312,14 +345,14 @@ def watch_unattended(link, center, edge):
     raise Failure("the ledger was not posted to exactly once")
 
 
-def run_demonstrator(center, edge, programs, is_unattended):
+def run_demonstrator(center, edge, programs, components, is_unattended):
   ctypes.WinDLL("kernel32").AllocConsole()  # fails if there is a console, which is what stopping an installation needs
   added = exempt_gates((center, edge))
   link = None
   installations = []
   is_stopped = True
   try:
-    write_installations(center, edge, programs)
+    write_installations(center, edge, programs, components)
     link = Link(center, edge)
     # The edge once the center runs: two launchers that start at one moment write the same access lists (ADR-070).
     installations.append(start(center, programs))
@@ -364,7 +397,7 @@ def quoted(program, arguments):
   return " ".join([f'& "{program}"', *(f'"{argument}"' if "\\" in argument else argument for argument in arguments)])
 
 
-def print_commands(center, edge, programs, first_port):
+def print_commands(center, edge, programs, components, first_port):
   sids = [gate_sid(side) for side in (center, edge)]
   print("# 1. Elevated, once: let the two gates send over loopback.")
   for sid in sids:
@@ -373,7 +406,7 @@ def print_commands(center, edge, programs, first_port):
   for side in (center, edge):
     print(f'Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "{side.folder}"')
     print(f'New-Item -ItemType Directory -Force "{side.folder}" | Out-Null')
-  print(quoted(programs / "Fixture.exe", fixture_arguments(center, edge, programs)))
+  print(quoted(programs / "Fixture.exe", fixture_arguments(center, edge, components)))
   print("\n# 3. In a second window: the network between them. It starts cut.")
   print(f'python "{ROOT / "Build" / "RunDemonstrator.py"}" --link-only --first-port {first_port}')
   print("\n# 4. In a third window: the center. Wait until it says that the installation is running.")
@@ -409,18 +442,23 @@ def main():
       return run_link(center, edge)
     if sys.platform != "win32":
       raise Failure("NeuronCore runs on Windows only")
-    programs = ROOT / "x64" / arguments.configuration
-    missing = [name for name in PROGRAMS + COMPONENTS if not (programs / name).exists()]
+    platform = native_platform()
+    programs, components = build_folders(platform, arguments.configuration)
+    missing = [name for name in PROGRAMS if not (programs / name).exists()]
+    missing += [name for name in COMPONENTS if not (components / name).exists()]
     if missing:
-      raise Failure(f"these are not built yet in {programs}: {', '.join(missing)}.\n"
+      apps = "" if platform == "x64" else (
+          "\nThe apps are built for x64 alone. Build them too:\n"
+          f"  msbuild NeuronCore.slnx \"/t:Apps\\Caller;Apps\\Ledger;Apps\\Tally\" /p:Configuration={arguments.configuration} /p:Platform=x64")
+      raise Failure(f"these are not built yet in {programs} and {components}: {', '.join(missing)}.\n"
                     "Open 'Developer PowerShell for VS 2026' from the Start menu, go to this folder and build the whole solution:\n"
                     f"  cd \"{ROOT}\"\n"
-                    f"  msbuild NeuronCore.slnx /p:Configuration={arguments.configuration} /p:Platform=x64 /m /v:minimal /nologo\n"
+                    f"  msbuild NeuronCore.slnx /p:Configuration={arguments.configuration} /p:Platform={platform} /m /v:minimal /nologo\n"
                     "If msbuild is not found there, or says that toolset v145 is missing, open the Visual Studio Installer and add\n"
-                    "'Desktop development with C++'.")
+                    f"'Desktop development with C++'.{apps}")
     if arguments.commands:
-      return print_commands(center, edge, programs, port)
-    return run_demonstrator(center, edge, programs, arguments.unattended)
+      return print_commands(center, edge, programs, components, port)
+    return run_demonstrator(center, edge, programs, components, arguments.unattended)
   except Failure as failure:
     print(f"RunDemonstrator: {failure}", file=sys.stderr)
     return 1

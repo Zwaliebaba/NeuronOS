@@ -234,7 +234,7 @@ the owner can overturn.
 | **D13** | What unlocks the recovery key after all devices are lost? | It decides what the owner has to keep | **Answered 2026-12-23:** a secret from the security key, and no printed code. It is the secret that the key gives after its PIN, as [Identity.md](Identity.md#deferred) asks. Losing both security keys then loses what only the recovery key opens. The independent expert reviews it (H4) |
 | **D14** | When is a way to condense documents designed? | It competes with M2 for the same code and the same review | **Answered 2026-12-23:** after M2 (P52). Until then documents grow, which does no harm to test data |
 | **D15** | What does the second machine of the two-machine test run on? | The owner's is an ARM64 PC, and nothing had run on that processor | **Answered 2026-12-23:** ARM64 programs, built and tested in CI too (P55). It changes the decision of 2026-12-20 that CI doesn't build ARM64 |
-| **D16** | May an app's package come in from Windows, one for each press of yours? | NeuronCore is [sealed from the platform](Platform.md#sealed-from-the-platform), and this is the first way in | **Open.** Asked when ADR-142 has passed its security review. No code of P57 before the answer |
+| **D16** | May an app's package come in from Windows, one for each press of yours? | NeuronCore is [sealed from the platform](Platform.md#sealed-from-the-platform), and this is the first way in | **Answered 2026-12-24:** yes, one app each time you press a button. A small Windows program sends one app file, NeuronCore opens no file of Windows's itself, and nothing runs before you approve it. Anything wider, such as your own files, is a new question |
 
 ## What only the owner can provide
 

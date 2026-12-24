@@ -274,9 +274,9 @@ defended against from outside.
   own headers are included.
 - **On Windows, the oldest it supports is Windows 11 and Windows Server 2022** *(owner's
   decision; ADR-025)*.
-- **It is built for x86_64 and arm64, and run on x86_64** *(owner's decision; ADR-016)*. No code
-  is expected to depend on the processor; if some must, that is an ADR. Until the suites run on
-  arm64, nothing here is known to work there.
+- **It is built and run on x86_64 and arm64** *(owner's decision; ADR-016,
+  [ADR-139](ADR/ADR-139-arm64-is-built-and-run.md))*. No code is expected to depend on the processor;
+  if some must, that is an ADR. ADR-139 says what is not shown on arm64.
 
 ## The prototype
 
