@@ -387,7 +387,7 @@ public:
     const Encoding::AskIntroduceNode asked{.address = address, .number = 12'345'678, .use = Encoding::NodeRole::Checkpoint};
     Assert::IsTrue(seat.Wanted<Views::IntroduceNodeWish>().asked == asked);
 
-    seat.workspace.introduction = Views::ShownIntroduction{.asked = asked};
+    seat.workspace.introduction = Views::ShownIntroduction{.asked = asked, .nodesBefore = std::vector<Crypto::Hash256>{}};
     Assert::IsTrue(TextIn(seat.Look()).contains("Asking 10.0.0.3:4300"));
     seat.workspace.introduction->isWaiting = true;
     Assert::IsTrue(TextIn(seat.Look()).contains("The number is right") && ButtonsIn(seat.Look(), "Stop").empty());
@@ -407,6 +407,12 @@ public:
       Assert::IsTrue(TextIn(seat.Look()).contains(words));
       Assert::AreEqual(std::size_t{1}, ButtonsIn(seat.Look(), "Ask it").size(), L"one can begin again");
     }
+    // When the answer was lost, the list says whether it was added. An entry from before says nothing.
+    seat.workspace.introduction->standing = {.stage = Encoding::NodeAskStage::Ended};
+    seat.workspace.backup = Views::ShownBackup{.nodes = {{.node = Named(90), .role = asked.use, .address = asked.address}}};
+    Assert::IsTrue(TextIn(seat.Look()).contains("is on your list"));
+    seat.workspace.introduction->nodesBefore = std::vector{Named(90)};
+    Assert::IsTrue(TextIn(seat.Look()).contains("It was not added"));
     seat.workspace.introduction->standing = {.stage = Encoding::NodeAskStage::Asking};
     seat.Press("Stop");
     static_cast<void>(seat.Wanted<Views::StopAddingWish>());
@@ -567,6 +573,7 @@ public:
     seat.Press("Your devices");
     seat.Press("Add a device");
     static_cast<void>(seat.Wanted<Views::OpenPairingWish>());
+    Assert::AreEqual(std::size_t{1}, ButtonsIn(seat.Look(), "Back").size(), L"there is a page before the broker answers");
     seat.workspace.pairing = Views::ShownPairing{.number = 98'765'432, .admitted = {}};
     Assert::IsTrue(TextIn(seat.Look()).contains("9876 5432"));
     // Going back to it opens no other one: the number would be a new one.
@@ -616,6 +623,58 @@ public:
     seat.Press("Add a device");
     seat.workspace.pairing = Views::ShownPairing{.step = PairingStep::Matches, .admitted = known.admitted};
     Assert::IsTrue(ButtonsIn(seat.Look(), "Add it …").empty());
+  }
+
+  TEST_METHOD(ARootKeyWithoutALockOfTheRecoveryKeyIsWarnedAbout)
+  {
+    using Encoding::LockSecretKind;
+    Seat seat;
+    seat.workspace.rootKeys = {Named(80), Named(81)};
+    seat.Press("Your devices");
+    Assert::IsTrue(ButtonsIn(seat.Look(), "The recovery key").empty(), L"this device keeps none");
+    seat.workspace.recoveryKey = Encoding::RecoveryKeyState{};
+    seat.workspace.recoveryKey->locks = {
+      {.rootKey = Named(80), .kind = LockSecretKind::SecurityKeyAfterPin, .salt = Named(1), .isOfRootKey = true, .ofDevice = {}}};
+    Assert::AreEqual(std::size_t{1}, Views::RootKeysWithoutLock(seat.workspace));
+    Assert::IsTrue(TextIn(seat.Look()).contains("1 of them can’t open your work"));
+    seat.Press("The recovery key");
+    std::string text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains("Has a lock on this device") && text.contains("With this key alone you can’t open your work") &&
+                   !text.contains("stand-in"));
+    Assert::AreEqual(std::size_t{1}, ButtonsIn(seat.Look(), "Open it with this key …").size());
+    seat.Press("Open it with this key …");
+    Assert::IsTrue(seat.Wanted<Views::OpenRecoveryKeyWish>().rootKey == Named(80));
+
+    // Open, it can be locked for the other one.
+    seat.workspace.recoveryKey->isOpen = true;
+    seat.workspace.recoveryKey->epochsLeftCount = 3;
+    Assert::IsTrue(TextIn(seat.Look()).contains("3 of the keys") && ButtonsIn(seat.Look(), "Open it with this key …").empty());
+    seat.Press("Lock it for this key …");
+    Assert::IsTrue(seat.Wanted<Views::LockRecoveryKeyWish>().rootKey == Named(81));
+    seat.Press("Close it now");
+    static_cast<void>(seat.Wanted<Views::CloseRecoveryKeyWish>());
+
+    // What another device brought isn't called good, and a key that was replaced is no way to be safe.
+    seat.workspace.recoveryKey->isOpen = false;
+    seat.workspace.recoveryKey->locks = {
+      {.rootKey = Named(81), .kind = LockSecretKind::StandIn, .salt = Named(2), .isOfRootKey = true, .ofDevice = Named(71)},
+      {.rootKey = Named(82), .kind = LockSecretKind::SecurityKeyAfterPin, .salt = Named(3), .isOfRootKey = false, .ofDevice = {}}};
+    text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains("Whether it opens shows only") && text.contains("protects nothing") &&
+                   text.contains("no root key any more"));
+    Assert::IsTrue(Views::TextOfLockingRecoveryKey(Named(80), seat.workspace).lines.back().text.contains("left out"));
+  }
+
+  /// Two buttons for one host would be no picture at all, and the window would stay as it was.
+  TEST_METHOD(AHostWithTwoDecisionsInForceIsShownOnce)
+  {
+    Views::ShownObject object;
+    Views::AddHosting(object, {.host = Named(3), .expiresAtNanoseconds = 5, .isByApproval = true});
+    Views::AddHosting(object, {.host = Named(4), .expiresAtNanoseconds = 7});
+    Views::AddHosting(object, {.host = Named(3), .expiresAtNanoseconds = 9, .isByApproval = true});
+    Views::AddHosting(object, {.host = Named(3), .expiresAtNanoseconds = 6});
+    Assert::IsTrue(object.hostings == std::vector<Views::ShownHosting>{{.host = Named(3), .expiresAtNanoseconds = 9, .isByApproval = true},
+                                                                       {.host = Named(4), .expiresAtNanoseconds = 7}});
   }
 
   TEST_METHOD(AnAddressIsWrittenAsItIsTyped)

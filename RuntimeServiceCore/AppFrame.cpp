@@ -61,9 +61,10 @@ void AppFrame::SetFocus(bool _isFocused) noexcept
   }
 }
 
-void AppFrame::Follow(const std::optional<Crypto::Hash256>& _app, const Views::Room& _frame, std::uint64_t _picture) noexcept
+void AppFrame::Follow(const std::optional<Crypto::Hash256>& _app, const Crypto::Hash256& _task, const Views::Room& _frame,
+                      std::uint64_t _picture) noexcept
 {
-  if (_app == m_app)
+  if (_app == m_app && (!m_app || _task == m_task))
   {
     if (m_app && _frame != m_frame)
     {
@@ -77,6 +78,7 @@ void AppFrame::Follow(const std::optional<Crypto::Hash256>& _app, const Views::R
     m_commands.emplace_back(CloseViewCommand{});
   }
   m_app = _app;
+  m_task = _task;
   m_frame = _frame;
   m_list.clear();
   m_since = _picture;
@@ -85,7 +87,7 @@ void AppFrame::Follow(const std::optional<Crypto::Hash256>& _app, const Views::R
   if (m_app)
   {
     const ViewEvent room = RoomEvent(_frame);
-    m_commands.emplace_back(OpenViewCommand{.app = *m_app, .widthSteps = room.across, .heightSteps = room.down});
+    m_commands.emplace_back(OpenViewCommand{.app = *m_app, .task = m_task, .widthSteps = room.across, .heightSteps = room.down});
   }
 }
 

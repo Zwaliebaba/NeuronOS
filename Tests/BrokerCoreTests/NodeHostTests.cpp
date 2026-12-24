@@ -308,7 +308,7 @@ public:
       const auto taken = scene.Answered<Encoding::NodePermitAnswer>(scene.Permit(key, {scene.house.rootKeys[0]}, MINUTE));
       Assert::IsTrue(taken.status == NodeStatus::Done);
     }
-    static_cast<void>(scene.machine.RunUntil([] { return false; }, MINUTE));
+    scene.machine.Wait(MINUTE);
     const TestKey owner(99);
     speakAs(owner);
     const auto shown = scene.Ask(scene.Permit(owner, {scene.house.rootKeys[0]}));

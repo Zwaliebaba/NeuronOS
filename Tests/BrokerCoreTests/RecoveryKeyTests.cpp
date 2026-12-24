@@ -217,9 +217,9 @@ public:
     Home home;
     home.Start();
     Assert::IsTrue(home.State(home.Unlock(0, SECRET_ONE)).isOpen);
-    static_cast<void>(home.machine.RunUntil([] { return false; }, BrokerCore::RECOVERY_KEY_OPEN_NANOSECONDS - Machine::MINUTE));
+    home.machine.Wait(BrokerCore::RECOVERY_KEY_OPEN_NANOSECONDS - Machine::MINUTE);
     Assert::IsTrue(home.State().isOpen, L"it was shut before the hour was over");
-    static_cast<void>(home.machine.RunUntil([] { return false; }, 2 * Machine::MINUTE));
+    home.machine.Wait(2 * Machine::MINUTE);
     Assert::IsFalse(home.State().isOpen, L"it stayed open for more than an hour");
     home.Refused(home.Lock(1, SECRET_TWO, 0x52), DetailOf(ServiceDetail::RecoveryKeyShut), L"a lock was made of a key that is shut");
 
@@ -530,7 +530,7 @@ public:
     home.Start();
     const Hash256 edge = home.house.devices[EDGE].name;
     Assert::IsTrue(home.machine.AskAsStore(0, Encoding::CarrySync{edge, {}, {5, 6}}).outcome == Outcome::Done);
-    static_cast<void>(home.machine.RunUntil([] { return false; }, 5 * Machine::MINUTE));
+    home.machine.Wait(5 * Machine::MINUTE);
     Assert::IsFalse(home.Store(0).brokerValues.contains(Encoding::KEPT_TOLD_LOCKS), L"the center kept what a node told");
     Assert::IsFalse(home.Store(1).brokerValues.contains(Encoding::KEPT_TOLD_LOCKS), L"a node was told the locks");
     Assert::AreEqual(std::size_t{1}, home.State().locks.size());

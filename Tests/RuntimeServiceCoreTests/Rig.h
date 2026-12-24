@@ -61,6 +61,8 @@ public:
 
   /// The store tells the runtime something, as it does when another device's word arrives.
   void TellFromStore(const Encoding::StoreToRuntime& _told);
+  /// The person opens an app in a task.
+  void OpenView(const Crypto::Hash256& _app, const Crypto::Hash256& _task);
 
   /// The core that runs now.
   [[nodiscard]] RuntimeServiceCore::RuntimeCore& Core() noexcept

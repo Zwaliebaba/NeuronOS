@@ -59,9 +59,9 @@ using PCode::Outcome;
 inline constexpr std::size_t BACKUP_NODE = 1; // the places of the machines that are nodes
 inline constexpr std::size_t CHECKPOINT_NODE = 2;
 inline constexpr std::size_t REVIEW_LOG_EVENTS = 4096; // PAIRING_LOG_EVENTS_MAX
-// What the simulation does in a minute while a device only reads: 300,052 steps, nearly all of them the test's own
-// look for something to ask, five thousand times a second. With the fault this guards against it was 1,487,368.
-inline constexpr std::uint64_t STEPS_A_MINUTE_MAX = 600'000;
+// What the simulation does in a quiet minute while a device only reads (Machine::StepsWhileWaiting): about 3,500 steps.
+// With either fault this guards against it was more than a million, the broker having turn after turn.
+inline constexpr std::uint64_t STEPS_A_MINUTE_MAX = 30'000;
 inline constexpr std::size_t NEWCOMER = 3; // where there is one: a machine without an identity that comes back from the backup
 
 struct NodeAt
@@ -166,7 +166,7 @@ struct Scene
   }
   void Wait(std::uint64_t _nanoseconds)
   {
-    static_cast<void>(machine.RunUntil([] { return false; }, _nanoseconds));
+    machine.Wait(_nanoseconds);
   }
 
   [[nodiscard]] OwnerAnswer AskDeskOnce(std::size_t _place, const Encoding::BackupRequest& _request)

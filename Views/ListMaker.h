@@ -93,6 +93,10 @@ enum class Control : std::uint8_t
   EndPairing,
   OpenRestore, // what came back from the backup
   ContinueFromBackup,
+  OpenRecoveryKeyPage,
+  OpenRecoveryKey, // with the root key `first`
+  LockRecoveryKey, // for the root key `first`
+  CloseRecoveryKey,
   StartGoal,
   SaveGoal,
   Cancel,
