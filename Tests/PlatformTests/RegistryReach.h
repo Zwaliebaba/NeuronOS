@@ -97,18 +97,17 @@ private:
     const Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
     PROCESSENTRY32W entry{};
     entry.dwSize = sizeof(entry);
-    for (BOOL isThere = Process32FirstW(snapshot.get(), &entry); isThere != FALSE; isThere = Process32NextW(snapshot.get(), &entry))
+    Handle found;
+    for (BOOL isThere = Process32FirstW(snapshot.get(), &entry); isThere != FALSE && found == nullptr;
+         isThere = Process32NextW(snapshot.get(), &entry))
     {
       if (entry.th32ParentProcessID == GetCurrentProcessId() && _program == entry.szExeFile)
       {
-        if (HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID); process != nullptr)
-        {
-          return Handle(process);
-        }
+        found.reset(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID));
       }
     }
-    Assert::Fail(L"the process runs");
-    return {};
+    Assert::IsTrue(found != nullptr, L"the process runs");
+    return found;
   }
 
   void Visit(HKEY _root, const std::wstring& _path, std::vector<std::wstring>& _outBelow)
