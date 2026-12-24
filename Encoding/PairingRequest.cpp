@@ -15,12 +15,19 @@ template <> struct LastNumber<CodeVerdict>
   static constexpr CodeVerdict VALUE = CodeVerdict::Ended;
 };
 
+template <> struct LastNumber<KeysStanding>
+{
+  static constexpr KeysStanding VALUE = KeysStanding::Removed;
+};
+
 template <> struct LastNumber<JoinStage>
 {
   static constexpr JoinStage VALUE = JoinStage::Ended;
 };
 
 template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskJoinState>& /*_asked*/) noexcept {}
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskNewKeys>& /*_asked*/) noexcept {}
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<JoinState>& _state) noexcept
 {
@@ -74,6 +81,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.U32(_keys.confirmation);
   _archive.Require(_keys.confirmation < TYPED_CODE_END, EncodingFault::UnknownNumber);
   _archive.Optional(_keys.device, [&_archive](auto& _device) { DescribeName(_archive, _device); });
+  _archive.Enumerated(_keys.standing);
+  _archive.Require((_keys.standing == KeysStanding::New) == !_keys.device.has_value(), EncodingFault::Contradiction);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CodeTyped>& _typed) noexcept
@@ -84,6 +93,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 }
 
 template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<JoinBegun>& /*_begun*/) noexcept {}
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<NewKeysMade>& /*_made*/) noexcept {}
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<JoinConfirmed>& _confirmed) noexcept
 {
