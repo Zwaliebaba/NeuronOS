@@ -131,7 +131,7 @@ struct FixtureEpoch
   record.readers.front().keyGroup.fill(0x55);
   FixtureEpoch epoch{.record = Written(Encoding::WriteEpochRecord(record)), .name = {}, .link = {}};
   epoch.name = Encoding::NameOfItem(Encoding::ItemKind::EpochRecord, epoch.record);
-  epoch.link = {.device = signer, .link = {.number = 1, .item = epoch.name, .previous = {}}};
+  epoch.link = {.device = signer, .link = {.number = 1, .kind = Encoding::LinkKind::EpochRecord, .item = epoch.name, .previous = {}}};
   return epoch;
 }
 
@@ -155,7 +155,8 @@ struct FixtureEpoch
                      .name = {},
                      .link = {}};
   grant.name = Encoding::NameOfItem(Encoding::ItemKind::KeyGrant, grant.record);
-  grant.link = {.device = _epoch.link.device, .link = {.number = 2, .item = grant.name, .previous = place.previous}};
+  grant.link = {.device = _epoch.link.device,
+                .link = {.number = 2, .kind = Encoding::LinkKind::KeyGrant, .item = grant.name, .previous = place.previous}};
   return grant;
 }
 
@@ -291,10 +292,10 @@ public:
     return Next(Encoding::WriteObject{.object = _object, .follows = std::move(_follows), .manifest = name}, std::move(bytes), _intent);
   }
 
-  /// A link whose item the store does not hold.
-  [[nodiscard]] Encoding::CommitLink Link(std::uint8_t _item)
+  /// A link whose item the store does not hold. What the item is has to be said, since it is in the link.
+  [[nodiscard]] Encoding::CommitLink Link(std::uint8_t _item, Encoding::LinkKind _kind)
   {
-    const Encoding::ChainEntry entry{.number = m_last.number + 1, .item = Name(_item), .previous = m_last.hash};
+    const Encoding::ChainEntry entry{.number = m_last.number + 1, .kind = _kind, .item = Name(_item), .previous = m_last.hash};
     m_last = {.number = entry.number, .hash = ObjectStoreCore::LinkOf(m_device, entry)};
     return {.device = m_device, .entry = entry};
   }
@@ -321,7 +322,7 @@ private:
                                                   .intent = _intent,
                                                   .body = std::move(_body)}));
     const Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, change);
-    m_last = {.number = place.number, .hash = Encoding::LinkOf(m_device, place, name)};
+    m_last = {.number = place.number, .hash = Encoding::LinkOf(m_device, place, Encoding::LinkKind::Change, name)};
     return {
       .name = name, .link = m_last.hash, .entry = {.change = std::move(change), .manifest = std::move(_manifest), .inheritedHead = {}}};
   }

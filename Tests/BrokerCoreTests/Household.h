@@ -165,7 +165,7 @@ public:
   /// What a device's signing chain holds, for a store to answer with.
   struct Chain
   {
-    std::vector<Hash256> items;
+    std::vector<Encoding::LinkedItem> items;
     Encoding::ItemLink end;
     Bytes signatures; // over the end
   };
@@ -213,7 +213,7 @@ public:
                                 .body = Encoding::SuspendDevice{
                                   .signer = devices[_signer].Signer(), .place = place, .device = devices[_suspended].name, .cut = _cut}});
     const Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, record);
-    Bytes signatures = devices[_signer].workingKey.Sign(Encoding::LinkOf(devices[_signer].name, place, name));
+    Bytes signatures = devices[_signer].workingKey.Sign(Encoding::LinkOf(devices[_signer].name, place, Encoding::LinkKind::KeyEvent, name));
     return {.record = std::move(record), .signatures = std::move(signatures)};
   }
 
@@ -347,7 +347,7 @@ public:
                                            .body = _creation});
     const Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, change);
     creations.emplace_back(name, std::move(change));
-    Extend(CENTER, name);
+    Extend(CENTER, name, Encoding::LinkKind::Change);
     return name;
   }
 
@@ -363,13 +363,13 @@ public:
     return objects;
   }
 
-  /// Puts an item on a device's chain, signed.
-  void Extend(std::size_t _device, const Hash256& _item)
+  /// Puts an item on a device's chain, signed. What it is has to be said, since it is in the link.
+  void Extend(std::size_t _device, const Hash256& _item, Encoding::LinkKind _kind)
   {
     Chain& chain = chains[_device];
     const Encoding::ChainPlace place{.number = chain.end.number + 1, .previous = chain.end.hash};
-    chain.items.push_back(_item);
-    chain.end = {.number = place.number, .hash = Encoding::LinkOf(devices[_device].name, place, _item)};
+    chain.items.push_back({.kind = _kind, .name = _item});
+    chain.end = {.number = place.number, .hash = Encoding::LinkOf(devices[_device].name, place, _kind, _item)};
     chain.signatures = devices[_device].workingKey.Sign(chain.end.hash);
   }
 

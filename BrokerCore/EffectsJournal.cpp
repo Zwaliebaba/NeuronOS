@@ -1065,10 +1065,11 @@ std::optional<CommitPlan> EffectsJournal::BuildTaken(const AskedPtr& _asked, con
   }
   const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, *change);
   _asked->taken = name;
-  CommitPlan plan{.entries = {}, .item = name};
+  CommitPlan plan{.entries = {}, .item = Encoding::LinkedItem{.kind = Encoding::LinkKind::Change, .name = name}};
   plan.entries.emplace_back(
     Encoding::CommitChange{.change = std::move(*change), .manifest = std::move(*manifest), .inheritedHead = _asked->inheritedHead});
-  plan.entries.emplace_back(Encoding::CommitSignatures{identity.signer->Sign(Encoding::LinkOf(identity.Self(), _place, name))});
+  plan.entries.emplace_back(
+    Encoding::CommitSignatures{identity.signer->Sign(Encoding::LinkOf(identity.Self(), _place, Encoding::LinkKind::Change, name))});
   for (Encoding::KeptValue& value : values)
   {
     plan.entries.emplace_back(Encoding::CommitKeptValue{.owner = Encoding::KeptValueOwner::Broker, .value = std::move(value)});

@@ -83,7 +83,8 @@ struct Scene
   {
     Bytes call = *Encoding::WriteCallRecord(_call);
     const Hash256 name = Crypto::HashOf(Crypto::HashKind::Call, call);
-    const Hash256 subject = _call.route.place ? Encoding::LinkOf(_call.route.signer.device, *_call.route.place, name) : name;
+    const Hash256 subject =
+      _call.route.place ? Encoding::LinkOf(_call.route.signer.device, *_call.route.place, Encoding::LinkKind::Call, name) : name;
     return {.place = _call.route.place,
             .call = std::move(call),
             .signatures = signingKey.Sign(subject),
@@ -246,7 +247,8 @@ public:
     Encoding::PeerCall signedCall = scene.Sign(call);
     signedCall.place = Encoding::ChainPlace{.number = 2, .previous = Filled(1)};
     const Hash256 name = Crypto::HashOf(Crypto::HashKind::Call, signedCall.call);
-    signedCall.signatures = scene.signingKey.Sign(Encoding::LinkOf(scene.house.devices[EDGE].name, *signedCall.place, name));
+    signedCall.signatures =
+      scene.signingKey.Sign(Encoding::LinkOf(scene.house.devices[EDGE].name, *signedCall.place, Encoding::LinkKind::Call, name));
     scene.Refuses(signedCall, DetailOf(Detail::CapabilityInvalid));
   }
 

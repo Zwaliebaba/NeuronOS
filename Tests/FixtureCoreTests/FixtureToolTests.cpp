@@ -144,17 +144,20 @@ public:
       FixtureCore::ReadFixtureOptions(R"(--seed 1 --center "C:\a b\center" --edge edge --merge m.ncc --central c.ncc --time 1800000000)");
     Assert::IsTrue(options.has_value() && options->seed == 1 && options->centerFolder == R"(C:\a b\center)" &&
                    options->callerComponent.empty() && options->issuedAtSeconds == ISSUED_AT_SECONDS);
-    for (const std::string_view line : {"--seed 1 --center a --edge b --merge m",                        // no central component
-                                        "--center a --edge b --merge m --central c",                     // no seed
-                                        "--seed x --center a --edge b --merge m --central c",            // not a number
-                                        "--seed 1 --center a --edge a --merge m --central c",            // one folder for both
-                                        "--seed 1 --seed 2 --center a --edge b --merge m --central c",   // twice
-                                        "--seed 1 --center a --edge b --merge m --central c --time 0",   // no time
-                                        "--seed 1 --center \"a --edge b --merge m --central c",          // a quote that is not closed
-                                        "--seed 1 --center a --edge b --merge m --central c --other d"}) // unknown
+    for (const std::string_view line : {"--seed 1 --center a --edge b --merge m",                          // no central component
+                                        "--center a --edge b --merge m --central c",                       // no seed
+                                        "--seed x --center a --edge b --merge m --central c",              // not a number
+                                        "--seed 1 --center a --edge a --merge m --central c",              // one folder for both
+                                        "--seed 1 --seed 2 --center a --edge b --merge m --central c",     // twice
+                                        "--seed 1 --center a --edge b --merge m --central c --time 0",     // no time
+                                        "--seed 1 --center \"a --edge b --merge m --central c",            // a quote that is not closed
+                                        "--seed 1 --center a --edge b --merge m --central c --other d",    // unknown
+                                        "--seed 1 --center a --edge b --merge m --central c --both-ways"}) // no caller
     {
       Assert::IsFalse(FixtureCore::ReadFixtureOptions(line).has_value());
     }
+    const auto both = FixtureCore::ReadFixtureOptions("--seed 1 --center a --edge b --merge m --central c --caller d --both-ways");
+    Assert::IsTrue(both.has_value() && both->isBothWays && !options->isBothWays);
   }
 };
 

@@ -68,27 +68,6 @@ void Look(std::span<const std::uint8_t> _record, OwnerBoxes& _boxes) noexcept
   return group;
 }
 
-/// A SignatureRecord of a root key over a hash.
-[[nodiscard]] std::expected<std::vector<std::uint8_t>, FixtureFault> SignSubject(FixtureSeed _seed, FixtureRootKey _key,
-                                                                                 const Crypto::Hash256& _subject) noexcept
-{
-  const Crypto::SigningKey key(FixtureSecret(_seed, PurposeOf(_key)));
-  const auto name = Encoding::NameOf(GroupOf(key));
-  std::vector<std::uint8_t> signature(key.SignatureBytes());
-  if (!name || !key.Sign(_subject, signature))
-  {
-    return std::unexpected(FixtureFault::NotEncoded);
-  }
-  Encoding::SignatureRecord record{.subject = _subject, .groups = {}};
-  record.groups.push_back({.keyGroup = *name, .signatures = {{.algorithm = ED25519, .bytes = std::move(signature)}}});
-  auto signatures = Encoding::WriteSignatureRecord(record);
-  if (!signatures)
-  {
-    return std::unexpected(FixtureFault::NotEncoded);
-  }
-  return *std::move(signatures);
-}
-
 } // namespace
 
 std::expected<OwnerBoxes, FixtureFault> ExchangeOwnerBoxes(Platform::Port& _port, std::span<const std::vector<std::uint8_t>> _requests,
@@ -209,17 +188,37 @@ std::optional<std::vector<std::uint8_t>> FixtureRootKeys::Sign(const Crypto::Has
   {
     if (RootKeyName(m_seed, key) == _rootKey)
     {
-      auto signatures = SignSubject(m_seed, key, _subject);
+      auto signatures = SignNameWithRootKey(m_seed, key, _subject);
       return signatures ? std::optional(*std::move(signatures)) : std::nullopt;
     }
   }
   return std::nullopt;
 }
 
+std::expected<std::vector<std::uint8_t>, FixtureFault> SignNameWithRootKey(FixtureSeed _seed, FixtureRootKey _key,
+                                                                           const Crypto::Hash256& _name) noexcept
+{
+  const Crypto::SigningKey key(FixtureSecret(_seed, PurposeOf(_key)));
+  const auto group = Encoding::NameOf(GroupOf(key));
+  std::vector<std::uint8_t> signature(key.SignatureBytes());
+  if (!group || !key.Sign(_name, signature))
+  {
+    return std::unexpected(FixtureFault::NotEncoded);
+  }
+  Encoding::SignatureRecord record{.subject = _name, .groups = {}};
+  record.groups.push_back({.keyGroup = *group, .signatures = {{.algorithm = ED25519, .bytes = std::move(signature)}}});
+  auto signatures = Encoding::WriteSignatureRecord(record);
+  if (!signatures)
+  {
+    return std::unexpected(FixtureFault::NotEncoded);
+  }
+  return std::move(*signatures);
+}
+
 std::expected<Encoding::SignedRecord, FixtureFault> SignWithRootKey(FixtureSeed _seed, FixtureRootKey _key,
                                                                     std::span<const std::uint8_t> _event) noexcept
 {
-  auto signatures = SignSubject(_seed, _key, Crypto::HashOf(Crypto::HashKind::KeyEvent, _event));
+  auto signatures = SignNameWithRootKey(_seed, _key, Crypto::HashOf(Crypto::HashKind::KeyEvent, _event));
   if (!signatures)
   {
     return std::unexpected(signatures.error());

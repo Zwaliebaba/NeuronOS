@@ -76,6 +76,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ChainEntry>& _entry) noexcept
 {
   _archive.U64(_entry.number);
+  _archive.Enumerated(_entry.kind);
   DescribeName(_archive, _entry.item);
   _archive.Hash(_entry.previous);
   _archive.Require(_entry.number != 0 && (_entry.number == 1) == IsZero(_entry.previous), EncodingFault::BadLink);
@@ -85,7 +86,12 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   Describe(_archive, _stretch.start);
   // A list of names and not a set: they are in the order of the chain.
-  _archive.List(_stretch.items, 0, SERVICE_LIST_MAX, [&_archive](auto& _item) { DescribeName(_archive, _item); });
+  _archive.List(_stretch.items, 0, SERVICE_LIST_MAX,
+                [&_archive](auto& _item)
+                {
+                  _archive.Enumerated(_item.kind);
+                  DescribeName(_archive, _item.name);
+                });
   const std::uint64_t room = std::numeric_limits<std::uint64_t>::max() - _stretch.start.number;
   _archive.Require(_stretch.items.size() <= room, EncodingFault::BadLink);
 }

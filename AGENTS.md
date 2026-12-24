@@ -492,7 +492,7 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 |---|---|
 | **Windows**, **Debug\|x64** | `CheckProjectFiles.py` → build the solution → each app's component is there (ADR-027) → `vstest.console.exe` over every test suite |
 | **Windows**, **clang-tidy** | `RunClangTidy.py` over the whole tree; it builds nothing |
-| **Windows**, **Asan\|x64**, run as two jobs | build the solution in `Asan`, one project at a time → `vstest.console.exe` over each test suite in turn: the suites named in `SLOW_SUITES` in one job, every other suite in the other |
+| **Windows**, **Asan\|x64**, run as three jobs | build the solution in `Asan`, one project at a time → `vstest.console.exe` over each test suite in turn: the suites named in `SLOW_SUITES` in one job, those in `BROKER_SUITES` in a second, every other suite in the third |
 | **Windows**, **Fuzz\|x64** | build ncc and Pasm → build the solution in `Fuzz` → `RunFuzz.py`: each fuzz target for 60 s from seeds ncc and Pasm make (ADR-022) → build `CryptoTests` in `Release` and run it ([ADR-101](Design/ADR/ADR-101-secrets-and-the-optimized-build.md)) |
 | **Linux**, clang-format | `CheckFormat.py`, on the pinned clang-format |
 | **Linux**, Reference | `RunReferenceTests.py`, on the pinned clang: the compiler tests on the reference compiler (ADR-015) |

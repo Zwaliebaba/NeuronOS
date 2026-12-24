@@ -352,7 +352,7 @@ struct Inherited
        .delegation = {},
        .intent = Filled(_intent),
        .body = Encoding::WriteObject{.object = _prepared.job, .follows = {_prepared.job}, .manifest = Filled(0x61)}});
-    house.Extend(CENTER, Crypto::HashOf(Crypto::HashKind::Change, change));
+    house.Extend(CENTER, Crypto::HashOf(Crypto::HashKind::Change, change), Encoding::LinkKind::Change);
     return change;
   }
 

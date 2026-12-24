@@ -56,7 +56,8 @@ before every allocation (R16), and a kind in every hash and an algorithm in ever
 ### The signing chain
 
 A **link** is the hash, as a chain link, of the device (32 bytes), the item's number (eight), the link before it (32,
-zero for number 1) and the item's own name (32). An item's place holds the link before it, a cut and an heir's start name
+zero for number 1), the item's kind (one byte) and the item's own name (32). The kind was added by
+[ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md), which has the table of kinds and the reason. An item's place holds the link before it, a cut and an heir's start name
 a link, and the signature on an item with a place is made over its link.
 
 The first form of this ADR had the item's own name in all three. That was wrong, and the thread that writes the calls
@@ -66,7 +67,7 @@ take the word of whoever passed the chain on. A stolen device could sign new wor
 signed item 9 follows, and have it stand below a cut at 9. Checking each item's own signature does not help, because
 that device holds the key.
 
-With links, a receiver works out each link from the names alone (`FollowChain`). Another item, order, number or device
+With links, a receiver works out each link from the names and kinds alone (`FollowChain`). Another item, order, number or device
 gives another link at the end than the one that was signed or that the cut names. Three things follow:
 
 - **An item gives its own link**, from its signer, its place and its name. So a suspension is still accepted by a device

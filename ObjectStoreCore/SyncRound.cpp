@@ -23,6 +23,12 @@ namespace
 /// How much of credentials is shown to the broker at once, below what one record of them may have.
 constexpr std::size_t SHOWN_CREDENTIAL_BYTES_MAX = Encoding::CREDENTIALS_BYTES_MAX - (std::size_t{512} * 1024);
 
+/// A change that the other store gives: the one kind of item a stretch has fetched.
+[[nodiscard]] bool IsOffered(const Sync::StretchItem& _item) noexcept
+{
+  return _item.kind == Encoding::LinkKind::Change && _item.isGiven;
+}
+
 [[nodiscard]] bool FitsList(Sync::RecordKind _kind, Sync::RecordList _list) noexcept
 {
   return (_kind == Sync::RecordKind::KeyEvent) == (_list == Sync::RecordList::KeyEvents);
@@ -573,9 +579,9 @@ std::optional<RoundAsk> SyncRound::PrepareStretch(const Sync::Stretch& _stretch)
   for (; first != links->size(); ++first)
   {
     const Sync::StretchItem& item = _stretch.items[first];
-    // Of a key event the link is all a chain brings: the event comes with the log, or not at all if it is spent.
-    const bool isWhole =
-      index.FindLink((*links)[first].hash) != nullptr && (item.kind != Sync::LinkedKind::Change || index.FindChange(item.name) != nullptr);
+    // Of a key event the link is all a chain brings: the event comes with the log, or not at all if it is spent. So
+    // it is of a change that the other store does not give.
+    const bool isWhole = index.FindLink((*links)[first].hash) != nullptr && (!IsOffered(item) || index.FindChange(item.name) != nullptr);
     if (!isWhole)
     {
       break;
@@ -592,16 +598,17 @@ std::optional<RoundAsk> SyncRound::PrepareStretch(const Sync::Stretch& _stretch)
   }
   m_device = _stretch.device;
   m_entries.clear();
-  m_kinds.clear();
+  m_isOffered.clear();
   Encoding::TakeChain take{.device = _stretch.device,
                            .stretch = {.start = first == 0 ? _stretch.start : (*links)[first - 1], .items = {}},
                            .signatures = {_stretch.signatures}};
   for (std::size_t place = first; place != links->size(); ++place)
   {
     const Crypto::Hash256& previous = place == 0 ? _stretch.start.hash : (*links)[place - 1].hash;
-    m_entries.push_back({.number = (*links)[place].number, .item = _stretch.items[place].name, .previous = previous});
-    m_kinds.push_back(_stretch.items[place].kind);
-    take.stretch.items.push_back(_stretch.items[place].name);
+    const Sync::StretchItem& item = _stretch.items[place];
+    m_entries.push_back({.number = (*links)[place].number, .kind = item.kind, .item = item.name, .previous = previous});
+    m_isOffered.push_back(IsOffered(item));
+    take.stretch.items.push_back({.kind = item.kind, .name = item.name});
   }
   m_signatures = _stretch.signatures;
   m_phase = Phase::AwaitChain;
@@ -622,7 +629,7 @@ void SyncRound::TakeChainVerdict(std::uint64_t _signedUpTo) noexcept
   if (!m_reachesSignature)
   {
     m_entries.resize(static_cast<std::size_t>(vouched));
-    m_kinds.resize(static_cast<std::size_t>(vouched));
+    m_isOffered.resize(static_cast<std::size_t>(vouched));
   }
   m_entryNext = 0;
   m_phase = Phase::StartBatch;
@@ -645,7 +652,7 @@ std::optional<RoundAsk> SyncRound::StartBatch() noexcept
   for (std::size_t place = m_entryNext; place != m_batchEnd; ++place)
   {
     const Crypto::Hash256& item = m_entries[place].item;
-    if (m_kinds[place] == Sync::LinkedKind::Change && index.FindChange(item) == nullptr && !m_changes.contains(item))
+    if (m_isOffered[place] && index.FindChange(item) == nullptr && !m_changes.contains(item))
     {
       fetch.names.push_back(item);
     }
@@ -697,7 +704,7 @@ void SyncRound::TakeChanges(Sync::ChangesFetched& _fetched) noexcept
   for (std::size_t place = m_entryNext; place != m_batchEnd; ++place)
   {
     const Crypto::Hash256& item = m_entries[place].item;
-    if (m_kinds[place] == Sync::LinkedKind::Change && Index().FindChange(item) == nullptr && !m_changes.contains(item))
+    if (m_isOffered[place] && Index().FindChange(item) == nullptr && !m_changes.contains(item))
     {
       m_batchEnd = place; // it did not come: the batch ends before it
       break;
@@ -1094,7 +1101,7 @@ void SyncRound::LeaveStretch() noexcept
   m_isStalled = wasStalled;
   m_toKeep.clear();
   m_entries.clear();
-  m_kinds.clear();
+  m_isOffered.clear();
   m_signatures.clear();
   m_changes.clear();
   m_manifests.clear();

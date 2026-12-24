@@ -242,6 +242,14 @@ pairing session**, so it proves that the machine asking to join is the one in fr
 be reused for another key or another session. The approving device shows which key it is admitting.
 A code expires after a few minutes and allows only a few attempts.
 
+It takes three things typed. First the approving device shows a **number**, and you type it at the new
+machine with that device's address: it says which pairing is meant, and is no secret. Then you type
+the new machine's code at the approving device. Then the approving device shows a **second number**,
+and you type that at the new machine. The code tells your device that the machine is the one in front
+of you. The second number tells the machine that it joined you, and no one who answered in your
+device's place: it takes no key events before it has that number
+([ADR-076](ADR/ADR-076-the-owners-door.md), "Pairing by code").
+
 ### Held for review
 
 **Work a suspended or removed device signed above its cut is held for your review.** If a removed

@@ -139,6 +139,15 @@ const FixtureCore::FixtureState& WithImpostor()
   return STATE;
 }
 
+/// Windows that hold a whole task. Which of its objects comes first follows from their names, and those from the apps'
+/// code, so in a lower window it would depend on them what is seen without scrolling.
+SimulatedPlatform::SimulationSettings WithTallWindows()
+{
+  SimulatedPlatform::SimulationSettings settings;
+  settings.window.heightPixels = 1400;
+  return settings;
+}
+
 /// Two machines with someone at each.
 struct Desk
 {
@@ -148,7 +157,7 @@ struct Desk
   };
   Desk(std::uint64_t _seed, WithNode /*unused*/)
     : keys(1),
-      pair(_seed, {}, Fixture(), &keys)
+      pair(_seed, WithTallWindows(), Fixture(), &keys)
   {
     pair.LaunchWithScreen(Side::Center);
     pair.Launch(Side::Edge);
@@ -159,7 +168,7 @@ struct Desk
   };
   Desk(std::uint64_t _seed, WithScreenAtTheEdge /*unused*/)
     : keys(1),
-      pair(_seed, {}, Fixture(), &keys)
+      pair(_seed, WithTallWindows(), Fixture(), &keys)
   {
     pair.CutLink();
     pair.Launch(Side::Center);
@@ -168,7 +177,7 @@ struct Desk
   /// Machines of the first stage with a view, and someone at the edge who can open it.
   Desk(std::uint64_t _seed, const FixtureCore::FixtureState& _withView)
     : keys(1),
-      pair(_seed, {}, _withView, &keys)
+      pair(_seed, WithTallWindows(), _withView, &keys)
   {
     pair.Launch(Side::Center);
     pair.LaunchWithScreen(Side::Edge);
@@ -179,7 +188,7 @@ struct Desk
   /// Someone at each, and each can open the board.
   Desk(std::uint64_t _seed, WithBoards /*unused*/)
     : keys(1),
-      pair(_seed, {}, TwoHomesWithBoard(), &keys)
+      pair(_seed, WithTallWindows(), TwoHomesWithBoard(), &keys)
   {
     for (const Side side : BOTH_SIDES)
     {
@@ -188,7 +197,7 @@ struct Desk
   }
   explicit Desk(std::uint64_t _seed)
     : keys(1),
-      pair(_seed, {}, TwoHomes(), &keys)
+      pair(_seed, WithTallWindows(), TwoHomes(), &keys)
   {
     for (const Side side : BOTH_SIDES)
     {
