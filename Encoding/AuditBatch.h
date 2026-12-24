@@ -125,7 +125,7 @@ struct AuditBatch
   std::vector<AuditUse> uses;            // in ascending order of their keys, each once
   std::vector<AuditEffect> effects;      // in the order they happened
   std::vector<AuditOverflow> others;     // in ascending order of the agents
-  std::uint64_t uncounted = 0;        // uses, and rows of effects, for which there was not even room to say whose they were
+  std::uint64_t uncounted = 0;           // uses, and rows of effects, for which there was not even room to say whose they were
 
   bool operator==(const AuditBatch&) const = default;
 };

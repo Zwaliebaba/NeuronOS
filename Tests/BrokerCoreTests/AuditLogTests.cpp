@@ -126,7 +126,8 @@ struct SimulatedAgent
   [[nodiscard]] AuditUseKey Act(std::mt19937_64& _random)
   {
     const Team& team = shop.team;
-    const std::vector<Hash256> objects{team.own.page, shop.tool, team.other.page, team.own.task, Filled(static_cast<std::uint8_t>(_random() % 200))};
+    const std::vector<Hash256> objects{team.own.page, shop.tool, team.other.page, team.own.task,
+                                       Filled(static_cast<std::uint8_t>(_random() % 200))};
     const Hash256 object = objects[_random() % objects.size()];
     AuditUseKey key{.agent = team.own.agent, .task = team.own.task, .kind = AuditUseKind::Read, .object = {}, .operation = 0, .detail = 0};
     if (object == team.own.page || object == shop.tool || object == team.own.task)
@@ -284,8 +285,7 @@ public:
           // Written, or on its way: the cut comes in the middle of it.
           shop.machine->around.installations[0]->runtimeAsked.push_back(RuntimeAsked{
             .request = Encoding::OwnerAsks{*Encoding::WriteOwnerRequest(
-              {.desk = Encoding::OwnerDesk::Tasks,
-               .body = *Encoding::WriteTaskRequest(Encoding::TaskRequest{Encoding::WriteTrail{}})})},
+              {.desk = Encoding::OwnerDesk::Tasks, .body = *Encoding::WriteTaskRequest(Encoding::TaskRequest{Encoding::WriteTrail{}})})},
             .timeLeftNanoseconds = 20 * SECOND});
         }
         static_cast<void>(shop.machine->RunUntil([] { return false; }, random() % (SECOND / 100)));
@@ -314,8 +314,9 @@ public:
       }
       const auto inAGap = [&gaps](const Done& _use)
       {
-        return std::ranges::any_of(gaps, [&_use](const Encoding::AuditGap& _gap)
-                                   { return _gap.sinceNanoseconds <= _use.untilNanoseconds && _use.fromNanoseconds <= _gap.untilNanoseconds; });
+        return std::ranges::any_of(
+          gaps, [&_use](const Encoding::AuditGap& _gap)
+          { return _gap.sinceNanoseconds <= _use.untilNanoseconds && _use.fromNanoseconds <= _gap.untilNanoseconds; });
       };
       const auto outside = static_cast<std::uint64_t>(std::ranges::count_if(uses, [&](const Done& _use) { return !inAGap(_use); }));
       Assert::IsTrue(counted >= outside, std::format(L"seed {}: {} counted, {} outside of every gap", seed, counted, outside).c_str());
@@ -367,8 +368,8 @@ public:
     static_cast<void>(shop.machine->Ask(0, Encoding::ReadAsAgent{shop.team.own.agent, shop.team.own.page}));
     log.Write();
     const Hash256 name = Held(log.Mark().log);
-    const auto created = std::ranges::find(log.Store().changes, name,
-                                           [](const Bytes& _change) { return Crypto::HashOf(Crypto::HashKind::Change, _change); });
+    const auto created =
+      std::ranges::find(log.Store().changes, name, [](const Bytes& _change) { return Crypto::HashOf(Crypto::HashKind::Change, _change); });
     Assert::IsTrue(created != log.Store().changes.end());
     const Encoding::CreateObject expected{.mode = Encoding::SingleWriter{shop.team.house.devices[CENTER].name},
                                           .objectType = Encoding::AUDIT_LOG_OBJECT_TYPE,

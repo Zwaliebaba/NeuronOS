@@ -75,7 +75,7 @@ public:
   std::map<Hash256, Bytes> runtimeValues;
   std::vector<Bytes> changes;
   std::vector<Bytes> manifests;
-  std::map<Hash256, Bytes> chunks; // that the broker sealed, by name
+  std::map<Hash256, Bytes> chunks;               // that the broker sealed, by name
   std::map<Hash256, std::vector<Bytes>> writes;  // of each object, as they came; a test adds what other devices wrote
   std::map<Hash256, Hash256> statedHeads;        // by object, as the broker stated them
   std::optional<Crypto::Hash256> statedSelf;     // as the broker stated it last

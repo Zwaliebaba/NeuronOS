@@ -99,7 +99,7 @@ struct DeviceTrail
 
 struct AuditTrail
 {
-  std::vector<TrailEntry> entries; // by time
+  std::vector<TrailEntry> entries;  // by time
   std::vector<DeviceTrail> devices; // by name
 };
 

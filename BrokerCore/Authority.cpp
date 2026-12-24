@@ -361,8 +361,7 @@ std::expected<void, Refusal> Authority::JudgeAgentDelegation(const Encoding::Age
     return Refuse(Refusal::CreationMissing);
   }
   const auto* decided = std::get_if<Encoding::DecidedByOneDevice>(&task->mode);
-  if (decided == nullptr || !IsTaskObject(*task) ||
-      !Decides(decided->device, _delegation.signer.device, _basis))
+  if (decided == nullptr || !IsTaskObject(*task) || !Decides(decided->device, _delegation.signer.device, _basis))
   {
     return Refuse(Refusal::Invalid);
   }
@@ -568,8 +567,7 @@ std::expected<void, Refusal> Authority::JudgeHosting(const Encoding::HostingDeci
   }
   // An object that one device decides has one place, and that is there.
   const Crypto::Hash256* onePlace = DeciderOf(*object);
-  if (!Decides(decided->device, _decision.signer.device, _basis) ||
-      (onePlace != nullptr && !Decides(*onePlace, _decision.host, _basis)))
+  if (!Decides(decided->device, _decision.signer.device, _basis) || (onePlace != nullptr && !Decides(*onePlace, _decision.host, _basis)))
   {
     return Refuse(Refusal::Invalid);
   }

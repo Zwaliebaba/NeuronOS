@@ -32,7 +32,8 @@ namespace
 {
 
 /// The largest of the three a credential can be. Its own reader holds it to its own ceiling.
-constexpr std::size_t CREDENTIAL_BYTES_MAX = std::max({WORKING_KEY_CERTIFICATE_BYTES_MAX, TOKEN_BYTES_MAX, HOSTING_DECISION_BYTES_MAX, AGENT_DELEGATION_BYTES_MAX});
+constexpr std::size_t CREDENTIAL_BYTES_MAX =
+  std::max({WORKING_KEY_CERTIFICATE_BYTES_MAX, TOKEN_BYTES_MAX, HOSTING_DECISION_BYTES_MAX, AGENT_DELEGATION_BYTES_MAX});
 
 } // namespace
 

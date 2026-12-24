@@ -855,7 +855,8 @@ std::uint64_t Broker::NextWakeNanoseconds() noexcept
       {next, isDue ? 0 : next, m_service->sessions.NextWakeNanoseconds(), m_service->watch.NextWakeNanoseconds(),
        m_service->pairing.NextWakeNanoseconds(), m_service->lifts.NextWakeNanoseconds(), m_service->backup.NextWakeNanoseconds(),
        m_service->restoring.NextWakeNanoseconds(), m_service->recoveryKey.NextWakeNanoseconds(), m_service->epochs.NextWakeNanoseconds(),
-       m_service->introduction.NextWakeNanoseconds(), m_service->tasks.NextWakeNanoseconds(), m_service->audit.NextWakeNanoseconds(), m_nextMaintenanceNanoseconds,
+       m_service->introduction.NextWakeNanoseconds(), m_service->tasks.NextWakeNanoseconds(), m_service->audit.NextWakeNanoseconds(),
+       m_nextMaintenanceNanoseconds,
        m_service->sessions.HasAddressesToKeep() && !m_isKeepingAddresses && !m_service->identity->isReadOnly ? m_nextAddressesNanoseconds
                                                                                                              : UINT64_MAX});
   }

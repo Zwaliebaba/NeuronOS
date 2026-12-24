@@ -82,8 +82,9 @@ AuditTrail ReadTrail(std::span<const LogVersion> _versions, std::span<const Trai
   {
     Log& log = logs[version.log];
     log.device = version.device;
-    auto batch = version.batch ? Encoding::ReadAuditBatch(*version.batch)
-                               : std::expected<Encoding::AuditBatch, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
+    auto batch = version.batch
+                   ? Encoding::ReadAuditBatch(*version.batch)
+                   : std::expected<Encoding::AuditBatch, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
     if (batch)
     {
       log.batches.push_back(std::move(*batch));
@@ -134,8 +135,7 @@ AuditTrail ReadTrail(std::span<const LogVersion> _versions, std::span<const Trai
   {
     trail.entries.push_back(std::move(entry));
   }
-  std::ranges::stable_sort(trail.entries, {},
-                           [](const TrailEntry& _entry) { return std::pair(_entry.atNanoseconds, _entry.device); });
+  std::ranges::stable_sort(trail.entries, {}, [](const TrailEntry& _entry) { return std::pair(_entry.atNanoseconds, _entry.device); });
 
   std::map<Crypto::Hash256, TrailDevice> known;
   for (const TrailDevice& device : _devices)
@@ -150,9 +150,8 @@ AuditTrail ReadTrail(std::span<const LogVersion> _versions, std::span<const Trai
     const auto held = known.find(name);
     const TrailDevice about = held != known.end() ? held->second : TrailDevice{.device = name};
     // What it used in the last minutes before it was heard may still be in a batch that is not written.
-    const std::uint64_t heard = about.heardUntilNanoseconds > Encoding::AUDIT_BATCH_NANOSECONDS
-                                  ? about.heardUntilNanoseconds - Encoding::AUDIT_BATCH_NANOSECONDS
-                                  : 0;
+    const std::uint64_t heard =
+      about.heardUntilNanoseconds > Encoding::AUDIT_BATCH_NANOSECONDS ? about.heardUntilNanoseconds - Encoding::AUDIT_BATCH_NANOSECONDS : 0;
     const std::uint64_t until = std::max(heard, last != lastOf.end() ? last->second : 0);
     if (last == lastOf.end())
     {

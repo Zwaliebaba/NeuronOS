@@ -210,10 +210,10 @@ public:
     // An object by the same name as the agent is not the agent, and a device has no use for its delegation.
     for (const Principal& holder : {ObjectPrincipal(team.own.agent), DevicePrincipal(team.house.devices[LAPTOP].name)})
     {
-      Assert::IsFalse(books.identity->authority
-                        .FindGrant(holder, team.house.devices[LAPTOP].name,
-                                   {.object = team.own.page, .delegation = Encoding::Delegation{delegation, {}}})
-                        .has_value());
+      Assert::IsFalse(
+        books.identity->authority
+          .FindGrant(holder, team.house.devices[LAPTOP].name, {.object = team.own.page, .delegation = Encoding::Delegation{delegation, {}}})
+          .has_value());
     }
   }
 
@@ -298,9 +298,8 @@ public:
     Encoding::AgentDelegation later =
       *Encoding::ReadAgentDelegation(team.house.Delegated(CENTER, team.own.agent, team.own.task, team.OwnPage()).item);
     later.after = {Encoding::NameOf(stop)};
-    const Hash256 name =
-      books.Hold(Household::Signed(Encoding::CredentialKind::AgentDelegation, *Encoding::WriteAgentDelegation(later),
-                                   team.house.devices[CENTER].workingKey));
+    const Hash256 name = books.Hold(Household::Signed(Encoding::CredentialKind::AgentDelegation, *Encoding::WriteAgentDelegation(later),
+                                                      team.house.devices[CENTER].workingKey));
     Refused(Grant(books, team, CENTER, team.own.agent, team.own.page, name), Refusal::Revoked);
   }
 
@@ -310,8 +309,8 @@ public:
     Books books(team.house);
     const Hash256 name = books.Hold(team.house.Delegated(CENTER, team.own.agent, team.own.task, team.OwnPage()));
     books.Hold(team.house.Withdrawn(LAPTOP, Encoding::AgentIsStopped{team.other.agent}));
-    static_cast<void>(books.identity->credentials.Take(
-      Household::Together({team.house.Withdrawn(EDGE, Encoding::AgentIsStopped{team.own.agent})})));
+    static_cast<void>(
+      books.identity->credentials.Take(Household::Together({team.house.Withdrawn(EDGE, Encoding::AgentIsStopped{team.own.agent})})));
     Assert::IsTrue(Grant(books, team, CENTER, team.own.agent, team.own.page, name).has_value());
     // A task marked sensitive again, by the name of the agent, is another matter.
     books.Hold(team.house.Withdrawn(LAPTOP, Encoding::TaskIsSensitive{team.own.agent}));
@@ -473,9 +472,9 @@ public:
     Workshop shop;
     const auto create = [&shop](std::uint32_t _type, const std::optional<Hash256>& _task)
     {
-      return shop.machine
-        ->Ask(0, Encoding::CommitCreation{
-                   .creation = {.mode = Encoding::MergeMode{}, .objectType = _type, .owningTask = _task, .binding = {}}, .kept = {}});
+      return shop.machine->Ask(
+        0, Encoding::CommitCreation{.creation = {.mode = Encoding::MergeMode{}, .objectType = _type, .owningTask = _task, .binding = {}},
+                                    .kept = {}});
     };
     const std::uint32_t badValue = DetailOf(PCode::Detail::BadValue);
     Workshop::Refuses(create(Encoding::AUDIT_LOG_OBJECT_TYPE, std::nullopt), badValue);
@@ -490,14 +489,13 @@ public:
     const Team& team = agents.team;
     const auto spending = [&team](const Hash256& _agent)
     {
-      return Encoding::DraftApproval{
-        .task = team.own.task,
-        .rootKey = team.house.rootKeys[0].Name(),
-        .body = Encoding::AllowSpending{.who = AgentPrincipal(_agent),
-                                        .kind = static_cast<std::uint8_t>(Encoding::EffectKind::Payment),
-                                        .destination = Filled(4),
-                                        .costMicrocentsMax = 100,
-                                        .expiresAtNanoseconds = WALL_START + DAY}};
+      return Encoding::DraftApproval{.task = team.own.task,
+                                     .rootKey = team.house.rootKeys[0].Name(),
+                                     .body = Encoding::AllowSpending{.who = AgentPrincipal(_agent),
+                                                                     .kind = static_cast<std::uint8_t>(Encoding::EffectKind::Payment),
+                                                                     .destination = Filled(4),
+                                                                     .costMicrocentsMax = 100,
+                                                                     .expiresAtNanoseconds = WALL_START + DAY}};
     };
     agents.office.Refused(spending(team.other.agent), DetailOf(ServiceDetail::TaskMismatch));
     static_cast<void>(agents.office.Done<Encoding::ApprovalDrafted>(spending(team.own.agent)));

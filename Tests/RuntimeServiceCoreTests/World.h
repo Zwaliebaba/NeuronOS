@@ -397,8 +397,8 @@ public:
   // What is asked for an agent, and from which such question on it has been stopped.
   std::vector<Encoding::ReadAsAgent> agentReads;
   std::size_t agentReadsMax = std::numeric_limits<std::size_t>::max();
-  std::uint32_t epochEndedCount = 0;           // how many commits of a version the broker refuses because the epoch has ended
-  bool isReadKeyRefused = false;               // the broker has no wrap of an epoch's key for this device, and nobody gives one
+  std::uint32_t epochEndedCount = 0; // how many commits of a version the broker refuses because the epoch has ended
+  bool isReadKeyRefused = false;     // the broker has no wrap of an epoch's key for this device, and nobody gives one
   std::uint64_t readKeyAskCount = 0;
   App tallyApp;
   App vaultApp;

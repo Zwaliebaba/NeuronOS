@@ -37,7 +37,8 @@ enum class CredentialKind : std::uint8_t
 /// Whether a number is one of the kinds, which have a gap.
 [[nodiscard]] constexpr bool IsCredentialKind(CredentialKind _kind) noexcept
 {
-  return _kind >= CredentialKind::WorkingKeyCertificate && (_kind <= CredentialKind::Withdrawal || _kind == CredentialKind::AgentDelegation);
+  return _kind >= CredentialKind::WorkingKeyCertificate &&
+         (_kind <= CredentialKind::Withdrawal || _kind == CredentialKind::AgentDelegation);
 }
 
 struct Credential

@@ -114,8 +114,8 @@ public:
     const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
     const MadeChange write = device.Write(creation.name, {creation.name}, {ChunkName(chunk)});
     const Conversation talk(
-      {BrokerToStore{Encoding::KeepLogChunk{.chunk = open}}, BrokerToStore{Encoding::KeepLogChunk{.chunk = chunk}}, Commit({creation.entry}),
-       Commit(EpochEntries(creation.name)), Commit({write.entry}),
+      {BrokerToStore{Encoding::KeepLogChunk{.chunk = open}}, BrokerToStore{Encoding::KeepLogChunk{.chunk = chunk}},
+       Commit({creation.entry}), Commit(EpochEntries(creation.name)), Commit({write.entry}),
        RuntimeToStore{Encoding::ReadItem{.kind = Encoding::StoredItemKind::Chunk, .name = ChunkName(chunk), .object = creation.name}}});
     const auto& answers = talk.machine.Told().brokerAnswers;
     Assert::IsTrue(answers.at(0).outcome == Outcome::Rejected, L"the store took what is not sealed");

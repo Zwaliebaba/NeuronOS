@@ -138,16 +138,16 @@ private:
   void Fail() noexcept;
 
   ServingParts& m_parts;
-  Encoding::AuditMark m_mark;     // as the store has it
-  bool m_isMarking = false;       // a commit of the mark alone waits or is under way
-  bool m_isEnding = false;        // one that ends the mark is under way
-  std::size_t m_underWay = 0;     // uses that began and were not noted yet
+  Encoding::AuditMark m_mark;      // as the store has it
+  bool m_isMarking = false;        // a commit of the mark alone waits or is under way
+  bool m_isEnding = false;         // one that ends the mark is under way
+  std::size_t m_underWay = 0;      // uses that began and were not noted yet
   std::vector<OnTold> m_beginning; // uses that wait for the mark
   Open m_open;
   std::optional<Writing> m_writing;
-  std::uint64_t m_dueNanoseconds = UINT64_MAX;  // by the monotonic clock, as the next two
-  std::uint64_t m_retryNanoseconds = 0;         // not before this, of a batch that failed
-  std::uint64_t m_nextFullNanoseconds = 0;      // not before this, only for being full
+  std::uint64_t m_dueNanoseconds = UINT64_MAX; // by the monotonic clock, as the next two
+  std::uint64_t m_retryNanoseconds = 0;        // not before this, of a batch that failed
+  std::uint64_t m_nextFullNanoseconds = 0;     // not before this, only for being full
 };
 
 /// Begins a use where an agent is the one that asks, and goes on at once where it isn't.

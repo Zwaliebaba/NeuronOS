@@ -170,25 +170,24 @@ void EpochKeys::Serve(Ipc::IncomingCallId _call, const Encoding::FindEpoch& _que
       {
         return CheckStep::NeedsCreations;
       }
-      FindWritable(std::make_shared<Writing>(
-        Writing{.onFound =
-                  [this, _call](const Crypto::Hash256* _epoch, const Known* _known, Failure _failure)
-                {
-                  if (_known != nullptr)
-                  {
-                    SayFound(_call, *_epoch, *_known);
-                  }
-                  else
-                  {
-                    Say(_call, _failure);
-                  }
-                },
-                .object = object,
-                .deadlineNanoseconds = deadline,
-                .candidates = {},
-                .next = 0,
-                .started = {},
-                .made = {}}));
+      FindWritable(std::make_shared<Writing>(Writing{.onFound =
+                                                       [this, _call](const Crypto::Hash256* _epoch, const Known* _known, Failure _failure)
+                                                     {
+                                                       if (_known != nullptr)
+                                                       {
+                                                         SayFound(_call, *_epoch, *_known);
+                                                       }
+                                                       else
+                                                       {
+                                                         Say(_call, _failure);
+                                                       }
+                                                     },
+                                                     .object = object,
+                                                     .deadlineNanoseconds = deadline,
+                                                     .candidates = {},
+                                                     .next = 0,
+                                                     .started = {},
+                                                     .made = {}}));
       return CheckStep::Done;
     });
 }

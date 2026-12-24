@@ -387,8 +387,8 @@ void CallSending::CheckAndDispatch(const std::shared_ptr<Sending>& _sending) noe
       {
         return CheckStep::NeedsCreations;
       }
-      const auto judged =
-        named ? Judge(sending->asked, _isLast) : std::optional(std::expected<void, std::uint32_t>(std::unexpected(DetailOf(named.error()))));
+      const auto judged = named ? Judge(sending->asked, _isLast)
+                                : std::optional(std::expected<void, std::uint32_t>(std::unexpected(DetailOf(named.error()))));
       if (!judged)
       {
         return CheckStep::NeedsCreations;

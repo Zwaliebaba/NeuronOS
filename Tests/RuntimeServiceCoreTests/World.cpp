@@ -69,11 +69,8 @@ void World::Restart() noexcept
 
 void World::StartCaller(std::vector<Encoding::ProgramImport> _imports, const Encoding::Principal& _holder) noexcept
 {
-  Encoding::StartedProgram program{.component = ComponentName(CALLER_COMPONENT),
-                                   .app = APP,
-                                   .holder = _holder,
-                                   .arguments = {'c', 0},
-                                   .imports = std::move(_imports)};
+  Encoding::StartedProgram program{
+    .component = ComponentName(CALLER_COMPONENT), .app = APP, .holder = _holder, .arguments = {'c', 0}, .imports = std::move(_imports)};
   programIntent = RuntimeServiceCore::ProgramIntent(program, 1);
   kept[Encoding::STARTED_PROGRAMS_NAME] =
     Encoding::WriteStartedPrograms({.programs = {std::move(program)}}).value_or(std::vector<std::uint8_t>{});

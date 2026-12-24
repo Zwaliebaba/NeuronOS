@@ -476,15 +476,14 @@ std::optional<CommitPlan> AuditLog::BuildCreation(const Encoding::ChainPlace& _p
   }
   // The mode and the type, and nothing else: that this object's versions are a list, all of which have to stay, is told
   // by what its creation does not say (ADR-091).
-  auto creation = Encoding::WriteChange({.signer = identity.signer->Name(),
-                                         .place = _place,
-                                         .position = identity.log.PositionOf(identity.Self()),
-                                         .delegation = {},
-                                         .intent = {},
-                                         .body = Encoding::CreateObject{.mode = Encoding::SingleWriter{identity.Self()},
-                                                                        .objectType = Encoding::AUDIT_LOG_OBJECT_TYPE,
-                                                                        .owningTask = {},
-                                                                        .binding = {}}});
+  auto creation = Encoding::WriteChange(
+    {.signer = identity.signer->Name(),
+     .place = _place,
+     .position = identity.log.PositionOf(identity.Self()),
+     .delegation = {},
+     .intent = {},
+     .body = Encoding::CreateObject{
+       .mode = Encoding::SingleWriter{identity.Self()}, .objectType = Encoding::AUDIT_LOG_OBJECT_TYPE, .owningTask = {}, .binding = {}}});
   if (!creation)
   {
     return std::nullopt;
@@ -556,8 +555,9 @@ void AuditLog::Seal(const Crypto::Hash256& _epoch, const Encoding::EpochKey& _ke
   const Crypto::Hash256& self = m_parts.identity.Self();
   const Crypto::WriterKey writer{_key, _epoch, self};
   const auto chunk = Encoding::SealChunk(writer, m_writing->content);
-  auto bytes =
-    chunk ? Encoding::WriteChunk(*chunk) : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::TooLarge));
+  auto bytes = chunk
+                 ? Encoding::WriteChunk(*chunk)
+                 : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::TooLarge));
   if (!bytes)
   {
     Fail();

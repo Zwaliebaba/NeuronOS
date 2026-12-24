@@ -337,8 +337,7 @@ public:
 
   /// A delegation to an agent, which lasts as long as one may unless the terms say less.
   [[nodiscard]] Credential Delegated(std::size_t _signer, const Hash256& _agent, const Hash256& _task, const Encoding::AgentScope& _scope,
-                                     std::uint64_t _issuedAtNanoseconds = WALL_START - HOUR,
-                                     std::uint64_t _lifetimeNanoseconds = DAY) const
+                                     std::uint64_t _issuedAtNanoseconds = WALL_START - HOUR, std::uint64_t _lifetimeNanoseconds = DAY) const
   {
     const Device& signer = devices[_signer];
     return Signed(Encoding::CredentialKind::AgentDelegation,

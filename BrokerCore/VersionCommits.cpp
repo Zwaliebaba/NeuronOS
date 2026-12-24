@@ -148,7 +148,8 @@ void VersionCommits::Serve(Ipc::IncomingCallId _call, Encoding::CommitVersion&& 
   auto version = std::make_shared<Version>(
     Version{.call = _call, .asked = std::move(_version), .deadlineNanoseconds = _deadlineNanoseconds, .change = {}, .inheritedHead = {}});
   const auto holder = version->asked.delegation ? m_parts.identity.authority.HolderOf(*version->asked.delegation) : std::nullopt;
-  const Encoding::Principal writer = holder.value_or(Encoding::Principal{.kind = Encoding::PrincipalKind::Device, .name = m_parts.identity.Self()});
+  const Encoding::Principal writer =
+    holder.value_or(Encoding::Principal{.kind = Encoding::PrincipalKind::Device, .name = m_parts.identity.Self()});
   BeginUse(m_parts, writer,
            [this, version, writer](bool _isBegun)
            {

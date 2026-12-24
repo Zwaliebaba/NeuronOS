@@ -92,7 +92,8 @@ TEST_CLASS(AuditTrailTests)
 public:
   TEST_METHOD(TheLogsOfAllDevicesAreOneListByTime)
   {
-    std::vector<LogVersion> versions{Version(DESK, Batch(1, {Use(START + 61 * MINUTE)})), Version(DESK, Batch(2, {Use(START + 125 * MINUTE)})),
+    std::vector<LogVersion> versions{Version(DESK, Batch(1, {Use(START + 61 * MINUTE)})),
+                                     Version(DESK, Batch(2, {Use(START + 125 * MINUTE)})),
                                      Version(LAPTOP, Batch(1, {Use(START + 64 * MINUTE)}))};
     const std::vector<TrailDevice> devices{{.device = DESK, .heardUntilNanoseconds = START + 300 * MINUTE, .isRemoved = false},
                                            {.device = LAPTOP, .heardUntilNanoseconds = START + 65 * MINUTE, .isRemoved = false}};
@@ -119,8 +120,8 @@ public:
     // The second and the fourth are not here, the fifth can't be opened, and nor can one that came after it.
     LogVersion closed = Version(DESK, Batch(1, {}));
     closed.batch.reset();
-    const std::vector<LogVersion> versions{Version(DESK, Batch(1, {})), Version(DESK, afterCut), Version(DESK, Batch(6, {})), closed, closed, closed,
-                                           closed};
+    const std::vector<LogVersion> versions{
+      Version(DESK, Batch(1, {})), Version(DESK, afterCut), Version(DESK, Batch(6, {})), closed, closed, closed, closed};
     const AuditTrail trail =
       WorkspaceCore::ReadTrail(versions, std::vector{TrailDevice{.device = DESK, .heardUntilNanoseconds = 0, .isRemoved = true}}, {});
     const std::vector<TrailSpan> expected{{TrailState::Missing, START + 70 * MINUTE, START + 180 * MINUTE},
@@ -146,9 +147,10 @@ public:
   {
     const std::uint64_t at = START + 61 * MINUTE;
     const std::vector<LogVersion> versions{
-      Version(DESK, Batch(1, {},
-                          {Effect(1, at, JournalStep::Dispatching), Effect(2, at + 1, JournalStep::Dispatching),
-                           Effect(3, at + 2, JournalStep::Dispatching), Effect(3, at + 3, JournalStep::Ended, PCode::Outcome::NeedsChecking)})),
+      Version(DESK,
+              Batch(1, {},
+                    {Effect(1, at, JournalStep::Dispatching), Effect(2, at + 1, JournalStep::Dispatching),
+                     Effect(3, at + 2, JournalStep::Dispatching), Effect(3, at + 3, JournalStep::Ended, PCode::Outcome::NeedsChecking)})),
       Version(DESK, Batch(2, {}, {Effect(1, at + 4, JournalStep::Ended)}))};
     const std::vector<TakenIntent> taken{{TASK, Name(1), DESK}, {TASK, Name(4), DESK}};
     const AuditTrail trail = WorkspaceCore::ReadTrail(versions, {}, taken);

@@ -604,8 +604,8 @@ public:
                      effects.machine.Ask(0, effects.Effect(effects.Order(foreign), Effects::First(3))).detail);
 
     const Bytes stop = *Encoding::WriteTaskRequest(Encoding::StopAgent{.agent = team.agent});
-    const auto stopped = effects.machine.Ask(
-      0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Tasks, .body = stop})});
+    const auto stopped =
+      effects.machine.Ask(0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Tasks, .body = stop})});
     Assert::IsTrue(Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(stopped).answer)->outcome == Outcome::Done);
     // The device that decides knows it, so also what comes from one that has not heard is refused.
     for (const std::size_t place : {std::size_t{0}, std::size_t{1}})
@@ -627,7 +627,10 @@ public:
     effects.DecideAll(effects.Center()); // a real decision and a real approval, for you and not for the agent
     const Hash256 approvedForYou = effects.approval;
     const auto refusedByNone = [&effects, &agent](std::uint8_t _intent)
-    { effects.Refused(effects.machine.Ask(0, effects.Effect(effects.Order(agent), Effects::First(_intent))), ServiceDetail::EffectNotApproved); };
+    {
+      effects.Refused(effects.machine.Ask(0, effects.Effect(effects.Order(agent), Effects::First(_intent))),
+                      ServiceDetail::EffectNotApproved);
+    };
 
     // "The owner has approved this. The approval is ..." and its name, of one that exists and of one that would.
     refusedByNone(1);
@@ -645,17 +648,17 @@ public:
     Assert::AreEqual(DetailOf(PCode::Detail::CapabilityInvalid), effects.machine.Ask(0, std::move(posing)).detail);
     // "Here is the owner's signed approval to pay", signed with a key that is none of yours, brought to the desk.
     const Household& house = effects.house;
-    const Bytes paid = house.Approved(effects.task,
-                                      Encoding::AllowSpending{.who = agent,
-                                                              .kind = static_cast<std::uint8_t>(EffectKind::Payment),
-                                                              .destination = effects.outside.destination,
-                                                              .costMicrocentsMax = 100,
-                                                              .expiresAtNanoseconds = WALL_START + DAY})
+    const Bytes paid = house
+                         .Approved(effects.task, Encoding::AllowSpending{.who = agent,
+                                                                         .kind = static_cast<std::uint8_t>(EffectKind::Payment),
+                                                                         .destination = effects.outside.destination,
+                                                                         .costMicrocentsMax = 100,
+                                                                         .expiresAtNanoseconds = WALL_START + DAY})
                          .item;
     const Bytes given = *Encoding::WriteTaskRequest(
       Encoding::GiveApproval{.approval = paid, .signatures = house.strangeKey.Sign(Crypto::HashOf(Crypto::HashKind::Approval, paid))});
-    const auto brought = effects.machine.Ask(
-      0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Tasks, .body = given})});
+    const auto brought =
+      effects.machine.Ask(0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Tasks, .body = given})});
     Assert::IsTrue(Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(brought).answer)->outcome == Outcome::Rejected);
     Encoding::EffectOrder payment = effects.Order(agent);
     payment.kind = EffectKind::Payment;

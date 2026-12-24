@@ -185,8 +185,8 @@ private:
   [[nodiscard]] bool MayRunAgent(const Encoding::AgentDelegation& _delegation, const Crypto::Hash256& _device) const noexcept;
   /// Whether whoever acts by a delegation may write the object, as every device will say of a change that cites it.
   [[nodiscard]] std::expected<Encoding::ChangeVerdict, Refusal> JudgeDelegatedWrite(const Encoding::Delegation& _delegation,
-                                                                           const Crypto::Hash256& _device,
-                                                                           const Crypto::Hash256& _object) const noexcept;
+                                                                                    const Crypto::Hash256& _device,
+                                                                                    const Crypto::Hash256& _object) const noexcept;
   /// Whether a device decides, now or at any time, for whoever decided first.
   [[nodiscard]] bool Decides(const Crypto::Hash256& _firstDecider, const Crypto::Hash256& _device, Basis _basis) const noexcept;
   /// What a token and a hosting decision have in common: who signed, where the log stood, and from when until when.

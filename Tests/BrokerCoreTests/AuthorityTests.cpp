@@ -181,7 +181,8 @@ public:
     Refused(scene.GrantBy(token), Refusal::Revoked);
   }
 
-  TEST_METHOD(ATokenIsNoUseToAnAgent) // which works by a delegation and nothing else (ADR-090)
+  TEST_METHOD(ATokenIsNoUseToAnAgent
+  ) // which works by a delegation and nothing else (ADR-090)
   {
     Scene scene;
     const Principal agent{.kind = PrincipalKind::Agent, .name = Filled(9)};
