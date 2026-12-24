@@ -42,7 +42,8 @@ pick one of two names, and a scheduler can't pick one of two regions.
 
 **A latency is written again only when it has doubled or halved**, and by one device for one machine at most once an
 hour. The object keeps every version. Up to 2 ms all are alike, so machines beside each other write nothing. It is
-measured by the encrypted session with one of your devices, evened out over its last round trips. A node writes none.
+measured by the encrypted session with one of your devices, evened out over its last round trips. A session
+that only showed that the other is there measured nothing yet. A node writes none.
 
 ### What you choose
 
