@@ -4,7 +4,7 @@
 // and held by every device of yours as a credential. It is no part of the task's object, where whoever may write the
 // task could widen it.
 //
-// Every limit that stands counts, so one that arrives late can only take regions away. BrokerCore/CredentialBook.h says
+// Every limit that stands counts, so one that arrives late can only take regions away. BrokerCore/RegionLimits.h says
 // which stand.
 #pragma once
 
@@ -23,10 +23,10 @@ namespace Neuron::Encoding
 {
 
 inline constexpr std::uint16_t TASK_REGIONS_VERSION = 1;
-inline constexpr std::size_t TASK_REGIONS_BYTES_MAX = std::size_t{16} * 1024;
+inline constexpr std::size_t TASK_REGIONS_BYTES_MAX = std::size_t{64} * 1024;
 
 /// How many earlier limits one may take the place of.
-inline constexpr std::size_t TASK_REGIONS_REPLACES_MAX = 64;
+inline constexpr std::size_t TASK_REGIONS_REPLACES_MAX = 1024;
 
 struct TaskRegions
 {

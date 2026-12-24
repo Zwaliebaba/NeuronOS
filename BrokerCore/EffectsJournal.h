@@ -112,7 +112,8 @@ private:
     std::optional<Encoding::JournalEntry> kept; // what was kept of the intent when it was read
     bool isResuming = false;                    // it was being sent when the broker last ended
     std::optional<Encoding::JournalStart> start;
-    bool isSpending = false; // the approval is a root key's, with an amount
+    std::vector<Encoding::RegionName> decidedRegions; // of the export decision
+    bool isSpending = false;                          // the approval is a root key's, with an amount
     std::uint64_t approvedMicrocents = 0;
     Encoding::SpendingTotal approvalTotal;
     Encoding::SpendingTotal principalTotal;
@@ -163,6 +164,14 @@ private:
   void TakeIntent(const AskedPtr& _asked) noexcept;
   /// Ends a request that is not carried out: refused, or, of an intent that was being sent before, as unknown.
   void Stop(const AskedPtr& _asked, PCode::Outcome _outcome, std::uint32_t _detail) noexcept;
+  /// Asks the destination what became of an intent that was sent, where its interface promises an answer. What it can't
+  /// say is answered as `_otherwise` is, and changes nothing that is kept.
+  void LookUpOutside(const AskedPtr& _asked, std::function<void()>&& _otherwise) noexcept;
+  /// The totals that an intent was counted in when it was sent, for when its outcome is learned later.
+  void LoadTotalsOfEntry(const AskedPtr& _asked, std::function<void(bool)>&& _onLoaded) noexcept;
+  /// Whether the destination of an order is in a region where the task may go now, or why not. It is asked again when
+  /// the reservation is made.
+  [[nodiscard]] std::optional<std::uint32_t> FaultOfRegion(const Asked& _asked) const noexcept;
   /// The export decision an order names, if what was kept under that name is one that lets the order leave now.
   [[nodiscard]] std::expected<Encoding::ExportDecision, std::uint32_t> CheckDecision(const Asked& _asked, const Kept& _kept) const noexcept;
   [[nodiscard]] OrderStep FollowOrder(Asked& _asked, bool _isLast) noexcept;

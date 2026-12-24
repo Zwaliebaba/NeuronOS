@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "BrokerCore/RuntimeQuestions.h"
 #include "BrokerCore/EffectsJournal.h"
+#include "BrokerCore/RegionLimits.h"
 #include "Rules/DecidedOrder.h"
 
 #include <set>
@@ -63,6 +64,7 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindHost
         }
         // What can't be told is taken for sensitive.
         found.sensitivity = sensitive && !*sensitive ? Encoding::TaskSensitivity::NotSensitive : Encoding::TaskSensitivity::Sensitive;
+        found.limit = LimitOf(identity, *task);
       }
       if (creation != nullptr && IsTaskObject(*creation))
       {

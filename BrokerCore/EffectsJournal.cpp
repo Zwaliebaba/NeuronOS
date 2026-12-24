@@ -1,6 +1,7 @@
 // BrokerCore/EffectsJournal.cpp
 #include "pch.h"
 #include "BrokerCore/EffectsJournal.h"
+#include "BrokerCore/RegionLimits.h"
 #include "BrokerCore/Restoring.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/Approval.h"
@@ -443,6 +444,14 @@ bool EffectsJournal::MayStillReserve(const AskedPtr& _asked) noexcept
     Refuse(_asked, Outcome::Rejected, judged ? judged->error().detail : DetailOf(Refusal::CreationMissing));
     return false;
   }
+  if (_asked->call.operation == Encoding::EFFECT_OPERATION)
+  {
+    if (const auto fault = FaultOfRegion(*_asked))
+    {
+      Refuse(_asked, Outcome::Rejected, *fault);
+      return false;
+    }
+  }
   if (_asked->isSpending)
   {
     if (const auto approved = CheckSpendingApproval(*_asked); !approved)
@@ -498,7 +507,24 @@ void EffectsJournal::OnEntryRead(const AskedPtr& _asked, Kept&& _kept) noexcept
   if (kept.step == Encoding::JournalStep::Ended)
   {
     const bool isNever = kept.outcome == Outcome::NotCommitted && kept.detail == DetailOf(PCode::Detail::NeverHappened);
-    if (PCode::EffectOf(kept.outcome) != PCode::Effect::None || isNever || _asked->isLookUp)
+    if (PCode::EffectOf(kept.outcome) == PCode::Effect::Unknown)
+    {
+      // Sent once, and not sent again. The destination may know by now what became of it.
+      LookUpOutside(
+        _asked,
+        [this, _asked]
+        {
+          if (_asked->isLookUp)
+          {
+            Refuse(_asked, Outcome::NeedsChecking, DetailOf(PCode::Detail::StillUnknown));
+            return;
+          }
+          const Encoding::JournalEntry& entry = *_asked->kept;
+          Finish(_asked, {.outcome = entry.outcome, .detail = entry.detail, .isWorkOwed = false, .handles = {}, .values = entry.receipt});
+        });
+      return;
+    }
+    if (PCode::EffectOf(kept.outcome) == PCode::Effect::Done || isNever || _asked->isLookUp)
     {
       Finish(_asked, {.outcome = kept.outcome, .detail = kept.detail, .isWorkOwed = false, .handles = {}, .values = kept.receipt});
       return;
@@ -510,14 +536,15 @@ void EffectsJournal::OnEntryRead(const AskedPtr& _asked, Kept&& _kept) noexcept
   // It was being sent when this broker last ended, and nothing says what became of it.
   if (_asked->isLookUp)
   {
-    Refuse(_asked, Outcome::NeedsChecking, DetailOf(PCode::Detail::StillUnknown));
+    LookUpOutside(_asked, [this, _asked] { Refuse(_asked, Outcome::NeedsChecking, DetailOf(PCode::Detail::StillUnknown)); });
     return;
   }
   _asked->isResuming = true;
   const Outside* outside = m_parts.outside;
   if (m_parts.identity.clock.NowNanoseconds() > kept.endsAtNanoseconds || outside == nullptr || !outside->HonorsIntentKey(kept.destination))
   {
-    End(_asked, {.outcome = Outcome::NeedsChecking, .detail = 0, .spentMicrocents = 0, .receipt = {}});
+    LookUpOutside(_asked, [this, _asked]
+                  { End(_asked, {.outcome = Outcome::NeedsChecking, .detail = 0, .spentMicrocents = 0, .receipt = {}, .evidence = {}}); });
     return;
   }
   // The destination does one intent once, so it is sent again, if what let it leave still does.
@@ -670,7 +697,7 @@ void EffectsJournal::Stop(const AskedPtr& _asked, PCode::Outcome _outcome, std::
   if (_asked->isResuming)
   {
     // It may have been sent before, so that it is not sent now does not say that nothing happened.
-    End(_asked, {.outcome = Outcome::NeedsChecking, .detail = _detail, .spentMicrocents = 0, .receipt = {}});
+    End(_asked, {.outcome = Outcome::NeedsChecking, .detail = _detail, .spentMicrocents = 0, .receipt = {}, .evidence = {}});
     return;
   }
   Refuse(_asked, _outcome, _detail);
@@ -730,20 +757,34 @@ void EffectsJournal::LoadDecision(const AskedPtr& _asked) noexcept
                Stop(_asked, Outcome::Rejected, decision.error());
                return;
              }
-             const Outside* outside = m_parts.outside;
-             const auto region = outside != nullptr ? outside->RegionOf(_asked->order.destination) : std::nullopt;
-             if (!region)
+             _asked->decidedRegions = decision->regions;
+             if (const auto fault = FaultOfRegion(*_asked))
              {
-               Stop(_asked, Outcome::Rejected, DetailOf(ServiceDetail::NoWayOut));
-               return;
-             }
-             if (!std::ranges::binary_search(decision->regions, *region))
-             {
-               Stop(_asked, Outcome::Rejected, DetailOf(ServiceDetail::DecisionNeeded));
+               Stop(_asked, Outcome::Rejected, *fault);
                return;
              }
              LoadApproval(_asked);
            });
+}
+
+std::optional<std::uint32_t> EffectsJournal::FaultOfRegion(const Asked& _asked) const noexcept
+{
+  const Encoding::EffectOrder& order = _asked.order;
+  const Outside* outside = m_parts.outside;
+  const auto region = outside != nullptr ? outside->RegionOf(order.destination, order.interfaceHash, order.kind) : std::nullopt;
+  if (!region)
+  {
+    return DetailOf(ServiceDetail::NoWayOut);
+  }
+  if (!std::ranges::binary_search(_asked.decidedRegions, *region))
+  {
+    return DetailOf(ServiceDetail::DecisionNeeded);
+  }
+  if (!Encoding::Allows(LimitOf(m_parts.identity, _asked.task), *region))
+  {
+    return DetailOf(ServiceDetail::RegionNotAllowed);
+  }
+  return std::nullopt;
 }
 
 EffectsJournal::Judged EffectsJournal::CheckSpendingApproval(const Asked& _asked) const noexcept
@@ -837,6 +878,26 @@ void EffectsJournal::LoadApproval(const AskedPtr& _asked) noexcept
 
 void EffectsJournal::LoadTotals(const AskedPtr& _asked) noexcept
 {
+  LoadTotalsOfEntry(_asked,
+                    [this, _asked](bool _isLoaded)
+                    {
+                      if (!_isLoaded)
+                      {
+                        Stop(_asked, Outcome::NotCommitted, 0);
+                      }
+                      else if (_asked->isResuming)
+                      {
+                        Dispatch(_asked);
+                      }
+                      else
+                      {
+                        Reserve(_asked);
+                      }
+                    });
+}
+
+void EffectsJournal::LoadTotalsOfEntry(const AskedPtr& _asked, std::function<void(bool)>&& _onLoaded) noexcept
+{
   const auto take = [](const Kept& _kept, Encoding::SpendingTotal& _total)
   {
     if (!_kept)
@@ -855,41 +916,24 @@ void EffectsJournal::LoadTotals(const AskedPtr& _asked) noexcept
     return true;
   };
   const Crypto::Hash256 ofPrincipal = Encoding::SpendingTotalName(_asked->task, _asked->order.caller.name);
+  // An intent that was sent was counted against its approval, also if that has ended since.
+  if (const Encoding::Approval* approval = m_parts.identity.credentials.FindApproval(_asked->order.approval.value_or(Crypto::Hash256{}));
+      approval != nullptr)
+  {
+    _asked->isSpending = std::holds_alternative<Encoding::AllowSpending>(approval->body);
+  }
   ReadKept(ofPrincipal,
-           [this, _asked, take](Kept&& _kept)
+           [this, _asked, take, onLoaded = std::move(_onLoaded)](Kept&& _kept) mutable
            {
-             if (!take(_kept, _asked->principalTotal))
+             const bool isTaken = take(_kept, _asked->principalTotal);
+             if (!isTaken || !_asked->isSpending || !_asked->order.approval)
              {
-               Stop(_asked, Outcome::NotCommitted, 0);
+               onLoaded(isTaken);
                return;
              }
-             const auto proceed = [this, _asked]
-             {
-               if (_asked->isResuming)
-               {
-                 Dispatch(_asked);
-               }
-               else
-               {
-                 Reserve(_asked);
-               }
-             };
-             if (!_asked->isSpending || !_asked->order.approval)
-             {
-               proceed();
-               return;
-             }
-             const Crypto::Hash256& approval = *_asked->order.approval;
-             ReadKept(Encoding::SpendingTotalName(_asked->task, approval),
-                      [this, _asked, take, proceed](Kept&& _ofApproval)
-                      {
-                        if (!take(_ofApproval, _asked->approvalTotal))
-                        {
-                          Stop(_asked, Outcome::NotCommitted, 0);
-                          return;
-                        }
-                        proceed();
-                      });
+             ReadKept(Encoding::SpendingTotalName(_asked->task, *_asked->order.approval),
+                      [_asked, take, onLoaded = std::move(onLoaded)](Kept&& _ofApproval)
+                      { onLoaded(take(_ofApproval, _asked->approvalTotal)); });
            });
 }
 
@@ -1131,13 +1175,14 @@ void EffectsJournal::Dispatch(const AskedPtr& _asked) noexcept
   Outside* outside = m_parts.outside;
   if (outside == nullptr)
   {
-    End(_asked, {.outcome = Outcome::Rejected, .detail = DetailOf(ServiceDetail::NoWayOut), .spentMicrocents = 0, .receipt = {}});
+    End(_asked,
+        {.outcome = Outcome::Rejected, .detail = DetailOf(ServiceDetail::NoWayOut), .spentMicrocents = 0, .receipt = {}, .evidence = {}});
     return;
   }
   const Encoding::EffectOrder& order = _asked->order;
   // The one place where an effect leaves (BrokerCore/Outside.h).
   outside->Send({.destination = order.destination,
-                 .intent = _asked->intent,
+                 .intent = Encoding::OutsideIntent{.name = _asked->intent, .endsAtNanoseconds = _asked->endsAtNanoseconds},
                  .interfaceHash = order.interfaceHash,
                  .operation = order.operation,
                  .fields = order.fields,
@@ -1149,6 +1194,49 @@ void EffectsJournal::Dispatch(const AskedPtr& _asked) noexcept
                   {
                     End(_asked, std::move(_answer));
                   }
+                });
+}
+
+// ── What became of one that was sent ──
+
+void EffectsJournal::LookUpOutside(const AskedPtr& _asked, std::function<void()>&& _otherwise) noexcept
+{
+  Outside* outside = m_parts.outside;
+  const Encoding::JournalEntry& kept = *_asked->kept;
+  if (outside == nullptr || outside->LookUpOf(kept.destination) == Encoding::LookUpPromise::None)
+  {
+    _otherwise();
+    return;
+  }
+  // No field of any object goes along: the name of the intent, its end and the interface are all that leaves.
+  outside->Find({.destination = kept.destination,
+                 .intent = {.name = kept.intent, .endsAtNanoseconds = kept.endsAtNanoseconds},
+                 .interfaceHash = _asked->order.interfaceHash,
+                 .deadlineNanoseconds = _asked->deadlineNanoseconds},
+                [this, _asked, otherwise = std::move(_otherwise), isAnswered = std::make_shared<bool>(false)](OutsideAnswer&& _found)
+                {
+                  if (std::exchange(*isAnswered, true))
+                  {
+                    return;
+                  }
+                  const bool isNever = _found.outcome == Outcome::NotCommitted && _found.detail == DetailOf(PCode::Detail::NeverHappened);
+                  if (!_found.evidence || (_found.outcome != Outcome::Done && !isNever))
+                  {
+                    otherwise();
+                    return;
+                  }
+                  LoadTotalsOfEntry(_asked,
+                                    [this, _asked, found = std::move(_found)](bool _isLoaded) mutable
+                                    {
+                                      if (_isLoaded)
+                                      {
+                                        End(_asked, std::move(found));
+                                      }
+                                      else
+                                      {
+                                        Refuse(_asked, Outcome::NeedsChecking, DetailOf(PCode::Detail::StillUnknown));
+                                      }
+                                    });
                 });
 }
 
@@ -1213,11 +1301,19 @@ void EffectsJournal::ServePermit(const AskedPtr& _asked) noexcept
                Refuse(_asked, Outcome::Rejected, decision.error());
                return;
              }
+             // Those that the decision and the task both allow. Where none is left, no permit is worth asking for.
+             const Encoding::RegionLimit both =
+               BothOf({.isLimited = true, .regions = decision->regions}, LimitOf(m_parts.identity, _asked->task));
+             if (both.regions.empty())
+             {
+               Refuse(_asked, Outcome::Rejected, DetailOf(ServiceDetail::RegionNotAllowed));
+               return;
+             }
              const std::uint64_t now = m_parts.identity.clock.NowNanoseconds();
              auto permit = Encoding::WriteExportPermit(
                {.decision = _asked->order.decision,
                 .goodUntilNanoseconds = std::min(decision->expiresAtNanoseconds, now + EXPORT_PERMIT_NANOSECONDS),
-                .regions = decision->regions});
+                .regions = both.regions});
              if (!permit)
              {
                Refuse(_asked, Outcome::Rejected, DetailOf(PCode::Detail::BadValue));
@@ -1246,6 +1342,10 @@ void EffectsJournal::ServeDecision(const AskedPtr& _asked) noexcept
     else
     {
       fault = FaultOfLifetime(decision->issuedAtNanoseconds, decision->expiresAtNanoseconds, now);
+      if (!fault && IsWider(LimitOf(identity, _asked->task), {.isLimited = true, .regions = decision->regions}))
+      {
+        fault = DetailOf(ServiceDetail::RegionNotAllowed); // you are told now, and not when something is held back
+      }
     }
     name = Encoding::ExportDecisionName(values);
   }

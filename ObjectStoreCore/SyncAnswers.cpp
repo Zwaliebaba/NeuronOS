@@ -51,6 +51,8 @@ private:
     return Sync::RecordKind::Approval;
   case Encoding::CredentialKind::Withdrawal:
     return Sync::RecordKind::Withdrawal;
+  case Encoding::CredentialKind::TaskRegions:
+    return Sync::RecordKind::TaskRegions;
   case Encoding::CredentialKind::WorkingKeyCertificate:
     break;
   }

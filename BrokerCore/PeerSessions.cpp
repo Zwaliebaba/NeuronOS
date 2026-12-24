@@ -157,12 +157,34 @@ void PeerSessions::SetMachines(std::span<const Encoding::KnownMachine> _machines
   TellEndpoint();
 }
 
+void PeerSessions::SetOutside(std::span<const Encoding::OutsideMachine> _machines) noexcept
+{
+  std::vector<Encoding::KeyGroup> keys;
+  m_outsideAddresses.clear();
+  for (const Encoding::OutsideMachine& machine : _machines.first(std::min(_machines.size(), Encoding::OUTSIDE_MACHINES_MAX)))
+  {
+    if (const auto name = Encoding::NameOf(machine.keys))
+    {
+      m_outsideAddresses[*name] = machine.address;
+      keys.push_back(machine.keys);
+    }
+  }
+  m_proofs.SetOutside(keys);
+  TellEndpoint();
+}
+
+bool PeerSessions::MayBeOutside(const Crypto::Hash256& _machineKeys) const noexcept
+{
+  return m_proofs.MayBeOutside(_machineKeys);
+}
+
 void PeerSessions::TellEndpoint() noexcept
 {
   // The proofs say which of the machines are peers now: one whose keys the log names is a device or nobody.
   const std::vector<Crypto::Hash256> machines = m_proofs.Machines();
+  const std::vector<Crypto::Hash256> outside = m_proofs.OutsideMachines();
   std::vector<Session::PeerName> peers;
-  peers.reserve(m_devices.size() + machines.size() + m_lifted.size() + 2);
+  peers.reserve(m_devices.size() + machines.size() + outside.size() + m_lifted.size() + 2);
   for (const Crypto::Hash256& device : m_devices)
   {
     peers.push_back({.kind = Session::PeerKind::Device, .name = device});
@@ -170,6 +192,10 @@ void PeerSessions::TellEndpoint() noexcept
   for (const Crypto::Hash256& machine : machines)
   {
     peers.push_back({.kind = Session::PeerKind::Machine, .name = machine});
+  }
+  for (const Crypto::Hash256& machine : outside)
+  {
+    peers.push_back({.kind = Session::PeerKind::Outside, .name = machine});
   }
   for (const Crypto::Hash256& device : m_lifted)
   {
@@ -244,6 +270,15 @@ bool PeerSessions::AskMachine(const Crypto::Hash256& _machine, std::vector<std::
   const auto address = m_machineAddresses.find(_machine);
   return address != m_machineAddresses.end() && Ask({.kind = Session::PeerKind::Machine, .name = _machine}, address->second,
                                                     std::move(_request), _deadlineNanoseconds, std::move(_onEnded));
+}
+
+bool PeerSessions::AskOutside(const Crypto::Hash256& _machine, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
+                              OnEnded&& _onEnded) noexcept
+{
+  const auto address = m_outsideAddresses.find(_machine);
+  return !m_isQuiet && address != m_outsideAddresses.end() &&
+         Ask({.kind = Session::PeerKind::Outside, .name = _machine}, address->second, std::move(_request), _deadlineNanoseconds,
+             std::move(_onEnded));
 }
 
 bool PeerSessions::ReachMachine(const Crypto::Hash256& _machine, std::uint64_t _deadlineNanoseconds, OnReached&& _onReached) noexcept

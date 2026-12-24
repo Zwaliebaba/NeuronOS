@@ -145,7 +145,14 @@ void CallReceiving::Receive(const Crypto::Hash256& _from, Encoding::PeerCall&& _
       }
       if (callee != nullptr && IsTaskObject(*callee))
       {
-        ServeTask(received);
+        if (IsTaskCallAccepted(received->call))
+        {
+          ServeTask(received);
+        }
+        else
+        {
+          Refuse(received->onAnswer, {.detail = DetailOf(Encoding::ServiceDetail::ViewNotFresh)});
+        }
         return CheckStep::Done;
       }
       const auto judged = Judge(*received);
@@ -206,6 +213,17 @@ std::expected<void, Refusal> CallReceiving::Judge(Received& _received) const noe
   _received.serve.capability = *granted;
   _received.serve.passedHandles = std::move(*passed);
   return {};
+}
+
+bool CallReceiving::IsTaskCallAccepted(const Encoding::CallRecord& _call) const noexcept
+{
+  if (_call.operation != Encoding::EFFECT_OPERATION && _call.operation != Encoding::EXPORT_OPERATION)
+  {
+    return true; // what is yours alone to ask is judged by the journal
+  }
+  const LocalIdentity& identity = m_parts.identity;
+  const Crypto::Hash256& from = _call.route.signer.device;
+  return from == identity.Self() ? identity.IsViewFresh() : identity.IsCallerAccepted(from, Rules::CallKind::Privileged);
 }
 
 void CallReceiving::ServeTask(const std::shared_ptr<Received>& _received) noexcept
