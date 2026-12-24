@@ -119,10 +119,11 @@ goes on knowing nothing of apps, and its request keeps its shape.
 - A profile is made the first time that a place is used and kept, so a start costs no write to the registry after
   that. Few places are ever used where few instances run at once.
 - A place is given again only after its process and its job have ended. Named objects end with the last process that
-  holds them, and the port already closes the profile's folder to the program at each start. **The profile's place in
-  the registry isn't closed by the port, only refused in a test that asks Windows for it.** If a program can get at it
-  by its path, the port closes it as well, or deletes the profile and makes it anew each time a place falls free. The
-  same holds for `Intake`, which uses one container for one stranger after another.
+  holds them, and the port already closes the profile's folder to the program at each start. **The profile's
+  key in the registry was open to the program that asked for it by its path**, to read and to write. The test that
+  was written for this decision found that on the CI runner, and the port closes the key too since then
+  ([ADR-025](ADR-025-the-platform-contract.md)). Without that, `Intake`, which uses one container for one stranger
+  after another, would have had a place to leave something.
 - The instance's executable has to admit each container. That is one entry on the file for each place used, and the
   list ends at some 1,300, which is five installations with every place used. A capability of our own that every
   instance of an installation holds, and that only this file admits, may make it one entry. That is to be tried.

@@ -238,10 +238,11 @@ Acted OpenAndLetItAct(std::wstring_view _test, DWORD _security)
 
   OwnedHandle client;
   Assert::AreEqual<DWORD>(ERROR_SUCCESS, OpenDoor(name, CLIENT_RIGHTS, _security, client));
-  static_cast<void>(probe.Hear("opened"));
+  // The probe's reports from here on arrive once it has tried everything, so none is waited for before the package is sent.
   constexpr std::string_view PACKAGE = "package";
   DWORD writtenBytes = 0;
   Assert::IsTrue(WriteFile(client.get(), PACKAGE.data(), static_cast<DWORD>(PACKAGE.size()), &writtenBytes, nullptr) != FALSE);
+  static_cast<void>(probe.Hear("opened"));
   Assert::AreEqual(std::string(PACKAGE), probe.Hear("read"));
 
   Acted acted;
@@ -333,24 +334,24 @@ public:
     ExpectStillOpen(name);
   }
 
-  /// ADR-142 gives every running instance a container that others use after it, so what one leaves behind matters. Windows
-  /// keeps a registry key for each container. The port's own test sees Windows's function for it refused; this asks for the
-  /// key by its path. The answer is written to the log and not asserted, because nobody has seen it yet.
-  DOOR_TEST_METHOD(WhatAConfinedProcessIsAnsweredForItsContainersKeyByPath)
+  /// A place is used by one instance after another (ADR-142), so nothing may stay behind in it. Windows keeps a registry key
+  /// for each container and grants it to the container. Windows's own function for it is refused in ProcessTests; asked for
+  /// by its path, the key opened for reading and writing until the port closed it (ADR-025).
+  DOOR_TEST_METHOD(AConfinedProcessCanNotOpenItsContainersKeyByItsPath)
   {
     const std::wstring inside =
       std::format(L"Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Storage\\{}", ProbeContainer());
     const std::wstring key = std::format(L"\\Registry\\User\\{}_Classes\\{}", AccountSid(), inside);
     Probe probe("storage\n" + Utf8(std::filesystem::path(key)));
-    const std::string reading = probe.Hear("reading");
-    const std::string writing = probe.Hear("writing");
-    // Whether the key is there says whether a refusal means anything.
+    // STATUS_ACCESS_DENIED.
+    const std::string denied = "refused " + std::to_string(0xC000'0022u);
+    Assert::AreEqual(denied, probe.Hear("reading"));
+    Assert::AreEqual(denied, probe.Hear("writing"));
+    // The key is there, or the refusals would say nothing.
     HKEY opened = nullptr;
     const LSTATUS there = RegOpenKeyExW(HKEY_CURRENT_USER, (L"Software\\Classes\\" + inside).c_str(), 0, KEY_READ, &opened);
-    if (there == ERROR_SUCCESS)
-      RegCloseKey(opened);
-    Logger::WriteMessage(
-      std::format("the container's key: seen from outside {}, reading {}, writing {}\n", there, reading, writing).c_str());
+    Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, there);
+    RegCloseKey(opened);
   }
 
 private:

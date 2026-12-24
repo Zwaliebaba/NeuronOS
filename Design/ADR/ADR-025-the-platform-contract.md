@@ -211,8 +211,10 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   AppContainer its profile's folder, which would give every process of the program a place to
   write and find again (AGENTS.md R26), so on each start the port gives that folder, and the
   package folder above it, a protected access-control list for the account alone, and the probe
-  checks that it can write nothing there. The profile's storage in the registry, which Windows
-  names only to a process inside the AppContainer, is tried by the probe too. Removing profiles
+  checks that it can write nothing there. The profile's key in the registry is closed in the same
+  way *(2026-12-24)*. The probe had tried it only through `GetAppContainerRegistryLocation`, which is
+  refused. Asked for by its path, the key opened for reading and writing on the CI runner, so until
+  then a program that was broken into could leave something there for its next start. Removing profiles
   belongs with installing, which is deferred. The hash names the container; it is not a
   defence, and two installations whose hashes collide would share their programs' SIDs.
 - **The job** kills its process when the launcher's handle closes, ends it on an unhandled

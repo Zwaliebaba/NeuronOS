@@ -89,6 +89,9 @@ constexpr DWORD STARTUP_READ_MILLISECONDS = 10'000;
 // The variable through which a child learns its start-up pipe's handle. A process without it was started by a person.
 constexpr const wchar_t* STARTUP_VARIABLE = L"NEURONCORE_STARTUP";
 constexpr std::wstring_view CONTAINER_NAME_PREFIX = L"NeuronCore.";
+// Where Windows keeps a registry key for each AppContainer that has a profile, as SetNamedSecurityInfo names it.
+constexpr std::wstring_view PROFILE_KEYS =
+  L"CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Storage\\";
 constexpr std::wstring_view PROGRAM_SUFFIX = L".exe";
 // What a process ended by StopProcess exits with.
 constexpr UINT STOP_EXIT_STATUS = 1;
@@ -542,6 +545,20 @@ bool CloseProfileFolder(const ProfileFunctions& _functions, PSID _container) noe
       return false;
   }
   return true;
+}
+
+/// Takes the AppContainer's access away from its profile's registry key as well, which Windows also grants it, for the same
+/// reason. GetAppContainerRegistryLocation is refused inside these processes, but the key opens by its path to whoever asks
+/// the kernel for it (ADR-025). Without a key there is nothing to take away.
+bool CloseProfileKey(const std::wstring& _containerName) noexcept
+{
+  OwnerOnlySecurity security;
+  if (!security.Build(KEY_ALL_ACCESS, CONTAINER_INHERIT_ACE))
+    return false;
+  std::wstring key = std::wstring(PROFILE_KEYS) + _containerName;
+  const DWORD set = SetNamedSecurityInfoW(key.data(), SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                          nullptr, nullptr, security.Dacl(), nullptr);
+  return set == ERROR_SUCCESS || set == ERROR_FILE_NOT_FOUND;
 }
 
 /// The capabilities a process granted the network holds (ADR-037): to talk UDP to the internet and to a private
@@ -1127,7 +1144,7 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
     made = profiles.derive(containerName.c_str(), container.Out());
   if (FAILED(made))
     return std::unexpected(PortFault::Failed);
-  if (!CloseProfileFolder(profiles, container.Get()) || !GrantProgram(path, container.Get()))
+  if (!CloseProfileFolder(profiles, container.Get()) || !CloseProfileKey(containerName) || !GrantProgram(path, container.Get()))
     return std::unexpected(PortFault::Failed);
 
   // The installation's stores are reached by a program started with the storage grant, and by no other.

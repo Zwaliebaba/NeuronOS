@@ -380,7 +380,9 @@ bool Finish(HANDLE _pipe, OVERLAPPED& _overlapped, DWORD& _byteCount)
   return waited == WAIT_OBJECT_0 && GetOverlappedResult(_pipe, &_overlapped, &_byteCount, FALSE) != FALSE;
 }
 
-/// The door of ADR-142, from the inside: a pipe that was made for this process, and that nobody has opened yet.
+/// The door of ADR-142, from the inside: a pipe that was made for this process, and that nobody has opened yet. It waits on
+/// the pipe and not in the port, which sends one report at a time and goes on to the next only in its Wait. So what is
+/// reported after "wait" leaves at the end, in AwaitClose.
 int Door(Port& _port, std::string_view _readablePath)
 {
   const ChannelId report = _port.StartupChannels()[0];
