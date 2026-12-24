@@ -34,10 +34,14 @@ jobs:
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
           $dll = "${{ matrix.platform }}\Debug\PlatformTests.dll"
-          foreach ($filter in 'ClassName~SecurityKeyTests', 'ClassName~SecurityKeyTests', 'ClassName~SecurityKeyTests|ClassName~WindowTests', 'ClassName~SecurityKeyTests|ClassName~WindowTests|ClassName~ProcessTests|ClassName~ChannelTests') {
-            "=== $filter"
+          foreach ($round in 1..5) {
+            "=== whole suite, $round"
             Remove-Item D:\a\tried.txt -ErrorAction Ignore
-            & $vstest $dll /Platform:${{ matrix.platform }} "/TestCaseFilter:$filter" | Select-String 'Failed|Passed AQ|Assert|Total|Passed:'
-            Get-Content D:\a\tried.txt -Tail 14
+            & $vstest $dll /Platform:${{ matrix.platform }} | Select-String 'Failed|Passed AQuestionIsAsked|Assert|Total|Passed:'
+            Get-Content D:\a\tried.txt -ErrorAction Ignore | Select-String 'token' -Context 6,3
+            "--- alone, $round"
+            Remove-Item D:\a\tried.txt -ErrorAction Ignore
+            & $vstest $dll /Platform:${{ matrix.platform }} "/Tests:TheGrantComesAlone,AQuestionIsAsked"
+            Get-Content D:\a\tried.txt -ErrorAction Ignore
           }
           exit 0
