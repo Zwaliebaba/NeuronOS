@@ -1,7 +1,7 @@
 # ADR-131 — How a storage node and a device are introduced, and what you write down for the worst day
 
 **Status:** accepted for the introduction, which is built (package P58, first half; "What is built" at the end). The
-numbers you write down are not built. **That there are three of them, 65 characters in all, is the owner's decision**,
+numbers you write down are built too (the second half, there). **That there are three of them, 65 characters in all, is the owner's decision**,
 2026-12-24. The rest is not yet reviewed by the owner. Taken while carrying out the build plan
 the owner asked for, 2026-12-24 (package P50). Changed after a first attack review of the text (findings 1 to 10 of
 `/review/p50-findings.md`), which cleared it to be built. The code is reviewed again before it is merged.
@@ -247,8 +247,8 @@ you write down.
 ### The second half: the numbers you write down
 
 *Not yet reviewed by the owner.* Built by the thread of the backup, between simulated brokers and between whole
-simulated installations with their real stores. Built by g++ on Linux only. No screen asks for it yet, and it was never
-run on two machines.
+simulated installations with their real stores. Built by g++ on Linux only. The pages for it are in
+[ADR-107](ADR-107-how-neuroncore-asks-you.md). It was never run on two machines.
 
 - `Encoding/RecoveryNumbers.h` makes and reads the numbers. The identity number is the first 120 bits of a hash of kind
   53 over the identity's name. A node number is the first 95 bits of a hash of kind 54 over **the name of the node's
@@ -313,9 +313,8 @@ the identity's name or of the node number taken out of the product, four of thos
 
 **Not built, and open:**
 
-- **No page shows the numbers, asks you to compare them, or to type them back.** `Encoding/RecoveryNumbers.h` has what a
-  page needs. Until then only the test tools know the numbers.
-- **A node number changes when the node is installed anew**, and nothing tells you.
+- **A node number changes when the node is installed anew.** Your devices then see another node, whose number they ask you
+  to write down once it is added.
 - **The node gives the root keys of the log it holds.** A node that holds an old log names root keys you have replaced
   since. The asking machine can't know, and the node takes the permission by its own log, so it works, and the reading
   then judges as before.
