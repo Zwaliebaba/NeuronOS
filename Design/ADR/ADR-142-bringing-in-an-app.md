@@ -53,7 +53,7 @@ nothing else, one for each press.
 
 **`Intake` is a confined program that the launcher starts when you open the door, and that ends with it.** It has two
 channels, the door and the runtime, and is granted nothing: no key, no socket, no store, no window. It has an
-AppContainer of its own and not the instances', which share theirs.
+AppContainer of its own.
 
 1. The runtime asks the launcher for it, with a request of the fixed shape that starts an instance. The launcher makes
    the door and hands `Intake` its end unread. One `Intake` runs at a time.
@@ -93,6 +93,29 @@ starts then, on any device, and the app stands still. The screen says why, and o
 again.
 
 This changes ADR-097 for every app: a start reads the components that run and no longer all of them.
+
+### Each running instance has a container of its own
+
+**Instances of one installation share one AppContainer today, because apps are trusted for now**
+([ADR-025](ADR-025-the-platform-contract.md)). An app of a stranger's ends that. The section above even sends a
+component that may break its reader into an instance. In a shared container it could make named objects that the
+others see: a way to signal between two apps, or between a sensitive task and another one, that no check of ours sees.
+
+**The launcher has 256 places for instances, as many as may run at once, and each place is an AppContainer.** An
+instance gets the lowest place that is free, so no two that run share one, whether of one app or two. The launcher
+goes on knowing nothing of apps, and its request keeps its shape.
+
+- A profile is made the first time that a place is used and kept, so a start costs no write to the registry after
+  that. Few places are ever used where few instances run at once.
+- A place is given again only after its process and its job have ended. Named objects end with the last process that
+  holds them, and the port already keeps the profile's folder closed to the program. The probe has to show that the
+  next instance finds nothing of the one before, the profile's place in the registry included.
+- The instance's executable has to admit each container. That is one entry on the file for each place used, and an
+  access-control list has room for some hundreds. Many installations that share one folder of programs could reach the
+  end of it, and then an instance doesn't start.
+
+**What an instance that was broken into can then do**: compute, and use its one channel, on which the runtime takes it
+for taken over. It may still tell something to another by how busy it keeps the machine, which nothing here stops.
 
 ### Where a package waits
 
@@ -236,6 +259,8 @@ little as possible to read wrongly.
 - An `Intake` that lies in every way it can. About the signature, a build's hash or a link: nothing is published.
   About a shape: nothing starts, on either installation.
 - The runtime's program contains no reader of components, which the build can check.
+- On real Windows, two instances that run at once can't open a named object of each other's, and one that follows
+  another in its place finds nothing of it.
 - A mark that was copied, with another publisher and with none, never becomes a version of the app.
 - Packages that are damaged, cut off, too large, endless and silent each cost what is stated above.
 - A version published on the other device while the question is open brings a new question, and so does a new object.
@@ -251,8 +276,10 @@ little as possible to read wrongly.
 - **A folder that NeuronCore watches.** Every program that can write a file could hand something in, at any time, and
   a process of ours would read a directory of Windows's.
 - **The launcher reads the package.** It is the one process that isn't confined.
-- **An instance reads it.** That needs no new program. But instances share an AppContainer because apps are trusted
-  for now, and a package that nobody has approved is not.
+- **An instance reads it.** An instance has one channel and holds the interpreter. A program that has neither the
+  second nor a way to be told to run is easier to hold to *nothing runs before your yes*.
+- **One container for each app**, in place of one for each running instance. The launcher would have to be told which
+  app it starts, the profiles would grow with every app you ever had, and one app in two tasks would share.
 - **The runtime reads everything.** One process fewer, and a fault in the verifier would be a fault beside the content
   keys.
 - **Showing on the screen what `Intake` found**, without the new fields. The question would then be as honest as a
