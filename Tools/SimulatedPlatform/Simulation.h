@@ -23,6 +23,7 @@
 #include "Platform/UdpAddress.h"
 #include "Tools/SimulatedPlatform/Choices.h"
 #include "Tools/SimulatedPlatform/Schedule.h"
+#include "Tools/SimulatedPlatform/SimulatedChannel.h"
 #include "Tools/SimulatedPlatform/SimulatedClock.h"
 #include "Tools/SimulatedPlatform/SimulatedNetwork.h"
 #include "Tools/SimulatedPlatform/SimulatedPort.h"
@@ -87,6 +88,7 @@ struct ConsoleLine
 struct SimulatedInstallation
 {
   std::map<std::string, SimulatedStoreContents> stores;
+  std::weak_ptr<SimulatedChannel> door; // its first end is inside; the last one that was opened, whatever became of it
 };
 
 class Simulation

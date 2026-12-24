@@ -67,6 +67,12 @@ constexpr std::size_t PIPE_NAME_RANDOM_BYTES = 16;
 constexpr std::uint64_t CHANNEL_DRAIN_NANOSECONDS_MAX = 10'000'000'000;
 constexpr DWORD CHANNEL_DRAIN_POLL_MILLISECONDS = 100;
 constexpr std::wstring_view PIPE_NAME_PREFIX = L"\\\\.\\pipe\\NeuronCore-";
+// A door's name is this and the hash of the installation's whole path, so that whoever names the same folder finds it.
+constexpr std::wstring_view DOOR_NAME_PREFIX = L"\\\\.\\pipe\\NeuronCoreDoor-";
+// What whoever comes through a door needs and no more: to read, to write, to choose how it reads, and to see whose the
+// pipe is. GENERIC_WRITE would hold FILE_APPEND_DATA as well, which on a pipe is the right to make another instance.
+constexpr ACCESS_MASK DOOR_ACCESS =
+  FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE;
 
 // The installation is named by a folder's path, as UTF-8, of at most this many bytes.
 constexpr std::size_t INSTALLATION_BYTES_MAX = 1024;
@@ -190,6 +196,20 @@ public:
     return true;
   }
 
+  /// For what other programs can find by its name. It belongs to this account also where the process was started as
+  /// administrator, and nothing of lower integrity than an ordinary program may even read it: Windows bars only writing
+  /// by default.
+  [[nodiscard]] bool BuildForDoor(ACCESS_MASK _access) noexcept
+  {
+    DWORD labelBytes = static_cast<DWORD>(m_medium.size());
+    return Build(_access) && CreateWellKnownSid(WinMediumLabelSid, nullptr, m_medium.data(), &labelBytes) != FALSE &&
+           InitializeAcl(&m_label.acl, sizeof(m_label), ACL_REVISION) != FALSE &&
+           AddMandatoryAce(&m_label.acl, ACL_REVISION, 0, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP | SYSTEM_MANDATORY_LABEL_NO_READ_UP,
+                           m_medium.data()) != FALSE &&
+           SetSecurityDescriptorOwner(&m_descriptor, m_user.token.User.Sid, FALSE) != FALSE &&
+           SetSecurityDescriptorSacl(&m_descriptor, TRUE, &m_label.acl, FALSE) != FALSE;
+  }
+
   [[nodiscard]] SECURITY_ATTRIBUTES* Attributes() noexcept
   {
     return &m_attributes;
@@ -197,6 +217,10 @@ public:
   [[nodiscard]] PACL Dacl() noexcept
   {
     return &m_acl.acl;
+  }
+  [[nodiscard]] PSID Account() noexcept
+  {
+    return m_user.token.User.Sid;
   }
 
 private:
@@ -215,6 +239,8 @@ private:
 
   User m_user{};
   OneEntryAcl m_acl{};
+  OneEntryAcl m_label{};
+  std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> m_medium{};
   SECURITY_DESCRIPTOR m_descriptor{};
   SECURITY_ATTRIBUTES m_attributes{};
 };
@@ -347,7 +373,7 @@ std::wstring StoreFileName(std::string_view _name)
   return file + L".ncstore";
 }
 
-/// An installation's name for the AppContainers of its programs: 64-bit FNV-1a of the bytes it was named by. It keeps
+/// An installation's name for the AppContainers of its programs, and for its door: 64-bit FNV-1a of the bytes it was named by. It keeps
 /// two installations' programs apart, and is not a defence against anyone: whoever could choose a colliding name already
 /// runs as the account both belong to.
 std::uint64_t InstallationTag(std::span<const std::uint8_t> _installation) noexcept
@@ -708,6 +734,49 @@ std::expected<std::pair<HANDLE, HANDLE>, PortFault> CreatePipePair() noexcept
     return std::unexpected(PortFault::Failed);
   }
   return std::pair{first, second};
+}
+
+/// The name of an installation's door, by its folder's whole path.
+std::wstring DoorName(const std::wstring& _installationPath)
+{
+  return std::wstring(DOOR_NAME_PREFIX) +
+         Hex(InstallationTag({reinterpret_cast<const std::uint8_t*>(_installationPath.data()), _installationPath.size() * sizeof(wchar_t)}),
+             16);
+}
+
+/// Whether a pipe this process opened by its name is this account's, and closed to programs that are trusted less than an
+/// ordinary one, which could have made it to be sent what was meant for NeuronCore.
+bool IsOwnDoor(HANDLE _pipe) noexcept
+{
+  OwnerOnlySecurity own;
+  std::array<std::uint32_t, 256> room{};
+  auto* const descriptor = static_cast<PSECURITY_DESCRIPTOR>(room.data());
+  DWORD neededBytes = 0;
+  if (!own.Build(0) || GetKernelObjectSecurity(_pipe, OWNER_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION, descriptor, sizeof(room),
+                                               &neededBytes) == FALSE)
+    return false;
+  PSID owner = nullptr;
+  BOOL isDefaulted = FALSE;
+  if (GetSecurityDescriptorOwner(descriptor, &owner, &isDefaulted) == FALSE || owner == nullptr || EqualSid(owner, own.Account()) == FALSE)
+    return false;
+
+  // Without a label it is as an ordinary program's.
+  BOOL isPresent = FALSE;
+  PACL labels = nullptr;
+  if (GetSecurityDescriptorSacl(descriptor, &isPresent, &labels, &isDefaulted) == FALSE)
+    return false;
+  for (DWORD index = 0; isPresent != FALSE && labels != nullptr && index < labels->AceCount; ++index)
+  {
+    void* entry = nullptr;
+    if (GetAce(labels, index, &entry) == FALSE)
+      return false;
+    if (static_cast<const ACE_HEADER*>(entry)->AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE)
+      continue;
+    PSID const label = &static_cast<SYSTEM_MANDATORY_LABEL_ACE*>(entry)->SidStart;
+    if (*GetSidSubAuthority(label, *GetSidSubAuthorityCount(label) - 1u) < SECURITY_MANDATORY_MEDIUM_RID)
+      return false;
+  }
+  return true;
 }
 
 /// What follows the program's name on this process's command line, as UTF-8: what the person who started it gave.
@@ -1084,6 +1153,8 @@ std::expected<void, PortFault> WindowsPort::Send(ChannelId _channel, std::span<c
   const auto found = m_channels.find(static_cast<std::uint32_t>(_channel));
   if (found == m_channels.end() || found->second->role != EndRole::Channel || _bytes.size() > CHANNEL_MESSAGE_BYTES_MAX)
     return std::unexpected(PortFault::Invalid);
+  if (found->second->connecting)
+    return std::unexpected(PortFault::Closed);
   return Queue(*found->second, _bytes);
 }
 
@@ -1410,6 +1481,52 @@ void WindowsPort::StopProcess(ProcessId _process) noexcept
     TerminateJobObject(found->second->job, STOP_EXIT_STATUS);
 }
 
+// ── The door ──
+
+std::expected<ChannelId, PortFault> WindowsPort::OpenDoor() noexcept
+{
+  if (!m_installationOpen)
+    return std::unexpected(PortFault::Invalid);
+  if (m_lastChannel == std::numeric_limits<std::uint32_t>::max())
+    return std::unexpected(PortFault::Exhausted);
+  OwnerOnlySecurity security;
+  if (!security.BuildForDoor(DOOR_ACCESS))
+    return std::unexpected(PortFault::Failed);
+  const HANDLE pipe =
+    CreateNamedPipeW(DoorName(m_installationPath).c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                     PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, PIPE_BUFFER_BYTES,
+                     PIPE_BUFFER_BYTES, 0, security.Attributes());
+  if (pipe == INVALID_HANDLE_VALUE)
+  {
+    const DWORD error = GetLastError();
+    return std::unexpected(error == ERROR_PIPE_BUSY ? PortFault::Denied : FaultOf(error));
+  }
+  return AddEnd(pipe, EndRole::Channel)->id;
+}
+
+std::expected<ChannelId, PortFault> WindowsPort::EnterDoor() noexcept
+{
+  if (!m_installationOpen)
+    return std::unexpected(PortFault::Invalid);
+  if (m_lastChannel == std::numeric_limits<std::uint32_t>::max())
+    return std::unexpected(PortFault::Exhausted);
+  // Whoever reads at the other end may be anybody by now: it learns nothing of who came, and can't act as them.
+  const HANDLE pipe = CreateFileW(DoorName(m_installationPath).c_str(), DOOR_ACCESS, 0, nullptr, OPEN_EXISTING,
+                                  FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS, nullptr);
+  if (pipe == INVALID_HANDLE_VALUE)
+  {
+    const DWORD error = GetLastError();
+    return std::unexpected(error == ERROR_FILE_NOT_FOUND || error == ERROR_PIPE_BUSY ? PortFault::Closed : FaultOf(error));
+  }
+  DWORD mode = PIPE_READMODE_MESSAGE;
+  if (!IsOwnDoor(pipe) || SetNamedPipeHandleState(pipe, &mode, nullptr, nullptr) == FALSE)
+  {
+    CloseHandle(pipe);
+    return std::unexpected(PortFault::Denied);
+  }
+  return AddEnd(pipe, EndRole::Channel)->id;
+}
+
 // ── Network ──
 
 std::expected<SocketId, PortFault> WindowsPort::OpenUdp(const UdpAddress& _bind) noexcept
@@ -1666,12 +1783,18 @@ std::optional<Event> WindowsPort::OnChannelCompleted(ChannelOperation& _operatio
 std::optional<Event> WindowsPort::OnReadCompleted(ChannelEnd& _end, DWORD _transferredBytes, DWORD _error) noexcept
 {
   _end.reading = false;
+  const bool wasConnecting = std::exchange(_end.connecting, false);
   if (_end.closing)
   {
     FinishIfDone(_end);
     return std::nullopt;
   }
 
+  if (wasConnecting && _error == ERROR_SUCCESS)
+  {
+    PostRead(_end);
+    return std::nullopt;
+  }
   if (_error == ERROR_SUCCESS)
   {
     _end.receivedBytes += _transferredBytes;
@@ -1972,16 +2095,29 @@ void WindowsPort::PostRead(ChannelEnd& _end) noexcept
     _end.received.resize(CHANNEL_READ_BYTES);
     _end.received.shrink_to_fit();
   }
-  static_cast<OVERLAPPED&>(_end.read) = OVERLAPPED{};
   _end.reading = true;
   const auto roomBytes = static_cast<DWORD>(_end.received.size() - _end.receivedBytes);
-  if (Associate(_end))
+  // Twice at most: somebody may come through a door between the read that finds nobody and the wait for them.
+  for (int attempt = 0; attempt < 2 && Associate(_end); ++attempt)
   {
+    static_cast<OVERLAPPED&>(_end.read) = OVERLAPPED{};
     if (ReadFile(_end.pipe, _end.received.data() + _end.receivedBytes, roomBytes, nullptr, &_end.read) != FALSE)
       return;
-    const DWORD error = GetLastError();
+    DWORD error = GetLastError();
     if (error == ERROR_IO_PENDING || error == ERROR_MORE_DATA)
       return; // a completion follows, as it does for a read that finished at once
+    if (error != ERROR_PIPE_LISTENING || _end.peerGone)
+      break;
+    static_cast<OVERLAPPED&>(_end.read) = OVERLAPPED{};
+    error = ConnectNamedPipe(_end.pipe, &_end.read) != FALSE ? ERROR_IO_PENDING : GetLastError();
+    if (error == ERROR_IO_PENDING)
+    {
+      _end.connecting = true;
+      return;
+    }
+    // They are there, or were and left what they sent.
+    if (error != ERROR_PIPE_CONNECTED && error != ERROR_NO_DATA)
+      break;
   }
   // A read that failed at once has no completion. The port posts one, so that the end learns it the one way it learns
   // everything about its reads.

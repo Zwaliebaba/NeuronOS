@@ -91,6 +91,9 @@ public:
   StartProcess(const Platform::ProcessStart& _start) noexcept override;
   void StopProcess(Platform::ProcessId _process) noexcept override;
 
+  [[nodiscard]] std::expected<Platform::ChannelId, Platform::PortFault> OpenDoor() noexcept override;
+  [[nodiscard]] std::expected<Platform::ChannelId, Platform::PortFault> EnterDoor() noexcept override;
+
   [[nodiscard]] std::expected<Platform::SocketId, Platform::PortFault> OpenUdp(const Platform::UdpAddress& _bind) noexcept override;
   [[nodiscard]] std::expected<void, Platform::PortFault> SendDatagram(Platform::SocketId _socket, const Platform::UdpAddress& _to,
                                                                       std::span<const std::uint8_t> _bytes) noexcept override;

@@ -70,6 +70,9 @@ public:
   [[nodiscard]] std::expected<ProcessId, PortFault> StartProcess(const ProcessStart& _start) noexcept override;
   void StopProcess(ProcessId _process) noexcept override;
 
+  [[nodiscard]] std::expected<ChannelId, PortFault> OpenDoor() noexcept override;
+  [[nodiscard]] std::expected<ChannelId, PortFault> EnterDoor() noexcept override;
+
   [[nodiscard]] std::expected<SocketId, PortFault> OpenUdp(const UdpAddress& _bind) noexcept override;
   [[nodiscard]] std::expected<void, PortFault> SendDatagram(SocketId _socket, const UdpAddress& _to,
                                                             std::span<const std::uint8_t> _bytes) noexcept override;
@@ -138,6 +141,7 @@ private:
     bool readStarted = false;
     bool sent = false;
     bool reading = false;
+    bool connecting = false; // the read in flight is for a door that nobody came through yet, and brings no bytes
     bool writing = false;
     std::vector<std::uint8_t> received;
     std::size_t receivedBytes = 0;

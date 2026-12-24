@@ -18,6 +18,8 @@
 //   door <path>  report its process's number, take the value of a pipe's handle that was put into it, wait for somebody to
 //                open that pipe, read one message, and then try to act as whoever opened it: report whether that can be
 //                done, and whether the file at the path can be read that way (ADR-142)
+//   doorkeeper   report "ready", and on the second channel, which is a door, send back what arrives, and report "gone" once
+//                whoever came is
 //   open <name>  try to open a pipe by its name, for reading and for both, and report each answer
 //   storage <key>  try to open its own AppContainer's registry key by the kernel's name for it, to read, to write, to
 //                make a key in it, to change who may, and for whatever it may, and report each answer
@@ -162,6 +164,28 @@ int Echo(Port& _port)
       Report(_port, message->channel, Text(message->bytes));
     else if (const auto* closed = std::get_if<Neuron::Platform::ChannelClosed>(&event); closed != nullptr && closed->channel == channels[0])
       return 0;
+  }
+}
+
+int KeepDoor(Port& _port)
+{
+  const ChannelId report = _port.StartupChannels()[0];
+  const ChannelId door = _port.StartupChannels()[1];
+  Report(_port, report, "ready");
+  const std::uint64_t deadline = _port.MonotonicNanoseconds() + PROBE_WAIT_NANOSECONDS;
+  for (;;)
+  {
+    const auto event = _port.Wait(deadline);
+    if (std::holds_alternative<Neuron::Platform::TimedOut>(event))
+      return FORGOTTEN_STATUS;
+    if (const auto* message = std::get_if<Neuron::Platform::MessageArrived>(&event); message != nullptr && message->channel == door)
+      Report(_port, door, Text(message->bytes));
+    else if (const auto* closed = std::get_if<Neuron::Platform::ChannelClosed>(&event))
+    {
+      if (closed->channel == report)
+        return 0;
+      Report(_port, report, "gone");
+    }
   }
 }
 
@@ -719,6 +743,8 @@ int Run()
     return WriteStore(port, lines[1]);
   if (mode == "reach" && hasChannel && lines.size() > 1)
     return Reach(port, lines[1]);
+  if (mode == "doorkeeper" && port.StartupChannels().size() > 1)
+    return KeepDoor(port);
   if (mode == "door" && hasChannel && lines.size() > 1)
     return Door(port, lines[1]);
   if (mode == "open" && hasChannel && lines.size() > 1)

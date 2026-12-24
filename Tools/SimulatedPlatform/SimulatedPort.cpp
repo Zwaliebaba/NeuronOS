@@ -363,6 +363,36 @@ void SimulatedPort::StopProcess(Platform::ProcessId _process) noexcept
     m_simulation.End(**child, STOPPED_EXIT_STATUS, false);
 }
 
+// ── The door ──
+
+std::expected<Platform::ChannelId, Platform::PortFault> SimulatedPort::OpenDoor() noexcept
+{
+  if (m_confined)
+    return std::unexpected(Platform::PortFault::Denied);
+  if (m_exitStatus || m_installation == nullptr)
+    return std::unexpected(Platform::PortFault::Invalid);
+  // A pipe's name is taken until both of its ends are gone.
+  if (const auto last = m_installation->door.lock();
+      last != nullptr &&
+      (!last->IsClosed(ChannelSide::First) || (last->HasHolder(ChannelSide::Second) && !last->IsClosed(ChannelSide::Second))))
+    return std::unexpected(Platform::PortFault::Denied);
+  const auto channel = std::make_shared<SimulatedChannel>(m_simulation.m_schedule, m_simulation.m_settings.channel);
+  m_installation->door = channel;
+  return AddEnd({channel, ChannelSide::First});
+}
+
+std::expected<Platform::ChannelId, Platform::PortFault> SimulatedPort::EnterDoor() noexcept
+{
+  if (m_confined)
+    return std::unexpected(Platform::PortFault::Denied);
+  if (m_exitStatus || m_installation == nullptr)
+    return std::unexpected(Platform::PortFault::Invalid);
+  const auto door = m_installation->door.lock();
+  if (door == nullptr || door->IsClosed(ChannelSide::First) || door->HasHolder(ChannelSide::Second))
+    return std::unexpected(Platform::PortFault::Closed);
+  return AddEnd({door, ChannelSide::Second});
+}
+
 // ── Network ──
 
 std::expected<Platform::SocketId, Platform::PortFault> SimulatedPort::OpenUdp(const Platform::UdpAddress& _bind) noexcept
