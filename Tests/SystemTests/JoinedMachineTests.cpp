@@ -15,13 +15,16 @@
 #include "Crypto/KeyWrap.h"
 #include "Crypto/SigningKey.h"
 #include "Crypto/XWing.h"
+#include "Encoding/BackupDesk.h"
 #include "Encoding/DeviceAddresses.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
+#include "Encoding/RecoveryKeyLocks.h"
 #include "Tools/FixtureCore/FixtureKeys.h"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstddef>
@@ -497,6 +500,103 @@ public:
     const Hash256 atTheCenter = joining.AddANodeThatNeverRuns(At::Center);
     joining.RequireEvent(At::Newcomer, atTheCenter, "what was signed at the center after its restart did not reach the new device");
     Assert::IsTrue(homes.KeyEventsAt(At::Center) == homes.KeyEventsAt(At::Newcomer), L"the two devices hold different logs");
+  }
+
+  TEST_METHOD(TheHomeDevicesTellEachOtherTheLocksOfTheRecoveryKey)
+  {
+    // ADR-137: the center holds a lock for each root key. A machine that joins as a home device is told them, opens
+    // the recovery key with a root key's secret, and locks anew for the other root key. The center is told that record.
+    Joining joining;
+    joining.Start();
+    Homes& homes = joining.homes;
+    const Hash256 device = joining.Add(joining.TypeEverything());
+    joining.RequireJoined(device);
+    const auto center = joining.DeviceAt(At::Center);
+    Assert::IsTrue(center.has_value(), L"the center does not say which device it is");
+    const Hash256 rootKeyOne = FixtureCore::RootKeyName(FIXTURE_SEED, FixtureCore::FixtureRootKey::One).value_or(Hash256{});
+    const Hash256 rootKeyTwo = FixtureCore::RootKeyName(FIXTURE_SEED, FixtureCore::FixtureRootKey::Two).value_or(Hash256{});
+    const auto secretOf = [](std::string_view _purpose)
+    {
+      const Hash256 secret = FixtureCore::FixtureSecret(FIXTURE_SEED, _purpose);
+      return Bytes(secret.begin(), secret.end());
+    };
+    const auto shownAt = [&homes](At _at) { return homes.Done<Encoding::RecoveryKeyState>(_at, Encoding::AskRecoveryKeyState{}); };
+    const auto isLockOf = [](const Encoding::RecoveryKeyState& _shown, const Hash256& _rootKey, const std::optional<Hash256>& _ofDevice)
+    {
+      return std::ranges::any_of(_shown.locks, [&](const Encoding::ShownLock& _lock)
+                                 { return _lock.rootKey == _rootKey && _lock.ofDevice == _ofDevice; });
+    };
+    Assert::IsTrue(isLockOf(shownAt(At::Center), rootKeyOne, std::nullopt), L"the center holds no lock of its own for the first root key");
+    const auto toldAt = [&homes](At _at, const Hash256& _teller) -> std::optional<Bytes>
+    {
+      const auto kept = homes.KeptAt(_at, Encoding::KEPT_TOLD_LOCKS);
+      const auto told = kept ? Encoding::ReadToldLocks(*kept) : std::unexpected(Encoding::EncodingFault{});
+      for (const Encoding::TellersLocks& teller : told ? told->tellers : std::vector<Encoding::TellersLocks>{})
+      {
+        if (teller.device == _teller)
+        {
+          return teller.record;
+        }
+      }
+      return std::nullopt;
+    };
+
+    // The new device is told the center's record, and shows the lock under the center's name. It is not its own.
+    if (!joining.Becomes([&] { return isLockOf(shownAt(At::Newcomer), rootKeyOne, center->device); }, 300 * SECOND))
+    {
+      homes.Fail("the new home device was not told the center's locks");
+    }
+    Assert::IsFalse(shownAt(At::Newcomer).isOpen);
+    Assert::IsFalse(homes.KeptAt(At::Newcomer, Encoding::KEPT_RECOVERY_KEY_LOCKS).has_value(), L"a lock it was told is its own");
+
+    // Another root key's secret opens nothing. The right one does, and the lock is then the device's own.
+    Encoding::AskUnlockRecoveryKey unlock{
+      .rootKey = rootKeyOne, .kind = Encoding::LockSecretKind::StandIn, .secret = secretOf(FixtureCore::LOCK_SECRET_OF_ROOT_KEY_TWO)};
+    if (homes.Ask(At::Newcomer, unlock).outcome == PCode::Outcome::Done)
+    {
+      homes.Fail("the secret of the other root key opened the lock");
+    }
+    unlock.secret = secretOf(FixtureCore::LOCK_SECRET_OF_ROOT_KEY_ONE);
+    if (!homes.Done<Encoding::RecoveryKeyState>(At::Newcomer, unlock).isOpen)
+    {
+      homes.Fail("the recovery key did not open at a device that was told the locks");
+    }
+    Assert::IsTrue(isLockOf(shownAt(At::Newcomer), rootKeyOne, std::nullopt), L"the lock that opened is not the device's own");
+
+    // The person locks anew for the second root key at the new device, with a new salt. The center is told the record
+    // the new device then holds, whole and under the new device's name.
+    const Hash256 salt = FixtureCore::FixtureSecret(FIXTURE_SEED, "the salt of a lock made in a test");
+    const Encoding::AskLockRecoveryKey lock{.rootKey = rootKeyTwo,
+                                            .kind = Encoding::LockSecretKind::StandIn,
+                                            .salt = salt,
+                                            .secret = secretOf(FixtureCore::LOCK_SECRET_OF_ROOT_KEY_TWO)};
+    const Encoding::RecoveryKeyState locked = homes.Done<Encoding::RecoveryKeyState>(At::Newcomer, lock);
+    Assert::IsTrue(std::ranges::any_of(locked.locks, [&](const Encoding::ShownLock& _lock)
+                                       { return _lock.rootKey == rootKeyTwo && _lock.salt == salt && !_lock.ofDevice; }),
+                   L"the new device made no lock for the second root key");
+    if (!joining.Becomes(
+          [&]
+          {
+            const auto own = homes.KeptAt(At::Newcomer, Encoding::KEPT_RECOVERY_KEY_LOCKS);
+            return own.has_value() && toldAt(At::Center, device) == own;
+          },
+          300 * SECOND))
+    {
+      homes.Fail("the center was not told the lock that the new device made");
+    }
+    // A device shows its own lock for a root key, and not another device's beside it.
+    Assert::IsFalse(isLockOf(shownAt(At::Center), rootKeyTwo, device), L"the center shows another device's lock beside its own");
+
+    // Both keep what they hold over a restart, closed.
+    for (const At at : {At::Center, At::Newcomer})
+    {
+      homes.Stop(at);
+      homes.Launch(at);
+      const Encoding::RecoveryKeyState shown = shownAt(at);
+      Assert::IsFalse(shown.isOpen, L"the recovery key is open after a restart");
+      Assert::IsTrue(isLockOf(shown, rootKeyOne, std::nullopt) && isLockOf(shown, rootKeyTwo, std::nullopt),
+                     L"a device lost a lock of its own over a restart");
+    }
   }
 
   TEST_METHOD(APowerCutWhileItAdoptsLeavesAMachineThatIsNobodysOrADevice)

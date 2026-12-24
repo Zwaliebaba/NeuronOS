@@ -8,6 +8,7 @@
     <ClCompile Include="CrashTests.cpp" />
     <ClCompile Include="ForgettingTests.cpp" />
     <ClCompile Include="LookUpTests.cpp" />
+    <ClCompile Include="PlacementTests.cpp" />
     <ClCompile Include="ProgramTests.cpp" />
     <ClCompile Include="RecordTests.cpp" />
     <ClCompile Include="Rig.cpp" />

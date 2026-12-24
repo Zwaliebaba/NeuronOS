@@ -137,6 +137,21 @@ fail (Stefan, 2026-12-23). The steps are still compared there, and every other p
 there. Somebody who can time many derivations with one key on such a machine may learn those bits. This is
 for the independent review to look at before a real secret is derived on such a machine.
 
+### SHA-3 on Intel's Xeon 8370C
+
+On a Xeon Platinum 8370C (Ice Lake) SHA3-256 and SHAKE256 of 200 zero bytes ran 22 to 34 cycles shorter
+than of random bytes, in 4,480 and 6,720, in every round (t from -58 to -118), in two builds a day apart.
+The steps recorded are the same. No other processor showed it: EPYC 7763, 9V74 and 9V45, Xeon 8573C and
+6973P-C. It isn't HKDF's case: another maker, the same size in every build, and the same size in both
+functions although SHAKE256 does a third permutation, which puts it where the bytes are taken in.
+
+The bytes were taken in one at a time, each read of a lane waiting for the write before it, eight times a
+lane. On the 8370C SHA3-256 also took half again as long as on the newer Xeons, where the other hashes
+took a quarter or less more, which fits a processor that is slow at exactly that. `Keccak::Add` now takes
+in a whole lane in one step where the bytes allow it. **Whether that removes the difference is not known**:
+the 8370C came up in about one job in a hundred, so no run could be aimed at it. The test is unchanged and
+fails there if the difference is still there; it prints the processor's name now, so the next log says.
+
 It isn't a review. Until somebody independent has done one, no real secret is trusted to this code
 (AGENTS.md R15; [BuildPlan.md](../BuildPlan.md), H4).
 

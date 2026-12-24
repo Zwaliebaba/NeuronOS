@@ -170,10 +170,22 @@ Crypto::Hash256 World::Publish(const AppToPublish& _app, std::vector<Crypto::Has
 Crypto::Hash256 World::PublishContents(const std::vector<std::vector<std::uint8_t>>& _contents, std::vector<Crypto::Hash256> _follows,
                                        std::uint32_t _contentVersion)
 {
+  return CommitContents(APP, Encoding::APP_OBJECT_TYPE, _contents, std::move(_follows), _contentVersion);
+}
+
+Crypto::Hash256 World::WriteObject(const Crypto::Hash256& _object, std::span<const std::uint8_t> _content, std::uint32_t _contentVersion)
+{
+  return CommitContents(_object, objects[_object].created.objectType, {{_content.begin(), _content.end()}}, {}, _contentVersion);
+}
+
+Crypto::Hash256 World::CommitContents(const Crypto::Hash256& _object, std::uint32_t _objectType,
+                                      const std::vector<std::vector<std::uint8_t>>& _contents, std::vector<Crypto::Hash256> _follows,
+                                      std::uint32_t _contentVersion)
+{
   Encoding::CommitVersion commit;
-  commit.object = APP;
-  commit.follows = _follows.empty() ? objects[APP].heads : std::move(_follows);
-  commit.objectType = Encoding::APP_OBJECT_TYPE;
+  commit.object = _object;
+  commit.follows = _follows.empty() ? objects[_object].heads : std::move(_follows);
+  commit.objectType = _objectType;
   commit.contentVersion = _contentVersion;
   for (const std::vector<std::uint8_t>& content : _contents)
   {
@@ -184,7 +196,7 @@ Crypto::Hash256 World::PublishContents(const std::vector<std::vector<std::uint8_
   }
   Disregard(Commit(commit));
   --commitCount; // the tests count what the runtime commits
-  return Crypto::HashOf(Crypto::HashKind::Change, objects[APP].versions.back().change);
+  return Crypto::HashOf(Crypto::HashKind::Change, objects[_object].versions.back().change);
 }
 
 void World::Unpublish() noexcept
@@ -308,7 +320,7 @@ std::optional<std::vector<std::uint8_t>> World::Serve(RuntimeServiceCore::Neighb
     const auto request = Encoding::ReadRuntimeToPlacement(_record);
     if (const auto* rank = request ? std::get_if<Encoding::RankHosts>(&*request) : nullptr)
     {
-      askedNeeds.push_back(rank->needs);
+      askedRankings.push_back(*rank);
       Encoding::HostsRanked ranked;
       for (const Encoding::PlacementCandidate& candidate : rank->hosts)
       {
@@ -481,6 +493,18 @@ std::vector<std::uint8_t> World::ServeStore(const Encoding::RuntimeToStore& _req
     listed.isLast = next == kept.end();
     done(std::move(listed));
   }
+  else if (const auto* objectList = std::get_if<Encoding::ListObjects>(&_request))
+  {
+    Encoding::ObjectsListed listed{.objects = {}, .isLast = true};
+    for (const auto& [name, object] : objects)
+    {
+      if (object.created.objectType == objectList->objectType && (!objectList->after || *objectList->after < name))
+      {
+        listed.objects.push_back(name);
+      }
+    }
+    done(std::move(listed));
+  }
   else if (const auto* sync = std::get_if<Encoding::ReadSyncState>(&_request))
   {
     if (const auto found = objects.find(sync->object); found != objects.end())
@@ -584,6 +608,19 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
     else
     {
       done(Encoding::EpochFound{.epoch = EPOCH, .writer = EDGE, .key = EPOCH_KEY});
+    }
+  }
+  else if (const auto* owner = std::get_if<Encoding::OwnerAsks>(&_request))
+  {
+    const auto asked = Encoding::ReadOwnerRequest(owner->request);
+    const auto wish = asked && asked->desk == Encoding::OwnerDesk::Identity ? Encoding::ReadIdentityRequest(asked->body)
+                                                                            : std::unexpected(Encoding::EncodingFault::Truncated);
+    if (devices && wish && std::holds_alternative<Encoding::AskDevices>(*wish))
+    {
+      const Encoding::OwnerAnswer known{.outcome = PCode::Outcome::Done,
+                                        .detail = 0,
+                                        .body = Encoding::WriteIdentityResult(*devices).value_or(std::vector<std::uint8_t>{})};
+      done(Encoding::OwnerAnswered{.answer = Encoding::WriteOwnerAnswer(known).value_or(std::vector<std::uint8_t>{})});
     }
   }
   else if (std::holds_alternative<Encoding::FindKeepingKey>(_request))

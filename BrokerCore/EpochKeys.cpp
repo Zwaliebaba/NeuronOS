@@ -1,6 +1,7 @@
 // BrokerCore/EpochKeys.cpp
 #include "pch.h"
 #include "BrokerCore/EpochKeys.h"
+#include "BrokerCore/Restoring.h"
 #include "BrokerCore/RecoveryKey.h"
 
 #include "CoreLibrary/LittleEndian.h"
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <string_view>
 #include <variant>
 
@@ -231,16 +233,17 @@ void EpochKeys::Open(const std::shared_ptr<Opening>& _opening) noexcept
     }
     return;
   }
-  AskStore<Encoding::EpochRead>(Encoding::ReadEpoch{.epoch = _opening->epoch, .keyGroup = m_parts.identity.unwrapper->Group()},
-                                [this, _opening](Encoding::EpochRead* _read, Failure _failure)
-                                {
-                                  if (_read == nullptr)
-                                  {
-                                    _opening->onOpened(nullptr, nullptr, _failure);
-                                    return;
-                                  }
-                                  Take(_opening, *_read);
-                                });
+  AskStore<Encoding::EpochRead>(
+    Encoding::ReadEpoch{.epoch = _opening->epoch, .keyGroup = m_parts.identity.unwrapper->Group(), .signedBy = m_parts.identity.Self()},
+    [this, _opening](Encoding::EpochRead* _read, Failure _failure)
+    {
+      if (_read == nullptr)
+      {
+        _opening->onOpened(nullptr, nullptr, _failure);
+        return;
+      }
+      Take(_opening, *_read);
+    });
 }
 
 void EpochKeys::Take(const std::shared_ptr<Opening>& _opening, const Encoding::EpochRead& _read) noexcept
@@ -391,6 +394,186 @@ void EpochKeys::TakeGrant(const std::shared_ptr<Opening>& _opening, std::vector<
                                        _opening->onOpened(nullptr, nullptr, {.outcome = PCode::Outcome::Busy, .detail = 0});
                                      }
                                    });
+}
+
+// ── Every epoch, after the recovery key opened (ADR-137) ──
+
+void EpochKeys::LookForEpochsLeft() noexcept
+{
+  const LocalIdentity& identity = m_parts.identity;
+  const Encoding::AddDevice* self = identity.log.FindDevice(identity.Self());
+  // A node reads what is placed on it and nothing else, so nothing is "left" for it.
+  if (identity.unwrapper == nullptr || self == nullptr || self->role != Encoding::DeviceRole::Home)
+  {
+    return;
+  }
+  // One that is under way is given up and begun anew at once: the person may have opened the recovery key during a
+  // count, and what the count passed over is wrapped now. What the store still answers for the old one is not heard.
+  ++m_lookNumber;
+  m_look = Look{};
+  m_look.isRunning = true;
+  m_look.stepAtNanoseconds = m_parts.port.MonotonicNanoseconds();
+  m_left.isLooking = true;
+}
+
+EpochKeys::Left EpochKeys::EpochsLeft() noexcept
+{
+  const bool hasComeBack = m_parts.restoring != nullptr && m_parts.restoring->HasComeBack();
+  if (!m_look.isRunning && (hasComeBack || m_left.isCounted) &&
+      m_parts.port.MonotonicNanoseconds() >= m_lookedAtNanoseconds + EPOCH_LOOK_AGAIN_NANOSECONDS)
+  {
+    LookForEpochsLeft();
+  }
+  return m_left;
+}
+
+std::uint64_t EpochKeys::NextWakeNanoseconds() const noexcept
+{
+  return m_look.isRunning && !m_look.isAsking ? m_look.stepAtNanoseconds : std::numeric_limits<std::uint64_t>::max();
+}
+
+void EpochKeys::NoteLeft(const Encoding::EpochWithoutGrant& _epoch) noexcept
+{
+  ++m_look.count;
+  if (m_look.first.size() < Encoding::EPOCHS_LEFT_SHOWN_MAX)
+  {
+    m_look.first.push_back(_epoch);
+  }
+}
+
+void EpochKeys::Turn() noexcept
+{
+  const std::uint64_t now = m_parts.port.MonotonicNanoseconds();
+  if (!m_look.isRunning || m_look.isAsking || now < m_look.stepAtNanoseconds)
+  {
+    return;
+  }
+  m_look.stepAtNanoseconds = now + EPOCH_LOOK_STEP_NANOSECONDS;
+  if (m_look.granting)
+  {
+    // The grant of the epoch before is waited for, so that no more keys are held open for this than one. Then the
+    // epoch is read once more: whether it is this device's own now is what the store says, not what was asked of it.
+    if (m_granting.contains({m_look.granting->epoch, m_parts.identity.Self()}))
+    {
+      return;
+    }
+    m_look.granting.reset();
+    m_look.isSecondLook = true;
+    --m_look.next;
+  }
+  LookAtNext();
+}
+
+void EpochKeys::LookAtNext() noexcept
+{
+  const std::uint64_t number = m_lookNumber;
+  if (m_look.next < m_look.part.size())
+  {
+    const Encoding::EpochWithoutGrant epoch = m_look.part[m_look.next++];
+    const bool isSecondLook = std::exchange(m_look.isSecondLook, false);
+    m_look.isAsking = true;
+    AskStore<Encoding::EpochRead>(
+      Encoding::ReadEpoch{.epoch = epoch.epoch, .keyGroup = m_parts.identity.unwrapper->Group(), .signedBy = m_parts.identity.Self()},
+      [this, number, epoch, isSecondLook](Encoding::EpochRead* _read, Failure _failure)
+      {
+        if (number != m_lookNumber)
+        {
+          return;
+        }
+        m_look.isAsking = false;
+        if (_read != nullptr)
+        {
+          LookAt(epoch, *_read, isSecondLook);
+        }
+        else if (_failure.detail != DetailOf(ServiceDetail::NotHere))
+        {
+          NoteLeft(epoch); // not read, so not known to open. Dropped since it was listed: gone.
+        }
+      });
+    return;
+  }
+  if (m_look.isLastPart)
+  {
+    m_left = {.isCounted = true, .isLooking = false, .count = m_look.count, .first = std::move(m_look.first)};
+    m_lookedAtNanoseconds = m_parts.port.MonotonicNanoseconds();
+    m_look = Look{};
+    return;
+  }
+  m_look.isAsking = true;
+  AskStore<Encoding::EpochsWithoutGrantListed>(Encoding::ListEpochsWithoutGrant{.keyGroup = m_parts.identity.unwrapper->Group(),
+                                                                                .signedBy = m_parts.identity.Self(),
+                                                                                .after = m_look.after},
+                                               [this, number](Encoding::EpochsWithoutGrantListed* _listed, Failure)
+                                               {
+                                                 if (number != m_lookNumber)
+                                                 {
+                                                   return;
+                                                 }
+                                                 m_look.isAsking = false;
+                                                 // A store that does not answer this ends the look: what was counted before stands.
+                                                 if (_listed == nullptr || (!_listed->isLast && !(m_look.after < _listed->through)))
+                                                 {
+                                                   m_look = Look{};
+                                                   m_left.isLooking = false;
+                                                   m_lookedAtNanoseconds = m_parts.port.MonotonicNanoseconds();
+                                                   return;
+                                                 }
+                                                 m_look.part = std::move(_listed->epochs);
+                                                 m_look.next = 0;
+                                                 m_look.after = _listed->through;
+                                                 m_look.isLastPart = _listed->isLast;
+                                               });
+}
+
+void EpochKeys::LookAt(const Encoding::EpochWithoutGrant& _epoch, const Encoding::EpochRead& _read, bool _isSecondLook) noexcept
+{
+  const LocalIdentity& identity = m_parts.identity;
+  const Unwrapper& unwrapper = *identity.unwrapper;
+  const auto record = Encoding::ReadEpochRecord(_read.record);
+  const auto context = record ? Encoding::WrapContextOf(record->head) : std::unexpected(Encoding::EncodingFault::Truncated);
+  if (!record || !context || record->head.object != _epoch.object)
+  {
+    NoteLeft(_epoch);
+    return;
+  }
+  // The epoch is this device's own where its record wraps the key for it, or where a grant that this device signed
+  // itself does, and the wrap opens. Nothing else counts: a grant that another device signed may open nothing, and one
+  // that opens today may be followed by one that does not (findings 45 and 46).
+  const auto ownWrap = std::ranges::find(record->readers, unwrapper.Group(), &Encoding::WrappedKey::keyGroup);
+  const auto grant = _read.grant.empty() ? std::unexpected(Encoding::EncodingFault::Truncated) : Encoding::ReadKeyGrant(_read.grant);
+  const bool isOwn = (ownWrap != record->readers.end() &&
+                      Encoding::OpenEpochKey(*context, record->head.keyCommitment, unwrapper.Key(), *ownWrap).has_value()) ||
+                     (grant && grant->head.signer.device == identity.Self() && OpenGrant(*record, _epoch.epoch, _read.grant).has_value());
+  if (isOwn)
+  {
+    return;
+  }
+  // A second look after a grant was asked for: it was not kept, and the person is told so rather than asked to wait.
+  if (_isSecondLook)
+  {
+    NoteLeft(_epoch);
+    return;
+  }
+  // As when the runtime asks for it: another device's grant or the open recovery key gives the key, and a device that
+  // may write then grants it to itself, one item of its chain. A device that only reads signs nothing and leaves it.
+  Take(std::make_shared<Opening>(Opening{.object = _epoch.object,
+                                         .epoch = _epoch.epoch,
+                                         .mayAskPeers = false,
+                                         .deadlineNanoseconds = 0,
+                                         .onOpened =
+                                           [this, _epoch](const Crypto::Hash256*, const Known* _known, Failure)
+                                         {
+                                           if (_known == nullptr || m_parts.identity.isReadOnly)
+                                           {
+                                             NoteLeft(_epoch);
+                                             return;
+                                           }
+                                           GrantToSelf(_epoch.object, _epoch.epoch);
+                                           m_look.granting = _epoch;
+                                         },
+                                         .record = {},
+                                         .peers = {}}),
+       _read);
 }
 
 // ── Writing ──
@@ -804,7 +987,7 @@ void EpochKeys::Receive(const Crypto::Hash256& _from, const Encoding::PeerKeyAsk
         return CheckStep::Done;
       }
       AskStore<Encoding::EpochRead>(
-        Encoding::ReadEpoch{.epoch = granting->epoch, .keyGroup = group},
+        Encoding::ReadEpoch{.epoch = granting->epoch, .keyGroup = group, .signedBy = m_parts.identity.Self()},
         [this, granting, reject](Encoding::EpochRead* _read, Failure _failure)
         {
           if (_read == nullptr)

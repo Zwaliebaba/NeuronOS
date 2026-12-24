@@ -54,13 +54,15 @@ of them, and the other documents point here.
 
 | Process | One per | Holds | Checks and decides |
 |---|---|---|---|
-| **Launcher** | installation | The right to start a process, and the jobs that hold them. No key, no socket and no content | Starts the services, each confined to its row, and hands each its channels to the others. Starts each instance when the runtime asks, and hands the runtime that instance's channel. It is the one process that is not confined, and it runs as long as the installation does. |
+| **Launcher** | installation | The right to start a process, and the jobs that hold them. No key, no socket and no content | Starts the services, each confined to its row, and hands each its channels to the others. Starts each instance when the runtime asks, and hands the runtime that instance's channel. It is not confined, and it runs as long as the installation does. |
 | **Identity broker** | installation | The device's signing key and working key, the key that unwraps object keys, the session and its keys. No socket. | Whether a signer was a member at the log position it cites, and where its cut is. A token's chain, holder and expiry. Freshness. The egress check. It signs and seals what this device sends. |
 | **Network gate** | installation | Every socket, and one channel, to the identity broker. No key of yours and no key of a session. | Whether a datagram is well-formed as far as that can be told without a key. Whether its sender can be reached at the address it claims. How much it holds for one sender. Nothing about authority. |
 | **Object store** | installation | The byte stores. Ciphertext only, as a storage node holds. | The durability order. That a chunk matches its name and a version its manifest. The order of writes to an object this device decides. |
 | **Runtime** | installation | For each instance: its table of handles, each handle's protocol state, its sensitivity label and its queue of calls. The content key of each object an instance has open, unwrapped for it by the broker. | Verifies a component. Starts and stops instances. Refuses a call the handle does not allow. Works out the intent a call belongs to. Computes a merge object's value from the changes the broker admits. |
 | **Placement scheduler** | installation | The description of your machines, as this device holds it | Ranks the machines that may run a piece of work ([Execution.md](Execution.md#placement)). It decides nothing about what may leave. |
 | **Screen** | installation that a person sits at | The window, and one channel, to the runtime. No key of yours, no content key, no socket. | Nothing. It turns what is to be shown into pixels, and passes on what you type and click ([ADR-123](ADR/ADR-123-who-holds-the-window.md), [ADR-106](ADR/ADR-106-the-screens-process.md)). |
+| **Chip** *(proposed, not built)* | installation on a machine with a TPM | Two capabilities and a folder that Windows's key store asks for, and one channel, to the broker. It keeps no authorization and no secret between two asks. | That a key is in the chip and can't be copied out ([ADR-146](ADR/ADR-146-who-reaches-the-chip-and-the-security-keys.md)). |
+| **Security key** *(proposed, not built)* | one question to a security key, where a person sits | One channel, to the broker, and nothing kept. **It is not confined**, because Windows lets no confined process ask. | That the answer came by USB or NFC. It reads one record of one size, and passes on unread what the key said ([ADR-146](ADR/ADR-146-who-reaches-the-chip-and-the-security-keys.md)). |
 | **Instance** | started app or activation | One flat memory, and one channel, to the runtime | Nothing. It interprets P-code. |
 
 The identity broker, the object store, the runtime and the placement scheduler are the
@@ -173,9 +175,10 @@ by keeping each process to what it was handed.
   AppContainer, in a job of its own, for every process but the launcher (ADR-025); on Linux seccomp
   and Landlock, when that port is written. Each port's ADR says what its mechanism stops and what
   it does not.
-- **The launcher is the one process that is not confined** *(follows)*. It starts every other
-  process, the instances included, holds nothing else, and reads only fixed-shape requests from
-  the runtime.
+- **The launcher is not confined** *(follows)*. It starts every other process, the instances
+  included, holds nothing else, and reads only fixed-shape requests from the runtime. Today it is the
+  only one. Under [ADR-146](ADR/ADR-146-who-reaches-the-chip-and-the-security-keys.md), which is
+  proposed, a second is there while a person is asked for a security key.
 - **A port that can't confine a process is not a port** *(follows)*. Confinement is part of the
   contract, not a hardening step for later. With it, a fault in the interpreter gives an attacker a
   process that can compute and can use the one channel it already held, and nothing more.
@@ -276,7 +279,10 @@ defended against from outside.
   alone ([ADR-145](ADR/ADR-145-reaching-a-security-key-through-windows.md)). A port is the one place
   a platform's own headers are included.
 - **On Windows, the oldest it supports is Windows 11 and Windows Server 2022** *(owner's
-  decision; ADR-025)*.
+  decision; ADR-025)*. A security key can't be used at a machine with Windows Server 2022,
+  because its WebAuthn is too old
+  ([ADR-145](ADR/ADR-145-reaching-a-security-key-through-windows.md#which-windows-can)). A node
+  needs none. A person who sits at such a machine does what takes a security key at another one.
 - **It is built and run on x86_64 and arm64** *(owner's decision; ADR-016,
   [ADR-139](ADR/ADR-139-arm64-is-built-and-run.md))*. No code is expected to depend on the processor;
   if some must, that is an ADR. ADR-139 says what is not shown on arm64.

@@ -517,6 +517,28 @@ private:
   return Done<BrokerToStoreAnswer>(std::move(result));
 }
 
+[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::ListEpochsWithoutGrant& _request) noexcept
+{
+  // A bounded look for one answer, so that a store with many epochs that all have their grant answers in time.
+  constexpr std::size_t LOOKED_AT_MAX = 16 * Encoding::SERVICE_LIST_MAX;
+  const StoreIndex& index = _storage.Index();
+  const auto& all = index.EpochObjects();
+  Encoding::EpochsWithoutGrantListed result;
+  result.through = _request.after;
+  auto next = all.upper_bound(_request.after);
+  for (std::size_t lookedAt = 0; next != all.end() && lookedAt < LOOKED_AT_MAX && result.epochs.size() < Encoding::SERVICE_LIST_MAX;
+       ++next, ++lookedAt)
+  {
+    if (index.FindGrantBy(next->first, _request.keyGroup, _request.signedBy) == nullptr)
+    {
+      result.epochs.push_back({.object = next->second, .epoch = next->first});
+    }
+    result.through = next->first;
+  }
+  result.isLast = next == all.end();
+  return Done<BrokerToStoreAnswer>(std::move(result));
+}
+
 [[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::ReadEpoch& _request, ItemReading& _reading) noexcept
 {
   const StoreIndex& index = _storage.Index();
@@ -526,7 +548,10 @@ private:
     return NotDone<BrokerToStoreAnswer>(Say(PCode::Outcome::Rejected, ServiceDetail::NotHere));
   }
   Encoding::EpochRead result{.record = CopyOrEmpty(_reading.Find(Encoding::ItemKind::EpochRecord, _request.epoch, *held)), .grant = {}};
-  if (const Crypto::Hash256* grant = index.FindGrant(_request.epoch, _request.keyGroup))
+  // The asker's own grant before anybody else's: a grant that came later from another device, and may open nothing,
+  // never stands in front of the one a device made for itself (ADR-137, finding 46).
+  const Crypto::Hash256* own = index.FindGrantBy(_request.epoch, _request.keyGroup, _request.signedBy);
+  if (const Crypto::Hash256* grant = own != nullptr ? own : index.FindGrant(_request.epoch, _request.keyGroup))
   {
     if (const HeldItem* heldGrant = index.FindItem(Encoding::ItemKind::KeyGrant, *grant))
     {

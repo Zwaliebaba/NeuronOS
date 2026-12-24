@@ -729,6 +729,33 @@ public:
     }
   }
 
+  TEST_METHOD(WhatTheServicesSayAmongThemselvesIsNotForAComponent)
+  {
+    struct Case
+    {
+      std::uint32_t detail;
+      std::uint32_t toldDetail;
+    };
+    constexpr auto OF_NEURONCORE = static_cast<std::uint32_t>(PCode::Detail::CapabilityRevoked);
+    constexpr auto OF_THE_SERVICES = static_cast<std::uint32_t>(Encoding::ServiceDetail::DeviceWasRemoved);
+    constexpr std::uint32_t OF_AN_INTERFACE = PCode::DETAIL_FIRST_OF_AN_INTERFACE;
+    const std::array<Case, 6> cases{{
+      {OF_NEURONCORE, OF_NEURONCORE},
+      {Encoding::SERVICE_DETAIL_FIRST - 1, Encoding::SERVICE_DETAIL_FIRST - 1},
+      {Encoding::SERVICE_DETAIL_FIRST, 0},
+      {OF_THE_SERVICES, 0},
+      {OF_AN_INTERFACE - 1, 0},
+      {OF_AN_INTERFACE, OF_AN_INTERFACE},
+    }};
+    for (const Case& tried : cases)
+    {
+      const AppReply refused{.outcome = PCode::Outcome::Rejected, .detail = tried.detail, .values = {}};
+      const std::vector<AppReply> told = Tell(refused, refused);
+      Assert::IsTrue(!told.empty() && told.front().outcome == PCode::Outcome::Rejected, L"the post was refused");
+      Assert::AreEqual(tried.toldDetail, told.front().detail);
+    }
+  }
+
   TEST_METHOD(ALookupSaysWhatWasSentAndWhen)
   {
     // The first record is on its way for so long that the program has made it anew, with an end of its own.
@@ -792,8 +819,9 @@ public:
 
 private:
   /// What a component is told that posts, asks what became of it, and then tries to keep it, where the ledger answers the
-  /// post with *needs checking* and the question with this.
-  [[nodiscard]] static std::vector<AppReply> Tell(const AppReply& _answer)
+  /// question with this, and the post with *needs checking* unless another answer is given.
+  [[nodiscard]] static std::vector<AppReply>
+  Tell(const AppReply& _answer, const AppReply& _toPost = {.outcome = PCode::Outcome::NeedsChecking, .detail = 0, .values = {}})
   {
     World world;
     std::vector<AppReply> told;
@@ -815,7 +843,7 @@ private:
       }
       return AppReturn{.outcome = PCode::Outcome::NeedsChecking, .values = {}};
     };
-    world.sendAnswers[1] = {.outcome = PCode::Outcome::NeedsChecking, .detail = 0, .values = {}};
+    world.sendAnswers[1] = _toPost;
     world.sendAnswers[2] = _answer;
     Rig rig(world);
     Disregard(rig.Serve(CallFor(TALLY, TALLY_INTERFACE, RECORD,

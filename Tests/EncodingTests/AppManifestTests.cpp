@@ -23,8 +23,12 @@ using PCode::LinkKind;
 {
   return {.publisher = std::nullopt,
           .version = 3,
-          .components = {{.builds = {{.pcodeVersion = 1, .component = Name(0x81)}, {.pcodeVersion = 2, .component = Name(0x80)}}},
-                         {.builds = {{.pcodeVersion = 1, .component = Name(0x82)}}}},
+          .components = {{.builds = {{.pcodeVersion = 1, .component = Name(0x81), .hardware = {}, .memoryBytes = 4096},
+                                     {.pcodeVersion = 2,
+                                      .component = Name(0x80),
+                                      .hardware = {Encoding::HardwareKind::Gpu},
+                                      .memoryBytes = std::uint64_t{1} << 30U}}},
+                         {.builds = {{.pcodeVersion = 1, .component = Name(0x82), .hardware = {}, .memoryBytes = 0}}}},
           .links = {{.importer = 0, .interfaceHash = Name(0x83), .exporter = 1, .kind = LinkKind::Fused},
                     {.importer = 0, .interfaceHash = Name(0x84), .exporter = 0, .kind = LinkKind::Splittable},
                     {.importer = 1, .interfaceHash = Name(0x83), .exporter = 0, .kind = LinkKind::Splittable}}};
@@ -34,7 +38,7 @@ using PCode::LinkKind;
 {
   return {.publisher = *Encoding::NameOf(Pair()),
           .version = 1,
-          .components = {{.builds = {{.pcodeVersion = 1, .component = Name(0x85)}}}},
+          .components = {{.builds = {{.pcodeVersion = 1, .component = Name(0x85), .hardware = {}, .memoryBytes = 0}}}},
           .links = {}};
 }
 
@@ -108,6 +112,11 @@ public:
     app = ForeignApp();
     app.components[0].builds[0].component = {};
     RequireRefused(EncodingFault::NameMissing, app);
+    app = ForeignApp();
+    app.components[0].builds[0].hardware = {Encoding::HardwareKind::Gpu, Encoding::HardwareKind::Gpu};
+    RequireRefused(EncodingFault::NotInOrder, app);
+    app.components[0].builds[0].hardware = {static_cast<Encoding::HardwareKind>(2)};
+    RequireRefused(EncodingFault::UnknownNumber, app);
   }
 
   TEST_METHOD(ALinkJoinsTwoComponentsOfTheApp)
@@ -147,7 +156,7 @@ public:
     app.components[1].builds.clear();
     for (std::uint32_t version = 1; version <= Encoding::COMPONENT_BUILDS_MAX + 1; ++version)
     {
-      app.components[1].builds.push_back({.pcodeVersion = version, .component = Name(0x90)});
+      app.components[1].builds.push_back({.pcodeVersion = version, .component = Name(0x90), .hardware = {}, .memoryBytes = 0});
     }
     RequireRefused(EncodingFault::CountOutOfRange, app);
     app = OwnApp();

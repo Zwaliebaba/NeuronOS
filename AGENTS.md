@@ -492,10 +492,10 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 | Job | Steps |
 |---|---|
-| **Windows**, **Debug\|x64** | `CheckProjectFiles.py` → build the solution → each app's component is there (ADR-027) → `vstest.console.exe` over every test suite → the demonstrator → the two-machine package for ARM64, and the rehearsal of the two-machine test |
+| **Windows**, **Debug\|x64**, run as three jobs | `CheckProjectFiles.py` → build the solution → each app's component is there (ADR-027) → `vstest.console.exe` over each test suite in turn: the suites named in `SLOW_SUITES` in one job, those in `BROKER_SUITES` in a second, every other suite in the third, which goes on with the demonstrator → the two-machine package for ARM64, and the rehearsal of the two-machine test. A notice on each job says how many minutes each suite took |
 | **Windows**, **Debug\|ARM64** | build the solution on an ARM64 runner → the ARM64 ncc makes each app's component byte for byte as the x64 ncc does → the suites whose result can differ by processor → the demonstrator → the two-machine rehearsal → build `CryptoTests` in `Release` and run it (ADR-139) |
 | **Windows**, **clang-tidy** | `RunClangTidy.py` over the whole tree; it builds nothing |
-| **Windows**, **Asan\|x64**, run as three jobs | build the solution in `Asan`, one project at a time → `vstest.console.exe` over each test suite in turn: the suites named in `SLOW_SUITES` in one job, those in `BROKER_SUITES` in a second, every other suite in the third, which then builds `Crypto` unoptimized and runs `CryptoTests` once more (ADR-141) |
+| **Windows**, **Asan\|x64**, run as three jobs | build the solution in `Asan`, one project at a time → `vstest.console.exe` over each test suite in turn, in the same three parts as Debug, with the same notice; the third then builds `Crypto` unoptimized and runs `CryptoTests` once more (ADR-141) |
 | **Windows**, **Fuzz\|x64** | build ncc and Pasm → build the solution in `Fuzz` → `RunFuzz.py`: each fuzz target for 60 s from seeds ncc and Pasm make (ADR-022) → build `CryptoTests` in `Release` and run it ([ADR-101](Design/ADR/ADR-101-secrets-and-the-optimized-build.md)) |
 | **Linux**, clang-format | `CheckFormat.py`, on the pinned clang-format |
 | **Linux**, Reference | `RunReferenceTests.py`, on the pinned clang: the compiler tests on the reference compiler (ADR-015) |

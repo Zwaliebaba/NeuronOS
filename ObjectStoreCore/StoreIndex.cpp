@@ -227,6 +227,7 @@ void StoreIndex::TakeItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name
     if (const auto grant = Encoding::ReadKeyGrant(_item))
     {
       m_grants.insert_or_assign(std::pair(grant->head.epoch, grant->reader.keyGroup), _name);
+      m_grantsBy.insert_or_assign(std::tuple(grant->head.epoch, grant->reader.keyGroup, grant->head.signer.device), _name);
     }
   }
 }
@@ -249,6 +250,12 @@ const std::vector<Crypto::Hash256>* StoreIndex::EpochsOf(const Crypto::Hash256& 
 const Crypto::Hash256* StoreIndex::FindGrant(const Crypto::Hash256& _epoch, const Crypto::Hash256& _keyGroup) const noexcept
 {
   return Find(m_grants, std::pair(_epoch, _keyGroup));
+}
+
+const Crypto::Hash256* StoreIndex::FindGrantBy(const Crypto::Hash256& _epoch, const Crypto::Hash256& _keyGroup,
+                                               const Crypto::Hash256& _signer) const noexcept
+{
+  return Find(m_grantsBy, std::tuple(_epoch, _keyGroup, _signer));
 }
 
 void StoreIndex::TakeCommit(JudgedCommit _commit) noexcept
@@ -501,11 +508,12 @@ bool StoreIndex::HoldsTheSameBesideChunksAs(const StoreIndex& _other) const noex
   const auto sameObjects = std::ranges::equal(m_objects, _other.m_objects, [](const auto& _one, const auto& _two)
                                               { return _one.first == _two.first && IsSameObject(_one.second, _two.second); });
   return sameItems && m_manifests == _other.m_manifests && m_epochObjects == _other.m_epochObjects && m_epochs == _other.m_epochs &&
-         m_grants == _other.m_grants && sameObjects && m_changes == _other.m_changes && m_chains == _other.m_chains &&
-         m_links == _other.m_links && m_signatures == _other.m_signatures && m_keyEvents == _other.m_keyEvents &&
-         m_signedForTheChain == _other.m_signedForTheChain && m_credentials == _other.m_credentials && m_names == _other.m_names &&
-         m_intents == _other.m_intents && m_brokerValues == _other.m_brokerValues && m_runtimeValues == _other.m_runtimeValues &&
-         m_isCacheStore == _other.m_isCacheStore && m_forgottenThroughSeconds == _other.m_forgottenThroughSeconds;
+         m_grants == _other.m_grants && m_grantsBy == _other.m_grantsBy && sameObjects && m_changes == _other.m_changes &&
+         m_chains == _other.m_chains && m_links == _other.m_links && m_signatures == _other.m_signatures &&
+         m_keyEvents == _other.m_keyEvents && m_signedForTheChain == _other.m_signedForTheChain && m_credentials == _other.m_credentials &&
+         m_names == _other.m_names && m_intents == _other.m_intents && m_brokerValues == _other.m_brokerValues &&
+         m_runtimeValues == _other.m_runtimeValues && m_isCacheStore == _other.m_isCacheStore &&
+         m_forgottenThroughSeconds == _other.m_forgottenThroughSeconds;
 }
 
 std::uint64_t StoreIndex::ItemBytes() const noexcept

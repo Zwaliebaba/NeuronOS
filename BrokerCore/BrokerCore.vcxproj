@@ -171,6 +171,7 @@
     <ClCompile Include="IdentityReader.cpp" />
     <ClCompile Include="IdentityDesk.cpp" />
     <ClCompile Include="IdentityView.cpp" />
+    <ClCompile Include="Introducing.cpp" />
     <ClCompile Include="Joiner.cpp" />
     <ClCompile Include="Joining.cpp" />
     <ClCompile Include="KeyLog.cpp" />
@@ -205,6 +206,7 @@
     <ClCompile Include="VersionCommits.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Introducing.h" />
     <ClInclude Include="Joiner.h" />
     <ClInclude Include="Joining.h" />
     <ClInclude Include="LiftCarrier.h" />

@@ -771,12 +771,24 @@ def write_encoding_samples(_, seeds):
   # A security key's signature is no record of the encodings, so its seeds are here: over a hash of zeros, for a name whose
   # hash is zeros, without extensions and with one (ADR-104).
   client_data = b'{"type":"webauthn.get","challenge":"' + b"A" * 43 + b'","origin":"o","crossOrigin":false}'
+  record = EncodingSamples.RECORDS.index("SecurityKeySignature")
   for name, flags, extensions in (("Plain", 0x05, b""), ("Extended", 0x85, b"\xa1\x61x\x01")):
     authenticator_data = bytes(32) + bytes([flags]) + bytes(4) + extensions
     signature = b"\x01" * 64 + len(authenticator_data).to_bytes(4, "little") + authenticator_data + client_data
-    record = EncodingSamples.RECORDS.index("SecurityKeySignature")
     (seeds / f"SecurityKeySignature{name}.record").write_bytes(bytes([record]) + signature)
-  print(f"RunFuzz: {len(samples)} samples of the canonical encodings and two security key signatures written")
+  # The same entry reads what a security key gives in forms of its own (ADR-146): a signature in DER, whose r has the sign's
+  # zero and whose s is short, and a new credential, whose key is the curve's base point.
+  base_x = bytes.fromhex("6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296")
+  base_y = bytes.fromhex("4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5")
+  cose_key = bytes.fromhex("a5010203262001215820") + base_x + bytes.fromhex("225820") + base_y
+  answers = {"SignatureInDer": b"\x30\x26\x02\x21\x00" + b"\xff" * 32 + b"\x02\x01\x01"}
+  for name, flags, extensions in (("Plain", 0x45, b""), ("WithSecret", 0xC5, b"\xa1\x6bhmac-secret\xf5")):
+    answers[f"NewCredential{name}"] = (bytes(32) + bytes([flags]) + bytes(4) + bytes(16) + (16).to_bytes(2, "big") + b"i" * 16
+                                       + cose_key + extensions)
+  for name, answer in answers.items():
+    (seeds / f"SecurityKey{name}.record").write_bytes(bytes([record]) + answer)
+  print(f"RunFuzz: {len(samples)} samples of the canonical encodings, two security key signatures and {len(answers)} other "
+        "answers of a security key written")
   return True
 
 

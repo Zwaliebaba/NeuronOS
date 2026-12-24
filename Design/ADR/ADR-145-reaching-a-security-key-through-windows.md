@@ -31,16 +31,16 @@ P36 holds to that as follows.
 - **The recovery secret is asked for with the PIN required**, and used only if the answer's signature holds and says that
   the PIN was checked. A security key has another secret that it gives without the PIN, and that one is never used.
 - **A secret never comes with an event's signature.** A security key gives its secret for a key that exists only as
-  part of a signature. So the request for a secret has a challenge of its own, a hash of a kind that no rule accepts
-  for an event or an approval. Once checked, that signature is thrown away.
+  part of a signature. So the request for a secret has a challenge of its own, that no rule accepts for an event or an
+  approval: a fixed text, by [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md). Once checked, that
+  signature is thrown away.
 - **What the key is given is our own hash** of the identity, the recovery key, the root key and the salt (ADR-136).
   Windows would hash it once more, as the web does, unless it is told not to. P36 fixes one of the two, since a lock
   made one way doesn't open the other way.
 - **The secret goes into our own key derivation at once**, and the port wipes its copy and the one Windows gave it.
-- **A version of Windows that can't do this is an error that says so.** The secret needs version 4 of the functions,
-  saying which way the answer came needs version 6, and Microsoft says that they take elliptic-curve keys from Windows
-  11 22H2. The oldest Windows that a port supports is older ([Platform.md](../Platform.md#building-for-a-platform)).
-  There is no way back to another path that nobody sees.
+- **A version of Windows that can't do this is an error that says so.** The secret needs version 4 of the functions, and
+  saying which way the answer came needs version 6. *Which Windows can*, below, says who has them. There is no way back
+  to another path that nobody sees.
 - **Only the port includes `<webauthn.h>`**, as it does every platform header.
 
 ## Alternatives rejected
@@ -60,8 +60,27 @@ P36 holds to that as follows.
   here it can't. It never sees the PIN, which is good. But Windows's window says nothing of the event being signed, so
   the screen has to show that before it.
 - **"The PIN" may be a fingerprint** on a key that has a reader (ADR-104).
-- **Which process asks is open.** The functions want a window to belong to, and the broker has none. Whether they work at
-  all from a confined process has not been tried.
+- **A confined process can't ask**, whatever capability it is given.
+  [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md) proposes a process for it that isn't confined, and
+  has what was tried.
+
+## Which Windows can
+
+Tried on 2026-12-24 on GitHub's machines, with no security key:
+
+| Windows | Version of the functions | What a security key needs |
+|---|---|---|
+| Windows Server 2022, build 20348.6019 | 2 | Missing |
+| Windows Server 2025, build 26100.34034 | 7 | There |
+| Windows 11 25H2 on ARM64, build 26200.10251 | 9 | There |
+
+So a security key can't be used at a machine with Windows Server 2022, though that machine had this month's updates.
+On Windows 11 the oldest version that Microsoft still updates is 24H2, which has the same build number as Windows
+Server 2025. Older ones were not tried. The port asks the functions for their version, and doesn't guess it from the
+build.
+
+On all three, a question from a process that isn't confined brought up Windows's window, and one that named no window
+was refused. The window was still up long after the time given with the question, so the port has to cancel it itself.
 
 ## How it is checked
 
@@ -71,4 +90,4 @@ that it gives the same secret twice and another one for another salt, is shown o
 ([BuildPlan.md](../BuildPlan.md), H2).
 
 What the functions do was read in Microsoft's documentation and its published `webauthn.h` on 2026-12-24. That raw CTAP
-needs administrator rights is from Yubico's technical manual. None of it was run.
+needs administrator rights is from Yubico's technical manual. What was run is under *Which Windows can*.
