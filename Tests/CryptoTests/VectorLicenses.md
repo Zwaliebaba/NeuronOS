@@ -13,8 +13,9 @@ its source. None of this ships: it is in a test suite only.
 - RFC 7748, sections 5.2 and 6.1: X25519, in `X25519Tests.cpp`.
 - RFC 8439, sections 2.3.2, 2.4.2, 2.5.2 and 2.8.2 and appendix A.3: ChaCha20 and Poly1305, in
   `ChaCha20Poly1305Tests.cpp`.
+- RFC 5903, section 8.1: the 256-bit random ECP group, in `P256AgreementTests.cpp`.
 
-Copyright (c) 2015, 2016, 2017 and 2018 IETF Trust and the persons identified as authors of the code. All
+Copyright (c) 2010, 2015, 2016, 2017 and 2018 IETF Trust and the persons identified as authors of the code. All
 rights reserved.
 
 Redistribution and use in source and binary forms, with or without modification, are permitted
@@ -61,6 +62,9 @@ converted from JSON to C++. Its notice:
   `mlkem_768_encaps_test.json` in `MlKem768Vectors.h`, converted in the same way and cut to what is used.
 - `testvectors_v1/ecdsa_secp256r1_sha256_p1363_test.json` at commit cb2308fa39a7, in
   `WycheproofEcdsaP256.h`, converted from JSON to C++ without its comments and flags.
+- `testvectors_v1/ecdh_secp256r1_ecpoint_test.json` at the same commit, in `WycheproofP256Agreement.h`,
+  converted in the same way, with each private key written as 32 bytes, and cut to the cases whose
+  public key is an uncompressed point.
 
 https://github.com/C2SP/wycheproof, under the Apache License, Version 2.0:
 

@@ -23,6 +23,7 @@
     <ClCompile Include="Sha256Tests.cpp" />
     <ClCompile Include="SlhDsaTests.cpp" />
     <ClCompile Include="EcdsaP256Tests.cpp" />
+    <ClCompile Include="P256AgreementTests.cpp" />
     <ClCompile Include="SecurityKeySignatureTests.cpp" />
     <ClCompile Include="HashBasedSigningKeyTests.cpp" />
     <ClCompile Include="PlatformComparisonTests.cpp" />
@@ -49,5 +50,6 @@
     <ClInclude Include="StepRecorder.h" />
     <ClInclude Include="NistEcdsaP256.h" />
     <ClInclude Include="WycheproofEcdsaP256.h" />
+    <ClInclude Include="WycheproofP256Agreement.h" />
   </ItemGroup>
 </Project>

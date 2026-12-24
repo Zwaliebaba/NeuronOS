@@ -351,4 +351,48 @@ bool VerifyEcdsaP256OnPlatform(std::span<const std::uint8_t> _publicKey, std::sp
   return BCryptVerifySignature(key.get(), nullptr, Pointer(_digest), Size(_digest), Pointer(_signature), Size(_signature), 0) >= 0;
 }
 
+PlatformP256Key MakeP256KeyOnPlatform()
+{
+  constexpr std::size_t NUMBER_BYTES = 32;
+  const Algorithm algorithm = OpenAlgorithm(BCRYPT_ECDH_P256_ALGORITHM);
+  BCRYPT_KEY_HANDLE handle = nullptr;
+  Check(BCryptGenerateKeyPair(algorithm.get(), &handle, 256, 0), L"making a P-256 key to agree with");
+  const Key key(handle);
+  Check(BCryptFinalizeKeyPair(key.get(), 0), L"finishing a P-256 key to agree with");
+  // The header, then x, y and the private number.
+  const Bytes blob = ExportKey(key, BCRYPT_ECCPRIVATE_BLOB);
+  Assert::IsTrue(blob.size() == sizeof(BCRYPT_ECCKEY_BLOB) + 3 * NUMBER_BYTES);
+  const auto numbers = blob.begin() + sizeof(BCRYPT_ECCKEY_BLOB);
+  return {.privateKey = Bytes(numbers + 2 * NUMBER_BYTES, blob.end()), .publicKey = Bytes(numbers, numbers + 2 * NUMBER_BYTES)};
+}
+
+Bytes P256AgreeOnPlatform(const PlatformP256Key& _key, std::span<const std::uint8_t> _peerPublicKey)
+{
+  constexpr ULONG NUMBER_BYTES = 32;
+  Assert::IsTrue(_key.privateKey.size() == NUMBER_BYTES && _key.publicKey.size() == 2 * NUMBER_BYTES &&
+                 _peerPublicKey.size() == 2 * NUMBER_BYTES);
+  const Algorithm algorithm = OpenAlgorithm(BCRYPT_ECDH_P256_ALGORITHM);
+  Bytes blob;
+  AppendHeader(blob, BCRYPT_ECCKEY_BLOB{.dwMagic = BCRYPT_ECDH_PRIVATE_P256_MAGIC, .cbKey = NUMBER_BYTES});
+  blob.insert(blob.end(), _key.publicKey.begin(), _key.publicKey.end());
+  blob.insert(blob.end(), _key.privateKey.begin(), _key.privateKey.end());
+  const Key privateKey = ImportKeyPair(algorithm, BCRYPT_ECCPRIVATE_BLOB, blob, 0);
+  blob.clear();
+  AppendHeader(blob, BCRYPT_ECCKEY_BLOB{.dwMagic = BCRYPT_ECDH_PUBLIC_P256_MAGIC, .cbKey = NUMBER_BYTES});
+  blob.insert(blob.end(), _peerPublicKey.begin(), _peerPublicKey.end());
+  const Key publicKey = ImportKeyPair(algorithm, BCRYPT_ECCPUBLIC_BLOB, blob, 0);
+
+  BCRYPT_SECRET_HANDLE handle = nullptr;
+  Check(BCryptSecretAgreement(privateKey.get(), publicKey.get(), &handle, 0), L"agreeing on a secret with P-256");
+  const Secret secret(handle);
+  Bytes shared(NUMBER_BYTES);
+  ULONG byteCount = 0;
+  Check(BCryptDeriveKey(secret.get(), BCRYPT_KDF_RAW_SECRET, nullptr, shared.data(), Size(shared), &byteCount, 0),
+        L"reading the secret of P-256");
+  Assert::IsTrue(byteCount == shared.size());
+  // The platform gives the secret's bytes least significant first, and the curve's encoding has them the other way.
+  std::ranges::reverse(shared);
+  return shared;
+}
+
 } // namespace Neuron::CryptoTests

@@ -97,6 +97,14 @@ code, or instructions no program may use.
 **An ordinary fill with zeros is dropped.** MSVC left all 32 bytes of a secret on the stack when it was
 cleared with `std::array::fill`, and none when a `SecretBytes` was destroyed.
 
+**Multiplying on P-256, since 2026-12-24.** The four operations of `Crypto/P256Agreement.h` are in the list: the
+public key of a scalar, agreeing, blinding a point and unblinding
+([ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md)). Each is run with zeros, which stand for the scalar 1, and with one random secret, because a run is millions of steps;
+the job's limit went from 30 to 40 minutes for them. Before CI saw them they were run in the container under
+Valgrind's memcheck with the secrets marked as undefined, which reports every branch and every address that depends on
+one: built by g++ 13.3 and by clang 18.1, at `-O2` and at `-O3`, each operation has exactly one such branch, the last
+one, on whether the answer was taken or refused. That is the one thing the design lets show.
+
 ## What it doesn't show
 
 - **Other processors.** Our code runs the same instructions on every x64 processor, though the C runtime's
