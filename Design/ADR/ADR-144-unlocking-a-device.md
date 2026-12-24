@@ -2,9 +2,9 @@
 
 **Status:** design only, second version. The owner asked for it on 2026-12-24 and chose what a locked device may still
 do (D20 in the build plan): it receives and stores what is encrypted, and reads nothing and runs nothing. Everything
-else here is a proposal of this ADR. An attack review read the first version and did not pass it
-([What the review changed](#what-the-review-changed)); it has not read this one. **Nothing is built, nothing was run on
-a TPM, and no part of it may be built before the review passes it.** Package P61 builds it.
+else here is a proposal of this ADR. An attack review did not pass the first version and passed this one as a design
+([What the review changed](#what-the-review-changed)). **Nothing is built, nothing was run on
+a TPM, and the code needs a review of its own.** Package P61 builds it.
 
 ## Context
 
@@ -65,6 +65,14 @@ the device and from nothing the device says:
   datacenter.
 - That leaves a node, and a cache device that nobody sits at. The broker refuses to make or to open a lock *by
   itself* anywhere else.
+- **A machine whose lock is not one that its event allows does not join.** At its first start there is no event yet:
+  a machine without a screen makes a lock that opens by itself, and a root key may then add it as interactive or as a
+  home device. Its secrets would lie under a lock that anybody opens. So it refuses the event, says why, and makes
+  new keys under the right lock before it is added (`AskNewKeys`, ADR-125).
+- **A storage node, which has no identity, opens itself.** It holds no key to content
+  ([ADR-082](ADR-082-the-storage-node-and-who-may-use-it.md)), and it would serve nobody after a power failure if
+  somebody had to type a PIN first. If it is ever to become a device, it makes new keys under the lock that its
+  event allows, and it has to stop serving for that anyway.
 
 ### No secret is written before the lock
 
@@ -94,16 +102,29 @@ The device's secrets are kept as one sealed record, the **lock record**, in plac
 - the identity, the device and the certificate's name once more. They also stand in the clear, because a locked
   broker judges the log by them. After unlocking the two copies are compared, and a difference is a refusal.
 
-The record is sealed with ChaCha20-Poly1305 under one random **record key**, and the record key is locked once for
-each **way in**. A lock is built as a lock of the recovery key is
+The record is sealed under one random **record key**, with the cipher for what is stored
+([ADR-038](ADR-038-encrypting-what-is-stored.md)), which takes its nonce from the content. **The record is written
+again whenever a secret in it changes**: when the machine becomes a device, when the working key is renewed. The
+record key stays, because drawing a new one would need every security key that has a lock. Old records stay on the
+disk. With ChaCha20-Poly1305, one key and nonce over two different records would give away the difference of the
+secrets in them, and a machine that was put back can draw the same random bytes twice (ADR-072). With a nonce from the
+content, the same key seals two different records differently, and the same record to the same bytes. The test writes
+the record twice with a generator that repeats.
+
+The record key is locked once for each **way in**. A lock is built as a lock of the recovery key is
 ([ADR-136](ADR-136-the-locked-recovery-key.md)): a kind, a salt, and the record key sealed under HKDF of a secret,
-bound to a label of its own, the identity, the device, the kind and the salt. A secret is tried only against locks of
-the kind it is said to be.
+bound to a label of its own, the name of the machine's signing keys, the kind and the salt. A lock's secret seals one
+record key and nothing else, once. A secret is tried only against locks of the kind it is said to be.
+
+**The record and its locks are bound to the name of the machine's signing keys**, and not to the identity and the
+device: at the first start neither has a name, and the PIN is wiped long before the machine joins. That name is fixed
+from the first start, and the event that adds the device names it. The identity and the device stand inside the
+record once the machine is a device.
 
 | Kind | The secret | Who limits guessing |
 |---|---|---|
 | **1, PIN and chip** | What the chip's **lock key** agrees with a fixed point that the lock holds. The lock key is a P-256 key made in the chip for this lock alone, and its authorization is derived from your PIN | The TPM. Windows sets it to lock after 32 wrong tries and to forget one every 10 minutes |
-| **2, security key after PIN** | What a root security key gives, only after its PIN, for a hash of a label of this use, the identity, the device, the root key and the salt | The security key: a few tries, then it locks itself |
+| **2, security key after PIN** | What a root security key gives, only after its PIN, for a hash of a label of this use, the identity, the machine's signing keys, the root key and the salt | The security key: a few tries, then it locks itself |
 | **3, by itself** | What a lock key without any authorization agrees. Only where the rule above allows | Nobody. It ties the record to the machine and to nothing else |
 | **4, stand-in** | Bytes that a test or the fixture tool made up | Nobody. The screen of such a device says at all times that its lock is a test's |
 
@@ -175,8 +196,9 @@ a chip the standing key is made in it, without authorization, so that it can't b
 certificate it is no item on the signing chain and not in the log.
 
 A locked broker draws a session key as always, and the standing key signs a certificate for it, of a kind of its own.
-A receiver checks the working key's certificate exactly as ADR-074 does, so a device that is suspended, removed or not
-certified anew since a lift gets no session. Then it checks the two certificates above, and the peer is of the kind
+A receiver checks the working key's certificate exactly as ADR-074 does. A device that is suspended or removed gets
+only the session of one message that is [below](#a-suspended-or-removed-device), and one that was not certified anew
+since a lift gets none. Otherwise the receiver checks the two certificates above, and the peer is of the kind
 **`Locked`**, named by its device ([ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md)). No code that
 asks "which device signed this" is handed a `Locked` peer.
 
@@ -210,7 +232,8 @@ of these four has a test.
 - It has bounds of its own on connections, requests and bytes, as each kind has (ADR-124), so it never pushes out a
   device.
 - A standing certificate that lasts longer than 30 days is refused, whatever it says.
-- While a device is connected as `Device`, the same device as `Locked` is refused.
+- While a device is connected as `Device`, the same device as `Locked` is refused, and when a device connects as
+  `Device`, a session that it has as `Locked` ends.
 - **A locked broker answers its own runtime and store four things**: unlocking, how the lock stands, taking a key
   event that a root key signed, and what sync needs. Every other ask ends with detail 278.
 
@@ -228,11 +251,16 @@ can't open any of it, sign anything that counts, suspend a device or approve any
 
 ### A suspended or removed device
 
-- **Your devices tell a `Locked` peer that it is suspended or removed, and then end the session**: the event and what
-  it rests on, and nothing else. Without this the news would not arrive, because nobody makes a session with a device
-  that is known to be suspended (ADR-074, ADR-124). A thief who holds the device sees it too and learns that you
-  noticed. That is the price, as it was for telling a lifted device of its lift (D9), and it is proposed here and not
-  yet the owner's.
+- **Your devices tell a device that it is suspended or removed, whether it comes locked or unlocked.** It is a
+  session in which **nothing is taken** and one message is sent: the event and what it rests on. Then it ends. It has
+  bounds of its own, so such a device pushes out nobody. Without this the news would not arrive, because nobody makes
+  a session with a device that is known to be suspended (ADR-074, ADR-124). On an unlocked device in a thief's hands
+  the news is worth most, because the device locks. A thief who holds the device sees it too and learns that you
+  noticed. That is the price, as it was for telling a lifted device of its lift (D9). **Both halves are one question
+  to the owner, proposed here and not yet answered.**
+- **A device that was lifted while it was locked waits.** Its standing key rests on a working key from before the
+  lift, so it gets no session, as ADR-074 has it. The lift reaches it at its own screen, or after you unlock it, when
+  it comes as `Lifted` (ADR-124) and is certified anew.
 - **Locking on that news is a moment and not a state.** A suspended device can be unlocked with its PIN. Its work is
   held by its cut, which is what a suspension is for. A thief with your phone can suspend every other device of
   yours, and if those then stayed shut, there would be none left at which to lift.
@@ -393,3 +421,10 @@ content, and that the first version failed around it. Nothing was run for the re
 | 10 | A lock for each root key is made when the device is added | It is made at the device, later, and the lock page says while there is none |
 | 11 | | The closed lists, for a `Locked` peer and for a locked broker |
 | 12 | | The condition for stand-in locks of the recovery key |
+
+The second look, at this version, passed it as a design once four more points were in the text, and they are: the
+record's cipher and what happens when it is written again (13), what a lock is bound to before the machine has an
+identity (14), a machine whose lock its event does not allow, and a storage node (15), and the session of one message
+with a suspended device, locked or not (16). **The code needs a review of its own, and no lock of kind 1 may be relied
+on before points 1, 2 and 5 of what has to be tried were tried on a chip.** The lock record is new cryptography, and
+the independent expert reads it before a real secret is in one.
