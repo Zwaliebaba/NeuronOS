@@ -592,6 +592,88 @@ public:
     Judged(ChangeVerdict::Admitted, house, Write(house, CENTER, app));
   }
 
+  /// A change by the laptop that names a certificate nobody ever made, as a device that was taken over can write one.
+  /// Its true key signs the chain above it, so every store takes it.
+  [[nodiscard]] static Bytes WriteUnderNoKey(Household& _house, const Hash256& _object)
+  {
+    Household::Device& laptop = _house.devices[LAPTOP];
+    const Hash256 certificate = std::exchange(laptop.certificateName, Filled(9));
+    Bytes change = Write(_house, LAPTOP, _object);
+    laptop.certificateName = certificate;
+    static_cast<void>(Write(_house, LAPTOP, _house.counter));
+    return change;
+  }
+
+  TEST_METHOD(ReviewARemovedDevicesPublicationIsJudgedInTheEnd)
+  {
+    Household house;
+    const Hash256 app = MakeApp(house);
+    const Bytes change = WriteUnderNoKey(house, app);
+    Judged(ChangeVerdict::NotYet, house, change);
+    house.AddRootEvent(Encoding::RemoveDevice{.device = house.devices[LAPTOP].name, .cut = {}, .heir = {}, .keeps = {}});
+    Judged(ChangeVerdict::Held, house, change);
+  }
+
+  TEST_METHOD(AChangeAboveACutIsHeldWhateverWorkingKeyItNames)
+  {
+    // Below the cut nothing says what it is: the working key could still make it count.
+    Household house;
+    const Bytes below = WriteUnderNoKey(house, house.counter);
+    const Encoding::ItemLink cut = house.chains[LAPTOP].end;
+    const Bytes above = WriteUnderNoKey(house, house.counter);
+    house.AddRootEvent(Encoding::RemoveDevice{.device = house.devices[LAPTOP].name, .cut = cut, .heir = {}, .keeps = {}});
+    Judged(ChangeVerdict::NotYet, house, below);
+    Judged(ChangeVerdict::Held, house, above);
+  }
+
+  TEST_METHOD(AChangeAboveASuspensionIsHeldUntilALiftLetsAWorkingKeyDecide)
+  {
+    const auto check = [](const auto& _accepted, ChangeVerdict _expected)
+    {
+      Household house;
+      const Bytes change = WriteUnderNoKey(house, house.counter);
+      const Encoding::SignedRecord suspension = house.Suspension(CENTER, LAPTOP, {});
+      Books books(house);
+      books.TakeEvent(suspension);
+      Assert::IsTrue(books.identity->authority.JudgeChange(change) == ChangeVerdict::Held);
+      house.Show(suspension);
+      static_cast<void>(
+        house.AddRootEvent(Encoding::LiftSuspension{.device = house.devices[LAPTOP].name, .accepted = _accepted, .reaches = {}}));
+      books.TakeEvent(house.events.back());
+      Assert::IsTrue(books.identity->authority.JudgeChange(change) == _expected);
+    };
+    // After a lift a working key that was certified after it makes its work count, so the key has to be known.
+    check(Encoding::AcceptNothing{}, ChangeVerdict::NotYet);
+    check(Encoding::AcceptEverything{}, ChangeVerdict::NotYet);
+  }
+
+  /// The laptop has a second working key, whose certificate is held and which signed nothing yet. The change names it.
+  TEST_METHOD(ReviewAChangeUnderAKeyThatNeverSignedThatFar)
+  {
+    Household house;
+    Household::Device second = house.devices[LAPTOP];
+    second.workingKey = TestKey(50);
+    house.Certify(second, WALL_START - DAY, WALL_START + 365 * DAY);
+    const auto write = [&]
+    {
+      const Hash256 certificate = std::exchange(house.devices[LAPTOP].certificateName, second.certificateName);
+      Bytes change = Write(house, LAPTOP, house.counter);
+      house.devices[LAPTOP].certificateName = certificate;
+      static_cast<void>(Write(house, LAPTOP, house.counter)); // the first key signs above it
+      return change;
+    };
+    const Bytes below = write();
+    const Encoding::ItemLink cut = house.chains[LAPTOP].end;
+    const Bytes above = write();
+    const Encoding::SignedRecord suspension = house.Suspension(CENTER, LAPTOP, cut);
+    Books books(house);
+    books.Hold(second.certificate);
+    Assert::IsTrue(books.identity->authority.JudgeChange(above) == ChangeVerdict::NotYet);
+    books.TakeEvent(suspension);
+    Assert::IsTrue(books.identity->authority.JudgeChange(below) == ChangeVerdict::NotYet);
+    Assert::IsTrue(books.identity->authority.JudgeChange(above) == ChangeVerdict::Held);
+  }
+
   TEST_METHOD(NoOtherDevicePublishesAnApp)
   {
     for (const auto& [role, isInteractive] : {std::pair(Encoding::DeviceRole::Home, false), std::pair(Encoding::DeviceRole::Cache, true)})
