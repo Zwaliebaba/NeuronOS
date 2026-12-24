@@ -333,12 +333,6 @@ void RuntimeCore::HandleStartup(What _what, const Crypto::Hash256& _name, std::s
     for (Encoding::StartedProgram& program : programs->programs)
     {
       ++number;
-      if (std::ranges::any_of(program.imports,
-                              [](const Encoding::ProgramImport& _import) { return std::holds_alternative<Encoding::ViewImport>(_import); }))
-      {
-        m_views.push_back({.number = number, .program = std::move(program)});
-        continue;
-      }
       const Crypto::Hash256 intent = ProgramIntent(program, number);
       StartProgram(number, intent, std::move(program));
     }
@@ -437,19 +431,6 @@ std::vector<const KeptIntentRecord*> RuntimeCore::KeptIntents() const noexcept
 std::vector<Crypto::Hash256> RuntimeCore::TakeWrittenObjects() noexcept
 {
   return std::exchange(m_writtenObjects, {});
-}
-
-std::vector<Crypto::Hash256> RuntimeCore::AppsWithViews() const noexcept
-{
-  std::vector<Crypto::Hash256> apps;
-  for (const ViewProgram& view : m_views)
-  {
-    if (!std::ranges::contains(apps, view.program.app))
-    {
-      apps.push_back(view.program.app);
-    }
-  }
-  return apps;
 }
 
 bool RuntimeCore::IsStopping() const noexcept
@@ -997,7 +978,16 @@ void RuntimeCore::ReadObject(Serving& _serving) noexcept
 void RuntimeCore::Prepare(Serving& _serving) noexcept
 {
   _serving.stage = Stage::Preparing;
-  _serving.app.emplace(_serving.binding.app, _serving.binding.component, KnownInterfaces(m_settings.interfaces), m_epochKeys);
+  if (_serving.view)
+  {
+    _serving.app.emplace(
+      _serving.binding.app, [interfaces = m_settings.interfaces](const Encoding::AppManifest& _manifest)
+      { return ViewOf(_manifest, interfaces); }, KnownInterfaces(m_settings.interfaces), m_epochKeys);
+  }
+  else
+  {
+    _serving.app.emplace(_serving.binding.app, _serving.binding.component, KnownInterfaces(m_settings.interfaces), m_epochKeys);
+  }
   // Before the app is asked about, which may end the serving.
   Launch(_serving);
   ContinueApp(_serving);
@@ -1037,6 +1027,13 @@ void RuntimeCore::ContinueApp(Serving& _serving) noexcept
   }
   if (const LoadedApp* const app = _serving.app->Loaded())
   {
+    if (_serving.view)
+    {
+      // What this device was given for objects that it has no right to by itself, as a node has none.
+      AskFor(_serving, Neighbor::Broker, Encoding::WriteRuntimeToBroker(Encoding::FindCapabilities{.holder = _serving.call.caller}),
+             What::Capabilities);
+      return;
+    }
     ListTargets(_serving, *app);
     ReadNextTarget(_serving);
   }
@@ -1130,11 +1127,6 @@ std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindProgramImpor
       watch != nullptr && _import.hash == m_settings.interfaces.watch && _import.linkKind == PCode::LinkKind::Splittable)
   {
     return WatchBinding{.object = watch->object, .version = 0, .changeCount = 0, .isNotYetSynced = false, .pendingCount = 0};
-  }
-  if (std::holds_alternative<Encoding::ViewImport>(_handed) && _import.hash == m_settings.interfaces.view &&
-      _import.linkKind == PCode::LinkKind::Splittable)
-  {
-    return ViewBinding{.events = _serving.eventsBefore};
   }
   const auto* object = std::get_if<Encoding::ActiveObjectImport>(&_handed);
   if (object == nullptr || _import.hash != object->interfaceHash || _import.linkKind != PCode::LinkKind::Splittable)
@@ -1256,6 +1248,10 @@ PCode::Detail RuntimeCore::BindInstance(Serving& _serving, const LoadedApp& _app
       {
         binding = BindImport(_serving, _app, component, entry, nextGranted[entry.hash]);
       }
+      else if (_serving.view && link == nullptr && entry.hash == m_settings.interfaces.view)
+      {
+        binding = ViewBinding{.events = _serving.eventsBefore};
+      }
       else if (nextHanded < _serving.program->imports.size())
       {
         binding = BindProgramImport(_serving, _app, component, entry, _serving.program->imports[nextHanded++]);
@@ -1286,7 +1282,7 @@ void RuntimeCore::StartInstanceIfReady(Serving& _serving) noexcept
 {
   const LoadedApp* const app = _serving.app ? _serving.app->Loaded() : nullptr;
   if (_serving.stage != Stage::Preparing || !_serving.isLaunched || !_serving.hasChannel || app == nullptr ||
-      _serving.nextTarget < _serving.targets.size())
+      (_serving.view && !_serving.isHanded) || _serving.nextTarget < _serving.targets.size())
   {
     return;
   }
@@ -1604,7 +1600,7 @@ void RuntimeCore::Finish(Serving& _serving, StoredAnswer _answer) noexcept
   if (isProgram)
   {
     // Nobody called it, so the console is told how it ended (Design/ActiveObjects.md, "What the first stage is made of").
-    const std::string name = "program " + std::to_string(_serving.programNumber);
+    const std::string name = _serving.view ? "the view of an app" : "program " + std::to_string(_serving.programNumber);
     if (isDone && _answer.values.size() >= 4)
     {
       m_outputs.emplace_back(
@@ -1620,7 +1616,7 @@ void RuntimeCore::Finish(Serving& _serving, StoredAnswer _answer) noexcept
   if (id == m_openView)
   {
     m_openView = 0;
-    m_outputs.emplace_back(ViewEnded{_serving.binding.app});
+    m_outputs.emplace_back(ViewEnded{.app = _serving.binding.app, .outcome = _answer.outcome, .detail = _answer.detail});
   }
   const bool isPlain = !isProgram && _serving.programNumber == 0;
   LeaveUnsettledWhatIsOut(_serving);
@@ -1748,6 +1744,11 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
       return;
     }
     _serving.granted = found->capabilities;
+    if (_serving.view)
+    {
+      HandToView(_serving);
+      return;
+    }
     break;
   }
   case What::App:
@@ -2493,7 +2494,8 @@ void RuntimeCore::SendRemote(Serving& _serving) noexcept
   Encoding::SendCall send;
   send.caller = _serving.program ? _serving.program->holder
                                  : Encoding::Principal{.kind = Encoding::PrincipalKind::ActiveObject, .name = _serving.object};
-  send.task = _serving.programTask; // of an active object the broker reads it from the creation
+  send.task =
+    _serving.view ? std::optional(_serving.view->task) : std::nullopt; // of an active object the broker reads it from the creation
   send.receiver = receiver;
   send.capability = remote.capability;
   send.interfaceHash = remote.interfaceHash;

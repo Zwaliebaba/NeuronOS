@@ -318,17 +318,6 @@ public:
                                                  .attempt = PCode::CallAttempt::First}};
     };
     world.StartCaller(); // which is in no task
-    auto programs = Encoding::ReadStartedPrograms(world.kept[Encoding::STARTED_PROGRAMS_NAME]);
-    Assert::IsTrue(programs.has_value() && programs->programs.size() == 1);
-    if (!programs)
-    {
-      return;
-    }
-    Encoding::StartedProgram view = programs->programs[0];
-    view.component = ComponentName(VIEW_COMPONENT);
-    view.imports = {Encoding::ViewImport{}, view.imports[1]};
-    programs->programs.push_back(std::move(view));
-    world.kept[Encoding::STARTED_PROGRAMS_NAME] = Encoding::WriteStartedPrograms(*programs).value_or(std::vector<std::uint8_t>{});
 
     Rig rig(world);
     rig.Run(10 * ONE_SECOND);

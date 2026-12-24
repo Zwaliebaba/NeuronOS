@@ -3,6 +3,7 @@
 #include "BrokerCore/ObjectCreations.h"
 
 #include "Crypto/HashKind.h"
+#include "Encoding/AppManifest.h"
 #include "Encoding/Change.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/SigningChain.h"
@@ -43,7 +44,21 @@ std::optional<std::expected<void, std::uint32_t>> ObjectCreations::Judge(const E
   }
   if (_creation.binding)
   {
-    return refuse(DetailOf(PCode::Detail::BadValue));
+    // What NeuronCore itself reads, such as a task or the workspace, is never an app's to write.
+    const bool isActiveKind = _creation.objectType == Encoding::COUNTER_OBJECT_TYPE || _creation.objectType == Encoding::VALUE_OBJECT_TYPE;
+    if (!isActiveKind || !_creation.owningTask)
+    {
+      return refuse(DetailOf(PCode::Detail::BadValue));
+    }
+    const Encoding::CreateObject* const app = identity.creations.Find(_creation.binding->app);
+    if (app == nullptr)
+    {
+      return _isLast ? std::optional(refuse(DetailOf(Encoding::ServiceDetail::NotHere))) : std::nullopt;
+    }
+    if (app->objectType != Encoding::APP_OBJECT_TYPE)
+    {
+      return refuse(DetailOf(PCode::Detail::BadValue));
+    }
   }
   if (const Crypto::Hash256* decider = DeciderOf(_creation); decider != nullptr && *decider != self)
   {

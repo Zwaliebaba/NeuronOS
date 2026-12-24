@@ -77,7 +77,8 @@ public:
   void OnKeptIntents(std::span<const KeptIntentRecord* const> _records) noexcept;
 
   /// The apps whose view can be opened on this device.
-  void OnAppsWithViews(std::vector<Crypto::Hash256> _apps) noexcept;
+  /// What the core is to open: with it, the objects of the task as they are known now, and what the person chose.
+  [[nodiscard]] ViewToOpen DescribeView(const OpenViewCommand& _command) const noexcept;
   void OnViewShown(ViewShown _shown) noexcept;
   void OnViewEnded(const ViewEnded& _ended) noexcept;
   /// What the core is to do with the view of an app, in order. Taken once, after TakeOutputs.
@@ -180,6 +181,13 @@ private:
   /// Asks the person about the package that is here.
   void AskAboutPackage() noexcept;
   [[nodiscard]] std::vector<Views::PackageObject> ObjectsOfApp(const Crypto::Hash256& _app) const noexcept;
+  /// The active objects among those a task owns, as their creations have them.
+  [[nodiscard]] std::vector<ViewObject> ActiveObjectsOf(const Views::ShownTask& _task) const noexcept;
+  [[nodiscard]] const ViewChoices& ChoicesFor(const Crypto::Hash256& _task, const Crypto::Hash256& _app) const noexcept;
+  /// The views that the apps of a task have.
+  [[nodiscard]] std::vector<Views::ShownView> ViewsIn(const Views::ShownTask& _task) const noexcept;
+  void PickForView(const Views::PickForViewWish& _wish) noexcept;
+  void MakeForView(const Views::MakeForViewWish& _wish) noexcept;
   /// An app that was published here for the first time joins its task.
   void ListApp(const Crypto::Hash256& _app, const Crypto::Hash256& _task, bool _isNew) noexcept;
   /// How much of an object is known here, once it was opened.
@@ -239,7 +247,8 @@ private:
   ObjectReader m_reader;
   Views::WorkspaceView m_view;
   AppFrame m_app;
-  std::vector<Crypto::Hash256> m_appsWithViews;
+  /// What the person chose for the view of an app, by the task and the app. It is kept until the runtime ends (ADR-128).
+  std::map<std::pair<Crypto::Hash256, Crypto::Hash256>, ViewChoices> m_viewChoices;
   Views::ShownWorkspace m_shown;
   Views::Room m_room;
 

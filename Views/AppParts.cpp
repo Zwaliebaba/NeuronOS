@@ -44,6 +44,17 @@ const ShownApp* FindApp(const ShownWorkspace& _workspace, const Crypto::Hash256&
   return found != _workspace.apps.end() ? &*found : nullptr;
 }
 
+const ShownView* FindView(const ShownTask& _task, const Crypto::Hash256& _app) noexcept
+{
+  const auto found = std::ranges::find(_task.views, _app, &ShownView::app);
+  return found != _task.views.end() ? &*found : nullptr;
+}
+
+bool CanBeOpened(const ShownView& _view) noexcept
+{
+  return _view.isFit && std::ranges::all_of(_view.needs, [](const ShownViewNeed& _need) { return _need.object.has_value(); });
+}
+
 bool MayPublishHere(const ShownWorkspace& _workspace) noexcept
 {
   return std::ranges::any_of(_workspace.devices,
@@ -151,7 +162,8 @@ std::int32_t WorkspaceView::DrawApps(ListMaker& _maker, const ShownWorkspace& _w
   {
     const std::string names = NamesOf(_workspace, app);
     const std::string words = names.empty() ? Filled("App {}", {ShortWords(app)}) : names;
-    if (std::ranges::contains(_workspace.appsToOpen, app))
+    const ShownView* const view = FindView(_task, app);
+    if (view != nullptr && CanBeOpened(*view))
     {
       const bool isOpen = m_app == app;
       ButtonRow row(_maker, MARGIN, y, _width);
@@ -164,12 +176,72 @@ std::int32_t WorkspaceView::DrawApps(ListMaker& _maker, const ShownWorkspace& _w
       _maker.Line(words, MARGIN, y, _width, TEXT);
       y += 24;
     }
+    if (view != nullptr)
+    {
+      y = DrawNeeds(_maker, _workspace, _task, *view, y, _width);
+    }
     if (const ShownApp* known = FindApp(_workspace, app))
     {
       y = DrawVersions(_maker, _workspace, *known, y, _width);
     }
   }
   return DrawPackage(_maker, _workspace, _task.task, y, _width);
+}
+
+std::int32_t WorkspaceView::DrawNeeds(ListMaker& _maker, const ShownWorkspace& _workspace, const ShownTask& _task, const ShownView& _view,
+                                      std::int32_t _y, std::int32_t _width) noexcept
+{
+  std::int32_t y = _y;
+  const auto say = [&](std::string_view _words) { y += _maker.Paragraph(_words, MARGIN, y, _width, TEXT) + 8; };
+  if (!_view.isFit)
+  {
+    say("It has something to show, but asks for what no view can have, so it can’t be opened. Its maker has to mend that.");
+    return y;
+  }
+  for (const ShownViewNeed& need : _view.needs)
+  {
+    const bool isWriting = std::ranges::contains(need.shape.operations, PCode::OperationKind::Write);
+    if (need.fitting.empty())
+    {
+      if (!need.isOwn)
+      {
+        say(Filled("To open it, it needs another app’s object, and this task has none of that kind:\n{}", {LongWords(need.shape.hash)}));
+      }
+      else if (!need.canBeMade)
+      {
+        say(_task.isDecidedHere
+              ? std::string("To open it, it needs an object of its own, and this task has none. One can’t be made by a press.")
+              : Filled("To open it, it needs an object of its own, and this task has none. Make one at {}, which decides this task.",
+                       {DeviceWords(_workspace, _task.decidedBy)}));
+      }
+      else
+      {
+        say("To open it, it needs an object of its own to keep things in, and this task has none. It will run on your devices, and on no "
+            "node.");
+        ButtonRow row(_maker, MARGIN, y, _width);
+        row.Add({.control = Control::MakeForView, .first = need.shape.hash, .second = _view.app}, "Make one");
+        y = row.Below() + 4;
+      }
+      continue;
+    }
+    if (need.isOwn && need.fitting.size() == 1)
+    {
+      continue; // there is nothing to choose
+    }
+    say(need.isOwn ? "This task has more than one of its objects. Choose the one it opens:"
+                   : Filled("It asks for another app’s object. It can {}. Choose which:",
+                            {isWriting ? "read and change things there" : "only read there"}));
+    ButtonRow picks(_maker, MARGIN, y, _width);
+    for (const Crypto::Hash256& object : need.fitting)
+    {
+      const auto shown = std::ranges::find(_task.objects, object, &ShownObject::object);
+      picks.Add({.control = Control::PickForView, .first = object, .second = _view.app},
+                shown != _task.objects.end() ? ObjectWords(_workspace, *shown) : Filled("Object {}", {ShortWords(object)}),
+                need.object == object ? ButtonLook::Main : ButtonLook::Plain);
+    }
+    y = picks.Below() + 4;
+  }
+  return y;
 }
 
 std::int32_t WorkspaceView::DrawVersions(ListMaker& _maker, const ShownWorkspace& _workspace, const ShownApp& _app, std::int32_t _y,
@@ -361,6 +433,19 @@ bool WorkspaceView::ActOnPackage(const Target& _target) noexcept
     return true;
   case Control::PickNewApp:
     m_wish = PickAppWish{};
+    return true;
+  case Control::PickForView:
+    if (m_task)
+    {
+      m_app.reset(); // it is another run from now on
+      m_wish = PickForViewWish{.task = *m_task, .app = _target.second, .object = _target.first};
+    }
+    return true;
+  case Control::MakeForView:
+    if (m_task)
+    {
+      m_wish = MakeForViewWish{.task = *m_task, .app = _target.second, .interfaceHash = _target.first};
+    }
     return true;
   case Control::OfferVersion:
     if (m_task)

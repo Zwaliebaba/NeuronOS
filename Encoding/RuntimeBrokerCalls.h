@@ -157,7 +157,8 @@ struct OwnerAsks
 
 /// Creates an object, which has no content yet. The broker makes the change, whose hash is the object's name. Nothing is
 /// created that this device could not write: a merge object, or one that this device decides or writes. A task is always
-/// decided by one device. No active object is created this way, since a binding comes with an app (Encoding/Change.h).
+/// decided by one device. An active object is made for a task and is bound to an app that is known here. That its
+/// component is one the app published is judged whenever it is run (ADR-097), not here.
 struct CommitCreation
 {
   CreateObject creation;

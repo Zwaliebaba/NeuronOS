@@ -54,6 +54,8 @@ enum class Control : std::uint8_t
   Remove,
   OpenApp, // the app `first` in the task `second`
   CloseApp,
+  PickForView, // the object `first` for the view of the app `second`
+  MakeForView, // an object with the interface `first` for the app `second`
   AppFrame,
   OpenBackup,
   BackUpNow,

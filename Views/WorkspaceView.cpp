@@ -565,9 +565,9 @@ std::int32_t WorkspaceView::DrawTask(ListMaker& _maker, const ShownWorkspace& _w
 
   // Before the objects: what someone opens a task for is mostly in here, and a frame below them is out of sight.
   y = DrawApps(_maker, _workspace, _task, y, _width);
-  if (m_app && std::ranges::contains(_task.apps, *m_app) && std::ranges::contains(_workspace.appsToOpen, *m_app))
+  if (const ShownView* open = m_app ? FindView(_task, *m_app) : nullptr; open != nullptr && CanBeOpened(*open))
   {
-    const Target frame{.control = Control::AppFrame, .first = *m_app, .second = _task.task};
+    const Target frame{.control = Control::AppFrame, .first = open->app, .second = _task.task};
     _maker.Fill(Units(MARGIN, y, _width, FRAME_HEIGHT), 0, Palette::CARD);
     _maker.Border(Units(MARGIN - 1, y - 1, _width + 2, FRAME_HEIGHT + 2), 0, Palette::QUIET);
     _maker.Begin(frame, Units(MARGIN, y, _width, FRAME_HEIGHT), Plain(Drawing::Role::Group, "An app", ItemState::CLIPS));
@@ -1547,6 +1547,8 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
   case Control::PickApp:
   case Control::PickNewApp:
   case Control::OfferVersion:
+  case Control::PickForView:
+  case Control::MakeForView:
   case Control::AppFrame:
   case Control::Approve:
   case Control::Decline:

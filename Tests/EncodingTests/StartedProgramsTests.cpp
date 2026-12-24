@@ -24,7 +24,7 @@ using Encoding::StartedPrograms;
              .holder = {.kind = Encoding::PrincipalKind::Device, .name = Name(0x11)},
              .arguments = {0x61, 0x62},
              .imports = {Encoding::ConsoleImport{}, Encoding::ActiveObjectImport{.capability = capability, .interfaceHash = Name(0x71)},
-                         Encoding::WatchImport{.object = Name(0x74)}, Encoding::ViewImport{}}}}};
+                         Encoding::WatchImport{.object = Name(0x74)}}}}};
 }
 
 } // namespace

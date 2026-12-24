@@ -29,6 +29,7 @@
     <ClCompile Include="RuntimeCore.cpp" />
     <ClCompile Include="RuntimeProgram.cpp" />
     <ClCompile Include="RuntimeRecords.cpp" />
+    <ClCompile Include="ViewHanding.cpp" />
     <ClCompile Include="WorkspaceHost.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -56,6 +57,7 @@
     <ClInclude Include="RuntimeCore.h" />
     <ClInclude Include="RuntimeProgram.h" />
     <ClInclude Include="RuntimeRecords.h" />
+    <ClInclude Include="ViewHanding.h" />
     <ClInclude Include="WorkspaceHost.h" />
   </ItemGroup>
 </Project>

@@ -469,7 +469,7 @@ bool RuntimeProgram::CarryOutViews() noexcept
   {
     if (const auto* open = std::get_if<OpenViewCommand>(&command))
     {
-      m_core.OpenView(open->app, open->task, open->widthSteps, open->heightSteps, Now());
+      m_core.OpenView(m_workspace.DescribeView(*open), Now());
     }
     else if (auto* event = std::get_if<ViewEvent>(&command))
     {
@@ -494,7 +494,6 @@ bool RuntimeProgram::CarryOutputs() noexcept
       m_workspace.OnWrittenHere(object);
     }
     m_workspace.OnKeptIntents(m_core.KeptIntents());
-    m_workspace.OnAppsWithViews(m_core.AppsWithViews());
     if (const auto latencies = m_core.TakeMeasuredLatencies(); !latencies.empty())
     {
       m_workspace.OnMeasuredLatencies(latencies, Now());

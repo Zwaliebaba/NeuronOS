@@ -5,6 +5,7 @@
 #pragma once
 
 #include "Crypto/Hash256.h"
+#include "Encoding/AppManifest.h"
 #include "PCode/ComponentShape.h"
 #include "RuntimeServiceCore/AppSurvey.h"
 #include "RuntimeServiceCore/CallBook.h"
@@ -13,6 +14,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <set>
 #include <span>
 #include <vector>
@@ -29,6 +31,8 @@ public:
   AppShelf& operator=(const AppShelf&) = delete;
 
   [[nodiscard]] const std::vector<Views::ShownApp>& Shown() const noexcept;
+  /// What the version says that runs, as far as is known. Where two were published apart, that is the last they both follow.
+  [[nodiscard]] const Encoding::AppManifest* ManifestOf(const Crypto::Hash256& _app) const noexcept;
 
   /// Reads them, from now on whenever there is a reason to.
   void Begin() noexcept;
@@ -54,6 +58,7 @@ private:
   AppSurvey m_survey;
   std::set<Crypto::Hash256> m_apps;
   std::vector<Views::ShownApp> m_shown;
+  std::map<Crypto::Hash256, Encoding::AppManifest> m_manifests;
   bool m_isOn = false;
   bool m_isLooking = false;
   bool m_isStale = false;            // something changed while they were read

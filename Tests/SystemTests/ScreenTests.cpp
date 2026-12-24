@@ -257,6 +257,41 @@ const FixtureCore::FixtureState& WithARecovery()
   return Held(PackCore::PackApp({.name = "Hello", .mark = mark, .version = _version}, std::array{COMPONENT}));
 }
 
+/// The smallest thing that counts for a view: the demonstrator's own interface, with nothing behind it but its counter.
+constexpr std::string_view COUNT_SOURCE = R"c(#include <stdint.h>
+#include "Nc/NcCounter.h"
+#include "Tally/Tally.h"
+NcResult TallyRecord(Tally* _tally, uint64_t _waitNanoseconds, int64_t _amount, int64_t* _outValue, uint32_t* _outIsOwed)
+{
+  (void)_tally;
+  (void)_waitNanoseconds;
+  *_outIsOwed = 0;
+  const NcResult result = NcCounterAdd(NC_IMPORT(NcCounter), _amount);
+  return result.outcome != NcOutcomeDone ? result : NcCounterRead(NC_IMPORT(NcCounter), _outValue);
+}
+NcResult TallyRead(Tally* _tally, uint64_t _waitNanoseconds, int64_t* _outValue)
+{
+  (void)_tally;
+  (void)_waitNanoseconds;
+  return NcCounterRead(NC_IMPORT(NcCounter), _outValue);
+}
+)c";
+
+/// A package of an app with something to show: the board, and what counts for it unless the board comes alone.
+[[nodiscard]] std::vector<std::uint8_t> PackageOfBoard(std::string_view _name, bool _isAlone)
+{
+  static const std::vector<std::uint8_t> COUNT =
+    CompileApp("Count", std::array{WrittenSource{.name = "Apps/Count/Count.c", .text = COUNT_SOURCE}});
+  Crypto::Hash256 mark{};
+  mark.fill(_isAlone ? 0x5C : 0x5B);
+  std::vector<std::vector<std::uint8_t>> components{Demonstrator().board};
+  if (!_isAlone)
+  {
+    components.push_back(COUNT);
+  }
+  return Held(PackCore::PackApp({.name = std::string(_name), .mark = mark, .version = 1}, components));
+}
+
 /// Windows that hold a whole task. Which of its objects comes first follows from their names, and those from the apps'
 /// code, so in a lower window it would depend on them what is seen without scrolling.
 SimulatedPlatform::SimulationSettings WithTallWindows()
@@ -527,10 +562,14 @@ struct Desk
   /// Up to the moment it is there and waits.
   void HandInHello(Side _side, std::uint64_t _version)
   {
+    HandInPackage(_side, PackageOfHello(_version));
+  }
+  void HandInPackage(Side _side, const std::vector<std::uint8_t>& _package)
+  {
     pair.Simulation().RunFor(15 * SECOND); // between two doors
     Press(_side, "Bring in an app");
     Await(_side, "The door is open for five minutes");
-    Assert::IsTrue(pair.HandIn(_side, PackageOfHello(_version)) == AppPackage::HAND_IN_DONE);
+    Assert::IsTrue(pair.HandIn(_side, _package) == AppPackage::HAND_IN_DONE);
     Await(_side, "An app is here and waits for you");
     pair.Simulation().RunFor(3 * SECOND);
   }
@@ -909,7 +948,7 @@ public:
     desk.AwaitGone(Side::Edge, "Allow it", ScreenLayer::App);
     desk.pair.Simulation().RunFor(10 * SECOND);
     Assert::IsTrue(desk.pair.HasSaid(Side::Edge, "impostor: closed"));
-    Assert::IsTrue(desk.pair.HasSaid(Side::Edge, "program 1 did not run to its end"), L"it goes on after it was closed");
+    Assert::IsTrue(desk.pair.HasSaid(Side::Edge, "the view of an app did not run to its end"), L"it goes on after it was closed");
     Assert::IsFalse(desk.Sees(Side::Edge, "Allow it", ScreenLayer::App), L"a closed app shows something");
   }
 
@@ -1195,6 +1234,67 @@ public:
     {
       desk.Await(side, "Calls itself “Hello”, version 1");
     }
+  }
+
+  TEST_METHOD(AnAppThatWasBroughtInMakesItsObjectAndShowsTheSameOnBothScreens)
+  {
+    Desk desk(43);
+    desk.CreateTask(Side::Center, "Count the birds");
+    desk.Await(Side::Edge, "Count the birds");
+    desk.Press(Side::Edge, "Count the birds");
+    desk.HandInPackage(Side::Center, PackageOfBoard("Birds", false));
+    desk.Press(Side::Center, "Look at it …");
+    desk.Agree(Side::Center, "Bring in an app?", "Bring it in");
+    for (const Side side : BOTH_SIDES)
+    {
+      desk.Await(side, "To open it, it needs an object of its own");
+      Assert::IsFalse(desk.Sees(side, "Open App"), L"it can't be opened with nothing to count in");
+    }
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    // The center decides the task, so it is the one that says where its objects run.
+    Assert::IsFalse(desk.Sees(Side::Edge, "It will run on your devices"));
+    desk.Press(Side::Center, "Make one");
+    for (const Side side : BOTH_SIDES)
+    {
+      desk.Await(side, "Open App");
+    }
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    for (const Side side : BOTH_SIDES)
+    {
+      desk.PressLike(side, "Open App");
+      desk.Await(side, "The tally is 0", ScreenLayer::App);
+    }
+    desk.Press(Side::Edge, "Record 1", ScreenLayer::App);
+    desk.Await(Side::Center, "The tally is 1", ScreenLayer::App);
+    desk.Press(Side::Center, "Record 1", ScreenLayer::App);
+    desk.Await(Side::Edge, "The tally is 2", ScreenLayer::App);
+  }
+
+  TEST_METHOD(AViewReachesAnotherAppsObjectOnlyWhereItWasChosen)
+  {
+    Desk desk(44, Desk::WithBoards{});
+    desk.Await(Side::Edge, "Open App");
+    desk.HandInPackage(Side::Edge, PackageOfBoard("Stranger", true));
+    desk.Press(Side::Edge, "Look at it …");
+    desk.Agree(Side::Edge, "Bring in an app?", "Bring it in");
+    desk.Await(Side::Edge, "It asks for another app’s object. It can read and change things there");
+    const auto opened = desk.Seen(Side::Edge, "Open App");
+    Assert::AreEqual(std::size_t{1}, opened.size(), L"it can be opened before anybody chose what it reaches");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    desk.PressLike(Side::Edge, "Active object");
+    Assert::IsTrue(desk.pair.Simulation().RunUntil([&] { return desk.Seen(Side::Edge, "Open App").size() == 2; }, SEEN_NANOSECONDS_MAX));
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    for (const DescribedItem& item : desk.Seen(Side::Edge, "Open App"))
+    {
+      if (item.name != opened.front().name)
+      {
+        desk.Press(Side::Edge, item.name);
+        break;
+      }
+    }
+    desk.Await(Side::Edge, "The tally is 0", ScreenLayer::App);
+    desk.Press(Side::Edge, "Record 1", ScreenLayer::App);
+    desk.Await(Side::Edge, "The tally is 1", ScreenLayer::App);
   }
 
   TEST_METHOD(VersionsThatCameInApartAreShownBesideEachOtherUntilOneIsChosen)

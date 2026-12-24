@@ -63,6 +63,11 @@ struct ActiveBinding
   bool operator==(const ActiveBinding&) const = default;
 };
 
+/// The types of active objects that the runtime makes (ADR-128): one that counts and merges, and one whose value a device
+/// decides.
+inline constexpr std::uint32_t COUNTER_OBJECT_TYPE = 1;
+inline constexpr std::uint32_t VALUE_OBJECT_TYPE = 2;
+
 /// The type of a task's object (ADR-087). Its order of writes on the device that decides it is the task's effects
 /// journal, and calls to it are served by that device's broker (ADR-088).
 inline constexpr std::uint32_t TASK_OBJECT_TYPE = 3;

@@ -73,8 +73,9 @@ holds the guess to the letters there are, and `Screen` checks the question itsel
 - **The runtime reads the workspace as it reads an app's object**, with the broker's verdict on every change. Nothing that
   isn't admitted is shown as if it were.
 - **It creates objects through a new call to the broker**, `CommitCreation`, which makes the change, signs and commits it.
-  The broker creates nothing this device could not write: a merge object, or one this device decides. It creates no active
-  object this way, since a binding comes with an app.
+  The broker creates nothing this device could not write: a merge object, or one this device decides. An active
+  object it creates only for a task, bound to an app that is known here
+  ([ADR-128](ADR-128-the-view-of-an-app-you-publish.md)).
 - **The first workspace is made at the first thing that has to be put in one**, and not at start. A device that has just
   been added would otherwise make a second before it has heard of the first.
 - **There can still be two, made apart.** All are shown as one. What is new goes to one that every device picks alike: one
@@ -92,9 +93,9 @@ holds the guess to the letters there are, and `Screen` checks the question itsel
 long as it is told to. `Apps/Nc/NcDraw.h` writes a list in C. `Apps/Board` is the first app with a view: it shows the
 demonstrator's tally and records one more.
 
-- **A view is a program that is started when you open its app**, and not when the runtime starts. It is one that is handed
-  `NcView` in the installation's record of programs (`Encoding/StartedPrograms.h`), so what it may reach is in that record
-  like any program's. **Each opening is a run of its own**, with an intent of its own: it doesn't take up the writes of the
+- **A view is a program that is started when you open its app**, and not when the runtime starts. It is found in what the
+  app published, and what it may reach is worked out from there and from the task
+  ([ADR-128](ADR-128-the-view-of-an-app-you-publish.md)). **Each opening is a run of its own**, with an intent of its own: it doesn't take up the writes of the
   last one, as a program that is started again does ([ADR-060](ADR-060-the-runtime-service.md)). What a view has to keep
   is in objects.
 - **One view is open at a time, in the task it belongs to.** Opening another task closes it. Every call it makes states

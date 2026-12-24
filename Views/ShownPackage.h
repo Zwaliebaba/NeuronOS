@@ -186,6 +186,28 @@ struct ShownApp
   bool operator==(const ShownApp&) const = default;
 };
 
+/// A kind of object that the view of an app asks for (ADR-128).
+struct ShownViewNeed
+{
+  PCode::InterfaceShape shape;
+  bool isOwn = false;                    // of the same app, else another's
+  bool canBeMade = false;                // here, by a press
+  std::vector<Crypto::Hash256> fitting;  // the objects of the task that it can have
+  std::optional<Crypto::Hash256> object; // the one it gets
+
+  bool operator==(const ShownViewNeed&) const = default;
+};
+
+/// An app of a task that has something to show there.
+struct ShownView
+{
+  Crypto::Hash256 app{};
+  bool isFit = true; // else it asks for what no view can have
+  std::vector<ShownViewNeed> needs;
+
+  bool operator==(const ShownView&) const = default;
+};
+
 struct ShownPackage
 {
   Crypto::Hash256 task{};

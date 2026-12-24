@@ -71,6 +71,12 @@ const std::vector<Views::ShownApp>& AppShelf::Shown() const noexcept
   return m_shown;
 }
 
+const Encoding::AppManifest* AppShelf::ManifestOf(const Crypto::Hash256& _app) const noexcept
+{
+  const auto found = m_manifests.find(_app);
+  return found != m_manifests.end() ? &found->second : nullptr;
+}
+
 void AppShelf::Begin() noexcept
 {
   m_isOn = true;
@@ -156,12 +162,21 @@ void AppShelf::Take(const SurveyedApps& _found) noexcept
 {
   std::vector<Views::ShownApp> shown;
   shown.reserve(_found.apps.size());
+  std::map<Crypto::Hash256, Encoding::AppManifest> manifests;
   for (const SurveyedApp& app : _found.apps)
   {
     shown.push_back(ShownOf(app, m_known));
+    // Those that are not followed stand in line with all others, and the last of them is before the ones that are.
+    const bool isOne = std::ranges::count(app.versions, true, &SurveyedVersion::isFollowed) == 1;
+    const auto running = std::ranges::find_last(app.versions, isOne, &SurveyedVersion::isFollowed);
+    if (!running.empty())
+    {
+      manifests.emplace(app.app, running.front().manifest);
+    }
   }
-  if (shown != m_shown)
+  if (shown != m_shown || manifests != m_manifests)
   {
+    m_manifests = std::move(manifests);
     m_shown = std::move(shown);
     m_onChanged();
   }

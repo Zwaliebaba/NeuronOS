@@ -92,6 +92,7 @@ struct ShownTask
   Crypto::Hash256 decidedBy{};
   std::vector<ShownObject> objects;
   std::vector<Crypto::Hash256> apps;
+  std::vector<ShownView> views; // of those that have one
   std::vector<ShownState> states;
 
   bool operator==(const ShownTask&) const = default;
@@ -217,8 +218,7 @@ struct ShownMachine
 
 struct ShownWorkspace
 {
-  bool isLoaded = false;                   // all that this device has of it was read once
-  std::vector<Crypto::Hash256> appsToOpen; // those with a view that can be opened here
+  bool isLoaded = false; // all that this device has of it was read once
   std::vector<ShownTask> tasks;
   std::vector<ShownName> names; // in the order of their bytes
   std::vector<ShownDevice> devices;
@@ -246,6 +246,10 @@ struct ShownWorkspace
 
 [[nodiscard]] const ShownApp* FindApp(const ShownWorkspace& _workspace, const Crypto::Hash256& _app) noexcept;
 /// Whether an app may be brought in or published at this device: one that keeps all your work and that you sit at.
+/// The view of an app in a task, where it has one there.
+[[nodiscard]] const ShownView* FindView(const ShownTask& _task, const Crypto::Hash256& _app) noexcept;
+/// Whether there is everything that it asks for.
+[[nodiscard]] bool CanBeOpened(const ShownView& _view) noexcept;
 [[nodiscard]] bool MayPublishHere(const ShownWorkspace& _workspace) noexcept;
 
 // ── In words ──

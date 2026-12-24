@@ -239,13 +239,30 @@ struct OfferVersionWish
   bool operator==(const OfferVersionWish&) const = default;
 };
 
+/// What a view is handed for one interface, in this task and until NeuronCore stops.
+struct PickForViewWish
+{
+  Crypto::Hash256 task{};
+  Crypto::Hash256 app{};
+  Crypto::Hash256 object{};
+  bool operator==(const PickForViewWish&) const = default;
+};
+/// Make an object of the app itself, which its view needs.
+struct MakeForViewWish
+{
+  Crypto::Hash256 task{};
+  Crypto::Hash256 app{};
+  Crypto::Hash256 interfaceHash{};
+  bool operator==(const MakeForViewWish&) const = default;
+};
+
 using WorkspaceWish =
   std::variant<CreateTaskWish, SetGoalWish, FinishWish, GiveNameWish, ClearNameWish, MarkSensitiveWish, HostWish, StopHostingWish,
                SuspendWish, LiftWish, RemoveWish, BackUpNowWish, ForgetNodeWish, IntroduceNodeWish, ConfirmNodeWish, StopAddingWish,
                OpenServingWish, TypeDeviceCodeWish, GiveRoomWish, EndServingWish, StopServingWish, JoinWish, ConfirmJoinWish,
                StopJoiningWish, MakeNewKeysWish, OpenPairingWish, TypeJoinCodeWish, AddDeviceWish, EndPairingWish, ContinueFromBackupWish,
                OpenRecoveryKeyWish, LockRecoveryKeyWish, CloseRecoveryKeyWish, BringInAppWish, DropPackageWish, LookAtPackageWish,
-               PickAppWish, OfferVersionWish>;
+               PickAppWish, OfferVersionWish, PickForViewWish, MakeForViewWish>;
 
 struct WorkspacePicture
 {
@@ -311,6 +328,9 @@ private:
   /// The apps of a task, and the one that is being brought into it.
   [[nodiscard]] std::int32_t DrawApps(ListMaker& _maker, const ShownWorkspace& _workspace, const ShownTask& _task, std::int32_t _y,
                                       std::int32_t _width) noexcept;
+  /// What the view of an app lacks here, or could have instead.
+  [[nodiscard]] static std::int32_t DrawNeeds(ListMaker& _maker, const ShownWorkspace& _workspace, const ShownTask& _task,
+                                              const ShownView& _view, std::int32_t _y, std::int32_t _width) noexcept;
   [[nodiscard]] static std::int32_t DrawVersions(ListMaker& _maker, const ShownWorkspace& _workspace, const ShownApp& _app, std::int32_t _y,
                                                  std::int32_t _width) noexcept;
   [[nodiscard]] static std::int32_t DrawPackage(ListMaker& _maker, const ShownWorkspace& _workspace, const Crypto::Hash256& _task,

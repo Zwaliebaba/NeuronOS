@@ -316,16 +316,133 @@ void WorkspaceHost::OnKeptIntents(std::span<const KeptIntentRecord* const> _reco
   }
 }
 
-void WorkspaceHost::OnAppsWithViews(std::vector<Crypto::Hash256> _apps) noexcept
+ViewToOpen WorkspaceHost::DescribeView(const OpenViewCommand& _command) const noexcept
 {
-  if (_apps != m_appsWithViews)
+  ViewToOpen view{.app = _command.app,
+                  .task = _command.task,
+                  .device = ThisDevice() != nullptr ? ThisDevice()->device : Crypto::Hash256{},
+                  .objects = {},
+                  .chosen = ChoicesFor(_command.task, _command.app),
+                  .widthSteps = _command.widthSteps,
+                  .heightSteps = _command.heightSteps};
+  if (const Views::ShownTask* const task = Views::FindTask(m_shown, _command.task))
   {
-    m_appsWithViews = std::move(_apps);
-    if (m_hasStarted)
+    view.objects = ActiveObjectsOf(*task);
+  }
+  return view;
+}
+
+std::vector<ViewObject> WorkspaceHost::ActiveObjectsOf(const Views::ShownTask& _task) const noexcept
+{
+  std::vector<ViewObject> objects;
+  for (const Views::ShownObject& object : _task.objects)
+  {
+    const ReadObjectState* const state = m_reader.StateOf(object.object);
+    // A list of yours can name any object. The object's own creation says whose it is, and that is what counts.
+    if (state != nullptr && state->creation && state->creation->binding && state->creation->owningTask == _task.task)
     {
-      Gather();
+      objects.push_back({.object = object.object, .binding = *state->creation->binding});
     }
   }
+  return objects;
+}
+
+const ViewChoices& WorkspaceHost::ChoicesFor(const Crypto::Hash256& _task, const Crypto::Hash256& _app) const noexcept
+{
+  static const ViewChoices NONE;
+  const auto found = m_viewChoices.find({_task, _app});
+  return found != m_viewChoices.end() ? found->second : NONE;
+}
+
+std::vector<Views::ShownView> WorkspaceHost::ViewsIn(const Views::ShownTask& _task) const noexcept
+{
+  std::vector<Views::ShownView> views;
+  const ProvidedInterfaces interfaces = StandardInterfaces();
+  const Encoding::KnownDevice* const self = ThisDevice();
+  const std::vector<ViewObject> objects = ActiveObjectsOf(_task);
+  for (const Crypto::Hash256& app : _task.apps)
+  {
+    const Encoding::AppManifest* const manifest = m_shelf.ManifestOf(app);
+    const auto plan = manifest != nullptr ? PlanView(*manifest, app, objects, ChoicesFor(_task.task, app), interfaces) : std::nullopt;
+    if (!plan)
+    {
+      continue;
+    }
+    Views::ShownView view{.app = app, .isFit = plan->isFit, .needs = {}};
+    for (const ViewNeed& need : plan->needs)
+    {
+      view.needs.push_back({.shape = need.shape,
+                            .isOwn = need.exporter.has_value(),
+                            .canBeMade = self != nullptr && _task.isDecidedHere && need.exporter &&
+                                         ObjectFor(*manifest, app, *need.exporter, need.shape.hash, _task.task, self->device, interfaces),
+                            .fitting = need.fitting,
+                            .object = need.object});
+    }
+    views.push_back(std::move(view));
+  }
+  return views;
+}
+
+void WorkspaceHost::PickForView(const Views::PickForViewWish& _wish) noexcept
+{
+  const Views::ShownTask* const task = Views::FindTask(m_shown, _wish.task);
+  if (task == nullptr)
+  {
+    return;
+  }
+  const std::vector<ViewObject> objects = ActiveObjectsOf(*task);
+  if (const auto found = std::ranges::find(objects, _wish.object, &ViewObject::object); found != objects.end())
+  {
+    m_viewChoices[{_wish.task, _wish.app}].insert_or_assign(found->binding.exportedInterface, _wish.object);
+    Gather();
+  }
+}
+
+void WorkspaceHost::MakeForView(const Views::MakeForViewWish& _wish) noexcept
+{
+  const Encoding::AppManifest* const manifest = m_shelf.ManifestOf(_wish.app);
+  const ProvidedInterfaces interfaces = StandardInterfaces();
+  const Encoding::KnownDevice* const self = ThisDevice();
+  const auto plan = manifest != nullptr ? PlanView(*manifest, _wish.app, {}, {}, interfaces) : std::nullopt;
+  const Views::ShownTask* const task = Views::FindTask(m_shown, _wish.task);
+  if (!plan || self == nullptr || task == nullptr || !task->isDecidedHere)
+  {
+    return;
+  }
+  const auto need = std::ranges::find(plan->needs, _wish.interfaceHash, [](const ViewNeed& _need) { return _need.shape.hash; });
+  const auto creation = need != plan->needs.end() && need->exporter
+                          ? ObjectFor(*manifest, _wish.app, *need->exporter, _wish.interfaceHash, _wish.task, self->device, interfaces)
+                          : std::nullopt;
+  if (!creation)
+  {
+    SayWrong("That can’t be made here.");
+    return;
+  }
+  // Whoever decides an object runs it, and one that merges runs on each of your devices, which have what it holds anyway.
+  std::vector<Crypto::Hash256> hosts;
+  for (const Views::ShownDevice& device : m_shown.devices)
+  {
+    const bool isYours = device.role == Encoding::DeviceRole::Home && !device.isRemoved && !device.isSuspended;
+    if (isYours && (device.isThisDevice || std::holds_alternative<Encoding::MergeMode>(creation->mode)))
+    {
+      hosts.push_back(device.device);
+    }
+  }
+  Create(*creation,
+         [this, task = _wish.task, hosts = std::move(hosts)](const Crypto::Hash256& _object)
+         {
+           WriteToTask(task,
+                       [&_object](WorkspaceCore::Edit& _edit)
+                       {
+                         WorkspaceCore::AddOwnedObject(_edit, _object);
+                         return true;
+                       });
+           for (const Crypto::Hash256& host : hosts)
+           {
+             HostObjects({_object}, host, static_cast<std::uint64_t>(m_calls.Now().wallNanoseconds) + HOSTED_NANOSECONDS);
+           }
+         },
+         {});
 }
 
 void WorkspaceHost::OnViewShown(ViewShown _shown) noexcept
@@ -338,7 +455,14 @@ void WorkspaceHost::OnViewEnded(const ViewEnded& _ended) noexcept
   if (m_app.OnEnded(_ended))
   {
     m_view.CloseApp();
-    m_view.Say("The app ended by itself.", false);
+    if (_ended.outcome == PCode::Outcome::Done)
+    {
+      m_view.Say("The app ended by itself.", false);
+    }
+    else
+    {
+      m_view.Say(Views::Filled("The app does not run now. {}", {RefusalWords(_ended.outcome, _ended.detail)}), true);
+    }
     m_isDirty = true;
   }
 }
@@ -1150,7 +1274,6 @@ Views::ShownObject WorkspaceHost::ObjectAsShown(const Crypto::Hash256& _object) 
 void WorkspaceHost::Gather() noexcept
 {
   Views::ShownWorkspace shown;
-  shown.appsToOpen = m_appsWithViews;
   shown.machine = m_machine.Shown();
   shown.pairing = m_adding.Shown();
   shown.restore = m_restore;
@@ -1275,6 +1398,7 @@ void WorkspaceHost::Gather() noexcept
       }
     }
     one.apps.assign(apps.begin(), apps.end());
+    one.views = ViewsIn(one);
     allApps.insert(apps.begin(), apps.end());
     shown.tasks.push_back(std::move(one));
   }
@@ -2221,6 +2345,14 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   else if (const auto* pick = std::get_if<Views::PickAppWish>(&_wish))
   {
     m_packages.Pick(pick->app);
+  }
+  else if (const auto* picked = std::get_if<Views::PickForViewWish>(&_wish))
+  {
+    PickForView(*picked);
+  }
+  else if (const auto* make = std::get_if<Views::MakeForViewWish>(&_wish))
+  {
+    MakeForView(*make);
   }
   else if (const auto* offer = std::get_if<Views::OfferVersionWish>(&_wish))
   {

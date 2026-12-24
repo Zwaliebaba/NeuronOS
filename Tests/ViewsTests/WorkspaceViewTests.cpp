@@ -295,7 +295,40 @@ public:
     seat.workspace.tasks[0].apps = {Named(40)};
     seat.workspace.names.push_back({.name = "Calendar", .targets = {Named(40)}});
     Assert::IsTrue(ButtonsIn(seat.Look(), "Open “Calendar”").empty() && TextIn(seat.Look()).contains("“Calendar”"));
-    seat.workspace.appsToOpen = {Named(40)};
+    // An app that shows something says what it needs in this task, and opens once it has all of it.
+    Views::ShownViewNeed own{
+      .shape = {.role = PCode::InterfaceRole::Imported, .hash = Named(50), .linkKind = PCode::LinkKind::Splittable, .operations = {}},
+      .isOwn = true,
+      .canBeMade = false,
+      .fitting = {},
+      .object = std::nullopt};
+    Views::ShownView view{.app = Named(40), .isFit = false, .needs = {}};
+    seat.workspace.tasks[0].views = {view};
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Open “Calendar”").empty() && TextIn(seat.Look()).contains("no view can have"));
+    view.isFit = true;
+    view.needs = {own};
+    seat.workspace.tasks[0].views = {view};
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Make one").empty() && TextIn(seat.Look()).contains("can’t be made by a press"));
+    view.needs[0].canBeMade = true;
+    seat.workspace.tasks[0].views = {view};
+    seat.Press("Make one");
+    Assert::IsTrue(seat.view.TakeWish() == Views::WorkspaceWish(Views::MakeForViewWish{
+                                             .task = seat.workspace.tasks[0].task, .app = Named(40), .interfaceHash = Named(50)}));
+    view.needs[0].fitting = {Named(60)};
+    view.needs[0].object = Named(60);
+    view.needs.push_back(
+      {.shape = {.role = PCode::InterfaceRole::Imported, .hash = Named(51), .linkKind = PCode::LinkKind::Splittable, .operations = {}},
+       .isOwn = false,
+       .canBeMade = false,
+       .fitting = {Named(61)},
+       .object = std::nullopt});
+    seat.workspace.tasks[0].views = {view};
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Open “Calendar”").empty() && TextIn(seat.Look()).contains("another app’s object"));
+    seat.Press("Object " + Views::ShortWords(Named(61)));
+    Assert::IsTrue(seat.view.TakeWish() == Views::WorkspaceWish(Views::PickForViewWish{
+                                             .task = seat.workspace.tasks[0].task, .app = Named(40), .object = Named(61)}));
+    view.needs[1].object = Named(61);
+    seat.workspace.tasks[0].views = {view};
     seat.Press("Open “Calendar”");
     const auto open = seat.view.Draw(seat.workspace);
     Assert::IsTrue(open && open->frameItem && open->app == Named(40) && open->frame.width > 0 && open->frame.height > 0);

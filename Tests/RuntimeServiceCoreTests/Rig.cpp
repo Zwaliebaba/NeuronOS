@@ -84,7 +84,14 @@ void Rig::TellFromStore(const Encoding::StoreToRuntime& _told)
 
 void Rig::OpenView(const Crypto::Hash256& _app, const Crypto::Hash256& _task)
 {
-  m_core->OpenView(_app, _task, 600 * 64, 340 * 64, Moment());
+  m_core->OpenView({.app = _app,
+                    .task = _task,
+                    .device = EDGE,
+                    .objects = {{.object = TALLY, .binding = TALLY_CREATION.created.binding.value_or(Encoding::ActiveBinding{})}},
+                    .chosen = {},
+                    .widthSteps = 600 * 64,
+                    .heightSteps = 340 * 64},
+                   Moment());
   Drain();
 }
 

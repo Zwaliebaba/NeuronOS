@@ -22,6 +22,16 @@ AppLoading::AppLoading(const Crypto::Hash256& _app, const Crypto::Hash256& _comp
 {
 }
 
+AppLoading::AppLoading(const Crypto::Hash256& _app, ChooseComponent _choose, std::vector<PCode::InterfaceShape> _known,
+                       EpochKeys& _keys) noexcept
+  : m_choose(std::move(_choose)),
+    m_known(std::move(_known)),
+    m_until(LoadUntil::Everything),
+    m_history(_app),
+    m_chunks(_app, _keys)
+{
+}
+
 const LoadedApp* AppLoading::Loaded() const noexcept
 {
   return m_step == Step::Ended && !m_refusal ? &m_loaded : nullptr;
@@ -133,6 +143,16 @@ void AppLoading::TakePublication(std::span<const std::uint8_t> _content) noexcep
     Refuse(isUnsupported ? PCode::Outcome::UnsupportedVersion : PCode::Outcome::Rejected,
            isUnsupported ? PCode::Detail::None : PCode::Detail::NotPublished);
     return;
+  }
+  if (m_choose)
+  {
+    const auto chosen = m_choose(publication->manifest);
+    if (!chosen || *chosen >= publication->manifest.components.size())
+    {
+      Refuse(PCode::Outcome::Rejected, PCode::Detail::WrongInterface);
+      return;
+    }
+    m_component = publication->manifest.components[*chosen].builds.front().component;
   }
   const auto entry =
     std::ranges::find(publication->builds, m_component, [](const AppPackage::BuildPlace& _place) { return _place.build.component; });
