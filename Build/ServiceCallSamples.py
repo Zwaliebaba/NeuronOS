@@ -30,6 +30,7 @@ DIRECTIONS = ["RuntimeToInstance", "InstanceToRuntime", "RuntimeToBroker", "Brok
 DONE, CONFLICT, REJECTED = 1, 7, 10
 NOT_HERE, CHAIN_MOVED, HEADS_MOVED, INTENT_KNOWN = 192, 195, 196, 197
 NO_WRAP = 206
+NO_MACHINE_FITS = 238
 PICTURE_REFUSED = 240
 CAPABILITY_REVOKED = 13
 
@@ -105,8 +106,9 @@ def runtime_and_broker():
       "FindHosts": request(1, name(0x73)),
       "FindCapabilities": request(2, ACTIVE_OBJECT),
       "CheckCapability": request(3, DEVICE + DELEGATED),
-      "SendFirst": request(4, DEVICE + name(0x14) + DELEGATED + route + FIRST_SEND + u8(3) + listed([PLAIN]) + VALUES + KEPT),
-      "SendRead": request(4, DEVICE + name(0x14) + PLAIN + route + u8(1) + u8(1) + listed([]) + VALUES + listed([])),
+      "SendFirst": request(4, DEVICE + name(0x14) + DELEGATED + route + FIRST_SEND + u8(3) + listed([PLAIN]) + VALUES + KEPT
+                           + optional(name(0x79))),
+      "SendRead": request(4, DEVICE + name(0x14) + PLAIN + route + u8(1) + u8(1) + listed([]) + VALUES + listed([]) + NO),
       "CommitVersion": request(5, version + optional(name(0x75) + NO) + optional(name(0x72)) + u32(1) + u32(2) + listed([chunk])
                                + optional(SERVED) + KEPT),
       "CommitPlainVersion": request(5, version + NO + NO + u32(1) + u32(2) + listed([]) + NO + listed([])),
@@ -120,7 +122,7 @@ def runtime_and_broker():
       "CreateTask": request(11, u8(2) + name(0x11) + u32(3) + NO + NO + listed([])),
     },
     ("RuntimeToBroker", True): {
-      "HostsFound": done(1, listed(HOSTS)),
+      "HostsFound": done(1, listed(HOSTS) + u8(3)),
       "CapabilitiesFound": done(2, u64(6) + listed([GRANTED, GRANTED_UNTIL])),
       "CapabilityChecked": done(3, u64(6) + GRANTED_UNTIL),
       "CapabilityRefused": refused(REJECTED, CAPABILITY_REVOKED),
@@ -190,10 +192,32 @@ def runtime_and_store():
   }
 
 
+def criteria(data, latency, cost, energy):
+  return u16(data) + u16(latency) + u16(cost) + u16(energy)
+
+
 def runtime_and_placement():
+  unknown, no, yes = u8(1), u8(2), u8(3)
+  gpu, battery, mains = u8(1), u8(2), u8(1)
+  regions = listed([sized(b"eu-north"), sized(b"eu-west")])
+  needs = no + yes + regions + listed([gpu]) + u64(1 << 20)
+  unmeasured = listed([]) + NO + NO + NO + NO + NO
+  measured = (listed([gpu]) + optional(u64(1 << 30)) + optional(sized(b"eu-west")) + optional(u64(9000)) + optional(u64(5000000))
+              + optional(mains))
+  here = HOSTS[0] + unmeasured + yes + unknown + yes + no
+  node = HOSTS[1] + measured + yes + yes + yes + yes
   return {
-    ("RuntimeToPlacement", False): {"RankHosts": request(1, name(0x73) + listed(HOSTS))},
-    ("RuntimeToPlacement", True): {"HostsRanked": done(1, listed([name(0x11) + u8(1), name(0x14) + u8(3)]))},
+    ("RuntimeToPlacement", False): {
+      "RankHosts": request(1, name(0x73) + needs + listed([here, node]) + optional(criteria(1000, 2, 3, 4)) + optional(battery)
+                           + optional(name(0x14))),
+      "RankOneHost": request(1, name(0x73) + unknown + no + listed([]) + listed([]) + u64(0) + listed([here]) + NO + NO + NO),
+    },
+    ("RuntimeToPlacement", True): {
+      "HostsRanked": done(1, listed([name(0x14) + u8(2) + criteria(0, 152, 333, 0), name(0x15) + u8(1) + criteria(1000, 1000, 1000, 500)])
+                          + listed([name(0x11) + listed([u8(2), u8(5)])]) + criteria(1000, 2, 3, 4)),
+      "NoMachineFits": refused(REJECTED, NO_MACHINE_FITS, u8(1) + listed([]) + listed([name(0x11) + listed([u8(1)])])
+                               + criteria(6, 1, 1, 1)),
+    },
   }
 
 

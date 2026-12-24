@@ -18,11 +18,10 @@ name: Build
 # Design/Platform.md). A second port lands together with a job for it here, because a port CI
 # never built is a port nobody knows works.
 #
-# x64 ONLY, though the projects build for ARM64 too (owner decisions, 2026-12-19 and 2026-12-20;
-# ADR-016). ARM64 is built on the owner's machine when it is needed. What stands in for it here is
-# the "Check the build shape" step: Build/CheckProjectFiles.py holds every ARM64 setting to its x64
-# one, as it holds Release to Debug. It holds the settings, not the code: code that compiles only
-# for x64 shows first in the next ARM64 build.
+# x64 AND ARM64 (owner decision, 2026-12-23; ADR-139, which replaces ADR-016's x64-only CI). Every job but one runs on x64.
+# The Debug|ARM64 job builds the tree on an ARM64 runner and runs the suites that can differ by processor, the
+# demonstrator, the two-machine rehearsal and the cryptography in Release. Asan and Fuzz stay on x64. The "Check the
+# build shape" step still holds every ARM64 setting to its x64 one.
 #
 # DEBUG, NOT RELEASE (owner decision, 2026-12-19), but for Crypto and CryptoTests, below. The Windows build is the slow half of the
 # pipeline and a second configuration roughly doubles it, for a tree where Debug and Release differ in exactly
@@ -41,6 +40,10 @@ name: Build
 # with /fsanitize=address, in a job of its own so that it runs beside the Debug job and not after
 # it. It builds the libraries and the suites and runs the suites; the checkers run once, in the
 # Debug job. The configuration's settings are held to Debug's by Build/CheckProjectFiles.py.
+#
+# CRYPTO IS OPTIMIZED IN DEBUG AND ASAN (ADR-141, not yet reviewed by the owner). The suites spend most of their time in
+# its arithmetic, and BrokerCoreTests alone took 54 minutes under the sanitizer. Every other project is as it was, and
+# Crypto in Fuzz too. The Asan job ends by building Crypto unoptimized once and running CryptoTests on it.
 #
 # AND FUZZ, the fuzz targets (owner decision, 2026-12-20; ADR-022). Each target in Fuzz/ is built in the
 # Fuzz configuration -- Asan with libFuzzer -- and run for 60 seconds by Build/RunFuzz.py, from seeds it makes fresh:
@@ -206,6 +209,16 @@ jobs:
         shell: pwsh
         run: python Build\RunDemonstrator.py --unattended
 
+      # The package of the two-machine test for an ARM64 machine is made on an x64 one, from the ARM64 programs and
+      # Visual Studio's ARM64 debug runtime (ADR-139). It can't run here: the ARM64 job runs what it holds.
+      - name: Make the two-machine package for ARM64 too
+        shell: pwsh
+        run: |
+          msbuild $env:SOLUTION "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Tools\Fixture;Tools\StandIn" `
+            /p:Configuration=$env:CONFIGURATION /p:Platform=ARM64 /m /nologo /v:minimal /warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "the ARM64 programs did not build." }
+          python Build\PrepareInstallations.py --arm64
+
       # The package of the two-machine test, and both halves of it from two copies, on this one machine
       # (Design/Demonstrator.md, "On two machines").
       - name: Rehearse the two-machine test
@@ -225,6 +238,116 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-results
+          path: TestResults
+          if-no-files-found: ignore
+
+  # ARM64, on an ARM64 runner (owner decision, 2026-12-23; ADR-139). Kept small: it runs the suites whose result can
+  # differ between the two processors, the demonstrator and the two-machine test's rehearsal. The apps are built for x64
+  # alone (ADR-027); this job builds them with the x64 ncc, and again with the ARM64 one, which must give the same bytes.
+  arm64:
+    name: Debug|ARM64
+    runs-on: windows-11-vs2026-arm
+    timeout-minutes: 150
+
+    env:
+      CONFIGURATION: Debug
+      SUITES: CryptoTests EncodingTests IpcTests MergeTests NccCoreTests PlatformTests RuntimeTests SessionTests SystemTests
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: arm64
+
+      - name: Build
+        shell: pwsh
+        run: |
+          msbuild $env:SOLUTION /p:Configuration=$env:CONFIGURATION /p:Platform=ARM64 `
+            /m /nologo /v:minimal /warnaserror `
+            /flp:LogFile=build-arm64.log`;Verbosity=normal
+          if ($LASTEXITCODE -ne 0) { throw "the ARM64 build failed." }
+          $apps = @(Get-ChildItem Apps -Directory | Where-Object { Test-Path "$($_.FullName)\$($_.Name).vcxproj" })
+          msbuild $env:SOLUTION "/t:$(($apps | ForEach-Object { "Apps\$($_.Name)" }) -join ';')" `
+            /p:Configuration=$env:CONFIGURATION /p:Platform=x64 /m /nologo /v:minimal /warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "the apps did not build." }
+
+      # The components beside the ARM64 programs, where the suites look for them, made by the ARM64 ncc with the command
+      # each app's project gives it.
+      - name: Check the ARM64 ncc makes the same bytes
+        shell: pwsh
+        run: |
+          function Sources($folder) {
+            @(Get-ChildItem $folder -Filter *.c | Sort-Object Name | ForEach-Object { "$($folder -replace '\\','/')/$($_.Name)" })
+          }
+          $apps = @(Get-ChildItem Apps -Directory | Where-Object { Test-Path "$($_.FullName)\$($_.Name).vcxproj" }).Name
+          if ($apps.Count -eq 0) { throw "No app project in Apps/." }
+          foreach ($app in $apps) {
+            $built = "ARM64\$env:CONFIGURATION\$app.component"
+            $arguments = @($built) + (Sources "Apps/$app") + (Sources 'Apps/Libc') + @('-I', 'Apps/Libc', '-I', 'Apps')
+            & "ARM64\$env:CONFIGURATION\Ncc.exe" @arguments
+            if ($LASTEXITCODE -ne 0) { throw "the ARM64 ncc did not compile $app." }
+            $x64 = (Get-FileHash "x64\$env:CONFIGURATION\$app.component").Hash
+            if ((Get-FileHash $built).Hash -ne $x64) { throw "$app.component differs between the ARM64 and the x64 ncc." }
+            Write-Output "$app.component: the same bytes"
+          }
+
+      - name: Run the unit tests that can differ by processor
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
+          if (-not $vstest) { throw "vstest.console.exe not found." }
+          $failed = @()
+          foreach ($suite in $env:SUITES -split ' ') {
+            $path = "ARM64\$env:CONFIGURATION\$suite.dll"
+            if (-not (Test-Path $path)) { throw "the build produced no $path." }
+            Write-Output "=== suite: $suite"
+            & $vstest $path /Platform:ARM64 /Logger:trx /ResultsDirectory:TestResults
+            if ($LASTEXITCODE -ne 0) { $failed += $suite }
+          }
+          if ($failed.Count -ne 0) { throw "vstest reported failures on ARM64 in: $($failed -join ', ')" }
+
+      - name: Run the demonstrator
+        shell: pwsh
+        run: python Build\RunDemonstrator.py --unattended
+
+      - name: Rehearse the two-machine test
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: python Build\PrepareInstallations.py --rehearse
+
+      # The timing tests exist in Release alone (ADR-101), and what they found on x64 says nothing about ARM64.
+      - name: Test the cryptography in Release
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          msbuild $env:SOLUTION "/t:Tests\CryptoTests" /p:Configuration=Release /p:Platform=ARM64 `
+            /m /nologo /v:minimal /warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "the Release build of the cryptography failed." }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
+          & $vstest ARM64\Release\CryptoTests.dll /Platform:ARM64 "/Logger:console;verbosity=detailed" /Logger:trx /ResultsDirectory:TestResults
+          if ($LASTEXITCODE -ne 0) { throw "vstest reported failures." }
+
+      - name: Upload the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-arm64
+          path: build-arm64.log
+          if-no-files-found: ignore
+
+      - name: Upload the test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-arm64
           path: TestResults
           if-no-files-found: ignore
 
@@ -336,12 +459,41 @@ jobs:
           }
           if ($failed.Count -ne 0) { throw "vstest reported failures under AddressSanitizer in: $($failed -join ', ')" }
 
+      # Crypto is built optimized in Asan, because every suite waits for it (ADR-141), and an optimizer may take away the
+      # very access the sanitizer would have reported. So Crypto is built once more as it was written, and its own suite
+      # run on that. It is the last thing the job does with this output directory: it leaves the unoptimized library
+      # there. The log has to show that the compiler was given /Od and never /O2, or the step tested nothing new.
+      - name: Test the cryptography unoptimized under AddressSanitizer
+        if: matrix.part == 'rest'
+        shell: pwsh
+        run: |
+          $sheet = Join-Path $env:GITHUB_WORKSPACE 'Build\UnoptimizedCrypto.props'
+          if (-not (Test-Path $sheet)) { throw "$sheet is not there." }
+          msbuild $env:SOLUTION "/t:Tests\CryptoTests" `
+            /p:Configuration=$env:CONFIGURATION /p:Platform=$env:PLATFORM "/p:ForceImportAfterCppTargets=$sheet" `
+            /m:1 /nologo /v:minimal /warnaserror `
+            /flp:LogFile=build-asan-unoptimized.log`;Verbosity=detailed
+          if ($LASTEXITCODE -ne 0) { throw "The unoptimized build failed." }
+          $compiles = @(Select-String -Path build-asan-unoptimized.log -Pattern '\bcl(\.exe)?"?\s+/c\s' | ForEach-Object { $_.Line })
+          $unoptimized = @($compiles | Where-Object { $_ -match '\s/Od\s' })
+          $optimized = @($compiles | Where-Object { $_ -match '\s/O[12x]\s' })
+          Write-Output "compiler runs: $($compiles.Count), with /Od: $($unoptimized.Count), optimized: $($optimized.Count)"
+          if ($unoptimized.Count -eq 0) { throw "Nothing was compiled with /Od: Crypto was not built again unoptimized." }
+          if ($optimized.Count -ne 0) { throw "Something was still compiled optimized." }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
+          if (-not $vstest) { throw "vstest.console.exe not found." }
+          & $vstest "x64\$env:CONFIGURATION\CryptoTests.dll" /Platform:x64 /Logger:trx /ResultsDirectory:TestResults
+          if ($LASTEXITCODE -ne 0) { throw "vstest reported failures under AddressSanitizer in CryptoTests, unoptimized." }
+
       - name: Upload the build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-log-asan-${{ matrix.part }}
-          path: build-asan.log
+          path: |
+            build-asan.log
+            build-asan-unoptimized.log
           if-no-files-found: ignore
 
       - name: Upload the test results

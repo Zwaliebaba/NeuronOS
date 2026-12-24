@@ -1,7 +1,10 @@
 # ADR-054 — What the object store keeps, and what it judges
 
 **Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-22.
-The records are permanent from the first store that is kept.
+The records are permanent from the first store that is kept. Three later records change it:
+[ADR-077](ADR-077-who-decides-after-a-removal.md) has the store take an heir's writes,
+[ADR-114](ADR-114-the-store-is-written-anew.md) has it written anew under a second name, and
+[ADR-115](ADR-115-forgetting-served-intents.md) lets it forget a served intent.
 
 ## Context
 
@@ -14,11 +17,12 @@ records of at most 4 MiB, and handed them back only when the store was opened
 
 ### The records
 
-- **There is one byte store, `Objects`.** With a second one for chunks, a crash could keep a change and lose the chunk
-  it refers to, although the chunk was written first.
-- **A record is a piece of an item or a commit** (`Encoding/StoreRecord.h`). An item is a chunk, a manifest or a
-  component, named by its hash. One larger than a record is several pieces with nothing in between. An item whose last
-  piece is missing is not there.
+- **There is one byte store, `Objects`**, or `Objects2` after the store was written anew (ADR-114). With a second one
+  for chunks, a crash could keep a change and lose the chunk it refers to, although the chunk was written first.
+- **A record is a piece of an item or a commit** (`Encoding/StoreRecord.h`). An item is a chunk, a manifest, a
+  component, an epoch's record or a key grant ([ADR-072](ADR-072-who-starts-a-key-epoch-and-who-is-given-its-key.md)),
+  named by its hash. One larger than a record is several pieces with nothing in between. An item whose last piece is
+  missing is not there.
 - **A commit is one record, so it is there whole or not at all.** It is a list of entries, each after those it rests on:
   a change, a key event, a credential, signatures, a link of a chain, a served intent, a kept value of the broker's or
   the runtime's, or a drop of key events, which goes alone. A commit that does not fit in a record is refused, and never cut in two.
@@ -49,12 +53,12 @@ A commit is judged whole before any of it is taken. There are two ways to come i
 - **A key event or a credential comes with its signatures in the same commit, or is refused.** A change is taken without
   its signature, because one signature covers the links before it too.
 
-### An heir is refused for now
+### An heir was refused at first
 
 The store takes the deciding device from the object's creation. After a removal that names an heir, the heir decides,
-and which entries are in order depends on the key-event log. The store does not judge that log, so **it refuses the heir's
-writes** as *not decided here*. That is the safe side: the object stays frozen. P22 has to have the broker state the
-deciding device and the head by its rules, in place of these two checks.
+and which entries are in order depends on the key-event log. The store does not judge that log, so **it refused the
+heir's writes** as *not decided here*. Since ADR-077 the broker states the head with each such write, by its rules, and
+the store takes it. Without that statement it still refuses.
 
 ### What is in memory
 
@@ -79,7 +83,8 @@ names them to the store.
   signature, while it is the last one on that chain.
 - **A store that is full takes a drop too.**
 
-**This bounds the log and not the file.** The bytes that were written stay on disk until stores are compacted. A stolen
+**This bounds the log and not the file.** The bytes that were written stay on disk until the store is written anew
+([ADR-114](ADR-114-the-store-is-written-anew.md)). A stolen
 device that signs one suspension after another leaves a link in memory for each, counted at 512 bytes, until it is removed.
 
 ### Chunks are dropped by a cache device's store alone
@@ -90,10 +95,11 @@ where the first does not stand before it.
 
 ### Nothing else is thrown away
 
-- **The store only grows.** Values that were replaced, items that nothing names and the pieces a crash cut off stay.
-  Leaving them out means copying to a new store and removing the old one, which nothing here does yet.
-- **A served intent is never forgotten.** Its end is the broker's to judge, against a time the store does not have
-  (`Rules/Intent.h`). Forgetting also needs the latest end that was forgotten kept durably. Neither is here.
+- **A store only grows.** Values that were replaced, items that nothing names and the pieces a crash cut off stay, until
+  the store is copied to a new one without them and removed (ADR-114).
+- **No served intent is forgotten yet.** Its end is the broker's to judge, against a time the store does not have
+  (`Rules/Intent.h`). The store can forget one and keeps the latest end it forgot durably (ADR-115), but nothing asks it
+  to.
 
 ## How it was tested
 

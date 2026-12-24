@@ -27,10 +27,11 @@ text to reach a format it already holds as data.
 
 - **`ComponentWriter` is a static library, `Neuron::ComponentWriter`, with a suite
   `Tests/ComponentWriterTests`.** It may depend on `PCode`, `Crypto` and `CoreLibrary`. `Assembler`
-  depends on it, and so will the compiler. `Runtime` does not, and it does not depend on `Runtime`.
-- **Parts in, bytes out.** It knows no text, no name of a label, a function or a constant, and no
-  line number. A front resolves its own names and jumps and hands over numbers. It holds three
-  things:
+  depends on it, and so does the compiler. `Runtime` does not, and it does not depend on `Runtime`.
+- **Parts in, bytes out.** In writing a component it knows no text, no name of a label, a function
+  or a constant, and no line number. A front resolves its own names and jumps and hands over
+  numbers. [ADR-098](ADR-098-names-and-source-lines.md) has since added the writer of the object of
+  names and source lines beside a component. For the component it holds three things:
   - `EncodeInterfaces`: a set of interfaces, as `InterfaceParts`, to each one's description in the
     canonical encoding and the hash that names it. An interface that passes a handle of another
     holds the other's hash, so the function also owns the order they are encoded in and refuses a

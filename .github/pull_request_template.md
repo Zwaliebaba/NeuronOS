@@ -18,7 +18,7 @@
      Windows 11" are different claims. Say which configurations you built, and where. -->
 
 - [ ] `msbuild NeuronCore.slnx /p:Configuration=Debug /p:Platform=x64` — clean
-- [ ] `msbuild NeuronCore.slnx /p:Configuration=Debug /p:Platform=ARM64` — clean (built, not run: ADR-016)
+- [ ] `msbuild NeuronCore.slnx /p:Configuration=Debug /p:Platform=ARM64` — clean (CI also runs it: ADR-139)
 - [ ] Release built and tested locally (CI does not build it — AGENTS.md §6)
 - [ ] Every test suite runs and passes, in Debug and in `Asan`, and none of them is empty
 - [ ] `python Build\CheckProjectFiles.py`

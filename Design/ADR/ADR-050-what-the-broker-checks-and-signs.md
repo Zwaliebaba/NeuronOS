@@ -25,8 +25,9 @@ The broker says at each start that its keys are fixture keys. A real key waits f
 
 At its start the broker reads its keys, the time floor, the log, the certificates and credentials, and every chain. It
 checks all of it as if it had come from a stranger, and **doesn't start on a log that does not hold whole**: to leave
-out a suspension that can't be read would give back what it took away. It doesn't start either on a chain of its own
-whose end it did not sign.
+out a suspension that can't be read would give back what it took away. The exception is a suspension whose certificate
+the store does not hold: it counts as not heard of yet, and sync brings it again
+([ADR-076](ADR-076-the-owners-door.md)). It doesn't start either on a chain of its own whose end it did not sign.
 
 ### A number is durable before the item leaves
 
@@ -84,8 +85,8 @@ taken over is one of yours too, so the readers are fuzzed, and step 2 is done as
 *Added with P22. Not yet reviewed by the owner.*
 
 A device accepts a privileged call only while it has synced the log, within the freshness period of one day, with a
-device other than the caller (Design/Identity.md, "When a suspension bites"). The rule is `Rules::IsViewFresh`. This
-says what counts as having synced, and who says so.
+device other than the caller, or with the caller where there is no third device (Design/Identity.md, "When a suspension
+bites"). The rule is `Rules::IsViewFresh`. This says what counts as having synced, and who says so.
 
 - **A sync is one round in which the store read the other device's list of key events to its end and holds every event
   in it that the broker did not have it leave out, and then read its list of credentials to the end in the same way.**
@@ -200,12 +201,10 @@ whole is ADR-054's to show, and that the two agree is for the system tests (P19)
   [ADR-033](ADR-033-frontiers-in-layers.md): the log is held in four layers, each with its own ceiling, one device has
   at most 64 suspensions in force, and what the rules leave out is not kept. The removal of a device is taken whatever
   that device has signed.
-- **A suspended device can't learn that its suspension was lifted.** The broker speaks with no device that is suspended,
-  and it can't tell a sync message that holds only key events from any other, because it reads none of them. The store
-  would have to say so, on both sides. P22 did not build that: **a lift reaches a suspended device at its own screen**, where
-  the root key's holder hands the signed event in as well ([ADR-076](ADR-076-the-owners-door.md)). The system tests do
-  it so. A suspended device nobody can sit at, such as a rented node, stays suspended until that is built; it can be
-  removed and added again.
+- **A suspended device learns that its suspension was lifted** from a device that holds the lift and can dial it
+  ([ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md)), and at its own screen otherwise, where the root
+  key's holder hands the signed event in as well ([ADR-076](ADR-076-the-owners-door.md)). One that no device can dial
+  and nobody can sit at stays suspended; it can be removed and added again.
 - **Secrets pass through the IPC's buffers, which are not wiped** (R15). It is the device's own keys, once at each
   start.
 - **The answer to a call is not signed.** The session shows that it came from the device that was asked (ADR-074), and

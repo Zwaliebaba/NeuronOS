@@ -64,7 +64,7 @@ interface ([Components.md](Components.md#writing-an-interface)).
 
 ## Where it lives
 
-Three projects, added when the first code is written and not before.
+Three projects.
 
 | Project | Directory | Kind | Holds | May depend on |
 |---|---|---|---|---|

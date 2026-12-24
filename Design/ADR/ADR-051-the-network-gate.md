@@ -122,7 +122,8 @@ cost nothing to change.
   now. The other three change nothing that can be seen: two make the gate do later or again what it does anyway, and in
   the third the IPC cancels the call by itself.
 - All of this ran in the container, under g++ 13.3 or clang 23.1.7 with AddressSanitizer and
-  UndefinedBehaviorSanitizer. **It has not run on Windows, nor over a real socket, nor with the real broker or session.**
+  UndefinedBehaviorSanitizer. **It had not run then on Windows, nor over a real socket, nor with the real broker or
+  session.** It has since, between installations on one machine ([ADR-070](ADR-070-the-system-tests.md)).
 
 ## What this forecloses
 

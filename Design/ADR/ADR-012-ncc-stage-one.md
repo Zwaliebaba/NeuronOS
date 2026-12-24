@@ -7,6 +7,10 @@ things: build stage 1 of [Compiler.md](../Compiler.md#the-stages); take the draf
 put the sources of apps in `Apps/Nc/` and `Apps/Libc/`; and land the work in the pull request that holds the draft.
 Every proposal that was taken, and every choice made while building that the draft did not settle, is listed under
 [Confirmed by the owner](#confirmed-by-the-owner), and the owner confirmed all of them as written on 2026-12-19.
+Since then apps have projects and are built with the solution ([ADR-027](ADR-027-building-an-app.md)), errors print
+in MSBuild's form ([ADR-028](ADR-028-several-errors-from-one-compile.md)), and ncc takes `--embed-dir`
+([ADR-023](ADR-023-stage-3a-language.md)) and writes the names and source lines beside the component
+([ADR-098](ADR-098-names-and-source-lines.md)).
 
 ## Context
 
@@ -39,8 +43,8 @@ goes through `NcConsoleWrite` and the library's `stdout`.
 ### Apps/
 
 - **`Apps/` is a third grouping beside `Tools/` and `Tests/`.** It holds directories of C that ncc compiles and
-  MSVC never does. It belongs to no project. `Build/CheckProjectFiles.py` gains a fifteenth rule, `Apps`, that
-  checks it:
+  MSVC never does. It belonged to no project; since ADR-027 each app has one of its own.
+  `Build/CheckProjectFiles.py` gains a fifteenth rule, `Apps`, that checks it:
   - it holds directories only;
   - each directory is PascalCase and flat;
   - each holds `.c` and `.h` files only;
@@ -48,7 +52,7 @@ goes through `NcConsoleWrite` and the library's `stdout`.
   - R2 and R11 hold over the files, with the standard's headers exempt from R2.
 
   `Build/CheckFormat.py` formats `Apps/` with the rest.
-- **`Apps/Nc/`** holds what NeuronCore offers an app, as C headers:
+- **`Apps/Nc/`** holds what NeuronCore offers an app, as C headers. At stage 1 they were:
   - `Nc.h`: the outcomes, `NcResult`, the details, and the markers;
   - `NcConsole.h`;
   - `NcProgram.h`, the interface a program exports so that it can be started.
@@ -187,8 +191,8 @@ Chosen while building:
 ## What this forecloses
 
 - **An app's C anywhere but `Apps/`.** A `.c` file in a C++ project is still an R7 finding.
-- **MSVC compiling an app.** Nothing in `Apps/` is in a `.vcxproj`.
-- **A solution build of apps.** How the solution builds an app with ncc (AGENTS.md §3) is still open. Stage 1
-  compiles apps only in the suite and by hand with `ncc`.
+- **MSVC compiling an app.** An app's project hands its sources to ncc (ADR-027).
+- **A solution build of apps.** How the solution builds an app with ncc (AGENTS.md §3) was open here, and is
+  settled by ADR-027.
 - **`NccCore` reaching the runtime's code.** What the compiler and the runtime share is `PCode`, and the suite
   that runs both.

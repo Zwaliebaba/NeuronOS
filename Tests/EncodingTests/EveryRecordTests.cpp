@@ -17,6 +17,7 @@
 #include "Encoding/Credentials.h"
 #include "Encoding/DeviceAddresses.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/Effect.h"
 #include "Encoding/KnownMachines.h"
 #include "Encoding/EpochRecord.h"
 #include "Encoding/HostingDecision.h"
@@ -96,6 +97,9 @@ constexpr RoundTrip SERVICE_CALL = ReadAndWrite<Encoding::ReadServiceCall, Encod
 constexpr RoundTrip STORED = ReadAndWrite<Encoding::ReadStoreRecord, Encoding::WriteStoreRecord>;
 constexpr RoundTrip PEER_REQUEST = ReadAndWrite<Encoding::ReadPeerRequest, Encoding::WritePeerRequest>;
 constexpr RoundTrip PEER_ANSWER = ReadAndWrite<Encoding::ReadPeerAnswer, Encoding::WritePeerAnswer>;
+
+constexpr RoundTrip EFFECT_ORDER = ReadAndWrite<Encoding::ReadEffectOrder, Encoding::WriteEffectOrder>;
+constexpr RoundTrip JOURNAL_ENTRY = ReadAndWrite<Encoding::ReadJournalEntry, Encoding::WriteJournalEntry>;
 
 constexpr RoundTrip OWNER_ANSWER = ReadAndWrite<Encoding::ReadOwnerAnswer, Encoding::WriteOwnerAnswer>;
 constexpr RoundTrip IDENTITY_REQUEST = ReadAndWrite<Encoding::ReadIdentityRequest, Encoding::WriteIdentityRequest>;
@@ -224,6 +228,10 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_ITEM_PIECE, STORED},
   Sample{SAMPLE_COMMIT_OF_EACH_KIND, STORED},
   Sample{SAMPLE_COMMIT_OF_A_DROP, STORED},
+  Sample{SAMPLE_COMMIT_OF_A_COPY_BEGUN, STORED},
+  Sample{SAMPLE_COMMIT_OF_A_COPY_WHOLE, STORED},
+  Sample{SAMPLE_COMMIT_OF_KEPT_SIGNATURES, STORED},
+  Sample{SAMPLE_COMMIT_OF_FORGOTTEN_INTENTS, STORED},
   Sample{SAMPLE_OWN_APP, APP},
   Sample{SAMPLE_FOREIGN_APP, APP},
   Sample{SAMPLE_OWN_PUBLICATION, PUBLICATION},
@@ -325,6 +333,7 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_HOSTING_ON_A_NODE, ReadAndWrite<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>},
   Sample{SAMPLE_ALLOW_HOSTING, APPROVAL},
   Sample{SAMPLE_MARK_NOT_SENSITIVE, APPROVAL},
+  Sample{SAMPLE_ALLOW_SPENDING, APPROVAL},
   Sample{SAMPLE_TASK_IS_SENSITIVE, ReadAndWrite<Encoding::ReadApprovalWithdrawal, Encoding::WriteApprovalWithdrawal>},
   Sample{SAMPLE_OBJECT_IS_STOPPED, ReadAndWrite<Encoding::ReadApprovalWithdrawal, Encoding::WriteApprovalWithdrawal>},
   Sample{SAMPLE_DRAFT_HOSTING, TASK_REQUEST},
@@ -338,6 +347,15 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_OBJECT_HOSTED, TASK_ANSWER},
   Sample{SAMPLE_HOSTING_STOPPED, TASK_ANSWER},
   Sample{SAMPLE_TASK_MARKED_SENSITIVE, TASK_ANSWER},
+  Sample{SAMPLE_EFFECT_ORDER_DATA, EFFECT_ORDER},
+  Sample{SAMPLE_EFFECT_ORDER_BOOKING, EFFECT_ORDER},
+  Sample{SAMPLE_EXPORT_DECISION, ReadAndWrite<Encoding::ReadExportDecision, Encoding::WriteExportDecision>},
+  Sample{SAMPLE_EXPORT_PERMIT, ReadAndWrite<Encoding::ReadExportPermit, Encoding::WriteExportPermit>},
+  Sample{SAMPLE_EFFECT_APPROVAL, ReadAndWrite<Encoding::ReadEffectApproval, Encoding::WriteEffectApproval>},
+  Sample{SAMPLE_JOURNAL_DISPATCHING, JOURNAL_ENTRY},
+  Sample{SAMPLE_JOURNAL_ENDED, JOURNAL_ENTRY},
+  Sample{SAMPLE_SPENDING_TOTAL, ReadAndWrite<Encoding::ReadSpendingTotal, Encoding::WriteSpendingTotal>},
+  Sample{SAMPLE_JOURNAL_START, ReadAndWrite<Encoding::ReadJournalStart, Encoding::WriteJournalStart>},
 };
 
 } // namespace

@@ -71,7 +71,9 @@ on, and hand out datagrams, events and the time of the next wake.
   handshakes, 128 MiB going out and 128 MiB of messages that are half there. A datagram there is no room for is
   dropped before it is confirmed, so its sender slows down and sends it again.
 - **Only devices the broker lists are heard or asked.** The broker takes the list from the key-event log, and the device
-  has to prove which one it is (ADR-074).
+  has to prove which one it is (ADR-074). Later records added peers that are no devices, each with bounds of its own:
+  [ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md), and
+  [ADR-082](ADR-082-the-storage-node-and-who-may-use-it.md) for whoever reads a backup.
 
 ### What a sealed datagram holds
 
@@ -118,8 +120,9 @@ outcomes are as they were. New keys and a changed address are in [ADR-075](ADR-0
 - **The encodings** against a second writer in Python, and 5.7 million inputs to `EncodingFuzz` in 46 s, clean.
 
 All of this ran in the container, under g++ 13.3 with AddressSanitizer and UndefinedBehaviorSanitizer, and the fuzzer
-under clang 23.1.7. MSVC builds it in CI only. **Nothing has gone over a real socket**: the network gate does not exist
-yet, and the tests stand in for it.
+under clang 23.1.7. MSVC builds it in CI only. **Nothing had gone over a real socket then**: the network gate did not
+exist, and the tests stood in for it. Since then the system tests have run it over UDP on one machine
+([ADR-070](ADR-070-the-system-tests.md)).
 
 ## What this forecloses
 

@@ -150,11 +150,13 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="Constraints.cpp" />
     <ClCompile Include="HostRanking.cpp" />
     <ClCompile Include="PlacementService.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="Constraints.h" />
     <ClInclude Include="HostRanking.h" />
     <ClInclude Include="PlacementService.h" />
   </ItemGroup>

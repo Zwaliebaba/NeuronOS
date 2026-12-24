@@ -1,6 +1,6 @@
 # ADR-068 — What an active object and its caller are handed
 
-**Status:** in force in the headers. The runtime service does not serve these interfaces yet. The
+**Status:** in force in the code. The runtime service serves these interfaces ([ADR-061](ADR-061-what-an-instance-is-provided.md)). The
 owner asked on 2026-12-22 for the whole design to be built without stopping for each choice, so what
 is settled here beyond the design was decided while building and can be challenged.
 
@@ -54,12 +54,12 @@ each header is the definition.
 
 ## What is left open
 
-- **How the runtime learns which object an `NcWatch` handle and a splittable import lead to** is the
-  runtime service's and the fixture's.
-- **`isNotYetSynced` has no source yet.** No call between the services says whether the other hosts
-  have an object's changes ([ADR-111](ADR-111-the-calls-between-the-services.md)), so the runtime
-  answers 0 until the object store has one. Until then the demonstrator's third step shows the owed
-  write and not *not yet synced*.
+- **How the runtime learns which object an `NcWatch` handle and a splittable import lead to** is in
+  the record of started programs ([ADR-111](ADR-111-the-calls-between-the-services.md)) and, for an
+  app, in [ADR-097](ADR-097-starting-an-app.md).
+- **`isNotYetSynced` had no source at first.** It is now the object store's word on which other hosts
+  lack an object's changes ([ADR-111](ADR-111-the-calls-between-the-services.md)), and the
+  demonstrator's third step shows it.
 - **The other merge types** have no interface here. The first stage has the counter.
 - **A kept write's results** are not handed to `NcKeptResolved`: a shared interface can't carry each
   interface's own.

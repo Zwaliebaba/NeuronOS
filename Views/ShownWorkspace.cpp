@@ -5,6 +5,7 @@
 #include "Encoding/AppManifest.h"
 #include "Encoding/Change.h"
 #include "Encoding/DeviceScreen.h"
+#include "Views/NameWords.h"
 #include "WorkspaceCore/Entries.h"
 
 #include <algorithm>
@@ -83,7 +84,7 @@ std::string NamesOf(const ShownWorkspace& _workspace, const Crypto::Hash256& _ta
   {
     if (std::ranges::contains(name.targets, _target))
     {
-      words += Filled("{}“{}”", {words.empty() ? "" : ", ", name.name});
+      words += Filled("{}“{}”", {words.empty() ? "" : ", ", Readable(name.name)});
     }
   }
   return words;
@@ -151,7 +152,7 @@ std::string ObjectWords(const ShownWorkspace& _workspace, const ShownObject& _ob
 
 std::string TaskWords(const ShownTask& _task) noexcept
 {
-  return _task.goals.empty() ? Filled("Task {}", {ShortWords(_task.task)}) : _task.goals.front();
+  return _task.goals.empty() ? Filled("Task {}", {ShortWords(_task.task)}) : Readable(_task.goals.front());
 }
 
 std::string StateWords(const ShownWorkspace& _workspace, const ShownState& _state) noexcept

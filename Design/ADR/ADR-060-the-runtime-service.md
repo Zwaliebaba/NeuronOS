@@ -119,9 +119,10 @@ meet. This ADR does. What an instance is handed is in
 
 **A program the installation starts**
 
-- **A runtime that starts reads the kept value `STARTED_PROGRAMS_NAME`** and starts each entry of
-  it (`Encoding/StartedPrograms.h`). In the first stage the fixture tool writes it, for the
-  demonstrator's caller. No record, and nothing is started. A record that can't be read, and the
+- **A runtime that starts reads the kept value `STARTED_PROGRAMS_NAME`** and starts each entry of it
+  (`Encoding/StartedPrograms.h`), but a view, which starts when its app is opened
+  ([ADR-107](ADR-107-how-neuroncore-asks-you.md)). In the first stage the fixture tool writes it, for
+  the demonstrator's caller. No record, and nothing is started. A record that can't be read, and the
   console says so.
 - **A program runs as an activation does, without an object.** It gets a fresh instance of its
   component, and the runtime enters `NcProgram.Run` with the arguments. It waits in no object's
@@ -160,9 +161,9 @@ meet. This ADR does. What an instance is handed is in
 
 ## How it was tested
 
-`Tests/RuntimeServiceCoreTests`, 40 tests. The store, the broker with one other machine behind it,
-placement, the launcher and the instances are a model that keeps exactly what a real installation
-keeps through a crash.
+`Tests/RuntimeServiceCoreTests`. The store, the broker with one other machine behind it, placement,
+the launcher and the instances are a model that keeps exactly what a real installation keeps through
+a crash.
 
 - **Every pair of faults.** For a call that posts to another machine and writes its own object, the
   run is repeated with every single fault and every pair of them from this set: the installation
@@ -206,9 +207,9 @@ keeps through a crash.
   this host kept.
 - **A program's line on the console can be lost**, where the installation ends between the stored
   end and the line. The record is what counts.
-- **A started program has not run with the real component, broker or store.** The tests use a
-  stand-in for `Apps/Caller` that makes its calls, and a broker that hands a call for an object on
-  this machine straight back. P19 runs the real ones.
+- **A started program runs with the real component, broker and store only in the system tests**
+  ([ADR-070](ADR-070-the-system-tests.md)). The tests here use a stand-in for `Apps/Caller` that
+  makes its calls, and a broker that hands a call for an object on this machine straight back.
 - **A write whose intent has ended is not made anew by itself.** A program that is started again more
   than 24 hours after it sent a write has it turned away, and can look its outcome up
   ([ADR-116](ADR-116-looking-an-outcome-up.md)).
@@ -219,11 +220,11 @@ keeps through a crash.
   answered *needs checking*.
 - **The core does not know the room a caller left for the answer** before it commits, so an answer
   that is too large is found out afterwards.
-- **`ViewChanged`, `ObjectChanged` and a caller's cancel change nothing.** Each activation asks for
-  the object's capabilities and reads the object afresh, and a call ends by its deadline.
+- **`ViewChanged`, `ObjectChanged` and a caller's cancel change nothing for an activation**, though
+  `ObjectChanged` wakes who watches the object, and both make the workspace read again. Each
+  activation asks for the object's capabilities and reads the object afresh, and a call ends by its
+  deadline.
 - **A write is committed with no delegation**, although it is an active object's.
-- The broker, the store and placement have no program on this branch, so their windows and the
-  room they leave are not checked against these.
 
 ## What this forecloses
 
