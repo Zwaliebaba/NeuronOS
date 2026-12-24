@@ -131,6 +131,17 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeRecordBytes(_archive, _shown.signatures, SIGNATURE_RECORD_BYTES_MAX);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NodeShowProof>& _shown) noexcept
+{
+  DescribeName(_archive, _shown.proof);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NodeProofAnswer>& _answer) noexcept
+{
+  DescribeName(_archive, _answer.identity);
+  _archive.List(_answer.rootKeys, 0, RECOVERY_ROOT_KEYS_MAX, [&_archive](auto& _key) { Describe(_archive, _key); });
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NodeHaveAnswer>& _answer) noexcept
 {
   if constexpr (Archive::IS_READER)

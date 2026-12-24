@@ -1540,7 +1540,7 @@ bool Restoring::IsAskedHere(const Encoding::BackupRequest& _request) noexcept
 {
   return std::holds_alternative<Encoding::AskBeginRecovery>(_request) || std::holds_alternative<Encoding::AskReadBackup>(_request) ||
          std::holds_alternative<Encoding::AskRecoveryState>(_request) || std::holds_alternative<Encoding::AskRecover>(_request) ||
-         std::holds_alternative<Encoding::AskContinueFromBackup>(_request);
+         std::holds_alternative<Encoding::AskContinueFromBackup>(_request) || std::holds_alternative<Encoding::AskStopRecovery>(_request);
 }
 
 Encoding::RecoveryState Restoring::State() const noexcept
