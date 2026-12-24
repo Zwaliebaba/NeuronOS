@@ -1,0 +1,37 @@
+name: Try WebAuthn
+# Temporary, on this branch only: tries Build/TryWebAuthn on real Windows. Never merged.
+on:
+  push:
+    branches: [claude/project-thread-k42gmc]
+permissions:
+  contents: read
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2022, arch: amd64 }
+          - { runner: windows-2025-vs2026, arch: amd64 }
+          - { runner: windows-11-vs2026-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Which Windows
+        shell: pwsh
+        run: |
+          $v = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          "$($v.ProductName) $($v.DisplayVersion) $($v.CurrentBuild).$($v.UBR)"
+          (Get-Item C:\Windows\System32\webauthn.dll).VersionInfo.ProductVersion
+      - name: Build
+        shell: pwsh
+        working-directory: Build/TryWebAuthn
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $install = & $vswhere -latest -products * -property installationPath
+          $devcmd = Join-Path $install 'Common7\Tools\VsDevCmd.bat'
+          cmd /c "`"$devcmd`" -arch=${{ matrix.arch }} -host_arch=${{ matrix.arch }} -no_logo && cl /nologo /std:c++latest /W4 /WX /EHsc /O2 /MT TryWebAuthn.cpp /link /DELAYLOAD:user32.dll"
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Try
+        run: Build\TryWebAuthn\TryWebAuthn.exe
