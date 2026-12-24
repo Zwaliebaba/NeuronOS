@@ -9,6 +9,7 @@
     <ClCompile Include="SimulationTests.cpp" />
     <ClCompile Include="StoreTests.cpp" />
     <ClCompile Include="UdpTests.cpp" />
+    <ClCompile Include="WindowTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />

@@ -14,6 +14,7 @@
 #include "Encoding/RuntimeBrokerCalls.h"
 #include "Encoding/RuntimeInstanceCalls.h"
 #include "Encoding/RuntimePlacementCalls.h"
+#include "Encoding/RuntimeScreenCalls.h"
 #include "Encoding/RuntimeStoreCalls.h"
 
 #include <algorithm>
@@ -51,7 +52,7 @@ template <auto Read, auto Write> void CheckRecord(std::span<const std::uint8_t> 
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 22> CHECKS{CheckRecord<Encoding::ReadRuntimeToInstance, Encoding::WriteRuntimeToInstance>,
+constexpr std::array<Check, 26> CHECKS{CheckRecord<Encoding::ReadRuntimeToInstance, Encoding::WriteRuntimeToInstance>,
                                        CheckRecord<Encoding::ReadRuntimeToInstanceAnswer, Encoding::WriteRuntimeToInstanceAnswer>,
                                        CheckRecord<Encoding::ReadInstanceToRuntime, Encoding::WriteInstanceToRuntime>,
                                        CheckRecord<Encoding::ReadInstanceToRuntimeAnswer, Encoding::WriteInstanceToRuntimeAnswer>,
@@ -72,7 +73,11 @@ constexpr std::array<Check, 22> CHECKS{CheckRecord<Encoding::ReadRuntimeToInstan
                                        CheckRecord<Encoding::ReadBrokerToGate, Encoding::WriteBrokerToGate>,
                                        CheckRecord<Encoding::ReadBrokerToGateAnswer, Encoding::WriteBrokerToGateAnswer>,
                                        CheckRecord<Encoding::ReadGateToBroker, Encoding::WriteGateToBroker>,
-                                       CheckRecord<Encoding::ReadGateToBrokerAnswer, Encoding::WriteGateToBrokerAnswer>};
+                                       CheckRecord<Encoding::ReadGateToBrokerAnswer, Encoding::WriteGateToBrokerAnswer>,
+                                       CheckRecord<Encoding::ReadRuntimeToScreen, Encoding::WriteRuntimeToScreen>,
+                                       CheckRecord<Encoding::ReadRuntimeToScreenAnswer, Encoding::WriteRuntimeToScreenAnswer>,
+                                       CheckRecord<Encoding::ReadScreenToRuntime, Encoding::WriteScreenToRuntime>,
+                                       CheckRecord<Encoding::ReadScreenToRuntimeAnswer, Encoding::WriteScreenToRuntimeAnswer>};
 
 } // namespace
 } // namespace Neuron::ServiceCallsFuzz

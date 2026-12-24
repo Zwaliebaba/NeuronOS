@@ -1,0 +1,320 @@
+// Tests/ViewsTests/WorkspaceViewTests.cpp
+#include "pch.h"
+#include "Encoding/RuntimeScreenCalls.h"
+#include "Platform/Input.h"
+#include "Tests/ViewsTests/Person.h"
+#include "Views/ShownWorkspace.h"
+#include "Views/WorkspaceView.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace Neuron::ViewsTests
+{
+namespace
+{
+
+using Encoding::ScreenLayer;
+using Encoding::ScreenPlace;
+using Platform::Key;
+using Views::StateKind;
+
+struct Seat
+{
+  explicit Seat(Views::ShownWorkspace _workspace = SmallWorkspace())
+    : workspace(std::move(_workspace))
+  {
+    view.SetRoom({.width = 1280, .height = 4000});
+  }
+
+  [[nodiscard]] std::vector<std::uint8_t> Look()
+  {
+    return Held(view.Draw(workspace)).list;
+  }
+  [[nodiscard]] std::uint32_t Find(std::string_view _button, std::size_t _which = 0)
+  {
+    const auto found = ButtonsIn(Look(), _button);
+    if (_which >= found.size())
+      Assert::Fail((L"no such button: " + std::wstring(_button.begin(), _button.end())).c_str());
+    return found[_which];
+  }
+  void PressItem(std::uint32_t _item, ScreenLayer _layer = ScreenLayer::Workspace)
+  {
+    const ScreenPlace place{.layer = _layer, .item = _item, .textOffset = {}};
+    static_cast<void>(view.Take(Encoding::PointerPressed{.place = place}, workspace));
+    static_cast<void>(view.Take(Encoding::PointerReleased{.place = place}, workspace));
+  }
+  void Press(std::string_view _button, std::size_t _which = 0)
+  {
+    PressItem(Find(_button, _which));
+  }
+  void Type(std::string_view _text)
+  {
+    static_cast<void>(view.Take(Encoding::TextTyped{.text = {_text.begin(), _text.end()}}, workspace));
+  }
+  void Hit(Key _key)
+  {
+    static_cast<void>(view.Take(Pressed(_key), workspace));
+  }
+  template <class Wish> [[nodiscard]] Wish Wanted()
+  {
+    const auto wish = view.TakeWish();
+    Assert::IsTrue(std::holds_alternative<Wish>(Held(wish)), L"something else was wanted");
+    return std::get<Wish>(Held(wish));
+  }
+
+  Views::ShownWorkspace workspace;
+  Views::WorkspaceView view;
+};
+
+} // namespace
+
+TEST_CLASS(WorkspaceViewTests)
+{
+public:
+  TEST_METHOD(EveryStateIsShownOnItsOwnObjectAndOnNoOther)
+  {
+    // Also those that nothing in the tree can say yet, as the age of a backup and an approval that is waited for.
+    for (std::uint32_t kind = 1; kind <= static_cast<std::uint32_t>(StateKind::Last); ++kind)
+    {
+      const Views::ShownState state{.kind = static_cast<StateKind>(kind), .count = 2, .device = Named(2), .timeNanoseconds = 0};
+      Seat seat;
+      const std::string words = Views::StateWords(seat.workspace, state);
+      Assert::AreNotEqual(std::string("Unknown state"), words);
+      Assert::IsFalse(TextIn(seat.Look()).contains(words));
+
+      seat.workspace.tasks[0].objects[0].states = {state};
+      const auto onObject = seat.Look();
+      Assert::IsTrue(TextInItem(onObject, Views::ObjectWords(seat.workspace, seat.workspace.tasks[0].objects[0])).contains(words));
+      Assert::IsFalse(TextInItem(onObject, Views::ObjectWords(seat.workspace, seat.workspace.tasks[0].objects[1])).contains(words));
+
+      seat.workspace.tasks[0].objects[0].states.clear();
+      seat.workspace.tasks[0].states = {state};
+      Assert::IsTrue(TextIn(seat.Look()).contains(words), L"on the task");
+      seat.workspace.tasks[0].states.clear();
+      seat.workspace.states = {state};
+      Assert::IsTrue(TextInItem(seat.Look(), "Tasks").contains(words), L"on the workspace");
+      seat.workspace.states.clear();
+      seat.workspace.devices[2].states = {state};
+      seat.workspace.identityStates = {};
+      seat.Press("Your devices");
+      Assert::IsTrue(TextInItem(seat.Look(), Views::DeviceWords(seat.workspace, Named(3))).contains(words), L"on the device");
+      Assert::IsFalse(TextInItem(seat.Look(), Views::DeviceWords(seat.workspace, Named(2))).contains(words));
+      seat.workspace.devices[2].states.clear();
+      seat.workspace.identityStates = {state};
+      Assert::IsTrue(TextIn(seat.Look()).contains(words), L"on the identity");
+    }
+  }
+
+  TEST_METHOD(ATaskThatHasSomethingToLookAtSaysSoInTheList)
+  {
+    Seat seat;
+    Assert::IsFalse(TextInItem(seat.Look(), "Tasks").contains("to look at"));
+    Views::ShownObject unsure = ObjectOf(30);
+    unsure.states = {{.kind = StateKind::NeedsChecking, .count = 1, .device = {}, .timeNanoseconds = 0}};
+    seat.workspace.tasks[1].objects = {unsure};
+    Assert::IsTrue(TextInItem(seat.Look(), "Paint the fence").contains("1 to look at"));
+  }
+
+  TEST_METHOD(ATaskIsWrittenAndAddedWithKeysAlone)
+  {
+    Seat seat;
+    static_cast<void>(seat.Look());
+    seat.Hit(Key::Tab);
+    seat.Type("Buy milkk");
+    seat.Hit(Key::Backspace);
+    seat.Hit(Key::Enter);
+    Assert::IsTrue(seat.Wanted<Views::CreateTaskWish>() == Views::CreateTaskWish{.goal = "Buy milk"});
+    Assert::IsFalse(seat.view.TakeWish().has_value(), L"a wish is taken once");
+    // Nothing is added when nothing was written.
+    seat.Press("Add");
+    Assert::IsFalse(seat.view.TakeWish().has_value());
+  }
+
+  TEST_METHOD(EveryButtonIsReachedWithTheKeys)
+  {
+    Seat seat;
+    for (const std::string_view page : {"Names", "Your devices", "Book a trip"})
+    {
+      seat.Press(page);
+      std::vector<std::uint32_t> focused;
+      std::size_t count = 0;
+      for (const Drawing::Command& command : CommandsOf(seat.Look()))
+        if (const auto* item = std::get_if<Drawing::BeginItem>(&command))
+          count += (item->states & Drawing::ItemState::FOCUSABLE) != 0 ? 1 : 0;
+      for (std::size_t step = 0; step < count; ++step)
+      {
+        seat.Hit(Key::Tab);
+        for (const Drawing::Command& command : CommandsOf(seat.Look()))
+          if (const auto* item = std::get_if<Drawing::BeginItem>(&command);
+              item != nullptr && (item->states & Drawing::ItemState::FOCUSED) != 0)
+            focused.push_back(item->id);
+      }
+      std::ranges::sort(focused);
+      Assert::IsTrue(std::ranges::adjacent_find(focused) == focused.end());
+      Assert::AreEqual(count, focused.size());
+    }
+  }
+
+  TEST_METHOD(APressThatWasLostDoesNothing)
+  {
+    Seat seat;
+    const ScreenPlace finish{.layer = ScreenLayer::Workspace, .item = seat.Find("Mark finished"), .textOffset = {}};
+    static_cast<void>(seat.view.Take(Encoding::PointerPressed{.place = finish}, seat.workspace));
+    static_cast<void>(seat.view.Take(Encoding::PressesLost{}, seat.workspace));
+    static_cast<void>(seat.view.Take(Encoding::PointerReleased{.place = finish}, seat.workspace));
+    Assert::IsFalse(seat.view.TakeWish().has_value());
+    // And one that ends somewhere else.
+    static_cast<void>(seat.view.Take(Encoding::PointerPressed{.place = finish}, seat.workspace));
+    static_cast<void>(seat.view.Take(
+      Encoding::PointerReleased{.place = {.layer = ScreenLayer::Workspace, .item = seat.Find("Add"), .textOffset = {}}}, seat.workspace));
+    Assert::IsFalse(seat.view.TakeWish().has_value());
+    seat.PressItem(finish.item);
+    Assert::IsTrue(seat.Wanted<Views::FinishWish>() == Views::FinishWish{.task = Named(10), .isFinished = true});
+  }
+
+  TEST_METHOD(WhatIsPressedInAnAppIsNoPressHere)
+  {
+    // An app numbers its own items, and may pick the number of any button.
+    Seat seat;
+    for (std::uint32_t item = 0; item < 200; ++item)
+    {
+      seat.PressItem(item, ScreenLayer::App);
+      seat.PressItem(item, ScreenLayer::Request);
+    }
+    Assert::IsFalse(seat.view.TakeWish().has_value());
+  }
+
+  TEST_METHOD(APressIsOnWhatWasReadThoughTheListChangedMeanwhile)
+  {
+    Seat seat;
+    seat.workspace.names.push_back({.name = "Thesis", .targets = {Named(20), Named(21)}});
+    seat.Press("Names");
+    const std::uint32_t second = seat.Find("It means this one", 1);
+    // Another name comes before it in the list, and one of its things too.
+    seat.workspace.names.insert(seat.workspace.names.begin(), {.name = "Aunt", .targets = {Named(20), Named(21)}});
+    static_cast<void>(seat.Look());
+    seat.PressItem(second);
+    Assert::IsTrue(seat.Wanted<Views::GiveNameWish>() == Views::GiveNameWish{.name = "Thesis", .target = Named(21)});
+  }
+
+  TEST_METHOD(ANameForTwoThingsIsShownWithBothAndNoneIsChosen)
+  {
+    Seat seat;
+    seat.workspace.names.push_back({.name = "Thesis", .targets = {Named(20), Named(21)}});
+    seat.Press("Names");
+    const std::string text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains("“Thesis” leads to 2 things"));
+    Assert::IsTrue(text.contains(Views::ShortWords(Named(20))) && text.contains(Views::ShortWords(Named(21))));
+    Assert::AreEqual<std::size_t>(2, ButtonsIn(seat.Look(), "It means this one").size());
+  }
+
+  TEST_METHOD(AGoalWrittenApartIsShownWithBoth)
+  {
+    Seat seat;
+    seat.workspace.tasks[0].goals = {"Book a trip in June", "Book a trip in May"};
+    const std::string text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains("Book a trip in June") && text.contains("Book a trip in May"));
+    seat.Press("Keep this one", 1);
+    Assert::IsTrue(seat.Wanted<Views::SetGoalWish>() == Views::SetGoalWish{.task = Named(10), .goal = "Book a trip in May"});
+  }
+
+  TEST_METHOD(EachThingThatCanBeAskedForComesOutAsItsWish)
+  {
+    Seat seat;
+    seat.Press("Mark not sensitive …");
+    Assert::IsTrue(seat.Wanted<Views::MarkSensitiveWish>() == Views::MarkSensitiveWish{.task = Named(10), .isSensitive = false});
+    seat.Press("Let “Edge” run it …");
+    Assert::IsTrue(seat.Wanted<Views::HostWish>() == Views::HostWish{.task = Named(10), .object = Named(20), .host = Named(3)});
+    seat.workspace.tasks[0].objects[0].hostings = {{.host = Named(3), .expiresAtNanoseconds = 1}};
+    seat.Press("Stop …");
+    Assert::IsTrue(seat.Wanted<Views::StopHostingWish>() == Views::StopHostingWish{.object = Named(20), .host = Named(3)});
+    seat.Press("Change the goal");
+    seat.Type(" soon");
+    seat.Press("Save");
+    Assert::IsTrue(seat.Wanted<Views::SetGoalWish>() == Views::SetGoalWish{.task = Named(10), .goal = "Book a trip soon"});
+    seat.Press("Give it a name");
+    seat.Type("Search");
+    seat.Hit(Key::Enter);
+    Assert::IsTrue(seat.Wanted<Views::GiveNameWish>() == Views::GiveNameWish{.name = "Search", .target = Named(20)});
+
+    seat.Press("Your devices");
+    seat.Press("Suspend …");
+    Assert::IsTrue(seat.Wanted<Views::SuspendWish>() == Views::SuspendWish{.device = Named(2)});
+    seat.Press("Remove …", 1);
+    Assert::IsTrue(seat.Wanted<Views::RemoveWish>() == Views::RemoveWish{.device = Named(3)});
+    seat.workspace.devices[1].isSuspended = true;
+    seat.Press("End it, without its work …");
+    Assert::IsTrue(seat.Wanted<Views::LiftWish>() == Views::LiftWish{.device = Named(2), .isWorkAccepted = false});
+    seat.Press("End it, and accept its work …");
+    Assert::IsTrue(seat.Wanted<Views::LiftWish>() == Views::LiftWish{.device = Named(2), .isWorkAccepted = true});
+  }
+
+  TEST_METHOD(ATaskThatIsDecidedElsewhereOffersNothingThatWouldBeRefused)
+  {
+    Seat seat;
+    seat.workspace.tasks[1].objects = seat.workspace.tasks[0].objects;
+    seat.Press("Paint the fence");
+    const auto list = seat.Look();
+    Assert::IsTrue(TextIn(list).contains("Decided on “Desk”"));
+    Assert::IsTrue(ButtonsIn(list, "Mark not sensitive …").empty());
+    Assert::IsTrue(ButtonsIn(list, "Let “Edge” run it …").empty());
+  }
+
+  TEST_METHOD(AnObjectWithOnePlaceIsNotOfferedAnother)
+  {
+    Seat seat;
+    Assert::IsFalse(ButtonsIn(seat.Look(), "Let “Edge” run it …").empty());
+    seat.workspace.tasks[0].objects[0].hasOnePlace = true;
+    const auto list = seat.Look();
+    Assert::IsTrue(ButtonsIn(list, "Let “Edge” run it …").empty() && ButtonsIn(list, "Let “Desk” run it").empty());
+    Assert::IsFalse(ButtonsIn(list, "Let “Laptop” run it").empty(), L"the device that decides it is its place");
+  }
+
+  TEST_METHOD(OneRootKeyLeftIsSaid)
+  {
+    Seat seat;
+    seat.Press("Your devices");
+    Assert::IsFalse(TextIn(seat.Look()).contains("one root key left"));
+    seat.workspace.rootKeys.pop_back();
+    Assert::IsTrue(TextIn(seat.Look()).contains("one root key left"));
+  }
+
+  TEST_METHOD(AnAppIsOpenedInAFrameOfItsTask)
+  {
+    Seat seat;
+    seat.workspace.tasks[0].apps = {Named(40)};
+    seat.workspace.names.push_back({.name = "Calendar", .targets = {Named(40)}});
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Open “Calendar”").empty() && TextIn(seat.Look()).contains("“Calendar”"));
+    seat.workspace.appsToOpen = {Named(40)};
+    seat.Press("Open “Calendar”");
+    const auto open = seat.view.Draw(seat.workspace);
+    Assert::IsTrue(open && open->frameItem && open->app == Named(40) && open->frame.width > 0 && open->frame.height > 0);
+    seat.Press("Paint the fence");
+    const auto other = seat.view.Draw(seat.workspace);
+    Assert::IsTrue(other && !other->frameItem && !other->app, L"the app of one task is shown in another");
+  }
+
+  TEST_METHOD(EveryRoomThereCanBeIsDrawn)
+  {
+    Seat seat;
+    for (const Views::Room room : {Views::Room{1, 1}, {30, 2000}, {4000, 20}, {300, 300}})
+      for (const std::string_view page : {"Names", "Your devices", "Book a trip"})
+      {
+        seat.view.SetRoom({.width = 1280, .height = 4000});
+        seat.Press(page);
+        seat.view.SetRoom(room);
+        static_cast<void>(seat.Look());
+      }
+  }
+};
+
+} // namespace Neuron::ViewsTests

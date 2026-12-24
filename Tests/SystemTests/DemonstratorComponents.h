@@ -1,6 +1,6 @@
 // Tests/SystemTests/DemonstratorComponents.h
 //
-// The demonstrator's three components, compiled by ncc's library from Apps/ in this checkout, as the solution compiles
+// The demonstrator's components, compiled by ncc's library from Apps/ in this checkout, as the solution compiles
 // them (ADR-027). They are compiled here and not read from the build's output, because Asan builds no app.
 #pragma once
 
@@ -27,6 +27,7 @@ struct DemonstratorComponents
   std::vector<std::uint8_t> tally;
   std::vector<std::uint8_t> ledger;
   std::vector<std::uint8_t> caller;
+  std::vector<std::uint8_t> board; // the tally's view, which takes the caller's place
 };
 
 /// A source file that is in no directory: one a test has written.
@@ -91,7 +92,7 @@ inline std::vector<std::uint8_t> CompileApp(std::string_view _app, std::span<con
 inline const DemonstratorComponents& Demonstrator()
 {
   static const DemonstratorComponents COMPONENTS{
-    .tally = CompileApp("Tally"), .ledger = CompileApp("Ledger"), .caller = CompileApp("Caller")};
+    .tally = CompileApp("Tally"), .ledger = CompileApp("Ledger"), .caller = CompileApp("Caller"), .board = CompileApp("Board")};
   return COMPONENTS;
 }
 

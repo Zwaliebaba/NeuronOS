@@ -644,6 +644,22 @@ private:
   return List<RuntimeToStoreAnswer>(_storage.Index(), Encoding::KeepingService::Runtime, _request);
 }
 
+[[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, const Encoding::ListObjects& _request) noexcept
+{
+  const auto& objects = _storage.Index().Objects();
+  Encoding::ObjectsListed result;
+  auto next = _request.after ? objects.upper_bound(*_request.after) : objects.begin();
+  for (; next != objects.end() && result.objects.size() != Encoding::SERVICE_LIST_MAX; ++next)
+  {
+    if (next->second.creation.objectType == _request.objectType)
+    {
+      result.objects.push_back(next->first);
+    }
+  }
+  result.isLast = next == objects.end();
+  return Done<RuntimeToStoreAnswer>(std::move(result));
+}
+
 } // namespace
 
 bool IsHere(const StoreIndex& _index, const Encoding::ReadItem& _wanted) noexcept

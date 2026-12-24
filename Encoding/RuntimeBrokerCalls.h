@@ -13,6 +13,7 @@
 
 #include "Crypto/Hash256.h"
 #include "Encoding/CallRecord.h"
+#include "Encoding/Change.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/Manifest.h"
 #include "Encoding/ServiceAnswer.h"
@@ -149,8 +150,19 @@ struct OwnerAsks
   bool operator==(const OwnerAsks&) const = default;
 };
 
+/// Creates an object, which has no content yet. The broker makes the change, whose hash is the object's name. Nothing is
+/// created that this device could not write: a merge object, or one that this device decides or writes. A task is always
+/// decided by one device. No active object is created this way, since a binding comes with an app (Encoding/Change.h).
+struct CommitCreation
+{
+  CreateObject creation;
+  std::vector<KeptValue> kept; // durable in the same step, so that the runtime can find what it made after a crash
+
+  bool operator==(const CommitCreation&) const = default;
+};
+
 using RuntimeToBroker = std::variant<FindHosts, FindCapabilities, CheckCapability, SendCall, CommitVersion, JudgeChanges, AwaitDevice,
-                                     FindEpoch, FindKeepingKey, OwnerAsks>;
+                                     FindEpoch, FindKeepingKey, OwnerAsks, CommitCreation>;
 
 struct HostsFound
 {
@@ -239,8 +251,17 @@ struct OwnerAnswered
   bool operator==(const OwnerAnswered&) const = default;
 };
 
-using RuntimeToBrokerAnswer = ServiceAnswer<std::variant<HostsFound, CapabilitiesFound, CapabilityChecked, CallAnswered, VersionCommitted,
-                                                         ChangesJudged, DeviceReached, EpochFound, KeepingKeyFound, OwnerAnswered>>;
+struct ObjectCreated
+{
+  std::optional<ItemLink> change; // its place on this device's chain, and the object's name; none when it was refused
+  CommitRefusal refusal;
+
+  bool operator==(const ObjectCreated&) const = default;
+};
+
+using RuntimeToBrokerAnswer =
+  ServiceAnswer<std::variant<HostsFound, CapabilitiesFound, CapabilityChecked, CallAnswered, VersionCommitted, ChangesJudged, DeviceReached,
+                             EpochFound, KeepingKeyFound, OwnerAnswered, ObjectCreated>>;
 
 // ── The broker asks the runtime ──
 

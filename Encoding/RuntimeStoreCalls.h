@@ -104,6 +104,16 @@ struct ReadSyncState
   bool operator==(const ReadSyncState&) const = default;
 };
 
+/// The objects of one type that are here, whoever made them: how the workspace is found, which nothing else names. An
+/// object being here says nothing about who may write it.
+struct ListObjects
+{
+  std::uint32_t objectType = 0;
+  std::optional<Crypto::Hash256> after; // the last name of the answer before
+
+  bool operator==(const ListObjects&) const = default;
+};
+
 /// The objects that one unfinished task needs here: those it owns and the apps it uses.
 struct PinnedTask
 {
@@ -134,7 +144,7 @@ struct ReadOfflineState
 };
 
 using RuntimeToStore = std::variant<ReadObject, ReadChanges, ReadItem, KeepChunk, CommitKeptValues, ReadServedIntent, ReadKeptValue,
-                                    ListKeptValues, ReadSyncState, StatePinned, ReadOfflineState>;
+                                    ListKeptValues, ReadSyncState, ListObjects, StatePinned, ReadOfflineState>;
 
 struct ObjectRead
 {
@@ -197,6 +207,14 @@ struct SyncStateRead
   bool operator==(const SyncStateRead&) const = default;
 };
 
+struct ObjectsListed
+{
+  std::vector<Crypto::Hash256> objects; // in ascending order
+  bool isLast = false;
+
+  bool operator==(const ObjectsListed&) const = default;
+};
+
 struct PinnedStated
 {
   bool operator==(const PinnedStated&) const = default;
@@ -231,8 +249,9 @@ struct OfflineStateRead
   bool operator==(const OfflineStateRead&) const = default;
 };
 
-using RuntimeToStoreAnswer = ServiceAnswer<std::variant<ObjectRead, ChangesRead, ItemRead, ChunkKept, KeptValuesCommitted, ServedIntentRead,
-                                                        KeptValueRead, KeptValuesListed, SyncStateRead, PinnedStated, OfflineStateRead>>;
+using RuntimeToStoreAnswer =
+  ServiceAnswer<std::variant<ObjectRead, ChangesRead, ItemRead, ChunkKept, KeptValuesCommitted, ServedIntentRead, KeptValueRead,
+                             KeptValuesListed, SyncStateRead, ObjectsListed, PinnedStated, OfflineStateRead>>;
 
 // ── The store asks the runtime ──
 

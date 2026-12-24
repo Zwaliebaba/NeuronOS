@@ -29,6 +29,10 @@ store is written, cut and flushed, and corrects the storage row below where it d
 owner's decision, and the file has a new version. [ADR-113](ADR-113-reading-back-and-removing.md) adds
 reading a record back and removing a store.
 
+Display and input landed on 2026-12-22 ([ADR-122](ADR-122-a-window-keys-and-the-pointer.md)). With them, a
+process without a window is kept from that part of Windows altogether
+([ADR-123](ADR-123-who-holds-the-window.md)), which "Processes and confinement" below doesn't say.
+
 UDP landed on 2026-12-22, with the network grant. What it found and decided is
 [ADR-037](ADR-037-udp-on-windows.md).
 

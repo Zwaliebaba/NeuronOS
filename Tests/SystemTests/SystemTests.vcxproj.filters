@@ -10,6 +10,7 @@
     <ClCompile Include="NewMachineTests.cpp" />
     <ClCompile Include="RecoveryTests.cpp" />
     <ClCompile Include="RealInstallationsTests.cpp" />
+    <ClCompile Include="ScreenTests.cpp" />
     <ClCompile Include="SealedStoreTests.cpp" />
   </ItemGroup>
   <ItemGroup>

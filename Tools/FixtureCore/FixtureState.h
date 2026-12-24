@@ -50,6 +50,9 @@ struct FixtureInput
   std::span<const std::uint8_t> callerComponent;               // empty: the edge gets none
   std::vector<std::span<const std::uint8_t>> helperComponents; // of the same app, which run beside one of the others
   AppFlaw flaw = AppFlaw::None;
+  /// The edge is a second home device that someone sits at. For the test of two screens alone: no demonstrator is so.
+  /// The caller, if one is given, is then on both.
+  bool isEdgeHome = false;
   /// The central machine starts the caller too, so that each machine writes and the other receives the write.
   bool isBothWays = false;
 };

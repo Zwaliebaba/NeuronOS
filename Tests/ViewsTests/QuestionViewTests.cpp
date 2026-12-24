@@ -1,0 +1,287 @@
+// Tests/ViewsTests/QuestionViewTests.cpp
+//
+// What a question says, and what counts as an answer to it (ADR-107).
+#include "pch.h"
+#include "Encoding/Approval.h"
+#include "Encoding/KeyEvent.h"
+#include "Encoding/RuntimeScreenCalls.h"
+#include "ScreenCore/ShownPicture.h"
+#include "ScreenCore/ShippedFonts.h"
+#include "Tests/ViewsTests/Person.h"
+#include "Views/QuestionView.h"
+#include "Views/SigningText.h"
+#include "Views/WorkspaceView.h"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace Neuron::ViewsTests
+{
+namespace
+{
+
+using Encoding::ScreenLayer;
+using Platform::Key;
+using Views::QuestionAnswer;
+using Views::QuestionView;
+
+constexpr Views::Room ROOM{.width = 1024, .height = 700};
+
+Encoding::Approval HostingApproval(std::vector<Crypto::Hash256> _objects)
+{
+  return {.task = Named(10),
+          .approvedBy = Named(90),
+          .signer = {.device = Named(1), .certificate = Named(77)},
+          .position = {{Named(5)}},
+          .issuedAtNanoseconds = 1,
+          .after = {},
+          .body =
+            Encoding::AllowHosting{.host = Named(3), .objects = std::move(_objects), .expiresAtNanoseconds = 1'800'000'000'000'000'000}};
+}
+
+Views::QuestionText TextOf(const Encoding::Approval& _approval)
+{
+  const auto bytes = Encoding::WriteApproval(_approval);
+  return Held(Views::TextOfApproval(Held(bytes), SmallWorkspace()));
+}
+
+std::string LinesOf(const Views::QuestionText& _text)
+{
+  std::string all = _text.title;
+  for (const Views::QuestionLine& line : _text.lines)
+    all += "\n" + line.label + ": " + line.text;
+  return all;
+}
+
+/// A question on a screen that can read it, unless told otherwise.
+struct Asked
+{
+  explicit Asked(Views::QuestionText _text, const Views::Room& _room = ROOM)
+    : view(std::move(_text), "", 1, _room)
+  {
+    Look();
+  }
+
+  std::vector<std::uint8_t> Look()
+  {
+    const auto drawn = view.Draw(++picture);
+    question = Held(drawn).question;
+    return Held(drawn).list;
+  }
+  Encoding::ScreenPlace PlaceOf(std::string_view _button)
+  {
+    const auto found = ButtonsIn(Look(), _button);
+    Assert::IsTrue(found.size() == 1, L"no such button on this page");
+    return {.layer = ScreenLayer::Request, .item = found.front(), .textOffset = {}};
+  }
+  void Tell(const Encoding::ScreenInput& _input, bool _isReadable = true, std::optional<std::uint64_t> _picture = std::nullopt)
+  {
+    static_cast<void>(view.Take({.picture = _picture.value_or(picture), .isQuestionReadable = _isReadable, .input = _input}));
+  }
+  void Press(std::string_view _button, bool _isReadable = true)
+  {
+    const auto place = PlaceOf(_button);
+    Tell(Encoding::PointerPressed{.place = place}, _isReadable);
+    Tell(Encoding::PointerReleased{.place = place}, _isReadable);
+  }
+
+  QuestionView view;
+  std::uint64_t picture = 0;
+  std::uint64_t question = 0;
+};
+
+} // namespace
+
+TEST_CLASS(QuestionViewTests)
+{
+public:
+  TEST_METHOD(WhatIsSaidComesFromTheBytesThatGetSigned)
+  {
+    const Encoding::Approval approval = HostingApproval({Named(20), Named(21)});
+    const std::string said = LinesOf(TextOf(approval));
+    for (const Crypto::Hash256& named : {Named(10), Named(3), Named(20), Named(21), Named(90)})
+      Assert::IsTrue(said.contains(Views::LongWords(named)), L"something that is signed is not said");
+    Assert::IsTrue(said.contains("“Edge”") && said.contains("Book a trip") && said.contains("2027-01-15 08:00 UTC"));
+
+    // Another value in the bytes is another text, field by field.
+    std::vector<Encoding::Approval> others(5, approval);
+    others[0].task = Named(11);
+    std::get<Encoding::AllowHosting>(others[1].body).host = Named(2);
+    std::get<Encoding::AllowHosting>(others[2].body).objects = {Named(20)};
+    std::get<Encoding::AllowHosting>(others[3].body).expiresAtNanoseconds += 60'000'000'000;
+    others[4].body = Encoding::MarkNotSensitive{};
+    for (const Encoding::Approval& other : others)
+      Assert::AreNotEqual(said, LinesOf(TextOf(other)));
+  }
+
+  TEST_METHOD(ANameNeverStandsWithoutTheThingItself)
+  {
+    // Whoever has one of your devices can give a name of yours to something else.
+    Views::ShownWorkspace workspace = SmallWorkspace();
+    workspace.names = {{.name = "Edge", .targets = {Named(2)}}, {.name = "Desk", .targets = {Named(3)}}};
+    const auto bytes = Encoding::WriteApproval(HostingApproval({Named(20)}));
+    const auto text = Views::TextOfApproval(*bytes, workspace);
+    Assert::IsTrue(text && LinesOf(*text).contains("Desk") && LinesOf(*text).contains(Views::LongWords(Named(3))));
+  }
+
+  TEST_METHOD(BytesThatCanNotBeReadAreNotAskedAbout)
+  {
+    auto bytes = *Encoding::WriteApproval(HostingApproval({Named(20)}));
+    bytes.pop_back();
+    Assert::IsFalse(Views::TextOfApproval(bytes, SmallWorkspace()).has_value());
+    Assert::IsFalse(Views::TextOfKeyEvent(bytes, Named(90), SmallWorkspace()).has_value());
+    Assert::IsFalse(Views::TextOfKeyEvent({}, Named(90), SmallWorkspace()).has_value());
+    // A suspension takes no root key, so one that comes to be signed is not what anybody asked for.
+    Encoding::SuspendDevice suspend;
+    suspend.device = Named(2);
+    suspend.signer = {.device = Named(1), .certificate = Named(77)};
+    suspend.place = {.number = 1, .previous = {}};
+    suspend.cut = {.number = 1, .hash = Named(78)};
+    const auto suspension = Encoding::WriteKeyEvent({.restsOn = {}, .hadSeen = {}, .body = suspend});
+    Assert::IsTrue(suspension.has_value());
+    Assert::IsFalse(Views::TextOfKeyEvent(*suspension, Named(90), SmallWorkspace()).has_value());
+  }
+
+  TEST_METHOD(YesIsAPressAndItsReleaseOnTheButton)
+  {
+    Asked asked(TextOf(HostingApproval({Named(20)})));
+    asked.Press("Allow it");
+    Assert::IsTrue(asked.view.Answer() == QuestionAnswer::Approved);
+  }
+
+  TEST_METHOD(NothingElseIsAYes)
+  {
+    const Views::QuestionText text = TextOf(HostingApproval({Named(20)}));
+    const auto expectNone = [](const Asked& _asked) { Assert::IsFalse(_asked.view.Answer().has_value()); };
+    {
+      Asked asked(text); // it can't be read, or not yet long enough
+      asked.Press("Allow it", false);
+      asked.Tell(Pressed(Key::Tab), false);
+      asked.Tell(Pressed(Key::Enter), false);
+      expectNone(asked);
+    }
+    {
+      Asked asked(text); // the press was lost
+      const auto place = asked.PlaceOf("Allow it");
+      asked.Tell(Encoding::PointerPressed{.place = place});
+      asked.Tell(Encoding::PressesLost{});
+      asked.Tell(Encoding::PointerReleased{.place = place});
+      expectNone(asked);
+    }
+    {
+      Asked asked(text); // it began before the question could be read
+      const auto place = asked.PlaceOf("Allow it");
+      asked.Tell(Encoding::PointerPressed{.place = place}, false);
+      asked.Tell(Encoding::PointerReleased{.place = place});
+      expectNone(asked);
+    }
+    {
+      Asked asked(text); // the same item in another layer
+      auto place = asked.PlaceOf("Allow it");
+      for (const ScreenLayer layer : {ScreenLayer::App, ScreenLayer::Workspace, ScreenLayer::None})
+      {
+        place.layer = layer;
+        asked.Tell(Encoding::PointerPressed{.place = place});
+        asked.Tell(Encoding::PointerReleased{.place = place});
+      }
+      expectNone(asked);
+    }
+    {
+      Asked asked(text); // a key that is held down
+      asked.Tell(Pressed(Key::Tab));
+      Encoding::KeyPressed held = Pressed(Key::Enter);
+      held.isRepeated = true;
+      asked.Tell(held);
+      expectNone(asked);
+    }
+    {
+      Asked asked(text); // it was meant for the picture before
+      asked.Tell(Pressed(Key::Tab), true, 0);
+      asked.Tell(Pressed(Key::Enter), true, 0);
+      expectNone(asked);
+    }
+  }
+
+  TEST_METHOD(TheKeysBeginOnNo)
+  {
+    Asked asked(TextOf(HostingApproval({Named(20)})));
+    asked.Tell(Pressed(Key::Enter));
+    Assert::IsTrue(asked.view.Answer() == QuestionAnswer::Declined);
+    Asked again(TextOf(HostingApproval({Named(20)})));
+    again.Tell(Pressed(Key::Tab));
+    again.Tell(Pressed(Key::Enter));
+    Assert::IsTrue(again.view.Answer() == QuestionAnswer::Approved);
+    // No is always possible.
+    Asked unread(TextOf(HostingApproval({Named(20)})));
+    unread.Tell(Pressed(Key::Escape), false);
+    Assert::IsTrue(unread.view.Answer() == QuestionAnswer::Declined);
+  }
+
+  TEST_METHOD(ALongQuestionIsReadToItsEndBeforeAYes)
+  {
+    std::vector<Crypto::Hash256> objects;
+    for (std::uint8_t number = 100; number < 130; ++number)
+      objects.push_back(Named(number));
+    const Views::QuestionText text = TextOf(HostingApproval(objects));
+    Asked asked(text);
+    std::string all;
+    std::uint64_t last = 0;
+    std::size_t pages = 1;
+    for (; !ButtonsIn(asked.Look(), "Next page").empty(); ++pages)
+    {
+      Assert::IsTrue(ButtonsIn(asked.Look(), "Allow it").empty(), L"yes can be said before the end");
+      Assert::IsTrue(asked.question > last, L"another page is another question to the screen");
+      last = asked.question;
+      all += TextIn(asked.Look());
+      asked.Press("Next page");
+    }
+    all += TextIn(asked.Look());
+    Assert::IsTrue(pages > 1);
+    for (const Views::QuestionLine& line : text.lines)
+      Assert::IsTrue(all.contains(line.text), L"a line is on no page");
+    asked.Press("Allow it");
+    Assert::IsTrue(asked.view.Answer() == QuestionAnswer::Approved);
+  }
+
+  TEST_METHOD(EveryPageCanBeReadInTheWindowItWasMadeFor)
+  {
+    // The heights are guessed without the letters, and the screen that has them says whether they hold.
+    const Drawing::FontSet fonts = ScreenCore::MakeShippedFonts();
+    std::vector<Crypto::Hash256> objects;
+    for (std::uint8_t number = 100; number < 112; ++number)
+      objects.push_back(Named(number));
+    Views::ShownWorkspace workspace = SmallWorkspace();
+    workspace.tasks[0].goals = {"WWWWWWWWWWWW MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM and-so-on-and-so-on"};
+    const auto text = Views::TextOfApproval(Held(Encoding::WriteApproval(HostingApproval(objects))), workspace);
+    for (const ScreenCore::WindowSize window :
+         {ScreenCore::WindowSize{1280, 720, 96}, {1024, 600, 96}, {2560, 1440, 192}, {1500, 900, 144}, {700, 560, 96}})
+    {
+      const Encoding::SurfaceChanged surface = ScreenCore::RoomIn(window);
+      const Views::Room room{.width = static_cast<std::int32_t>(surface.widthSteps / 64),
+                             .height = static_cast<std::int32_t>(surface.heightSteps / 64)};
+      Views::WorkspaceView behind;
+      behind.SetRoom(room);
+      const auto workspacePicture = behind.Draw(workspace);
+      Asked asked(Held(text), room);
+      for (bool isLast = false; !isLast;)
+      {
+        const Encoding::ShowPicture picture{.number = 1,
+                                            .workspace = Held(workspacePicture).list,
+                                            .app = {},
+                                            .request = Encoding::RequestPicture{.list = asked.Look(), .question = asked.question}};
+        const auto shown = ScreenCore::ShownPicture::Make(picture, fonts, window);
+        Assert::IsTrue(Held(shown).IsQuestionWhole(), L"a page can't be answered");
+        isLast = ButtonsIn(asked.Look(), "Next page").empty();
+        if (!isLast)
+          asked.Press("Next page");
+      }
+    }
+  }
+};
+
+} // namespace Neuron::ViewsTests
