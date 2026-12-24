@@ -191,6 +191,7 @@
     <ClCompile Include="SessionContent.cpp" />
     <ClCompile Include="SigningChain.cpp" />
     <ClCompile Include="DeviceScreen.cpp" />
+    <ClCompile Include="Effect.cpp" />
     <ClCompile Include="RuntimeScreenCalls.cpp" />
     <ClCompile Include="StartedPrograms.cpp" />
     <ClCompile Include="StoreRecord.cpp" />
@@ -256,6 +257,7 @@
     <ClInclude Include="SharedLayouts.h" />
     <ClInclude Include="SigningChain.h" />
     <ClInclude Include="DeviceScreen.h" />
+    <ClInclude Include="Effect.h" />
     <ClInclude Include="RuntimeScreenCalls.h" />
     <ClInclude Include="StartedPrograms.h" />
     <ClInclude Include="StoreRecord.h" />

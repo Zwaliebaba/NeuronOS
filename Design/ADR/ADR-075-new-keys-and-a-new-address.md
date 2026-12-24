@@ -95,5 +95,6 @@ Vision.md allows.
 
 - **`InterferenceTests`**: somebody who copies every datagram and brings it first neither moves a session nor slows it.
 
-It ran in the container, under g++ 13.3 with AddressSanitizer and UndefinedBehaviorSanitizer. **Nothing has gone over a
-real socket**, and no machine has changed networks.
+It ran in the container, under g++ 13.3 with AddressSanitizer and UndefinedBehaviorSanitizer. **Nothing had gone over a
+real socket then**; the system tests have since run sessions over UDP on one machine
+([ADR-070](ADR-070-the-system-tests.md)). No machine has changed networks.

@@ -3,15 +3,19 @@
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="Entries.cpp" />
+    <ClCompile Include="Machines.cpp" />
     <ClCompile Include="MergeDocument.cpp" />
     <ClCompile Include="Names.cpp" />
+    <ClCompile Include="PlacementChoices.cpp" />
     <ClCompile Include="Tasks.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="Entries.h" />
+    <ClInclude Include="Machines.h" />
     <ClInclude Include="MergeDocument.h" />
     <ClInclude Include="Names.h" />
+    <ClInclude Include="PlacementChoices.h" />
     <ClInclude Include="Tasks.h" />
   </ItemGroup>
 </Project>

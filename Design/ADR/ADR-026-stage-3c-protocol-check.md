@@ -1,7 +1,8 @@
 # ADR-026 — Stage 3c: the compiler checks a call against its protocol
 
 **Status:** accepted by the owner, 2026-12-20, as written. The owner chose the scope, the report and the handles
-followed.
+followed. A compile has since reported more than one error ([ADR-028](ADR-028-several-errors-from-one-compile.md)) and
+warns ([ADR-029](ADR-029-what-ncc-warns-of.md)); this check still reports its first and no more.
 
 ## Context
 

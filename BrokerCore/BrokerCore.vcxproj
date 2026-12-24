@@ -160,6 +160,7 @@
     <ClCompile Include="Broker.cpp" />
     <ClCompile Include="CallReceiving.cpp" />
     <ClCompile Include="CallSending.cpp" />
+    <ClCompile Include="EffectsJournal.cpp" />
     <ClCompile Include="ChainBook.cpp" />
     <ClCompile Include="CheckRunner.cpp" />
     <ClCompile Include="Committer.cpp" />
@@ -225,6 +226,8 @@
     <ClInclude Include="Broker.h" />
     <ClInclude Include="CallReceiving.h" />
     <ClInclude Include="CallSending.h" />
+    <ClInclude Include="Outside.h" />
+    <ClInclude Include="EffectsJournal.h" />
     <ClInclude Include="ChainBook.h" />
     <ClInclude Include="CheckRunner.h" />
     <ClInclude Include="Committer.h" />

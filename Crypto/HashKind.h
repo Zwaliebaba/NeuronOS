@@ -22,7 +22,9 @@ inline constexpr std::size_t HASH_KIND_BYTES = 4;
 /// 9 to 16 came with the canonical encodings (ADR-043), 20 and 21 with the keys of an epoch (ADR-049), 22 with the
 /// session (ADR-074), and 23 is an app's manifest, which its publisher signs (ADR-096). 24 and 25 came with pairing by
 /// code (ADR-076): what a joining device commits to, and what its code is taken from. 28 and 29 are an approval by a root
-/// key and what takes one back (ADR-041, ADR-086). None of them ever changes: a kind
+/// key and what takes one back (ADR-041, ADR-086). 38 and 39 are what the deciding device decides so that something may leave
+/// your devices or be done outside them, and 40 and 41 name what its broker keeps of an effect (ADR-088, ADR-089). None of
+/// them ever changes: a kind
 /// says what a thing is, and is not the version of its encoding. Zero is never a kind.
 enum class HashKind : std::uint32_t
 {
@@ -51,6 +53,10 @@ enum class HashKind : std::uint32_t
   PairingConfirmation = 26,
   Approval = 28,
   Withdrawal = 29,
+  ExportDecision = 38,
+  EffectApproval = 39,
+  JournalEntry = 40,
+  SpendingTotal = 41,
   MachineSessionCertificate = 42,
   BackupPermit = 46,     // what lets a machine that is no device read a backup (ADR-082)
   BackupRecord = 47,     // something a device signed, as a backup holds it

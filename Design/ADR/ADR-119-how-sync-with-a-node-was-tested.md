@@ -49,10 +49,10 @@ what is withheld, sending the writes of a described object, and taking an unfill
 
 ## What is left
 
-- **The identity broker's side is not in this change.** `BrokerCore` fills the scope and answers the new call on its
-  own branch, and that thread reviews it. Until both are on `main`, only the stand-in has run against this code.
-- **The other direction of the demonstrator**, a write at the center that reaches the edge between two real
-  installations, is a system test to add once both are merged.
+- **The identity broker's side was not in this change.** It is on `main` since: `BrokerCore/SyncScopeFinder` fills
+  the scope.
+- **The other direction of the demonstrator**, a write at the center that reaches the edge, is a system test on the
+  simulated platform (`DemonstratorTests`). Between two real installations no automatic test shows it.
 - Built with g++ and run under AddressSanitizer in a Linux container. MSVC runs in CI only.
 - Nothing here was measured. A statement costs a pass over each chain for each device it is made for
   ([ADR-063](ADR-063-how-a-sync-round-runs.md#limits)), and now also a look-up of each change's object.

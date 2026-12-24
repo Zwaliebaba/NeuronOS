@@ -147,4 +147,5 @@ ask for. Both machines have to be brought up to date, and until then each looks 
   steps over it, on links that lose datagrams, with processes ended and the power cut.
 - The three records against a second writer in Python, and 5.6 million inputs to `EncodingFuzz`, clean.
 
-It ran in the container, under g++ 13.3. **Nothing has gone over a real socket.**
+It ran in the container, under g++ 13.3. **Nothing had gone over a real socket then**; the system tests have since run
+it over UDP on one machine ([ADR-070](ADR-070-the-system-tests.md)).

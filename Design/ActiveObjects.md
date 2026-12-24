@@ -266,7 +266,9 @@ describe. Each row says which.
 
 - **A stub says that it is one**: in an encoding version, or in a line on the console when the
   installation starts.
-- **The null cipher bends "fixture keys"**, which Vision.md asks for: the first stage shows nothing
+- **The null cipher is gone**: content is encrypted since
+  [ADR-073](ADR/ADR-073-what-the-runtime-service-seals.md), and a build refuses what the null scheme
+  wrote. While it was there it bent "fixture keys", which Vision.md asks for: the first stage shows nothing
   about the confidentiality of what is stored. Two installations on one machine could not have shown it either.
 - **The console stays output only.** Nothing is typed into an installation, so the platform
   contract gains no row that only the prototype needs.
@@ -291,7 +293,4 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   ([Execution.md](Execution.md#instances)).
 - **Lifetimes.** The usual lifetime of a hosting decision and of an active object's delegations,
   settled with the other lifetimes ([Identity.md](Identity.md#deferred)).
-- **The interface as a header.** How an active object's exports are written, how a caller's handle
-  to one looks, and which protocol states that handle has
-  ([Components.md](Components.md#handles-and-protocol-state)).
 - **Reaching anything that is not NeuronCore.** Not part of this design.

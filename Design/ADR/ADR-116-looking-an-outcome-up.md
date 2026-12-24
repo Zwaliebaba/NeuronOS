@@ -152,4 +152,5 @@ not, and the list below is still owed by it. For *never* to stay true:
 - An interface can't have an operation that gives the detail 17 a meaning of its own.
 - The numbers of an activation's calls no longer say where among its reads a write was made.
 
-ADR-117 was kept for this package and is not used.
+ADR-117 was kept for this package, which did not use it; it is now [what a cache device
+keeps](ADR-117-what-a-cache-device-keeps.md).

@@ -16,7 +16,8 @@ state of keys. Until now nothing in the port kept a confined process from either
 
 **The window belongs to a confined program that does nothing else, `Screen`.** It holds the window and one
 channel, to the runtime. It holds no key of the device, no content key, no socket and no store. The
-launcher starts one for an installation that a person sits at, and none on a node. P37 builds it.
+launcher starts one for an installation that a person sits at, and none on a node. It is built as
+[ADR-106](ADR-106-the-screens-process.md) says.
 
 It turns what is to be drawn into pixels, with `Drawing`, and passes what the person did to the runtime.
 
@@ -33,7 +34,8 @@ Why no other process has it:
 typed, and can press an approval in the person's place. It can't sign, can't send, and can't read an
 object that isn't on the screen. And it reads lists of what to draw that apps have made. So the reader of
 those lists has to be as sound as any that reads from strangers, and P44 fuzzes it. Whether an approval
-needs something that `Screen` can't do alone, such as a touch of a security key, is for P37 and P36.
+needs something that `Screen` can't do alone, such as a touch of a security key, is in
+[ADR-107](ADR-107-how-neuroncore-asks-you.md), and the key itself is P36.
 
 ### The grant
 

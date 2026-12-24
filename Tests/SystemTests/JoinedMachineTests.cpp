@@ -436,8 +436,8 @@ public:
       }
       joining.RequireAllSeeEachOther(device);
       // Until every wait for a device that is away is as long as it gets.
-      joining.homes.Wait(20 * 60 * SECOND);
-      stepCounts[absentCount == 0 ? 0 : 1] = joining.homes.StepsIn(20 * 60 * SECOND);
+      joining.homes.Wait(std::uint64_t{20} * 60 * SECOND);
+      stepCounts[absentCount == 0 ? 0 : 1] = joining.homes.StepsIn(std::uint64_t{20} * 60 * SECOND);
     }
     Logger::WriteMessage(std::format("steps in 20 minutes: {} with none away, {} with 32 away", stepCounts[0], stepCounts[1]).c_str());
     Assert::IsTrue(stepCounts[1] < stepCounts[0] + stepCounts[0] / 4,

@@ -146,7 +146,11 @@ public:
     for (int attempt = 0; attempt < 4; ++attempt)
     {
       const auto address = book.Dial(Device(1), now);
-      Assert::IsTrue(address.has_value());
+      if (!address)
+      {
+        Assert::Fail(L"there is none");
+        return;
+      }
       tried.push_back(*address);
       book.NoteFailed(Device(1), now);
       now += BrokerCore::DIAL_PAUSE_LAST_NANOSECONDS;
@@ -172,7 +176,11 @@ public:
       book.NoteHeard(Device(teller), Device(1), At(teller));
     }
     const auto kept = book.TakeChanged();
-    Assert::IsTrue(kept.has_value());
+    if (!kept)
+    {
+      Assert::Fail(L"there is none");
+      return;
+    }
     Assert::AreEqual<std::size_t>(1, kept->devices.size());
     Assert::AreEqual(Encoding::HEARD_ADDRESSES_MAX, kept->devices.front().heard.size());
     Assert::IsTrue(kept->devices.front().seen.empty());
@@ -218,7 +226,11 @@ public:
     const std::vector<Crypto::Hash256> accepted{Device(1), Device(2)};
     book.KeepHeardFrom(accepted);
     const auto kept = book.TakeChanged();
-    Assert::IsTrue(kept.has_value());
+    if (!kept)
+    {
+      Assert::Fail(L"there is none");
+      return;
+    }
     Assert::AreEqual<std::size_t>(1, kept->devices.front().heard.size());
     Assert::IsTrue(kept->devices.front().heard.front().teller == Device(2));
     book.KeepHeardFrom(accepted);
@@ -232,7 +244,11 @@ public:
     book.NoteSeen(Device(2), At(8));
     book.NoteHeard(Device(1), Device(2), At(9));
     const auto kept = book.TakeChanged();
-    Assert::IsTrue(kept.has_value());
+    if (!kept)
+    {
+      Assert::Fail(L"there is none");
+      return;
+    }
     Assert::IsFalse(book.TakeChanged().has_value(), L"the same record is to be kept twice");
 
     AddressBook again;
@@ -243,7 +259,11 @@ public:
     again.Retain([](const Crypto::Hash256& _device) { return _device == Device(2); });
     Assert::IsFalse(again.HasAddressFor(Device(1)));
     const auto after = again.TakeChanged();
-    Assert::IsTrue(after.has_value());
+    if (!after)
+    {
+      Assert::Fail(L"there is none");
+      return;
+    }
     Assert::AreEqual<std::size_t>(1, after->devices.size());
   }
 
@@ -273,7 +293,7 @@ public:
     book.SetHint(At(7));
     book.NoteSeen(Device(3), At(7));
     AddressBook again;
-    again.Load(*book.TakeChanged());
+    again.Load(book.TakeChanged().value_or(Encoding::DeviceAddresses{}));
     again.SetHint(At(7)); // the person says it again
     Assert::IsTrue(again.HasAddressFor(Device(2)), L"the address the person typed is passed over");
   }

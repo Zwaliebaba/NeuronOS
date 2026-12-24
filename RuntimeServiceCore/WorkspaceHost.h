@@ -143,6 +143,8 @@ private:
   // ── What the person wants ──
   void CarryOut(const Views::WorkspaceWish& _wish) noexcept;
   void WithWorkspace(ThenWith _then) noexcept;
+  /// The empty description of your machines, made with the first workspace so that two are rarely made apart (ADR-095).
+  void CreateMachines(const Crypto::Hash256& _workspace) noexcept;
   void Create(const Encoding::CreateObject& _creation, ThenWith _then) noexcept;
   void Write(const Crypto::Hash256& _object, WorkspaceCore::Edit _edit, Then _then) noexcept;
   void CreateTask(const std::string& _goal) noexcept;

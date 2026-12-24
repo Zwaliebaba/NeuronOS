@@ -300,6 +300,32 @@ public:
     return writes;
   }
 
+  /// The names of the objects of a type that a machine's store holds.
+  [[nodiscard]] std::set<Crypto::Hash256> ObjectsOfType(Side _side, std::uint32_t _objectType) const
+  {
+    std::set<Crypto::Hash256> objects;
+    for (const auto& bytes : StoreRecordsOf(_side))
+    {
+      const auto record = Encoding::ReadStoreRecord(bytes);
+      const auto* commit = record ? std::get_if<Encoding::StoreCommit>(&*record) : nullptr;
+      if (commit == nullptr)
+      {
+        continue;
+      }
+      for (const Encoding::StoreEntry& entry : commit->entries)
+      {
+        const auto* held = std::get_if<Encoding::ChangeEntry>(&entry);
+        const auto change = held != nullptr ? Encoding::ReadChange(held->change) : std::unexpected(Encoding::EncodingFault{});
+        const auto* creation = change ? std::get_if<Encoding::CreateObject>(&change->body) : nullptr;
+        if (creation != nullptr && creation->objectType == _objectType)
+        {
+          objects.insert(Crypto::HashOf(Crypto::HashKind::Change, held->change));
+        }
+      }
+    }
+    return objects;
+  }
+
   /// Every record a machine's object store holds, as its file has them.
   [[nodiscard]] std::vector<std::vector<std::uint8_t>> StoreRecordsOf(Side _side) const
   {

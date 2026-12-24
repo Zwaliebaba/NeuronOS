@@ -9,6 +9,7 @@
     <ClCompile Include="AuthorityTests.cpp" />
     <ClCompile Include="CrashTests.cpp" />
     <ClCompile Include="DeviceAddressTests.cpp" />
+    <ClCompile Include="EffectsTests.cpp" />
     <ClCompile Include="EpochTests.cpp" />
     <ClCompile Include="HeirTests.cpp" />
     <ClCompile Include="IntroductionTests.cpp" />

@@ -137,8 +137,10 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="MachinesTests.cpp" />
     <ClCompile Include="MergeDocumentTests.cpp" />
     <ClCompile Include="NamesTests.cpp" />
+    <ClCompile Include="PlacementChoicesTests.cpp" />
     <ClCompile Include="TasksTests.cpp" />
     <ClCompile Include="TwoDevicesTests.cpp" />
   </ItemGroup>

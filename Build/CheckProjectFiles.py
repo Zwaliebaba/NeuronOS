@@ -14,8 +14,8 @@ The fifteen rules, in the order they run:
 
   Shape           Every .vcxproj: Debug and Release on x64 and ARM64 (ADR-016), Asan on x64 for the suites and every
                   library (ADR-013), Fuzz on x64 for every library; a fuzz target has Fuzz|x64 alone (ADR-022); an
-                  app has Debug and Release on x64 alone, is a Utility project, compiles nothing with MSVC and
-                  references Ncc, which builds it (ADR-027); every other project has
+                  app has Debug and Release on x64 alone, is a Utility project, compiles nothing with MSVC,
+                  references Ncc, which builds it, and imports Build/App.targets, which says how (ADR-027); every other project has
                   v145; the ConfigurationType its kind needs; stdcpp23; /permissive-;
                   /W4 /WX; /sdl; /fp:precise; no EnableEnhancedInstructionSet (no /arch switch, R17); Unicode; the
                   precompiled header pch.h, created by pch.cpp; include directories exactly $(SolutionDir), plus the
@@ -162,6 +162,7 @@ PROJECTS = {
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
   "InstanceFuzz": "Fuzz/InstanceFuzz",
   "NamesFuzz": "Fuzz/NamesFuzz",
+  "PrinterFuzz": "Fuzz/PrinterFuzz",
   "StoreFuzz": "Fuzz/StoreFuzz",
   "GateFuzz": "Fuzz/GateFuzz",
   "IpcFuzz": "Fuzz/IpcFuzz",
@@ -193,6 +194,8 @@ FUZZ_PROJECTS = {name for name, directory in PROJECTS.items() if directory.start
 APP_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(APPS_DIRECTORY + "/")}
 APP_CONFIGURATIONS = ("Debug|x64", "Release|x64")
 APP_COMPILER = "Ncc"
+# How every app is built, in one file that its project imports last, after MSBuild's own targets.
+APP_IMPORTS = ["$(VCTargetsPath)\\Microsoft.Cpp.targets", "..\\..\\Build\\App.targets"]
 SANITIZED_PROJECTS = set(PROJECTS) - APPLICATION_PROJECTS - FUZZ_PROJECTS - APP_PROJECTS
 # Every library carries Fuzz, so that the code a fuzz target reaches is instrumented for coverage (ADR-022).
 FUZZED_LIBRARIES = SANITIZED_PROJECTS - TEST_PROJECTS
@@ -240,6 +243,8 @@ ALLOWED_DEPENDENCIES = {
   "InstanceFuzz": {"Runtime", "PCode", "Crypto", "CoreLibrary"},
   # The names object's: PCode::ReadNameObject, and what it reads written back by the writer (ADR-098).
   "NamesFuzz": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  # The printer's fuzz target: Assembler::Print on made-up bytes, and what it prints assembled again (ADR-005).
+  "PrinterFuzz": {"Assembler", "Runtime", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   # The store reader's fuzz target: Platform::StoreLog on made-up files. It touches no platform (ADR-035).
   "StoreFuzz": {"Platform"},
   # The fuzz target of what the network gate does with a datagram: GateCore::DatagramFilter (ADR-051).
@@ -291,7 +296,7 @@ ALLOWED_DEPENDENCIES = {
   "GateCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "GateCoreTests": {"GateCore", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "PlacementCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "PlacementCoreTests": {"PlacementCore", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "PlacementCoreTests": {"PlacementCore", "WorkspaceCore", "Merge", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ScreenCore": {"Drawing", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ScreenCoreTests": {"ScreenCore", "SimulatedPlatform", "Drawing", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # The broker reads what object stores say to each other in one case: a device that came back from a backup answers
@@ -544,6 +549,8 @@ class Project:
     self.definitions = {configuration: {} for configuration in ALL_CONFIGURATIONS}
     self.items = {}  # item type -> list of (include, metadata dict)
     self.references = []  # (Include, Project GUID text)
+    self.imports = []  # the files imported at the top level, in order
+    self.has_target = False  # says itself how something is built
     self.filter_items = set()
     self.findings = findings
     self.loaded = self._load()
@@ -562,6 +569,10 @@ class Project:
       condition = element.get("Condition")
       if kind == "ItemGroup" and element.get("Label") == "ProjectConfigurations":
         self.configurations = [child.get("Include") for child in element if tag(child) == "ProjectConfiguration"]
+      elif kind == "Import":
+        self.imports.append(element.get("Project", ""))
+      elif kind == "Target":
+        self.has_target = True
       elif kind == "PropertyGroup":
         for configuration in ALL_CONFIGURATIONS:
           if condition_matches(condition, configuration, self.findings, self.relative):
@@ -762,6 +773,9 @@ def check_app_shape(project, configurations, findings):
     findings.add(rule, path, "an app lists no .c file, so ncc has nothing to compile (ADR-027)")
   if [pathlib.PureWindowsPath(reference).stem for reference, _ in project.references] != [APP_COMPILER]:
     findings.add(rule, path, f"an app references {APP_COMPILER}, which builds it, and nothing else (ADR-027)")
+  if project.imports[-2:] != APP_IMPORTS or project.has_target:
+    findings.add(rule, path, f"an app's last two imports are {' and '.join(APP_IMPORTS)}, and it has no target of its own: "
+                             "every app is built in one way (ADR-027)")
   out_dir = project.property("OutDir", configurations[0])
   if not out_dir or not out_dir.startswith("$(SolutionDir)"):
     findings.add(rule, path, f"OutDir is {out_dir!r}; it must be anchored on $(SolutionDir) (§3)")

@@ -3,6 +3,8 @@
 **Status:** accepted by the owner, 2026-12-19: that a third configuration, `Asan`, is tried for
 the test suites, that CI runs it, and that this record is written from what the trial showed. The
 rest follows from the trial and was confirmed by the owner, as written, on 2026-12-22.
+[ADR-141](ADR-141-crypto-is-optimized-in-debug-and-asan.md) has since had `Crypto` optimized in
+`Asan`, with one more run of its suite on an unoptimized one.
 
 ## Context
 
@@ -28,13 +30,13 @@ vstest's test host is, may misreport or crash. Only a run could say which of the
   whose `Asan` drifts from its Debug on anything else, or that turns the sanitizer on in Debug
   or Release.
 - **It is for the suites, so every library they link carries it too.** A suite whose library
-  is not instrumented tests its own code and nothing else. `CoreLibrary`, `Crypto`, `PCode`,
-  `Runtime`, `ComponentWriter`, `Assembler`, `NccCore` and the seven suites have it. The
-  applications, `Pasm` and `Ncc`, do not: in the solution's `Asan` each is mapped to its
+  is not instrumented tests its own code and nothing else. Every library and every suite has it. The
+  applications, such as `Pasm` and `Ncc`, do not: in the solution's `Asan` each is mapped to its
   Debug and not built. (The trial below ran before `NccCore` landed, with six suites.)
-- **CI runs it as a job of its own**, `Asan|x64`, beside the Debug job: it builds the solution
-  in `Asan` and runs each suite on its own through `vstest.console.exe`, so that the job names
-  the suite a report came from. The checkers run once, in the Debug job.
+- **CI runs it as a job of its own**, `Asan|x64`, beside the Debug job, and since then as three,
+  each with a part of the suites: it builds in `Asan` and runs each suite on its own through
+  `vstest.console.exe`, so that the job names the suite a report came from. The checkers do not run
+  in it.
 - **The `Asan` job builds one project at a time** (`/m:1`). For a unit-test project, MSBuild
   copies the sanitizer's runtime DLL into the output directory (`CopyAsanBinariesToOutDir`,
   which `Microsoft.Cpp.UnitTest.props` sets). All six suites share one output directory, so in
@@ -72,9 +74,10 @@ in the green run, and nothing crashed but the canary.
 - **Building and running `Asan` from Visual Studio is untried.** CI is the evidence. The IDE
   builds projects in parallel, so the runtime's copy may show there as warning MSB3026 and a
   retry. Whoever first runs the suites from Test Explorer in `Asan` says what happened.
-- **`Asan` is x64 only.** When ARM64 comes it gets Debug and Release; a sanitized ARM64 build
-  that CI never runs would be offered without anyone knowing it works.
+- **`Asan` is x64 only.** ARM64 has Debug and Release
+  ([ADR-139](ADR-139-arm64-is-built-and-run.md)); a sanitized ARM64 build that CI never runs would
+  be offered without anyone knowing it works.
 - **Other sanitizers.** MSVC has none. Undefined behavior other than a bad memory access is
   still caught by how the code is written and by tests of the edges (AGENTS.md §3).
-- **A fourth configuration** — the fuzz targets' — is its own decision, taken with the first
-  fuzz target.
+- **A fourth configuration** — the fuzz targets' — is its own decision,
+  [ADR-022](ADR-022-fuzzing-the-component-reader.md).

@@ -20,6 +20,8 @@
 #include "Tests/SystemTests/SimulatedPair.h"
 #include "Tools/FixtureCore/FixtureKeys.h"
 #include "Tools/FixtureCore/OwnerBox.h"
+#include "WorkspaceCore/Entries.h"
+#include "WorkspaceCore/Machines.h"
 
 #include <algorithm>
 #include <array>
@@ -574,6 +576,24 @@ public:
     desk.Await(Side::Center, "Open it again");
     desk.CreateTask(Side::Edge, "Paint the fence");
     desk.Await(Side::Center, "Paint the fence");
+  }
+
+  TEST_METHOD(TheFirstWorkspaceComesWithOneDescriptionOfTheMachines)
+  {
+    Desk desk(14);
+    desk.CreateTask(Side::Center, "Book a trip to Lisbon");
+    desk.Await(Side::Edge, "Book a trip to Lisbon");
+    // Neither a second thing in the workspace nor another device makes a second one.
+    desk.CreateTask(Side::Edge, "Paint the fence");
+    desk.Await(Side::Center, "Paint the fence");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    const auto workspaces = desk.pair.ObjectsOfType(Side::Center, WorkspaceCore::WORKSPACE_OBJECT_TYPE);
+    const auto machines = desk.pair.ObjectsOfType(Side::Center, WorkspaceCore::MACHINES_OBJECT_TYPE);
+    Assert::AreEqual(std::size_t{1}, workspaces.size(), L"there is one workspace");
+    Assert::AreEqual(std::size_t{1}, machines.size(), L"and one description of the machines");
+    // The content is sealed, so what lists it is counted: two tasks, and the description.
+    Assert::AreEqual(std::size_t{3}, desk.pair.WritesOf(Side::Center, *workspaces.begin()).size(), L"the workspace lists all three");
+    Assert::IsTrue(desk.pair.ObjectsOfType(Side::Edge, WorkspaceCore::MACHINES_OBJECT_TYPE) == machines, L"the other device has the same");
   }
 
   TEST_METHOD(ANameGivenApartIsShownWithBothItsThingsUntilOneIsChosen)

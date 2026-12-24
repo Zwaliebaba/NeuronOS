@@ -104,8 +104,9 @@ never fits in one datagram that gets through everywhere.
 
 Built and run in the container under clang, and under g++ with AddressSanitizer and
 UndefinedBehaviorSanitizer. MSVC builds it in CI only. The rest of what
-[ADR-039](ADR-039-wrapping-a-key.md#how-it-was-tested) says about timing, the Release build and review
-holds here too. Noise's published proofs are of the framework's patterns and not of this code. **The
-extension for hybrid forward secrecy marks itself unofficial and unstable**, and has less analysis behind
-it than XX. What it adds is one more secret mixed into the chaining key, so if it adds nothing, what
-is left is XX.
+[ADR-039](ADR-039-wrapping-a-key.md#how-it-was-tested) says about timing, the Release build and review holds
+here too, but the handshake was not recorded as a whole
+([ADR-101](ADR-101-secrets-and-the-optimized-build.md)). Noise's published proofs are of the framework's
+patterns and not of this code. **The extension for hybrid forward secrecy marks itself unofficial and
+unstable**, and has less analysis behind it than XX. What it adds is one more secret mixed into the chaining
+key, so if it adds nothing, what is left is XX.

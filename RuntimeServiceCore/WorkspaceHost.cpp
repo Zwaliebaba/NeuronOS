@@ -11,7 +11,9 @@
 #include "PCode/Outcome.h"
 #include "Views/SigningText.h"
 #include "WorkspaceCore/Entries.h"
+#include "WorkspaceCore/Machines.h"
 #include "WorkspaceCore/Names.h"
+#include "WorkspaceCore/PlacementChoices.h"
 #include "WorkspaceCore/Tasks.h"
 
 #include <algorithm>
@@ -1197,7 +1199,20 @@ void WorkspaceHost::WithWorkspace(ThenWith _then) noexcept
            m_candidates.insert(_workspace);
            m_reader.Open(_workspace, ReadContent::Yes);
            then(_workspace);
+           CreateMachines(_workspace);
          });
+}
+
+void WorkspaceHost::CreateMachines(const Crypto::Hash256& _workspace) noexcept
+{
+  Create(
+    {.mode = Encoding::MergeMode{}, .objectType = WorkspaceCore::MACHINES_OBJECT_TYPE, .owningTask = std::nullopt, .binding = std::nullopt},
+    [this, _workspace](const Crypto::Hash256& _machines)
+    {
+      WorkspaceCore::Edit listing;
+      static_cast<void>(WorkspaceCore::SetMachinesObject(listing, _machines));
+      Write(_workspace, std::move(listing), {});
+    });
 }
 
 void WorkspaceHost::CreateTask(const std::string& _goal) noexcept
