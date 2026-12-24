@@ -150,6 +150,7 @@
     <ClCompile Include="LifecycleTests.cpp" />
     <ClCompile Include="LiftTests.cpp" />
     <ClCompile Include="KeyLogTests.cpp" />
+    <ClCompile Include="BackupLocksTests.cpp" />
     <ClCompile Include="BackupTests.cpp" />
     <ClCompile Include="NodeHostTests.cpp" />
     <ClCompile Include="NodeServingTests.cpp" />
@@ -169,6 +170,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Around.h" />
+    <ClInclude Include="BackupScene.h" />
     <ClInclude Include="Books.h" />
     <ClInclude Include="Household.h" />
     <ClInclude Include="HouseholdIdentity.h" />

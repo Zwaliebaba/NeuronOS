@@ -102,17 +102,29 @@ env:
   LLVM_VERSION: 23.1.7
   # The `digest` GitHub publishes for LLVM-23.1.7-Linux-X64.tar.xz on the llvmorg-23.1.7 release.
   LLVM_SHA256: 18d3b71c62d87d2593e10fb8043b2c7484f3467fd2628c0055ff4629bfe48d78
+  # The Debug|x64 and the Asan|x64 jobs each run as three parts: `slow` runs the suites named in SLOW_SUITES, `broker`
+  # those in BROKER_SUITES, and `rest` every other one, so a new suite is run without being named here.
+  SLOW_SUITES: NccCoreTests RuntimeServiceCoreTests
+  BROKER_SUITES: BrokerCoreTests
 
 jobs:
+  # The suites run in three jobs, as under AddressSanitizer below: in one, they took 123 and 138 minutes on 2026-12-24 on
+  # branches whose BrokerCoreTests had grown, after 43 to 78 on main. Each job builds the whole solution, which is about
+  # ten minutes. `rest` goes on with the demonstrator and the two-machine test, which take six minutes together.
   windows:
-    name: Debug|x64
+    name: Debug|x64 (${{ matrix.part }})
     runs-on: windows-2025-vs2026
-    # The suites alone took 86 minutes on a slow runner on 2026-12-23.
-    timeout-minutes: 150
+    timeout-minutes: 120
+
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [slow, broker, rest]
 
     env:
       CONFIGURATION: Debug
       PLATFORM: x64
+      PART: ${{ matrix.part }}
 
     steps:
       - uses: actions/checkout@v4
@@ -162,6 +174,7 @@ jobs:
 
       # /warnaserror covers MSBuild's own warnings; /WX for the compiler is set in the projects.
       - name: Build
+        id: build
         shell: pwsh
         run: |
           msbuild $env:SOLUTION `
@@ -184,9 +197,13 @@ jobs:
             Write-Output "app: $component, $((Get-Item $component).Length) bytes"
           }
 
-      # Every *Tests.dll the build produced, through vstest.console.exe. vstest reports "no tests
-      # found" as a pass, so an empty result is turned into a failure here: a solution with no test
-      # suite at all is not a solution that passed its tests (AGENTS.md §3).
+      # Every *Tests.dll the build produced that belongs to this part, through vstest.console.exe. vstest reports "no
+      # tests found" as a pass, so an empty result is turned into a failure here: a solution with no test suite at all
+      # is not a solution that passed its tests (AGENTS.md §3). A name in SLOW_SUITES or BROKER_SUITES that the build
+      # did not produce is a failure too, or a renamed suite would move to `rest` unseen.
+      #
+      # One suite at a time, and the minutes each took end in a notice on the job, which can be read without the log:
+      # that is how to find the suite that became slow.
       #
       # SystemTests.dll is among them. It starts two real installations and exempts their two gates from loopback
       # isolation, which takes an administrator: this runner's user is one (ADR-070).
@@ -199,19 +216,42 @@ jobs:
           $suites = @(Get-ChildItem "x64\$env:CONFIGURATION" -Filter '*Tests.dll' -ErrorAction SilentlyContinue |
             ForEach-Object { $_.FullName })
           if ($suites.Count -eq 0) { throw "The build produced no test suite. No suite is not a suite that passed." }
-          $suites | ForEach-Object { Write-Output "suite: $_" }
-          & $vstest $suites /Platform:x64 /Logger:trx /ResultsDirectory:TestResults
-          if ($LASTEXITCODE -ne 0) { throw "vstest reported failures." }
+          $named = @{ slow = $env:SLOW_SUITES -split ' '; broker = $env:BROKER_SUITES -split ' ' }
+          $elsewhere = @($named.Values | ForEach-Object { $_ })
+          $names = @($suites | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
+          $gone = @($elsewhere | Where-Object { $names -notcontains $_ })
+          if ($gone.Count -ne 0) { throw "SLOW_SUITES or BROKER_SUITES names a suite the build did not produce: $($gone -join ', ')" }
+          $suites = @($suites | Where-Object {
+              $name = [IO.Path]::GetFileNameWithoutExtension($_)
+              if ($env:PART -eq 'rest') { $elsewhere -notcontains $name } else { $named[$env:PART] -contains $name } })
+          if ($suites.Count -eq 0) { throw "No suite is left for this part." }
+          $failed = @()
+          $took = @()
+          foreach ($suite in $suites) {
+            Write-Output "=== suite: $suite"
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            & $vstest $suite /Platform:x64 /Logger:trx /ResultsDirectory:TestResults
+            if ($LASTEXITCODE -ne 0) { $failed += (Split-Path $suite -Leaf) }
+            $minutes = $watch.Elapsed.TotalMinutes.ToString('0.0', [Globalization.CultureInfo]::InvariantCulture)
+            $took += "$([IO.Path]::GetFileNameWithoutExtension($suite)) $minutes"
+          }
+          Write-Output "::notice title=Minutes per suite ($env:CONFIGURATION $env:PART)::$($took -join ', ')"
+          if ($failed.Count -ne 0) { throw "vstest reported failures in: $($failed -join ', ')" }
 
       # The script a person starts the demonstrator with (Design/Demonstrator.md), without the person, so that the guide
       # stays true. It exempts the two gates from loopback isolation and takes that back (ADR-070).
+      #
+      # This step and the two after it run in `rest` alone, and also when a suite before them failed: they need the
+      # build, not the suites.
       - name: Run the demonstrator
+        if: ${{ !cancelled() && matrix.part == 'rest' && steps.build.outcome == 'success' }}
         shell: pwsh
         run: python Build\RunDemonstrator.py --unattended
 
       # The package of the two-machine test for an ARM64 machine is made on an x64 one, from the ARM64 programs and
       # Visual Studio's ARM64 debug runtime (ADR-139). It can't run here: the ARM64 job runs what it holds.
       - name: Make the two-machine package for ARM64 too
+        if: ${{ !cancelled() && matrix.part == 'rest' && steps.build.outcome == 'success' }}
         shell: pwsh
         run: |
           msbuild $env:SOLUTION "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Tools\Fixture;Tools\StandIn" `
@@ -222,6 +262,7 @@ jobs:
       # The package of the two-machine test, and both halves of it from two copies, on this one machine
       # (Design/Demonstrator.md, "On two machines").
       - name: Rehearse the two-machine test
+        if: ${{ !cancelled() && matrix.part == 'rest' && steps.build.outcome == 'success' }}
         shell: pwsh
         run: python Build\PrepareInstallations.py --rehearse
 
@@ -229,7 +270,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: build-log
+          name: build-log-debug-${{ matrix.part }}
           path: build.log
           if-no-files-found: ignore
 
@@ -237,7 +278,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-results
+          name: test-results-debug-${{ matrix.part }}
           path: TestResults
           if-no-files-found: ignore
 
@@ -393,14 +434,15 @@ jobs:
 
   # The suites run in three jobs: in one, they took up to 70 minutes on one runner and were not done after 113 on another,
   # and in two, `rest` was cut off after 90 minutes on 2026-12-23, 54 of them BrokerCoreTests. Each job builds the whole
-  # solution. `slow` runs the suites named in SLOW_SUITES, `broker` those in BROKER_SUITES, and `rest` runs every other
-  # one, so a new suite is run without being named here.
+  # solution. The parts are those of the Debug|x64 job (SLOW_SUITES and BROKER_SUITES above).
   asan:
     name: Asan|x64 (${{ matrix.part }})
     runs-on: windows-2025-vs2026
     # NccCoreTests alone takes 18 to 32 minutes under the sanitizer, depending on the runner: most of it is compiling
-    # Libc once for each test that runs a program. Runners have differed by 1.8 times.
-    timeout-minutes: 90
+    # Libc once for each test that runs a program. Runners have differed by 1.8 times. BrokerCoreTests is one DLL, so
+    # `broker` can't be split further: it was cut off after 90 minutes on 2026-12-24, was done after 119 the next time, and was cut off
+    # after 120 the time after.
+    timeout-minutes: 180
 
     strategy:
       fail-fast: false
@@ -411,8 +453,6 @@ jobs:
       CONFIGURATION: Asan
       PLATFORM: x64
       PART: ${{ matrix.part }}
-      SLOW_SUITES: NccCoreTests RuntimeServiceCoreTests
-      BROKER_SUITES: BrokerCoreTests
 
     steps:
       - uses: actions/checkout@v4
@@ -452,11 +492,16 @@ jobs:
               if ($env:PART -eq 'rest') { $elsewhere -notcontains $name } else { $named[$env:PART] -contains $name } })
           if ($suites.Count -eq 0) { throw "No suite is left for this part." }
           $failed = @()
+          $took = @()
           foreach ($suite in $suites) {
             Write-Output "=== suite: $suite"
+            $watch = [Diagnostics.Stopwatch]::StartNew()
             & $vstest $suite /Platform:x64 /Logger:trx /ResultsDirectory:TestResults
             if ($LASTEXITCODE -ne 0) { $failed += (Split-Path $suite -Leaf) }
+            $minutes = $watch.Elapsed.TotalMinutes.ToString('0.0', [Globalization.CultureInfo]::InvariantCulture)
+            $took += "$([IO.Path]::GetFileNameWithoutExtension($suite)) $minutes"
           }
+          Write-Output "::notice title=Minutes per suite ($env:CONFIGURATION $env:PART)::$($took -join ', ')"
           if ($failed.Count -ne 0) { throw "vstest reported failures under AddressSanitizer in: $($failed -join ', ')" }
 
       # Crypto is built optimized in Asan, because every suite waits for it (ADR-141), and an optimizer may take away the
