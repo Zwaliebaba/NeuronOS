@@ -51,6 +51,9 @@ public:
                                            .ownAddress = {},
                                            .peerAddress = {}};
     RequireSample(SAMPLE_START_PLACEMENT, placement, Encoding::WriteServiceStart, Encoding::ReadServiceStart);
+    Encoding::ServiceStart screen = placement;
+    screen.service = InstallationProcess::Screen;
+    RequireSample(SAMPLE_START_SCREEN, screen, Encoding::WriteServiceStart, Encoding::ReadServiceStart);
   }
 
   TEST_METHOD(CallsAndAnswers)
@@ -83,7 +86,7 @@ public:
     start = BrokerStart();
     start.service = InstallationProcess::Launcher;
     RequireFault(EncodingFault::Contradiction, Encoding::WriteServiceStart(start));
-    start.service = InstallationProcess{7};
+    start.service = InstallationProcess{8};
     RequireFault(EncodingFault::UnknownNumber, Encoding::WriteServiceStart(start));
   }
 

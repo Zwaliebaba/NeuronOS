@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Platform/Identifiers.h"
+#include "Platform/Input.h"
 #include "Platform/PortFault.h"
 #include "Platform/UdpAddress.h"
 
@@ -121,14 +122,95 @@ struct StoreRemoved
   StoreId store;
 };
 
-/// A store failed, or could not be opened or removed. It is closed, as if this process had crashed, and what is durable is what it was; the store is
-/// opened again to go on (Design/Platform.md, "The platform contract"). Damaged is the exception: a record that was
+/// A store failed, or could not be opened or removed. It is closed, as if this process had crashed, and what is durable
+/// is what it was; the store is opened again to go on (Design/Platform.md, "The platform contract"). Damaged is the exception: a record that was
 /// durable is not whole, or the store is not one this build can read. Nothing in it was changed, it will not open until a
 /// person has replaced or removed it, and trying again is of no use.
 struct StoreFailed
 {
   StoreId store;
   PortFault fault;
+};
+
+/// How a window is now. It is the first thing said of a window, and said again whenever any of it changed. The size is of
+/// what can be drawn on, in the display's own pixels, within the bounds of a frame, and 0 at times. The dots per inch say
+/// how large the person wants things to be, where 96 is a size of one: they are the platform's number, and may be any.
+struct WindowChanged
+{
+  WindowId window;
+  std::uint32_t widthPixels;
+  std::uint32_t heightPixels;
+  std::uint32_t dotsPerInch;
+  bool isVisible; // false while it is minimized: frames are taken, and nobody sees them
+  bool hasFocus;  // what is typed goes to it
+};
+
+/// The person asked to close the window. It stays until CloseWindow.
+struct WindowCloseAsked
+{
+  WindowId window;
+};
+
+/// The frame ShowFrame was given is the window's, and the next one can be given. It does not say that a display has
+/// shown it.
+struct FrameShown
+{
+  WindowId window;
+};
+
+/// A window could not be opened, or the platform took it away. It is closed.
+struct WindowFailed
+{
+  WindowId window;
+  PortFault fault;
+};
+
+/// A key went down or came up, or repeats because it is held. The modifiers are those held after it.
+struct KeyChanged
+{
+  WindowId window;
+  Key key;
+  bool isDown;
+  bool isRepeated;
+  Modifiers modifiers;
+};
+
+/// One character of text the person entered, whichever keys it took: a Unicode scalar value, never a control character.
+/// The keys are said as KeyChanged besides, so a program takes text from here and commands from there.
+struct TextEntered
+{
+  WindowId window;
+  char32_t character;
+};
+
+/// The pointer moved, or a button went down or came up. The place is in pixels from the window's top left, and lies
+/// outside the window while a button is held and the pointer has left it.
+struct PointerChanged
+{
+  WindowId window;
+  PointerAction action;
+  PointerButton button;
+  std::int32_t x;
+  std::int32_t y;
+  Modifiers modifiers;
+};
+
+/// The wheel turned, in 120ths of a notch: how far to the right and how far down the person wants to see.
+struct WheelTurned
+{
+  WindowId window;
+  std::int32_t right;
+  std::int32_t down;
+  std::int32_t x;
+  std::int32_t y;
+  Modifiers modifiers;
+};
+
+/// What was held down no longer counts, and will not come up: the window lost the person's attention, or its process did
+/// not keep up and input was dropped. Whatever a press began is to be given up and not finished.
+struct InputLost
+{
+  WindowId window;
 };
 
 /// A process this process started has ended, with the low 32 bits of its exit status.
@@ -138,8 +220,9 @@ struct ProcessEnded
   std::uint32_t exitStatus;
 };
 
-using Event = std::variant<TimedOut, StopAsked, MessageArrived, ChannelWritable, ChannelClosed, ChannelHandedIn, ConsoleWritable,
-                           DatagramArrived, SocketWritable, RecordRead, StoreOpened, StoreDurable, StoreWritable, StoreFailed, ProcessEnded,
-                           RecordRefused, StoreRemoved>;
+using Event =
+  std::variant<TimedOut, StopAsked, MessageArrived, ChannelWritable, ChannelClosed, ChannelHandedIn, ConsoleWritable, DatagramArrived,
+               SocketWritable, RecordRead, StoreOpened, StoreDurable, StoreWritable, StoreFailed, ProcessEnded, RecordRefused, StoreRemoved,
+               WindowChanged, WindowCloseAsked, FrameShown, WindowFailed, KeyChanged, TextEntered, PointerChanged, WheelTurned, InputLost>;
 
 } // namespace Neuron::Platform

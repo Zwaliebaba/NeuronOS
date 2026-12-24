@@ -1,0 +1,240 @@
+// Views/ShownWorkspace.cpp
+#include "pch.h"
+#include "Views/ShownWorkspace.h"
+
+#include "Encoding/AppManifest.h"
+#include "Encoding/Change.h"
+#include "Encoding/DeviceScreen.h"
+#include "WorkspaceCore/Entries.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <string_view>
+
+namespace Neuron::Views
+{
+namespace
+{
+
+constexpr std::string_view DIGITS = "0123456789abcdef";
+
+[[nodiscard]] std::string Digits(const Crypto::Hash256& _name, std::size_t _byteCount) noexcept
+{
+  std::string words;
+  for (std::size_t index = 0; index < _byteCount; ++index)
+  {
+    if (index != 0 && index % 2 == 0)
+    {
+      words += ' ';
+    }
+    words += DIGITS[_name[index] >> 4u];
+    words += DIGITS[_name[index] & 0xFu];
+  }
+  return words;
+}
+
+[[nodiscard]] std::string CountOf(std::uint64_t _count, std::string_view _one, std::string_view _many) noexcept
+{
+  return Filled("{} {}", {std::to_string(_count), _count == 1 ? _one : _many});
+}
+
+} // namespace
+
+const ShownTask* FindTask(const ShownWorkspace& _workspace, const Crypto::Hash256& _task) noexcept
+{
+  const auto found = std::ranges::find(_workspace.tasks, _task, &ShownTask::task);
+  return found == _workspace.tasks.end() ? nullptr : &*found;
+}
+
+const ShownDevice* FindDevice(const ShownWorkspace& _workspace, const Crypto::Hash256& _device) noexcept
+{
+  const auto found = std::ranges::find(_workspace.devices, _device, &ShownDevice::device);
+  return found == _workspace.devices.end() ? nullptr : &*found;
+}
+
+std::string Filled(std::string_view _pattern, std::initializer_list<std::string_view> _parts) noexcept
+{
+  std::string filled;
+  for (const std::string_view part : _parts)
+  {
+    const std::size_t place = std::min(_pattern.find("{}"), _pattern.size());
+    filled += _pattern.substr(0, place);
+    filled += part;
+    _pattern.remove_prefix(std::min(place + 2, _pattern.size()));
+  }
+  filled += _pattern;
+  return filled;
+}
+
+std::string ShortWords(const Crypto::Hash256& _name) noexcept
+{
+  return Digits(_name, 4);
+}
+
+std::string LongWords(const Crypto::Hash256& _name) noexcept
+{
+  return Digits(_name, 16);
+}
+
+std::string NamesOf(const ShownWorkspace& _workspace, const Crypto::Hash256& _target) noexcept
+{
+  std::string words;
+  for (const ShownName& name : _workspace.names)
+  {
+    if (std::ranges::contains(name.targets, _target))
+    {
+      words += Filled("{}“{}”", {words.empty() ? "" : ", ", name.name});
+    }
+  }
+  return words;
+}
+
+std::string DeviceWords(const ShownWorkspace& _workspace, const Crypto::Hash256& _device) noexcept
+{
+  if (std::string names = NamesOf(_workspace, _device); !names.empty())
+  {
+    return names;
+  }
+  const ShownDevice* device = FindDevice(_workspace, _device);
+  if (device == nullptr)
+  {
+    return Filled("Unknown device {}", {ShortWords(_device)});
+  }
+  switch (device->role)
+  {
+  case Encoding::DeviceRole::Cache:
+    return Filled("Cache device {}", {ShortWords(_device)});
+  case Encoding::DeviceRole::Node:
+    return Filled("Node {}", {ShortWords(_device)});
+  case Encoding::DeviceRole::Home:
+    break;
+  }
+  return Filled("Device {}", {ShortWords(_device)});
+}
+
+std::string KindWords(const ShownObject& _object) noexcept
+{
+  if (_object.isActive)
+  {
+    return "Active object";
+  }
+  switch (_object.objectType)
+  {
+  case 0:
+    return "Object";
+  case Encoding::TASK_OBJECT_TYPE:
+    return "Task";
+  case Encoding::APP_OBJECT_TYPE:
+    return "App";
+  case WorkspaceCore::WORKSPACE_OBJECT_TYPE:
+    return "Workspace";
+  case WorkspaceCore::TASK_BODY_OBJECT_TYPE:
+    return "Contents of a task";
+  case Encoding::DEVICE_SCREEN_OBJECT_TYPE:
+    return "Screen of a device";
+  case WorkspaceCore::FOLDER_OBJECT_TYPE:
+    return "Folder";
+  default:
+    break;
+  }
+  return "Document";
+}
+
+std::string ObjectWords(const ShownWorkspace& _workspace, const ShownObject& _object) noexcept
+{
+  if (std::string names = NamesOf(_workspace, _object.object); !names.empty())
+  {
+    return names;
+  }
+  return Filled("{} {}", {KindWords(_object), ShortWords(_object.object)});
+}
+
+std::string TaskWords(const ShownTask& _task) noexcept
+{
+  return _task.goals.empty() ? Filled("Task {}", {ShortWords(_task.task)}) : _task.goals.front();
+}
+
+std::string StateWords(const ShownWorkspace& _workspace, const ShownState& _state) noexcept
+{
+  const auto withCount = [&_state](std::string_view _words, std::string_view _one, std::string_view _many)
+  { return _state.count == 0 ? std::string(_words) : Filled("{}: {}", {_words, CountOf(_state.count, _one, _many)}); };
+  const auto withDevice = [&](std::string_view _words, std::string_view _before)
+  {
+    return _state.device == Crypto::Hash256{} ? std::string(_words)
+                                              : Filled("{} {} {}", {_words, _before, DeviceWords(_workspace, _state.device)});
+  };
+  switch (_state.kind)
+  {
+  case StateKind::NotYetSynced:
+    return withDevice(withCount("Not yet synced", "change", "changes"), "to");
+  case StateKind::NotConfirmed:
+    return withDevice("Not confirmed", "by");
+  case StateKind::WaitingForApproval:
+    return "Waiting for your approval";
+  case StateKind::NotAvailableOffline:
+    return "Not available offline";
+  case StateKind::ReadyOffline:
+    return "Ready offline";
+  case StateKind::NotReadyOffline:
+    return withCount("Not ready offline", "piece missing", "pieces missing");
+  case StateKind::HeldForReview:
+    return withDevice(withCount("Held for review", "change", "changes"), "from");
+  case StateKind::Suspended:
+    return "Suspended";
+  case StateKind::Removed:
+    return "Removed";
+  case StateKind::Forked:
+    return "Forked: it signed two things under one number";
+  case StateKind::WrongClock:
+    return "Wrong clock: the others refuse its times";
+  case StateKind::Pending:
+    return withDevice(withCount("Pending", "call", "calls"), "at");
+  case StateKind::NeedsChecking:
+    return withCount("Needs checking: it is not known whether this happened", "call", "calls");
+  case StateKind::Contested:
+    return "Contested: your root keys contradict each other";
+  case StateKind::BackupAge:
+    return _state.timeNanoseconds == 0 ? "No backup was ever made" : Filled("Last backup {}", {TimeWords(_state.timeNanoseconds)});
+  case StateKind::RestoreVerified:
+    return "Restored and verified";
+  case StateKind::RestoreStale:
+    return "Restored from a backup that is not the latest";
+  case StateKind::RestoreIncomplete:
+    return withCount("Restored in part", "piece missing", "pieces missing");
+  case StateKind::RestoreUnknown:
+    return "Restored: whether it was the latest can’t be told";
+  case StateKind::Unreadable:
+    return "Can’t be opened on this device";
+  }
+  return "Unknown state";
+}
+
+std::string TimeWords(std::uint64_t _nanoseconds) noexcept
+{
+  constexpr std::uint64_t MINUTE_NANOSECONDS = 60'000'000'000;
+  constexpr std::uint64_t DAY_MINUTES = std::uint64_t{24} * 60;
+  const std::uint64_t minutes = _nanoseconds / MINUTE_NANOSECONDS;
+  const auto isLeap = [](std::uint64_t _year) { return (_year % 4 == 0 && _year % 100 != 0) || _year % 400 == 0; };
+  // At most 213,504 days, so fewer than 600 years are counted.
+  std::uint64_t day = minutes / DAY_MINUTES;
+  std::uint64_t year = 1970;
+  for (; day >= (isLeap(year) ? 366u : 365u); ++year)
+  {
+    day -= isLeap(year) ? 366 : 365;
+  }
+  std::uint64_t month = 1;
+  const auto daysIn = [&](std::uint64_t _month) -> std::uint64_t
+  {
+    return _month == 2 ? (isLeap(year) ? 29 : 28) : _month == 4 || _month == 6 || _month == 9 || _month == 11 ? 30 : 31;
+  };
+  for (; day >= daysIn(month); ++month)
+  {
+    day -= daysIn(month);
+  }
+  const auto twoDigits = [](std::uint64_t _number) { return (_number < 10 ? "0" : "") + std::to_string(_number); };
+  const std::uint64_t minuteOfDay = minutes % DAY_MINUTES;
+  return Filled("{}-{}-{} {}:{} UTC",
+                {std::to_string(year), twoDigits(month), twoDigits(day + 1), twoDigits(minuteOfDay / 60), twoDigits(minuteOfDay % 60)});
+}
+
+} // namespace Neuron::Views

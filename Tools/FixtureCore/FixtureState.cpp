@@ -207,6 +207,10 @@ CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names,
     {
       handed.emplace_back(Encoding::ConsoleImport{});
     }
+    else if (imported.name == "NcView")
+    {
+      handed.emplace_back(Encoding::ViewImport{});
+    }
     else if (imported.name == "NcWatch")
     {
       handed.emplace_back(Encoding::WatchImport{.object = _names.mergeObject});
@@ -343,13 +347,14 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                                              .isInteractive = true,
                                                              .signingKeys = centerKey.group,
                                                              .unwrappingKeys = centerUnwrapping.group}});
-  names.edgeDevice = addEvent({.restsOn = {names.identity},
-                               .hadSeen = {names.centerDevice},
-                               .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Node,
-                                                           .nodePlace = Encoding::NodePlace::OnPremises,
-                                                           .isInteractive = false,
-                                                           .signingKeys = edgeKey.group,
-                                                           .unwrappingKeys = edgeUnwrapping.group}});
+  names.edgeDevice =
+    addEvent({.restsOn = {names.identity},
+              .hadSeen = {names.centerDevice},
+              .body = Encoding::AddDevice{.role = _input.isEdgeHome ? Encoding::DeviceRole::Home : Encoding::DeviceRole::Node,
+                                          .nodePlace = _input.isEdgeHome ? std::nullopt : std::optional(Encoding::NodePlace::OnPremises),
+                                          .isInteractive = _input.isEdgeHome,
+                                          .signingKeys = edgeKey.group,
+                                          .unwrappingKeys = edgeUnwrapping.group}});
   // What a device signs names the event that made it an heir or the lift it resumes after, and here there is neither.
   const Encoding::LogPosition position;
 
@@ -438,7 +443,8 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                              .issuedAtNanoseconds = issuedAt,
                                              .expiresAtNanoseconds = expiresAt,
                                              .after = {},
-                                             .approval = _device == names.edgeDevice ? std::optional(names.approval) : std::nullopt,
+                                             .approval = _device == names.edgeDevice && !_input.isEdgeHome ? std::optional(names.approval)
+                                                                                                           : std::nullopt,
                                              .renewalOf = std::nullopt};
     return addCredential(Encoding::CredentialKind::HostingDecision, Crypto::HashKind::HostingDecision,
                          builder.Take(Encoding::WriteHostingDecision(decision)), centerWorking);
@@ -551,7 +557,8 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   names.callerToken = token({.kind = Encoding::PrincipalKind::Device, .name = names.edgeDevice}, names.mergeObject);
   names.objectToken = token({.kind = Encoding::PrincipalKind::ActiveObject, .name = names.mergeObject}, names.centralObject);
 
-  // ── The caller, which the edge's runtime starts by itself, and the central one's too where both ways are shown ──
+  // ── The caller, which the edge's runtime starts by itself. The central one's does too where both ways are shown, and
+  // where someone sits at each ──
 
   if (!_input.callerComponent.empty())
   {
@@ -585,10 +592,10 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
     {
       return std::unexpected(started.error());
     }
-    if (_input.isBothWays)
+    if (_input.isBothWays || _input.isEdgeHome)
     {
       const Crypto::Hash256 centerToken = token({.kind = Encoding::PrincipalKind::Device, .name = names.centerDevice}, names.mergeObject);
-      if (auto started = startCaller(center, names.centerDevice, centerToken, "first"); !started)
+      if (auto started = startCaller(center, names.centerDevice, centerToken, _input.isBothWays ? "first" : ""); !started)
       {
         return std::unexpected(started.error());
       }

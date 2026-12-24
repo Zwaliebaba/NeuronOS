@@ -2,7 +2,10 @@
 //
 // What a person gives the launcher: its command line, which the port hands over as UTF-8 start-up bytes (ADR-025).
 //
-//   Launcher --installation "C:\NeuronCore\home" --address 127.0.0.1:4100 --peer [::1]:4200
+//   Launcher --installation "C:\NeuronCore\home" --address 127.0.0.1:4100 --peer [::1]:4200 --screen on
+//
+// The screen is off unless it is turned on: nobody sits at a node or a server, and a process that is never started
+// can't be taken over.
 //
 // Words are divided by spaces. A word that begins with a double quote runs to the next one, and nothing in it has
 // another meaning, so a folder's name may end in a backslash.
@@ -24,6 +27,7 @@ struct LauncherOptions
   std::string installation; // for the port, which alone knows what it means
   Encoding::NetworkAddress ownAddress;
   std::optional<Encoding::NetworkAddress> peerAddress;
+  bool hasScreen = false;
 
   bool operator==(const LauncherOptions&) const = default;
 };
