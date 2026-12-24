@@ -22,6 +22,7 @@
 #include "RuntimeServiceCore/RuntimeProgram.h"
 #include "ScreenCore/ScreenProgram.h"
 #include "Tests/SystemTests/DemonstratorComponents.h"
+#include "Tools/FixtureCore/IdentitySteps.h"
 #include "Tools/FixtureCore/FixtureState.h"
 #include "Tools/FixtureCore/InstallationWriter.h"
 #include "Tools/FixtureCore/OwnerBox.h"
@@ -205,6 +206,18 @@ public:
 
   /// What the person at a machine's screen would ask, left for its identity broker by the fixture tool (ADR-076), and
   /// what the broker answered before. The installation has to be stopped.
+  /// What the fixture tool does with --identity, to the edge device, at a machine that is stopped.
+  [[nodiscard]] std::expected<bool, FixtureCore::FixtureFault> IdentityStep(Side _side, FixtureCore::IdentityStep _step)
+  {
+    const auto process = m_simulation.Launch(Of(_side).machine, "Fixture", "");
+    Platform::Port& port = m_simulation.PortOf(process);
+    const std::vector<std::uint8_t> installation(INSTALLATION.begin(), INSTALLATION.end());
+    Assert::IsTrue(port.OpenInstallation(installation).has_value());
+    const auto done = FixtureCore::RunIdentityStep(port, _step, 1, Fixture().names.edgeDevice, 30 * SECOND);
+    m_simulation.Crash(process);
+    return done;
+  }
+
   [[nodiscard]] FixtureCore::OwnerBoxes ExchangeOwnerBoxes(Side _side, const std::vector<std::vector<std::uint8_t>>& _requests)
   {
     const auto process = m_simulation.Launch(Of(_side).machine, "Fixture", "");

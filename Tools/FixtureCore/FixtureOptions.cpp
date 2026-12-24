@@ -178,12 +178,33 @@ namespace
   return _text == "recover" ? std::optional(StandInRole::Recover) : std::nullopt;
 }
 
+[[nodiscard]] std::optional<IdentityStep> ReadStep(std::string_view _text) noexcept
+{
+  if (_text == "suspend")
+  {
+    return IdentityStep::Suspend;
+  }
+  if (_text == "lift")
+  {
+    return IdentityStep::PrepareLift;
+  }
+  if (_text == "remove")
+  {
+    return IdentityStep::PrepareRemove;
+  }
+  if (_text == "submit")
+  {
+    return IdentityStep::Submit;
+  }
+  return _text == "check" ? std::optional(IdentityStep::Check) : std::nullopt;
+}
+
 } // namespace
 
 bool IsStandInCommandLine(std::string_view _commandLine) noexcept
 {
   SkipSpaces(_commandLine);
-  return _commandLine.starts_with("--stand-in ") || _commandLine.starts_with("--changes ");
+  return _commandLine.starts_with("--stand-in ") || _commandLine.starts_with("--changes ") || _commandLine.starts_with("--identity ");
 }
 
 std::expected<StandInOptions, std::string_view> ReadStandInOptions(std::string_view _commandLine) noexcept
@@ -224,6 +245,15 @@ std::expected<StandInOptions, std::string_view> ReadStandInOptions(std::string_v
         return std::unexpected("--stand-in is given once: backup-node, checkpoint-node, center or recover");
       }
     }
+    else if (option == "--identity")
+    {
+      const bool isGiven = options.step.has_value();
+      options.step = ReadStep(value);
+      if (isGiven || !options.step)
+      {
+        return std::unexpected("--identity is given once: suspend, lift, remove, submit or check");
+      }
+    }
     else if (option == "--backup" || option == "--checkpoint")
     {
       auto& address = option == "--backup" ? options.backupAddress : options.checkpointAddress;
@@ -249,13 +279,14 @@ std::expected<StandInOptions, std::string_view> ReadStandInOptions(std::string_v
       *path = value;
     }
   }
-  if (isListing != !options.role || options.installationFolder.empty())
+  const int asked = int{isListing} + int{options.role.has_value()} + int{options.step.has_value()};
+  if (asked != 1 || options.installationFolder.empty())
   {
-    return std::unexpected("one of --changes and --stand-in is given, with its folder");
+    return std::unexpected("one of --changes, --stand-in and --identity is given, with its folder");
   }
-  if (options.role && (!seed || !issuedAt || *issuedAt == 0 || options.mergeComponent.empty() || options.centralComponent.empty()))
+  if (!isListing && (!seed || !issuedAt || *issuedAt == 0 || options.mergeComponent.empty() || options.centralComponent.empty()))
   {
-    return std::unexpected("--stand-in needs --installation, --seed, --time, --merge and --central");
+    return std::unexpected("--stand-in and --identity need --installation, --seed, --time, --merge and --central");
   }
   const bool isNode = options.role == StandInRole::BackupNode || options.role == StandInRole::CheckpointNode;
   if (options.role && !isNode && (!options.backupAddress || !options.checkpointAddress))

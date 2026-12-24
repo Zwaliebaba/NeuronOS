@@ -101,7 +101,8 @@ void Say(std::string_view _what, std::string_view _subject = {})
   return true;
 }
 
-/// Leaves the stand-in's script in a stopped installation, or lists the changes its store holds (Design/Demonstrator.md).
+/// Leaves the stand-in's script in a stopped installation, lists the changes its store holds, or does one of the
+/// identity steps (Design/Demonstrator.md).
 [[nodiscard]] int RunForStandIn(const Neuron::FixtureCore::StandInOptions& _options)
 {
   const auto port = Neuron::Platform::OpenPort();
@@ -113,7 +114,7 @@ void Say(std::string_view _what, std::string_view _subject = {})
     Say("can't open the installation, whose folder has to exist:", _options.installationFolder);
     return EXIT_NOT_RUN;
   }
-  if (!_options.role)
+  if (!_options.role && !_options.step)
   {
     const auto names = Neuron::FixtureCore::ReadChangeNames(**port, STORE_TIMEOUT_NANOSECONDS);
     if (!names)
@@ -150,6 +151,23 @@ void Say(std::string_view _what, std::string_view _subject = {})
   {
     Say("the starting state could not be made again");
     return EXIT_REFUSED;
+  }
+  if (_options.step)
+  {
+    const auto isDone = Neuron::FixtureCore::RunIdentityStep(**port, *_options.step, _options.seed, state->names.edgeDevice,
+                                                             STORE_TIMEOUT_NANOSECONDS);
+    if (!isDone)
+    {
+      Say("can't use the owner's boxes of", _options.installationFolder);
+      return EXIT_NOT_RUN;
+    }
+    if (!*isDone)
+    {
+      std::printf("Fixture: the identity broker has not done what was asked of it.\n");
+      return EXIT_REFUSED;
+    }
+    std::printf("Fixture: done. THE KEYS ARE PUBLIC: for tests only.\n");
+    return EXIT_DONE;
   }
   const auto script = Neuron::FixtureCore::MakeStandInScript({.role = *_options.role,
                                                               .seed = _options.seed,

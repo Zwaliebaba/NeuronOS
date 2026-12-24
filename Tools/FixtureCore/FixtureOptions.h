@@ -11,6 +11,7 @@
 
 #include "Encoding/BackupBook.h"
 #include "Tools/FixtureCore/FixtureKeys.h"
+#include "Tools/FixtureCore/IdentitySteps.h"
 #include "Tools/FixtureCore/StandInScript.h"
 
 #include <cstdint>
@@ -43,12 +44,17 @@ struct FixtureOptions
 ///   Fixture --stand-in backup-node|checkpoint-node|center|recover --installation <folder> --seed <n> --time <seconds>
 ///           --merge <component> --central <component> [--caller <component>] [--backup <address> --checkpoint <address>]
 ///   Fixture --changes <folder>
+///   Fixture --identity suspend|lift|remove|submit|check --installation <folder> --seed <n> --time <seconds>
+///           --merge <component> --central <component> [--caller <component>]
+///
+/// The last acts, as a person at the machine would, on the other machine of the fixture, the edge (IdentitySteps.h).
 ///
 /// An address is the 32 hexadecimal digits of an IPv6 address, or of the IPv6 form of an IPv4 one, a colon and a port
 /// number. The script that runs the test writes it so, from what a person typed.
 struct StandInOptions
 {
-  std::optional<StandInRole> role; // none for --changes
+  std::optional<StandInRole> role;  // none for --changes and --identity
+  std::optional<IdentityStep> step; // --identity
   FixtureSeed seed = 0;
   std::uint64_t issuedAtSeconds = 0; // the time the installations were made with, which names the identity
   std::string installationFolder;
@@ -59,7 +65,7 @@ struct StandInOptions
   std::optional<Encoding::PeerAddress> checkpointAddress;
 };
 
-/// Whether `_commandLine` asks one of the two.
+/// Whether `_commandLine` asks one of the three.
 [[nodiscard]] bool IsStandInCommandLine(std::string_view _commandLine) noexcept;
 
 [[nodiscard]] std::expected<StandInOptions, std::string_view> ReadStandInOptions(std::string_view _commandLine) noexcept;

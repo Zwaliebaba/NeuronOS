@@ -154,6 +154,7 @@
     <ClCompile Include="FixtureKeys.cpp" />
     <ClCompile Include="FixtureOptions.cpp" />
     <ClCompile Include="FixtureState.cpp" />
+    <ClCompile Include="IdentitySteps.cpp" />
     <ClCompile Include="InstallationWriter.cpp" />
     <ClCompile Include="OwnerBox.cpp" />
     <ClCompile Include="StandInProgram.cpp" />
@@ -166,6 +167,7 @@
     <ClInclude Include="FixtureKeys.h" />
     <ClInclude Include="FixtureOptions.h" />
     <ClInclude Include="FixtureState.h" />
+    <ClInclude Include="IdentitySteps.h" />
     <ClInclude Include="InstallationWriter.h" />
     <ClInclude Include="OwnerBox.h" />
     <ClInclude Include="StandInProgram.h" />

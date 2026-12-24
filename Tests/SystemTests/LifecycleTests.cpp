@@ -292,6 +292,28 @@ public:
     Assert::IsFalse(home.HoldsEvent(Side::Edge, removal.record));
   }
 
+  TEST_METHOD(ALiftSubmittedAtOneMachineReachesTheSuspendedOneByItself)
+  {
+    // The two-machine test's order (Design/Demonstrator.md): the other machine keeps running all the way.
+    Home home(5);
+    const auto suspended = home.Ask(Side::Center, {Encoding::AskSuspend{.device = home.names.edgeDevice}});
+    Assert::IsTrue(suspended[0].outcome == PCode::Outcome::Done);
+    home.pair.Launch(Side::Edge);
+    home.pair.RequireSaid(Side::Edge, "the post is owed", CALLER_NANOSECONDS_MAX);
+    home.StopAt(Side::Center);
+    home.SignAndSubmit(Side::Center, Encoding::LiftWish{.device = home.names.edgeDevice, .accepted = Encoding::AcceptNothing{}},
+                       {Side::Center});
+    home.pair.RequireSaid(Side::Edge, "starts again under a new working key", CALLER_NANOSECONDS_MAX);
+    if (!home.pair.Simulation().RunUntil([&home] { return home.pair.IsReconciled(); }, CALLER_NANOSECONDS_MAX))
+    {
+      home.pair.Fail("after the lift the two did not come to hold the same");
+    }
+    Microsoft::VisualStudio::CppUnitTestFramework::Logger::WriteMessage(std::format("writes at the center: {} merge, {} central\n",
+                                     home.pair.WritesOf(Side::Center, home.names.mergeObject).size(),
+                                     home.pair.WritesOf(Side::Center, home.names.centralObject).size())
+                           .c_str());
+  }
+
   TEST_METHOD(TheStolenBag)
   {
     // A thief holds the device you sit at, and suspends the other with it. That is all it can do.
