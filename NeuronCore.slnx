@@ -71,6 +71,12 @@
     <BuildType Solution="Fuzz|ARM64" Project="Debug" />
     <Build Solution="Fuzz|ARM64" Project="false" />
   </Project>
+  <Project Path="Drawing/Drawing.vcxproj" Id="7e0b9d52-3c6f-4f18-a2d7-9b51c4e8f603">
+    <BuildType Solution="Asan|ARM64" Project="Debug" />
+    <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
+  </Project>
   <Project Path="Session/Session.vcxproj" Id="4dcf62af-0232-4cc4-a56a-3f0e1508c184">
     <BuildType Solution="Asan|ARM64" Project="Debug" />
     <Build Solution="Asan|ARM64" Project="false" />
@@ -96,6 +102,18 @@
     <Build Solution="Fuzz|ARM64" Project="false" />
   </Project>
   <Project Path="PlacementCore/PlacementCore.vcxproj" Id="7003c48d-1d65-4a54-8900-e63611f342ac">
+    <BuildType Solution="Asan|ARM64" Project="Debug" />
+    <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
+  </Project>
+  <Project Path="ScreenCore/ScreenCore.vcxproj" Id="4f6d1c0a-9b27-4e53-8a1f-c2d07e95b614">
+    <BuildType Solution="Asan|ARM64" Project="Debug" />
+    <Build Solution="Asan|ARM64" Project="false" />
+    <BuildType Solution="Fuzz|ARM64" Project="Debug" />
+    <Build Solution="Fuzz|ARM64" Project="false" />
+  </Project>
+  <Project Path="Views/Views.vcxproj" Id="8c41e7d5-2f90-4b6a-a7d3-51b9e02c64f8">
     <BuildType Solution="Asan|ARM64" Project="Debug" />
     <Build Solution="Asan|ARM64" Project="false" />
     <BuildType Solution="Fuzz|ARM64" Project="Debug" />
@@ -143,6 +161,12 @@
     <BuildType Solution="Fuzz|*" Project="Debug" />
     <Build Solution="Fuzz|*" Project="false" />
   </Project>
+  <Project Path="Screen/Screen.vcxproj" Id="a93e0f57-1d6c-4b82-b7c4-58e1f3260d9b">
+    <BuildType Solution="Asan|*" Project="Debug" />
+    <Build Solution="Asan|*" Project="false" />
+    <BuildType Solution="Fuzz|*" Project="Debug" />
+    <Build Solution="Fuzz|*" Project="false" />
+  </Project>
   <Project Path="Broker/Broker.vcxproj" Id="a4501934-30c6-44d4-81fe-67189b297829">
     <BuildType Solution="Asan|*" Project="Debug" />
     <Build Solution="Asan|*" Project="false" />
@@ -168,6 +192,15 @@
     <Build Solution="Fuzz|*" Project="false" />
   </Project>
   <Folder Name="/Apps/">
+    <Project Path="Apps/Board/Board.vcxproj" Id="6c1d7e52-93ab-4f08-b2c4-1e70d95a3f86">
+      <Platform Solution="*|ARM64" Project="x64" />
+      <BuildType Solution="Asan|*" Project="Debug" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Debug|ARM64" Project="false" />
+      <Build Solution="Release|ARM64" Project="false" />
+      <Build Solution="Asan|*" Project="false" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
     <Project Path="Apps/Caller/Caller.vcxproj" Id="0f260908-b4ed-5be3-a05e-8d3e19ae7a98">
       <Platform Solution="*|ARM64" Project="x64" />
       <BuildType Solution="Asan|*" Project="Debug" />
@@ -340,6 +373,12 @@
       <BuildType Solution="Fuzz|*" Project="Debug" />
       <Build Solution="Fuzz|*" Project="false" />
     </Project>
+    <Project Path="Tests/DrawingTests/DrawingTests.vcxproj" Id="c15a2f7e-88d4-4b39-9e60-3d7f0a6b2c94">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
     <Project Path="Tests/RulesTests/RulesTests.vcxproj" Id="c27888ae-4b4d-44ad-9129-787b8763657b">
       <BuildType Solution="Asan|ARM64" Project="Debug" />
       <Build Solution="Asan|ARM64" Project="false" />
@@ -383,6 +422,18 @@
       <Build Solution="Fuzz|*" Project="false" />
     </Project>
     <Project Path="Tests/PlacementCoreTests/PlacementCoreTests.vcxproj" Id="57f93c7b-23ea-4362-ad06-cdeeebc76272">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Tests/ScreenCoreTests/ScreenCoreTests.vcxproj" Id="d207b6e9-74f3-4a1c-9c58-0be46fa1732d">
+      <BuildType Solution="Asan|ARM64" Project="Debug" />
+      <Build Solution="Asan|ARM64" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Tests/ViewsTests/ViewsTests.vcxproj" Id="b5e2086f-c91d-4738-93ea-6f7d14a0b52e">
       <BuildType Solution="Asan|ARM64" Project="Debug" />
       <Build Solution="Asan|ARM64" Project="false" />
       <BuildType Solution="Fuzz|*" Project="Debug" />
@@ -547,6 +598,26 @@
       <Build Solution="Fuzz|ARM64" Project="false" />
     </Project>
     <Project Path="Fuzz/RuntimeRecordsFuzz/RuntimeRecordsFuzz.vcxproj" Id="7c2e9a41-3b6d-4f58-a1c7-5e0d8b93f2a6">
+      <Platform Solution="*|ARM64" Project="x64" />
+      <BuildType Solution="Debug|*" Project="Fuzz" />
+      <BuildType Solution="Release|*" Project="Fuzz" />
+      <BuildType Solution="Asan|*" Project="Fuzz" />
+      <Build Solution="Debug|*" Project="false" />
+      <Build Solution="Release|*" Project="false" />
+      <Build Solution="Asan|*" Project="false" />
+      <Build Solution="Fuzz|ARM64" Project="false" />
+    </Project>
+    <Project Path="Fuzz/DrawingFuzz/DrawingFuzz.vcxproj" Id="2b94e6d1-f05a-4c73-b8e2-6a1d9c3f7e58">
+      <Platform Solution="*|ARM64" Project="x64" />
+      <BuildType Solution="Debug|*" Project="Fuzz" />
+      <BuildType Solution="Release|*" Project="Fuzz" />
+      <BuildType Solution="Asan|*" Project="Fuzz" />
+      <Build Solution="Debug|*" Project="false" />
+      <Build Solution="Release|*" Project="false" />
+      <Build Solution="Asan|*" Project="false" />
+      <Build Solution="Fuzz|ARM64" Project="false" />
+    </Project>
+    <Project Path="Fuzz/FontFuzz/FontFuzz.vcxproj" Id="9d3c51f8-7a64-4be0-8c17-e2f05b9a6d43">
       <Platform Solution="*|ARM64" Project="x64" />
       <BuildType Solution="Debug|*" Project="Fuzz" />
       <BuildType Solution="Release|*" Project="Fuzz" />

@@ -1,29 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <ClCompile Include="AppFrame.cpp" />
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="AppLinks.cpp" />
     <ClCompile Include="AppLoading.cpp" />
     <ClCompile Include="AppPublication.cpp" />
     <ClCompile Include="AppVersions.cpp" />
     <ClCompile Include="BlobSeal.cpp" />
+    <ClCompile Include="CallBook.cpp" />
     <ClCompile Include="ComponentShape.cpp" />
     <ClCompile Include="ContentSeal.cpp" />
+    <ClCompile Include="ObjectReader.cpp" />
     <ClCompile Include="RuntimeCore.cpp" />
     <ClCompile Include="RuntimeProgram.cpp" />
     <ClCompile Include="RuntimeRecords.cpp" />
+    <ClCompile Include="WorkspaceHost.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="AppFrame.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="AppLinks.h" />
     <ClInclude Include="AppLoading.h" />
     <ClInclude Include="AppPublication.h" />
     <ClInclude Include="AppVersions.h" />
     <ClInclude Include="BlobSeal.h" />
+    <ClInclude Include="CallBook.h" />
     <ClInclude Include="ComponentShape.h" />
     <ClInclude Include="ContentSeal.h" />
+    <ClInclude Include="ObjectReader.h" />
+    <ClInclude Include="RootKeySigner.h" />
     <ClInclude Include="RuntimeCore.h" />
     <ClInclude Include="RuntimeProgram.h" />
     <ClInclude Include="RuntimeRecords.h" />
+    <ClInclude Include="WorkspaceHost.h" />
   </ItemGroup>
 </Project>

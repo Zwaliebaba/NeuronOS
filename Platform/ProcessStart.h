@@ -31,6 +31,7 @@ struct ProcessGrants
   bool network = false;          // may open UDP sockets: the network gate, and nothing else
   bool storage = false;          // may open the installation's byte stores: the object store, and nothing else
   bool receivesChannels = false; // may be handed a channel after it started: the runtime and the broker
+  bool display = false;          // may open a window, and so see what is typed in it: the screen, and nothing else
 };
 
 /// R8: a public aggregate, so plain fields. Every view must outlive the call it is passed to, and no longer.

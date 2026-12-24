@@ -28,9 +28,11 @@ struct ServicePlan
   Platform::ProcessGrants grants;
   /// Whether it is replaced while the others run on when it ends. Otherwise all are started again together (ADR-057).
   bool isReplacedAlone = false;
+  /// Whether it is started only where a person sits at the machine and said so (ADR-106).
+  bool isForAPerson = false;
 };
 
-inline constexpr std::size_t SERVICE_COUNT = 5;
+inline constexpr std::size_t SERVICE_COUNT = 6;
 
 /// A channel between two services. The launcher has one to each service too, which is not listed.
 struct PlannedChannel
@@ -39,12 +41,13 @@ struct PlannedChannel
   InstallationProcess second;
 };
 
-inline constexpr std::array<PlannedChannel, 5> SERVICE_CHANNELS{{
+inline constexpr std::array<PlannedChannel, 6> SERVICE_CHANNELS{{
   {InstallationProcess::Gate, InstallationProcess::Broker},
   {InstallationProcess::Broker, InstallationProcess::ObjectStore},
   {InstallationProcess::Broker, InstallationProcess::RuntimeService},
   {InstallationProcess::ObjectStore, InstallationProcess::RuntimeService},
   {InstallationProcess::RuntimeService, InstallationProcess::Placement},
+  {InstallationProcess::RuntimeService, InstallationProcess::Screen},
 }};
 
 /// R8: a public aggregate, so plain fields.
@@ -83,6 +86,13 @@ inline constexpr InstallationPlan NEURONCORE_PLAN{
      .program = "RuntimeService",
      .spokenName = "the runtime",
      .grants = {.network = false, .storage = false, .receivesChannels = true}},
+    // The only one that has a window. It holds what is shown and what was pressed, and no key and no object.
+    {.service = InstallationProcess::Screen,
+     .program = "Screen",
+     .spokenName = "the screen",
+     .grants = {.network = false, .storage = false, .receivesChannels = false, .display = true},
+     .isReplacedAlone = true,
+     .isForAPerson = true},
   }},
   .instanceProgram = "Instance",
 };

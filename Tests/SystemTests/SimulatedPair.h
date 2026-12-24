@@ -18,11 +18,14 @@
 #include "ObjectStoreCore/ObjectStore.h"
 #include "PlacementCore/PlacementService.h"
 #include "Platform/UdpAddress.h"
+#include "RuntimeServiceCore/RootKeySigner.h"
 #include "RuntimeServiceCore/RuntimeProgram.h"
+#include "ScreenCore/ScreenProgram.h"
 #include "Tests/SystemTests/DemonstratorComponents.h"
 #include "Tools/FixtureCore/FixtureState.h"
 #include "Tools/FixtureCore/InstallationWriter.h"
 #include "Tools/FixtureCore/OwnerBox.h"
+#include "Tools/SimulatedPlatform/SimulatedWindow.h"
 #include "Tools/SimulatedPlatform/Simulation.h"
 
 #include <algorithm>
@@ -31,6 +34,7 @@
 #include <cstdint>
 #include <format>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -78,7 +82,7 @@ public:
   using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
 
   explicit SimulatedPair(std::uint64_t _seed, const SimulatedPlatform::SimulationSettings& _settings = {},
-                         const FixtureCore::FixtureState& _fixture = Fixture())
+                         const FixtureCore::FixtureState& _fixture = Fixture(), RuntimeServiceCore::RootKeySigner* _signer = nullptr)
     : m_fixture(_fixture),
       m_choices(_seed),
       m_simulation(m_choices, _settings)
@@ -89,7 +93,16 @@ public:
     AddService<GateCore::Gate>("Gate");
     AddService<BrokerCore::Broker>("Broker");
     AddService<PlacementCore::PlacementService>("Placement");
-    AddService<RuntimeServiceCore::RuntimeProgram>("RuntimeService");
+    m_simulation.AddProgram(
+      "RuntimeService", [_signer](Platform::Port& _port)
+      { return std::make_unique<RuntimeServiceCore::RuntimeProgram>(_port, RuntimeServiceCore::RuntimeSettings{}, _signer); });
+    m_simulation.AddProgram("Screen",
+                            [this](Platform::Port& _port)
+                            {
+                              auto screen = std::make_unique<ScreenCore::ScreenProgram>(_port);
+                              m_screens[&_port] = screen.get();
+                              return screen;
+                            });
     AddService<InstanceCore::InstanceProgram>("Instance");
     m_simulation.AddProgram("Fixture", {}); // by hand, because the tool waits for its store itself
     for (const Side side : BOTH_SIDES)
@@ -112,6 +125,26 @@ public:
                                                         "--installation home --address 10.0.0.2:4200 --peer 10.0.0.1:4100",
                                                         "--installation home --address 10.0.0.3:4300 --peer 10.0.0.1:4100"};
     Of(_side).launcher = m_simulation.Launch(Of(_side).machine, "Launcher", ARGUMENTS[static_cast<std::size_t>(_side)]);
+  }
+  /// With a window for the person who sits there.
+  void LaunchWithScreen(Side _side)
+  {
+    Of(_side).launcher =
+      m_simulation.Launch(Of(_side).machine, "Launcher",
+                          _side == Side::Center ? "--installation home --address 10.0.0.1:4100 --peer 10.0.0.2:4200 --screen on"
+                                                : "--installation home --address 10.0.0.2:4200 --peer 10.0.0.1:4100 --screen on");
+  }
+  /// What is in that window, or nothing when there is none or nothing in it yet.
+  [[nodiscard]] const ScreenCore::ShownPicture* PictureAt(Side _side)
+  {
+    const auto running = m_simulation.Running(Of(_side).machine, "Screen");
+    const auto screen = running.empty() ? m_screens.end() : m_screens.find(&m_simulation.PortOf(running.front()));
+    return screen == m_screens.end() ? nullptr : screen->second->OnScreen(); // a process has its program from its first turn on
+  }
+  [[nodiscard]] SimulatedPlatform::SimulatedWindow* WindowAt(Side _side)
+  {
+    const auto running = m_simulation.Running(Of(_side).machine, "Screen");
+    return running.empty() ? nullptr : m_simulation.WindowOf(running.front());
   }
   void LaunchBoth()
   {
@@ -315,6 +348,7 @@ private:
   SimulatedPlatform::SeededChoices m_choices;
   SimulatedPlatform::Simulation m_simulation;
   std::array<Installation, 3> m_installations;
+  std::map<const Platform::Port*, const ScreenCore::ScreenProgram*> m_screens; // that run now, or did
 };
 
 } // namespace Neuron::SystemTests

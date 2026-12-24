@@ -159,6 +159,42 @@ std::expected<Crypto::Hash256, FixtureFault> RootKeyName(FixtureSeed _seed, Fixt
   return *name;
 }
 
+FixtureRootKeys::FixtureRootKeys(FixtureSeed _seed) noexcept
+  : m_seed(_seed)
+{
+}
+
+std::vector<Crypto::Hash256> FixtureRootKeys::Keys() const noexcept
+{
+  std::vector<Crypto::Hash256> names;
+  for (const FixtureRootKey key : {FixtureRootKey::One, FixtureRootKey::Two})
+  {
+    if (const auto name = RootKeyName(m_seed, key))
+    {
+      names.push_back(*name);
+    }
+  }
+  return names;
+}
+
+bool FixtureRootKeys::IsStandIn() const noexcept
+{
+  return true;
+}
+
+std::optional<std::vector<std::uint8_t>> FixtureRootKeys::Sign(const Crypto::Hash256& _rootKey, const Crypto::Hash256& _subject) noexcept
+{
+  for (const FixtureRootKey key : {FixtureRootKey::One, FixtureRootKey::Two})
+  {
+    if (RootKeyName(m_seed, key) == _rootKey)
+    {
+      auto signatures = SignNameWithRootKey(m_seed, key, _subject);
+      return signatures ? std::optional(*std::move(signatures)) : std::nullopt;
+    }
+  }
+  return std::nullopt;
+}
+
 std::expected<std::vector<std::uint8_t>, FixtureFault> SignNameWithRootKey(FixtureSeed _seed, FixtureRootKey _key,
                                                                            const Crypto::Hash256& _name) noexcept
 {

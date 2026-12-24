@@ -46,6 +46,8 @@ inline constexpr std::uint64_t PROBE_INSTANCE = 1;
     return "ObjectStore";
   case Encoding::InstallationProcess::RuntimeService:
     return "RuntimeService";
+  case Encoding::InstallationProcess::Screen:
+    return "Screen";
   case Encoding::InstallationProcess::Placement:
     break;
   }
