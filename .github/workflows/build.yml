@@ -268,7 +268,8 @@ jobs:
             /m /nologo /v:minimal /warnaserror `
             /flp:LogFile=build-arm64.log`;Verbosity=normal
           if ($LASTEXITCODE -ne 0) { throw "the ARM64 build failed." }
-          msbuild $env:SOLUTION "/t:Apps\Caller;Apps\Ledger;Apps\Tally;Apps\Hello" `
+          $apps = @(Get-ChildItem Apps -Directory | Where-Object { Test-Path "$($_.FullName)\$($_.Name).vcxproj" })
+          msbuild $env:SOLUTION "/t:$(($apps | ForEach-Object { "Apps\$($_.Name)" }) -join ';')" `
             /p:Configuration=$env:CONFIGURATION /p:Platform=x64 /m /nologo /v:minimal /warnaserror
           if ($LASTEXITCODE -ne 0) { throw "the apps did not build." }
 
@@ -280,7 +281,9 @@ jobs:
           function Sources($folder) {
             @(Get-ChildItem $folder -Filter *.c | Sort-Object Name | ForEach-Object { "$($folder -replace '\\','/')/$($_.Name)" })
           }
-          foreach ($app in 'Caller', 'Hello', 'Ledger', 'Tally') {
+          $apps = @(Get-ChildItem Apps -Directory | Where-Object { Test-Path "$($_.FullName)\$($_.Name).vcxproj" }).Name
+          if ($apps.Count -eq 0) { throw "No app project in Apps/." }
+          foreach ($app in $apps) {
             $built = "ARM64\$env:CONFIGURATION\$app.component"
             $arguments = @($built) + (Sources "Apps/$app") + (Sources 'Apps/Libc') + @('-I', 'Apps/Libc', '-I', 'Apps')
             & "ARM64\$env:CONFIGURATION\Ncc.exe" @arguments
