@@ -39,7 +39,7 @@ was so when its package was planned, so *today* there is that day. This table is
 |---|---|
 | On `main`, whole | P01 to P22, P25, P27, P28, P32 to P35, P39, P40, P42 to P46, P48, P51, P55, P56, P59 |
 | On `main` in part | P24, without pinning from the runtime. P26, whose package still carries both installations made in advance (D19), and which has no steps to suspend, lift, remove and unlock. P31, its first step. P36, its signature format alone. P37, its first part. P41, without the runtime's half, so nothing is forgotten yet. P50, the page of the backup. P57, its decision (ADR-142) and a test of the door it rests on |
-| In an open pull request | P53. The first half of P58, with its screens and those for joining (P50). The start of P31's second step |
+| In an open pull request | P53. The first half of P58, with its screens and those for joining (P50). P24's pinning. P31's second step. P26's run without copied installations (D19) |
 | Built, and waiting for its place | P23 |
 | Begun | P29. P30. P36, on hardware. P49, of which only the counting of days is built |
 | Designed, and not begun in code | P61 |
@@ -263,6 +263,8 @@ the owner can overturn.
 | **D18** | What do you write down to come back after losing every device? | It decides what the owner has to keep | **Answered 2026-12-24:** beside each node's address three numbers, 65 characters: one of 25 for the identity, and one of 20 for each of the two storage nodes. A wrong machine at an address then learns nothing |
 | **D19** | May the two-machine test copy installations from one machine to the other? | It decides what M2 waits for | **Answered 2026-12-24:** no, and this goes before anything else in the test. Typing the other machine's address is fine for now. The root keys stay the fixture's, since the product has none before P36: they stand for the security keys that a person carries |
 | **D20** | What may a device do while you haven't unlocked it? | It decides which keys lie open on a device that is on and unattended | **Answered 2026-12-24:** it receives and stores encrypted data. It doesn't read it, and runs no tasks |
+| **D21** | May a home device unlock itself when it starts? | A home device holds every key and hands keys to the others | **Answered 2026-12-24:** no, it needs the PIN. Only nodes and cache devices unlock themselves, so there is no home server without a screen |
+| **D22** | Is a suspended or removed device told, so that it locks? | A stolen device that is still unlocked stays open until it locks | **Answered 2026-12-24:** yes. The thief then sees that you noticed |
 
 ## What only the owner can provide
 
