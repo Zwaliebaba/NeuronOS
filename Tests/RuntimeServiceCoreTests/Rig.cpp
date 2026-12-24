@@ -82,11 +82,13 @@ void Rig::TellFromStore(const Encoding::StoreToRuntime& _told)
                                   .record = Encoding::WriteStoreToRuntime(_told).value_or(std::vector<std::uint8_t>{})});
 }
 
-void Rig::OpenView(const Crypto::Hash256& _app, const Crypto::Hash256& _task)
+void Rig::OpenView(const Crypto::Hash256& _app, const Crypto::Hash256& _task, const Crypto::Hash256& _version)
 {
   m_core->OpenView({.app = _app,
                     .task = _task,
+                    .version = _version,
                     .device = EDGE,
+                    .isNode = false,
                     .objects = {{.object = TALLY, .binding = TALLY_CREATION.created.binding.value_or(Encoding::ActiveBinding{})}},
                     .chosen = {},
                     .widthSteps = 600 * 64,

@@ -182,8 +182,18 @@ struct ShownApp
 {
   Crypto::Hash256 app{};
   std::vector<ShownAppVersion> versions;
+  bool isByStranger = false; // the version that counts is not by the maker of the app, so nothing of it is opened
 
   bool operator==(const ShownApp&) const = default;
+};
+
+/// An object that a view can be handed, and the app that it is of.
+struct ShownFit
+{
+  Crypto::Hash256 object{};
+  Crypto::Hash256 app{};
+
+  bool operator==(const ShownFit&) const = default;
 };
 
 /// A kind of object that the view of an app asks for (ADR-128).
@@ -192,7 +202,8 @@ struct ShownViewNeed
   PCode::InterfaceShape shape;
   bool isOwn = false;                    // of the same app, else another's
   bool canBeMade = false;                // here, by a press
-  std::vector<Crypto::Hash256> fitting;  // the objects of the task that it can have
+  bool isBeingMade = false;              // since a press here
+  std::vector<ShownFit> fitting;         // the objects of the task that it can have
   std::optional<Crypto::Hash256> object; // the one it gets
 
   bool operator==(const ShownViewNeed&) const = default;

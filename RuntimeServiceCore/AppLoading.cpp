@@ -22,9 +22,10 @@ AppLoading::AppLoading(const Crypto::Hash256& _app, const Crypto::Hash256& _comp
 {
 }
 
-AppLoading::AppLoading(const Crypto::Hash256& _app, ChooseComponent _choose, std::vector<PCode::InterfaceShape> _known,
-                       EpochKeys& _keys) noexcept
+AppLoading::AppLoading(const Crypto::Hash256& _app, const Crypto::Hash256& _change, ChooseComponent _choose,
+                       std::vector<PCode::InterfaceShape> _known, EpochKeys& _keys) noexcept
   : m_choose(std::move(_choose)),
+    m_change(_change),
     m_known(std::move(_known)),
     m_until(LoadUntil::Everything),
     m_history(_app),
@@ -115,6 +116,11 @@ void AppLoading::NextVersion() noexcept
     return;
   }
   const StoredAppVersion& version = m_history.Versions()[m_line.back()];
+  if (m_choose && version.place.change != m_change)
+  {
+    Refuse(PCode::Outcome::Busy);
+    return;
+  }
   if (!version.isAsSigned)
   {
     Refuse(PCode::Outcome::Rejected, PCode::Detail::NotPublished);

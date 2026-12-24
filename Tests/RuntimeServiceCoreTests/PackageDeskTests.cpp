@@ -7,6 +7,7 @@
 #include "AppPackage/IntakeReport.h"
 #include "AppPackage/PackageFile.h"
 #include "AppPackage/PackageTransfer.h"
+#include "RuntimeServiceCore/AppShelf.h"
 #include "RuntimeServiceCore/AppLinks.h"
 #include "RuntimeServiceCore/PackageDesk.h"
 #include "RuntimeServiceCore/PackageFacts.h"
@@ -424,6 +425,34 @@ public:
       Held(RuntimeServiceCore::FactsOf(next, {.task = TASK, .picked = {}, .storedIn = {}}, {.apps = {app}, .unreadCount = 0}, known,
                                        [](const Hash256&) { return std::vector<Views::PackageObject>{}; }));
     Assert::IsTrue(!none.isPublisherKnown && none.knownPublishers.empty());
+  }
+
+  /// What the view of an app is opened from.
+  TEST_METHOD(AVersionThatIsNotByTheAppsMakerIsNeverTheOneThatCounts)
+  {
+    const auto mine = Held(AppPackage::ReadPackage(MakePackage({})));
+    RuntimeServiceCore::SurveyedApp app = Surveyed(NameOf(70, 1), mine);
+    Assert::IsTrue(Held(RuntimeServiceCore::RunningVersionOf(app)).change == NameOf(71, 1));
+    const auto add = [&app](std::uint8_t _number, const Publisher* _publisher)
+    {
+      const auto other = Held(AppPackage::ReadPackage(MakePackage({.version = _number, .publisher = _publisher})));
+      app.versions.push_back(
+        {.change = NameOf(71, _number), .number = other.number, .manifest = other.checked.manifest, .chunks = {}, .isFollowed = true});
+    };
+    // Published apart from the maker's own: the last that both follow counts.
+    add(2, &Maker());
+    add(3, &Stranger());
+    app.versions.front().isFollowed = false;
+    Assert::IsTrue(Held(RuntimeServiceCore::RunningVersionOf(app)).change == NameOf(71, 1));
+    // The stranger's alone is the newest.
+    app.versions[1].isFollowed = false;
+    Assert::IsFalse(RuntimeServiceCore::RunningVersionOf(app).has_value());
+    // The maker's own follows it.
+    app.versions[2].isFollowed = false;
+    add(4, &Maker());
+    Assert::IsTrue(Held(RuntimeServiceCore::RunningVersionOf(app)).change == NameOf(71, 4));
+    app.origin.reset(); // nobody can tell who made it
+    Assert::IsFalse(RuntimeServiceCore::RunningVersionOf(app).has_value());
   }
 
   TEST_METHOD(ANewAppIsAskedAboutAndPublishedAfterTheYes)

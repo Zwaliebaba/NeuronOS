@@ -320,11 +320,22 @@ ViewToOpen WorkspaceHost::DescribeView(const OpenViewCommand& _command) const no
 {
   ViewToOpen view{.app = _command.app,
                   .task = _command.task,
-                  .device = ThisDevice() != nullptr ? ThisDevice()->device : Crypto::Hash256{},
+                  .version = {},
+                  .device = {},
+                  .isNode = false,
                   .objects = {},
                   .chosen = ChoicesFor(_command.task, _command.app),
                   .widthSteps = _command.widthSteps,
                   .heightSteps = _command.heightSteps};
+  if (const RunningVersion* const running = m_shelf.RunningOf(_command.app))
+  {
+    view.version = running->change;
+  }
+  if (const Encoding::KnownDevice* const self = ThisDevice())
+  {
+    view.device = self->device;
+    view.isNode = self->role == Encoding::DeviceRole::Node;
+  }
   if (const Views::ShownTask* const task = Views::FindTask(m_shown, _command.task))
   {
     view.objects = ActiveObjectsOf(*task);
@@ -339,7 +350,8 @@ std::vector<ViewObject> WorkspaceHost::ActiveObjectsOf(const Views::ShownTask& _
   {
     const ReadObjectState* const state = m_reader.StateOf(object.object);
     // A list of yours can name any object. The object's own creation says whose it is, and that is what counts.
-    if (state != nullptr && state->creation && state->creation->binding && state->creation->owningTask == _task.task)
+    if (state != nullptr && state->creation && state->creation->binding && state->creation->owningTask == _task.task &&
+        state->creationVerdict == Encoding::ChangeVerdict::Admitted)
     {
       objects.push_back({.object = object.object, .binding = *state->creation->binding});
     }
@@ -362,7 +374,8 @@ std::vector<Views::ShownView> WorkspaceHost::ViewsIn(const Views::ShownTask& _ta
   const std::vector<ViewObject> objects = ActiveObjectsOf(_task);
   for (const Crypto::Hash256& app : _task.apps)
   {
-    const Encoding::AppManifest* const manifest = m_shelf.ManifestOf(app);
+    const RunningVersion* const running = m_shelf.RunningOf(app);
+    const Encoding::AppManifest* const manifest = running != nullptr ? &running->manifest : nullptr;
     const auto plan = manifest != nullptr ? PlanView(*manifest, app, objects, ChoicesFor(_task.task, app), interfaces) : std::nullopt;
     if (!plan)
     {
@@ -371,11 +384,20 @@ std::vector<Views::ShownView> WorkspaceHost::ViewsIn(const Views::ShownTask& _ta
     Views::ShownView view{.app = app, .isFit = plan->isFit, .needs = {}};
     for (const ViewNeed& need : plan->needs)
     {
+      std::vector<Views::ShownFit> fitting;
+      for (const ViewObject& object : objects)
+      {
+        if (std::ranges::contains(need.fitting, object.object))
+        {
+          fitting.push_back({.object = object.object, .app = object.binding.app});
+        }
+      }
       view.needs.push_back({.shape = need.shape,
                             .isOwn = need.exporter.has_value(),
                             .canBeMade = self != nullptr && _task.isDecidedHere && need.exporter &&
                                          ObjectFor(*manifest, app, *need.exporter, need.shape.hash, _task.task, self->device, interfaces),
-                            .fitting = need.fitting,
+                            .isBeingMade = m_madeForViews.contains({_task.task, app, need.shape.hash}),
+                            .fitting = std::move(fitting),
                             .object = need.object});
     }
     views.push_back(std::move(view));
@@ -400,7 +422,8 @@ void WorkspaceHost::PickForView(const Views::PickForViewWish& _wish) noexcept
 
 void WorkspaceHost::MakeForView(const Views::MakeForViewWish& _wish) noexcept
 {
-  const Encoding::AppManifest* const manifest = m_shelf.ManifestOf(_wish.app);
+  const RunningVersion* const running = m_shelf.RunningOf(_wish.app);
+  const Encoding::AppManifest* const manifest = running != nullptr ? &running->manifest : nullptr;
   const ProvidedInterfaces interfaces = StandardInterfaces();
   const Encoding::KnownDevice* const self = ThisDevice();
   const auto plan = manifest != nullptr ? PlanView(*manifest, _wish.app, {}, {}, interfaces) : std::nullopt;
@@ -428,21 +451,32 @@ void WorkspaceHost::MakeForView(const Views::MakeForViewWish& _wish) noexcept
       hosts.push_back(device.device);
     }
   }
-  Create(*creation,
-         [this, task = _wish.task, hosts = std::move(hosts)](const Crypto::Hash256& _object)
-         {
-           WriteToTask(task,
-                       [&_object](WorkspaceCore::Edit& _edit)
-                       {
-                         WorkspaceCore::AddOwnedObject(_edit, _object);
-                         return true;
-                       });
-           for (const Crypto::Hash256& host : hosts)
-           {
-             HostObjects({_object}, host, static_cast<std::uint64_t>(m_calls.Now().wallNanoseconds) + HOSTED_NANOSECONDS);
-           }
-         },
-         {});
+  const std::tuple making(_wish.task, _wish.app, _wish.interfaceHash);
+  if (!m_madeForViews.insert(making).second)
+  {
+    return;
+  }
+  Create(
+    *creation,
+    [this, task = _wish.task, hosts = std::move(hosts)](const Crypto::Hash256& _object)
+    {
+      WriteToTask(task,
+                  [&_object](WorkspaceCore::Edit& _edit)
+                  {
+                    WorkspaceCore::AddOwnedObject(_edit, _object);
+                    return true;
+                  });
+      for (const Crypto::Hash256& host : hosts)
+      {
+        HostObjects({_object}, host, static_cast<std::uint64_t>(m_calls.Now().wallNanoseconds) + HOSTED_NANOSECONDS);
+      }
+    },
+    [this, making]
+    {
+      m_madeForViews.erase(making);
+      Gather();
+    });
+  Gather();
 }
 
 void WorkspaceHost::OnViewShown(ViewShown _shown) noexcept
@@ -1399,6 +1433,16 @@ void WorkspaceHost::Gather() noexcept
     }
     one.apps.assign(apps.begin(), apps.end());
     one.views = ViewsIn(one);
+    for (const Views::ShownView& view : one.views)
+    {
+      for (const Views::ShownViewNeed& need : view.needs)
+      {
+        if (!need.fitting.empty())
+        {
+          m_madeForViews.erase({task, view.app, need.shape.hash});
+        }
+      }
+    }
     allApps.insert(apps.begin(), apps.end());
     shown.tasks.push_back(std::move(one));
   }

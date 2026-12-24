@@ -21,6 +21,19 @@ say which interfaces each component asks for, and which component of the app eac
 field for it: a field could contradict the shape, and the shape is what an instance is held to. Where two components are
 like that, the app has no view, since nobody could say which is meant.
 
+### Which version of the app is opened
+
+**The one whose needs the page showed, and no other.** The page names it by the change that published it, and the runtime
+starts no view where another version counts by then: it answers that the app is busy, and opening it again shows the newer
+one.
+
+**The page shows none that is not known to be by the maker of the app** ([ADR-142](ADR-142-bringing-in-an-app.md)). Any home
+device can publish a version of any app, also one that was taken over, and nobody was asked whether such a version may run
+here. Its view would draw and call as this device. So the app isn't opened while that version is the one that counts, and
+the page says why. Going back to an earlier version by its maker opens it again.
+
+**An unsigned app has no such protection.** Its maker is known by the mark in its manifest alone, and anybody can copy a mark.
+
 ### What it is handed
 
 **All of it is worked out when the app is opened, from the manifest and from the active objects that the task owns.**
@@ -29,17 +42,17 @@ what is shown is what is done.
 
 - **An import that is linked** with a component of the same app leads to an object of that app, which runs that component
   and is called by that interface: the rule of [ADR-097](ADR-097-starting-an-app.md) for every import. Where the task has
-  exactly one, it is taken. Where it has several, you choose.
+  exactly one, it is taken. Where it has several, you choose. Only objects whose creation counts here are offered.
 - **An import that is not linked** asks for another app's object. **It is never handed one unless you chose it**, also
-  where only one fits. The page says whether the view could change things there or only read.
+  where only one fits. The page names the app that the object is of, and says whether the view could change things there or only read.
 - **The nth watch** is on the object of the nth interface that it asks for.
 - **A view that asks for what only an object has**, such as a counter, can't be opened, and the page says so. A view runs
   on no object.
 - An object that a task's list names, but that was created for another task, is not offered. The broker refuses a call to
   one in any case ([ADR-088](ADR-088-the-label-of-an-instance-and-the-effects-journal.md)).
 
-It calls as this device. Where this device holds a token for the object, as a node must, the runtime asks the broker for
-it and hands it over.
+It calls as this device. On a node the runtime asks the broker for the token it holds for the object, and hands it over. A
+home device hands over none: it has the right by itself, and a token could only narrow it.
 
 What you chose is kept until NeuronCore stops, on this device alone.
 

@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "BrokerCore/ObjectCreations.h"
 
+#include "BrokerCore/EffectsJournal.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/AppManifest.h"
 #include "Encoding/Change.h"
@@ -77,7 +78,7 @@ std::optional<std::expected<void, std::uint32_t>> ObjectCreations::Judge(const E
     {
       return _isLast ? std::optional(refuse(DetailOf(Encoding::ServiceDetail::NotHere))) : std::nullopt;
     }
-    if (!std::holds_alternative<Encoding::DecidedByOneDevice>(task->mode))
+    if (!std::holds_alternative<Encoding::DecidedByOneDevice>(task->mode) || (_creation.binding && !IsTaskObject(*task)))
     {
       return refuse(DetailOf(PCode::Detail::BadValue));
     }

@@ -300,6 +300,7 @@ public:
       .shape = {.role = PCode::InterfaceRole::Imported, .hash = Named(50), .linkKind = PCode::LinkKind::Splittable, .operations = {}},
       .isOwn = true,
       .canBeMade = false,
+      .isBeingMade = false,
       .fitting = {},
       .object = std::nullopt};
     Views::ShownView view{.app = Named(40), .isFit = false, .needs = {}};
@@ -314,17 +315,22 @@ public:
     seat.Press("Make one");
     Assert::IsTrue(seat.view.TakeWish() == Views::WorkspaceWish(Views::MakeForViewWish{
                                              .task = seat.workspace.tasks[0].task, .app = Named(40), .interfaceHash = Named(50)}));
-    view.needs[0].fitting = {Named(60)};
+    view.needs[0].isBeingMade = true;
+    seat.workspace.tasks[0].views = {view};
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Make one").empty() && TextIn(seat.Look()).contains("is being made"));
+    view.needs[0].isBeingMade = false;
+    view.needs[0].fitting = {{.object = Named(60), .app = Named(40)}};
     view.needs[0].object = Named(60);
     view.needs.push_back(
       {.shape = {.role = PCode::InterfaceRole::Imported, .hash = Named(51), .linkKind = PCode::LinkKind::Splittable, .operations = {}},
        .isOwn = false,
        .canBeMade = false,
-       .fitting = {Named(61)},
+       .isBeingMade = false,
+       .fitting = {{.object = Named(61), .app = Named(41)}},
        .object = std::nullopt});
     seat.workspace.tasks[0].views = {view};
     Assert::IsTrue(ButtonsIn(seat.Look(), "Open “Calendar”").empty() && TextIn(seat.Look()).contains("another app’s object"));
-    seat.Press("Object " + Views::ShortWords(Named(61)));
+    seat.Press("Object " + Views::ShortWords(Named(61)) + ", of App " + Views::ShortWords(Named(41)));
     Assert::IsTrue(seat.view.TakeWish() == Views::WorkspaceWish(Views::PickForViewWish{
                                              .task = seat.workspace.tasks[0].task, .app = Named(40), .object = Named(61)}));
     view.needs[1].object = Named(61);
@@ -765,11 +771,15 @@ public:
     };
     const Crypto::Hash256 app = Named(60);
     seat.workspace.tasks.front().apps = {app};
-    seat.workspace.apps = {{.app = app, .versions = {version(40, false), version(41, true)}}};
+    seat.workspace.apps = {{.app = app, .versions = {version(40, false), version(41, true)}, .isByStranger = false}};
     Assert::IsTrue(TextIn(seat.Look()).contains("Calls itself “Calendar”, version 41."));
     seat.Press("Go back to version 40 …");
     const auto back = seat.Wanted<Views::OfferVersionWish>();
     Assert::IsTrue(back.app == app && back.change == Named(40));
+
+    seat.workspace.apps.front().isByStranger = true;
+    Assert::IsTrue(TextIn(seat.Look()).contains("not known to be by the maker"));
+    seat.workspace.apps.front().isByStranger = false;
 
     seat.workspace.apps.front().versions = {version(41, true), version(42, true)};
     Assert::AreEqual(std::size_t{2}, ButtonsIn(seat.Look(), "Go on with this one …").size());

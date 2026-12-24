@@ -981,7 +981,7 @@ void RuntimeCore::Prepare(Serving& _serving) noexcept
   if (_serving.view)
   {
     _serving.app.emplace(
-      _serving.binding.app, [interfaces = m_settings.interfaces](const Encoding::AppManifest& _manifest)
+      _serving.binding.app, _serving.view->version, [interfaces = m_settings.interfaces](const Encoding::AppManifest& _manifest)
       { return ViewOf(_manifest, interfaces); }, KnownInterfaces(m_settings.interfaces), m_epochKeys);
   }
   else
@@ -1027,9 +1027,15 @@ void RuntimeCore::ContinueApp(Serving& _serving) noexcept
   }
   if (const LoadedApp* const app = _serving.app->Loaded())
   {
+    if (_serving.view && !_serving.view->isNode)
+    {
+      HandToView(_serving);
+      return;
+    }
     if (_serving.view)
     {
-      // What this device was given for objects that it has no right to by itself, as a node has none.
+      // A node has no right to an object by itself, and needs what it was given. Any other device would only lose by it: a
+      // token can allow less than the device may.
       AskFor(_serving, Neighbor::Broker, Encoding::WriteRuntimeToBroker(Encoding::FindCapabilities{.holder = _serving.call.caller}),
              What::Capabilities);
       return;
