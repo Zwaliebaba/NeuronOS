@@ -9,6 +9,7 @@
 #include "BrokerCore/NodeServing.h"
 #include "Encoding/BackupMessages.h"
 #include "Encoding/NodeCalls.h"
+#include "Encoding/RecoveryNumbers.h"
 #include "Encoding/ServedMachines.h"
 #include "Tests/BrokerCoreTests/Household.h"
 #include "Tests/BrokerCoreTests/NodeStoreStandIn.h"
@@ -210,6 +211,13 @@ struct World
 {
   return {1, 2, 3, 4, 5};
 }
+/// The name of an identity that is not the household's.
+[[nodiscard]] Hash256 OtherIdentity()
+{
+  Hash256 name{};
+  name.fill(9);
+  return name;
+}
 [[nodiscard]] Bytes OtherItem()
 {
   return {9, 8, 7};
@@ -248,6 +256,87 @@ public:
     Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeLogRead{.after = {}}));
     Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeLogPut{.events = world.house.events}));
     Assert::IsTrue(world.store.logs[world.house.identity].empty());
+  }
+
+  // ── A machine that was given the number of an identity (ADR-131) ──
+
+  TEST_METHOD(AMachineThatShowsItKnowsTheIdentityNumberIsToldTheNameAndTheRootKeys)
+  {
+    World world;
+    world.SendWholeLog();
+    const Encoding::IdentityNumber number = Encoding::IdentityNumberOf(world.house.identity);
+    const auto named = world.Answered<Encoding::NodeProofAnswer>(
+      world.stranger, Encoding::NodeShowProof{.proof = Encoding::RecoveryProofOf(number, world.nodeKey.Name(), world.stranger.Name())});
+    Assert::IsTrue(named.identity == world.house.identity);
+    Assert::AreEqual(std::size_t{2}, named.rootKeys.size());
+    for (const TestKey& rootKey : world.house.rootKeys)
+    {
+      Assert::AreEqual(std::ptrdiff_t{1}, std::ranges::count(named.rootKeys, rootKey.Group()), L"a root key that stands is not named");
+    }
+    // After a start the log is read from the store before anything is said of it, and then the same is said.
+    world.Restart();
+    const auto again = world.Answered<Encoding::NodeProofAnswer>(
+      world.stranger, Encoding::NodeShowProof{.proof = Encoding::RecoveryProofOf(number, world.nodeKey.Name(), world.stranger.Name())});
+    Assert::IsTrue(again == named);
+  }
+
+  TEST_METHOD(AProofThatDoesNotFitIsAnsweredAsAnyStrangerIs)
+  {
+    World world;
+    world.SendWholeLog();
+    const Encoding::IdentityNumber number = Encoding::IdentityNumberOf(world.house.identity);
+    const Hash256 node = world.nodeKey.Name();
+    const Hash256 reader = world.stranger.Name();
+    // The number of an identity the node does not store for.
+    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeShowProof{.proof = Encoding::RecoveryProofOf(
+                                                                           Encoding::IdentityNumberOf(OtherIdentity()), node, reader)}));
+    // The right number in a proof that was made for another machine, and so was passed on: by a node, or by whoever saw it.
+    Assert::IsTrue(
+      world.IsEnded(world.stranger, Encoding::NodeShowProof{.proof = Encoding::RecoveryProofOf(number, node, world.friendKey.Name())}));
+    Assert::IsTrue(world.IsEnded(world.friendKey, Encoding::NodeShowProof{.proof = Encoding::RecoveryProofOf(number, node, reader)}));
+    // And one that was made for another node: the false node that got it can show it to nobody.
+    Assert::IsTrue(world.IsEnded(world.stranger,
+                                 Encoding::NodeShowProof{.proof = Encoding::RecoveryProofOf(number, world.checkpointKey.Name(), reader)}));
+    // The name of the identity is not the number, and neither is a number with one bit turned.
+    Encoding::IdentityNumber turned = number;
+    turned.bytes.back() ^= 1U;
+    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeShowProof{.proof = Encoding::RecoveryProofOf(turned, node, reader)}));
+    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeShowProof{.proof = world.house.identity}));
+  }
+
+  TEST_METHOD(KnowingTheNumberLetsNobodyRead)
+  {
+    World world;
+    world.SendWholeLog();
+    Assert::IsTrue(world.Put(world.Center(), NodeItemKind::Chunk, Item()) == NodeStatus::Done);
+    const Encoding::NodeShowProof proof{
+      .proof = Encoding::RecoveryProofOf(Encoding::IdentityNumberOf(world.house.identity), world.nodeKey.Name(), world.stranger.Name())};
+    static_cast<void>(world.Answered<Encoding::NodeProofAnswer>(world.stranger, proof));
+    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeLogRead{.after = {}}));
+    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeGet{.item = World::Named(NodeItemKind::Chunk, Item()), .offsetBytes = 0}));
+    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeList{.kind = NodeItemKind::Chunk, .after = {}}));
+    Assert::IsTrue(world.IsEnded(world.stranger, Encoding::NodeLogPut{.events = world.house.events}));
+    // A machine on the list has no use for it and is not told by it what it could not ask otherwise.
+    static_cast<void>(world.Ask(world.Center(), proof));
+  }
+
+  TEST_METHOD(ANodeWithTwoHoldingsNamesTheOneWhoseNumberIsShown)
+  {
+    World world;
+    const Hash256 other = OtherIdentity();
+    world.list.push_back(World::Entry(world.friendKey, other, MachineRight::Store));
+    world.Restart();
+    world.SendWholeLog();
+    const auto proofOf = [&world](const Hash256& _identity)
+    {
+      return Encoding::NodeShowProof{
+        .proof = Encoding::RecoveryProofOf(Encoding::IdentityNumberOf(_identity), world.nodeKey.Name(), world.stranger.Name())};
+    };
+    Assert::IsTrue(world.Answered<Encoding::NodeProofAnswer>(world.stranger, proofOf(world.house.identity)).identity ==
+                   world.house.identity);
+    // The other holding has no log yet: its name is said, and no root key.
+    const auto named = world.Answered<Encoding::NodeProofAnswer>(world.stranger, proofOf(other));
+    Assert::IsTrue(named.identity == other && named.rootKeys.empty());
   }
 
   TEST_METHOD(ACheckpointMachineKeepsHeadsAndNothingElse)

@@ -8,6 +8,8 @@
 #include "PCode/Outcome.h"
 
 #include <algorithm>
+#include <map>
+#include <memory>
 #include <expected>
 #include <optional>
 #include <utility>
@@ -295,7 +297,7 @@ void NodeHost::Ask(std::span<const std::uint8_t> _body, OnAnswer&& _onAnswer) no
   }
   if (std::holds_alternative<Encoding::AskServed>(*request))
   {
-    _onAnswer(Done(Encoding::ServedListed{.nodeKeys = m_signer.Group(), .served = m_served}));
+    ListServed(std::move(_onAnswer));
     return;
   }
   Encoding::ServedMachines served = m_served;
@@ -340,6 +342,85 @@ void NodeHost::Ask(std::span<const std::uint8_t> _body, OnAnswer&& _onAnswer) no
     return;
   }
   Keep(std::move(served), std::move(_onAnswer));
+}
+
+void NodeHost::ListServed(OnAnswer&& _onAnswer) noexcept
+{
+  // The list as it is now, and one question to the store for each holding: how much each of its machines has used.
+  // Until every one is answered nothing is said, and if one is not, the list goes without the used room.
+  struct Listing
+  {
+    Encoding::ServedListed listed;
+    std::size_t openCount = 0;
+    bool hasFailed = false;
+    OnAnswer onAnswer;
+  };
+  const auto listing = std::make_shared<Listing>();
+  listing->listed = {.nodeKeys = m_signer.Group(), .served = m_served, .usedBytes = std::vector<std::uint64_t>(m_served.machines.size())};
+  listing->onAnswer = std::move(_onAnswer);
+  // By holding, each machine's name with its place in the list. The names of a holding come out in ascending order.
+  std::map<Crypto::Hash256, std::map<Crypto::Hash256, std::size_t>> placesOf;
+  for (std::size_t place = 0; place != m_served.machines.size(); ++place)
+  {
+    if (const auto name = Encoding::NameOf(m_served.machines[place].keys))
+    {
+      placesOf[m_served.machines[place].holding].emplace(*name, place);
+    }
+  }
+  if (placesOf.empty())
+  {
+    listing->onAnswer(Done(listing->listed));
+    return;
+  }
+  listing->openCount = placesOf.size();
+  const auto close = [listing](bool _isAnswered)
+  {
+    listing->hasFailed = listing->hasFailed || !_isAnswered;
+    if (--listing->openCount == 0)
+    {
+      // A store that can't say now must not hide the list: who is served is the node's own knowledge, and its person
+      // may want to take a machine off it just then. The used room is then left out, which says "not known".
+      if (listing->hasFailed)
+      {
+        listing->listed.usedBytes.clear();
+      }
+      listing->onAnswer(Done(listing->listed));
+    }
+  };
+  for (const auto& [holding, places] : placesOf)
+  {
+    Encoding::NodeStoreUsed used{.holding = holding, .senders = {}};
+    std::vector<std::size_t> placeOf;
+    for (const auto& [name, place] : places)
+    {
+      used.senders.push_back(name);
+      placeOf.push_back(place);
+    }
+    auto bytes = Encoding::WriteNodeStoreCall(used);
+    auto record = bytes ? Encoding::WriteBrokerToStore(Encoding::BrokerToStore{Encoding::ServeNode{.call = std::move(*bytes)}})
+                        : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(bytes.error()));
+    if (!record)
+    {
+      close(false);
+      continue;
+    }
+    m_store.Call(std::move(*record), NODE_ANSWER_BYTES_MAX, m_port.MonotonicNanoseconds() + NODE_STORE_CALL_NANOSECONDS,
+                 [listing, close, placeOf = std::move(placeOf)](CallResult&& _result)
+                 {
+                   const auto served = ResultOf<Encoding::NodeServed>(std::move(_result));
+                   const auto answer = served ? Encoding::ReadNodeStoreAnswer(served->answer)
+                                              : std::expected<Encoding::NodeStoreAnswer, Encoding::EncodingFault>(
+                                                  std::unexpected(Encoding::EncodingFault::Truncated));
+                   const auto* told = answer ? std::get_if<Encoding::NodeUsedAnswer>(&*answer) : nullptr;
+                   const bool isAnswered =
+                     told != nullptr && told->status == Encoding::NodeStatus::Done && told->usedBytes.size() == placeOf.size();
+                   for (std::size_t index = 0; isAnswered && index != placeOf.size(); ++index)
+                   {
+                     listing->listed.usedBytes[placeOf[index]] = told->usedBytes[index];
+                   }
+                   close(isAnswered);
+                 });
+  }
 }
 
 void NodeHost::Keep(Encoding::ServedMachines&& _served, OnAnswer&& _onAnswer) noexcept

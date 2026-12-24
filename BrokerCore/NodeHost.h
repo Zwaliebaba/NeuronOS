@@ -85,6 +85,8 @@ private:
   void Use(Encoding::ServedMachines&& _served) noexcept;
   void TellSessions() noexcept;
   void Keep(Encoding::ServedMachines&& _served, OnAnswer&& _onAnswer) noexcept;
+  /// Answers the list, with how much of its room each machine has used, which the store says.
+  void ListServed(OnAnswer&& _onAnswer) noexcept;
   void CallStore(NodeServing::StoreCall&& _call) noexcept;
   void LookAtReaders() noexcept;
 

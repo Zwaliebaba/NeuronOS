@@ -129,6 +129,8 @@ private:
   void ServeWriter(const Encoding::ServedMachine& _entry, Holding& _holding, Waiting&& _asked) noexcept;
   void ServeReading(const Crypto::Hash256& _holdingName, Waiting&& _asked) noexcept;
   void ShowPermit(Waiting&& _asked) noexcept;
+  /// Answers the name of the identity whose number the machine shows it knows, or ends the connection (ADR-131).
+  void ShowProof(Waiting&& _asked) noexcept;
   void PutLog(const Crypto::Hash256& _holdingName, Holding& _holding, std::uint64_t _token, const Encoding::NodeLogPut& _put) noexcept;
   void ReadOn(const Crypto::Hash256& _holdingName, Holding& _holding) noexcept;
   /// Forgets the holding's log and reads it from the store again. Until it is read, what is asked waits.

@@ -58,6 +58,18 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Optional(_read.after, [&_archive](auto& _after) { DescribeName(_archive, _after); });
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NodeStoreUsed>& _used) noexcept
+{
+  DescribeName(_archive, _used.holding);
+  DescribeNames(_archive, _used.senders, 1, SERVED_MACHINES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NodeUsedAnswer>& _answer) noexcept
+{
+  _archive.Enumerated(_answer.status);
+  _archive.List(_answer.usedBytes, 0, SERVED_MACHINES_MAX, [&_archive](auto& _bytes) { _archive.U64(_bytes); });
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NodeLogKept>& _kept) noexcept
 {
   _archive.Enumerated(_kept.status);

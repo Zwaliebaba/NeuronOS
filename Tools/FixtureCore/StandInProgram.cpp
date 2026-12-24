@@ -331,7 +331,12 @@ void StandInProgram::OnResult(const Encoding::BackupResult& _result) noexcept
   {
     OnBackupState(*state);
   }
-  else if (const auto* begun = std::get_if<Encoding::RecoveryBegun>(&_result))
+  else if (const auto* begun = std::get_if<Encoding::RecoveryBegun>(&_result); begun != nullptr && begun->permits.empty())
+  {
+    SayOnce("looking for the two nodes by their addresses and numbers");
+    Ask(Encoding::AskRecoveryState{}, POLL_NANOSECONDS);
+  }
+  else if (begun != nullptr)
   {
     Encoding::AskReadBackup read;
     for (const std::vector<std::uint8_t>& permit : begun->permits)
@@ -412,6 +417,10 @@ void StandInProgram::OnRecoveryState(const Encoding::RecoveryState& _state) noex
     break;
   }
   case RecoveryStage::AwaitingPermits:
+    // Both nodes were found: the same request again has the permissions.
+    AskScripted(0);
+    return;
+  case RecoveryStage::FindingNodes:
   case RecoveryStage::Reading:
   case RecoveryStage::Adopting:
   case RecoveryStage::Restoring:

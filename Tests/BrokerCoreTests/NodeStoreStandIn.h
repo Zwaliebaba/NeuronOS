@@ -102,6 +102,20 @@ struct StoreOfANode
       layers.insert(layers.end(), keep->layers.begin(), keep->layers.end());
       return Encoding::NodeLogKept{.status = Encoding::NodeStatus::Done};
     }
+    if (const auto* used = std::get_if<Encoding::NodeStoreUsed>(&_call))
+    {
+      Encoding::NodeUsedAnswer answer{.status = Encoding::NodeStatus::Done, .usedBytes = {}};
+      for (const Hash256& sender : used->senders)
+      {
+        std::uint64_t bytes = 0;
+        for (const auto& [key, item] : items)
+        {
+          bytes += key.first == used->holding && item.senders.contains(sender) ? item.bytes.size() : 0;
+        }
+        answer.usedBytes.push_back(bytes);
+      }
+      return answer;
+    }
     const auto& read = std::get<Encoding::NodeStoreReadLog>(_call);
     const std::vector<Encoding::SignedRecord>& log = logs[read.holding];
     // Two at a time, so that a log takes several calls.

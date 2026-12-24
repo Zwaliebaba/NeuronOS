@@ -76,6 +76,10 @@ void ForKind(Variant& _variant, Fn&& _fn, std::index_sequence<Kinds...> /*_kinds
     {
       return Encoding::NodeLogReadAnswer{.status = status, .events = {}, .isLast = false};
     }
+    Encoding::NodeStoreAnswer operator()(const Encoding::NodeStoreUsed&) const
+    {
+      return Encoding::NodeUsedAnswer{.status = status, .usedBytes = {}};
+    }
   };
   Encoding::NodeStoreAnswer refusal;
   ForKind(
@@ -264,6 +268,15 @@ bool NodeKeeper::CarryOut(std::uint64_t _token, Encoding::NodeStoreCall& _call) 
   else if (const auto* read = std::get_if<Encoding::NodeStoreReadLog>(&_call))
   {
     Answer(_token, ReadLog(*read));
+  }
+  else if (const auto* used = std::get_if<Encoding::NodeStoreUsed>(&_call))
+  {
+    Encoding::NodeUsedAnswer answer{.status = NodeStatus::Done, .usedBytes = {}};
+    for (const Crypto::Hash256& sender : used->senders)
+    {
+      answer.usedBytes.push_back(m_index.UsedBytes(used->holding, sender));
+    }
+    Answer(_token, std::move(answer));
   }
   return true;
 }

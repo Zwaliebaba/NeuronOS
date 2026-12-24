@@ -156,6 +156,7 @@
     <ClCompile Include="LauncherRecordsTests.cpp" />
     <ClCompile Include="PieceAssemblyTests.cpp" />
     <ClCompile Include="RecoveryKeyLocksTests.cpp" />
+    <ClCompile Include="RecoveryNumbersTests.cpp" />
     <ClCompile Include="RuntimeBrokerCallsTests.cpp" />
     <ClCompile Include="RuntimeInstanceCallsTests.cpp" />
     <ClCompile Include="RuntimePlacementCallsTests.cpp" />

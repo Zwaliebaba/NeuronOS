@@ -2,9 +2,11 @@
 #include "pch.h"
 #include "BrokerCore/NodeServing.h"
 #include "BrokerCore/BackupEgress.h"
+#include "Crypto/ConstantTime.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
+#include "Encoding/RecoveryNumbers.h"
 #include "Rules/KeyEvent.h"
 #include "Rules/KeyEventLog.h"
 
@@ -78,6 +80,10 @@ void ForKind(Variant& _variant, Fn&& _fn, std::index_sequence<Kinds...> /*_kinds
     std::optional<Encoding::NodeAnswer> operator()(Encoding::NodeLogReadAnswer& _read) const
     {
       return std::move(_read);
+    }
+    std::optional<Encoding::NodeAnswer> operator()(Encoding::NodeUsedAnswer& /*_used*/) const
+    {
+      return std::nullopt; // how much a machine has used is the node's person's to see, and no machine's
     }
   };
   std::optional<Encoding::NodeAnswer> made;
@@ -287,6 +293,11 @@ void NodeServing::Serve(Waiting&& _asked) noexcept
     ShowPermit(std::move(_asked));
     return;
   }
+  if (std::holds_alternative<Encoding::NodeShowProof>(_asked.request))
+  {
+    ShowProof(std::move(_asked));
+    return;
+  }
   const auto reader = m_readers.find(_asked.machine);
   if (reader == m_readers.end())
   {
@@ -409,6 +420,52 @@ bool NodeServing::IsStillGood(const Crypto::Hash256& _machine, Reader& _reader, 
   _reader.life = holding->life;
   _reader.revision = holding->log.Revision();
   return true;
+}
+
+void NodeServing::ShowProof(Waiting&& _asked) noexcept
+{
+  const auto* shown = std::get_if<Encoding::NodeShowProof>(&_asked.request);
+  if (shown == nullptr)
+  {
+    return;
+  }
+  // Every identity on the list is worked out and compared, whichever fits, and each comparison takes the same time
+  // wherever the bytes differ: how long this takes says nothing of which identities are here or how near a guess was.
+  // The list holds at most SERVED_MACHINES_MAX entries, so that is the bound. Two entries of one holding compare twice.
+  std::optional<Crypto::Hash256> identity;
+  for (const auto& [name, entry] : m_list)
+  {
+    const Crypto::Hash256 proof = Encoding::RecoveryProofOf(Encoding::IdentityNumberOf(entry.holding), m_node, _asked.machine);
+    if (Crypto::ConstantTimeEqual(proof, shown->proof))
+    {
+      identity = entry.holding;
+    }
+  }
+  Holding* holding = identity ? FindHolding(*identity) : nullptr;
+  if (!identity || holding == nullptr)
+  {
+    End(_asked.token); // as for any machine the node does not serve
+    return;
+  }
+  // From here the machine has shown that it knows the number. The root keys are of the holding's log, so it is read first.
+  const Crypto::Hash256 holdingName = *identity;
+  const std::uint64_t token = _asked.token;
+  if (!IsReadOrWaits(holdingName, *holding, _asked))
+  {
+    return;
+  }
+  // The name, and the public halves of the root keys that stand. It is no reader by this, and what it may read is the
+  // permission's to say.
+  Encoding::NodeProofAnswer answer{.identity = holdingName, .rootKeys = {}};
+  for (const Crypto::Hash256& rootKey : holding->log.Judged().rootKeys)
+  {
+    const Encoding::KeyGroup* keys = rootKey == Crypto::Hash256{} ? nullptr : holding->log.FindRootKey(rootKey);
+    if (keys != nullptr && answer.rootKeys.size() < Encoding::RECOVERY_ROOT_KEYS_MAX)
+    {
+      answer.rootKeys.push_back(*keys);
+    }
+  }
+  Give(token, std::move(answer));
 }
 
 void NodeServing::ShowPermit(Waiting&& _asked) noexcept

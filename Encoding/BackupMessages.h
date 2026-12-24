@@ -137,8 +137,18 @@ struct NodeShowPermit
   bool operator==(const NodeShowPermit&) const = default;
 };
 
+/// That the machine was given the number of an identity that the node stores for (ADR-131; Encoding/RecoveryNumbers.h,
+/// RecoveryProofOf). A machine on no list asks it before it has a permission, to learn the name of the identity. It is
+/// answered only where the proof fits a holding, and otherwise as any machine the node does not serve: not at all.
+struct NodeShowProof
+{
+  Crypto::Hash256 proof{};
+
+  bool operator==(const NodeShowProof&) const = default;
+};
+
 /// A request's kind is its place in this list, counted from 1.
-using NodeRequest = std::variant<NodeHave, NodePut, NodeGet, NodeList, NodeLogPut, NodeLogRead, NodeShowPermit>;
+using NodeRequest = std::variant<NodeHave, NodePut, NodeGet, NodeList, NodeLogPut, NodeLogRead, NodeShowPermit, NodeShowProof>;
 
 // ── What is answered ──
 
@@ -216,9 +226,25 @@ struct NodePermitAnswer
   bool operator==(const NodePermitAnswer&) const = default;
 };
 
+/// The most root keys a node names with an identity: those that stand as its log is judged, and a log names no more
+/// than this (Encoding/KeyEvent.h, ROOT_KEYS_MAX).
+inline constexpr std::size_t RECOVERY_ROOT_KEYS_MAX = 8;
+
+/// The name of the identity whose number the machine showed that it knows, and the public halves of the root keys that
+/// stand in the node's log of it. It lets nobody in: reading takes a permission as before. The machine checks the name
+/// against the number itself. The root keys are checked by nobody and need not be: a security key does not say which key
+/// it signed with, so whoever holds its signature tries it against each, and a false key fits none (ADR-131, ADR-146).
+struct NodeProofAnswer
+{
+  Crypto::Hash256 identity{};
+  std::vector<KeyGroup> rootKeys;
+
+  bool operator==(const NodeProofAnswer&) const = default;
+};
+
 /// An answer's kind is its place in this list, counted from 1, and is that of its request.
-using NodeAnswer =
-  std::variant<NodeHaveAnswer, NodePutAnswer, NodeGetAnswer, NodeListAnswer, NodeLogPutAnswer, NodeLogReadAnswer, NodePermitAnswer>;
+using NodeAnswer = std::variant<NodeHaveAnswer, NodePutAnswer, NodeGetAnswer, NodeListAnswer, NodeLogPutAnswer, NodeLogReadAnswer,
+                                NodePermitAnswer, NodeProofAnswer>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteNodeRequest(const NodeRequest& _request) noexcept;
 [[nodiscard]] std::expected<NodeRequest, EncodingFault> ReadNodeRequest(std::span<const std::uint8_t> _bytes) noexcept;
