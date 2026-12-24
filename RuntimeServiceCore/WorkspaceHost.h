@@ -22,6 +22,8 @@
 #include "Encoding/TaskRequests.h"
 #include "RuntimeServiceCore/AppFrame.h"
 #include "RuntimeServiceCore/CallBook.h"
+#include "RuntimeServiceCore/DeviceAdding.h"
+#include "RuntimeServiceCore/MachineDesk.h"
 #include "RuntimeServiceCore/ObjectReader.h"
 #include "RuntimeServiceCore/RootKeySigner.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
@@ -118,7 +120,12 @@ private:
   void AskAboutTasks() noexcept;
   /// How the backup of this device stands. Nobody tells it, so it is asked again while someone may be looking.
   void AskHowBackupStands() noexcept;
+  /// Whether this device came back from a backup and what was found of it, until there is nothing more to wait for.
+  void AskHowRestoreStands() noexcept;
   void AskHowBackupStandsAfter(std::uint64_t _nanoseconds) noexcept;
+  /// Goes on with the storage node that is being added: brings the second number if the person typed one, and otherwise
+  /// asks how it stands. One question at a time, because the broker takes the same question after an end for a new try.
+  void GoOnIntroducing() noexcept;
   void AskSyncOf(const Crypto::Hash256& _object) noexcept;
   /// The same where it is shown already and something about it is new.
   void AskSyncAgain(const Crypto::Hash256& _object) noexcept;
@@ -152,13 +159,16 @@ private:
   /// The answer of one of the broker's desks, or why there is none. Its body is the desk's own.
   void AskDesk(Encoding::OwnerDesk _desk, std::vector<std::uint8_t> _body,
                std::function<void(const Encoding::OwnerAnswer&)> _then) noexcept;
-  void PrepareEvent(const Encoding::KeyEventWish& _wish) noexcept;
+  void AskPairing(const Encoding::PairingRequest& _request, MachineDesk::OnPairing _then) noexcept;
+  /// Has an event put into words, asked about, signed and submitted. The last is called once it counts.
+  void PrepareEvent(const Encoding::KeyEventWish& _wish, Then _onDone = {}) noexcept;
   void Approve(const Crypto::Hash256& _task, const Encoding::ApprovalBody& _body, Then _then) noexcept;
   void HostHere(const Crypto::Hash256& _task, const Crypto::Hash256& _object, const Crypto::Hash256& _host) noexcept;
   void HostObjects(std::vector<Crypto::Hash256> _objects, const Crypto::Hash256& _host, std::uint64_t _expiresAtNanoseconds) noexcept;
   void Ask(Views::QuestionText _text, Then _onApproved) noexcept;
   /// The root key that signs here, or nothing after it was said that there is none.
   [[nodiscard]] std::optional<Crypto::Hash256> RootKeyToSignWith() noexcept;
+  void SayWrong(std::string _words) noexcept;
   void SayRefused(PCode::Outcome _outcome, std::uint32_t _detail) noexcept;
 
   // ── The screen ──
@@ -167,6 +177,8 @@ private:
 
   RootKeySigner* m_signer;
   CallBook m_calls;
+  MachineDesk m_machine;
+  DeviceAdding m_adding;
   ObjectReader m_reader;
   Views::WorkspaceView m_view;
   AppFrame m_app;
@@ -201,6 +213,14 @@ private:
   std::optional<Encoding::BackupState> m_backup;
   bool m_isAskingBackup = false;
   std::uint64_t m_backupAtNanoseconds = 0; // when it is asked again; zero for not by itself
+  std::optional<Encoding::RecoveryState> m_restore;
+  bool m_isAskingRestore = false;
+  std::uint64_t m_restoreAtNanoseconds = 0;
+  std::optional<Views::ShownIntroduction> m_introduction;
+  std::optional<std::uint32_t> m_confirmation; // typed, and not yet asked about
+  std::uint32_t m_introductionCount = 0;       // so that an answer about an earlier one is not taken for this one's
+  bool m_isIntroducing = false;                // a question about it is under way
+  std::uint64_t m_introduceAtNanoseconds = 0;
   std::uint64_t m_retryAtNanoseconds = 0;
 };
 

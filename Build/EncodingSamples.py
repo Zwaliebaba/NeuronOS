@@ -369,6 +369,11 @@ def broker_records():
     ("PeerBackupAnswer", "PeerAnswer", VERSION + u8(8) + sized(b"\x63")),
     ("PeerAddresses", "PeerRequest", VERSION + u8(9) + listed([name(0x21) + bytes(10) + b"\xff\xff\x0a\x00\x00\x02" + u16(4100)])),
     ("PeerAddressesTaken", "PeerAnswer", VERSION + u8(9)),
+    # A storage node and a device are introduced (ADR-131). The kinds move up by one when the exchange of locks is in.
+    ("IntroductionCommit", "PeerRequest", VERSION + u8(10) + u32(87_654_321) + name(0x75)),
+    ("IntroductionOpen", "PeerRequest", VERSION + u8(11) + PAIR + name(0x76) + u8(2) + name(0x77)),
+    ("IntroductionChallenge", "PeerAnswer", VERSION + u8(10) + PAIR + name(0x78)),
+    ("IntroductionOpened", "PeerAnswer", VERSION + u8(11)),
   ]
 
 
@@ -386,10 +391,13 @@ def owner_records():
     ("JoinAt", "PairingRequest", VERSION + u8(3) + bytes(15) + u8(1) + u16(4100) + u32(12_345_678)),
     ("PairingIsOpen", "PairingResult", VERSION + u8(1) + u32(12_345_678)),
     ("ConfirmJoin", "PairingRequest", VERSION + u8(4) + u32(654_321)),
-    ("CodeMatches", "PairingResult", VERSION + u8(2) + u8(1) + u8(1) + PAIR + PAIR + u32(654_321)),
+    ("CodeMatches", "PairingResult", VERSION + u8(2) + u8(1) + u8(1) + PAIR + PAIR + u32(654_321) + u8(0)),
+    ("CodeMatchesADevice", "PairingResult", VERSION + u8(2) + u8(1) + u8(1) + PAIR + PAIR + u32(654_321) + u8(1) + name(0x31)),
     ("CodeMismatch", "PairingResult", VERSION + u8(2) + u8(2) + u8(0)),
     ("JoinBegun", "PairingResult", VERSION + u8(3)),
     ("JoinConfirmed", "PairingResult", VERSION + u8(4) + u8(1)),
+    ("AskJoinState", "PairingRequest", VERSION + u8(5)),
+    ("JoinStateCodeShown", "PairingResult", VERSION + u8(5) + u8(3) + u32(123_456)),
     ("OwnerAnswerDone", "OwnerAnswer", VERSION + u8(1) + u32(0) + sized(b"\x53")),
     ("OwnerAnswerRefused", "OwnerAnswer", VERSION + u8(10) + u32(208) + sized(b"")),
     ("PrepareAddition", "IdentityRequest", prepare(u8(1) + u8(1) + u8(1) + PAIR + ROOT_ONE)),
@@ -692,6 +700,21 @@ def recovery_key_records():
     ("AskForgetRecoveryKey", "BackupRequest", u8(16)),
     ("RecoveryKeyStateShown", "BackupResult",
      u8(8) + u8(1) + listed([low + u8(1) + name(0x31) + u8(1), high + u8(2) + name(0x32) + u8(0)])),
+    # A node and a device are introduced by a code (ADR-131): two requests at the node, two at the device.
+    ("AskOpenIntroduction", "BackupRequest", u8(17)),
+    ("AskTypeIntroductionCode", "BackupRequest", u8(18) + u32(123_456) + optional(None)),
+    ("AskTypeIntroductionCodeWithRoom", "BackupRequest", u8(18) + u32(123_456) + optional(u64(1 << 30))),
+    ("AskIntroduceNode", "BackupRequest", u8(19) + bytes(10) + b"\xff\xff\x0a\x00\x00\x07" + u16(4100) + u32(87_654_321) + u8(2)),
+    ("AskConfirmNode", "BackupRequest", u8(20) + u32(654_321)),
+    ("IntroductionIsOpen", "BackupResult", u8(9) + u32(87_654_321)),
+    ("IntroductionCodeMatched", "BackupResult",
+     u8(10) + u8(1) + optional(PAIR + name(0x61) + u8(1) + listed([name(0x41), name(0x42)]) + u8(3)) + optional(None)),
+    ("IntroductionKept", "BackupResult",
+     u8(10) + u8(1) + optional(PAIR + name(0x61) + u8(1) + listed([]) + u8(1)) + optional(u32(42))),
+    ("IntroductionCodeWrong", "BackupResult", u8(10) + u8(2) + optional(None) + optional(None)),
+    ("NodeAskedShowsCode", "BackupResult", u8(11) + u8(2) + u32(123_456) + u32(0)),
+    ("NodeAskedRefused", "BackupResult", u8(11) + u8(3) + u32(0) + u32(266)),
+    ("NodeConfirmedAdded", "BackupResult", u8(12) + u8(1)),
   ]
 
 

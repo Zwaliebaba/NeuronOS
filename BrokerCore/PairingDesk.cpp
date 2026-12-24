@@ -101,23 +101,12 @@ void PairingDesk::Serve(std::span<const std::uint8_t> _body, OwnerDoor::OnAnswer
 Encoding::PairingResult PairingDesk::OpenOne() noexcept
 {
   Close();
-  // Eight digits, each number as likely as any other: what falls in the uneven rest of 2^32 is drawn again.
-  constexpr std::uint32_t EVEN_END = UINT32_MAX - UINT32_MAX % Encoding::PAIRING_NUMBER_END;
-  std::array<std::uint8_t, 4> drawn{};
-  std::uint32_t number = EVEN_END;
-  for (int attempt = 0; attempt < 64 && number >= EVEN_END; ++attempt)
-  {
-    if (!m_parts.port.FillRandom(drawn))
-    {
-      break;
-    }
-    number = CoreLibrary::LoadLe32(drawn.data());
-  }
-  if (number >= EVEN_END)
+  const std::optional<std::uint32_t> drawn = DrawPairingNumber(m_parts.port);
+  if (!drawn)
   {
     return Encoding::CodeTyped{.verdict = Encoding::CodeVerdict::Ended, .admitted = std::nullopt}; // no generator, no pairing
   }
-  number %= Encoding::PAIRING_NUMBER_END;
+  const std::uint32_t number = *drawn;
   m_open = Open{.number = number,
                 .endsAtNanoseconds = m_parts.port.MonotonicNanoseconds() + PAIRING_NANOSECONDS,
                 .joiner = {},
@@ -144,7 +133,8 @@ Encoding::PairingResult PairingDesk::TypeCode(Open& _pairing, std::uint32_t _cod
       return Encoding::CodeTyped{.verdict = Encoding::CodeVerdict::Matches,
                                  .admitted = Encoding::AdmittedKeys{.signingKeys = opening->signingKeys,
                                                                     .unwrappingKeys = opening->unwrappingKeys,
-                                                                    .confirmation = approver->Confirmation(now).value_or(0)}};
+                                                                    .confirmation = approver->Confirmation(now).value_or(0),
+                                                                    .device = AddedAs(*opening)}};
     }
     break;
   case PairingStep::Mismatch:
@@ -248,7 +238,7 @@ void PairingDesk::Fetch(Open& _pairing, const Crypto::Hash256& _joiner, const En
   }
   // Not before the person compared the code, and not before a root key signed for these keys.
   const PairingOpening* admitted = approver->Admitted(m_parts.port.MonotonicNanoseconds());
-  if (admitted == nullptr || !IsAdded(*admitted) || _pairing.isReadingLog)
+  if (admitted == nullptr || !AddedAs(*admitted) || _pairing.isReadingLog)
   {
     _onReceived(Encoding::PairingLog{.isAdded = false, .events = {}, .isLast = false});
     return;
@@ -299,16 +289,19 @@ Encoding::PairingLog PairingDesk::PartOf(std::span<const Encoding::SignedRecord>
   return part;
 }
 
-bool PairingDesk::IsAdded(const PairingOpening& _opening) const noexcept
+std::optional<Crypto::Hash256> PairingDesk::AddedAs(const PairingOpening& _opening) const noexcept
 {
   const KeyLog& log = m_parts.identity.log;
-  return std::ranges::any_of(log.Members(),
-                             [&](const Crypto::Hash256& _device)
-                             {
-                               const Encoding::AddDevice* added = log.FindDevice(_device);
-                               return added != nullptr && log.IsAccepted(_device) && added->signingKeys == _opening.signingKeys &&
-                                      added->unwrappingKeys == _opening.unwrappingKeys;
-                             });
+  for (const Crypto::Hash256& device : log.Members())
+  {
+    const Encoding::AddDevice* added = log.FindDevice(device);
+    if (added != nullptr && log.IsAccepted(device) && added->signingKeys == _opening.signingKeys &&
+        added->unwrappingKeys == _opening.unwrappingKeys)
+    {
+      return device;
+    }
+  }
+  return std::nullopt;
 }
 
 bool PairingDesk::MayApprove() const noexcept
@@ -347,6 +340,11 @@ void PairingDesk::Close() noexcept
     m_open.reset();
     m_parts.sessions.OpenPairing(false);
   }
+}
+
+bool PairingDesk::IsOpen() const noexcept
+{
+  return m_open.has_value();
 }
 
 void PairingDesk::Turn() noexcept

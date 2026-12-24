@@ -98,9 +98,98 @@ struct ForgetNodeWish
   Crypto::Hash256 node{};
   bool operator==(const ForgetNodeWish&) const = default;
 };
+/// Add the storage node at that address, with the number its screen shows (ADR-131).
+struct IntroduceNodeWish
+{
+  Encoding::AskIntroduceNode asked;
+  bool operator==(const IntroduceNodeWish&) const = default;
+};
+struct ConfirmNodeWish
+{
+  std::uint32_t confirmation = 0;
+  bool operator==(const ConfirmNodeWish&) const = default;
+};
+struct StopAddingWish
+{
+  bool operator==(const StopAddingWish&) const = default;
+};
 
-using WorkspaceWish = std::variant<CreateTaskWish, SetGoalWish, FinishWish, GiveNameWish, ClearNameWish, MarkSensitiveWish, HostWish,
-                                   StopHostingWish, SuspendWish, LiftWish, RemoveWish, BackUpNowWish, ForgetNodeWish>;
+// At a machine that is no device of anyone's (ADR-125, ADR-131).
+
+struct OpenServingWish
+{
+  bool operator==(const OpenServingWish&) const = default;
+};
+struct TypeDeviceCodeWish
+{
+  std::uint32_t code = 0;
+  bool operator==(const TypeDeviceCodeWish&) const = default;
+};
+struct GiveRoomWish
+{
+  std::uint64_t roomBytes = 0;
+  bool operator==(const GiveRoomWish&) const = default;
+};
+struct EndServingWish
+{
+  bool operator==(const EndServingWish&) const = default;
+};
+struct StopServingWish
+{
+  Crypto::Hash256 machine{};
+  bool operator==(const StopServingWish&) const = default;
+};
+
+/// Ask the device at that address to add this machine, with the number its screen shows (ADR-076).
+struct JoinWish
+{
+  Encoding::AskJoin asked;
+  bool operator==(const JoinWish&) const = default;
+};
+struct ConfirmJoinWish
+{
+  std::uint32_t confirmation = 0;
+  bool operator==(const ConfirmJoinWish&) const = default;
+};
+struct StopJoiningWish
+{
+  bool operator==(const StopJoiningWish&) const = default;
+};
+
+// At the device that adds it.
+
+struct OpenPairingWish
+{
+  bool operator==(const OpenPairingWish&) const = default;
+};
+struct TypeJoinCodeWish
+{
+  std::uint32_t code = 0;
+  bool operator==(const TypeJoinCodeWish&) const = default;
+};
+/// Add the machine whose code matched, as this.
+struct AddDeviceWish
+{
+  Encoding::DeviceRole role = Encoding::DeviceRole::Home;
+  std::optional<Encoding::NodePlace> nodePlace; // of a node
+  bool operator==(const AddDeviceWish&) const = default;
+};
+struct EndPairingWish
+{
+  bool operator==(const EndPairingWish&) const = default;
+};
+
+/// Write on this device again, whatever of the backup came back.
+struct ContinueFromBackupWish
+{
+  bool operator==(const ContinueFromBackupWish&) const = default;
+};
+
+using WorkspaceWish =
+  std::variant<CreateTaskWish, SetGoalWish, FinishWish, GiveNameWish, ClearNameWish, MarkSensitiveWish, HostWish, StopHostingWish,
+               SuspendWish, LiftWish, RemoveWish, BackUpNowWish, ForgetNodeWish, IntroduceNodeWish, ConfirmNodeWish, StopAddingWish,
+               OpenServingWish, TypeDeviceCodeWish, GiveRoomWish, EndServingWish, StopServingWish, JoinWish, ConfirmJoinWish,
+               StopJoiningWish, OpenPairingWish, TypeJoinCodeWish, AddDeviceWish, EndPairingWish, ContinueFromBackupWish>;
 
 struct WorkspacePicture
 {
@@ -128,6 +217,9 @@ public:
   /// Closes the frame of the app that is open, as when the app ended.
   void CloseApp() noexcept;
 
+  /// Shows the backup of this device, as after a node was added.
+  void OpenBackup() noexcept;
+
   /// Opens a task, as after it was made. It may not be in the workspace yet.
   void OpenTask(const Crypto::Hash256& _task) noexcept;
 
@@ -137,7 +229,11 @@ private:
     Task,
     Names,
     Devices,
-    Backup // of this device
+    Backup, // of this device
+    AddNode,
+    AddDevice,
+    Restore, // of this device from a backup
+    Machine  // the only one where this machine is no device
   };
   struct Scroll
   {
@@ -157,12 +253,23 @@ private:
   [[nodiscard]] std::int32_t DrawNames(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawDevices(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] static std::int32_t DrawBackup(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
+  [[nodiscard]] std::int32_t DrawAddNode(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
+  [[nodiscard]] std::int32_t DrawMachine(ListMaker& _maker, const ShownMachine& _machine, std::int32_t _width) noexcept;
+  [[nodiscard]] std::int32_t DrawServing(ListMaker& _maker, const ShownServing& _serving, std::int32_t _y, std::int32_t _width) noexcept;
+  [[nodiscard]] std::int32_t DrawJoining(ListMaker& _maker, const ShownMachine& _machine, std::int32_t _y, std::int32_t _width) noexcept;
+  [[nodiscard]] std::int32_t DrawAddDevice(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
+  [[nodiscard]] static std::int32_t DrawRestore(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
+  /// A field with its hint, and the first line below it.
+  [[nodiscard]] std::int32_t DrawField(ListMaker& _maker, Control _control, std::string_view _hint, std::int32_t _y,
+                                       std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawNaming(ListMaker& _maker, const ShownWorkspace& _workspace, const Crypto::Hash256& _target,
                                         std::int32_t _y, std::int32_t _width) noexcept;
 
   // ── Input ──
   [[nodiscard]] bool TakeKey(const Encoding::KeyPressed& _key, const ShownWorkspace& _workspace) noexcept;
   [[nodiscard]] bool TakeText(const std::vector<std::uint8_t>& _text) noexcept;
+  /// What is pressed on the pages for joining and for adding a device. False when it is none of that.
+  [[nodiscard]] bool ActOnJoining(Control _control, const ShownWorkspace& _workspace) noexcept;
   void Act(const Target& _target, const ShownWorkspace& _workspace) noexcept;
   void MoveFocus(bool _isBack) noexcept;
   void Focus(const Target& _target) noexcept;
@@ -184,6 +291,10 @@ private:
   std::optional<Crypto::Hash256> m_app;    // in the frame of the open task
   std::optional<Crypto::Hash256> m_naming; // what a name is being typed for
   bool m_isChangingGoal = false;
+  Encoding::NodeRole m_nodeUse = Encoding::NodeRole::Backup; // of the storage node that is being added
+  Control m_newDeviceUse = Control::UseForAll;               // of the device that is being added
+  bool m_isRestoreSeen = false;                              // its page came up by itself once
+  bool m_isAskingToJoin = false;                             // the page for it is open, at a machine that is no device
   std::map<Target, TextField> m_fields;
   std::optional<Target> m_focus;
   std::optional<Target> m_pointed;

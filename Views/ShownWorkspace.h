@@ -7,6 +7,7 @@
 #include "Crypto/Hash256.h"
 #include "Encoding/BackupDesk.h"
 #include "Encoding/KeyEvent.h"
+#include "Encoding/PairingRequest.h"
 #include "Encoding/PeerAddress.h"
 
 #include <cstdint>
@@ -138,6 +139,77 @@ struct ShownBackup
   bool operator==(const ShownBackup&) const = default;
 };
 
+/// A storage node that is being added here by a code (ADR-131).
+struct ShownIntroduction
+{
+  Encoding::AskIntroduceNode asked;
+  Encoding::NodeAsked standing{.stage = Encoding::NodeAskStage::Asking};
+  bool isWaiting = false; // the second number was right, and a backup that runs has to end first
+
+  bool operator==(const ShownIntroduction&) const = default;
+};
+
+/// A machine that this one stores for.
+struct ShownServed
+{
+  Crypto::Hash256 machine{};  // the name of its keys
+  Crypto::Hash256 identity{}; // whose backup it is, by that machine's word
+  Encoding::MachineRight right = Encoding::MachineRight::Store;
+  std::uint64_t roomBytes = 0;
+
+  bool operator==(const ShownServed&) const = default;
+};
+
+enum class ServingStep : std::uint8_t
+{
+  Number,  // the number is shown, and the code is to be typed
+  Waiting, // the code was typed before the device had sent what it is of
+  Asked,   // the code matched, and what asked is shown
+  Listed,  // it has its room, and the second number is shown
+  Ended,
+  Removed // refused: a removed device
+};
+
+/// A device that is being introduced to this machine (ADR-131).
+struct ShownServing
+{
+  ServingStep step = ServingStep::Number;
+  std::uint32_t number = 0; // eight digits
+  std::optional<Encoding::IntroducedDevice> asked;
+  std::uint32_t confirmation = 0; // six digits
+
+  bool operator==(const ShownServing&) const = default;
+};
+
+enum class PairingStep : std::uint8_t
+{
+  Number,  // the number is shown, and the code is to be typed
+  Waiting, // the code was typed before the new machine had sent its keys
+  Matches, // the second number is shown, and a root key has not signed yet
+  Added,   // it has
+  Ended
+};
+
+/// A machine that is being added to your devices by a code (ADR-076).
+struct ShownPairing
+{
+  PairingStep step = PairingStep::Number;
+  std::uint32_t number = 0; // eight digits
+  std::optional<Encoding::AdmittedKeys> admitted;
+
+  bool operator==(const ShownPairing&) const = default;
+};
+
+/// A machine that is no device of anyone's (ADR-125).
+struct ShownMachine
+{
+  std::vector<ShownServed> served;
+  std::optional<ShownServing> serving;
+  std::optional<Encoding::JoinState> joining; // since a person asked for it here
+
+  bool operator==(const ShownMachine&) const = default;
+};
+
 struct ShownWorkspace
 {
   bool isLoaded = false;                   // all that this device has of it was read once
@@ -149,6 +221,10 @@ struct ShownWorkspace
   std::vector<ShownState> identityStates;
   std::vector<ShownState> states;    // of the workspace itself
   std::optional<ShownBackup> backup; // nothing until it was asked, and where this device keeps none
+  std::optional<ShownIntroduction> introduction;
+  std::optional<Encoding::RecoveryState> restore; // where this device came back from a backup (ADR-083)
+  std::optional<ShownPairing> pairing;
+  std::optional<ShownMachine> machine; // then there is nothing else
 
   bool operator==(const ShownWorkspace&) const = default;
 };
@@ -177,6 +253,11 @@ struct ShownWorkspace
 
 /// A storage node by its number: it has no name of yours.
 [[nodiscard]] std::string NodeWords(const Crypto::Hash256& _node) noexcept;
+/// How room is counted on the screen: in gigabytes as on a disk's box.
+inline constexpr std::uint64_t ROOM_UNIT_BYTES = 1'000'000'000;
+[[nodiscard]] std::string RoomWords(std::uint64_t _bytes) noexcept;
+/// Another machine by the number of its keys: there is no name of yours for it.
+[[nodiscard]] std::string MachineWords(const Crypto::Hash256& _machine) noexcept;
 /// As it is typed: "10.0.0.4:4400" or "[2001:db8:0:0:0:0:0:4]:4400".
 [[nodiscard]] std::string AddressWords(const Encoding::PeerAddress& _address) noexcept;
 /// Why a backup ended early, and what a person can do about it.
@@ -186,6 +267,9 @@ struct ShownWorkspace
 [[nodiscard]] std::string StateWords(const ShownWorkspace& _workspace, const ShownState& _state) noexcept;
 
 /// The day and the minute in UTC, since no time zone is known here.
+/// What was found of the backup a device came back from. Nothing while it is still being read.
+[[nodiscard]] std::optional<StateKind> RestoreStateOf(Encoding::BackupVerdict _verdict) noexcept;
+
 [[nodiscard]] std::string TimeWords(std::uint64_t _nanoseconds) noexcept;
 
 } // namespace Neuron::Views

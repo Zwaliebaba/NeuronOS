@@ -15,6 +15,21 @@ template <> struct LastNumber<CodeVerdict>
   static constexpr CodeVerdict VALUE = CodeVerdict::Ended;
 };
 
+template <> struct LastNumber<JoinStage>
+{
+  static constexpr JoinStage VALUE = JoinStage::Ended;
+};
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskJoinState>& /*_asked*/) noexcept {}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<JoinState>& _state) noexcept
+{
+  _archive.Enumerated(_state.stage);
+  _archive.U32(_state.code);
+  _archive.Require(_state.code < TYPED_CODE_END, EncodingFault::UnknownNumber);
+  _archive.Require(_state.stage == JoinStage::CodeShown || _state.code == 0, EncodingFault::Contradiction);
+}
+
 template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskOpenPairing>& /*_asked*/) noexcept {}
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskTypeCode>& _asked) noexcept
@@ -58,6 +73,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   Describe(_archive, _keys.unwrappingKeys);
   _archive.U32(_keys.confirmation);
   _archive.Require(_keys.confirmation < TYPED_CODE_END, EncodingFault::UnknownNumber);
+  _archive.Optional(_keys.device, [&_archive](auto& _device) { DescribeName(_archive, _device); });
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CodeTyped>& _typed) noexcept

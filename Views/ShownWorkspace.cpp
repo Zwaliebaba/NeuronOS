@@ -219,6 +219,17 @@ std::string NodeWords(const Crypto::Hash256& _node) noexcept
   return Filled("Storage node {}", {ShortWords(_node)});
 }
 
+std::string RoomWords(std::uint64_t _bytes) noexcept
+{
+  return _bytes < ROOM_UNIT_BYTES ? Filled("{} MB", {std::to_string(_bytes / 1'000'000)})
+                                  : Filled("{} GB", {std::to_string(_bytes / ROOM_UNIT_BYTES)});
+}
+
+std::string MachineWords(const Crypto::Hash256& _machine) noexcept
+{
+  return Filled("Machine {}", {ShortWords(_machine)});
+}
+
 std::string AddressWords(const Encoding::PeerAddress& _address) noexcept
 {
   constexpr std::array<std::uint8_t, 12> IPV4_MAPPED{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
@@ -273,6 +284,24 @@ std::string_view TroubleWords(Encoding::BackupTrouble _trouble) noexcept
     return "Something was written while the backup was made.";
   }
   return "It is not known why.";
+}
+
+std::optional<StateKind> RestoreStateOf(Encoding::BackupVerdict _verdict) noexcept
+{
+  switch (_verdict)
+  {
+  case Encoding::BackupVerdict::Verified:
+    return StateKind::RestoreVerified;
+  case Encoding::BackupVerdict::Stale:
+    return StateKind::RestoreStale;
+  case Encoding::BackupVerdict::Incomplete:
+    return StateKind::RestoreIncomplete;
+  case Encoding::BackupVerdict::Unknown:
+    return StateKind::RestoreUnknown;
+  case Encoding::BackupVerdict::NotYet:
+    break;
+  }
+  return std::nullopt;
 }
 
 std::string TimeWords(std::uint64_t _nanoseconds) noexcept

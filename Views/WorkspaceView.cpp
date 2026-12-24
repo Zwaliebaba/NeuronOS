@@ -2,9 +2,12 @@
 #include "pch.h"
 #include "Views/WorkspaceView.h"
 
+#include "Encoding/AddressText.h"
+#include "Encoding/ServiceAnswer.h"
 #include "Drawing/Utf8.h"
 #include "Platform/Input.h"
 #include "Views/NameWords.h"
+#include "Views/PageParts.h"
 #include "WorkspaceCore/Names.h"
 #include "WorkspaceCore/Tasks.h"
 
@@ -28,24 +31,10 @@ constexpr std::uint32_t MAIN_PANEL = 4;
 constexpr std::int32_t ROOM_WIDTH_MIN = 480;
 constexpr std::int32_t ROOM_HEIGHT_MIN = 240;
 constexpr std::int32_t SIDE_WIDTH = 280;
-constexpr std::int32_t MARGIN = 24;
 constexpr std::int32_t CONTENT_WIDTH_MAX = 900;
-constexpr std::int32_t CARD_PADDING = 14;
-constexpr std::int32_t GAP = 10;
 constexpr std::int32_t TASK_ROW = 54;
 constexpr std::int32_t FRAME_HEIGHT = 340;
 constexpr std::int32_t NOTICE_UNITS = 40;
-
-constexpr TextLook TITLE{.sizeUnits = 24, .weight = 700, .color = Palette::INK};
-constexpr TextLook SECTION{.sizeUnits = 13, .weight = 700, .color = Palette::QUIET};
-constexpr TextLook BOLD{.sizeUnits = 15, .weight = 700, .color = Palette::INK};
-constexpr TextLook TEXT{.sizeUnits = 14, .weight = 400, .color = Palette::INK};
-constexpr TextLook QUIET{.sizeUnits = 13, .weight = 400, .color = Palette::QUIET};
-
-[[nodiscard]] ListMaker::Item Plain(Drawing::Role _role, std::string _name = {}, std::uint32_t _states = 0) noexcept
-{
-  return {.role = _role, .states = _states, .name = std::move(_name), .value = {}, .scrollUnits = 0, .contentUnits = 0};
-}
 
 struct Tones
 {
@@ -111,46 +100,70 @@ struct Tones
   return y + MARK_UNITS + 6;
 }
 
-/// Buttons beside each other, and on the next row where there is no room.
-class ButtonRow
-{
-public:
-  ButtonRow(ListMaker& _maker, std::int32_t _x, std::int32_t _y, std::int32_t _width) noexcept
-    : m_maker(_maker),
-      m_left(_x),
-      m_x(_x),
-      m_y(_y),
-      m_width(_width)
-  {
-  }
-
-  void Add(const Target& _target, std::string_view _label, ButtonLook _look = ButtonLook::Plain) noexcept
-  {
-    const std::int32_t width = WidthAtMost(_label, 14, 700) + 24;
-    if (m_x != m_left && m_x + width > m_left + m_width)
-    {
-      m_x = m_left;
-      m_y += BUTTON_UNITS + 8;
-    }
-    m_x += m_maker.Button(_target, _label, m_x, m_y, _look) + 8;
-  }
-  /// The first line below them.
-  [[nodiscard]] std::int32_t Below() const noexcept
-  {
-    return m_x == m_left ? m_y : m_y + BUTTON_UNITS + 8;
-  }
-
-private:
-  ListMaker& m_maker;
-  std::int32_t m_left;
-  std::int32_t m_x;
-  std::int32_t m_y;
-  std::int32_t m_width;
-};
-
 [[nodiscard]] bool IsField(Control _control) noexcept
 {
-  return _control == Control::NewTaskField || _control == Control::GoalField || _control == Control::NameField;
+  return _control == Control::NewTaskField || _control == Control::GoalField || _control == Control::NameField ||
+         _control == Control::NodeAddressField || _control == Control::NodeNumberField || _control == Control::NodeConfirmationField ||
+         _control == Control::DeviceCodeField || _control == Control::RoomField || _control == Control::JoinAddressField ||
+         _control == Control::JoinNumberField || _control == Control::SecondNumberField || _control == Control::JoinCodeField;
+}
+
+/// What is typed into a field is done with this, so that Enter does it too.
+[[nodiscard]] Control ActOf(Control _field) noexcept
+{
+  switch (_field)
+  {
+  case Control::NewTaskField:
+    return Control::CreateTask;
+  case Control::GoalField:
+    return Control::SaveGoal;
+  case Control::NodeAddressField:
+  case Control::NodeNumberField:
+    return Control::AskNode;
+  case Control::NodeConfirmationField:
+    return Control::ConfirmNode;
+  case Control::DeviceCodeField:
+    return Control::TypeDeviceCode;
+  case Control::RoomField:
+    return Control::GiveRoom;
+  case Control::JoinAddressField:
+  case Control::JoinNumberField:
+    return Control::AskToJoin;
+  case Control::SecondNumberField:
+    return Control::BringSecondNumber;
+  case Control::JoinCodeField:
+    return Control::TypeJoinCode;
+  default:
+    return Control::SaveName;
+  }
+}
+
+/// Whole gigabytes, as they are counted on a disk's box.
+[[nodiscard]] std::optional<std::uint64_t> ReadRoom(std::string_view _text) noexcept
+{
+  std::uint64_t value = 0;
+  for (const char character : _text)
+  {
+    if (character < '0' || character > '9' || _text.size() > 5)
+    {
+      return std::nullopt;
+    }
+    value = value * 10 + static_cast<std::uint64_t>(character - '0');
+  }
+  return value == 0 ? std::nullopt : std::optional(value * ROOM_UNIT_BYTES);
+}
+
+[[nodiscard]] std::string_view NodeRefusalWords(std::uint32_t _detail) noexcept
+{
+  switch (static_cast<Encoding::ServiceDetail>(_detail))
+  {
+  case Encoding::ServiceDetail::NodeKeysRefused:
+    return "What answered there is one of your own devices, or shows keys that your devices don’t accept. It can’t be your storage node.";
+  case Encoding::ServiceDetail::NodeHasOtherUse:
+    return "That node already does the other of the two. The backup and the note of which one was the latest have to be on two machines.";
+  default:
+    return "What answered there can’t be your storage node.";
+  }
 }
 
 [[nodiscard]] std::string_view RoleWords(const ShownDevice& _device) noexcept
@@ -252,6 +265,11 @@ std::optional<WorkspacePicture> WorkspaceView::Draw(const ShownWorkspace& _works
   {
     m_task = _workspace.tasks.front().task;
   }
+  // Nobody can write before it is settled, so it is the first thing that is seen.
+  if (_workspace.restore && _workspace.restore->isReadOnly && !std::exchange(m_isRestoreSeen, true))
+  {
+    m_page = Page::Restore;
+  }
   // A second time where what is there now is shorter than what was scrolled to.
   for (int pass = 0;; ++pass)
   {
@@ -261,8 +279,12 @@ std::optional<WorkspacePicture> WorkspaceView::Draw(const ShownWorkspace& _works
     maker.Begin({.control = Control::Panel, .number = WINDOW_PANEL}, Units(0, 0, m_room.width, m_room.height),
                 Plain(Drawing::Role::Window, "Neuron OS"));
     maker.Fill(Units(0, 0, m_room.width, m_room.height), 0, Palette::GROUND);
-    const std::int32_t side = std::min(SIDE_WIDTH, m_room.width / 2);
-    DrawSide(maker, _workspace, side);
+    // A machine that is no device of anyone's has no tasks beside it.
+    const std::int32_t side = _workspace.machine ? 0 : std::min(SIDE_WIDTH, m_room.width / 2);
+    if (!_workspace.machine)
+    {
+      DrawSide(maker, _workspace, side);
+    }
     DrawMain(maker, _workspace, side, picture);
     maker.End();
     m_stops = maker.Stops();
@@ -298,7 +320,8 @@ void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace
   _maker.Button({.control = Control::CreateTask}, ADD, 16 + inside - addWidth, 44, ButtonLook::Main);
 
   const std::int32_t top = 92;
-  const std::int32_t foot = 2 * (BUTTON_UNITS + 8) + 16;
+  const bool isReadOnly = _workspace.restore && _workspace.restore->isReadOnly;
+  const std::int32_t foot = (isReadOnly ? 3 : 2) * (BUTTON_UNITS + 8) + 16;
   const std::int32_t height = std::max(0, m_room.height - top - foot);
   m_side.top = top;
   m_side.visible = height;
@@ -352,7 +375,14 @@ void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace
   const std::int32_t footTop = m_room.height - foot + 8;
   _maker.Button({.control = Control::OpenNames}, "Names", 16, footTop, m_page == Page::Names ? ButtonLook::Main : ButtonLook::Plain);
   _maker.Button({.control = Control::OpenDevices}, "Your devices", 16, footTop + BUTTON_UNITS + 8,
-                m_page == Page::Devices || m_page == Page::Backup ? ButtonLook::Main : ButtonLook::Plain);
+                m_page == Page::Devices || m_page == Page::Backup || m_page == Page::AddNode || m_page == Page::AddDevice
+                  ? ButtonLook::Main
+                  : ButtonLook::Plain);
+  if (isReadOnly)
+  {
+    _maker.Button({.control = Control::OpenRestore}, "Only reading …", 16, footTop + 2 * (BUTTON_UNITS + 8),
+                  m_page == Page::Restore ? ButtonLook::Main : ButtonLook::Danger);
+  }
   _maker.End();
 }
 
@@ -369,8 +399,14 @@ void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace
     {.control = Control::Panel, .number = MAIN_PANEL}, Units(_left, 0, panelWidth, height),
     {.role = Drawing::Role::Group, .states = ItemState::CLIPS, .name = {}, .value = {}, .scrollUnits = m_main.at, .contentUnits = 0});
   std::int32_t content = 0;
-  switch (m_page)
+  switch (_workspace.machine ? Page::Machine : m_page)
   {
+  case Page::Machine:
+    if (_workspace.machine)
+    {
+      content = DrawMachine(_maker, *_workspace.machine, width);
+    }
+    break;
   case Page::Names:
     content = DrawNames(_maker, _workspace, width);
     break;
@@ -379,6 +415,15 @@ void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace
     break;
   case Page::Backup:
     content = DrawBackup(_maker, _workspace, width);
+    break;
+  case Page::AddNode:
+    content = DrawAddNode(_maker, _workspace, width);
+    break;
+  case Page::Restore:
+    content = DrawRestore(_maker, _workspace, width);
+    break;
+  case Page::AddDevice:
+    content = DrawAddDevice(_maker, _workspace, width);
     break;
   case Page::Task:
     if (const ShownTask* task = m_task ? FindTask(_workspace, *m_task) : nullptr)
@@ -727,6 +772,10 @@ std::int32_t WorkspaceView::DrawDevices(ListMaker& _maker, const ShownWorkspace&
     {
       row.Add({.control = Control::StartNaming, .first = device.device}, hasName ? "Names …" : "Give it a name");
     }
+    if (device.isThisDevice && _workspace.restore)
+    {
+      row.Add({.control = Control::OpenRestore}, "What came back");
+    }
     if (device.isThisDevice && _workspace.backup)
     {
       row.Add({.control = Control::OpenBackup}, "Its backup");
@@ -750,6 +799,9 @@ std::int32_t WorkspaceView::DrawDevices(ListMaker& _maker, const ShownWorkspace&
     _maker.End();
     y += inner + GAP;
   }
+  ButtonRow add(_maker, MARGIN, y, _width);
+  add.Add({.control = Control::OpenPairing}, _workspace.pairing ? "Go on adding a device" : "Add a device");
+  y = add.Below();
   if (!_workspace.rootKeys.empty())
   {
     y += 8;
@@ -845,14 +897,102 @@ std::int32_t WorkspaceView::DrawBackup(ListMaker& _maker, const ShownWorkspace& 
   }
   if (backup.nodes.empty())
   {
-    y += _maker.Paragraph("None. A storage node can’t be added on this screen yet.", MARGIN, y, _width, QUIET);
+    y +=
+      _maker.Paragraph("None. A storage node is a machine that keeps what you send it and can’t read it. NeuronCore runs on it, and it is "
+                       "none of your devices.",
+                       MARGIN, y, _width, QUIET);
   }
   else if (std::ranges::find(backup.nodes, Encoding::NodeRole::Checkpoint, &ShownNode::role) == backup.nodes.end())
   {
     y += _maker.Paragraph("No node keeps which backup was the latest. After a loss it can’t be told whether the one you find is it.",
                           MARGIN, y, _width, TEXT);
   }
-  return y;
+  y += 8;
+  ButtonRow add(_maker, MARGIN, y, _width);
+  add.Add({.control = Control::AddNode}, _workspace.introduction ? "Go on adding a node" : "Add a storage node");
+  return add.Below();
+}
+
+std::int32_t WorkspaceView::DrawAddNode(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept
+{
+  using Encoding::NodeAskStage;
+  using Encoding::NodeRole;
+  std::int32_t y = MARGIN + _maker.Paragraph("Add a storage node", MARGIN, MARGIN, _width, TITLE) + 8;
+  const auto field = [&](Control _control, std::string_view _hint) { y = DrawField(_maker, _control, _hint, y, _width); };
+  const ShownIntroduction* introduction = _workspace.introduction ? &*_workspace.introduction : nullptr;
+  if (introduction != nullptr && introduction->isWaiting)
+  {
+    y += _maker.Paragraph("The number is right. The node is added as soon as the backup that is being made now has ended.", MARGIN, y,
+                          _width, TEXT) +
+         8;
+    y += _maker.Paragraph("If this device is switched off before that, begin again at both machines.", MARGIN, y, _width, QUIET) + 8;
+    ButtonRow row(_maker, MARGIN, y, _width);
+    row.Add({.control = Control::OpenBackup}, "Back");
+    return row.Below();
+  }
+  if (introduction != nullptr && introduction->standing.stage == NodeAskStage::Asking)
+  {
+    y += _maker.Paragraph(Filled("Asking {} …", {AddressWords(introduction->asked.address)}), MARGIN, y, _width, TEXT) + 8;
+    ButtonRow row(_maker, MARGIN, y, _width);
+    row.Add({.control = Control::StopAdding}, "Stop");
+    return row.Below();
+  }
+  if (introduction != nullptr && introduction->standing.stage == NodeAskStage::CodeShown)
+  {
+    y += _maker.Paragraph("Type this code at the storage node:", MARGIN, y, _width, TEXT) + 8;
+    y += _maker.Paragraph(DigitWords(introduction->standing.code, 6), MARGIN, y, _width, CODE) + 8;
+    y +=
+      _maker.Paragraph("When it matches, say there how much room this device gets. Then the node shows a second number. Type it here. If "
+                       "the code doesn’t match, stop: something else answered in the node’s place.",
+                       MARGIN, y, _width, TEXT) +
+      8;
+    field(Control::NodeConfirmationField, "The second number, six digits");
+    ButtonRow row(_maker, MARGIN, y, _width);
+    row.Add({.control = Control::ConfirmNode}, "Add it", ButtonLook::Main);
+    row.Add({.control = Control::StopAdding}, "Stop");
+    return row.Below();
+  }
+  if (introduction != nullptr)
+  {
+    y += _maker.Paragraph(
+           introduction->standing.stage == NodeAskStage::Refused
+             ? NodeRefusalWords(introduction->standing.detail)
+             : std::string_view("It was not added: nothing answered in time, something else answered, or a number was wrong too "
+                                "often. Begin again at the node, which shows a new number."),
+           MARGIN, y, _width, {.sizeUnits = 14, .weight = 700, .color = Palette::DANGER}) +
+         12;
+  }
+  y += _maker.Paragraph("What is it for?", MARGIN, y, _width, BOLD) + 4;
+  ButtonRow uses(_maker, MARGIN, y, _width);
+  uses.Add({.control = Control::UseForBackup}, "The backup", m_nodeUse == NodeRole::Backup ? ButtonLook::Main : ButtonLook::Plain);
+  uses.Add({.control = Control::UseForCheckpoint}, "Which one was the latest",
+           m_nodeUse == NodeRole::Checkpoint ? ButtonLook::Main : ButtonLook::Plain);
+  y = uses.Below();
+  y += _maker.Paragraph(m_nodeUse == NodeRole::Backup
+                          ? "It keeps everything that is on this device, encrypted."
+                          : "It keeps only which backup was the latest, so that an old one can’t pass for it. It has to be another machine "
+                            "than the one with the backup, best at somebody else’s.",
+                        MARGIN, y, _width, QUIET) +
+       8;
+  if (_workspace.backup)
+  {
+    if (const auto old = std::ranges::find(_workspace.backup->nodes, m_nodeUse, &ShownNode::role); old != _workspace.backup->nodes.end())
+    {
+      y += _maker.Paragraph(
+             Filled("It takes the place of {} at {}. What that one holds stays there.", {NodeWords(old->node), AddressWords(old->address)}),
+             MARGIN, y, _width, TEXT) +
+           8;
+    }
+  }
+  y += _maker.Paragraph("At that machine, choose to serve a device. It shows a number of eight digits, for five minutes.", MARGIN, y,
+                        _width, TEXT) +
+       8;
+  field(Control::NodeAddressField, "Its address, like 192.168.1.20:4100");
+  field(Control::NodeNumberField, "The number it shows");
+  ButtonRow row(_maker, MARGIN, y, _width);
+  row.Add({.control = Control::AskNode}, "Ask it", ButtonLook::Main);
+  row.Add({.control = Control::OpenBackup}, "Back");
+  return row.Below();
 }
 
 // ── Input ──
@@ -864,6 +1004,13 @@ TextField* WorkspaceView::FocusedField() noexcept
     return nullptr;
   }
   return &m_fields[*m_focus];
+}
+
+void WorkspaceView::OpenBackup() noexcept
+{
+  StopTyping();
+  m_page = Page::Backup;
+  m_main.at = 0;
 }
 
 void WorkspaceView::StopTyping() noexcept
@@ -1003,10 +1150,7 @@ bool WorkspaceView::TakeKey(const Encoding::KeyPressed& _key, const ShownWorkspa
       if (!_key.isRepeated && m_focus)
       {
         const Target target = *m_focus;
-        const Control act = target.control == Control::NewTaskField ? Control::CreateTask
-                            : target.control == Control::GoalField  ? Control::SaveGoal
-                                                                    : Control::SaveName;
-        Act({.control = act, .first = target.first}, _workspace);
+        Act({.control = ActOf(target.control), .first = target.first}, _workspace);
         return true;
       }
       return false;
@@ -1121,6 +1265,10 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
     m_main.at = 0;
   };
   m_words.clear();
+  if (ActOnJoining(_target.control, _workspace))
+  {
+    return;
+  }
   switch (_target.control)
   {
   case Control::OpenTask:
@@ -1135,8 +1283,100 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
   case Control::OpenBackup:
     open(Page::Backup);
     break;
+  case Control::OpenRestore:
+    open(Page::Restore);
+    break;
+  case Control::ContinueFromBackup:
+    m_wish = ContinueFromBackupWish{};
+    break;
   case Control::BackUpNow:
     m_wish = BackUpNowWish{};
+    break;
+  case Control::OpenServing:
+    m_wish = OpenServingWish{};
+    StopTyping();
+    Focus({.control = Control::DeviceCodeField});
+    break;
+  case Control::TypeDeviceCode:
+    if (const auto code = ReadDigits(textOf({.control = Control::DeviceCodeField}), 6))
+    {
+      m_wish = TypeDeviceCodeWish{.code = *code};
+      m_fields.erase({.control = Control::DeviceCodeField});
+      Focus({.control = Control::RoomField});
+    }
+    else
+    {
+      Say("The code has six digits.", true);
+      Focus({.control = Control::DeviceCodeField});
+    }
+    break;
+  case Control::GiveRoom:
+    if (const auto room = ReadRoom(textOf({.control = Control::RoomField})))
+    {
+      m_wish = GiveRoomWish{.roomBytes = *room};
+    }
+    else
+    {
+      Say("Say how much in whole gigabytes, from 1 to 99999.", true);
+      Focus({.control = Control::RoomField});
+    }
+    break;
+  case Control::EndServing:
+    m_wish = EndServingWish{};
+    StopTyping();
+    break;
+  case Control::StopServing:
+    m_wish = StopServingWish{.machine = _target.first};
+    break;
+  case Control::AddNode:
+    open(Page::AddNode);
+    Focus({.control = _workspace.introduction && _workspace.introduction->standing.stage == Encoding::NodeAskStage::CodeShown
+                        ? Control::NodeConfirmationField
+                        : Control::NodeAddressField});
+    break;
+  case Control::UseForBackup:
+    m_nodeUse = Encoding::NodeRole::Backup;
+    break;
+  case Control::UseForCheckpoint:
+    m_nodeUse = Encoding::NodeRole::Checkpoint;
+    break;
+  case Control::AskNode:
+  {
+    const auto address = Encoding::ReadAddressText(textOf({.control = Control::NodeAddressField}));
+    const auto number = ReadDigits(textOf({.control = Control::NodeNumberField}), 8);
+    if (!address)
+    {
+      Say("That is no address. One looks like 192.168.1.20:4100 or [2001:db8::4]:4100.", true);
+      Focus({.control = Control::NodeAddressField});
+    }
+    else if (!number)
+    {
+      Say("The number has eight digits.", true);
+      Focus({.control = Control::NodeNumberField});
+    }
+    else
+    {
+      m_wish = IntroduceNodeWish{.asked = {.address = *address, .number = *number, .use = m_nodeUse}};
+      m_fields.erase({.control = Control::NodeNumberField}); // it is good for one try
+      Focus({.control = Control::NodeConfirmationField});
+    }
+    break;
+  }
+  case Control::ConfirmNode:
+    if (const auto confirmation = ReadDigits(textOf({.control = Control::NodeConfirmationField}), 6))
+    {
+      m_wish = ConfirmNodeWish{.confirmation = *confirmation};
+      m_fields.erase({.control = Control::NodeConfirmationField});
+    }
+    else
+    {
+      Say("The second number has six digits.", true);
+      Focus({.control = Control::NodeConfirmationField});
+    }
+    break;
+  case Control::StopAdding:
+    m_wish = StopAddingWish{};
+    open(Page::Backup);
     break;
   case Control::ForgetNode:
     m_wish = ForgetNodeWish{.node = _target.first};
@@ -1245,6 +1485,27 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
   case Control::NewTaskField:
   case Control::GoalField:
   case Control::NameField:
+  case Control::NodeAddressField:
+  case Control::NodeNumberField:
+  case Control::NodeConfirmationField:
+  case Control::DeviceCodeField:
+  case Control::RoomField:
+  case Control::OpenJoining:
+  case Control::JoinAddressField:
+  case Control::JoinNumberField:
+  case Control::AskToJoin:
+  case Control::SecondNumberField:
+  case Control::BringSecondNumber:
+  case Control::StopJoining:
+  case Control::OpenPairing:
+  case Control::JoinCodeField:
+  case Control::TypeJoinCode:
+  case Control::UseForAll:
+  case Control::UseForPart:
+  case Control::UseAsNode:
+  case Control::UseAsRentedNode:
+  case Control::AddDevice:
+  case Control::EndPairing:
   case Control::AppFrame:
   case Control::Approve:
   case Control::Decline:

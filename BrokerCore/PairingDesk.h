@@ -48,6 +48,9 @@ public:
   /// A pairing message from the peer of that name. The answer is given once, at once or when the store has answered.
   void Receive(const Crypto::Hash256& _joiner, Encoding::PeerRequest&& _request, OnReceived&& _onReceived) noexcept;
 
+  /// Whether the person has a pairing open here. A device opens one or asks a storage node to store for it, never both
+  /// at once (ADR-131).
+  [[nodiscard]] bool IsOpen() const noexcept;
   /// Ends a pairing whose time is up.
   void Turn() noexcept;
   [[nodiscard]] std::uint64_t NextWakeNanoseconds() const noexcept;
@@ -72,8 +75,8 @@ private:
   void Fetch(Open& _pairing, const Crypto::Hash256& _joiner, const Encoding::PairingFetch& _fetch, OnReceived&& _onReceived) noexcept;
   [[nodiscard]] Encoding::PairingResult TypeCode(Open& _pairing, std::uint32_t _code) noexcept;
   [[nodiscard]] Encoding::PairingResult OpenOne() noexcept;
-  /// Whether an event that counts adds a device with exactly the keys that were admitted, and that device is yours.
-  [[nodiscard]] bool IsAdded(const PairingOpening& _opening) const noexcept;
+  /// The device that an event that counts adds with exactly the keys that were admitted, where that device is yours.
+  [[nodiscard]] std::optional<Crypto::Hash256> AddedAs(const PairingOpening& _opening) const noexcept;
   [[nodiscard]] std::optional<Crypto::Hash256> Identity() const noexcept;
   /// Whether this device may approve a pairing as the log stands now: yours, not suspended, and somebody sits at it.
   [[nodiscard]] bool MayApprove() const noexcept;

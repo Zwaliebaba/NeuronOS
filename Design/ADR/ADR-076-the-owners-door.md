@@ -133,6 +133,13 @@ can tell it.
 5. A root key signs the event that adds the keys, as it signs any other. The new machine is then handed the key events,
    judges them, and starts again as a device.
 
+A screen reads no console. The new machine answers at any time how its asking stands (`AskJoinState`): nothing asked,
+asking, a code shown and the code, the second number was right and it waits for the root key, or ended.
+
+A root key may have signed and the five minutes ended before the machine took the log. Begun again, the code matches
+the same keys, and the device says with them which accepted device has exactly these keys already
+(`AdmittedKeys.device`). Then nothing is signed a second time, and the second number is all the machine waits for.
+
 **Three messages go between the two before there is a code**, and one kind after:
 
 1. The joining machine sends the number and a **commitment**: the hash (kind 24) of the names of its signing keys and

@@ -5,8 +5,8 @@
 // authority: a pairing that ends well leaves keys for the screen to show, and a root key still has to sign the event
 // that adds them.
 //
-// Two of the requests are for the device that approves, and one is for the machine that asks to join, whose broker
-// has no identity and takes no other request (ADR-125).
+// Two of the requests are for the device that approves, and three are for the machine that asks to join, whose broker
+// has no identity and takes no other request of this desk (ADR-125).
 #pragma once
 
 #include "Encoding/EncodingFault.h"
@@ -62,7 +62,14 @@ struct AskConfirmJoin
   bool operator==(const AskConfirmJoin&) const = default;
 };
 
-using PairingRequest = std::variant<AskOpenPairing, AskTypeCode, AskJoin, AskConfirmJoin>;
+/// On the joining machine: how its asking stands. It may be asked at any time and changes nothing, so a screen asks it
+/// again until there is a code to show.
+struct AskJoinState
+{
+  bool operator==(const AskJoinState&) const = default;
+};
+
+using PairingRequest = std::variant<AskOpenPairing, AskTypeCode, AskJoin, AskConfirmJoin, AskJoinState>;
 
 /// What the person types at the joining machine, with this device's address.
 struct PairingIsOpen
@@ -87,6 +94,10 @@ struct AdmittedKeys
   KeyGroup unwrappingKeys;
   /// Six digits, for the person to type at the joining machine: it takes no key events before.
   std::uint32_t confirmation = 0;
+  /// The accepted device of this identity that has exactly these keys already, where there is one: a root key signed
+  /// for them in an earlier pairing that ended before the machine took the log. Then nothing is to be signed again, and
+  /// the second number is all the machine waits for.
+  std::optional<Crypto::Hash256> device;
 
   bool operator==(const AdmittedKeys&) const = default;
 };
@@ -99,7 +110,8 @@ struct CodeTyped
   bool operator==(const CodeTyped&) const = default;
 };
 
-/// The joining machine has begun. Its code comes on its console once the other device has answered.
+/// The joining machine has begun. Its code comes on its console once the other device has answered, and AskJoinState
+/// gives it to a screen.
 struct JoinBegun
 {
   bool operator==(const JoinBegun&) const = default;
@@ -113,7 +125,25 @@ struct JoinConfirmed
   bool operator==(const JoinConfirmed&) const = default;
 };
 
-using PairingResult = std::variant<PairingIsOpen, CodeTyped, JoinBegun, JoinConfirmed>;
+enum class JoinStage : std::uint8_t
+{
+  NotAsked = 1,  // nobody asked this machine to join, since it started or since the last asking was begun anew
+  Asking = 2,    // the other device has not answered yet
+  CodeShown = 3, // there is a code to type at the other device, and this machine waits for that device's number
+  Confirmed = 4, // the number was right: it waits for a root key to sign, takes the key events and starts again as a device
+  Ended = 5      // the last asking is over and added nothing: begin again at both devices
+};
+
+/// How the asking stands at the joining machine.
+struct JoinState
+{
+  JoinStage stage = JoinStage::NotAsked;
+  std::uint32_t code = 0; // six digits, while one is shown; else zero
+
+  bool operator==(const JoinState&) const = default;
+};
+
+using PairingResult = std::variant<PairingIsOpen, CodeTyped, JoinBegun, JoinConfirmed, JoinState>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WritePairingRequest(const PairingRequest& _request) noexcept;
 [[nodiscard]] std::expected<PairingRequest, EncodingFault> ReadPairingRequest(std::span<const std::uint8_t> _bytes) noexcept;

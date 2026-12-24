@@ -126,7 +126,7 @@ std::optional<Agreed> KeyAgreement::TakeReply(std::span<const std::uint8_t> _rep
     return std::nullopt;
   }
   const std::vector<std::uint8_t> ours = OwnIntroduction();
-  std::optional<Shown> shown = ShownBy(HandshakeRole::Starter, attempt, theirs);
+  std::optional<Shown> shown = ShownBy(&_askedFor, attempt, theirs);
   if (!shown || shown->peer != _askedFor || ours.empty())
   {
     if (shown && shown->peer != _askedFor)
@@ -165,7 +165,7 @@ std::optional<Agreed> KeyAgreement::TakeFinish(std::span<const std::uint8_t> _fi
   }
   // The starter wrote this one, and nobody else can have. If it shows nothing, no other will.
   m_handshake.reset();
-  std::optional<Shown> shown = ShownBy(HandshakeRole::Answerer, attempt, theirs);
+  std::optional<Shown> shown = ShownBy(nullptr, attempt, theirs);
   std::optional<Crypto::SessionKeys> keys = attempt.TakeKeys();
   if (!shown || !keys)
   {
@@ -180,7 +180,7 @@ std::vector<std::uint8_t> KeyAgreement::OwnIntroduction() const noexcept
     .value_or(std::vector<std::uint8_t>{});
 }
 
-std::optional<KeyAgreement::Shown> KeyAgreement::ShownBy(HandshakeRole _role, const Crypto::Handshake& _handshake,
+std::optional<KeyAgreement::Shown> KeyAgreement::ShownBy(const PeerName* _dialled, const Crypto::Handshake& _handshake,
                                                          std::span<const std::uint8_t> _introduction) const noexcept
 {
   auto introduction = Encoding::ReadSessionIntroduction(_introduction);
@@ -189,7 +189,8 @@ std::optional<KeyAgreement::Shown> KeyAgreement::ShownBy(HandshakeRole _role, co
   {
     return std::nullopt;
   }
-  const std::optional<PeerName> peer = m_identity.OwnerOf(_role, *key, introduction->proof);
+  const std::optional<PeerName> peer = _dialled != nullptr ? m_identity.AnswererOf(*_dialled, *key, introduction->proof)
+                                                           : m_identity.OwnerOf(HandshakeRole::Answerer, *key, introduction->proof);
   if (!peer)
   {
     return std::nullopt;

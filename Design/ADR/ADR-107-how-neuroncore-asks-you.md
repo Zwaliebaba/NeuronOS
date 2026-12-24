@@ -143,8 +143,48 @@ back up now and stop using a node.
   only while there is a screen.
 - **To stop using a node is a question and a press, without a root key.** It gives nobody anything. The question says
   what you lose by it, which differs for the backup node and the checkpoint.
-- **A node can't be named here yet**: its keys would have to be typed. How a node and a device learn each other's keys
-  is for ADR-131.
+- **A node is added by its address and short numbers** ([ADR-131](ADR-131-introducing-a-storage-node.md)). The page says
+  before it asks which node goes for it, because a device has one of each use. It says that a code that doesn't match
+  means something else answered. Whoever stops adding is done at once here, and the broker puts nothing in its book
+  without the second number.
+
+### A machine that is no device yet
+
+*Added by package P50.* Its broker answers nothing but the desks for joining and for the backup
+([ADR-125](ADR-125-a-broker-without-an-identity.md)). The runtime learns that from the first answer it gets, and the
+window then has one page and none of the workspace: there are no tasks to show, and nothing on it says otherwise.
+
+- **The page lets a device store its backup here**, by the numbers of ADR-131. What asked is shown before anybody can say
+  how much room it gets: its number, the use, the identity it says it is of, who else of that identity stores here, and
+  whether what this machine holds of the identity names the device.
+- **It lists the machines it serves**, by the numbers of their keys. A name of yours never reaches it.
+- **To stop serving one is a question and a press.** What was stored stays.
+- What the page knows is asked again after a restart. An introduction that was under way is over then.
+- Coming back from a backup isn't on it yet, and the page says so.
+
+**It becomes one of your devices** by the numbers of [ADR-076](ADR-076-the-owners-door.md), typed at both screens. The
+new machine is told an address and the first number, shows its code, and takes the second number. The device compares the
+code, asks what the machine is to be, and has a root key sign. The second number and the signature may come in either
+order.
+
+- **The new machine doesn't wait for the answer to the second number.** It asks how the joining stands, because its
+  broker may start again before it answers. All services start again with the broker, so the window closes and opens
+  with what the machine is then: a device with your work, or nobody's still.
+- **A machine whose keys a root key signed for already isn't added twice.** The pairing says so, and the device then
+  only shows the second number.
+- **What can't be stopped has no button for it.** Once the second number was right, the new machine only waits.
+
+### A device that came back from a backup
+
+*Added by package P50.* While it only reads ([ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md), "Coming back"), its page is the
+first thing in the window, and a button to it stays beside the list of tasks. It says which of the four results was
+found, from when each backup is, and which device was suspended. A write that is refused meanwhile says why.
+
+- **Going on is a question and a press**, and the question says what you accept: that a later backup may exist, that a
+  part is gone, that a suspension was perhaps not yours. It needs no root key, as the broker's own rule has it.
+- What was found stays on the device's card afterwards.
+- The page then says what is left to do: remove the lost devices, and give this one a storage node of its own.
+- **Beginning to come back is not on the screen.** It waits for the numbers of ADR-131 that you write down.
 
 ## What it leaves
 
@@ -169,4 +209,8 @@ by its button and by keys, and an app that hands over bytes that are no list, im
 frame and doesn't end when it is closed gets nowhere. A press on the board at one device shows on the board at the
 other, and until it is there the first says what is not yet synced. `Tests/RuntimeServiceCoreTests/AppFrameTests.cpp`
 holds whose input is whose. In `ScreenTests` a backup is also made by pressing, first at a storage node that is off and
-then at one that is on, and the node is dropped.
+then at one that is on, and the node is dropped. A node
+is added by pressing and typing at both machines, with a wrong number at each, and the backup then goes there. A
+machine joins by pressing and typing at both, with the second number first, with the signature first, and with its
+broker ended before and just as the second number reaches it. A
+device that came back from an unknown backup refuses a new task until the person goes on, also after a power cut.

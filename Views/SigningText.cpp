@@ -271,7 +271,7 @@ AcceptedWords(const std::variant<Encoding::AcceptNothing, Encoding::AcceptEveryt
     _text.lines = {{.label = "Role", .text = RoleWords(*added)},
                    {.label = "Someone sits at it", .text = added->isInteractive ? "Yes: it may give approvals and publish apps" : "No"}};
     _text.approveLabel = "Add it";
-    // Compare it with what the new device shows: nothing else says which machine this is.
+    // Which machine this is was settled by the code that was typed. The key is what the signature is for.
     return AddKeyLine(_text, "Its key", added->signingKeys);
   }
   if (const auto* lift = std::get_if<Encoding::LiftSuspension>(&_event.body))
@@ -415,6 +415,44 @@ QuestionText TextOfStop(const Encoding::StopHosting& _request, const ShownWorksp
   return text;
 }
 
+QuestionText TextOfContinuing(const Encoding::RecoveryState& _restore) noexcept
+{
+  using Encoding::BackupVerdict;
+  QuestionText text{.title = "Go on from the backup as it is?", .lines = {}, .approveLabel = "Go on", .isSigned = false};
+  std::string found;
+  switch (_restore.verdict)
+  {
+  case BackupVerdict::NotYet:
+    found = "It is still being read. What is not on this device yet is missing for good if you go on now.";
+    break;
+  case BackupVerdict::Verified:
+    found = "It is whole, and the latest there is.";
+    break;
+  case BackupVerdict::Stale:
+    found = "It is not the latest one. A later backup was made, and what is only in that one is missing.";
+    break;
+  case BackupVerdict::Incomplete:
+    found = "A part of it is gone or damaged. You may lack work, and also a removal or a suspension that was only in that part.";
+    break;
+  case BackupVerdict::Unknown:
+    found = "Whether it is the latest can’t be told. A later one may have been made, and then what is only in that one is missing.";
+    break;
+  }
+  text.lines.push_back({.label = "What was found", .text = std::move(found), .isWarning = _restore.verdict != BackupVerdict::Verified});
+  for (const Crypto::Hash256& device : _restore.suspended)
+  {
+    text.lines.push_back({.label = "Look twice",
+                          .text = Filled("Device {} was suspended, and what it backed up after that is left out. If you didn’t suspend it, "
+                                         "someone else may have.",
+                                         {LongWords(device)}),
+                          .isWarning = true});
+  }
+  text.lines.push_back({.label = "This means",
+                        .text = "This device writes and decides again, from what is on it now. That can’t be taken back here. The storage "
+                                "node keeps what it has."});
+  return text;
+}
+
 QuestionText TextOfForgetting(const Encoding::AskForgetNode& _request, const ShownWorkspace& _workspace) noexcept
 {
   QuestionText text{.title = "Stop using a storage node?", .lines = {}, .approveLabel = "Stop using it", .isSigned = false};
@@ -433,6 +471,20 @@ QuestionText TextOfForgetting(const Encoding::AskForgetNode& _request, const Sho
                                     "you do from now on is lost with them."
                                   : "After a loss it can’t be told whether the backup you come back from is the latest one."});
   text.lines.push_back({.label = "What it holds", .text = "Stays there, encrypted. Whoever runs the node can erase it, and you can’t."});
+  return text;
+}
+
+QuestionText TextOfStopServing(const Encoding::AskStopServing& _request, const ShownMachine& _machine) noexcept
+{
+  QuestionText text{.title = "Stop serving this machine?", .lines = {}, .approveLabel = "Stop serving it", .isSigned = false};
+  text.lines.push_back({.label = "Machine", .text = LongWords(_request.machine)});
+  const auto served = std::ranges::find(_machine.served, _request.machine, &ShownServed::machine);
+  if (served != _machine.served.end())
+  {
+    text.lines.push_back({.label = "Of identity", .text = LongWords(served->identity)});
+  }
+  text.lines.push_back({.label = "This means", .text = "It can send no backup here any more, and can’t read back what it sent."});
+  text.lines.push_back({.label = "What it stored", .text = "Stays here."});
   return text;
 }
 

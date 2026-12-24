@@ -58,6 +58,40 @@ enum class Control : std::uint8_t
   OpenBackup,
   BackUpNow,
   ForgetNode, // the storage node `first`
+  AddNode,    // the page for it
+  UseForBackup,
+  UseForCheckpoint,
+  NodeAddressField,
+  NodeNumberField,
+  AskNode,
+  NodeConfirmationField,
+  ConfirmNode,
+  StopAdding,
+  OpenServing, // at a machine that is no device: let a device introduce itself
+  DeviceCodeField,
+  TypeDeviceCode,
+  RoomField,
+  GiveRoom,
+  EndServing,
+  StopServing, // the machine `first`
+  OpenJoining, // at such a machine: become one of your devices
+  JoinAddressField,
+  JoinNumberField,
+  AskToJoin,
+  SecondNumberField,
+  BringSecondNumber,
+  StopJoining,
+  OpenPairing, // at a device: add a machine to your devices
+  JoinCodeField,
+  TypeJoinCode,
+  UseForAll,
+  UseForPart,
+  UseAsNode,
+  UseAsRentedNode,
+  AddDevice,
+  EndPairing,
+  OpenRestore, // what came back from the backup
+  ContinueFromBackup,
   StartGoal,
   SaveGoal,
   Cancel,
