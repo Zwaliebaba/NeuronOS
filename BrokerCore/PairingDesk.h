@@ -43,7 +43,8 @@ struct KeysOwner
 
 /// What a log says of a machine's keys before anybody signs for them. An accepted device with these signing keys comes
 /// first: a root key signed for them already. Then a suspended device, then a removed one, and for those either group of
-/// keys is enough. A machine that comes back with its signing keys and other unwrapping keys is still that machine. Nothing when no device has them, or when the event that added it was dropped as spent (ADR-033).
+/// keys is enough. A machine that comes back with its signing keys and other unwrapping keys is still that machine.
+/// Nothing when no device has them, or when the event that added it was dropped as spent (ADR-033).
 [[nodiscard]] std::optional<KeysOwner> OwnerOfKeys(const KeyLog& _log, const Encoding::KeyGroup& _signingKeys,
                                                    const Encoding::KeyGroup& _unwrappingKeys) noexcept;
 
