@@ -89,6 +89,14 @@ std::expected<void, StoreFault> StoreIndex::TakeRecord(std::span<const std::uint
   }
   const auto* commit = std::get_if<Encoding::StoreCommit>(&*record);
   const auto* piece = std::get_if<Encoding::ItemPiece>(&*record);
+  if (commit != nullptr)
+  {
+    if (const auto mark = TakeCopyMark(*commit))
+    {
+      m_unfinished.reset();
+      return *mark;
+    }
+  }
   // What only takes away needs no room.
   if (!HasRoomToReadAgain(piece != nullptr ? RoomForItem(piece->kind) : _record.size()) && (commit == nullptr || !IsDrop(*commit)))
   {
@@ -110,6 +118,54 @@ std::expected<void, StoreFault> StoreIndex::TakeRecord(std::span<const std::uint
     TakeCommit(std::move(*judged));
   }
   return {};
+}
+
+std::optional<std::expected<void, StoreFault>> StoreIndex::TakeCopyMark(const Encoding::StoreCommit& _commit) noexcept
+{
+  // Each is alone in its commit, by the reader.
+  if (const auto* begun = std::get_if<Encoding::CopyBegunEntry>(&_commit.entries.front()))
+  {
+    if (m_readCount != 1)
+    {
+      return std::unexpected(StoreFault::CopyOutOfPlace);
+    }
+    m_generation = begun->generation;
+    m_isHalfCopied = true;
+    return std::expected<void, StoreFault>{};
+  }
+  if (const auto* whole = std::get_if<Encoding::CopyWholeEntry>(&_commit.entries.front()))
+  {
+    if (!m_isHalfCopied || whole->generation != m_generation || whole->recordCount != m_readCount - 1)
+    {
+      return std::unexpected(StoreFault::CopyOutOfPlace);
+    }
+    m_isHalfCopied = false;
+    return std::expected<void, StoreFault>{};
+  }
+  return std::nullopt;
+}
+
+std::uint64_t StoreIndex::Generation() const noexcept
+{
+  return m_generation;
+}
+
+bool StoreIndex::IsHalfCopied() const noexcept
+{
+  return m_isHalfCopied;
+}
+
+std::uint64_t StoreIndex::ReadCount() const noexcept
+{
+  return m_readCount;
+}
+
+void StoreIndex::TakeCopiedItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name, std::span<const std::uint8_t> _item,
+                                std::uint64_t _recordCount) noexcept
+{
+  m_unfinished.reset();
+  TakeItem(_kind, _name, _item, m_readCount + 1);
+  m_readCount += _recordCount;
 }
 
 std::expected<void, StoreFault> StoreIndex::TakePiece(const Encoding::ItemPiece& _piece) noexcept
@@ -149,6 +205,7 @@ void StoreIndex::TakeItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name
   }
   Hold(RoomForItem(_kind));
   m_chunkBytes += _kind == Encoding::ItemKind::Chunk ? item.itemBytes : 0;
+  m_itemBytes += item.itemBytes;
   if (_kind == Encoding::ItemKind::Manifest)
   {
     if (const auto manifest = Encoding::ReadManifest(_item))
@@ -299,7 +356,11 @@ void StoreIndex::TakePart(NewChange& _part) noexcept
     m_objects.try_emplace(_part.name, HeldObject{.creation = *creation, .writes = {}, .heads = {_part.name}});
   }
   Hold(held.bytes.size());
-  m_changes.try_emplace(_part.name, std::move(held));
+  const HeldChange& taken = m_changes.try_emplace(_part.name, std::move(held)).first->second;
+  if (m_marking != 0)
+  {
+    MarkChunksOf(taken);
+  }
   TakeLink(change.signer.device,
            {.number = change.place.number, .kind = Encoding::LinkKind::Change, .item = _part.name, .previous = change.place.previous});
 }
@@ -315,9 +376,182 @@ void StoreIndex::TakePart(DroppedChunks& _part) noexcept
   {
     const auto found = m_items.find(std::pair(Encoding::ItemKind::Chunk, name));
     m_chunkBytes -= found->second.itemBytes;
+    m_itemBytes -= found->second.itemBytes;
     m_items.erase(found);
     LetGo(RoomForItem(Encoding::ItemKind::Chunk));
   }
+}
+
+void StoreIndex::TakePart(KeptChainSignatures& _part) noexcept
+{
+  for (const Crypto::Hash256& subject : _part.subjects)
+  {
+    // As a drop of the key event leaves it (TakePart(DroppedKeyEvents&)).
+    if (IsLatestSigned(subject))
+    {
+      m_signedForTheChain.insert(subject);
+    }
+    else
+    {
+      DropSignatures(subject);
+    }
+  }
+}
+
+void StoreIndex::TakePart(ForgottenIntents& _part) noexcept
+{
+  m_forgottenThroughSeconds = std::max(m_forgottenThroughSeconds, _part.forgottenThroughSeconds);
+  for (const Crypto::Hash256& intent : _part.intents)
+  {
+    if (const auto found = m_intents.find(intent); found != m_intents.end())
+    {
+      LetGo(found->second.reply.size());
+      m_intents.erase(found);
+    }
+  }
+  for (const Crypto::Hash256& name : _part.values)
+  {
+    if (const auto found = m_runtimeValues.find(name); found != m_runtimeValues.end())
+    {
+      LetGo(found->second.size());
+      m_runtimeValues.erase(found);
+    }
+  }
+}
+
+void StoreIndex::MarkChunksOf(const HeldChange& _change) noexcept
+{
+  const HeldManifest* manifest = _change.manifest ? FindManifest(*_change.manifest) : nullptr;
+  if (manifest != nullptr)
+  {
+    for (const Crypto::Hash256& chunk : manifest->chunks)
+    {
+      MarkWanted(chunk, m_marking);
+    }
+  }
+}
+
+void StoreIndex::MarkWanted(const Crypto::Hash256& _chunk, std::uint32_t _mark) noexcept
+{
+  HeldItem* item = Find(m_items, {Encoding::ItemKind::Chunk, _chunk});
+  if (item != nullptr && item->wantedMark != WANTED_FOR_LIFE)
+  {
+    item->wantedMark = _mark;
+  }
+}
+
+std::optional<Crypto::Hash256> StoreIndex::MarkNamedChunks(std::uint32_t _mark, const std::optional<Crypto::Hash256>& _after,
+                                                           std::size_t _nameCountMax) noexcept
+{
+  m_marking = _mark;
+  std::size_t nameCount = 0;
+  for (auto change = _after ? m_changes.upper_bound(*_after) : m_changes.begin(); change != m_changes.end(); ++change)
+  {
+    MarkChunksOf(change->second);
+    const HeldManifest* manifest = change->second.manifest ? FindManifest(*change->second.manifest) : nullptr;
+    nameCount += 1 + (manifest == nullptr ? 0 : manifest->chunks.size());
+    if (nameCount >= _nameCountMax)
+    {
+      return change->first;
+    }
+  }
+  return std::nullopt;
+}
+
+void StoreIndex::CarryOver(const StoreIndex& _other) noexcept
+{
+  m_keyEventDropCount = _other.m_keyEventDropCount;
+  m_marking = _other.m_marking;
+}
+
+namespace
+{
+
+/// The same as ==, which may throw for a variant that holds nothing: none here can come to that, and nothing throws.
+[[nodiscard]] bool IsSameObject(const HeldObject& _one, const HeldObject& _two) noexcept
+{
+  const Encoding::CreateObject& one = _one.creation;
+  const Encoding::CreateObject& two = _two.creation;
+  const bool isSameMode =
+    one.mode.index() == two.mode.index() && WithChoice(one.mode,
+                                                       [&two](const auto& _mode)
+                                                       {
+                                                         const auto* other = std::get_if<std::remove_cvref_t<decltype(_mode)>>(&two.mode);
+                                                         return other != nullptr && _mode == *other;
+                                                       });
+  return isSameMode && one.objectType == two.objectType && one.owningTask == two.owningTask && one.binding == two.binding &&
+         _one.writes == _two.writes && _one.heads == _two.heads;
+}
+
+} // namespace
+
+bool StoreIndex::HoldsTheSameAs(const StoreIndex& _other) const noexcept
+{
+  const auto sameItems = std::ranges::equal(m_items, _other.m_items, [](const auto& _one, const auto& _two)
+                                            { return _one.first == _two.first && _one.second.itemBytes == _two.second.itemBytes; });
+  return sameItems && HoldsTheSameBesideChunksAs(_other);
+}
+
+bool StoreIndex::HoldsTheSameBesideChunksAs(const StoreIndex& _other) const noexcept
+{
+  const auto isNoChunk = [](const auto& _item) { return _item.first.first != Encoding::ItemKind::Chunk; };
+  const auto sameItems = std::ranges::equal(m_items | std::views::filter(isNoChunk), _other.m_items | std::views::filter(isNoChunk),
+                                            [](const auto& _one, const auto& _two)
+                                            { return _one.first == _two.first && _one.second.itemBytes == _two.second.itemBytes; });
+  const auto sameObjects = std::ranges::equal(m_objects, _other.m_objects, [](const auto& _one, const auto& _two)
+                                              { return _one.first == _two.first && IsSameObject(_one.second, _two.second); });
+  return sameItems && m_manifests == _other.m_manifests && m_epochObjects == _other.m_epochObjects && m_epochs == _other.m_epochs &&
+         m_grants == _other.m_grants && sameObjects && m_changes == _other.m_changes && m_chains == _other.m_chains &&
+         m_links == _other.m_links && m_signatures == _other.m_signatures && m_keyEvents == _other.m_keyEvents &&
+         m_signedForTheChain == _other.m_signedForTheChain && m_credentials == _other.m_credentials && m_names == _other.m_names &&
+         m_intents == _other.m_intents && m_brokerValues == _other.m_brokerValues && m_runtimeValues == _other.m_runtimeValues &&
+         m_isCacheStore == _other.m_isCacheStore && m_forgottenThroughSeconds == _other.m_forgottenThroughSeconds;
+}
+
+std::uint64_t StoreIndex::ItemBytes() const noexcept
+{
+  return m_itemBytes;
+}
+
+std::uint64_t StoreIndex::HeldBytes() const noexcept
+{
+  return m_heldBytes;
+}
+
+std::uint64_t StoreIndex::ForgottenThroughSeconds() const noexcept
+{
+  return m_forgottenThroughSeconds;
+}
+
+const std::map<Crypto::Hash256, HeldChange>& StoreIndex::Changes() const noexcept
+{
+  return m_changes;
+}
+
+const std::map<Crypto::Hash256, std::vector<std::uint8_t>>& StoreIndex::Signatures() const noexcept
+{
+  return m_signatures;
+}
+
+const std::set<Crypto::Hash256>& StoreIndex::SignaturesKeptForChains() const noexcept
+{
+  return m_signedForTheChain;
+}
+
+const std::map<Crypto::Hash256, Encoding::ServedIntent>& StoreIndex::Intents() const noexcept
+{
+  return m_intents;
+}
+
+std::vector<Encoding::DeviceHeir> StoreIndex::Heirs() const noexcept
+{
+  std::vector<Encoding::DeviceHeir> heirs;
+  heirs.reserve(m_heirs.size());
+  for (const auto& [device, heir] : m_heirs)
+  {
+    heirs.push_back(heir);
+  }
+  return heirs;
 }
 
 bool StoreIndex::IsCacheStore() const noexcept
