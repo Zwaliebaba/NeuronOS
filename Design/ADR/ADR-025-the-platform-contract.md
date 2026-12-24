@@ -6,7 +6,8 @@ of process; the layout; the loopback exemption; the framing of a store's records
 process learns its configuration; who starts an instance; and the oldest Windows supported. This
 change writes the contract down as headers, in `Platform/`, with no port behind them yet. Each
 row's Windows implementation lands in a change of its own, with its tests, and corrects this ADR
-where the platform turns out to differ from what is written here.
+where the platform turns out to differ from what is written here. They have since, but for hardware keys:
+[Status.md](../Status.md#the-windows-port) lists them.
 
 The first rows landed on 2026-12-20, with the owner's answers to a fifth round: waiting, the clocks,
 randomness, memory, the console and the request to stop, chosen because every process needs them
@@ -74,10 +75,10 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   (AGENTS.md R6). A number is never a platform's handle value, and is never given twice in one
   process's life.
 - **Six faults.** `PortFault` is the small fixed set Platform.md promises: `Full`, `Closed`,
-  `Invalid`, `Denied`, `Exhausted` and `Failed`. A port maps whatever its platform said to one of
-  them, and the platform's own words stay in the port. `Denied` is what confinement looks like from
-  inside: every row is declared for every process, and a call the process was not granted is
-  refused by the platform.
+  `Invalid`, `Denied`, `Exhausted` and `Failed`. [ADR-112](ADR-112-a-damaged-store-is-refused.md) added a
+  seventh, `Damaged`. A port maps whatever its platform said to one of them, and the platform's own words
+  stay in the port. `Denied` is what confinement looks like from inside: every row is declared for every
+  process, and a call the process was not granted is refused by the platform.
 - **The port knows no service by name** (AGENTS.md R9). A program and a store are named by short
   strings of ASCII letters and digits that the launcher chooses. What each process is granted is
   stated by the launcher in `ProcessStart`, and the port confines the process to exactly that.
@@ -152,12 +153,12 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   no path is ever interpreted above the port. The fixture keys reach the identity broker as
   records in the installation's byte stores, written there by the fixture tool.
 - **One executable per kind of process:** the launcher, the identity broker, the network gate, the
-  object store, the runtime service, the placement scheduler and the instance. The first stage's
-  placement scheduler is the stub
-  ([ActiveObjects.md](../ActiveObjects.md#what-the-first-stage-is-made-of)), and it is a process
-  from the start, as the gate is, so that the launcher hands it its channels in the shape that will
-  stay. Each executable's project name is settled when it is added. The runtime service's project
-  cannot be called `Runtime`, because the library already is.
+  object store, the runtime service, the placement scheduler and the instance, and since
+  [ADR-106](ADR-106-the-screens-process.md) the screen. The first stage's placement scheduler is the stub
+  ([ActiveObjects.md](../ActiveObjects.md#what-the-first-stage-is-made-of)), and it is a process from the
+  start, as the gate is, so that the launcher hands it its channels in the shape that will stay. Each
+  executable's project name is settled when it is added. The runtime service's project cannot be called
+  `Runtime`, because the library already is.
 - **A program is found beside the port's own binary** *(owner's decision, 2026-12-20)*. A
   program named `Gate` is `Gate.exe`, in the folder of the binary the port is linked into: the
   launcher's executable, or in a test the suite's DLL. The installation is data only, such as the
@@ -229,8 +230,8 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   process, rather than linking them, so that no confined process loads them. `StopProcess` ends
   the job, and the process ends with status 1.
 - **`OpenInstallation`** takes UTF-8 bytes naming a folder that exists: 1 to 1,024 bytes, no
-  control character, once. Anything else is `Invalid`. The port reads the folder only to check
-  that it exists until the storage row.
+  control character, once. Anything else is `Invalid`. The port reads the folder to check that it exists,
+  and for the byte stores in it.
 
 ### The other rows on Windows
 
@@ -377,7 +378,7 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
 - **A second encoding of a store's records on another port.** The framing above is the same on
   every port, so the code that reads it is platform-neutral, in `Platform/`. It is a parser of
   bytes from storage, so it gets a fuzz target (AGENTS.md §3), and CRC-32C gets known-answer tests,
-  written here (AGENTS.md R14), when the storage row lands.
+  written here (AGENTS.md R14), with the storage row.
 - **Loopback inside a confined installation, without an administrator, on one machine.** Two
   installations on one machine need the exemption, and a machine whose owner will not grant it
   runs the first stage on two machines.

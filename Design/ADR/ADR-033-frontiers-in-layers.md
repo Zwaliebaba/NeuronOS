@@ -215,9 +215,9 @@ every heir as the whole log does.
 
 - An epoch record's position has to hold every withdrawal in force, and the layer ceilings allow 1,024 of those
   (512 replacements of a root key, 512 removals and rotations), while a position in the encoding holds 256 names.
-  Past 256 withdrawals in force no record can cite them all, and every write starts a new epoch: it fails closed,
-  and it is slow. `Rules::WithdrawalsSeen` writes the position. The epoch record needs its own ceiling of 1,024
-  names in the encoding, or the rule has to read less; that is for the change that builds epochs (P20).
+  `Rules::WithdrawalsSeen` writes the position. So an epoch record has a ceiling of its own of 1,024 names
+  ([ADR-072](ADR-072-who-starts-a-key-epoch-and-who-is-given-its-key.md)). With 256, every write past that count
+  would start a new epoch.
 
 ### What was run
 

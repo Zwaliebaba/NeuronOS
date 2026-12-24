@@ -105,9 +105,10 @@ In a Linux container only:
 RFC 6979's deterministic signatures were not used. The RFC is an independent submission, and its
 copyright notice does not grant a licence for its code components the way an IETF-stream RFC does.
 
-**Not shown:** anything about what MSVC makes of it in Release, or on ARM64, and anything about
-real hardware, which is P36. **Nobody but the author has reviewed this code** (R15). There is no fuzz
-target, for ADR-030's reason: every length is fixed and checked first.
+**Not shown:** anything about real hardware, which is P36. The suite runs in Release on x64 and on
+ARM64 in CI ([ADR-139](ADR-139-arm64-is-built-and-run.md)). **Nobody but the author has reviewed
+this code** (R15). There is no fuzz target, for ADR-030's reason: every length is fixed and checked
+first.
 
 ## What this forecloses
 

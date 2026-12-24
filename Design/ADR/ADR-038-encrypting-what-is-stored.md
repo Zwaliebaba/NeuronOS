@@ -95,4 +95,5 @@ machine code of MSVC's Release on x64. Nobody but its author has reviewed it, so
 - **There is no published answer for the whole of SIV as built here**, only for its parts. Anybody
   who writes a second implementation has the answers in `ContentCipherTests.cpp`.
 - **The chunk's own format is not here**: its encoding version, what goes in the associated data,
-  and padding, which [Objects.md](../Objects.md#what-encryption-doesnt-hide) defers.
+  and padding. They are in [ADR-049](ADR-049-epochs-grants-and-chunks.md) and
+  [ADR-081](ADR-081-how-large-content-is-cut.md).

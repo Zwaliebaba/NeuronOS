@@ -19,7 +19,9 @@ What these have in common is that you know the machine by a key, and that it mus
 
 ### A peer has a kind, and the kind is part of its name
 
-`Session::PeerName` is a kind and a name. There are two kinds now:
+`Session::PeerName` is a kind and a name. There were two kinds at first. `Pairing` and `Lifted` are below, and `Reader`,
+a machine on no list that may ask a storage node for a backup, is in
+[ADR-082](ADR-082-the-storage-node-and-who-may-use-it.md):
 
 | Kind | Named by | Who says it is one |
 |---|---|---|
@@ -59,8 +61,10 @@ not known here. You take it off the list.
 
 The broker's kept value 6 holds up to 16 machines, each with its keys and its address. The broker reads it when it
 starts. A list that does not read stops the start: going on without it would look like machines that are away.
-Nothing writes the list yet but a test and the fixture tool's successors. Backup and the outside systems add what
-writes it, each from something a person decided.
+Nothing writes the list yet but a test. Backup keeps lists of its own, kept values 7 and 8
+([ADR-082](ADR-082-the-storage-node-and-who-may-use-it.md),
+[ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md)). The outside systems add what writes this one, from
+something a person decided.
 
 ### Each kind has its own list of messages, and the list is closed
 
@@ -72,13 +76,14 @@ writes it, each from something a person decided.
 | a device | a device whose lift it carries | nothing |
 | a device | a machine | nothing yet |
 | no device yet | a machine | nothing yet |
+| a storage node | a machine it serves, or a reader | the messages of a backup ([ADR-082](ADR-082-the-storage-node-and-who-may-use-it.md)) |
 
 - **Whatever is not on the list ends the connection it came over**, and so do bytes that no reader takes. Nothing is
   answered. The peer stays a peer, and has to make a new session.
 - This replaces [ADR-110](ADR-110-what-two-brokers-say.md)'s "what doesn't read is not answered" for devices too. One
   rule for every kind is easier to hold than two, and a device that sends what its peer can't read is of another
   version or is not what it says.
-- A storage node's messages and an outside system's are added with them, each as one line in that file.
+- An outside system's messages are added with it, as one line in that file, as a storage node's were.
 
 ### What a machine costs
 
@@ -194,8 +199,7 @@ safe as your certainty about who holds the device.**
   before and after make no session.
 - A machine has one address, kept with its key. Following it to a new one is as for devices
   ([ADR-075](ADR-075-new-keys-and-a-new-address.md)), and nothing finds it again after a restart elsewhere.
-- Nothing yet asks a machine anything: `PeerSessions::AskMachine` and `ReachMachine` are there for backup and the
-  outside systems.
+- Backup asks machines with `PeerSessions::AskMachine` and `ReachMachine` (ADR-083). The outside systems do not yet.
 - Sixteen is a guess. It is as many as the connections, so that no machine on the list is kept out by the others.
 
 ## How it was tested

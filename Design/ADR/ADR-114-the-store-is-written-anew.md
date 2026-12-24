@@ -37,11 +37,11 @@ What goes:
   the process it was stored with. Storing one again that is still there costs nothing. P47, which lets an app write large
   content, has to keep to this.
 
-What stays, though one could ask: **every version of every object, with all its chunks. History is kept for ever, until the
-owner decides how long it is kept** ([Objects.md](../Objects.md#deferred)). Nothing in this package drops a version.
-Signatures that a later one on the same chain covers stay too: whether a peer that is far behind can still check what it
-is sent without them was not shown, so they are not touched. An epoch's record, a key grant or a manifest that nothing names
-stays as well.
+What stays, though one could ask: **every version of every object, with all its chunks.** The owner decided on
+2026-12-23 that history is kept for 90 days ([Objects.md](../Objects.md#deferred)); dropping it is P49. Nothing in this
+package drops a version. Signatures that a later one on the same chain covers stay too: whether a peer that is far
+behind can still check what it is sent without them was not shown, so they are not touched. An epoch's record, a key
+grant or a manifest that nothing names stays as well.
 
 ### Two entries make a copy a store
 

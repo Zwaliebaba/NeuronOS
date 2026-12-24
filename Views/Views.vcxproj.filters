@@ -3,6 +3,7 @@
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="ListMaker.cpp" />
+    <ClCompile Include="NameWords.cpp" />
     <ClCompile Include="QuestionView.cpp" />
     <ClCompile Include="ShownWorkspace.cpp" />
     <ClCompile Include="SigningText.cpp" />
@@ -11,6 +12,7 @@
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="ListMaker.h" />
+    <ClInclude Include="NameWords.h" />
     <ClInclude Include="QuestionView.h" />
     <ClInclude Include="ShownWorkspace.h" />
     <ClInclude Include="SigningText.h" />

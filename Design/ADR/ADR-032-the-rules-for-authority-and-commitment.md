@@ -26,11 +26,12 @@ else native: functions over plain structs, `noexcept`, with no class that holds 
 a key event that is already decoded and whose signature the caller has already checked. Checking signatures and
 decoding are the caller's job and a precondition of every function here. So is the chain: an entry of a device's
 signing chain says which link a link follows, and the rules believe it. With ADR-043 the caller can check that
-without the items: a link is a hash over the device, the number, the link before it and the item's name, and a cut, an
-heir's start, a lift's limit and an item's signature all name the link. The hash in `ChainLink` and `ChainItem` is
-that link, and the caller makes the entries with `LinkOf` or `FollowChain` of `Encoding`, so a lie about any entry
-ends at another link than the cut. A caller that hands over entries it did not derive that way gets held work
-admitted: `AChainEntryThatWasNotCheckedAdmitsHeldWork` shows it.
+without the items: a link is a hash over the device, the number, the link before it, the item's kind
+([ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md)) and the item's name, and a cut, an heir's start, a lift's
+limit and an item's signature all name the link. The hash in `ChainLink` and `ChainItem` is that link, and the caller
+makes the entries with `LinkOf` or `FollowChain` of `Encoding`, so a lie about any entry ends at another link than the
+cut. A caller that hands over entries it did not derive that way gets held work admitted:
+`AChainEntryThatWasNotCheckedAdmitsHeldWork` shows it.
 
 ### Choices the design leaves open
 
@@ -73,14 +74,16 @@ admitted: `AChainEntryThatWasNotCheckedAdmitsHeldWork` shows it.
 15. **Freshness:** a sync counts as evidence only if the other device is yours, not removed and not suspended, and
     its time is not ahead of now. With two devices in the identity, the caller is the only witness there is.
 
-Left to the encodings (ADR-043, which is not merged yet): how an intent ID is derived from its parent,
+Left to the encodings ([ADR-043](ADR-043-the-canonical-encodings.md)): how an intent ID is derived from its parent,
 and the contents of `State the accepted algorithms`, which the rules treat as an event that needs root authority and
 nothing more. What the rules need from an item that is not in the key-event list: the log position it cites, and the
 position its working key's certificate cites.
 
 ### What the harness checks
 
-The harness is six tests in `LogHarnessTests` and `IntentHarnessTests`, beside 70 known-answer tests.
+The harness is in `LogHarnessTests` and `IntentHarnessTests`, beside the known-answer tests. The counts below are of
+the day this was written; [ADR-033](ADR-033-frontiers-in-layers.md) changed how an event says what it had seen, and
+has the later ones.
 
 **Key-event logs.** Every log that is a household (two root keys, a laptop, a phone, a headless node) plus up to *n*
 more events from a menu, where each new event had seen any closed set of the earlier ones and was signed either after
@@ -121,7 +124,7 @@ proof, as Vision.md says.
 
 The services call these functions and do not restate a rule. A rule changes here, with its test, or not at all. The
 choices above are now what the code does, and several of them (3, 7, 9, 14) are visible to you as behaviour, so they
-need the owner's review before the identity broker is built on them.
+need the owner's review. The identity broker is built on them.
 
 ## Findings: where the design as written did not hold
 

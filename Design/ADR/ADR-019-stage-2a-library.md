@@ -1,6 +1,8 @@
 # ADR-019 — Stage 2a's library: further arguments, printf, strings
 
-**Status:** accepted by the owner, 2026-12-19, as written.
+**Status:** accepted by the owner, 2026-12-19, as written. Two gaps it names are closed: `printf` prints floating
+point since [ADR-021](ADR-021-stage-2b-library.md), and the library has `errno`, which `strtol` and its kind set,
+since [ADR-024](ADR-024-stage-3b-library.md).
 
 ## Context
 
