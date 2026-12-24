@@ -157,6 +157,7 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="ConfinedRun.h" />
     <ClInclude Include="MockMachine.h" />
+    <ClInclude Include="SampleJob.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\Runtime\Runtime.vcxproj">

@@ -210,8 +210,8 @@ def runtime_and_placement():
   unmeasured = listed([]) + NO + NO + NO + NO + NO
   measured = (listed([gpu]) + optional(u64(1 << 30)) + optional(sized(b"eu-west")) + optional(u64(9000)) + optional(u64(5000000))
               + optional(mains))
-  here = HOSTS[0] + unmeasured + yes + unknown + yes + no
-  node = HOSTS[1] + measured + yes + yes + yes + yes
+  here = HOSTS[0] + unmeasured + yes + unknown + yes + no + yes
+  node = HOSTS[1] + measured + yes + yes + yes + yes + no
   return {
     ("RuntimeToPlacement", False): {
       "RankHosts": request(1, name(0x73) + needs + listed([here, node]) + optional(criteria(1000, 2, 3, 4)) + optional(battery)

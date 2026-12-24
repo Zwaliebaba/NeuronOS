@@ -309,7 +309,7 @@ ALLOWED_DEPENDENCIES = {
   "ObjectStoreCore": {"Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStoreCoreTests": {"ObjectStoreCore", "SimulatedPlatform", "Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "RuntimeServiceCore": {"Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "RuntimeServiceCoreTests": {"RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "SimulatedPlatform", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "RuntimeServiceCoreTests": {"RuntimeServiceCore", "OutsideMock", "Assembler", "ComponentWriter", "Views", "WorkspaceCore", "Drawing", "SimulatedPlatform", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "InstanceCore": {"Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "InstanceCoreTests": {"InstanceCore", "SimulatedPlatform", "Assembler", "ComponentWriter", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "FixtureCore": {"RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},

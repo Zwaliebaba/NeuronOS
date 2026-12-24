@@ -69,6 +69,30 @@ public:
                    std::vector{PlacementConstraint::Sensitivity, PlacementConstraint::Clearance});
   }
 
+  /// Whatever a machine is said to be, sensitive work goes to none that is not known to be yours (ADR-093).
+  TEST_METHOD(AMachineThatIsNotYoursGetsOnlyWhatMayLeave)
+  {
+    for (PlacementCandidate machine : {Candidate(1, false, true), Node(2, NodePlace::OnPremises), Node(3, NodePlace::Rented)})
+    {
+      for (const Fact isYours : {Fact::Unknown, Fact::No})
+      {
+        machine.isYours = isYours;
+        for (const Fact isSensitive : {Fact::Unknown, Fact::Yes})
+        {
+          WorkNeeds needs = PlainNeeds();
+          needs.isSensitive = isSensitive;
+          ExpectOnly(PlacementConstraint::Sensitivity, false, needs, machine);
+        }
+        for (const Fact isCleared : {Fact::Unknown, Fact::No, Fact::Yes})
+        {
+          PlacementCandidate asked = machine;
+          asked.isCleared = isCleared;
+          ExpectOnly(PlacementConstraint::Clearance, isCleared == Fact::Yes, PlainNeeds(), asked);
+        }
+      }
+    }
+  }
+
   TEST_METHOD(LimitedWorkStaysInItsRegions)
   {
     WorkNeeds needs = PlainNeeds();

@@ -146,6 +146,7 @@
     <ClCompile Include="RecordTests.cpp" />
     <ClCompile Include="Rig.cpp" />
     <ClCompile Include="SealedStoreTests.cpp" />
+    <ClCompile Include="ResultCheckTests.cpp" />
     <ClCompile Include="ServedCallTests.cpp" />
     <ClCompile Include="SimulatedTests.cpp" />
     <ClCompile Include="World.cpp" />
@@ -158,6 +159,15 @@
     <ClInclude Include="World.h" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\Tools\OutsideMock\OutsideMock.vcxproj">
+      <Project>{86D7F7F8-3FD4-4B12-833B-5243DA36ACE9}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Tools\Assembler\Assembler.vcxproj">
+      <Project>{360B8DD5-BE79-4906-9FA5-CD9332D3978B}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Tools\ComponentWriter\ComponentWriter.vcxproj">
+      <Project>{39DCD668-A884-48BD-B6A1-B45EA1F77A8E}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\..\RuntimeServiceCore\RuntimeServiceCore.vcxproj">
       <Project>{40B0A0B5-0CAE-41C4-B64A-6C3D9CC2EFCF}</Project>
     </ProjectReference>

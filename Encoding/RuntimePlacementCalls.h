@@ -74,6 +74,9 @@ struct PlacementCandidate
   Fact isCleared = Fact::Unknown;       // a node only: all those objects were placed on it
   Fact hasCapabilities = Fact::Unknown; // the capabilities the instance needs are valid there
   Fact holdsData = Fact::Unknown;       // the objects are there already; ranks and rules nothing out
+  /// No for a machine that only runs what may leave your devices (ADR-093). Its role says nothing about it, and its
+  /// clearance is that an export decision lets everything it needs leave to it.
+  Fact isYours = Fact::Unknown;
 
   bool operator==(const PlacementCandidate&) const = default;
 };

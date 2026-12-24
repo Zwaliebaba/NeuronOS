@@ -1,6 +1,7 @@
 // Tools/OutsideMock/ConfinedRun.cpp
 #include "pch.h"
 #include "Tools/OutsideMock/ConfinedRun.h"
+#include "PCode/CallAttempt.h"
 #include "PCode/InterfaceEncoding.h"
 #include "Runtime/Component.h"
 #include "Runtime/Instance.h"
@@ -71,7 +72,7 @@ std::optional<Ran> RunConfined(std::span<const std::uint8_t> _component, const C
     }
     const Runtime::OutgoingCall call = instance->PendingCall();
     const auto answer =
-      call.handles.empty()
+      call.handles.empty() && call.attempt == PCode::CallAttempt::First
         ? _onCall({.interfaceHash = provided[call.providedIndex].hash, .operation = call.operation, .values = call.message})
         : std::nullopt;
     if (!answer || instance->AnswerPending(answer->outcome, answer->detail, answer->values) != Runtime::AnswerStatus::Delivered)

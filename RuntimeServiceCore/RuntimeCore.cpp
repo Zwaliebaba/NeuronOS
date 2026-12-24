@@ -89,7 +89,8 @@ constexpr std::uint32_t CONTENT_VERSION = 1;
   case Encoding::TaskSensitivity::Unknown:
     break; // which placement takes for sensitive
   }
-  rank.needs.isRegionLimited = Encoding::Fact::No; // nothing can limit an active object to regions yet
+  rank.needs.isRegionLimited = _found.limit.isLimited ? Encoding::Fact::Yes : Encoding::Fact::No;
+  rank.needs.regions = _found.limit.regions;
   for (const Encoding::HostCandidate& host : _found.hosts)
   {
     rank.hosts.push_back({.host = host,
@@ -97,7 +98,8 @@ constexpr std::uint32_t CONTENT_VERSION = 1;
                           .reachesObjects = Encoding::Fact::Yes,
                           .isCleared = Encoding::Fact::Yes,
                           .hasCapabilities = Encoding::Fact::Yes,
-                          .holdsData = host.isThisDevice ? Encoding::Fact::Yes : Encoding::Fact::Unknown});
+                          .holdsData = host.isThisDevice ? Encoding::Fact::Yes : Encoding::Fact::Unknown,
+                          .isYours = Encoding::Fact::Yes});
   }
   return rank;
 }
@@ -261,6 +263,11 @@ void RuntimeCore::Handle(std::uint64_t _tag, std::span<const std::uint8_t> _reco
   }
   const Waiting waiting = found->second;
   m_waiting.erase(found);
+  if (m_checks.contains(waiting.serving))
+  {
+    HandleCheck(waiting.serving, waiting.what, _record, _end);
+    return;
+  }
   if (waiting.serving != 0)
   {
     if (Serving* serving = ServingOf(waiting.serving))
@@ -504,6 +511,10 @@ RuntimeCore::Serving* RuntimeCore::ServingOfInstance(std::uint64_t _instance) no
 std::uint64_t RuntimeCore::NextDeadlineNanoseconds() const noexcept
 {
   std::uint64_t next = m_keyAskAtNanoseconds;
+  for (const auto& [id, checking] : m_checks)
+  {
+    next = std::min(next, checking.deadlineNanoseconds);
+  }
   for (const auto& [id, serving] : m_servings)
   {
     if (serving.stage != Stage::Committing)
@@ -532,6 +543,7 @@ void RuntimeCore::OnTime(const Moment& _now) noexcept
   {
     AskKeepingKey();
   }
+  EndLateChecks();
   std::vector<std::uint64_t> late;
   for (const auto& [id, serving] : m_servings)
   {
@@ -596,6 +608,10 @@ void RuntimeCore::OnCall(Neighbor _from, std::uint64_t _instance, std::uint64_t 
     {
       OnServeCall(_call, _deadlineNanoseconds, std::move(*serve));
     }
+    else if (auto* check = request ? std::get_if<Encoding::CheckResult>(&*request) : nullptr)
+    {
+      OnCheckResult(_call, _deadlineNanoseconds, std::move(*check));
+    }
     else if (request)
     {
       answer(Encoding::WriteBrokerToRuntimeAnswer({.results = Encoding::ViewTaken{}}));
@@ -640,6 +656,11 @@ void RuntimeCore::OnCall(Neighbor _from, std::uint64_t _instance, std::uint64_t 
         serving->hasInstanceEnded = true;
         Stopped(*serving, true);
       }
+      else if (const auto check = m_checks.find(CheckOfInstance(ended->instance)); check != m_checks.end())
+      {
+        check->second.hasInstanceEnded = true;
+        EndCheck(check->first, std::nullopt);
+      }
     }
     else
     {
@@ -667,6 +688,11 @@ void RuntimeCore::OnInstanceChannel(std::uint64_t _instance, const Moment& _now)
     serving->hasChannel = true;
     StartInstanceIfReady(*serving);
   }
+  else if (const auto check = m_checks.find(CheckOfInstance(_instance)); check != m_checks.end())
+  {
+    check->second.hasChannel = true;
+    StartCheckIfReady(check->first, check->second);
+  }
   Settle();
 }
 
@@ -676,6 +702,10 @@ void RuntimeCore::OnInstanceGone(std::uint64_t _instance, const Moment& _now) no
   if (Serving* serving = ServingOfInstance(_instance))
   {
     Stopped(*serving, true);
+  }
+  else if (const std::uint64_t check = CheckOfInstance(_instance); check != 0)
+  {
+    EndCheck(check, std::nullopt);
   }
   Settle();
 }
@@ -1024,9 +1054,15 @@ void RuntimeCore::Prepare(Serving& _serving) noexcept
   ContinueApp(_serving);
 }
 
+std::uint64_t RuntimeCore::NextInstanceNumber() noexcept
+{
+  m_lastInstance = m_lastInstance < Encoding::INSTANCE_NUMBER_MAX ? m_lastInstance + 1 : 1;
+  return m_lastInstance;
+}
+
 void RuntimeCore::Launch(Serving& _serving) noexcept
 {
-  _serving.instance = m_lastInstance < Encoding::INSTANCE_NUMBER_MAX ? ++m_lastInstance : (m_lastInstance = 1);
+  _serving.instance = NextInstanceNumber();
   m_instances[_serving.instance] = _serving.id;
   AskFor(_serving, Neighbor::Launcher, Encoding::WriteLauncherCall(Encoding::LaunchInstance{.instance = _serving.instance}), What::Launch);
 }
@@ -2143,6 +2179,11 @@ void RuntimeCore::NoteThatNothingHappened(Serving& _serving, PCode::Outcome _out
 void RuntimeCore::OnCallOut(std::uint64_t _instance, std::uint64_t _call, std::uint64_t _deadlineNanoseconds,
                             std::span<const std::uint8_t> _record) noexcept
 {
+  if (const std::uint64_t check = CheckOfInstance(_instance); check != 0)
+  {
+    OnCallOutOfCheck(check, _call, _record);
+    return;
+  }
   Serving* serving = ServingOfInstance(_instance);
   auto request = Encoding::ReadInstanceToRuntime(_record);
   if (serving == nullptr || !request)

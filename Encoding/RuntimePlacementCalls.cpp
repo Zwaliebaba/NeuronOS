@@ -86,6 +86,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Enumerated(_candidate.isCleared);
   _archive.Enumerated(_candidate.hasCapabilities);
   _archive.Enumerated(_candidate.holdsData);
+  _archive.Enumerated(_candidate.isYours);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<WorkNeeds>& _needs) noexcept
