@@ -215,7 +215,11 @@ private:
       while (!m_desk.toServe.empty())
       {
         const Desk::Request& request = m_desk.toServe.front();
-        const auto called = broker->second->Calls().Call(Encoding::WriteBrokerToRuntime(request.call).value_or(std::vector<std::uint8_t>{}),
+        // This program stands for the broker, which hands a call over with its time.
+        Encoding::ServeCall serve = request.call;
+        const std::int64_t wall = m_port.WallClockNanoseconds();
+        serve.timeNanoseconds = serve.timeNanoseconds != 0 ? serve.timeNanoseconds : (wall > 0 ? static_cast<std::uint64_t>(wall) : 1);
+        const auto called = broker->second->Calls().Call(Encoding::WriteBrokerToRuntime(serve).value_or(std::vector<std::uint8_t>{}),
                                                          ANSWER_ROOM, m_port.MonotonicNanoseconds() + request.waitNanoseconds);
         // A channel that closed is the old runtime's, whose end this program is told of in a moment: the call waits for
         // the new one, as a caller's next attempt would, and does not use up an attempt for every turn until then.

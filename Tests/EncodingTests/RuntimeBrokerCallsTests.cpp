@@ -149,7 +149,8 @@ public:
                                    .fingerprint = Name(0x78),
                                    .isBoundHere = true,
                                    .passedHandles = {Granted()},
-                                   .values = SomeValues()};
+                                   .values = SomeValues(),
+                                   .timeNanoseconds = START_NANOSECONDS};
     RequireSample(SAMPLE_SERVE_CALL, Encoding::BrokerToRuntime{call}, Encoding::WriteBrokerToRuntime, Encoding::ReadBrokerToRuntime);
     Encoding::ServeCall lookUp = call;
     lookUp.purpose = Encoding::LookUp{.intent = Name(0x72), .endsAtNanoseconds = LATER_NANOSECONDS, .boundTo = Name(0x14)};
@@ -161,6 +162,10 @@ public:
     Assert::IsTrue(Encoding::WriteBrokerToRuntime(lookUp).has_value());
     lookUp.purpose = Encoding::FirstSend{.intent = Name(0x72), .endsAtNanoseconds = LATER_NANOSECONDS};
     RequireFault(EncodingFault::Contradiction, Encoding::WriteBrokerToRuntime(lookUp));
+    // A call comes with the broker's time: none is not a time before every end.
+    Encoding::ServeCall timeless = call;
+    timeless.timeNanoseconds = 0;
+    RequireFault(EncodingFault::TimeOutOfRange, Encoding::WriteBrokerToRuntime(timeless));
     RequireSample(SAMPLE_VIEW_CHANGED, Encoding::BrokerToRuntime{Encoding::ViewChanged{.view = 7}}, Encoding::WriteBrokerToRuntime,
                   Encoding::ReadBrokerToRuntime);
     using Answer = Encoding::BrokerToRuntimeAnswer;

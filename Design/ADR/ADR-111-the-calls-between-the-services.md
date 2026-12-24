@@ -158,7 +158,7 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 
 | Call | Request | Results |
 |---|---|---|
-| 1 Serve a call | the caller's device, name; caller, principal; granted; interface, name; operation; purpose; evidence; fingerprint, name; whether the intent is bound to this device, flag, unset with a retry or a lookup only; a list of granted; values | work owed, flag; passed capabilities; values |
+| 1 Serve a call | the caller's device, name; caller, principal; granted; interface, name; operation; purpose; evidence; fingerprint, name; whether the intent is bound to this device, flag, unset with a retry or a lookup only; a list of granted; values; the broker's time, nanoseconds, never zero | work owed, flag; passed capabilities; values |
 | 2 The view changed | view, eight bytes | none |
 
 **Runtime to store**

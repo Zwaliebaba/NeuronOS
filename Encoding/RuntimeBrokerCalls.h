@@ -295,6 +295,9 @@ struct ServeCall
   bool isBoundHere = true;
   std::vector<GrantedCapability> passedHandles;
   std::vector<std::uint8_t> values;
+  /// What the broker took the time to be when it handed the call over: never behind its time floor (ADR-115). The runtime
+  /// judges the end of the intent by it, and not by a clock of its own. Never zero.
+  std::uint64_t timeNanoseconds = 0;
 
   bool operator==(const ServeCall&) const = default;
 };

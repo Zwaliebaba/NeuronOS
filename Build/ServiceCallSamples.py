@@ -139,8 +139,9 @@ def runtime_and_broker():
     },
     ("BrokerToRuntime", False): {
       "ServeCall": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + RETRY + u8(1) + name(0x78) + YES + listed([GRANTED])
-                           + VALUES),
-      "ServeLookUp": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + LOOK_UP + u8(1) + name(0x78) + NO + listed([]) + VALUES),
+                           + VALUES + u64(START)),
+      "ServeLookUp": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + LOOK_UP + u8(1) + name(0x78) + NO + listed([]) + VALUES
+                             + u64(START)),
       "ViewChanged": request(2, u64(7)),
     },
     ("BrokerToRuntime", True): {
