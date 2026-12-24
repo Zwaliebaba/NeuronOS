@@ -141,9 +141,9 @@ struct Household
   {
     const auto epoch = world.EpochFor(phone, _object);
     const auto group = Encoding::NameOf(SomeKeys(static_cast<std::uint8_t>(0x60 + phone)));
+    Assert::IsTrue(epoch.has_value() && group.has_value(), L"there is no epoch to hand the key of");
     if (!epoch || !group)
     {
-      Assert::Fail(L"there is no epoch to hand the key of");
       return {};
     }
     FixtureEpoch fixture = EpochOf(_object);
