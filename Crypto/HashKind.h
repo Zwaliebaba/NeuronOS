@@ -65,7 +65,10 @@ enum class HashKind : std::uint32_t
   // A storage node and a device are introduced by a code (ADR-131): the exchange of a pairing, under kinds of its own.
   IntroductionCommitment = 50,
   IntroductionCode = 51,
-  IntroductionConfirmation = 52
+  IntroductionConfirmation = 52,
+  // How a locked device shows who it is (ADR-144). Nothing but a session accepts a signature over either.
+  StandingCertificate = 62,     // what a working key signs for a standing key
+  LockedSessionCertificate = 63 // what a standing key signs for a session key
 };
 
 /// The hash of `_bytes` as a thing of kind `_kind`: BLAKE2b with a 32-byte result (ADR-003) over the kind's four

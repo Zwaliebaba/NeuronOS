@@ -154,8 +154,15 @@ void Joining::MakeNewKeys(NodeHost::OnAnswer&& _onAnswer) noexcept
   // Kept in place of the old ones in one write, before anyone is shown them. This run goes on with the old keys in its
   // sessions, so it ends when the store has answered, and the next one reads what the store holds.
   //
-  // New keys are new secrets, which no store has seen: they get a lock of their own, whatever the old ones lay under
-  // (ADR-144). In this stage that is a stand-in's.
+  // New keys are new secrets, which no store has seen: they get a lock of their own (ADR-144). In this stage the only
+  // lock that can be made is a stand-in's. Keys that lie under a lock of another kind are therefore not replaced here:
+  // that would put the machine's next keys under a lock that anybody opens, which nobody asked for (the code review's
+  // finding 19). Whoever builds the making of those locks makes one of the same kind here.
+  if (lock.IsThere() && !lock.IsStandIn())
+  {
+    _onAnswer({.outcome = PCode::Outcome::Rejected, .detail = DetailOf(PCode::Detail::BadValue), .body = {}});
+    return;
+  }
   const auto keys = DrawMachineKeys(port);
   const auto newLock = keys ? KeyLock::MakeStandIn(port, *keys) : std::nullopt;
   auto bytes = newLock

@@ -284,9 +284,91 @@ std::optional<Session::PeerName> SessionProofs::AnswererOf(const Session::PeerNa
   return Session::PeerName{.kind = Session::PeerKind::Introduced, .name = {}};
 }
 
+std::optional<Session::PeerName> SessionProofs::LockedOwnerOf(const Crypto::SessionPublicKey& _sessionKey,
+                                                              std::span<const std::uint8_t> _proof) const noexcept
+{
+  const auto proof = Encoding::ReadLockedSessionProof(_proof);
+  const auto machineKeys = proof ? Encoding::NameOf(proof->machineKeys) : std::unexpected(Encoding::EncodingFault::Truncated);
+  // Only the log says what a locked device is. A machine without one, and a machine that was only told these keys,
+  // takes no such peer.
+  if (!machineKeys || !IsOfTheLog(*machineKeys))
+  {
+    return std::nullopt;
+  }
+  const KeyLog& log = m_self.identity->log;
+  const Encoding::KeyGroup* deviceKeys = log.FindDeviceKeys(*machineKeys);
+  if (*deviceKeys != proof->machineKeys)
+  {
+    return std::nullopt;
+  }
+
+  // The working key's certificate, exactly as a device's is checked: the machine's keys signed it, it is in force,
+  // and the log lets the device speak under it. A device that is suspended or removed, or that was not certified anew
+  // since a lift, is no peer of this kind either.
+  const Crypto::Hash256 certificateName = Crypto::HashOf(Crypto::HashKind::WorkingKeyCertificate, proof->workingKeyCertificate);
+  const auto machineSignature = OnlySignature(proof->workingKeySignatures, certificateName, *machineKeys);
+  if (!machineSignature || CheckGroup(proof->machineKeys, certificateName, *machineSignature) != SignatureVerdict::Holds)
+  {
+    return std::nullopt;
+  }
+  const auto certificate = Encoding::ReadWorkingKeyCertificate(proof->workingKeyCertificate);
+  if (!certificate || !IsInForce(certificate->issuedAtNanoseconds, certificate->expiresAtNanoseconds))
+  {
+    return std::nullopt;
+  }
+  const Encoding::AddDevice* device = log.FindDevice(certificate->device);
+  if (device == nullptr || device->signingKeys != *deviceKeys || !IsKeyAccepted(*certificate) ||
+      certificate->device == m_self.identity->Self()) // whoever copied this device's own standing key is not this device
+  {
+    return std::nullopt;
+  }
+
+  // The standing key's, which that working key has to have signed, for 30 days at most.
+  const Crypto::Hash256 standingName = Crypto::HashOf(Crypto::HashKind::StandingCertificate, proof->standingCertificate);
+  const auto workingKeys = Encoding::NameOf(certificate->workingKeys);
+  const auto workingSignature =
+    workingKeys ? OnlySignature(proof->standingSignatures, standingName, *workingKeys) : std::optional<Encoding::GroupSignature>();
+  if (!workingSignature || CheckGroup(certificate->workingKeys, standingName, *workingSignature) != SignatureVerdict::Holds)
+  {
+    return std::nullopt;
+  }
+  const auto standing = Encoding::ReadStandingCertificate(proof->standingCertificate);
+  if (!standing || standing->signer != Encoding::SigningDevice{.device = certificate->device, .certificate = certificateName} ||
+      standing->expiresAtNanoseconds - standing->issuedAtNanoseconds > STANDING_CERTIFICATE_NANOSECONDS ||
+      !IsInForce(standing->issuedAtNanoseconds, standing->expiresAtNanoseconds) || !log.AreAlgorithmsAccepted(standing->standingKeys))
+  {
+    return std::nullopt;
+  }
+
+  // And the session's, which the standing key has to have signed, under the kind that is a locked session's alone.
+  const Crypto::Hash256 sessionName = Crypto::HashOf(Crypto::HashKind::LockedSessionCertificate, proof->sessionCertificate);
+  const auto standingKeys = Encoding::NameOf(standing->standingKeys);
+  const auto standingSignature =
+    standingKeys ? OnlySignature(proof->sessionSignatures, sessionName, *standingKeys) : std::optional<Encoding::GroupSignature>();
+  if (!standingSignature || CheckGroup(standing->standingKeys, sessionName, *standingSignature) != SignatureVerdict::Holds)
+  {
+    return std::nullopt;
+  }
+  const auto session = Encoding::ReadLockedSessionCertificate(proof->sessionCertificate);
+  if (!session || session->device != certificate->device || session->standingCertificate != standingName ||
+      session->sessionKey != _sessionKey ||
+      session->expiresAtNanoseconds - session->issuedAtNanoseconds > SESSION_CERTIFICATE_NANOSECONDS ||
+      !IsInForce(session->issuedAtNanoseconds, session->expiresAtNanoseconds))
+  {
+    return std::nullopt;
+  }
+  return Session::PeerName{.kind = Session::PeerKind::Locked, .name = certificate->device};
+}
+
 std::optional<Session::PeerName> SessionProofs::OwnerOf(Session::HandshakeRole _role, const Crypto::SessionPublicKey& _sessionKey,
                                                         std::span<const std::uint8_t> _proof) noexcept
 {
+  if (Encoding::IsLockedSessionProof(_proof))
+  {
+    // A locked device of yours, whichever end began. It is in no pairing, no node's reader and nobody's stranger: what
+    // is open for those is not open for it.
+    return LockedOwnerOf(_sessionKey, _proof);
+  }
   const auto proof = Encoding::ReadSessionProof(_proof);
   const auto machineKeys = proof ? Encoding::NameOf(proof->machineKeys) : std::unexpected(Encoding::EncodingFault::Truncated);
   if (!machineKeys)
@@ -379,6 +461,16 @@ std::optional<Session::PeerName> SessionProofs::OwnerOf(Session::HandshakeRole _
 
 bool SessionProofs::StillStands(const Session::PeerName& _peer, std::span<const std::uint8_t> _proof) noexcept
 {
+  if (_peer.kind == Session::PeerKind::Locked)
+  {
+    // By the log, as a device's: it falls with a suspension, a removal and a lift. That its standing key has run out
+    // since is no reason, as with any certificate: a session ends by its own clock.
+    const auto locked = Encoding::ReadLockedSessionProof(_proof);
+    const auto keys = locked ? Encoding::NameOf(locked->machineKeys) : std::unexpected(Encoding::EncodingFault::Truncated);
+    const auto certificate =
+      locked ? Encoding::ReadWorkingKeyCertificate(locked->workingKeyCertificate) : std::unexpected(Encoding::EncodingFault::Truncated);
+    return keys && IsOfTheLog(*keys) && certificate && certificate->device == _peer.name && IsKeyAccepted(*certificate);
+  }
   const auto proof = Encoding::ReadSessionProof(_proof);
   const auto machineKeys = proof ? Encoding::NameOf(proof->machineKeys) : std::unexpected(Encoding::EncodingFault::Truncated);
   if (!machineKeys)
@@ -409,6 +501,8 @@ bool SessionProofs::StillStands(const Session::PeerName& _peer, std::span<const 
     // For as long as this device asks, and only the one that answered first. A device of yours it never was, and if the
     // log has come to name its keys since, it is none now.
     return m_isIntroducing && _peer.name == Crypto::Hash256{} && m_introducedKeys == *machineKeys && !IsOfTheLog(*machineKeys);
+  case Session::PeerKind::Locked:
+    return false; // judged above, by a proof of its own
   case Session::PeerKind::Pairing:
     // For as long as the pairing lasts. Whoever ends it says so here, and then every such session ends.
     return m_isJoining ? _peer.name == Crypto::Hash256{} && m_approverKeys == *machineKeys : m_isPairingOpen && *machineKeys == _peer.name;

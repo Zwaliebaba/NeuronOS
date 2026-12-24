@@ -105,7 +105,7 @@ private:
   void StartWithoutIdentity() noexcept;
   void BeginJoining(const Encoding::MachineKeys& _keys, KeyLock&& _lock) noexcept;
   void FailToStart(std::string_view _reason) noexcept;
-  void RefuseWithoutIdentity(Neighbor& _neighbor, const Ipc::CallArrived& _call) noexcept;
+  void RefuseWithoutIdentity(Neighbor& _neighbor, Ipc::CallArrived& _call) noexcept;
   void RefuseWithoutIdentity(Neighbor& _neighbor, Ipc::IncomingCallId _call) noexcept;
   void TakeLockedCall(Neighbor& _neighbor, Ipc::CallArrived&& _call) noexcept;
   /// Serves what the person asks at the desk where the device is unlocked (ADR-144), which is served in every state.

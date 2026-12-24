@@ -187,6 +187,14 @@ void Broker::Service::OnRequest(Session::RequestArrived&& _request) noexcept
     sessions.End(_request.exchange);
     return;
   }
+  if (_request.peer.kind == Session::PeerKind::Locked)
+  {
+    // A locked device's round of sync is answered once the store is told with every question that it comes from a
+    // peer whose statements are never believed (ADR-144). Until then there is no such session, and this ends one that
+    // came all the same: below here a peer's name is a device's, and what it says counts.
+    sessions.End(_request.exchange);
+    return;
+  }
   if (_request.peer.kind == Session::PeerKind::Pairing)
   {
     pairing.Receive(_request.peer.name, std::move(*request),
@@ -463,13 +471,13 @@ void Broker::BeginJoining(const Encoding::MachineKeys& _keys, KeyLock&& _lock) n
         : "until it is added to an identity. This is a first-stage build: its keys lie open in the store.");
 }
 
-void Broker::RefuseWithoutIdentity(Neighbor& _neighbor, const Ipc::CallArrived& _call) noexcept
+void Broker::RefuseWithoutIdentity(Neighbor& _neighbor, Ipc::CallArrived& _call) noexcept
 {
   // What the person asks at this machine is the one thing that is read: it may ask the machine to join (ADR-125).
   if (&_neighbor == m_runtime.get())
   {
-    const auto request = Encoding::ReadRuntimeToBroker(_call.record);
-    if (const auto* asked = request ? std::get_if<Encoding::OwnerAsks>(&*request) : nullptr)
+    auto request = Encoding::ReadRuntimeToBroker(_call.record);
+    if (auto* asked = request ? std::get_if<Encoding::OwnerAsks>(&*request) : nullptr)
     {
       auto onAnswer = [this, call = _call.call](Encoding::OwnerAnswer&& _answer)
       {
@@ -483,6 +491,9 @@ void Broker::RefuseWithoutIdentity(Neighbor& _neighbor, const Ipc::CallArrived& 
       };
       if (ServeLockDesk(_call.call, asked->request))
       {
+        // It may have held the secret of a way in, which is wiped wherever it was asked (AGENTS.md R15).
+        Crypto::SecureWipe(asked->request.data(), asked->request.size());
+        Crypto::SecureWipe(_call.record.data(), _call.record.size());
         return;
       }
       // The backup desk is the node's, and everything else is asked of what makes the machine a device.
@@ -813,10 +824,13 @@ void Broker::TakeRuntimeCall(Ipc::CallArrived&& _call) noexcept
   {
     service.epochs.Serve(_call.call, *keeping);
   }
-  else if (const auto* asked = std::get_if<Encoding::OwnerAsks>(&*request))
+  else if (auto* asked = std::get_if<Encoding::OwnerAsks>(&*request))
   {
     if (ServeLockDesk(_call.call, asked->request))
     {
+      // It may have held the secret of a way in, which is wiped wherever it was asked (AGENTS.md R15).
+      Crypto::SecureWipe(asked->request.data(), asked->request.size());
+      Crypto::SecureWipe(_call.record.data(), _call.record.size());
       return;
     }
     service.door.Serve(_call.call, *asked, _call.deadlineNanoseconds);

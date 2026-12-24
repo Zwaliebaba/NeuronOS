@@ -36,6 +36,7 @@
 #include "Encoding/RecoveryNote.h"
 #include "Encoding/ServedMachines.h"
 #include "Encoding/SessionCertificate.h"
+#include "Encoding/StandingCertificate.h"
 #include "Encoding/DeviceScreen.h"
 #include "Encoding/StartedPrograms.h"
 #include "Encoding/StoreRecord.h"
@@ -177,6 +178,9 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_LOCK_IS_SHUT, ReadAndWrite<Encoding::ReadLockResult, Encoding::WriteLockResult>},
   Sample{SAMPLE_NO_LOCK_AT_ALL, ReadAndWrite<Encoding::ReadLockResult, Encoding::WriteLockResult>},
   Sample{SAMPLE_LOCK_OPENED, ReadAndWrite<Encoding::ReadLockResult, Encoding::WriteLockResult>},
+  Sample{SAMPLE_STANDING_CERTIFICATE, ReadAndWrite<Encoding::ReadStandingCertificate, Encoding::WriteStandingCertificate>},
+  Sample{SAMPLE_LOCKED_SESSION_CERTIFICATE, ReadAndWrite<Encoding::ReadLockedSessionCertificate, Encoding::WriteLockedSessionCertificate>},
+  Sample{SAMPLE_LOCKED_PROOF, ReadAndWrite<Encoding::ReadLockedSessionProof, Encoding::WriteLockedSessionProof>},
   Sample{SAMPLE_FLOOR, ReadAndWrite<Encoding::ReadTimeFloor, Encoding::WriteTimeFloor>},
   Sample{SAMPLE_MACHINE_SESSION_CERTIFICATE,
          ReadAndWrite<Encoding::ReadMachineSessionCertificate, Encoding::WriteMachineSessionCertificate>},

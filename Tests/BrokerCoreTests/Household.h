@@ -131,6 +131,14 @@ private:
     return *made;
   }
 
+public:
+  /// Another key that goes with this one, for a test that needs a second key of the same owner.
+  [[nodiscard]] TestKey Beside(std::uint8_t _by) const
+  {
+    return TestKey(static_cast<std::uint8_t>(m_number + _by));
+  }
+
+private:
   std::uint8_t m_number;
   std::array<std::uint8_t, Crypto::ED25519_SEED_BYTES> m_seed{};
 };

@@ -410,8 +410,11 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
 - **The lock record and its locks** (`Encoding/DeviceLock.h`), as [What the secret opens](#what-the-secret-opens)
   has them, with a fuzz target and tests of what it refuses. A lock holds a *detail* of up to 512 bytes, which its
   kind writes and which is bound into the lock: the point of a lock of kind 1, the credential of one of kind 2.
-  The locks are not under the record's seal: a lock that was changed does not open, and one that was added needs the
-  record key.
+  **The whole list of locks is part of what the record's seal covers** (the code review's finding 17): a record whose
+  locks were changed, added to or taken from does not open. Otherwise whoever writes to a locked device's disk
+  appends a lock of kind 4 that opens for nobody, and the device counts as a test's once its owner unlocks it. **A
+  record has locks of kind 4 alone or none of them** (finding 18): a record key that ever stood under a stand-in's
+  lock is known to whoever kept a copy, so a real lock is never added to such a record and its device gets new keys.
 - **The broker keeps keys under it** (`BrokerCore/KeyLock.h`). Keys that a broker draws, at a machine's first start
   and when it is asked for new ones, are written as a lock record and never open. The record is written again under
   the same record key and the same locks when the machine becomes a device and when its working key is made anew. A
@@ -430,6 +433,18 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   after any new start it is locked again. Only a test makes such a lock so far, of kind 4 under a secret of its
   own. Still to come: the broker counts no wrong tries (the chip does, for the PIN), detail 88 is given out by
   nothing, a locked broker has no standing key and so receives nothing, and nothing but the broker's end locks it.
+  **Before a lock of kind 1 to 3 is made, the desk's request for it carries a PIN or nothing** (finding 19): by
+  [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md) neither the runtime nor the screen sees what a chip or
+  a security key answered, and a wrong try reaches the chip from this desk alone. A machine whose keys are under a
+  lock of another kind than 4 is not given new keys, because the only lock this stage makes is a stand-in's.
+- **The other end takes a locked device for what it is** (`BrokerCore/SessionProofs.h`,
+  `Encoding/StandingCertificate.h`). A proof of its own, told from a device's by its version, has one link more: the
+  machine's keys sign for the working key, the working key for a standing key for 30 days at most, the standing key
+  for the session key, each under a hash kind of its own (62 and 63). A device takes it only from a device its log
+  accepts under a working key that counts, never from itself, and names the peer `Locked` (`PeerKind` 8), which
+  has bounds of its own and may ask the round of sync alone. **No session with a `Locked` peer is made yet**: no
+  broker lists one, and a request from one ends its connection, until the store is told the kind of the peer with
+  every question. Nothing makes a standing key yet either.
 - **A store whose keys lie open is left as it was found**: its broker has no lock and writes its keys back open. That
   is the store of a unit test. The fixture tool writes lock records, with a stand-in's lock. This way in has to go
   before a real identity is made.

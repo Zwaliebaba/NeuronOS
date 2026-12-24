@@ -72,7 +72,7 @@ using LockBinding = std::array<std::uint8_t, LOCK_BINDING_BYTES>;
 inline constexpr std::size_t RECORD_BINDING_BYTES = 2 + 1 + (4 * Crypto::HASH256_BYTES);
 using RecordBinding = std::array<std::uint8_t, RECORD_BINDING_BYTES>;
 
-[[nodiscard]] RecordBinding BindingOf(const DeviceLockRecord& _record) noexcept
+[[nodiscard]] RecordBinding NamesOf(const DeviceLockRecord& _record) noexcept
 {
   RecordBinding binding{};
   binding[0] = static_cast<std::uint8_t>(DEVICE_LOCK_VERSION & 0xFFu);
@@ -84,6 +84,22 @@ using RecordBinding = std::array<std::uint8_t, RECORD_BINDING_BYTES>;
     next = std::copy(part->begin(), part->end(), next);
   }
   return binding;
+}
+
+[[nodiscard]] std::vector<std::uint8_t> BindingOf(const DeviceLockRecord& _record) noexcept
+{
+  const RecordBinding names = NamesOf(_record);
+  std::vector<std::uint8_t> bytes(names.begin(), names.end());
+  for (const DeviceLock& lock : _record.locks)
+  {
+    bytes.push_back(static_cast<std::uint8_t>(lock.kind));
+    bytes.insert(bytes.end(), lock.salt.begin(), lock.salt.end());
+    bytes.push_back(static_cast<std::uint8_t>(lock.detail.size() & 0xFFu));
+    bytes.push_back(static_cast<std::uint8_t>(lock.detail.size() >> 8u));
+    bytes.insert(bytes.end(), lock.detail.begin(), lock.detail.end());
+    bytes.insert(bytes.end(), lock.sealedKey.begin(), lock.sealedKey.end());
+  }
+  return bytes;
 }
 
 /// A buffer for a record of keys in the clear, which is wiped when it goes.
@@ -158,6 +174,11 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                   _archive.Require(!previous || *previous < place, EncodingFault::NotInOrder);
                   previous = place;
                 });
+  // A record key that ever stood under a stand-in's lock is known to whoever has a copy of that record. So a record
+  // has stand-in's locks alone or none of them: a real lock is never added to such a record, and its device gets new
+  // keys instead.
+  const auto standIns = std::ranges::count(_record.locks, DeviceLockKind::StandIn, &DeviceLock::kind);
+  _archive.Require(standIns == 0 || static_cast<std::size_t>(standIns) == _record.locks.size(), EncodingFault::Contradiction);
   _archive.Bytes(_record.sealed, Crypto::CONTENT_TAG_BYTES + 1, Crypto::CONTENT_TAG_BYTES + DEVICE_KEYS_BYTES_MAX);
 }
 

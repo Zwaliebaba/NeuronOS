@@ -47,6 +47,7 @@
 #include "Encoding/RecoveryNote.h"
 #include "Encoding/ServedMachines.h"
 #include "Encoding/SessionCertificate.h"
+#include "Encoding/StandingCertificate.h"
 #include "Encoding/SessionContent.h"
 #include "Encoding/StartedPrograms.h"
 #include "Encoding/StoreRecord.h"
@@ -256,7 +257,10 @@ constexpr std::array<Check, 73> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadToldLocks, Encoding::WriteToldLocks>,
                                        CheckRecord<Encoding::ReadDeviceLockRecord, Encoding::WriteDeviceLockRecord>,
                                        CheckRecord<Encoding::ReadLockRequest, Encoding::WriteLockRequest>,
-                                       CheckRecord<Encoding::ReadLockResult, Encoding::WriteLockResult>};
+                                       CheckRecord<Encoding::ReadLockResult, Encoding::WriteLockResult>,
+                                       CheckRecord<Encoding::ReadStandingCertificate, Encoding::WriteStandingCertificate>,
+                                       CheckRecord<Encoding::ReadLockedSessionCertificate, Encoding::WriteLockedSessionCertificate>,
+                                       CheckRecord<Encoding::ReadLockedSessionProof, Encoding::WriteLockedSessionProof>};
 
 } // namespace
 } // namespace Neuron::EncodingFuzz

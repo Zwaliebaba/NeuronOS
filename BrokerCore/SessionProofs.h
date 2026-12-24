@@ -20,6 +20,7 @@
 #include "Crypto/Hash256.h"
 #include "Encoding/Keys.h"
 #include "Encoding/SessionCertificate.h"
+#include "Encoding/StandingCertificate.h"
 #include "Encoding/WorkingKeyCertificate.h"
 #include "Platform/Port.h"
 #include "Session/PeerName.h"
@@ -39,6 +40,10 @@ namespace Neuron::BrokerCore
 inline constexpr std::uint64_t SESSION_KEY_NANOSECONDS = NANOSECONDS_PER_SECOND * 3600 * 24;
 /// How long the other end takes it: for as long as it is used, and as much longer as two clocks may differ.
 inline constexpr std::uint64_t SESSION_CERTIFICATE_NANOSECONDS = SESSION_KEY_NANOSECONDS + FRESHNESS_NANOSECONDS;
+
+/// The longest a standing key is taken for after the working key signed for it (ADR-144). A locked device that is not
+/// unlocked for this long stops receiving, and a certificate that says more is refused whatever else it says.
+inline constexpr std::uint64_t STANDING_CERTIFICATE_NANOSECONDS = NANOSECONDS_PER_SECOND * 3600 * 24 * 30;
 
 /// Who this machine is in its sessions: a device of an identity, or a machine with keys and nothing else. Exactly one of
 /// the two is there, and outlives whoever is given this.
@@ -128,6 +133,10 @@ private:
                               const Crypto::SessionPublicKey& _sessionKey,
                               std::optional<Encoding::WorkingKeyCertificate>& _outCertificate) const noexcept;
   [[nodiscard]] std::shared_ptr<const Session::OwnSessionKey> MakeKey(std::uint64_t _issuedAtNanoseconds) const noexcept;
+  /// Whom the proof of a locked device shows (ADR-144): a device the log accepts, under a working key that counts, whose
+  /// standing key signed for the session key. None for anything less, and none at a machine that has no log.
+  [[nodiscard]] std::optional<Session::PeerName> LockedOwnerOf(const Crypto::SessionPublicKey& _sessionKey,
+                                                               std::span<const std::uint8_t> _proof) const noexcept;
   /// Whether something that was signed for a time counts now.
   [[nodiscard]] bool IsInForce(std::uint64_t _issuedAtNanoseconds, std::uint64_t _expiresAtNanoseconds) const noexcept;
 

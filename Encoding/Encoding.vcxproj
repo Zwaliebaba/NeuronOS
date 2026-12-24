@@ -192,6 +192,7 @@
     <ClCompile Include="SessionCertificate.cpp" />
     <ClCompile Include="SessionContent.cpp" />
     <ClCompile Include="SigningChain.cpp" />
+    <ClCompile Include="StandingCertificate.cpp" />
     <ClCompile Include="DeviceScreen.cpp" />
     <ClCompile Include="Effect.cpp" />
     <ClCompile Include="RuntimeScreenCalls.cpp" />
@@ -262,6 +263,7 @@
     <ClInclude Include="SessionContent.h" />
     <ClInclude Include="SharedLayouts.h" />
     <ClInclude Include="SigningChain.h" />
+    <ClInclude Include="StandingCertificate.h" />
     <ClInclude Include="DeviceScreen.h" />
     <ClInclude Include="Effect.h" />
     <ClInclude Include="RuntimeScreenCalls.h" />

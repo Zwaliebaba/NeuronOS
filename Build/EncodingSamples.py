@@ -30,6 +30,7 @@ KIND_KEY_GROUP, KIND_CERTIFICATE, KIND_TOKEN, KIND_HOSTING, KIND_CALL, KIND_INTE
 KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT, KIND_SESSION = 2, 6, 20, 21, 22
 KIND_APP_MANIFEST = 23
 KIND_MACHINE_SESSION = 42
+KIND_STANDING, KIND_LOCKED_SESSION = 62, 63
 KIND_BACKUP_PERMIT = 46
 KIND_APPROVAL, KIND_WITHDRAWAL = 28, 29
 KIND_INTERFACE, KIND_EXPORT_DECISION, KIND_EFFECT_APPROVAL, KIND_JOURNAL_ENTRY, KIND_SPENDING_TOTAL = 8, 38, 39, 40, 41
@@ -51,7 +52,8 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "BackupRecord", "BackupHead", "BackupQuestion", "BackupAnswer", "BackupBook", "RecoveryNote",
            "RecoveryKeyLocks",
            "EffectOrder", "ExportDecision", "ExportPermit", "EffectApproval", "JournalEntry", "SpendingTotal", "JournalStart", "ToldLocks",
-           "DeviceLockRecord", "LockRequest", "LockResult"]
+           "DeviceLockRecord", "LockRequest", "LockResult",
+           "StandingCertificate", "LockedSessionCertificate", "LockedSessionProof"]
 
 
 def u8(value):
@@ -338,12 +340,12 @@ def broker_records():
   return [
     ("KeysOfDevice", "DeviceKeys", keys + listed([secret(1, 0xC3, 32), secret(2, 0xC4, 128)]) + listed([secret(257, 0xC5, 32)])),
     # A machine's secrets under a lock (ADR-144): whose they are, the machine's signing keys, what a locked broker reads
-    # of the device, the ways in (3 by itself, 4 a stand-in, each with a salt, what it says and the sealed record key), and
+    # of the device, the ways in (1 PIN and chip, 2 a security key, 4 a stand-in, each with a salt, what it says and the sealed record key), and
     # the sealed keys. The sealed bytes here are no cipher's: the layout is what these samples hold.
     ("LockedKeysOfDevice", "DeviceLockRecord",
      u16(3) + u8(2) + name(0xD0) + name(0xC1) + name(0x11) + name(0x12)
-     + listed([u8(3) + name(0x31) + sized(b"") + sized(bytes(range(64))),
-               u8(4) + name(0x30) + sized(b"\x01\x02\x03") + sized(bytes(range(64, 128)))])
+     + listed([u8(1) + name(0x31) + sized(b"") + sized(bytes(range(64))),
+               u8(2) + name(0x30) + sized(b"\x01\x02\x03") + sized(bytes(range(64, 128)))])
      + sized(bytes(range(48)))),
     ("LockedKeysOfMachine", "DeviceLockRecord",
      u16(3) + u8(1) + name(0xD0) + bytes(96) + listed([u8(4) + name(0x30) + sized(b"") + sized(bytes(range(64)))])
@@ -352,7 +354,7 @@ def broker_records():
     # a kind. A standing is 1 no lock, 2 unlocked, 3 locked, and comes with the kinds of the ways in.
     ("AskHowTheLockStands", "LockRequest", VERSION + u8(1)),
     ("AskToUnlock", "LockRequest", VERSION + u8(2) + u8(4) + sized(bytes([0x5E]) * 32)),
-    ("LockIsShut", "LockResult", VERSION + u8(1) + u8(3) + listed([u8(1), u8(4)])),
+    ("LockIsShut", "LockResult", VERSION + u8(1) + u8(3) + listed([u8(1), u8(2)])),
     ("NoLockAtAll", "LockResult", VERSION + u8(1) + u8(1) + listed([])),
     ("LockOpened", "LockResult", VERSION + u8(2)),
     ("Floor", "TimeFloor", VERSION + u64(START + HOUR) + u64(START)),
@@ -798,6 +800,16 @@ def samples():
   found.append(("MachineProof", "SessionProof", None, VERSION + PAIR + sized(b"") + sized(b"") + sized(machine_session) +
                 sized(signature_record(hash_of(KIND_MACHINE_SESSION, machine_session)))))
   found.append(("Introduction", "SessionIntroduction", None, VERSION + u64(7) + u64(9) + sized(proof)))
+  # A locked device (ADR-144): the working key signs for a standing key, and that one for the session key. The proof
+  # begins with version 2, by which it is told from a device's.
+  standing = VERSION + SIGNER + PAIR + LIFETIME
+  locked_session = VERSION + name(0x11) + name(0x13) + name(0xA7) + LIFETIME
+  found.append(("StandingCertificate", "StandingCertificate", KIND_STANDING, standing))
+  found.append(("LockedSessionCertificate", "LockedSessionCertificate", KIND_LOCKED_SESSION, locked_session))
+  found.append(("LockedProof", "LockedSessionProof", None, u16(2) + PAIR + sized(certificate) +
+                sized(signature_record(hash_of(KIND_CERTIFICATE, certificate))) + sized(standing) +
+                sized(signature_record(hash_of(KIND_STANDING, standing))) + sized(locked_session) +
+                sized(signature_record(hash_of(KIND_LOCKED_SESSION, locked_session)))))
 
   items = [(1, KIND_CERTIFICATE, certificate), (2, KIND_TOKEN, tokens()["TokenFromDevice"]), (3, KIND_HOSTING, hosting),
            (4, KIND_APPROVAL, approvals()["MarkNotSensitive"]), (5, KIND_WITHDRAWAL, withdrawals()["TaskIsSensitive"])]

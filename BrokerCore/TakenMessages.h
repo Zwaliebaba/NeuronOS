@@ -61,6 +61,10 @@ enum class Standing : std::uint8_t
     {
     case Session::PeerKind::Device:
       return isBetweenDevices;
+    case Session::PeerKind::Locked:
+      // A locked device of yours: the round of sync and nothing else (ADR-144). Not a call, a key, key events outside
+      // a round, addresses or the recovery key's locks.
+      return std::holds_alternative<Encoding::PeerSync>(_request);
     case Session::PeerKind::Pairing:
       return isOfAPairing;              // and there is such a session only while the person has a pairing open
     case Session::PeerKind::Machine:    // a storage node is asked and asks nothing; an outside system's messages are added with it

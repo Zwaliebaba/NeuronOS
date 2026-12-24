@@ -84,7 +84,9 @@ struct DeviceLockRecord
   Crypto::Hash256 identity{};
   Crypto::Hash256 device{};
   Crypto::Hash256 certificate{};
-  /// In ascending order of kind, then salt; none twice, and at least one.
+  /// In ascending order of kind, then salt; none twice, and at least one. Stand-in's locks alone, or none of them. The
+  /// whole list is part of what the seal covers: a record whose locks were changed, added to or taken from does not
+  /// open, so no lock says anything of a device that whoever sealed its record did not say.
   std::vector<DeviceLock> locks;
   std::vector<std::uint8_t> sealed; // the tag and a DeviceKeys or MachineKeys record
 

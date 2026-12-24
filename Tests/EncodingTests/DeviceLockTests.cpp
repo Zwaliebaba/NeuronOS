@@ -127,8 +127,8 @@ public:
       .identity = Name(0xC1),
       .device = Name(0x11),
       .certificate = Name(0x12),
-      .locks = {{.kind = DeviceLockKind::ByItself, .salt = Name(0x31), .detail = {}, .sealedKey = first},
-                {.kind = DeviceLockKind::StandIn, .salt = SALT, .detail = {1, 2, 3}, .sealedKey = second}},
+      .locks = {{.kind = DeviceLockKind::PinAndChip, .salt = Name(0x31), .detail = {}, .sealedKey = first},
+                {.kind = DeviceLockKind::SecurityKeyAfterPin, .salt = SALT, .detail = {1, 2, 3}, .sealedKey = second}},
       .sealed = sealed};
     RequireSample(SAMPLE_LOCKED_KEYS_OF_DEVICE, device, Encoding::WriteDeviceLockRecord, Encoding::ReadDeviceLockRecord);
     const Encoding::DeviceLockRecord machine{.holds = Encoding::LockedKeys::Machine,
@@ -382,10 +382,10 @@ public:
     const Encoding::RecordKey key = RecordKeyOf(0xA0);
     const auto record = Encoding::SealDeviceKeys(
       MACHINE, KeysOfDevice(), key,
-      {Locked(DeviceLockKind::StandIn, {}, Name(0x31)), Locked(DeviceLockKind::StandIn), Locked(DeviceLockKind::ByItself)});
+      {Locked(DeviceLockKind::ByItself, {}, Name(0x31)), Locked(DeviceLockKind::ByItself), Locked(DeviceLockKind::PinAndChip)});
     Assert::IsTrue(record.has_value());
     Assert::IsTrue(record->locks.size() == 3 && std::ranges::is_sorted(record->locks, Encoding::IsDeviceLockBefore));
-    Assert::IsTrue(record->locks.front().kind == DeviceLockKind::ByItself);
+    Assert::IsTrue(record->locks.front().kind == DeviceLockKind::PinAndChip);
 
     Assert::IsFalse(Encoding::SealDeviceKeys(MACHINE, KeysOfDevice(), key, {}).has_value(), L"sealed with no way in");
     Assert::IsFalse(Encoding::SealDeviceKeys(MACHINE, KeysOfDevice(), key, {Locked(), Locked()}).has_value(), L"one lock twice");
@@ -395,6 +395,60 @@ public:
     Assert::IsFalse(Encoding::SealDeviceKeys(MACHINE, keys, key, {Locked()}).has_value(), L"keys no record holds");
   }
 
+  TEST_METHOD(TheListOfLocksIsUnderTheRecordsSeal)
+  {
+    // Whoever writes to the disk of a locked device has no key, and can still write a lock: one that opens for nobody,
+    // or one around a key of their own. Either would say something of the device that is not so, such as that its lock
+    // is a test's (the review's finding 17). So a record whose list of locks is not the one it was sealed with does not
+    // open, under the right record key either.
+    const Encoding::RecordKey key = RecordKeyOf(0xA0);
+    const auto sealed = Encoding::SealDeviceKeys(MACHINE, KeysOfDevice(), key,
+                                                 {Locked(DeviceLockKind::PinAndChip), Locked(DeviceLockKind::SecurityKeyAfterPin)});
+    Assert::IsTrue(sealed.has_value() && Encoding::OpenDeviceKeys(*sealed, key).has_value());
+
+    Encoding::DeviceLockRecord changed = *sealed;
+    changed.locks.push_back(Locked(DeviceLockKind::ByItself));
+    Assert::IsFalse(Encoding::OpenDeviceKeys(changed, key).has_value(), L"opened with a lock that was added");
+    changed = *sealed;
+    changed.locks.pop_back();
+    Assert::IsFalse(Encoding::OpenDeviceKeys(changed, key).has_value(), L"opened with a lock taken away");
+    changed = *sealed;
+    changed.locks.back().kind = DeviceLockKind::ByItself;
+    Assert::IsFalse(Encoding::OpenDeviceKeys(changed, key).has_value(), L"opened with a lock of another kind");
+    changed = *sealed;
+    changed.locks.front().salt[0] ^= 1u;
+    Assert::IsFalse(Encoding::OpenDeviceKeys(changed, key).has_value(), L"opened with another salt");
+    changed = *sealed;
+    changed.locks.front().detail.push_back(1);
+    Assert::IsFalse(Encoding::OpenDeviceKeys(changed, key).has_value(), L"opened with another detail");
+    changed = *sealed;
+    changed.locks.front().sealedKey[5] ^= 1u;
+    Assert::IsFalse(Encoding::OpenDeviceKeys(changed, key).has_value(), L"opened with another sealed key");
+    // The same for a machine's record.
+    const auto machine = Encoding::SealMachineKeys(MACHINE, KeysOfMachine(), key, {Locked(DeviceLockKind::PinAndChip)});
+    Assert::IsTrue(machine.has_value() && Encoding::OpenMachineKeys(*machine, key).has_value());
+    changed = *machine;
+    changed.locks.push_back(Locked(DeviceLockKind::SecurityKeyAfterPin));
+    Assert::IsFalse(Encoding::OpenMachineKeys(changed, key).has_value());
+  }
+
+  TEST_METHOD(ARecordHasTheLocksOfATestAloneOrNoneOfThem)
+  {
+    // A record key that ever stood under a stand-in's lock is known to whoever kept a copy (the review's finding 18).
+    const Encoding::RecordKey key = RecordKeyOf(0xA0);
+    Assert::IsTrue(Encoding::SealDeviceKeys(MACHINE, KeysOfDevice(), key,
+                                            {Locked(DeviceLockKind::StandIn), Locked(DeviceLockKind::StandIn, {}, Name(0x31))})
+                     .has_value());
+    for (const DeviceLockKind kind : {DeviceLockKind::PinAndChip, DeviceLockKind::SecurityKeyAfterPin, DeviceLockKind::ByItself})
+    {
+      Assert::IsFalse(Encoding::SealDeviceKeys(MACHINE, KeysOfDevice(), key, {Locked(DeviceLockKind::StandIn), Locked(kind)}).has_value(),
+                      L"a real lock beside a stand-in's");
+    }
+    Encoding::DeviceLockRecord mixed = SealedDevice();
+    mixed.locks.insert(mixed.locks.begin(), Locked(DeviceLockKind::PinAndChip));
+    RequireFault(EncodingFault::Contradiction, Encoding::WriteDeviceLockRecord(mixed));
+  }
+
   TEST_METHOD(TheDeskWhereADeviceIsUnlocked)
   {
     RequireSample(SAMPLE_ASK_HOW_THE_LOCK_STANDS, Encoding::LockRequest{Encoding::AskLockState{}}, Encoding::WriteLockRequest,
@@ -402,10 +456,11 @@ public:
     RequireSample(SAMPLE_ASK_TO_UNLOCK,
                   Encoding::LockRequest{Encoding::AskUnlock{.kind = DeviceLockKind::StandIn, .secret = Bytes(32, 0x5E)}},
                   Encoding::WriteLockRequest, Encoding::ReadLockRequest);
-    RequireSample(SAMPLE_LOCK_IS_SHUT,
-                  Encoding::LockResult{Encoding::LockStateShown{.standing = Encoding::LockStanding::Locked,
-                                                                .waysIn = {DeviceLockKind::PinAndChip, DeviceLockKind::StandIn}}},
-                  Encoding::WriteLockResult, Encoding::ReadLockResult);
+    RequireSample(
+      SAMPLE_LOCK_IS_SHUT,
+      Encoding::LockResult{Encoding::LockStateShown{.standing = Encoding::LockStanding::Locked,
+                                                    .waysIn = {DeviceLockKind::PinAndChip, DeviceLockKind::SecurityKeyAfterPin}}},
+      Encoding::WriteLockResult, Encoding::ReadLockResult);
     RequireSample(SAMPLE_NO_LOCK_AT_ALL,
                   Encoding::LockResult{Encoding::LockStateShown{.standing = Encoding::LockStanding::NoLock, .waysIn = {}}},
                   Encoding::WriteLockResult, Encoding::ReadLockResult);

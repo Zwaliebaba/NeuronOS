@@ -4,9 +4,12 @@
 // broker believes nothing in it, and a development tool's inbox stands in for the screen.
 #include "pch.h"
 #include "BrokerCore/ServingParts.h"
+#include "Encoding/DeviceLock.h"
+#include "Encoding/LockDesk.h"
 #include "Encoding/OwnerRequest.h"
 #include "Tests/BrokerCoreTests/Household.h"
 #include "Tests/BrokerCoreTests/Machine.h"
+#include "Tests/BrokerCoreTests/UnderLock.h"
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
@@ -366,6 +369,49 @@ public:
     Assert::IsFalse(desk.machine.RunUntil([&desk, number] { return desk.Store().Number() != number; }, 10 * SECOND));
     Assert::IsTrue(kept == desk.Store().brokerValues[Encoding::KEPT_OWNER_OUTBOX]);
     Assert::IsFalse(desk.Store().isBroken);
+  }
+
+  /// Whoever has the disk for a minute can add a lock to a record that doesn't cover its locks. It opens nothing. But one of
+  /// kind 4 makes the device one of a test, and then what lies in the inbox is done in the owner's name.
+  TEST_METHOD(ReviewALockThatSomebodyAddedMakesNoDeviceOneOfATest)
+  {
+    Desk desk(LAPTOP);
+    const Hash256 center = desk.house.devices[CENTER].name;
+    std::array<std::uint8_t, Encoding::DEVICE_LOCK_SECRET_BYTES> secret{};
+    secret.fill(0x5E);
+    Bytes& kept = desk.Store().brokerValues.at(Encoding::KEPT_DEVICE_KEYS);
+    const auto keys = Encoding::ReadDeviceKeys(kept);
+    const Hash256 machine = Held(BrokerCore::MachineNameOf(keys->deviceKeys));
+    std::vector<Encoding::DeviceLock> locks;
+    locks.push_back(
+      *Encoding::MakeDeviceLock(machine, Encoding::DeviceLockKind::PinAndChip, Filled(0x4C), {}, secret, RecordKeyOfTheTests()));
+    auto record = *Encoding::SealDeviceKeys(machine, *keys, RecordKeyOfTheTests(), std::move(locks));
+
+    // From here on without a secret: a lock that opens for nobody, and a wish.
+    record.locks.push_back({.kind = Encoding::DeviceLockKind::StandIn,
+                            .salt = Filled(1),
+                            .detail = {},
+                            .sealedKey = Bytes(Encoding::DEVICE_LOCK_SEALED_KEY_BYTES)});
+    // A stand-in's lock beside a real one is no record at all (finding 18), so no broker reads it. A lock of another
+    // kind beside it is one, and then the record no longer opens: its seal covers the list of locks (finding 17).
+    Assert::IsFalse(Encoding::WriteDeviceLockRecord(record).has_value());
+    record.locks.back().kind = Encoding::DeviceLockKind::ByItself;
+    kept = *Encoding::WriteDeviceLockRecord(record);
+    desk.Store().brokerValues[Encoding::KEPT_OWNER_INBOX] =
+      *Encoding::WriteOwnerInbox({.requests = {{.number = 1, .record = Desk::Request(Encoding::AskSuspend{center})}}});
+
+    desk.machine.Start();
+    Assert::IsTrue(desk.machine.RunUntil([&desk] { return desk.machine.HasSaid("this machine is locked"); }));
+    const Encoding::AskUnlock unlock{.kind = Encoding::DeviceLockKind::PinAndChip, .secret = {secret.begin(), secret.end()}};
+    const Bytes request = *Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Lock, .body = *Encoding::WriteLockRequest(unlock)});
+    // Whether this unlocks the device or refuses the record that somebody changed is the build's to choose.
+    static_cast<void>(desk.machine.Ask(0, Encoding::OwnerAsks{request}));
+    static_cast<void>(desk.machine.RunUntil([&desk] { return desk.machine.At(0).exitStatus.has_value(); }, 10 * SECOND));
+    Assert::IsTrue(desk.machine.At(0).exitStatus == BrokerCore::EXIT_NOT_STARTED, L"a record that somebody changed was served");
+    static_cast<void>(
+      desk.machine.RunUntil([&desk] { return desk.Store().brokerValues.contains(Encoding::KEPT_OWNER_OUTBOX); }, 10 * SECOND));
+    Assert::IsFalse(desk.Store().brokerValues.contains(Encoding::KEPT_OWNER_OUTBOX),
+                    L"a wish that nobody at this device had was carried out in the owner's name");
   }
 };
 

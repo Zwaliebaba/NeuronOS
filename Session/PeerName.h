@@ -33,7 +33,11 @@ enum class PeerKind : std::uint8_t
   Lifted = 5,
   /// At a device: whoever answers the one dial to the address its person typed to add a storage node (ADR-131). The
   /// device can't name it, so its name there is all zeros, and it takes nothing from it. No other dial gives this kind.
-  Introduced = 6
+  Introduced = 6,
+  /// A device of yours that is locked (ADR-144), named as a device is. It has shown a standing key, which whoever has
+  /// the machine has too: so it is sent and gives what sync carries, sealed or signed, and nothing it says is believed.
+  /// No code that asks which device signed something is handed a peer of this kind.
+  Locked = 8
 };
 
 struct PeerName
@@ -86,6 +90,14 @@ inline constexpr std::size_t REQUESTS_PER_LIFTED_MAX = 2;
 inline constexpr std::size_t LIFTED_OUTGOING_BYTES_MAX = std::size_t{4} * 1024 * 1024;
 inline constexpr std::size_t LIFTED_INCOMING_BYTES_MAX = std::size_t{64} * 1024;
 
+// A locked device of yours syncs and does nothing else. It has room of its own, so that a thief with a locked machine
+// never pushes out a device, and one such machine has one connection and a second while the first is lost.
+inline constexpr std::size_t LOCKED_CONNECTIONS_MAX = 16;
+inline constexpr std::size_t CONNECTIONS_PER_LOCKED_MAX = 2;
+inline constexpr std::size_t REQUESTS_PER_LOCKED_MAX = 8;
+inline constexpr std::size_t LOCKED_OUTGOING_BYTES_MAX = std::size_t{32} * 1024 * 1024;
+inline constexpr std::size_t LOCKED_INCOMING_BYTES_MAX = std::size_t{32} * 1024 * 1024;
+
 // A reader at a storage node is a stranger until its permission was taken, so there is room for few. What it is sent is
 // a backup, piece by piece; what it sends is a permission and names.
 inline constexpr std::size_t READER_CONNECTIONS_MAX = 8;
@@ -136,6 +148,12 @@ inline constexpr std::size_t INTRODUCED_INCOMING_BYTES_MAX = std::size_t{64} * 1
             .requestsPerPeerMax = REQUESTS_PER_LIFTED_MAX,
             .outgoingBytesMax = LIFTED_OUTGOING_BYTES_MAX,
             .incomingBytesMax = LIFTED_INCOMING_BYTES_MAX};
+  case PeerKind::Locked:
+    return {.connectionsMax = LOCKED_CONNECTIONS_MAX,
+            .connectionsPerPeerMax = CONNECTIONS_PER_LOCKED_MAX,
+            .requestsPerPeerMax = REQUESTS_PER_LOCKED_MAX,
+            .outgoingBytesMax = LOCKED_OUTGOING_BYTES_MAX,
+            .incomingBytesMax = LOCKED_INCOMING_BYTES_MAX};
   case PeerKind::Introduced:
     return {.connectionsMax = INTRODUCED_CONNECTIONS_MAX,
             .connectionsPerPeerMax = CONNECTIONS_PER_INTRODUCED_MAX,
