@@ -32,6 +32,10 @@ using Views::ShownState;
 using Views::StateKind;
 
 constexpr std::uint64_t RETRY_NANOSECONDS = 5'000'000'000;
+/// How soon the backup is asked about again: while one is made, after the person asked for something, and otherwise.
+constexpr std::uint64_t BACKUP_RUNNING_NANOSECONDS = 2'000'000'000;
+constexpr std::uint64_t BACKUP_SOON_NANOSECONDS = 500'000'000;
+constexpr std::uint64_t BACKUP_RESTING_NANOSECONDS = 60'000'000'000;
 constexpr std::uint64_t DAY_NANOSECONDS = std::uint64_t{24} * 3600 * 1'000'000'000;
 /// How long an object may run on a device by one decision, or on a node by one approval. The person sees the day.
 constexpr std::uint64_t HOSTED_NANOSECONDS = 30 * DAY_NANOSECONDS;
@@ -76,6 +80,10 @@ template <class Results, class Answer> [[nodiscard]] Results* DoneIn(std::option
   default:
     break;
   }
+  if (_outcome == PCode::Outcome::Busy)
+  {
+    return "This device is busy with that now. Try again in a moment.";
+  }
   if (_outcome == PCode::Outcome::TimedOut)
   {
     return "No answer came. Look whether it was done before you ask again.";
@@ -109,11 +117,13 @@ void WorkspaceHost::OnScreen(const Moment& _now) noexcept
     AskDevices();
     List();
   }
+  AskHowBackupStands();
 }
 
 void WorkspaceHost::OnScreenGone() noexcept
 {
   m_hasScreen = false;
+  m_backupAtNanoseconds = 0;
   // Nobody can see it any more, so it is not answered.
   m_question.reset();
   m_view.CloseApp();
@@ -261,6 +271,10 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
 {
   m_calls.SetNow(_now);
   m_reader.OnTime();
+  if (m_backupAtNanoseconds != 0 && m_backupAtNanoseconds <= _now.monotonicNanoseconds)
+  {
+    AskHowBackupStands();
+  }
   if (m_retryAtNanoseconds != 0 && m_retryAtNanoseconds <= _now.monotonicNanoseconds)
   {
     m_retryAtNanoseconds = 0;
@@ -279,8 +293,12 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
 
 std::uint64_t WorkspaceHost::NextDeadlineNanoseconds() const noexcept
 {
-  const std::uint64_t reader = m_reader.NextDeadlineNanoseconds();
-  return m_retryAtNanoseconds == 0 ? reader : std::min(reader, m_retryAtNanoseconds);
+  std::uint64_t next = m_reader.NextDeadlineNanoseconds();
+  for (const std::uint64_t at : {m_retryAtNanoseconds, m_backupAtNanoseconds})
+  {
+    next = at == 0 ? next : std::min(next, at);
+  }
+  return next;
 }
 
 std::vector<Output> WorkspaceHost::TakeOutputs() noexcept
@@ -291,50 +309,50 @@ std::vector<Output> WorkspaceHost::TakeOutputs() noexcept
 
 // ── What there is ──
 
+void WorkspaceHost::AskDesk(Encoding::OwnerDesk _desk, std::vector<std::uint8_t> _body,
+                            std::function<void(const Encoding::OwnerAnswer&)> _then) noexcept
+{
+  const auto request = Encoding::WriteOwnerRequest({.desk = _desk, .body = std::move(_body)});
+  m_calls.AskBroker(Encoding::OwnerAsks{.request = request.value_or(std::vector<std::uint8_t>{})},
+                    [then = std::move(_then)](std::optional<Encoding::RuntimeToBrokerAnswer>&& _answer)
+                    {
+                      const auto* carried = DoneIn<Encoding::OwnerAnswered>(_answer);
+                      const auto answer = carried != nullptr ? Encoding::ReadOwnerAnswer(carried->answer)
+                                                             : std::unexpected(Encoding::EncodingFault::Truncated);
+                      then(answer.value_or(Encoding::OwnerAnswer{.outcome = _answer ? _answer->outcome : PCode::Outcome::TimedOut,
+                                                                 .detail = _answer ? _answer->detail : 0,
+                                                                 .body = {}}));
+                    });
+}
+
 void WorkspaceHost::AskIdentity(const Encoding::IdentityRequest& _request, OnIdentity _then) noexcept
 {
-  const auto body = Encoding::WriteIdentityRequest(_request);
-  const auto request =
-    Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Identity, .body = body.value_or(std::vector<std::uint8_t>{})});
-  m_calls.AskBroker(
-    Encoding::OwnerAsks{.request = request.value_or(std::vector<std::uint8_t>{})},
-    [then = std::move(_then)](std::optional<Encoding::RuntimeToBrokerAnswer>&& _answer)
-    {
-      const auto* carried = DoneIn<Encoding::OwnerAnswered>(_answer);
-      const auto answer =
-        carried != nullptr ? Encoding::ReadOwnerAnswer(carried->answer) : std::unexpected(Encoding::EncodingFault::Truncated);
-      if (!answer)
-      {
-        then({.outcome = _answer ? _answer->outcome : PCode::Outcome::TimedOut, .detail = _answer ? _answer->detail : 0, .body = {}},
-             nullptr);
-        return;
-      }
-      const auto result = Encoding::ReadIdentityResult(answer->body);
-      then(*answer, answer->outcome == PCode::Outcome::Done && result ? &*result : nullptr);
-    });
+  AskDesk(Encoding::OwnerDesk::Identity, Encoding::WriteIdentityRequest(_request).value_or(std::vector<std::uint8_t>{}),
+          [then = std::move(_then)](const Encoding::OwnerAnswer& _answer)
+          {
+            const auto result = Encoding::ReadIdentityResult(_answer.body);
+            then(_answer, _answer.outcome == PCode::Outcome::Done && result ? &*result : nullptr);
+          });
 }
 
 void WorkspaceHost::AskTask(const Encoding::TaskRequest& _request, OnTask _then) noexcept
 {
-  const auto body = Encoding::WriteTaskRequest(_request);
-  const auto request =
-    Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Tasks, .body = body.value_or(std::vector<std::uint8_t>{})});
-  m_calls.AskBroker(
-    Encoding::OwnerAsks{.request = request.value_or(std::vector<std::uint8_t>{})},
-    [then = std::move(_then)](std::optional<Encoding::RuntimeToBrokerAnswer>&& _answer)
-    {
-      const auto* carried = DoneIn<Encoding::OwnerAnswered>(_answer);
-      const auto answer =
-        carried != nullptr ? Encoding::ReadOwnerAnswer(carried->answer) : std::unexpected(Encoding::EncodingFault::Truncated);
-      if (!answer)
-      {
-        then({.outcome = _answer ? _answer->outcome : PCode::Outcome::TimedOut, .detail = _answer ? _answer->detail : 0, .body = {}},
-             nullptr);
-        return;
-      }
-      const auto result = Encoding::ReadTaskAnswer(answer->body);
-      then(*answer, answer->outcome == PCode::Outcome::Done && result ? &*result : nullptr);
-    });
+  AskDesk(Encoding::OwnerDesk::Tasks, Encoding::WriteTaskRequest(_request).value_or(std::vector<std::uint8_t>{}),
+          [then = std::move(_then)](const Encoding::OwnerAnswer& _answer)
+          {
+            const auto result = Encoding::ReadTaskAnswer(_answer.body);
+            then(_answer, _answer.outcome == PCode::Outcome::Done && result ? &*result : nullptr);
+          });
+}
+
+void WorkspaceHost::AskBackup(const Encoding::BackupRequest& _request, OnBackup _then) noexcept
+{
+  AskDesk(Encoding::OwnerDesk::Backup, Encoding::WriteBackupRequest(_request).value_or(std::vector<std::uint8_t>{}),
+          [then = std::move(_then)](const Encoding::OwnerAnswer& _answer)
+          {
+            const auto result = Encoding::ReadBackupResult(_answer.body);
+            then(_answer, _answer.outcome == PCode::Outcome::Done && result ? &*result : nullptr);
+          });
 }
 
 void WorkspaceHost::AskDevices() noexcept
@@ -371,6 +389,44 @@ void WorkspaceHost::AskDevices() noexcept
                   AskDevices();
                 }
               });
+}
+
+void WorkspaceHost::AskHowBackupStandsAfter(std::uint64_t _nanoseconds) noexcept
+{
+  if (!m_hasScreen)
+  {
+    m_backupAtNanoseconds = 0;
+    return;
+  }
+  const std::uint64_t at = m_calls.Now().monotonicNanoseconds + _nanoseconds;
+  m_backupAtNanoseconds = m_backupAtNanoseconds == 0 ? at : std::min(at, m_backupAtNanoseconds);
+}
+
+void WorkspaceHost::AskHowBackupStands() noexcept
+{
+  m_backupAtNanoseconds = 0;
+  if (std::exchange(m_isAskingBackup, true))
+  {
+    return;
+  }
+  AskBackup(Encoding::AskBackupState{},
+            [this](const Encoding::OwnerAnswer& /*answer*/, const Encoding::BackupResult* _result)
+            {
+              m_isAskingBackup = false;
+              const auto* state = _result != nullptr ? std::get_if<Encoding::BackupState>(_result) : nullptr;
+              if (state == nullptr)
+              {
+                AskHowBackupStandsAfter(RETRY_NANOSECONDS);
+                return;
+              }
+              AskHowBackupStandsAfter(state->standing == Encoding::BackupStanding::Running ? BACKUP_RUNNING_NANOSECONDS
+                                                                                           : BACKUP_RESTING_NANOSECONDS);
+              if (m_backup != *state)
+              {
+                m_backup = *state;
+                Gather();
+              }
+            });
 }
 
 void WorkspaceHost::List() noexcept
@@ -812,6 +868,21 @@ void WorkspaceHost::Gather() noexcept
       {
         one.states.push_back({.kind = StateKind::Suspended});
       }
+      if (device.isThisDevice && device.role == Encoding::DeviceRole::Home && !device.isRemoved && m_backup)
+      {
+        one.states.push_back({.kind = StateKind::BackupAge, .timeNanoseconds = m_backup->doneAtNanoseconds});
+        if (m_backup->standing == Encoding::BackupStanding::Failed)
+        {
+          one.states.push_back({.kind = StateKind::BackupFailed});
+        }
+        shown.backup = Views::ShownBackup{
+          .nodes = {}, .standing = m_backup->standing, .trouble = m_backup->trouble, .doneAtNanoseconds = m_backup->doneAtNanoseconds};
+        for (const Encoding::NamedNode& node : m_backup->nodes)
+        {
+          shown.backup->nodes.push_back(
+            {.node = Encoding::NameOf(node.keys).value_or(Crypto::Hash256{}), .role = node.role, .address = node.address});
+        }
+      }
       shown.devices.push_back(std::move(one));
     }
     shown.rootKeys = m_devices->rootKeys;
@@ -1240,6 +1311,24 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
       AskAboutTasks();
     };
   };
+  const auto finishBackup = [this](std::string _words)
+  {
+    return [this, words = std::move(_words)](const Encoding::OwnerAnswer& _answer, const Encoding::BackupResult* _result)
+    {
+      if (_result == nullptr)
+      {
+        SayRefused(_answer.outcome, _answer.detail);
+      }
+      else
+      {
+        m_view.Say(words, false);
+        m_isDirty = true;
+      }
+      // Either way: what was refused may be so because it stands otherwise by now.
+      // A backup begins a moment after it was asked for.
+      AskHowBackupStandsAfter(BACKUP_SOON_NANOSECONDS);
+    };
+  };
   if (const auto* create = std::get_if<Views::CreateTaskWish>(&_wish))
   {
     CreateTask(create->goal);
@@ -1326,6 +1415,16 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   else if (const auto* remove = std::get_if<Views::RemoveWish>(&_wish))
   {
     PrepareEvent(Encoding::RemoveWish{.device = remove->device, .isInherited = true, .keeps = {}});
+  }
+  else if (std::holds_alternative<Views::BackUpNowWish>(_wish))
+  {
+    AskBackup(Encoding::AskBackUpNow{}, finishBackup("A backup begins now."));
+  }
+  else if (const auto* forget = std::get_if<Views::ForgetNodeWish>(&_wish))
+  {
+    const Encoding::AskForgetNode request{.node = forget->node};
+    Ask(Views::TextOfForgetting(request, m_shown),
+        [this, request, finishBackup] { AskBackup(request, finishBackup("Nothing new goes to that node.")); });
   }
 }
 

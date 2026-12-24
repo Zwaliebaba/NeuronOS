@@ -119,6 +119,17 @@ public:
 
   // ── What happens to them ──
 
+  /// Puts records into the empty store of a machine that was never started.
+  void WriteRecords(Side _side, const std::vector<std::vector<std::uint8_t>>& _records)
+  {
+    const auto process = m_simulation.Launch(Of(_side).machine, "Fixture", "");
+    Platform::Port& port = m_simulation.PortOf(process);
+    const std::vector<std::uint8_t> installation(INSTALLATION.begin(), INSTALLATION.end());
+    Assert::IsTrue(port.OpenInstallation(installation).has_value());
+    Assert::IsTrue(FixtureCore::WriteStore(port, _records, 30 * SECOND).has_value(), L"the fixture must be written");
+    m_simulation.Crash(process);
+  }
+
   void Launch(Side _side)
   {
     constexpr std::array<std::string_view, 3> ARGUMENTS{"--installation home --address 10.0.0.1:4100 --peer 10.0.0.2:4200",
@@ -352,13 +363,7 @@ private:
 
   void WriteFixture(Side _side)
   {
-    const auto process = m_simulation.Launch(Of(_side).machine, "Fixture", "");
-    Platform::Port& port = m_simulation.PortOf(process);
-    const std::vector<std::uint8_t> installation(INSTALLATION.begin(), INSTALLATION.end());
-    Assert::IsTrue(port.OpenInstallation(installation).has_value());
-    const auto& records = _side == Side::Center ? m_fixture.centerRecords : m_fixture.edgeRecords;
-    Assert::IsTrue(FixtureCore::WriteStore(port, records, 30 * SECOND).has_value(), L"the fixture must be written");
-    m_simulation.Crash(process);
+    WriteRecords(_side, _side == Side::Center ? m_fixture.centerRecords : m_fixture.edgeRecords);
   }
 
   [[nodiscard]] Installation& Of(Side _side)
