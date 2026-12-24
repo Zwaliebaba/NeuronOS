@@ -49,7 +49,7 @@ inline constexpr std::size_t INSTANCE_COUNT_MAX = 256;
 static_assert(INSTANCE_COUNT_MAX <= Platform::PROCESS_PLACE_MAX, "each instance that runs has a place of its own (ADR-142)");
 
 /// How long the door stays shut after the one before it (ADR-142). It is kept here so that a runtime that is started again,
-/// or that somebody has taken over, can't have one open all the time.
+/// or that somebody has taken over, can't have one open without a break.
 inline constexpr std::uint64_t BETWEEN_DOORS_NANOSECONDS = 10'000'000'000;
 /// How long Intake may be there: the five minutes of its door, and time to hand over what came.
 inline constexpr std::uint64_t INTAKE_NANOSECONDS = 360'000'000'000;

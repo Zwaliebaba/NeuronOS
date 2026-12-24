@@ -220,7 +220,7 @@ void AppSurvey::EndApp(bool _isRead) noexcept
   const std::unique_ptr<Reading> ended = std::move(m_reading);
   Reading& reading = *ended;
   SurveyedApp& app = reading.app;
-  if (!_isRead || reading.history.IsUndecided())
+  if (!_isRead || reading.history.RestsOnUndecided() || (app.versions.empty() && reading.history.IsUndecided()))
   {
     ++m_found.unreadCount;
   }

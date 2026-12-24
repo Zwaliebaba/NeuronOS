@@ -763,6 +763,97 @@ public:
     bench.Approve();
     Assert::IsTrue(bench.published.size() == 1 && bench.intake == intake);
   }
+
+  /// A home device that was taken over can write a version that names a certificate nobody ever made. The broker says of it
+  /// that it can't judge it yet, and goes on saying so once the device is removed (BrokerCoreTests/AuthorityTests).
+  static void WriteWhatNobodyCanJudge(Bench& _bench, const Hash256& _app)
+  {
+    auto& object = _bench.world.objects.at(_app);
+    const std::vector<Hash256> heads = object.heads;
+    object.heads = {_app}; // it follows the creation, beside every true version
+    _bench.world.Republish(_app);
+    const Hash256 change = Crypto::HashOf(Crypto::HashKind::Change, object.versions.back().change);
+    _bench.world.verdicts[change] = Encoding::ChangeVerdict::NotYet;
+    object.heads = heads;
+  }
+
+  TEST_METHOD(AChangeNobodyCanJudgeKeepsNoNewVersionOut)
+  {
+    Bench bench;
+    bench.Publish({});
+    const Hash256 app = bench.published.front().first;
+    WriteWhatNobodyCanJudge(bench, app);
+    bench.Bring({.version = 2});
+    Assert::AreEqual(std::size_t{0}, bench.Asked().unreadAppCount);
+    Assert::IsTrue(bench.Asked().app == app, L"it is a version of the app that is there, and no new one");
+    bench.Approve();
+    Assert::IsTrue(bench.published.back() == std::pair(app, false));
+  }
+
+  TEST_METHOD(AChangeNobodyCanJudgeKeepsTheVersionBeforeOffered)
+  {
+    Bench bench;
+    bench.Publish({});
+    const Hash256 app = bench.published.front().first;
+    const Hash256 first = bench.world.objects.at(app).heads.front();
+    bench.Publish({.version = 2});
+    WriteWhatNobodyCanJudge(bench, app);
+    bench.desk.OfferStored(app, first, TASK);
+    bench.Run();
+    Assert::IsTrue(bench.Asked().app == app && bench.Asked().isFromStore);
+  }
+
+  TEST_METHOD(AVersionThatRestsOnOneNotJudgedYetLeavesTheAppUnread)
+  {
+    Bench bench;
+    bench.Publish({});
+    const Hash256 app = bench.published.front().first;
+    bench.world.verdicts[bench.world.objects.at(app).heads.front()] = Encoding::ChangeVerdict::NotYet;
+    bench.world.Republish(app); // admitted, and follows the one that isn't yet: whose the app is can't be said
+    bench.Bring({.version = 2});
+    Assert::IsTrue(!bench.Asked().app && bench.Asked().unreadAppCount == 1);
+  }
+
+  TEST_METHOD(BothOfTwoThatAreTheSameAppCanGetTheNewVersion)
+  {
+    Bench bench;
+    bench.Publish({});
+    const Hash256 first = bench.published.front().first;
+    const Creation twin = CreationOf(210, bench.world.objects.at(first).created);
+    bench.world.AddObject(twin);
+    bench.world.CopyVersion(first, twin.name);
+    bench.Publish({.version = 2});
+    const Hash256 done = bench.published.back().first;
+    const Hash256 other = done == first ? twin.name : first;
+
+    // The other one still runs the old version, and is the only one left to offer it to.
+    bench.Bring({.version = 2});
+    Assert::IsTrue(bench.Asked().app == other && bench.Asked().candidates.size() == 1);
+    bench.desk.Pick(other);
+    bench.Run();
+    Assert::IsTrue(bench.desk.Shown().step == PackageStep::Arrived && bench.Asked().app == other);
+    bench.Approve();
+    Assert::IsTrue(bench.published.back() == std::pair(other, false));
+
+    bench.Bring({.version = 2});
+    bench.RequireEnd(PackageEnd::AlreadyNewest);
+  }
+
+  TEST_METHOD(ALostAnswerDoesNotOfferTheVersionToTheOtherOfTwo)
+  {
+    Bench bench;
+    bench.Publish({});
+    const Hash256 first = bench.published.front().first;
+    const Creation twin = CreationOf(210, bench.world.objects.at(first).created);
+    bench.world.AddObject(twin);
+    bench.world.CopyVersion(first, twin.name);
+    bench.Bring({.version = 2});
+    const auto meant = bench.Asked().app;
+    bench.isCommitAnswerLost = true;
+    bench.Approve();
+    Assert::IsTrue(bench.published.size() == 2 && bench.published.back().first == meant);
+    Assert::IsTrue(bench.desk.Shown().step == PackageStep::Published);
+  }
 };
 
 } // namespace Neuron::RuntimeServiceCoreTests

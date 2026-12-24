@@ -338,12 +338,14 @@ void PackageDesk::Judge(std::function<void(std::expected<Views::PackageFacts, Pa
         m_judgeAtNanoseconds = m_calls.Now().monotonicNanoseconds + RETRY_NANOSECONDS;
         return;
       }
-      auto facts = FactsOf(m_held->package, m_held->wish, *_apps, m_known, m_host.objectsOf);
-      if (!facts && facts.error() == PackageEnd::AlreadyNewest && m_held->wasCommitAsked)
+      if (m_held->wasCommitAsked &&
+          std::ranges::any_of(_apps->apps, [this](const SurveyedApp& _app)
+                              { return _app.app == m_commit.object && HasAsNewest(_app, m_held->package.number); }))
       {
         Finish(); // no answer had come, and it was written all the same
         return;
       }
+      auto facts = FactsOf(m_held->package, m_held->wish, *_apps, m_known, m_host.objectsOf);
       const auto then = std::move(m_afterJudging);
       then(std::move(facts));
     });

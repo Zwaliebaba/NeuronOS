@@ -46,6 +46,7 @@ struct StoredAppVersion
 {
   AppVersion place;                 // what it is and what it follows
   bool isOfThisApp = false;         // the change writes this app and no other object
+  bool isUndecided = false;         // this device can't judge it yet
   bool isAsSigned = false;          // and the manifest beside it is the one it names
   std::uint32_t contentVersion = 0; // zero where this build can't read the manifest
   std::vector<Encoding::ManifestChunk> chunks;
@@ -74,6 +75,10 @@ public:
   [[nodiscard]] std::vector<AppVersion> Places() const noexcept;
   /// Whether there is one that this device can't judge yet, and that may count later.
   [[nodiscard]] bool IsUndecided() const noexcept;
+  /// Whether one that counts comes after one that this device can't judge yet, so that the order of those that count is not
+  /// known. One that stands beside them says nothing of them, and may never be judged: a device that was taken over can
+  /// write a change that names a certificate nobody ever made.
+  [[nodiscard]] bool RestsOnUndecided() const noexcept;
 
 private:
   enum class Step : std::uint8_t
