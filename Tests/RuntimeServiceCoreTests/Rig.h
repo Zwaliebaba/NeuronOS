@@ -62,6 +62,11 @@ public:
   /// The store tells the runtime something, as it does when another device's word arrives.
   void TellFromStore(const Encoding::StoreToRuntime& _told);
 
+  /// The core that runs now.
+  [[nodiscard]] RuntimeServiceCore::RuntimeCore& Core() noexcept
+  {
+    return *m_core;
+  }
   [[nodiscard]] std::uint64_t NowNanoseconds() const noexcept
   {
     return m_now;

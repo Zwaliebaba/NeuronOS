@@ -131,6 +131,8 @@ public:
   [[nodiscard]] std::size_t OutgoingBytes() const noexcept;
   /// The room taken for messages that are half there.
   [[nodiscard]] std::size_t HeldBytes() const noexcept;
+  /// What the path's round trip takes (Session/PathEstimate.h).
+  [[nodiscard]] std::optional<std::uint64_t> SmoothedRoundTripNanoseconds() const noexcept;
 
 private:
   struct Request

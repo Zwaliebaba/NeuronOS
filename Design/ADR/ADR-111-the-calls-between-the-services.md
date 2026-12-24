@@ -123,7 +123,8 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
   out from these and not stated, so that nobody believes one that was only stated.
 - *Kept value*: name; bytes. *Set* values are in the order of their names.
 - *Served intent*: intent, name; caller, principal; fingerprint, name; its end, time; the reply, bytes.
-- *Host*: device, name; role, as in a key event; for a node its place; this device, flag; reachable, flag.
+- *Host*: device, name; role, as in a key event; for a node its place; this device, flag; reachable, flag;
+  optionally the latency there and back that its session measures, eight bytes, in microseconds.
 - *Refusal*: heads, a list of names; optionally the served intent that was known; optionally the chain's end, link.
 - *Handle in*: the provision's index, four bytes; the handle, eight bytes, never zero; the protocol's state, one byte.
 

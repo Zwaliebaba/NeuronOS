@@ -13,6 +13,7 @@
 
 #include "Crypto/Hash256.h"
 #include "Encoding/EncodingFault.h"
+#include "Encoding/HardwareKind.h"
 #include "Encoding/Keys.h"
 #include "PCode/InterfaceEncoding.h"
 
@@ -46,6 +47,11 @@ struct ComponentBuild
 {
   std::uint32_t pcodeVersion = 0; // never zero
   Crypto::Hash256 component{};    // HashOf(HashKind::Component, the file)
+  /// What a machine must have to run it, so that placement can tell without the component's file. No component can say
+  /// itself what hardware it needs, so that is the publisher's word. The memory is the component's own, or the app does
+  /// not start (RuntimeServiceCore/AppLinks.h).
+  std::vector<HardwareKind> hardware = {}; // in ascending order
+  std::uint64_t memoryBytes = 0;
 
   bool operator==(const ComponentBuild&) const = default;
 };

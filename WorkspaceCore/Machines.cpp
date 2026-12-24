@@ -160,7 +160,9 @@ bool IsLatencyWorthWriting(std::optional<std::uint64_t> _writtenMicroseconds, st
   {
     return true;
   }
-  const auto [lower, higher] = std::minmax(*_writtenMicroseconds, _measuredMicroseconds);
+  constexpr std::uint64_t ALIKE_MICROSECONDS = 2000;
+  const auto [lower, higher] =
+    std::minmax(std::max(*_writtenMicroseconds, ALIKE_MICROSECONDS), std::max(_measuredMicroseconds, ALIKE_MICROSECONDS));
   return higher != lower && higher / 2 >= lower;
 }
 

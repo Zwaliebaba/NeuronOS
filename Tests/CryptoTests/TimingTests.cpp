@@ -166,6 +166,38 @@ bool IsAmdFamily19h()
 #   endif
 }
 
+// The processor's own name, for the log: which processor a difference shows on is half of what it tells.
+std::string ProcessorName()
+{
+#   if defined(_M_X64)
+  int registers[4]{};
+  __cpuid(registers, static_cast<int>(0x80000000u));
+  if (static_cast<unsigned int>(registers[0]) < 0x80000004u)
+  {
+    return "unnamed";
+  }
+  std::string name;
+  for (unsigned int leaf = 0x80000002u; leaf <= 0x80000004u; ++leaf)
+  {
+    __cpuid(registers, static_cast<int>(leaf));
+    for (const int part : registers)
+    {
+      for (unsigned int shift = 0; shift < 32; shift += 8)
+      {
+        const char letter = static_cast<char>((static_cast<unsigned int>(part) >> shift) & 0xFFu);
+        if (letter != '\0')
+        {
+          name.push_back(letter);
+        }
+      }
+    }
+  }
+  return name;
+#   else
+  return "unnamed";
+#   endif
+}
+
 // On EPYC 7763 and 9V74 the time of HKDF follows a few bits of its key although its steps are the same for every key,
 // and whether a build shows it is a matter of where its code came to lie (ADR-101). Stefan decided on 2026-12-23 that
 // there, and for HKDF alone, the test says so and doesn't fail. Everything else fails everywhere.
@@ -223,6 +255,7 @@ public:
 
   TEST_METHOD(NoPrimitiveTakesATimeThatDependsOnItsSecret)
   {
+    Logger::WriteMessage(std::format("Processor: {}\n", ProcessorName()).c_str());
     RandomInputs inputs;
     std::wstring leaking;
     std::string reported;

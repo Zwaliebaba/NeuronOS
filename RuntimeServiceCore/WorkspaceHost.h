@@ -25,6 +25,7 @@
 #include "RuntimeServiceCore/DeviceAdding.h"
 #include "RuntimeServiceCore/MachineDesk.h"
 #include "RuntimeServiceCore/ObjectReader.h"
+#include "RuntimeServiceCore/PlacementKnowledge.h"
 #include "RuntimeServiceCore/RootKeySigner.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
 #include "Views/QuestionView.h"
@@ -52,7 +53,10 @@ public:
   WorkspaceHost(const WorkspaceHost&) = delete;
   WorkspaceHost& operator=(const WorkspaceHost&) = delete;
 
-  /// A screen is there, the first or a new one: it is shown everything. Before the first nothing is read.
+  /// The first thing, once. The workspace is read from now on, whether anybody looks at it or not: where work runs
+  /// depends on what is in it. A node reads none of it, unless it has a screen.
+  void Start(const Moment& _now) noexcept;
+  /// A screen is there, the first or a new one: it is shown everything.
   void OnScreen(const Moment& _now) noexcept;
   void OnScreenGone() noexcept;
 
@@ -75,6 +79,16 @@ public:
   void OnViewEnded(const ViewEnded& _ended) noexcept;
   /// What the core is to do with the view of an app, in order. Taken once, after TakeOutputs.
   [[nodiscard]] std::vector<ViewCommand> TakeViewCommands() noexcept;
+
+  /// What the workspace says about where work runs, each time that is something else. Taken once.
+  [[nodiscard]] std::optional<PlacementKnowledge> TakePlacementKnowledge() noexcept;
+  /// Writes this into the description of your machines, as a person says it, and makes one where there is none yet.
+  void DescribeMachines(WorkspaceCore::Edit _edit, const Moment& _now) noexcept;
+  /// Your choice of the machine that an object's work goes to, or, without one, that it is left to the ranking again.
+  void ChooseMachine(const Crypto::Hash256& _object, const std::optional<Crypto::Hash256>& _machine, const Moment& _now) noexcept;
+  /// How far devices are from this one, in microseconds there and back. It is written into the description of your
+  /// machines where it is far from what stands there.
+  void OnMeasuredLatencies(const std::map<Crypto::Hash256, std::uint64_t>& _latencies, const Moment& _now) noexcept;
 
   void OnTime(const Moment& _now) noexcept;
   [[nodiscard]] std::uint64_t NextDeadlineNanoseconds() const noexcept;
@@ -117,6 +131,10 @@ private:
   /// Asks the store for every workspace and every task it has.
   void List() noexcept;
   void ListAfter(std::uint32_t _objectType, const std::optional<Crypto::Hash256>& _after) noexcept;
+  /// Whether this device reads the workspace, as far as that is known.
+  [[nodiscard]] bool IsReadHere() const noexcept;
+  /// Asks for them where that was not done yet.
+  void ListOnce() noexcept;
   void AskAboutTasks() noexcept;
   /// How the backup of this device stands. Nobody tells it, so it is asked again while someone may be looking.
   void AskHowBackupStands() noexcept;
@@ -136,6 +154,15 @@ private:
   [[nodiscard]] Views::ShownObject ObjectAsShown(const Crypto::Hash256& _object) noexcept;
   /// Whether it is a device of yours that is no node. A node makes no task and no workspace for you.
   [[nodiscard]] bool IsOfYourHands(const Crypto::Hash256& _device) const noexcept;
+  [[nodiscard]] const Encoding::KnownDevice* ThisDevice() const noexcept;
+  /// Whether an object was made by a device of your hands, as the broker judged it.
+  [[nodiscard]] bool IsMadeByYourHands(const Crypto::Hash256& _object) const noexcept;
+  /// How much of an object is known here, once it was opened.
+  [[nodiscard]] KnowledgeState StateOf(const Crypto::Hash256& _object) const noexcept;
+  /// The object that describes your machines, as the workspaces name it.
+  [[nodiscard]] std::optional<Crypto::Hash256> MachinesObject(std::span<const Crypto::Hash256> _workspaces) const noexcept;
+  void GatherPlacement(std::span<const Crypto::Hash256> _workspaces) noexcept;
+  void WriteLatencies() noexcept;
   /// The workspaces that count, the one that is written to first.
   [[nodiscard]] std::vector<Crypto::Hash256> Workspaces() const noexcept;
   [[nodiscard]] std::vector<Crypto::Hash256> BodiesOf(const Crypto::Hash256& _task) const noexcept;
@@ -143,9 +170,10 @@ private:
   // ── What the person wants ──
   void CarryOut(const Views::WorkspaceWish& _wish) noexcept;
   void WithWorkspace(ThenWith _then) noexcept;
-  /// The empty description of your machines, made with the first workspace so that two are rarely made apart (ADR-095).
-  void CreateMachines(const Crypto::Hash256& _workspace) noexcept;
-  void Create(const Encoding::CreateObject& _creation, ThenWith _then) noexcept;
+  /// Writes what waits for the description of your machines, and makes the description where there is none. An empty one
+  /// is made with the first workspace so that two are rarely made apart (ADR-095).
+  void WriteDescriptions(const Crypto::Hash256& _workspace) noexcept;
+  void Create(const Encoding::CreateObject& _creation, ThenWith _then, Then _otherwise = {}) noexcept;
   void Write(const Crypto::Hash256& _object, WorkspaceCore::Edit _edit, Then _then) noexcept;
   void CreateTask(const std::string& _goal) noexcept;
   /// Gives a task its body, with this in it, and lists both in the workspace.
@@ -210,6 +238,13 @@ private:
   bool m_areTasksStale = false;
   std::map<Crypto::Hash256, SyncFacts> m_sync;
   std::map<Crypto::Hash256, KeptCounts> m_keptCounts; // by the object they are shown on
+  PlacementKnowledge m_placement;
+  bool m_isPlacementNew = false;
+  std::vector<WorkspaceCore::Edit> m_descriptions; // for the description of your machines, while there is none to write to
+  bool m_isMakingMachines = false;
+  std::optional<Crypto::Hash256> m_madeMachines;        // the description this program made, which no workspace it read may name yet
+  std::map<Crypto::Hash256, std::uint64_t> m_latencies; // the last one measured, by device
+  std::map<Crypto::Hash256, std::uint64_t> m_latencyWrittenUntil; // when the next one of a device may be written
   std::optional<Encoding::BackupState> m_backup;
   bool m_isAskingBackup = false;
   std::uint64_t m_backupAtNanoseconds = 0; // when it is asked again; zero for not by itself

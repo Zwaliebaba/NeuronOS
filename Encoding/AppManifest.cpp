@@ -24,6 +24,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                   _archive.Require(previous < _build.pcodeVersion, EncodingFault::NotInOrder);
                   previous = _build.pcodeVersion;
                   DescribeName(_archive, _build.component);
+                  DescribeNumbers(_archive, _build.hardware, 0, HARDWARE_KINDS_MAX);
+                  _archive.U64(_build.memoryBytes);
                 });
 }
 

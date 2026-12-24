@@ -14,9 +14,10 @@ work, but the calls and the names are the ones the rule keeps out, so the owner 
 
 ## Decision
 
-**A port may use Windows's key store for a key that was made inside the TPM and stays there, and for no other**
-*(owner, 2026-12-23)*. A key that Windows holds in software is never used. Everything else stays written here:
-hashing, ciphers, key derivation, ML-KEM, and checking the TPM's own signatures.
+**A port may use Windows's key store for a key that was made inside the TPM and stays there, and for no other** *(owner,
+2026-12-23)*. A key that Windows holds in software is never used. The owner later made a second exception, for security
+keys ([ADR-145](ADR-145-reaching-a-security-key-through-windows.md)). Everything else stays written here: hashing,
+ciphers, key derivation, ML-KEM, and checking the TPM's own signatures.
 
 P36 holds to that as follows.
 

@@ -5,11 +5,11 @@
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
 #include "Encoding/RuntimePlacementCalls.h"
-#include "Encoding/RuntimeScreenCalls.h"
 #include "Encoding/RuntimeStoreCalls.h"
 #include "Encoding/Token.h"
 #include "Ipc/Frame.h"
 #include "RuntimeServiceCore/AppLinks.h"
+#include "RuntimeServiceCore/CallParts.h"
 #include "Crypto/SecureWipe.h"
 #include "RuntimeServiceCore/ContentSeal.h"
 #include "Rules/Intent.h"
@@ -30,25 +30,11 @@ namespace
 constexpr std::uint64_t NANOSECONDS_PER_SECOND = 1'000'000'000;
 
 /// The places of the operations in the interfaces of Apps/Nc, which are part of each one's hash.
-constexpr std::uint32_t CONSOLE_WRITE = 0;
-constexpr std::uint32_t WATCH_NEXT = 0;
-constexpr std::uint32_t VIEW_SHOW = 0;
-constexpr std::uint32_t VIEW_NEXT = 1;
 constexpr std::uint32_t PROGRAM_RUN = 0;
-constexpr std::uint32_t COUNTER_ADD = 0;
-constexpr std::uint32_t COUNTER_READ = 1;
-constexpr std::uint32_t VALUE_READ = 0;
-constexpr std::uint32_t VALUE_WRITE = 1;
-constexpr std::uint32_t KEEPER_KEEP = 0;
 constexpr std::uint32_t KEPT_RESOLVED = 0;
 
-/// The largest value an object one device decides holds through NcValue.
-constexpr std::size_t VALUE_BYTES_MAX = std::size_t{512} * 1024;
 /// The largest message an instance may send for one call, which is what one kept value holds.
 constexpr std::uint64_t MESSAGE_BYTES_MAX = Encoding::KEPT_BYTES_MAX;
-constexpr std::size_t KEPT_PER_ACTIVATION_MAX = 8;
-/// What waits for a view that doesn't ask.
-constexpr std::size_t VIEW_EVENTS_MAX = 256;
 /// The content version of what NcCounter and NcValue write.
 constexpr std::uint32_t CONTENT_VERSION = 1;
 
@@ -67,65 +53,10 @@ constexpr std::uint32_t CONTENT_VERSION = 1;
   return hash;
 }
 
-void AppendU32(std::vector<std::uint8_t>& _bytes, std::uint32_t _value) noexcept
-{
-  for (std::uint32_t shift = 0; shift < 32; shift += 8)
-  {
-    _bytes.push_back(static_cast<std::uint8_t>(_value >> shift));
-  }
-}
-
-void AppendU64(std::vector<std::uint8_t>& _bytes, std::uint64_t _value) noexcept
-{
-  for (std::uint32_t shift = 0; shift < 64; shift += 8)
-  {
-    _bytes.push_back(static_cast<std::uint8_t>(_value >> shift));
-  }
-}
-
-[[nodiscard]] std::uint32_t U32At(std::span<const std::uint8_t> _bytes, std::size_t _offset) noexcept
-{
-  std::uint32_t value = 0;
-  for (std::size_t index = 0; index < 4; ++index)
-  {
-    value |= static_cast<std::uint32_t>(_bytes[_offset + index]) << (8 * index);
-  }
-  return value;
-}
-
-[[nodiscard]] std::uint64_t U64At(std::span<const std::uint8_t> _bytes, std::size_t _offset) noexcept
-{
-  return static_cast<std::uint64_t>(U32At(_bytes, _offset)) | (static_cast<std::uint64_t>(U32At(_bytes, _offset + 4)) << 32u);
-}
-
-/// The sum, or the nearest end of what 64 bits hold.
-[[nodiscard]] std::int64_t SaturatingAdd(std::int64_t _left, std::int64_t _right) noexcept
-{
-  if (_right > 0 && _left > std::numeric_limits<std::int64_t>::max() - _right)
-  {
-    return std::numeric_limits<std::int64_t>::max();
-  }
-  if (_right < 0 && _left < std::numeric_limits<std::int64_t>::min() - _right)
-  {
-    return std::numeric_limits<std::int64_t>::min();
-  }
-  return _left + _right;
-}
-
-[[nodiscard]] std::uint64_t After(std::uint64_t _nowNanoseconds, std::uint64_t _nanoseconds) noexcept
-{
-  return _nanoseconds >= Ipc::NO_DEADLINE - _nowNanoseconds ? Ipc::NO_DEADLINE - 1 : _nowNanoseconds + _nanoseconds;
-}
-
 /// A detail an app may see: NeuronCore's own and an interface's, and none of those the services keep to themselves.
 [[nodiscard]] std::uint32_t DetailForApp(std::uint32_t _detail) noexcept
 {
   return _detail >= Encoding::SERVICE_DETAIL_FIRST && _detail < PCode::DETAIL_FIRST_OF_AN_INTERFACE ? 0 : _detail;
-}
-
-[[nodiscard]] std::uint32_t DetailNumber(PCode::Detail _detail) noexcept
-{
-  return static_cast<std::uint32_t>(_detail);
 }
 
 /// What says that two writes across a splittable link ask for the same thing.
@@ -137,61 +68,6 @@ void AppendU64(std::vector<std::uint8_t>& _bytes, std::uint64_t _value) noexcept
   AppendU32(bytes, _operation);
   bytes.insert(bytes.end(), _values.begin(), _values.end());
   return Crypto::HashOf(Crypto::HashKind::Request, bytes);
-}
-
-/// The results of an answer if it has those of this kind, whatever its outcome. By value: most answers are read where
-/// they are asked about, and nothing may point into one that is gone.
-template <class Results, class Answer>
-[[nodiscard]] std::optional<Results> ResultsOf(std::expected<Answer, Encoding::EncodingFault> _answer) noexcept
-{
-  if (!_answer || !_answer->results)
-  {
-    return std::nullopt;
-  }
-  Results* const results = std::get_if<Results>(&*_answer->results);
-  return results == nullptr ? std::nullopt : std::optional<Results>(std::move(*results));
-}
-
-/// The results of an answer that says the call was done.
-template <class Results, class Answer>
-[[nodiscard]] std::optional<Results> DoneResultsOf(std::expected<Answer, Encoding::EncodingFault> _answer) noexcept
-{
-  if (!_answer || _answer->outcome != PCode::Outcome::Done)
-  {
-    return std::nullopt;
-  }
-  return ResultsOf<Results>(std::move(_answer));
-}
-
-/// What placement is asked about the hosts of an active object. The broker names a host only while the hosting decision
-/// that lets it act for the object is in force, so the object is placed there, its capabilities are valid there and it
-/// keeps the object. What the machines are like stays unknown.
-[[nodiscard]] Encoding::RankHosts RankingOf(const Crypto::Hash256& _object, const Encoding::HostsFound& _found) noexcept
-{
-  Encoding::RankHosts rank;
-  rank.object = _object;
-  switch (_found.sensitivity)
-  {
-  case Encoding::TaskSensitivity::NotSensitive:
-    rank.needs.isSensitive = Encoding::Fact::No;
-    break;
-  case Encoding::TaskSensitivity::Sensitive:
-    rank.needs.isSensitive = Encoding::Fact::Yes;
-    break;
-  case Encoding::TaskSensitivity::Unknown:
-    break; // which placement takes for sensitive
-  }
-  rank.needs.isRegionLimited = Encoding::Fact::No; // nothing can limit an active object to regions yet
-  for (const Encoding::HostCandidate& host : _found.hosts)
-  {
-    rank.hosts.push_back({.host = host,
-                          .measured = {},
-                          .reachesObjects = Encoding::Fact::Yes,
-                          .isCleared = Encoding::Fact::Yes,
-                          .hasCapabilities = Encoding::Fact::Yes,
-                          .holdsData = host.isThisDevice ? Encoding::Fact::Yes : Encoding::Fact::Unknown});
-  }
-  return rank;
 }
 
 /// Whether placement ruled every host out. The hosting set's own order does not stand in for that.
@@ -690,6 +566,7 @@ void RuntimeCore::OnCall(Neighbor _from, std::uint64_t _instance, std::uint64_t 
     }
     else if (request)
     {
+      m_manifests.ForgetAll(); // another publication of an app may count now
       answer(Encoding::WriteBrokerToRuntimeAnswer({.results = Encoding::ViewTaken{}}));
     }
     else
@@ -709,6 +586,7 @@ void RuntimeCore::OnCall(Neighbor _from, std::uint64_t _instance, std::uint64_t 
     else if (const auto* changed = request ? std::get_if<Encoding::ObjectChanged>(&*request) : nullptr)
     {
       answer(Encoding::WriteStoreToRuntimeAnswer({.results = Encoding::ObjectChangeTaken{}}));
+      m_manifests.Forget(changed->object);
       WakeWatchers(changed->object);
     }
     else
@@ -1404,6 +1282,7 @@ void RuntimeCore::StartInstanceIfReady(Serving& _serving) noexcept
     FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(detail));
     return;
   }
+  m_manifests.Keep(_serving.binding.app, app->manifest, m_now.monotonicNanoseconds); // what it calls next may be of the same app
   _serving.app.reset(); // the files are on their way, and nothing else is read of them
   _serving.stage = Stage::Starting;
   AskFor(_serving, Neighbor::Instance, Encoding::WriteRuntimeToInstance(start), What::InstanceStart);
@@ -2060,15 +1939,24 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
           }
         }
       }
-      ++_serving.waitingCount;
-      Ask(Neighbor::Placement, 0, Encoding::WriteRuntimeToPlacement(RankingOf(callOut.object, *found)), callOut.deadlineNanoseconds,
-          {.what = What::Rank, .serving = _serving.id, .kept = {}});
+      const auto target = _serving.targetBindings.find(callOut.object);
+      callOut.plan.emplace(
+        PlanFor(callOut.object, *found, target == _serving.targetBindings.end() ? std::nullopt : std::optional(target->second)));
+      Continue(*callOut.plan, callOut.deadlineNanoseconds, {.what = What::Plan, .serving = _serving.id, .kept = {}});
+    }
+    return;
+  case What::Plan:
+    if (_serving.callOut && _serving.callOut->plan)
+    {
+      _serving.callOut->plan->Take(_record, m_now.monotonicNanoseconds);
+      Continue(*_serving.callOut->plan, _serving.callOut->deadlineNanoseconds, {.what = What::Plan, .serving = _serving.id, .kept = {}});
     }
     return;
   case What::Rank:
     if (_serving.callOut)
     {
       const auto answer = Encoding::ReadRuntimeToPlacementAnswer(_record);
+      Explain(_serving.callOut->object, _serving.callOut->plan, answer);
       if (IsNoMachineFit(answer))
       {
         AnswerCallOut(_serving, PCode::Outcome::Rejected, 0);
@@ -2156,6 +2044,7 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
   case What::ListKept:
   case What::ReadKept:
   case What::KeptHosts:
+  case What::KeptPlan:
   case What::KeptRank:
   case What::KeptSend:
   case What::KeptAwait:
@@ -2163,57 +2052,10 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
   case What::ReadPrograms:
     return;
   case What::WatchObject:
-  {
-    const auto read = DoneResultsOf<Encoding::ObjectRead>(Encoding::ReadRuntimeToStoreAnswer(_record));
-    const WatchBinding* const watch = _serving.callOut ? std::get_if<WatchBinding>(&_serving.handles[_serving.callOut->binding]) : nullptr;
-    if (read == std::nullopt || watch == nullptr)
-    {
-      _serving.isWatchReading = false; // nothing is known to have changed, and the wait goes on
-      return;
-    }
-    _serving.watchChangeCount = read->changeCount;
-    AskFor(_serving, Neighbor::Broker, Encoding::WriteRuntimeToBroker(Encoding::FindHosts{.object = watch->object}), What::WatchHosts);
-    return;
-  }
   case What::WatchHosts:
-  {
-    const auto found = DoneResultsOf<Encoding::HostsFound>(Encoding::ReadRuntimeToBrokerAnswer(_record));
-    const WatchBinding* const watch = _serving.callOut ? std::get_if<WatchBinding>(&_serving.handles[_serving.callOut->binding]) : nullptr;
-    if (found == std::nullopt || watch == nullptr)
-    {
-      _serving.isWatchReading = false;
-      return;
-    }
-    // The store counts a device as lacking a change until that device's own store said it holds it, this one included
-    // (ADR-111). What is asked is whether the others have what is here.
-    Encoding::ReadSyncState read{.object = watch->object, .devices = {}};
-    for (const Encoding::HostCandidate& host : found->hosts)
-    {
-      if (!host.isThisDevice)
-      {
-        read.devices.push_back(host.device);
-      }
-    }
-    if (read.devices.empty())
-    {
-      OnWatchRead(_serving, false);
-      return;
-    }
-    AskFor(_serving, Neighbor::Store, Encoding::WriteRuntimeToStore(read), What::WatchSync);
-    return;
-  }
   case What::WatchSync:
-  {
-    const auto read = DoneResultsOf<Encoding::SyncStateRead>(Encoding::ReadRuntimeToStoreAnswer(_record));
-    if (read == std::nullopt)
-    {
-      _serving.isWatchReading = false;
-      return;
-    }
-    // A device lacks a change until its own store said that it holds it, so this is never *synced* too early.
-    OnWatchRead(_serving, std::ranges::any_of(read->missingCounts, [](std::uint64_t _count) { return _count != 0; }));
+    OnWatchAnswer(_serving, _what, _record);
     return;
-  }
   }
   // The object and what it may reach are both known.
   if (_serving.stage == Stage::Object && _serving.waitingCount == 0)
@@ -2376,17 +2218,10 @@ void RuntimeCore::ContinueCallOut(Serving& _serving) noexcept
   {
     return;
   }
-  const CallOutState& callOut = *_serving.callOut;
-  const Binding& binding = _serving.handles[callOut.binding];
+  const Binding& binding = _serving.handles[_serving.callOut->binding];
   if (std::holds_alternative<ConsoleBinding>(binding))
   {
-    if (callOut.request.operation != CONSOLE_WRITE)
-    {
-      AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
-      return;
-    }
-    WriteConsole(_serving, callOut.request.values);
-    AnswerCallOut(_serving, PCode::Outcome::Done, 0);
+    ConsoleCall(_serving);
   }
   else if (std::holds_alternative<CounterBinding>(binding))
   {
@@ -2412,183 +2247,6 @@ void RuntimeCore::ContinueCallOut(Serving& _serving) noexcept
   {
     RemoteCall(_serving);
   }
-}
-
-void RuntimeCore::WriteConsole(Serving& _serving, std::span<const std::uint8_t> _values) noexcept
-{
-  // The stream, the count and the bytes. Both streams go to the one console an installation has.
-  if (_values.size() < 8 || U32At(_values, 4) != _values.size() - 8)
-  {
-    return;
-  }
-  for (const std::uint8_t byte : _values.subspan(8))
-  {
-    if (byte == '\n' || _serving.consoleLine.size() >= 4000)
-    {
-      FlushConsole(_serving);
-    }
-    if (byte != '\n')
-    {
-      // A line holds no control character (Platform/Port.h, WriteLine).
-      _serving.consoleLine.push_back(byte < 0x20 || byte == 0x7f ? '?' : static_cast<char>(byte));
-    }
-  }
-}
-
-void RuntimeCore::FlushConsole(Serving& _serving) noexcept
-{
-  if (!_serving.consoleLine.empty())
-  {
-    m_outputs.emplace_back(ConsoleText{std::exchange(_serving.consoleLine, {})});
-  }
-}
-
-void RuntimeCore::CounterCall(Serving& _serving) noexcept
-{
-  if (!_serving.callOut)
-  {
-    return;
-  }
-  const Encoding::CallOut& request = _serving.callOut->request;
-  if (request.operation == COUNTER_ADD)
-  {
-    if (!_serving.intent)
-    {
-      AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::OutOfOrder));
-      return;
-    }
-    if (request.values.size() != 8)
-    {
-      AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
-      return;
-    }
-    // Staged, and committed with the answer in one step, or not at all.
-    _serving.stagedAdd = SaturatingAdd(_serving.stagedAdd.value_or(0), static_cast<std::int64_t>(U64At(request.values, 0)));
-    AnswerCallOut(_serving, PCode::Outcome::Done, 0);
-    return;
-  }
-  if (request.operation != COUNTER_READ || !request.values.empty())
-  {
-    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
-    return;
-  }
-  if (!_serving.base)
-  {
-    ReadBase(_serving);
-    return;
-  }
-  std::vector<std::uint8_t> values;
-  AppendU64(values, static_cast<std::uint64_t>(SaturatingAdd(_serving.base->counter, _serving.stagedAdd.value_or(0))));
-  AnswerCallOut(_serving, PCode::Outcome::Done, 0, std::move(values));
-}
-
-void RuntimeCore::ValueCall(Serving& _serving) noexcept
-{
-  if (!_serving.callOut)
-  {
-    return;
-  }
-  const Encoding::CallOut& request = _serving.callOut->request;
-  if (request.operation == VALUE_WRITE)
-  {
-    if (!_serving.intent)
-    {
-      AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::OutOfOrder));
-      return;
-    }
-    if (request.values.size() < 4 || U32At(request.values, 0) != request.values.size() - 4)
-    {
-      AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
-      return;
-    }
-    if (request.values.size() - 4 > VALUE_BYTES_MAX)
-    {
-      AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::TooLarge));
-      return;
-    }
-    _serving.stagedValue = std::vector<std::uint8_t>(request.values.begin() + 4, request.values.end());
-    AnswerCallOut(_serving, PCode::Outcome::Done, 0);
-    return;
-  }
-  if (request.operation != VALUE_READ || request.values.size() != 4)
-  {
-    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
-    return;
-  }
-  if (!_serving.stagedValue && !_serving.base)
-  {
-    ReadBase(_serving);
-    return;
-  }
-  const std::vector<std::uint8_t>& value = _serving.stagedValue ? *_serving.stagedValue : _serving.base->value;
-  if (value.size() > U32At(request.values, 0))
-  {
-    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::ResultTooLarge));
-    return;
-  }
-  std::vector<std::uint8_t> values;
-  AppendU32(values, static_cast<std::uint32_t>(value.size()));
-  values.insert(values.end(), value.begin(), value.end());
-  AnswerCallOut(_serving, PCode::Outcome::Done, 0, std::move(values));
-}
-
-void RuntimeCore::KeeperCall(Serving& _serving) noexcept
-{
-  if (!_serving.callOut)
-  {
-    return;
-  }
-  const Encoding::CallOut& request = _serving.callOut->request;
-  if (!_serving.intent)
-  {
-    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::OutOfOrder));
-    return;
-  }
-  if (request.operation != KEEPER_KEEP || request.values.size() != 16)
-  {
-    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
-    return;
-  }
-  // What may be kept is a write that no receiver has given its word on.
-  const bool isOpen =
-    _serving.lastWrite && !_serving.lastWrite->isKept &&
-    (_serving.lastWrite->outcome == PCode::Outcome::Unreachable || _serving.lastWrite->outcome == PCode::Outcome::TimedOut ||
-     _serving.lastWrite->outcome == PCode::Outcome::Busy || _serving.lastWrite->outcome == PCode::Outcome::NotCommitted);
-  if (!isOpen)
-  {
-    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::NothingToRetry));
-    return;
-  }
-  if (_serving.stagedKept.size() >= KEPT_PER_ACTIVATION_MAX)
-  {
-    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::TooLarge));
-    return;
-  }
-  LastWrite& write = *_serving.lastWrite;
-  const RemoteBinding* const bound = std::get_if<RemoteBinding>(&_serving.handles[write.binding]);
-  if (bound == nullptr)
-  {
-    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::NothingToRetry));
-    return;
-  }
-  const RemoteBinding& remote = *bound;
-  KeptIntentRecord kept;
-  kept.object = _serving.object;
-  // The same request under the same ID, whenever it is sent (Design/ActiveObjects.md, "Calls").
-  kept.intent = Encoding::DeriveIntent(*_serving.intent, write.callNumber);
-  kept.attemptNanoseconds = std::max(U64At(request.values, 0), m_settings.attemptGapNanoseconds);
-  kept.token = U64At(request.values, 8);
-  kept.capability = remote.capability;
-  kept.interfaceHash = remote.interfaceHash;
-  kept.operation = write.operation;
-  kept.values = write.values;
-  kept.receiver = write.receiver;
-  kept.wasSent = write.receiver.has_value();
-  // Its end is set at the first attempt that is sent, and the activation's own attempt was one if it was sent.
-  kept.endsAtNanoseconds = write.endsAtNanoseconds;
-  _serving.stagedKept.push_back(std::move(kept));
-  write.isKept = true;
-  AnswerCallOut(_serving, PCode::Outcome::Done, 0);
 }
 
 void RuntimeCore::RemoteCall(Serving& _serving) noexcept
@@ -2696,6 +2354,67 @@ void RuntimeCore::RemoteCall(Serving& _serving) noexcept
   ++_serving.waitingCount;
   Ask(Neighbor::Broker, 0, Encoding::WriteRuntimeToBroker(Encoding::FindHosts{.object = remote.capability.object}),
       callOut.deadlineNanoseconds, {.what = What::Hosts, .serving = _serving.id, .kept = {}});
+}
+
+void RuntimeCore::SetPlacementKnowledge(PlacementKnowledge _knowledge) noexcept
+{
+  m_knowledge = std::move(_knowledge);
+}
+
+const PlacementExplained* RuntimeCore::PlacementOf(const Crypto::Hash256& _object) const noexcept
+{
+  return m_placements.Find(_object);
+}
+
+std::map<Crypto::Hash256, std::uint64_t> RuntimeCore::TakeMeasuredLatencies() noexcept
+{
+  return std::exchange(m_latencies, {});
+}
+
+PlacementPlan RuntimeCore::PlanFor(const Crypto::Hash256& _object, const Encoding::HostsFound& _found,
+                                   const std::optional<Encoding::ActiveBinding>& _binding) noexcept
+{
+  for (const Encoding::HostCandidate& host : _found.hosts)
+  {
+    if (host.latencyMicroseconds)
+    {
+      m_latencies[host.device] = *host.latencyMicroseconds;
+    }
+  }
+  return {_object, _found, _binding, m_epochKeys, m_manifests};
+}
+
+void RuntimeCore::Continue(PlacementPlan& _plan, std::uint64_t _deadlineNanoseconds, const Waiting& _waiting) noexcept
+{
+  if (Serving* const serving = ServingOf(_waiting.serving))
+  {
+    ++serving->waitingCount;
+  }
+  if (const auto ask = _plan.Next(m_now.monotonicNanoseconds))
+  {
+    if (const auto* store = std::get_if<Encoding::RuntimeToStore>(&*ask))
+    {
+      Ask(Neighbor::Store, 0, Encoding::WriteRuntimeToStore(*store), _deadlineNanoseconds, _waiting);
+    }
+    else if (const auto* broker = std::get_if<Encoding::RuntimeToBroker>(&*ask))
+    {
+      Ask(Neighbor::Broker, 0, Encoding::WriteRuntimeToBroker(*broker), _deadlineNanoseconds, _waiting);
+    }
+    return;
+  }
+  Waiting ranking = _waiting;
+  ranking.what = _waiting.what == What::Plan ? What::Rank : What::KeptRank;
+  Ask(Neighbor::Placement, 0, Encoding::WriteRuntimeToPlacement(_plan.Ranking(m_knowledge)), _deadlineNanoseconds, ranking);
+}
+
+void RuntimeCore::Explain(const Crypto::Hash256& _object, std::optional<PlacementPlan>& _plan,
+                          const std::expected<Encoding::RuntimeToPlacementAnswer, Encoding::EncodingFault>& _answer) noexcept
+{
+  if (auto ranked = ResultsOf<Encoding::HostsRanked>(_answer); ranked != std::nullopt && _plan)
+  {
+    m_placements.Keep(_object, _plan->Explain(std::move(*ranked), m_knowledge));
+  }
+  _plan.reset();
 }
 
 void RuntimeCore::LookUpRemote(Serving& _serving, const SentNote* _note) noexcept
@@ -2875,257 +2594,6 @@ void RuntimeCore::OnRemoteAnswered(Serving& _serving, std::span<const std::uint8
                                    .isKept = false};
   }
   AnswerCallOut(_serving, outcome, detail, std::move(values));
-}
-
-void RuntimeCore::WatchCall(Serving& _serving) noexcept
-{
-  if (!_serving.callOut)
-  {
-    return;
-  }
-  const Encoding::CallOut& request = _serving.callOut->request;
-  if (request.operation != WATCH_NEXT || request.values.size() != 8)
-  {
-    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
-    return;
-  }
-  // The wait has an end, or it would never be answered where nothing changes (AGENTS.md R20).
-  if (_serving.callOut->deadlineNanoseconds == Ipc::NO_DEADLINE)
-  {
-    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
-    return;
-  }
-  RefreshWatch(_serving);
-}
-
-// ── The view of an app ──
-
-void RuntimeCore::OpenView(const Crypto::Hash256& _app, std::int32_t _widthSteps, std::int32_t _heightSteps, const Moment& _now) noexcept
-{
-  CloseView(_now);
-  const auto view = std::ranges::find(m_views, _app, [](const ViewProgram& _view) { return _view.program.app; });
-  if (view == m_views.end() || !m_keeping)
-  {
-    m_outputs.emplace_back(ViewEnded{_app});
-    return;
-  }
-  // Another run each time, and never the one before taken up again: what the person did then is over. So it can't write
-  // under the IDs the last one wrote under, as a program that is started again does.
-  const Crypto::Hash256 intent = Encoding::DeriveIntent(ProgramIntent(view->program, view->number), WallNanoseconds());
-  Encoding::StartedProgram program = view->program;
-  m_openView = m_lastServing + 1; // it may have ended before the next line
-  if (Serving* const serving = ServingOf(StartProgram(view->number, intent, std::move(program))))
-  {
-    AddViewEvent(*serving, {.kind = ViewEventKind::Room, .across = _widthSteps, .down = _heightSteps});
-  }
-  Settle();
-}
-
-void RuntimeCore::CloseView(const Moment& _now) noexcept
-{
-  m_now = _now;
-  Serving* const serving = ServingOf(m_openView);
-  m_openView = 0;
-  if (serving == nullptr)
-  {
-    return;
-  }
-  // It may have a write under way, so it is told first. It gets no more than a moment for it.
-  AddViewEvent(*serving, {.kind = ViewEventKind::Closed});
-  serving->deadlineNanoseconds = std::min(serving->deadlineNanoseconds, After(m_now.monotonicNanoseconds, m_settings.viewEndNanoseconds));
-  Settle();
-}
-
-void RuntimeCore::OnViewEvent(ViewEvent _event, const Moment& _now) noexcept
-{
-  m_now = _now;
-  if (Serving* const serving = ServingOf(m_openView))
-  {
-    AddViewEvent(*serving, std::move(_event));
-    Settle();
-  }
-}
-
-void RuntimeCore::AddViewEvent(Serving& _serving, ViewEvent _event) noexcept
-{
-  const auto add = [](auto& _events, ViewEvent&& _new)
-  {
-    if (_events.size() >= VIEW_EVENTS_MAX)
-    {
-      // It doesn't keep up. What is lost may be the end of a press, so none of them counts, and it learns the last size.
-      ViewEvent room;
-      for (ViewEvent& event : _events)
-      {
-        room = event.kind == ViewEventKind::Room ? std::move(event) : std::move(room);
-      }
-      _events.clear();
-      _events.push_back({.kind = ViewEventKind::PressesLost});
-      if (room.kind == ViewEventKind::Room)
-      {
-        _events.push_back(std::move(room));
-      }
-    }
-    _events.push_back(std::move(_new));
-  };
-  for (Binding& binding : _serving.handles)
-  {
-    if (auto* const view = std::get_if<ViewBinding>(&binding))
-    {
-      add(view->events, std::move(_event));
-      TellView(_serving);
-      return;
-    }
-  }
-  add(_serving.eventsBefore, std::move(_event));
-}
-
-void RuntimeCore::ViewCall(Serving& _serving) noexcept
-{
-  if (!_serving.callOut)
-  {
-    return;
-  }
-  const Encoding::CallOut& request = _serving.callOut->request;
-  if (_serving.callOut->deadlineNanoseconds == Ipc::NO_DEADLINE)
-  {
-    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
-    return;
-  }
-  if (request.operation == VIEW_NEXT && request.values.size() == 4)
-  {
-    TellView(_serving);
-    return;
-  }
-  if (request.operation != VIEW_SHOW || request.values.size() < 4 || U32At(request.values, 0) != request.values.size() - 4)
-  {
-    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::BadValue));
-    return;
-  }
-  if (request.values.size() - 4 > Encoding::SHOWN_LIST_BYTES_MAX)
-  {
-    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::TooLarge));
-    return;
-  }
-  // One that was closed shows nothing any more, and hears so from its next event.
-  if (_serving.id == m_openView)
-  {
-    m_outputs.emplace_back(ViewShown{.app = _serving.binding.app, .list = {request.values.begin() + 4, request.values.end()}});
-  }
-  AnswerCallOut(_serving, PCode::Outcome::Done, 0);
-}
-
-void RuntimeCore::TellView(Serving& _serving) noexcept
-{
-  if (!_serving.callOut || _serving.callOut->request.operation != VIEW_NEXT)
-  {
-    return;
-  }
-  auto* const view = std::get_if<ViewBinding>(&_serving.handles[_serving.callOut->binding]);
-  if (view == nullptr || view->events.empty())
-  {
-    return;
-  }
-  const ViewEvent& event = view->events.front();
-  if (event.text.size() > U32At(_serving.callOut->request.values, 0))
-  {
-    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::ResultTooLarge));
-    return;
-  }
-  std::vector<std::uint8_t> values;
-  for (const std::uint32_t number :
-       {static_cast<std::uint32_t>(event.kind), event.item, event.textOffset, event.button, event.key, event.modifiers,
-        static_cast<std::uint32_t>(event.across), static_cast<std::uint32_t>(event.down), static_cast<std::uint32_t>(event.text.size())})
-  {
-    AppendU32(values, number);
-  }
-  values.insert(values.end(), event.text.begin(), event.text.end());
-  view->events.erase(view->events.begin());
-  AnswerCallOut(_serving, PCode::Outcome::Done, 0, std::move(values));
-}
-
-void RuntimeCore::RefreshWatch(Serving& _serving) noexcept
-{
-  const WatchBinding* const watch = _serving.callOut ? std::get_if<WatchBinding>(&_serving.handles[_serving.callOut->binding]) : nullptr;
-  if (watch == nullptr)
-  {
-    return;
-  }
-  if (_serving.isWatchReading)
-  {
-    _serving.isWatchStale = true;
-    return;
-  }
-  _serving.isWatchReading = true;
-  _serving.isWatchStale = false;
-  AskFor(_serving, Neighbor::Store, Encoding::WriteRuntimeToStore(Encoding::ReadObject{.object = watch->object}), What::WatchObject);
-}
-
-void RuntimeCore::OnWatchRead(Serving& _serving, bool _isNotYetSynced) noexcept
-{
-  _serving.isWatchReading = false;
-  if (!_serving.callOut)
-  {
-    return;
-  }
-  WatchBinding* const watch = std::get_if<WatchBinding>(&_serving.handles[_serving.callOut->binding]);
-  if (watch == nullptr)
-  {
-    return;
-  }
-  const std::uint32_t pendingCount = KeptCountOf(watch->object);
-  if (watch->version == 0 || watch->changeCount != _serving.watchChangeCount || watch->isNotYetSynced != _isNotYetSynced ||
-      watch->pendingCount != pendingCount)
-  {
-    // The version counts what the program could be told, and not the object's writes: it has no meaning elsewhere.
-    ++watch->version;
-    watch->changeCount = _serving.watchChangeCount;
-    watch->isNotYetSynced = _isNotYetSynced;
-    watch->pendingCount = pendingCount;
-  }
-  if (watch->version > U64At(_serving.callOut->request.values, 0))
-  {
-    std::vector<std::uint8_t> values;
-    AppendU64(values, watch->version);
-    AppendU32(values, watch->isNotYetSynced ? 1 : 0);
-    AppendU32(values, watch->pendingCount);
-    AnswerCallOut(_serving, PCode::Outcome::Done, 0, std::move(values));
-    return;
-  }
-  if (_serving.isWatchStale)
-  {
-    RefreshWatch(_serving);
-  }
-}
-
-std::uint32_t RuntimeCore::KeptCountOf(const Crypto::Hash256& _object) const noexcept
-{
-  // An intent is owed until its object has been told what became of it.
-  return static_cast<std::uint32_t>(
-    std::ranges::count_if(m_kept, [&_object](const auto& _entry) { return _entry.second.record.object == _object; }));
-}
-
-void RuntimeCore::WakeWatchers(const Crypto::Hash256& _object) noexcept
-{
-  for (auto& [id, serving] : m_servings)
-  {
-    const WatchBinding* const watch = serving.callOut ? std::get_if<WatchBinding>(&serving.handles[serving.callOut->binding]) : nullptr;
-    if (watch != nullptr && watch->object == _object)
-    {
-      RefreshWatch(serving);
-    }
-  }
-}
-
-void RuntimeCore::WakeWatchersOfKept() noexcept
-{
-  for (auto& [id, serving] : m_servings)
-  {
-    const WatchBinding* const watch = serving.callOut ? std::get_if<WatchBinding>(&serving.handles[serving.callOut->binding]) : nullptr;
-    if (watch != nullptr && watch->version != 0 && !serving.isWatchReading && watch->pendingCount != KeptCountOf(watch->object))
-    {
-      RefreshWatch(serving);
-    }
-  }
 }
 
 void RuntimeCore::ReadBase(Serving& _serving) noexcept
@@ -3328,13 +2796,23 @@ void RuntimeCore::HandleKept(Kept& _kept, What _what, std::span<const std::uint8
       _kept.candidates.push_back(host.device);
     }
     _kept.nextCandidate = 0;
-    Ask(Neighbor::Placement, 0, Encoding::WriteRuntimeToPlacement(RankingOf(_kept.record.capability.object, *found)),
-        After(m_now.monotonicNanoseconds, m_settings.awaitNanoseconds), {.what = What::KeptRank, .serving = 0, .kept = name});
+    _kept.plan.emplace(PlanFor(_kept.record.capability.object, *found, std::nullopt));
+    Continue(*_kept.plan, After(m_now.monotonicNanoseconds, m_settings.awaitNanoseconds),
+             {.what = What::KeptPlan, .serving = 0, .kept = name});
     return;
   }
+  case What::KeptPlan:
+    if (_kept.plan)
+    {
+      _kept.plan->Take(_record, m_now.monotonicNanoseconds);
+      Continue(*_kept.plan, After(m_now.monotonicNanoseconds, m_settings.awaitNanoseconds),
+               {.what = What::KeptPlan, .serving = 0, .kept = name});
+    }
+    return;
   case What::KeptRank:
   {
     const auto answer = Encoding::ReadRuntimeToPlacementAnswer(_record);
+    Explain(_kept.record.capability.object, _kept.plan, answer);
     if (IsNoMachineFit(answer))
     {
       // What rules them out may change: a task is marked not sensitive, or a machine is described.

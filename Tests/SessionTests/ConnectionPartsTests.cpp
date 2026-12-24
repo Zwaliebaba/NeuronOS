@@ -123,12 +123,15 @@ public:
   {
     Session::PathEstimate path;
     Assert::AreEqual(std::uint64_t{999'000'000}, path.ProbeTimeoutNanoseconds(0)); // RFC 9002: 333 ms, and half of that
+    Assert::IsFalse(path.SmoothedRoundTripNanoseconds().has_value(), L"what it starts with was measured by nobody");
     path.OnRoundTrip(20 * MILLISECOND);
+    Assert::IsTrue(path.SmoothedRoundTripNanoseconds() == 20 * MILLISECOND);
     Assert::AreEqual(60 * MILLISECOND, path.ProbeTimeoutNanoseconds(0));
     Assert::AreEqual(120 * MILLISECOND, path.ProbeTimeoutNanoseconds(1));
     Assert::AreEqual(Session::PROBE_TIMEOUT_NANOSECONDS_MAX, path.ProbeTimeoutNanoseconds(1000));
     path.OnRoundTrip(28 * MILLISECOND);
     // Smoothed 21 ms, and a variation of (3 * 10 + 8) / 4 ms.
+    Assert::IsTrue(path.SmoothedRoundTripNanoseconds() == 21 * MILLISECOND);
     Assert::AreEqual(21 * MILLISECOND + 38 * MILLISECOND, path.ProbeTimeoutNanoseconds(0));
   }
 
