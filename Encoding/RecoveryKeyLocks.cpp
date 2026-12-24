@@ -1,6 +1,7 @@
 // Encoding/RecoveryKeyLocks.cpp
 #include "pch.h"
 #include "Encoding/RecoveryKeyLocks.h"
+#include "Encoding/PeerMessages.h"
 #include "Crypto/Hkdf.h"
 #include "Encoding/BackupLayouts.h"
 
@@ -11,6 +12,8 @@
 
 namespace Neuron::Encoding
 {
+
+static_assert(PEER_LOCKS_BYTES_MAX == RECOVERY_KEY_LOCKS_BYTES_MAX);
 
 namespace
 {
@@ -60,6 +63,29 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                   _archive.Require(!previous || *previous < place, EncodingFault::NotInOrder);
                   previous = std::move(place);
                 });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ToldLocks>& _told) noexcept
+{
+  Crypto::Hash256 previous{};
+  _archive.List(_told.tellers, 0, TOLD_LOCKS_DEVICES_MAX,
+                [&_archive, &previous](auto& _teller)
+                {
+                  DescribeName(_archive, _teller.device);
+                  _archive.Bytes(_teller.record, 1, RECOVERY_KEY_LOCKS_BYTES_MAX);
+                  _archive.Require(previous < _teller.device, EncodingFault::NotInOrder);
+                  previous = _teller.device;
+                });
+}
+
+std::expected<std::vector<std::uint8_t>, EncodingFault> WriteToldLocks(const ToldLocks& _told) noexcept
+{
+  return WriteRecord(_told, TOLD_LOCKS_VERSION, TOLD_LOCKS_BYTES_MAX);
+}
+
+std::expected<ToldLocks, EncodingFault> ReadToldLocks(std::span<const std::uint8_t> _bytes) noexcept
+{
+  return ReadRecord<ToldLocks>(_bytes, TOLD_LOCKS_VERSION, TOLD_LOCKS_BYTES_MAX);
 }
 
 bool IsLockBefore(const RecoveryKeyLock& _one, const RecoveryKeyLock& _other) noexcept

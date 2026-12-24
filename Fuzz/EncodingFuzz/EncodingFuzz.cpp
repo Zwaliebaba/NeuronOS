@@ -113,7 +113,7 @@ void CheckSecurityKeySignature(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 75> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+constexpr std::array<Check, 76> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
                                        CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
                                        CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
                                        CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
@@ -185,6 +185,8 @@ constexpr std::array<Check, 75> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadJournalEntry, Encoding::WriteJournalEntry>,
                                        CheckRecord<Encoding::ReadSpendingTotal, Encoding::WriteSpendingTotal>,
                                        CheckRecord<Encoding::ReadJournalStart, Encoding::WriteJournalStart>,
+
+                                       CheckRecord<Encoding::ReadToldLocks, Encoding::WriteToldLocks>,
                                        CheckRecord<Encoding::ReadAgentDelegation, Encoding::WriteAgentDelegation>,
                                        CheckRecord<Encoding::ReadAuditBatch, Encoding::WriteAuditBatch>,
                                        CheckRecord<Encoding::ReadAuditMark, Encoding::WriteAuditMark>};

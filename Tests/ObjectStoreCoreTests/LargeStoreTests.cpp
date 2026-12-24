@@ -88,7 +88,7 @@ public:
     Assert::IsTrue(chunkBytes > 20 * HELD);
 
     Script reads{RuntimeToStore{Encoding::ReadChanges{.object = creation.name, .start = 0}},
-                 BrokerToStore{Encoding::ReadEpoch{.epoch = EpochOf(creation.name).name, .keyGroup = Name(0x57)}}};
+                 BrokerToStore{Encoding::ReadEpoch{.epoch = EpochOf(creation.name).name, .keyGroup = Name(0x57), .signedBy = Name(0x11)}}};
     for (const Hash256& name : names)
     {
       reads.push_back(Read(name));

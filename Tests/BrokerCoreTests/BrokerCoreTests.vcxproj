@@ -146,6 +146,7 @@
     <ClCompile Include="EffectsTests.cpp" />
     <ClCompile Include="EpochTests.cpp" />
     <ClCompile Include="HeirTests.cpp" />
+    <ClCompile Include="IntroductionTests.cpp" />
     <ClCompile Include="JoinTests.cpp" />
     <ClCompile Include="KnownMachineTests.cpp" />
     <ClCompile Include="LifecycleTests.cpp" />

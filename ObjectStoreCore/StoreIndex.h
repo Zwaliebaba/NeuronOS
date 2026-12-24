@@ -25,6 +25,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -298,8 +299,16 @@ public:
   [[nodiscard]] const Crypto::Hash256* FindEpochObject(const Crypto::Hash256& _epoch) const noexcept;
   /// The names of the records of an object's epochs, in the order they came, or none.
   [[nodiscard]] const std::vector<Crypto::Hash256>* EpochsOf(const Crypto::Hash256& _object) const noexcept;
+  /// Every epoch held, by the name of its record, with its object.
+  [[nodiscard]] const std::map<Crypto::Hash256, Crypto::Hash256>& EpochObjects() const noexcept
+  {
+    return m_epochObjects;
+  }
   /// The name of a grant of an epoch's key to a key group: the one that came last.
   [[nodiscard]] const Crypto::Hash256* FindGrant(const Crypto::Hash256& _epoch, const Crypto::Hash256& _keyGroup) const noexcept;
+  /// The name of the grant of an epoch's key to a key group that one device signed: the one of its that came last.
+  [[nodiscard]] const Crypto::Hash256* FindGrantBy(const Crypto::Hash256& _epoch, const Crypto::Hash256& _keyGroup,
+                                                   const Crypto::Hash256& _signer) const noexcept;
   [[nodiscard]] const HeldObject* FindObject(const Crypto::Hash256& _object) const noexcept;
   [[nodiscard]] const HeldChange* FindChange(const Crypto::Hash256& _change) const noexcept;
   /// Whether a write from this place on this device's chain can move the heads of an object that was created so. Any
@@ -418,6 +427,8 @@ private:
   std::map<Crypto::Hash256, Crypto::Hash256> m_epochObjects;
   std::map<Crypto::Hash256, std::vector<Crypto::Hash256>> m_epochs;
   std::map<std::pair<Crypto::Hash256, Crypto::Hash256>, Crypto::Hash256> m_grants;
+  /// By epoch, key group and the device that signed: one device's grant never takes another's place (ADR-137).
+  std::map<std::tuple<Crypto::Hash256, Crypto::Hash256, Crypto::Hash256>, Crypto::Hash256> m_grantsBy;
   std::optional<UnfinishedItem> m_unfinished;
   std::map<Crypto::Hash256, HeldObject> m_objects;
   /// By the removed device.

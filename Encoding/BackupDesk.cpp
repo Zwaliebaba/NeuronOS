@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "Encoding/BackupDesk.h"
 #include "Encoding/BackupLayouts.h"
+#include "Encoding/BackupRecords.h"
 
 namespace Neuron::Encoding
 {
@@ -114,6 +115,25 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Flag(_note.isReadOnly);
   // Only a backup that was verified, or the person, ends the reading alone; nothing is verified before it was read.
   _archive.Require(_note.verdict != BackupVerdict::NotYet || _note.isReadOnly, EncodingFault::Contradiction);
+  Crypto::Hash256 previous{};
+  std::uint64_t number = 0;
+  std::size_t count = 0;
+  _archive.List(_note.locks, 0, RESTORED_LOCK_RECORDS_MAX,
+                [&_archive, &previous, &number, &count](auto& _locks)
+                {
+                  DescribeName(_archive, _locks.device);
+                  _archive.U64(_locks.number);
+                  _archive.Bytes(_locks.record, 1, RECOVERY_KEY_LOCKS_BYTES_MAX);
+                  _archive.Require(_locks.number != 0 && !(_locks.device < previous), EncodingFault::NotInOrder);
+                  const bool isSameDevice = _locks.device == previous;
+                  count = isSameDevice ? count + 1 : 1;
+                  _archive.Require(!isSameDevice || _locks.number == number, EncodingFault::Contradiction);
+                  _archive.Require(count <= BACKUP_LOCK_RECORDS_MAX, EncodingFault::SizeOutOfRange);
+                  previous = _locks.device;
+                  number = _locks.number;
+                });
+  // Locks come with the verdict, and never before it.
+  _archive.Require(_note.verdict != BackupVerdict::NotYet || (_note.locks.empty() && !_note.areLocksCut), EncodingFault::Contradiction);
   _archive.Flag(_note.areLocksCut);
 }
 
@@ -175,11 +195,15 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                   _archive.U64(_device.generation);
                   _archive.U64(_device.takenAtNanoseconds);
                   _archive.Flag(_device.isProven);
+                  _archive.U32(_device.lockRecordCount);
+                  _archive.Require(_device.lockRecordCount <= BACKUP_LOCK_RECORDS_MAX, EncodingFault::SizeOutOfRange);
                   _archive.Require(previous < _device.device, EncodingFault::NotInOrder);
                   previous = _device.device;
                 });
   DescribeNames(_archive, _state.toRemove, 0, RECOVERY_DEVICES_MAX);
   DescribeNames(_archive, _state.suspended, 0, RECOVERY_DEVICES_MAX);
+  _archive.U32(_state.lockRecordCount);
+  _archive.Require(_state.lockRecordCount <= RESTORED_LOCK_RECORDS_MAX, EncodingFault::SizeOutOfRange);
   _archive.Flag(_state.areLocksCut);
 }
 
@@ -207,14 +231,117 @@ template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<RecoveryKeyState>& _state) noexcept
 {
   _archive.Flag(_state.isOpen);
-  _archive.List(_state.locks, 0, RECOVERY_KEY_LOCKS_MAX,
+  _archive.List(_state.locks, 0, SHOWN_LOCKS_MAX,
                 [&_archive](auto& _lock)
                 {
                   DescribeName(_archive, _lock.rootKey);
                   _archive.Enumerated(_lock.kind);
                   DescribeName(_archive, _lock.salt);
                   _archive.Flag(_lock.isOfRootKey);
+                  _archive.Optional(_lock.ofDevice, [&_archive](auto& _device) { DescribeName(_archive, _device); });
                 });
+  _archive.Flag(_state.areEpochsCounted);
+  _archive.Flag(_state.isLookingAtEpochs);
+  _archive.U64(_state.epochsLeftCount);
+  _archive.List(_state.epochsLeft, 0, EPOCHS_LEFT_SHOWN_MAX,
+                [&_archive](auto& _left)
+                {
+                  DescribeName(_archive, _left.object);
+                  DescribeName(_archive, _left.epoch);
+                });
+  _archive.Require(_state.epochsLeft.size() <= _state.epochsLeftCount && (_state.areEpochsCounted || _state.epochsLeftCount == 0),
+                   EncodingFault::Contradiction);
+}
+
+template <> struct LastNumber<IntroductionVerdict>
+{
+  static constexpr IntroductionVerdict VALUE = IntroductionVerdict::Ended;
+};
+
+template <> struct LastNumber<HoldingWord>
+{
+  static constexpr HoldingWord VALUE = HoldingWord::DoesNotName;
+};
+
+template <> struct LastNumber<NodeAskStage>
+{
+  static constexpr NodeAskStage VALUE = NodeAskStage::Ended;
+};
+
+template <> struct LastNumber<NodeConfirmation>
+{
+  static constexpr NodeConfirmation VALUE = NodeConfirmation::Ended;
+};
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskOpenIntroduction>& /*_asked*/) noexcept {}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskTypeIntroductionCode>& _asked) noexcept
+{
+  _archive.U32(_asked.code);
+  _archive.Require(_asked.code < INTRODUCTION_CODE_END, EncodingFault::UnknownNumber);
+  _archive.Optional(_asked.roomBytes, [&_archive](auto& _room) { _archive.U64(_room); });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskIntroduceNode>& _asked) noexcept
+{
+  for (auto& octet : _asked.address.ipv6)
+  {
+    _archive.U8(octet);
+  }
+  _archive.U16(_asked.address.portNumber);
+  _archive.Require(_asked.address.portNumber != 0, EncodingFault::Contradiction);
+  _archive.U32(_asked.number);
+  _archive.Require(_asked.number < INTRODUCTION_NUMBER_END, EncodingFault::UnknownNumber);
+  _archive.Enumerated(_asked.use);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskConfirmNode>& _asked) noexcept
+{
+  _archive.U32(_asked.confirmation);
+  _archive.Require(_asked.confirmation < INTRODUCTION_CODE_END, EncodingFault::UnknownNumber);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<IntroductionIsOpen>& _open) noexcept
+{
+  _archive.U32(_open.number);
+  _archive.Require(_open.number < INTRODUCTION_NUMBER_END, EncodingFault::UnknownNumber);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<IntroductionCodeTyped>& _typed) noexcept
+{
+  _archive.Enumerated(_typed.verdict);
+  _archive.Optional(_typed.asked,
+                    [&_archive](auto& _device)
+                    {
+                      Describe(_archive, _device.keys);
+                      DescribeName(_archive, _device.identity);
+                      _archive.Enumerated(_device.use);
+                      DescribeNames(_archive, _device.sameIdentity, 0, SERVED_MACHINES_MAX);
+                      _archive.Enumerated(_device.logSays);
+                    });
+  _archive.Optional(_typed.confirmation,
+                    [&_archive](auto& _number)
+                    {
+                      _archive.U32(_number);
+                      _archive.Require(_number < INTRODUCTION_CODE_END, EncodingFault::UnknownNumber);
+                    });
+  _archive.Require((_typed.verdict == IntroductionVerdict::Matches) == _typed.asked.has_value(), EncodingFault::Contradiction);
+  _archive.Require(_typed.asked.has_value() || !_typed.confirmation, EncodingFault::Contradiction);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NodeAsked>& _asked) noexcept
+{
+  _archive.Enumerated(_asked.stage);
+  _archive.U32(_asked.code);
+  _archive.U32(_asked.detail);
+  _archive.Require(_asked.code < INTRODUCTION_CODE_END, EncodingFault::UnknownNumber);
+  _archive.Require(_asked.stage == NodeAskStage::CodeShown || _asked.code == 0, EncodingFault::Contradiction);
+  _archive.Require((_asked.stage == NodeAskStage::Refused) == (_asked.detail != 0), EncodingFault::Contradiction);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NodeConfirmed>& _confirmed) noexcept
+{
+  _archive.Enumerated(_confirmed.verdict);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackupRequest>& _request) noexcept

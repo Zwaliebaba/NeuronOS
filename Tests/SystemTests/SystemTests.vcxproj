@@ -144,6 +144,7 @@
     <ClCompile Include="LifecycleTests.cpp" />
     <ClCompile Include="LookUpTests.cpp" />
     <ClCompile Include="NewMachineTests.cpp" />
+    <ClCompile Include="IntroducedNodeTests.cpp" />
     <ClCompile Include="RecoveryTests.cpp" />
     <ClCompile Include="RealInstallationsTests.cpp" />
     <ClCompile Include="ScreenTests.cpp" />

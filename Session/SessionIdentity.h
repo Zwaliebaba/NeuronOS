@@ -50,6 +50,15 @@ public:
   [[nodiscard]] virtual std::optional<PeerName> OwnerOf(HandshakeRole _role, const Crypto::SessionPublicKey& _sessionKey,
                                                         std::span<const std::uint8_t> _proof) noexcept = 0;
 
+  /// The same for the reply to a dial of this machine's own, which asked for `_dialled`. A machine dials for more than
+  /// one reason at a time, and what a reply shows may count for one dial and not for another: so whoever judges it is
+  /// told which dial it answers (ADR-131). Unless it is said otherwise, every dial is judged alike.
+  [[nodiscard]] virtual std::optional<PeerName> AnswererOf(const PeerName& /*_dialled*/, const Crypto::SessionPublicKey& _sessionKey,
+                                                           std::span<const std::uint8_t> _proof) noexcept
+  {
+    return OwnerOf(HandshakeRole::Starter, _sessionKey, _proof);
+  }
+
   /// Whether what OwnerOf took as this peer's still stands. That it has run out since is no reason to say no: a session
   /// ends by its own clock. That the peer withdrew the key in it is, and so is
   /// that it is of another kind now.

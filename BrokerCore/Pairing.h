@@ -24,12 +24,16 @@
 #pragma once
 
 #include "Crypto/Hash256.h"
+#include "Crypto/HashKind.h"
 #include "Encoding/Keys.h"
+#include "Platform/Port.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
+#include <vector>
 
 namespace Neuron::BrokerCore
 {
@@ -43,6 +47,121 @@ inline constexpr std::uint64_t PAIRING_NANOSECONDS = std::uint64_t{5} * 60 * 1'0
 inline constexpr std::uint32_t PAIRING_ATTEMPTS_MAX = 3;
 
 using PairingNonce = std::array<std::uint8_t, PAIRING_NONCE_BYTES>;
+
+// ── The exchange itself: one state machine, which is handed what it is about ──
+//
+// A commitment, a challenge, an opening, a code of six digits, and a second number back. Two things are done by it: a
+// machine joins an identity (below), and a device and a storage node are introduced (BrokerCore/Introducing.h, ADR-131).
+// Each hands the machine its own kinds of hash and its own bytes, so nothing that was said in one can be used in the
+// other. The machine works out nothing of what the bytes mean.
+
+/// The kinds of hash one use of the exchange has for itself.
+struct ExchangeKinds
+{
+  Crypto::HashKind commitment;
+  Crypto::HashKind code;
+  Crypto::HashKind confirmation;
+};
+
+/// What a machine joins by, and what a node and a device are introduced by.
+inline constexpr ExchangeKinds JOINING_KINDS{.commitment = Crypto::HashKind::PairingCommitment,
+                                             .code = Crypto::HashKind::PairingCode,
+                                             .confirmation = Crypto::HashKind::PairingConfirmation};
+inline constexpr ExchangeKinds INTRODUCING_KINDS{.commitment = Crypto::HashKind::IntroductionCommitment,
+                                                 .code = Crypto::HashKind::IntroductionCode,
+                                                 .confirmation = Crypto::HashKind::IntroductionConfirmation};
+
+/// The commitment to what the asking side asks with. `_committed` is parts of a fixed length each for one kind, so that
+/// no two things that are asked give the same bytes; whoever hands it in sees to that.
+[[nodiscard]] Crypto::Hash256 ExchangeCommitmentOf(Crypto::HashKind _kind, std::span<const std::uint8_t> _committed,
+                                                   const PairingNonce& _askerNonce) noexcept;
+/// A number of six digits of one exchange: of this commitment, of what the approving side adds to it (`_bound`, parts
+/// of a fixed length each for one kind), and of both sides' random bytes. The code and the second number are this under
+/// two kinds, so the one says nothing about the other.
+[[nodiscard]] std::uint32_t ExchangeNumberOf(Crypto::HashKind _kind, const Crypto::Hash256& _commitment,
+                                             std::span<const std::uint8_t> _bound, const PairingNonce& _approverNonce,
+                                             const PairingNonce& _askerNonce) noexcept;
+
+enum class PairingStep : std::uint8_t
+{
+  Matches,  // the code is this pairing's: the keys may be put before a root key
+  Mismatch, // it is not, and it may be typed again
+  Waiting,  // the commitment was not opened yet, so there is no code to compare with: nothing was counted
+  Ended     // too many wrong codes or too late: the pairing is over, and a new one has to begin
+};
+
+/// The side that asks: it commits, is answered, opens, shows a code, and is typed the second number.
+class ExchangeAsker
+{
+public:
+  /// `_nonce` is fresh from the platform's generator.
+  ExchangeAsker(const ExchangeKinds& _kinds, std::vector<std::uint8_t> _committed, const PairingNonce& _nonce) noexcept;
+
+  /// The first message.
+  [[nodiscard]] const Crypto::Hash256& Commitment() const noexcept;
+  /// Takes what the approving side answered, once: a second answer is not taken, so that nobody can ask this side for
+  /// the code of bytes it chose after seeing the opening. False where one was taken before.
+  [[nodiscard]] bool TakeChallenge(std::vector<std::uint8_t> _bound, const PairingNonce& _approverNonce) noexcept;
+  [[nodiscard]] bool IsAnswered() const noexcept;
+  /// What to show, once the challenge was taken.
+  [[nodiscard]] std::optional<std::uint32_t> Code() const noexcept;
+  /// Whether the number is the one the approving side shows after a match. Three wrong ones end it, as there.
+  [[nodiscard]] PairingStep TypeConfirmation(std::uint32_t _confirmation) noexcept;
+  [[nodiscard]] bool IsConfirmed() const noexcept;
+
+private:
+  ExchangeKinds m_kinds;
+  std::vector<std::uint8_t> m_committed;
+  PairingNonce m_nonce;
+  Crypto::Hash256 m_commitment;
+  std::vector<std::uint8_t> m_bound;
+  std::optional<PairingNonce> m_approverNonce;
+  std::uint32_t m_attemptsLeft = PAIRING_ATTEMPTS_MAX;
+  bool m_isConfirmed = false;
+};
+
+/// The side that approves: one exchange, which the person at its screen began.
+class ExchangeApprover
+{
+public:
+  /// `_approverNonce` is fresh from the platform's generator. The exchange ends at `_endsAtNanoseconds` by the
+  /// monotonic clock, which is no later than PAIRING_NANOSECONDS after it began.
+  ExchangeApprover(const ExchangeKinds& _kinds, const Crypto::Hash256& _commitment, std::vector<std::uint8_t> _bound,
+                   const PairingNonce& _approverNonce, std::uint64_t _endsAtNanoseconds) noexcept;
+
+  [[nodiscard]] const PairingNonce& Challenge() const noexcept;
+  [[nodiscard]] const Crypto::Hash256& Commitment() const noexcept;
+  /// Takes the opening, once. False, and the exchange is over, where it is not what was committed to.
+  [[nodiscard]] bool TakeOpening(std::span<const std::uint8_t> _committed, const PairingNonce& _askerNonce) noexcept;
+  [[nodiscard]] bool IsOpened() const noexcept;
+  /// Ends it: what was sent as an opening could not be one at all.
+  void End() noexcept;
+  /// Compares what the person typed.
+  [[nodiscard]] PairingStep TypeCode(std::uint32_t _code, std::uint64_t _nowNanoseconds) noexcept;
+  /// Whether a code matched and the exchange is not over.
+  [[nodiscard]] bool HasMatched(std::uint64_t _nowNanoseconds) const noexcept;
+  [[nodiscard]] bool IsOver(std::uint64_t _nowNanoseconds) const noexcept;
+  /// What the person types at the asking side, once the code matched; none before, and none when it is over.
+  [[nodiscard]] std::optional<std::uint32_t> Confirmation(std::uint64_t _nowNanoseconds) const noexcept;
+
+private:
+  ExchangeKinds m_kinds;
+  Crypto::Hash256 m_commitment;
+  std::vector<std::uint8_t> m_bound;
+  PairingNonce m_approverNonce;
+  std::uint64_t m_endsAtNanoseconds;
+  std::optional<PairingNonce> m_askerNonce; // from the opening
+  std::uint32_t m_attemptsLeft = PAIRING_ATTEMPTS_MAX;
+  bool m_isEnded = false;
+  bool m_hasMatched = false;
+};
+
+/// The number that the approving side shows first and the person types at the other: eight digits, each number as
+/// likely as any other. None where the platform's generator gives nothing: then there is no exchange.
+inline constexpr std::uint32_t EXCHANGE_NUMBER_END = 100'000'000;
+[[nodiscard]] std::optional<std::uint32_t> DrawPairingNumber(Platform::Port& _port) noexcept;
+
+// ── A machine joins an identity (ADR-076) ──
 
 /// What the joining device opens its commitment with: the keys it asks to be added with, and its random bytes.
 struct PairingOpening
@@ -71,15 +190,6 @@ inline constexpr std::size_t PAIRING_LOG_BYTES_MAX = std::size_t{64} * 1024 * 10
                                           const Crypto::Hash256& _approverKeys, const PairingNonce& _approverNonce,
                                           const PairingNonce& _joinerNonce) noexcept;
 
-/// The joining device's side. It shows a code only once it has been answered, and it opens its commitment once.
-enum class PairingStep : std::uint8_t
-{
-  Matches,  // the code is this pairing's: the keys may be put before a root key
-  Mismatch, // it is not, and it may be typed again
-  Waiting,  // the commitment was not opened yet, so there is no code to compare with: nothing was counted
-  Ended     // too many wrong codes or too late: the pairing is over, and a new one has to begin
-};
-
 /// A second number from the same four parts, which the approving device shows once the code matched there, and which
 /// the person types at the joining device. Whoever answered the joining device in the approving device's place gave
 /// it other parts, so the number that the person brings is not the one it expects; and where no code matched, the person
@@ -88,6 +198,7 @@ enum class PairingStep : std::uint8_t
                                                   const Crypto::Hash256& _approverKeys, const PairingNonce& _approverNonce,
                                                   const PairingNonce& _joinerNonce) noexcept;
 
+/// The joining device's side. It shows a code only once it has been answered, and it opens its commitment once.
 class PairingJoiner
 {
 public:
@@ -113,12 +224,8 @@ public:
 
 private:
   PairingOpening m_opening;
-  std::uint32_t m_attemptsLeft = PAIRING_ATTEMPTS_MAX;
-  bool m_isConfirmed = false;
-  std::optional<Crypto::Hash256> m_commitment;
+  std::optional<ExchangeAsker> m_exchange; // none where the keys do not encode
   std::optional<Crypto::Hash256> m_identity;
-  Crypto::Hash256 m_approverKeys{};
-  std::optional<PairingNonce> m_approverNonce;
 };
 
 /// The approving device's side: one pairing, which the person at its screen began.
@@ -147,15 +254,8 @@ public:
   [[nodiscard]] std::optional<std::uint32_t> Confirmation(std::uint64_t _nowNanoseconds) const noexcept;
 
 private:
-  Crypto::Hash256 m_commitment;
-  Crypto::Hash256 m_identity;
-  Crypto::Hash256 m_approverKeys{};
-  PairingNonce m_approverNonce;
-  std::uint64_t m_endsAtNanoseconds;
+  ExchangeApprover m_exchange;
   std::optional<PairingOpening> m_opening;
-  std::uint32_t m_attemptsLeft = PAIRING_ATTEMPTS_MAX;
-  bool m_isEnded = false;
-  bool m_hasMatched = false;
 };
 
 } // namespace Neuron::BrokerCore

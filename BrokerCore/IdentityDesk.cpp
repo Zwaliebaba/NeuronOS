@@ -1,6 +1,7 @@
 // BrokerCore/IdentityDesk.cpp
 #include "pch.h"
 #include "BrokerCore/IdentityDesk.h"
+#include "BrokerCore/PairingDesk.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/SigningChain.h"
@@ -145,6 +146,18 @@ void IdentityDesk::Prepare(const Encoding::AskPrepare& _asked, OnAnswer&& _onAns
 
   if (const auto* added = std::get_if<Encoding::AddDevice>(&_asked.wish))
   {
+    // Keys of a device that is suspended or was removed are no new machine's. Signed for again they would be a second
+    // device with the same keys: a suspension would end without the lift that says which of its work counts, and a
+    // removal would be undone for whoever holds a copy of those keys. The first ends by a lift, and the machine of the
+    // second comes back with new keys (the pairing desk's AskNewKeys).
+    const std::optional<KeysOwner> owner = OwnerOfKeys(identity.log, added->signingKeys, added->unwrappingKeys);
+    if (owner && owner->standing != Encoding::KeysStanding::Yours)
+    {
+      _onAnswer(Refused(
+        Outcome::Rejected,
+        DetailOf(owner->standing == Encoding::KeysStanding::Removed ? ServiceDetail::DeviceWasRemoved : ServiceDetail::DeviceIsSuspended)));
+      return;
+    }
     PrepareWith(_asked.rootKey, Encoding::KeyEventBody{*added}, _onAnswer);
   }
   else if (const auto* lift = std::get_if<Encoding::LiftWish>(&_asked.wish))

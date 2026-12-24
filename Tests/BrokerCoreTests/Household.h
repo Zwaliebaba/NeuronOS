@@ -214,8 +214,13 @@ public:
   };
 
   Household()
+    : Household(false)
   {
-    MakeEvents();
+  }
+  /// The edge is a node, unless a test needs three home devices.
+  explicit Household(bool _isEdgeAtHome)
+  {
+    MakeEvents(_isEdgeAtHome);
     for (std::size_t index = 0; index < DEVICE_COUNT; ++index)
     {
       Certify(devices[index], WALL_START - DAY, WALL_START + 365 * DAY);
@@ -500,7 +505,7 @@ public:
   Credential released; // marks the task not sensitive
 
 private:
-  void MakeEvents()
+  void MakeEvents(bool _isEdgeAtHome)
   {
     std::vector<Encoding::KeyGroup> groups{rootKeys[0].Group(), rootKeys[1].Group()};
     std::ranges::sort(groups, {}, [](const Encoding::KeyGroup& _group) { return *Encoding::NameOf(_group); });
@@ -519,12 +524,12 @@ private:
       Device& device = devices[index];
       device.deviceKey = TestKey(static_cast<std::uint8_t>(10 + number));
       device.workingKey = TestKey(static_cast<std::uint8_t>(20 + number));
-      Encoding::AddDevice added{.role = index == EDGE ? Encoding::DeviceRole::Node : Encoding::DeviceRole::Home,
+      Encoding::AddDevice added{.role = index == EDGE && !_isEdgeAtHome ? Encoding::DeviceRole::Node : Encoding::DeviceRole::Home,
                                 .nodePlace = {},
-                                .isInteractive = index != EDGE, // a suspension takes one that is
+                                .isInteractive = index != EDGE || _isEdgeAtHome, // a suspension takes one that is
                                 .signingKeys = device.deviceKey.Group(),
                                 .unwrappingKeys = Wrapping(UnwrappingNumber(index))};
-      if (index == EDGE)
+      if (index == EDGE && !_isEdgeAtHome)
       {
         added.nodePlace = Encoding::NodePlace::OnPremises;
       }

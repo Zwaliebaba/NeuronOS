@@ -156,6 +156,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   DescribeName(_archive, _read.epoch);
   DescribeName(_archive, _read.keyGroup);
+  DescribeName(_archive, _read.signedBy);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadWrites>& _read) noexcept
@@ -225,6 +226,29 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   _archive.List(_listed.epochs, 0, SERVICE_LIST_MAX, [&_archive](auto& _epoch) { DescribeName(_archive, _epoch); });
   _archive.Flag(_listed.isLast);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ListEpochsWithoutGrant>& _list) noexcept
+{
+  DescribeName(_archive, _list.keyGroup);
+  DescribeName(_archive, _list.signedBy);
+  _archive.Hash(_list.after); // all zero for the first part
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<EpochsWithoutGrantListed>& _listed) noexcept
+{
+  Crypto::Hash256 previous{};
+  _archive.List(_listed.epochs, 0, SERVICE_LIST_MAX,
+                [&_archive, &previous](auto& _epoch)
+                {
+                  DescribeName(_archive, _epoch.object);
+                  DescribeName(_archive, _epoch.epoch);
+                  _archive.Require(previous < _epoch.epoch, EncodingFault::NotInOrder);
+                  previous = _epoch.epoch;
+                });
+  _archive.Hash(_listed.through); // all zero where the store holds no epoch
+  _archive.Flag(_listed.isLast);
+  _archive.Require(!(_listed.through < previous), EncodingFault::NotInOrder);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<EpochRead>& _read) noexcept

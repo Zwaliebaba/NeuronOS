@@ -62,6 +62,8 @@ public:
   void Start(std::span<const Encoding::KnownMachine> _known) noexcept;
   /// What the person asks at the backup desk of this device. The answer is given once.
   void Serve(std::span<const std::uint8_t> _body, OnAnswer&& _onAnswer) noexcept;
+  /// The nodes in the book as it stands, and none before it was read.
+  [[nodiscard]] const std::vector<Encoding::NamedNode>& Nodes() const noexcept;
   void Turn() noexcept;
   [[nodiscard]] std::uint64_t NextWakeNanoseconds() const noexcept;
 
@@ -119,7 +121,8 @@ private:
   void ReadBack(const Encoding::NamedNode& _node, const Encoding::NodeItemName& _name,
                 const std::shared_ptr<const std::vector<std::uint8_t>>& _bytes, std::uint32_t _offsetBytes, OnDone&& _onDone) noexcept;
   void SignManifest() noexcept;
-  void Publish(Encoding::BackupHead&& _head, std::vector<std::uint8_t>&& _manifest) noexcept;
+  void Publish(Encoding::BackupHead&& _head, std::vector<std::uint8_t>&& _manifest,
+               std::optional<std::vector<std::uint8_t>>&& _locks) noexcept;
   void PublishManifest(Encoding::BackupHead&& _head, std::vector<std::uint8_t>&& _manifest) noexcept;
   void Finish(std::uint64_t _generation) noexcept;
 
