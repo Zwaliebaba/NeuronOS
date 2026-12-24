@@ -8,8 +8,9 @@
 #include "Encoding/Keys.h"
 #include "PCode/ComponentFile.h"
 #include "RuntimeServiceCore/AppLinks.h"
-#include "RuntimeServiceCore/AppPublication.h"
+#include "AppPackage/AppPublication.h"
 #include "RuntimeServiceCore/AppVersions.h"
+#include "Tests/AppPackageTests/Publisher.h"
 #include "Tests/RuntimeServiceCoreTests/Scenario.h"
 
 #include <algorithm>
@@ -21,6 +22,8 @@ namespace Neuron::RuntimeServiceCoreTests
 
 namespace
 {
+
+using AppPackageTests::Publisher;
 
 /// Calls the object's first operation as a new write, and answers with what the caller was told.
 [[nodiscard]] CallerAnswer Write(World& _world, const Crypto::Hash256& _object, const Crypto::Hash256& _interfaceHash,
@@ -81,51 +84,6 @@ void ExpectTallyRefused(World& _world, PCode::Outcome _outcome, PCode::Detail _d
   Assert::IsTrue(found != _app.manifest.links.end(), L"the app has that link");
   return *found;
 }
-
-/// Somebody else who publishes apps: a key group with one key.
-class Publisher
-{
-public:
-  explicit Publisher(std::uint8_t _seed)
-    : m_seed(Filled(_seed)),
-      m_key(m_seed)
-  {
-    const auto key = m_key.PublicKey();
-    m_group.keys = {
-      {.algorithm = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519), .bytes = {key.bytes.begin(), key.bytes.end()}}};
-  }
-
-  [[nodiscard]] Crypto::Hash256 Name() const
-  {
-    return Encoding::NameOf(m_group).value_or(Crypto::Hash256{});
-  }
-
-  [[nodiscard]] Encoding::PublisherSignature Sign(const Encoding::AppManifest& _manifest) const
-  {
-    const auto bytes = Encoding::WriteAppManifest(_manifest);
-    Assert::IsTrue(bytes.has_value(), L"the manifest can be written");
-    const Crypto::Hash256 subject = Crypto::HashOf(Crypto::HashKind::AppManifest, *bytes);
-    std::vector<std::uint8_t> signature(Crypto::ED25519_SIGNATURE_BYTES);
-    Assert::IsTrue(m_key.Sign(subject, signature), L"the key signs");
-    const Encoding::SignatureRecord record{
-      .subject = subject,
-      .groups = {{.keyGroup = Name(),
-                  .signatures = {{.algorithm = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519), .bytes = signature}}}}};
-    return {.keys = m_group, .signatures = Encoding::WriteSignatureRecord(record).value_or(std::vector<std::uint8_t>{})};
-  }
-
-private:
-  [[nodiscard]] static std::array<std::uint8_t, Crypto::ED25519_SEED_BYTES> Filled(std::uint8_t _byte)
-  {
-    std::array<std::uint8_t, Crypto::ED25519_SEED_BYTES> seed{};
-    seed.fill(_byte);
-    return seed;
-  }
-
-  std::array<std::uint8_t, Crypto::ED25519_SEED_BYTES> m_seed;
-  Crypto::SigningKey m_key;
-  Encoding::KeyGroup m_group;
-};
 
 [[nodiscard]] AppToPublish AppOf(const Publisher& _publisher)
 {
@@ -681,20 +639,20 @@ public:
         {.interfaces = {},
          .builds = {{.pcodeVersion = PCode::PCODE_VERSION, .component = Crypto::HashOf(Crypto::HashKind::Component, file)}}});
     }
-    const auto contents = RuntimeServiceCore::ComposePublication(manifest, std::nullopt, builds);
+    const auto contents = AppPackage::ComposePublication(manifest, std::nullopt, builds);
     Assert::IsTrue(contents.has_value() && contents->size() == 5, L"the publication, three pieces and one");
     if (!contents)
     {
       return;
     }
-    const auto read = RuntimeServiceCore::ReadPublication(contents->front(), contents->size());
+    const auto read = AppPackage::ReadPublication(contents->front(), contents->size());
     Assert::IsTrue(read.has_value() && read->manifest == manifest && read->builds.size() == 2);
-    Assert::IsFalse(RuntimeServiceCore::ReadPublication(contents->front(), contents->size() - 1).has_value(), L"a piece is missing");
-    Assert::IsFalse(RuntimeServiceCore::ReadPublication(contents->front(), contents->size() + 1).has_value(), L"one is too many");
+    Assert::IsFalse(AppPackage::ReadPublication(contents->front(), contents->size() - 1).has_value(), L"a piece is missing");
+    Assert::IsFalse(AppPackage::ReadPublication(contents->front(), contents->size() + 1).has_value(), L"one is too many");
 
     std::ranges::reverse(builds);
-    const auto swapped = RuntimeServiceCore::ComposePublication(manifest, std::nullopt, builds);
-    Assert::IsTrue(!swapped && swapped.error() == RuntimeServiceCore::PublicationFault::BuildDiffers, L"the builds are held against it");
+    const auto swapped = AppPackage::ComposePublication(manifest, std::nullopt, builds);
+    Assert::IsTrue(!swapped && swapped.error() == AppPackage::PublicationFault::BuildDiffers, L"the builds are held against it");
   }
 
   TEST_METHOD(NobodyCountersignsWhatWasNotSigned)
@@ -702,9 +660,9 @@ public:
     const Publisher publisher(0x11);
     AppToPublish app = AppOf(publisher);
     const std::vector<std::span<const std::uint8_t>> builds(app.files.begin(), app.files.end());
-    Assert::IsTrue(RuntimeServiceCore::ComposePublication(app.manifest, app.publisher, builds).has_value());
-    const auto unsignedOne = RuntimeServiceCore::ComposePublication(app.manifest, std::nullopt, builds);
-    Assert::IsTrue(!unsignedOne && unsignedOne.error() == RuntimeServiceCore::PublicationFault::PublisherUnsigned);
+    Assert::IsTrue(AppPackage::ComposePublication(app.manifest, app.publisher, builds).has_value());
+    const auto unsignedOne = AppPackage::ComposePublication(app.manifest, std::nullopt, builds);
+    Assert::IsTrue(!unsignedOne && unsignedOne.error() == AppPackage::PublicationFault::PublisherUnsigned);
   }
 };
 

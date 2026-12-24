@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClCompile Include="pch.cpp" />
+    <ClCompile Include="HandInProgramTests.cpp" />
+    <ClCompile Include="PackageFileTests.cpp" />
+    <ClCompile Include="PackageTransferTests.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="pch.h" />
+    <ClInclude Include="Packages.h" />
+    <ClInclude Include="Publisher.h" />
+  </ItemGroup>
+</Project>

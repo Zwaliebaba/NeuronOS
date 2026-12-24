@@ -172,6 +172,9 @@
     <ClInclude Include="StandInScript.h" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\AppPackage\AppPackage.vcxproj">
+      <Project>{0D97DFD6-0AAF-4A89-A454-4253EC61A171}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\..\RuntimeServiceCore\RuntimeServiceCore.vcxproj">
       <Project>{40B0A0B5-0CAE-41C4-B64A-6C3D9CC2EFCF}</Project>
     </ProjectReference>

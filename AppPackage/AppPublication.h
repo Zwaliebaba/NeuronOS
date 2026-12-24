@@ -1,4 +1,4 @@
-// RuntimeServiceCore/AppPublication.h
+// AppPackage/AppPublication.h
 //
 // The content of one version of an app's object, made and read (Encoding/AppManifest.h; ADR-096). Whoever publishes an
 // app makes it, and the runtime reads it. Whether you published it is not in the content: that is the broker's word on
@@ -15,7 +15,7 @@
 #include <span>
 #include <vector>
 
-namespace Neuron::RuntimeServiceCore
+namespace Neuron::AppPackage
 {
 
 enum class PublicationFault : std::uint8_t
@@ -45,6 +45,18 @@ struct CheckedPublication
   std::vector<BuildPlace> builds; // in the manifest's order
 };
 
+/// A publication, read without its version: the bytes of its manifest, as they were signed, and how many chunks the
+/// version has that publishes it.
+/// R8: a public aggregate, so plain fields.
+struct ReadManifest
+{
+  CheckedPublication publication;
+  std::vector<std::uint8_t> manifest;
+  std::size_t chunkCount = 0;
+};
+
+[[nodiscard]] std::expected<ReadManifest, PublicationFault> ReadPublication(std::span<const std::uint8_t> _content) noexcept;
+
 /// Reads the first chunk's content of a version that has `_chunkCount` chunks.
 [[nodiscard]] std::expected<CheckedPublication, PublicationFault> ReadPublication(std::span<const std::uint8_t> _content,
                                                                                   std::size_t _chunkCount) noexcept;
@@ -56,4 +68,7 @@ struct CheckedPublication
 ComposePublication(const Encoding::AppManifest& _manifest, const std::optional<Encoding::PublisherSignature>& _publisher,
                    std::span<const std::span<const std::uint8_t>> _builds) noexcept;
 
-} // namespace Neuron::RuntimeServiceCore
+/// Adds the chunks that hold these bytes of a build.
+void AppendPieces(std::span<const std::uint8_t> _build, std::vector<std::vector<std::uint8_t>>& _outChunks) noexcept;
+
+} // namespace Neuron::AppPackage

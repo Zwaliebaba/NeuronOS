@@ -298,16 +298,17 @@ void AppLoading::NextVersion() noexcept
 
 void AppLoading::TakePublication(std::span<const std::uint8_t> _content) noexcept
 {
-  auto publication = ReadPublication(_content, m_versions[m_line.back()].chunks.size());
+  auto publication = AppPackage::ReadPublication(_content, m_versions[m_line.back()].chunks.size());
   if (!publication)
   {
     // The newest one that can't be read stops the app. Going back to an older one without a word would hide it.
-    const bool isUnsupported = publication.error() == PublicationFault::UnsupportedVersion;
+    const bool isUnsupported = publication.error() == AppPackage::PublicationFault::UnsupportedVersion;
     Refuse(isUnsupported ? PCode::Outcome::UnsupportedVersion : PCode::Outcome::Rejected,
            isUnsupported ? PCode::Detail::None : PCode::Detail::NotPublished);
     return;
   }
-  const auto entry = std::ranges::find(publication->builds, m_component, [](const BuildPlace& _place) { return _place.build.component; });
+  const auto entry =
+    std::ranges::find(publication->builds, m_component, [](const AppPackage::BuildPlace& _place) { return _place.build.component; });
   if (entry == publication->builds.end())
   {
     // An object is bound to one component for good, so it goes on with the last publication that has it.
@@ -335,7 +336,7 @@ void AppLoading::TakePublication(std::span<const std::uint8_t> _content) noexcep
   for (const std::uint32_t member : m_loaded.members)
   {
     const auto place =
-      std::ranges::find_if(publication->builds, [member](const BuildPlace& _place)
+      std::ranges::find_if(publication->builds, [member](const AppPackage::BuildPlace& _place)
                            { return _place.componentIndex == member && _place.build.pcodeVersion == PCode::PCODE_VERSION; });
     if (place == publication->builds.end())
     {
@@ -351,7 +352,7 @@ void AppLoading::TakePublication(std::span<const std::uint8_t> _content) noexcep
 
 void AppLoading::TakePiece(std::span<const std::uint8_t> _content) noexcept
 {
-  const BuildPlace& place = m_wanted[m_loaded.files.size() - 1];
+  const AppPackage::BuildPlace& place = m_wanted[m_loaded.files.size() - 1];
   std::vector<std::uint8_t>& file = m_loaded.files.back();
   if (_content.size() > place.byteCount - file.size())
   {

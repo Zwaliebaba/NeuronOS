@@ -156,7 +156,6 @@
     <ClCompile Include="AppKeeper.cpp" />
     <ClCompile Include="AppLinks.cpp" />
     <ClCompile Include="AppLoading.cpp" />
-    <ClCompile Include="AppPublication.cpp" />
     <ClCompile Include="AppValue.cpp" />
     <ClCompile Include="AppVersions.cpp" />
     <ClCompile Include="AppView.cpp" />
@@ -179,7 +178,6 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="AppLinks.h" />
     <ClInclude Include="AppLoading.h" />
-    <ClInclude Include="AppPublication.h" />
     <ClInclude Include="AppVersions.h" />
     <ClInclude Include="BlobSeal.h" />
     <ClInclude Include="CallBook.h" />
@@ -197,6 +195,9 @@
     <ClInclude Include="WorkspaceHost.h" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\AppPackage\AppPackage.vcxproj">
+      <Project>{0D97DFD6-0AAF-4A89-A454-4253EC61A171}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\Views\Views.vcxproj">
       <Project>{8C41E7D5-2F90-4B6A-A7D3-51B9E02C64F8}</Project>
     </ProjectReference>

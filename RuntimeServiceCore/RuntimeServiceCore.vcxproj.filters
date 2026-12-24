@@ -8,7 +8,6 @@
     <ClCompile Include="AppKeeper.cpp" />
     <ClCompile Include="AppLinks.cpp" />
     <ClCompile Include="AppLoading.cpp" />
-    <ClCompile Include="AppPublication.cpp" />
     <ClCompile Include="AppValue.cpp" />
     <ClCompile Include="AppVersions.cpp" />
     <ClCompile Include="AppView.cpp" />
@@ -31,7 +30,6 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="AppLinks.h" />
     <ClInclude Include="AppLoading.h" />
-    <ClInclude Include="AppPublication.h" />
     <ClInclude Include="AppVersions.h" />
     <ClInclude Include="BlobSeal.h" />
     <ClInclude Include="CallBook.h" />

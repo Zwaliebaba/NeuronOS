@@ -159,6 +159,9 @@
     <ClInclude Include="pch.h" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\AppPackage\AppPackage.vcxproj">
+      <Project>{0D97DFD6-0AAF-4A89-A454-4253EC61A171}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\..\LauncherCore\LauncherCore.vcxproj">
       <Project>{B5AACCC6-168F-46E4-BFB3-EB75F9DE660A}</Project>
     </ProjectReference>

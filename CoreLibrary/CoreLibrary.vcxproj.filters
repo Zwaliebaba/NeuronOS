@@ -4,6 +4,8 @@
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="ByteReader.cpp" />
     <ClCompile Include="ByteWriter.cpp" />
+    <ClCompile Include="CommandLine.cpp" />
+    <ClCompile Include="DigitGroups.cpp" />
     <ClCompile Include="PlainText.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -13,6 +15,8 @@
     <ClInclude Include="CheckedMath.h" />
     <ClInclude Include="LittleEndian.h" />
     <ClInclude Include="Machine.h" />
+    <ClInclude Include="CommandLine.h" />
+    <ClInclude Include="DigitGroups.h" />
     <ClInclude Include="PlainText.h" />
   </ItemGroup>
 </Project>

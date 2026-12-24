@@ -17,7 +17,7 @@
 #include "Encoding/RuntimeBrokerCalls.h"
 #include "Encoding/RuntimeStoreCalls.h"
 #include "PCode/Outcome.h"
-#include "RuntimeServiceCore/AppPublication.h"
+#include "AppPackage/AppPublication.h"
 #include "RuntimeServiceCore/AppVersions.h"
 #include "RuntimeServiceCore/ContentSeal.h"
 
@@ -124,12 +124,12 @@ private:
   bool m_isUndecided = false;                       // a version was passed over that may count later
 
   std::vector<std::size_t> m_line; // the versions that may be chosen, the newest last
-  CheckedPublication m_publication;
-  std::vector<BuildPlace> m_wanted; // the builds to read, one for each member
-  Encoding::ManifestChunk m_asked;  // the chunk that is asked for
-  bool m_isKeyAsked = false;        // what is asked for is the key of its epoch, of the broker (ADR-072)
-  EpochKeys* m_keys;                // the runtime's, which the keys of this app's epochs join
-  std::size_t m_nextPiece = 0;      // of the build being read
+  AppPackage::CheckedPublication m_publication;
+  std::vector<AppPackage::BuildPlace> m_wanted; // the builds to read, one for each member
+  Encoding::ManifestChunk m_asked;              // the chunk that is asked for
+  bool m_isKeyAsked = false;                    // what is asked for is the key of its epoch, of the broker (ADR-072)
+  EpochKeys* m_keys;                            // the runtime's, which the keys of this app's epochs join
+  std::size_t m_nextPiece = 0;                  // of the build being read
   LoadedApp m_loaded;
   std::optional<AppRefusal> m_refusal;
 };

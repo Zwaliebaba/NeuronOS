@@ -24,7 +24,7 @@
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 #include "RuntimeServiceCore/AppLinks.h"
-#include "RuntimeServiceCore/AppPublication.h"
+#include "AppPackage/AppPublication.h"
 #include "RuntimeServiceCore/ContentSeal.h"
 #include "RuntimeServiceCore/RuntimeCore.h"
 #include "Runtime/ComponentShape.h"
@@ -271,7 +271,7 @@ CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names,
     // No component exports what it imports, so the importer itself is always a wrong end.
     manifest.links.front().exporter = manifest.links.front().importer;
   }
-  auto contents = RuntimeServiceCore::ComposePublication(manifest, std::nullopt, builds);
+  auto contents = AppPackage::ComposePublication(manifest, std::nullopt, builds);
   if (!contents)
   {
     return std::unexpected(FixtureFault::NotEncoded);
