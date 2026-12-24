@@ -154,8 +154,21 @@ struct PeerAddresses
   bool operator==(const PeerAddresses&) const = default;
 };
 
-using PeerRequest =
-  std::variant<PeerCall, PeerSync, PeerKeyAsk, PairingCommit, PairingOpen, PairingFetch, PeerKeyEvents, PeerBackup, PeerAddresses>;
+/// The largest record of the recovery key's locks (Encoding/RecoveryKeyLocks.h has the same number under its own name).
+inline constexpr std::size_t PEER_LOCKS_BYTES_MAX = 2048;
+
+/// A home device tells another the recovery key's locks as it holds them itself (ADR-137): a RecoveryKeyLocks record,
+/// which only the part of the broker that keeps the locks reads. Whoever has it and no root key's secret learns nothing
+/// of the private half.
+struct PeerLocks
+{
+  std::vector<std::uint8_t> record;
+
+  bool operator==(const PeerLocks&) const = default;
+};
+
+using PeerRequest = std::variant<PeerCall, PeerSync, PeerKeyAsk, PairingCommit, PairingOpen, PairingFetch, PeerKeyEvents, PeerBackup,
+                                 PeerAddresses, PeerLocks>;
 
 struct PeerCallAnswer
 {
@@ -229,9 +242,22 @@ struct PeerAddressesTaken
   bool operator==(const PeerAddressesTaken&) const = default;
 };
 
-/// In the order of the requests: an answer of another kind is no answer.
+/// The locks need not be told again as they are: they were kept, were held already, or never will be kept.
+struct PeerLocksTaken
+{
+  bool operator==(const PeerLocksTaken&) const = default;
+};
+
+/// The locks were not kept this time, and are to be told again later (finding 42): the device is busy keeping others,
+/// has not read its own yet, was told by this device a moment ago, or does not know the teller or the recovery key yet.
+struct PeerLocksNotTaken
+{
+  bool operator==(const PeerLocksNotTaken&) const = default;
+};
+
+/// In the order of the requests: an answer of another kind is no answer. The eleventh is the other answer to the tenth.
 using PeerAnswer = std::variant<PeerCallAnswer, PeerSyncAnswer, PeerKeyAnswer, PairingChallenge, PairingOpened, PairingLog,
-                                PeerKeyEventsTaken, PeerBackupAnswer, PeerAddressesTaken>;
+                                PeerKeyEventsTaken, PeerBackupAnswer, PeerAddressesTaken, PeerLocksTaken, PeerLocksNotTaken>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WritePeerRequest(const PeerRequest& _request) noexcept;
 [[nodiscard]] std::expected<PeerRequest, EncodingFault> ReadPeerRequest(std::span<const std::uint8_t> _bytes) noexcept;
