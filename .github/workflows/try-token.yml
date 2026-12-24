@@ -11,27 +11,33 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: windows-2025-vs2026, arch: amd64 }
-          - { runner: windows-11-vs2026-arm, arch: arm64 }
+          - { runner: windows-2025-vs2026, platform: x64, ms: x64 }
+          - { runner: windows-11-vs2026-arm, platform: ARM64, ms: arm64 }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 12
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: ${{ matrix.ms }}
       - name: Build
         shell: pwsh
         run: |
           python Build/TryToken/Instrument.py
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $install = & $vswhere -latest -products * -property installationPath
-          $devcmd = Join-Path $install 'Common7\Tools\VsDevCmd.bat'
-          $flags = '/nologo /std:c++latest /permissive- /utf-8 /W3 /EHsc /Od /MD /MP /DUNICODE /D_UNICODE /DNOMINMAX /I. /IPlatform'
-          $sources = ((Get-ChildItem Platform/*.cpp, Platform/Windows/*.cpp).FullName | Where-Object { $_ -notlike '*pch.cpp' }) -join ' '
-          mkdir out, out\platform | Out-Null
-          cmd /c "`"$devcmd`" -arch=${{ matrix.arch }} -host_arch=${{ matrix.arch }} -no_logo && cl $flags /c $sources /Foout\platform\ && lib /nologo /out:out\Platform.lib out\platform\*.obj && cl $flags Tests\PortProbe\Main.cpp /Foout\ /Feout\PortProbe.exe out\Platform.lib && cl $flags Build\TryToken\Driver.cpp /Foout\ /Feout\Driver.exe out\Platform.lib"
-          if ($LASTEXITCODE) { exit 1 }
+          foreach ($p in 'Tests\PortProbe\PortProbe.vcxproj', 'Tests\PlatformTests\PlatformTests.vcxproj') {
+            msbuild $p /p:Configuration=Debug /p:Platform=${{ matrix.platform }} "/p:SolutionDir=$pwd\" /m /nologo /v:minimal
+            if ($LASTEXITCODE) { exit 1 }
+          }
       - name: Try
-        shell: cmd
-        run: out\Driver.exe
-      - name: Try as a job of a test
         shell: pwsh
-        run: icacls out\PortProbe.exe; & out\Driver.exe
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
+          $dll = "${{ matrix.platform }}\Debug\PlatformTests.dll"
+          foreach ($filter in 'ClassName~SecurityKeyTests', 'ClassName~SecurityKeyTests', 'ClassName~SecurityKeyTests|ClassName~WindowTests', 'ClassName~SecurityKeyTests|ClassName~WindowTests|ClassName~ProcessTests|ClassName~ChannelTests') {
+            "=== $filter"
+            Remove-Item D:\a\tried.txt -ErrorAction Ignore
+            & $vstest $dll /Platform:${{ matrix.platform }} "/TestCaseFilter:$filter" | Select-String 'Failed|Passed AQ|Assert|Total|Passed:'
+            Get-Content D:\a\tried.txt -Tail 14
+          }
+          exit 0
