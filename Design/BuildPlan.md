@@ -1,6 +1,6 @@
 # The build plan
 
-**As of:** 2026-12-24, with `main` at `d7cb4cf`. It was first written on 2026-12-22 against commit
+**As of:** 2026-12-24, with `main` at `7971dac`. It was first written on 2026-12-22 against commit
 `50aa0f1`, and packages were added since. This document says in what order the rest
 of the design is built, what can be built at the same time, and what finishes each piece. It decides
 nothing about what NeuronCore is: where it and a design document differ, the design document is
@@ -35,12 +35,12 @@ is that day. This table is what counts:
 
 | State on 2026-12-24 | Packages |
 |---|---|
-| On `main`, whole | P01 to P22, P25, P27, P32 to P35, P39, P40, P42 to P45, P48, P51, P55, P59 |
-| On `main` in part | P24, without pinning from the runtime. P26, not yet run by the owner on two machines. P36, its signature format alone. P37, its first part. P41, without the runtime's half, so nothing is forgotten yet. P46, without joining between whole installations. P57, its decision (ADR-142) and a test of the door it rests on |
-| In an open pull request | P28, with the first step of P31. The backup page of P50. P56, with the rest of P46 |
-| Built, and waiting for its place | P23, P53 |
-| Begun | P36, on hardware. P49, of which only the counting of days is built. The decision of P58 (ADR-131) |
-| Not begun | P29, P30, P31's second step, P38, P47, P52, P54 |
+| On `main`, whole | P01 to P22, P25, P27, P28, P32 to P35, P39, P40, P42 to P46, P48, P51, P55, P56, P59 |
+| On `main` in part | P24, without pinning from the runtime. P26, not yet run by the owner on two machines. P31, its first step. P36, its signature format alone. P37, its first part. P41, without the runtime's half, so nothing is forgotten yet. P50, the page of the backup. P57, its decision (ADR-142) and a test of the door it rests on |
+| In an open pull request | P53. The first half of P58, with its screens and those for joining (P50). The start of P31's second step |
+| Built, and waiting for its place | P23 |
+| Begun | P36, on hardware. P49, of which only the counting of days is built |
+| Not begun | P29, P30, P38, P47, P52, P54 |
 
 [Status.md](Status.md) says what is built, part by part.
 
@@ -196,7 +196,7 @@ These mostly own directories of their own, and run side by side where "Needs" al
 | **P55** | NeuronCore runs on ARM64: a small CI job on an ARM64 Windows runner, and a package that carries ARM64 programs to the second machine. The owner's second machine is one, and the confined services don't start there under x64 emulation. It changes what [ADR-016](ADR/ADR-016-arm64-is-built-not-run.md) said about CI. `Asan` and fuzzing stay on x64 | P26 | Opus 5.6 | The suites pass on ARM64, among them encodings held to the same bytes as on x64, the interpreter's not-a-number and conversions, and the timing tests on the optimized `Crypto`. Every atomic and every piece of shared memory was read for the order it relies on, and the reading is written down. The two-machine test runs in CI on the ARM64 runner alone, and then between the owner's x64 and ARM64 machines. Confinement is the same as on x64 |
 | **P56** | Each device knows where the others are. Today an installation is started with one address and uses it for all of them, so three devices don't all reach each other, and a machine that joined by a code finds nobody unless it was started with the right address. It first finds out why a log with many devices that never run slows a simulation down, and whether that can be used against you. Finding machines by themselves, NAT and relays stay with P38 | P46 | **Fable 5.2** | Three installations each reach the two others, also after a restart with no address given. An address is a hint and gives no right, and only accepted devices are told one. Devices that are away cost next to nothing, and a false address from a stolen device costs a bounded number of packets. Reviewed for security. M2 doesn't need it |
 | **P57** | Bringing in, publishing and approving an app. The library is there ([ADR-096](ADR/ADR-096-publishing-an-app.md)), and only the fixture tool uses it, so today nobody can put an app of their own into a running installation. It first decides how a package gets in, since NeuronCore is sealed from Windows's files (D16). It also changes [ADR-097](ADR/ADR-097-starting-an-app.md): the manifest says what each component imports and exports, and only an instance takes a component apart, never the runtime, which holds the content keys | P28, P32, P37 | Opus 5.6 | By pressing and typing, a package made by our compiler is handed in, approved on one device and runs on two. Nothing of it runs before that. A component that breaks the reader has an instance and nothing more. A package by another publisher, or by none, never becomes a version of an app you have. The question names the publisher, says when one looks like another you know, and shows what the app asks for that its last version did not. A damaged package or a flood of them costs a bounded amount. Reviewed for security. M2 doesn't need it |
-| **P58** | A storage node and a device are introduced by an address and short numbers, as in pairing, and after a fire a node is found by its address and one recovery number that you wrote down. Today both sides take the other's whole public keys, which nobody types | P53, P56 | Fable 5.2 | Between whole installations, a node and a device that know nothing of each other are introduced, and a machine in the middle gets nowhere. An empty machine comes back from an address, a recovery number and a root key's signature. A false node is refused. Reviewed for security. M2 doesn't need it |
+| **P58** | A storage node and a device are introduced by an address and short numbers, as in pairing, and after a fire a node is found by its address and the numbers that you wrote down (D18). Today both sides take the other's whole public keys, which nobody types | P53, P56 | Fable 5.2 | Between whole installations, a node and a device that know nothing of each other are introduced, and a machine in the middle gets nowhere. An empty machine comes back from the addresses, the numbers and a root key's signature. A false node is refused. Reviewed for security. M2 doesn't need it |
 | **P59** | Three things the decision records promise and the code lacks, found on 2026-12-24: a test that holds the numbers in `Apps/Nc/Nc.h` to those in `PCode` ([ADR-001](ADR/ADR-001-the-first-projects.md)), a fuzz target for the printer of P-code ([ADR-005](ADR/ADR-005-the-text-form-as-the-assembler-reads-it.md)), and one shared build target for the apps ([ADR-027](ADR/ADR-027-building-an-app.md)) | — | Opus 5.6, in "Install and publish apps", with a pull request that comes anyway | A number that is changed, added or left out on either side fails the build or a test. Any bytes end in text or in a fault, and what is printed from a component that verifies assembles to the same bytes. The five apps import one file, and their components are byte for byte what they were |
 
 ## Who runs beside whom
@@ -255,6 +255,7 @@ the owner can overturn.
 | **D15** | What does the second machine of the two-machine test run on? | The owner's is an ARM64 PC, and nothing had run on that processor | **Answered 2026-12-23:** ARM64 programs, built and tested in CI too (P55). It changes the decision of 2026-12-20 that CI doesn't build ARM64 |
 | **D16** | May an app's package come in from Windows, one for each press of yours? | NeuronCore is [sealed from the platform](Platform.md#sealed-from-the-platform), and this is the first way in | **Answered 2026-12-24:** yes, one app each time you press a button. A small Windows program sends one app file, NeuronCore opens no file of Windows's itself, and nothing runs before you approve it. Anything wider, such as your own files, is a new question |
 | **D17** | What happens when the window is closed? | It decides whether your devices go on working unseen | **Answered 2026-12-24:** everything stops, as it was built |
+| **D18** | What do you write down to come back after losing every device? | It decides what the owner has to keep | **Answered 2026-12-24:** beside each node's address three numbers, 65 characters: one of 25 for the identity, and one of 20 for each of the two storage nodes. A wrong machine at an address then learns nothing |
 
 ## What only the owner can provide
 
