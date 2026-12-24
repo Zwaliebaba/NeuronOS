@@ -22,9 +22,9 @@ ends unexpectedly it is started again**, and the runtime shows it everything ane
 notice: the workspace is the runtime's, and `Screen` keeps nothing.
 
 **Closing the window stops the installation**, as closing the launcher's own console does. `Screen` ends with status 102
-for it. *This is for the owner to confirm.* The other choice is that the installation goes on without a window. Then a
-device keeps answering calls after its owner thinks it is off, and there has to be a second way to stop it and a way to
-get the window back.
+for it. *The owner chose this on 2026-12-24*, knowing that the PC then doesn't sync, take backups or run tasks until it
+is started again. The other choice is that the installation goes on without a window. Then a device keeps answering
+calls after its owner thinks it is off, and there has to be a second way to stop it and a way to get the window back.
 
 ### What the two say
 
