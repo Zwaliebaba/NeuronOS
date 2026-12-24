@@ -136,6 +136,9 @@ private:
   [[nodiscard]] std::optional<Judged> JudgeOrderCaller(const Asked& _asked, bool _isLast) noexcept;
 
   void Pump() noexcept;
+  /// Has the audit log begin the use where an agent asks from a device on which it works, and then checks. False where it
+  /// is no agent's use, or one that has begun.
+  [[nodiscard]] bool BeginAsAgent(const AskedPtr& _asked) noexcept;
   void Check(const AskedPtr& _asked) noexcept;
   /// What is kept of the effect now, for the audit trail.
   void NoteEntry(const Asked& _asked) noexcept;

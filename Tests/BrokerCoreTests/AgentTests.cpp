@@ -561,6 +561,27 @@ public:
     Assert::IsTrue(isShownRight && isRenewed && isGivenAgain,
                    std::format(L"shown right {}, renewed {}, given again {}", isShownRight, isRenewed, isGivenAgain).c_str());
   }
+
+  TEST_METHOD(ADelegationForNoTaskStopsNoDelegating)
+  {
+    // A node signs a delegation that names the agent and a task that nobody ever made.
+    AgentOffice agents;
+    const Encoding::AgentScope scope = agents.team.OwnPage(RIGHT_READ);
+    static_cast<void>(agents.Delegate(scope));
+    agents.office.Store().credentials.push_back(
+      agents.team.house.Delegated(EDGE, agents.team.own.agent, Filled(0x99), agents.team.OwnPage(RIGHT_READ), WALL_START, DAY / 2));
+    agents.office.Restart(WALL_START + HOUR);
+    Assert::IsTrue(agents.SeenOn(LAPTOP).has_value());
+    const auto known = agents.Known();
+    const auto again = agents.office.Ask(Encoding::DelegateToAgent{.agent = agents.team.own.agent, .scope = scope});
+    const std::size_t kept = agents.office.Store().credentials.size();
+    agents.office.Restart(WALL_START + DAY / 2 + HOUR);
+    const bool isRenewed = agents.office.machine.RunUntil([&] { return agents.office.Store().credentials.size() == kept + 1; });
+    Assert::IsTrue(known.scope == scope && isRenewed && again.outcome == PCode::Outcome::Done,
+                   std::format(L"shown right {}, renewed {}, given again {} {}", known.scope == scope, isRenewed,
+                               static_cast<int>(again.outcome), again.detail)
+                     .c_str());
+  }
 };
 
 } // namespace Neuron::BrokerCoreTests

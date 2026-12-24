@@ -301,6 +301,21 @@ Encoding::Principal Authority::CallerOf(const std::optional<Encoding::Delegation
   return HolderOf(*_delegation).value_or(device);
 }
 
+bool Authority::MayAskAsAgent(const Crypto::Hash256& _agent, const Crypto::Hash256& _device) const noexcept
+{
+  return std::ranges::any_of(m_credentials.AgentDelegations(),
+                             [&](const auto& _held)
+                             {
+                               const Encoding::AgentDelegation& delegation = _held.second;
+                               if (delegation.agent != _agent || !MayRunAgent(delegation, _device))
+                               {
+                                 return false;
+                               }
+                               const auto wasGiven = WasGiven(delegation);
+                               return wasGiven || wasGiven.error() == Refusal::CreationMissing;
+                             });
+}
+
 bool Authority::MayRunAgent(const Encoding::AgentDelegation& _delegation, const Crypto::Hash256& _device) const noexcept
 {
   // A node runs no agent, whatever a delegation says. The role is what the log added the device with, which never changes.
@@ -399,11 +414,12 @@ std::expected<void, Refusal> Authority::JudgeAgentDelegation(const Encoding::Age
 
 std::expected<void, Refusal> Authority::WasGiven(const Encoding::AgentDelegation& _delegation) const noexcept
 {
-  if (const auto counted = JudgeAgentDelegation(_delegation, Basis::LogAlone); !counted)
+  // The agent's task first: a delegation can name one that nobody ever made, whose creation stays missing for good.
+  if (const auto isOfTask = CheckAgentsTask(_delegation); !isOfTask)
   {
-    return counted;
+    return isOfTask;
   }
-  return CheckAgentsTask(_delegation);
+  return JudgeAgentDelegation(_delegation, Basis::LogAlone);
 }
 
 std::expected<void, Refusal> Authority::CheckAgentsTask(const Encoding::AgentDelegation& _delegation) const noexcept

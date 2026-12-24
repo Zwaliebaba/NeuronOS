@@ -50,7 +50,7 @@ not the object's, and an operation with a large number, are not written down.
 
 **A call counts as an agent's only if a device where that agent may work signed it**, under a delegation that was given.
 Any device that holds a delegation can cite it, a node too, and would else write rows in the agent's name. Such a call is
-refused, and is not in the trail.
+refused, and is not in the trail. The same holds for a question to the task's journal that names an agent.
 
 **No content is recorded**, no argument and no answer. The log says which objects were used and how often.
 

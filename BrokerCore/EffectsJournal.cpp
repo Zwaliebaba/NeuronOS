@@ -374,30 +374,41 @@ void EffectsJournal::Pump() noexcept
   {
     return;
   }
-  const AskedPtr asked = *next;
+  const AskedPtr asked = std::move(*next);
   m_waiting.erase(next);
   m_lanes[asked->task].now = asked;
-  const std::uint32_t operation = asked->call.operation;
-  if (operation == Encoding::EFFECT_OPERATION || operation == Encoding::EXPORT_OPERATION)
+  if (!BeginAsAgent(asked))
   {
-    if (const auto order = Encoding::ReadEffectOrder(asked->call.values); order && order->caller.kind == Encoding::PrincipalKind::Agent)
-    {
-      // What an agent asks for is in the trail, whatever comes of it (ADR-091). It is noted when it is answered.
-      BeginUse(m_parts, order->caller,
-               [this, asked, agent = order->caller](bool _isBegun)
-               {
-                 if (!_isBegun)
-                 {
-                   Refuse(asked, Outcome::Rejected, DetailOf(ServiceDetail::TrailNotKept));
-                   return;
-                 }
-                 asked->agent = agent;
-                 Check(asked);
-               });
-      return;
-    }
+    Check(asked);
   }
-  Check(asked);
+}
+
+bool EffectsJournal::BeginAsAgent(const AskedPtr& _asked) noexcept
+{
+  const std::uint32_t operation = _asked->call.operation;
+  if (_asked->agent || (operation != Encoding::EFFECT_OPERATION && operation != Encoding::EXPORT_OPERATION))
+  {
+    return false;
+  }
+  const auto order = Encoding::ReadEffectOrder(_asked->call.values);
+  if (!order || order->caller.kind != Encoding::PrincipalKind::Agent ||
+      !m_parts.identity.authority.MayAskAsAgent(order->caller.name, _asked->call.route.signer.device))
+  {
+    return false; // any device could say that an agent asks
+  }
+  // What an agent asks for is in the trail, whatever comes of it (ADR-091). It is noted when it is answered.
+  BeginUse(m_parts, order->caller,
+           [this, _asked, agent = order->caller](bool _isBegun)
+           {
+             if (!_isBegun)
+             {
+               Refuse(_asked, Outcome::Rejected, DetailOf(ServiceDetail::TrailNotKept));
+               return;
+             }
+             _asked->agent = agent;
+             Check(_asked);
+           });
+  return true;
 }
 
 void EffectsJournal::Check(const AskedPtr& _asked) noexcept
@@ -405,6 +416,10 @@ void EffectsJournal::Check(const AskedPtr& _asked) noexcept
   m_parts.checks.Run(
     [this, asked = _asked](bool _isLast)
     {
+      if (BeginAsAgent(asked))
+      {
+        return CheckStep::Done; // the delegation came in since, and an agent's use is begun as one
+      }
       const auto judged = Judge(*asked, _isLast);
       if (!judged)
       {

@@ -116,6 +116,9 @@ public:
   /// name anybody's delegation.
   [[nodiscard]] Encoding::Principal CallerOf(const std::optional<Encoding::Delegation>& _delegation,
                                              const Crypto::Hash256& _device) const noexcept;
+  /// Whether what a device asks for in an agent's name is written down as the agent's: some delegation that was given lets
+  /// the agent work there. Else the device only says so.
+  [[nodiscard]] bool MayAskAsAgent(const Crypto::Hash256& _agent, const Crypto::Hash256& _device) const noexcept;
   /// Whether a delegation ever was one: signed by a device that decides or decided the task, for an agent of that task.
   /// One that has run out was, and so was one whose agent is stopped. Any device can sign another, a node too, and
   /// nothing that you are shown or that is decided about the agent may rest on it.

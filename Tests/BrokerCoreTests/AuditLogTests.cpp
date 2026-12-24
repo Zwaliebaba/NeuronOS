@@ -497,6 +497,63 @@ public:
                    L"what the agent did has no row, because a node used them up");
     Assert::AreEqual(std::size_t{1}, batches[0].uses.size(), L"a node's calls are written down as the agent's");
   }
+
+  TEST_METHOD(NobodyAsksForAnEffectInAnAgentsName)
+  {
+    // A node, on which no agent works, asks the task whether data may leave, and says that the agent asks. The laptop is
+    // there so that the center has heard of another device lately.
+    for (const std::size_t asking : {EDGE})
+    {
+      Workshop shop;
+      const Team& team = shop.team;
+      shop.machine = std::make_unique<Machine>(team.house, std::initializer_list<std::size_t>{CENTER}, true);
+      Held(shop.machine->around.stranger).device = asking;
+      shop.machine->At(0).store.credentials.push_back(shop.delegated);
+      shop.machine->Start();
+      Assert::IsTrue(shop.machine->RunUntil([&] { return shop.machine->HasSaid("is ready"); }));
+      Log log(shop);
+      shop.machine->ReadLogOf(0, team.house.devices[LAPTOP].name); // so that the center's view is fresh
+      const Household::Device& device = team.house.devices[asking];
+      const Encoding::EffectOrder order{.caller = {.kind = Encoding::PrincipalKind::Agent, .name = team.own.agent},
+                                        .kind = Encoding::EffectKind::SendData,
+                                        .destination = Filled(0x71),
+                                        .interfaceHash = Filled(0x72),
+                                        .operation = 1,
+                                        .costMicrocentsMax = 0,
+                                        .decision = Filled(0x73),
+                                        .approval = {},
+                                        .fields = {}};
+      const Encoding::CallRecord record{.interfaceHash = Encoding::EffectsInterface(),
+                                        .operation = Encoding::EXPORT_OPERATION,
+                                        .purpose = Encoding::ReadPurpose{},
+                                        .evidence = Encoding::EvidencePolicy::Signed,
+                                        .route = {.signer = device.Signer(),
+                                                  .place = {},
+                                                  .receiver = team.house.devices[CENTER].name,
+                                                  .signedAtNanoseconds = WALL_START,
+                                                  .timeLeftNanoseconds = 10 * SECOND,
+                                                  .answerBytesMax = 65536,
+                                                  .capability = {.object = team.own.task, .delegation = {}},
+                                                  .passedHandles = {}},
+                                        .values = *Encoding::WriteEffectOrder(order)};
+      const Bytes call = *Encoding::WriteCallRecord(record);
+      const Encoding::PeerCall sent{.place = {},
+                                    .call = call,
+                                    .signatures = device.workingKey.Sign(Crypto::HashOf(Crypto::HashKind::Call, call)),
+                                    .credentials = *Encoding::WriteCredentials(Household::Together({device.certificate}))};
+      const Session::RequestEnded end = shop.machine->AskAsStranger(0, *Encoding::WritePeerRequest(sent));
+      Assert::IsTrue(end.outcome == Session::RequestOutcome::Answered);
+      const auto answer = Encoding::ReadAnswerRecord(std::get<Encoding::PeerCallAnswer>(*Encoding::ReadPeerAnswer(end.answer)).answer);
+      Assert::IsTrue(answer->outcome == PCode::Outcome::Rejected);
+      static_cast<void>(shop.machine->Ask(0, Encoding::ReadAsAgent{team.own.agent, team.own.page}));
+      log.Write();
+      const auto batches = log.Read();
+      const auto asked =
+        std::ranges::count_if(batches[0].uses, [](const Encoding::AuditUse& _use) { return _use.key.kind == AuditUseKind::EffectAsked; });
+      Assert::IsTrue(asked == 0,
+                     std::format(L"device {}: {} rows in the agent's name, answer detail {}", asking, asked, answer->detail).c_str());
+    }
+  }
 };
 
 } // namespace Neuron::BrokerCoreTests

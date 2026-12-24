@@ -351,24 +351,27 @@ void CallSending::HandToOutside(const std::shared_ptr<Sending>& _sending, const 
 {
   const std::optional<Withheld> withheld = WhyWithheld(*_sending, _permit);
   Outside* outside = m_parts.outside;
-  if (!_sending->data || outside == nullptr)
-  {
-    End(*_sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::NoWayOut));
-    return;
-  }
-  const Encoding::EffectOrder& order = *_sending->data;
+  // Noted before any way out of here, since a use that has begun keeps the log's mark open until it is.
+  const bool canSend = _sending->data.has_value() && outside != nullptr;
+  const std::uint32_t refusal = withheld ? withheld->detail : DetailOf(Encoding::ServiceDetail::NoWayOut);
   NoteUse(m_parts, _sending->asked.caller,
           {.agent = {},
            .kind = Encoding::AuditUseKind::DataSent,
-           .object = order.destination,
+           .object = _sending->data ? _sending->data->destination : Crypto::Hash256{},
            .interfaceHash = {},
            .operation = 0,
-           .detail = withheld ? withheld->detail : 0});
+           .detail = canSend && !withheld ? 0 : refusal});
   if (withheld)
   {
     End(*_sending, withheld->outcome, withheld->detail);
     return;
   }
+  if (!canSend)
+  {
+    End(*_sending, PCode::Outcome::Rejected, refusal);
+    return;
+  }
+  const Encoding::EffectOrder& order = *_sending->data;
   // The one place where data leaves (BrokerCore/Outside.h).
   outside->Send({.destination = order.destination,
                  .intent = std::nullopt,
