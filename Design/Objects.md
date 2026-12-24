@@ -27,8 +27,7 @@ There are no paths and no files. All state is objects, of two kinds:
 
 **A hash is BLAKE2b with a 32-byte result** (RFC 7693), wherever something is named by one: a blob,
 a chunk, a change, a component, an interface. It is written here and checked against the
-specification's own test vectors (AGENTS.md R15), and the choice is recorded as an ADR when that
-code lands.
+specification's own test vectors (AGENTS.md R15), and recorded in [ADR-003](ADR/ADR-003-blake2b.md).
 
 **A hash says what kind of thing it names** *(owner's decision, 2026-12-19)*. What is hashed is
 never the bare bytes of a thing. It is a **kind** — a fixed number of bytes, from one list —
@@ -470,18 +469,19 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **Encodings and formats.** The exact format of heads and backup manifests. Changes and
   manifests have theirs ([ADR-043](ADR/ADR-043-the-canonical-encodings.md)), and so have epochs and
   chunks ([ADR-049](ADR/ADR-049-epochs-grants-and-chunks.md)).
-- **The sync protocol** on the wire, and how devices find each other (*Networking* in
-  [Vision.md](Vision.md#open-topics)).
+- **How devices find each other** (*Networking* in [Vision.md](Vision.md#open-topics)). What they then
+  say to sync is [ADR-062](ADR/ADR-062-what-object-stores-say-to-each-other.md).
 - **History.** Old versions are kept for 90 days, and then they are gone for good *(owner, 2026-12-23)*. Still
   open: what that means for a merge object, whose value is all of its operations, when history can be pruned while
   keeping the snapshots and decoders still needed, and how unreachable chunks are collected — on your devices
   and in the backup.
-- **The backup in detail.** Who runs the two storage nodes, how often each is written, whether a
-  storage node signs a receipt for what it accepts, and who may read, write and delete on one —
-  including a new device that asks for the backup before it is in your key-event log.
+- **The backup in detail.** Who runs the two storage nodes, and checking later that a node still has
+  what it had. Who may read and write on one, a new device that is not yet in your key-event log
+  included, is [ADR-082](ADR/ADR-082-the-storage-node-and-who-may-use-it.md), and how a backup is
+  written and read back [ADR-083](ADR/ADR-083-the-backup-and-coming-back-from-total-loss.md).
 - **Key epochs in detail.** How long the records of old epochs are kept.
-- **Pinning beyond unfinished tasks.** Pinning anything else, the size of the pinning budget, and
-  what gives way when it is full.
+- **Pinning beyond unfinished tasks.** The pinning budget, and what gives way when it is full, are
+  [ADR-117](ADR/ADR-117-what-a-cache-device-keeps.md).
 - **How concurrent register values are shown to you.** The algorithm behind each type is decided
   ([ADR-048](ADR/ADR-048-the-merge-types.md)), and so are the bytes of a change's operations
   ([ADR-053](ADR/ADR-053-the-content-of-a-change.md)).

@@ -47,7 +47,7 @@ from being removed and orders nothing between threads.
 
 ## What is not shown on ARM64
 
-- **[ADR-101](ADR-101-wiping-and-constant-time-are-checked-on-the-built-code.md)'s results on constant time are x64's.**
+- **[ADR-101](ADR-101-secrets-and-the-optimized-build.md)'s results on constant time are x64's.**
   The step tests (`SecretStepsTests.cpp`, `StepRecorder.cpp`) use x64's trap flag and are not built for ARM64. The timing
   tests run there, on another counter and another processor. A green run is not the x64 result carried over. Nothing on
   ARM64 protects real secrets until this is closed.

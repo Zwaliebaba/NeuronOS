@@ -124,7 +124,7 @@ nothing else.
   on the list. The rules then void both sides, and the removed key would stand again. So while the log is contested a
   permission needs two signatures: one of a root key the judged log gives, and one of the fallback key, which the
   permission shows and the log has committed to from the inception. That is what a switch to new root keys asks for
-  too ([ADR-078](ADR-078-the-switch-to-new-root-keys.md)), and a contested identity needs that switch anyway. *This
+  too (package P23 of the [build plan](../BuildPlan.md)), and a contested identity needs that switch anyway. *This
   is the reviewer's recommendation, and the owner chose it on 2026-12-23: a security key alone is refused.* It is in one
   place in the code (`BrokerCore/BackupPermits`). What it costs: a thief with a removed root key can keep you out of
   the quick way in for as long as the contest lasts, and you need the paper with the fallback key. The other choice
@@ -215,7 +215,7 @@ broker's check for what leaves goes by that list.
 - A node signs no receipt. A device asks back what it stored instead.
 - A node's keeper sets the list with a tool, and there is no screen for it.
 - How often a device backs up, and the format of a backup manifest, are in
-  [ADR-083](ADR-083-coming-back-from-nothing.md) and the code beside it.
+  [ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md) and the code beside it.
 - Seventy-two hours is a guess: long enough for a large restore over a slow line, short enough that a permission left
   on a machine is soon worth nothing.
 

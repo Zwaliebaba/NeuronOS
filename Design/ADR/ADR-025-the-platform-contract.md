@@ -6,7 +6,8 @@ of process; the layout; the loopback exemption; the framing of a store's records
 process learns its configuration; who starts an instance; and the oldest Windows supported. This
 change writes the contract down as headers, in `Platform/`, with no port behind them yet. Each
 row's Windows implementation lands in a change of its own, with its tests, and corrects this ADR
-where the platform turns out to differ from what is written here.
+where the platform turns out to differ from what is written here. They have since, but for hardware keys:
+[Status.md](../Status.md#the-windows-port) lists them.
 
 The first rows landed on 2026-12-20, with the owner's answers to a fifth round: waiting, the clocks,
 randomness, memory, the console and the request to stop, chosen because every process needs them

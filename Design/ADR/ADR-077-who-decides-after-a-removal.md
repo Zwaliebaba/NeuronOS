@@ -110,9 +110,9 @@ What follows for an intent that was sent to the removed device:
   does not hold.
 - **An intent the heir served itself is answered from its own record.**
 
-The runtime service does not pass the role *heir* yet: that is done when this package meets the one that looks
-outcomes up (ADR-116), which gives a served call the field that says where its
-intent was bound.
+The runtime service goes by where the intent was bound, which a served call says since
+[ADR-116](ADR-116-looking-an-outcome-up.md): a device it was not first sent to, an heir above all, runs no retry
+that it has no record of.
 
 ### The broker's order passes over what is no decision
 

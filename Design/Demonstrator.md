@@ -4,8 +4,8 @@ This is how to start two installations of NeuronCore on one Windows PC and watch
 [ActiveObjects.md](ActiveObjects.md#the-demonstrator). Everything here is for tests: the keys are public,
 so the encryption between the two installations protects nothing. For two machines, see [On two machines](#on-two-machines).
 
-**What has been run.** CI runs the script below without a keyboard, in Debug on Windows Server 2025, for
-every change to the code. Nobody has yet run it with a keyboard, on Windows 11, or in Release, and nobody has run
+**What has been run.** CI runs the script below without a keyboard, in Debug, for every change to the code: on x64
+with Windows Server 2025, and on ARM64 with Windows 11. Nobody has yet run it with a keyboard or in Release, and nobody has run
 [the steps by hand](#by-hand).
 
 ## What you need
@@ -247,7 +247,8 @@ stopped. The same two PowerShell windows, started as administrator, in `TwoMachi
 - **Content that was encrypted for the lost devices alone does not open again.** No build can make the recovery key's
   private half yet, so a recovery brings the data back and can't open what only the lost devices could. The run above
   checks that the changes arrived, not that they open.
-- The new device can't go on in an object that a lost device decided, until links have kinds (package P48).
+- The new device can't go on in an object that a lost device decided until that device is removed with the new one as
+  its heir. These steps don't do that; the system tests do ([ADR-129](ADR/ADR-129-a-link-says-what-kind-of-item-it-is.md)).
 - Coming back while the identity is contested is not built.
 - It is shown with a software root key, not with a security key.
 - A permit to read the nodes lasts 72 hours.
