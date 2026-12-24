@@ -15,6 +15,7 @@
 #include "Encoding/Effect.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/RegionName.h"
+#include "PCode/ComponentShape.h"
 #include "PCode/Outcome.h"
 
 #include <array>
@@ -138,11 +139,15 @@ struct RunTerms
   /// The interfaces whose calls the machine may answer by itself. What it answers is its word: a result that rests on
   /// it is told apart from one that rests on the values alone (PCode::Detail::RestsOnItsWord).
   std::vector<Crypto::Hash256> answeredThere; // in ascending order, each once
+  /// What the manifest of the component's app says of it. Where the result is checked here, an instance holds the component
+  /// against it, so that the runtime takes none apart (ADR-142). It tells the machine nothing that the component doesn't.
+  PCode::ComponentShape shape;
 
   bool operator==(const RunTerms&) const = default;
 };
 
-inline constexpr std::size_t RUN_TERMS_BYTES_MAX = 1024;
+/// Room for the largest shape there is.
+inline constexpr std::size_t RUN_TERMS_BYTES_MAX = std::size_t{80} * 1024;
 
 [[nodiscard]] Crypto::Hash256 OutsideQuestionName(std::span<const std::uint8_t> _question) noexcept;
 /// What the machine's keys sign.

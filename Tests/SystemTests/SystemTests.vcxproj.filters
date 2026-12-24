@@ -9,6 +9,7 @@
     <ClCompile Include="LifecycleTests.cpp" />
     <ClCompile Include="LookUpTests.cpp" />
     <ClCompile Include="NewMachineTests.cpp" />
+    <ClCompile Include="PackageTests.cpp" />
     <ClCompile Include="IntroducedNodeTests.cpp" />
     <ClCompile Include="RecoveryTests.cpp" />
     <ClCompile Include="PlacementTests.cpp" />

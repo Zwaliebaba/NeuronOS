@@ -166,9 +166,19 @@ ProvidedInterfaces StandardInterfaces() noexcept
           .program = HashFromHex("1af73968d92e57d31af34dd090428ec60adfb79327315f127147ca6b2a58ccea")};
 }
 
-std::vector<Crypto::Hash256> ImportableInterfaces(const ProvidedInterfaces& _interfaces) noexcept
+std::vector<PCode::InterfaceShape> KnownInterfaces(const ProvidedInterfaces& _interfaces) noexcept
 {
-  return {_interfaces.console, _interfaces.counter, _interfaces.value, _interfaces.keeper, _interfaces.watch, _interfaces.view};
+  using enum PCode::InterfaceRole;
+  using enum PCode::LinkKind;
+  using enum PCode::OperationKind;
+  return {{.role = Imported, .hash = _interfaces.console, .linkKind = Fused, .operations = {Write}},
+          {.role = Imported, .hash = _interfaces.counter, .linkKind = Fused, .operations = {Write, Read}},
+          {.role = Imported, .hash = _interfaces.value, .linkKind = Fused, .operations = {Read, Write}},
+          {.role = Imported, .hash = _interfaces.keeper, .linkKind = Fused, .operations = {Write}},
+          {.role = Imported, .hash = _interfaces.watch, .linkKind = Splittable, .operations = {Read}},
+          {.role = Imported, .hash = _interfaces.view, .linkKind = Splittable, .operations = {Read, Read}},
+          {.role = Exported, .hash = _interfaces.kept, .linkKind = Fused, .operations = {Write}},
+          {.role = Exported, .hash = _interfaces.program, .linkKind = Fused, .operations = {Write}}};
 }
 
 RuntimeCore::RuntimeCore(const RuntimeSettings& _settings) noexcept
@@ -1015,8 +1025,7 @@ void RuntimeCore::ReadObject(Serving& _serving) noexcept
 void RuntimeCore::Prepare(Serving& _serving) noexcept
 {
   _serving.stage = Stage::Preparing;
-  _serving.app.emplace(_serving.binding.app, _serving.binding.component, m_settings.readShape, ImportableInterfaces(m_settings.interfaces),
-                       m_epochKeys);
+  _serving.app.emplace(_serving.binding.app, _serving.binding.component, KnownInterfaces(m_settings.interfaces), m_epochKeys);
   // Before the app is asked about, which may end the serving.
   Launch(_serving);
   ContinueApp(_serving);
@@ -1071,10 +1080,10 @@ void RuntimeCore::ListTargets(Serving& _serving, const LoadedApp& _app) noexcept
 {
   // Only what an import can lead to is looked at, and most components have no such import.
   bool hasRemote = false;
-  for (const std::uint32_t member : FusedGroupOf(_app.manifest, _app.entry))
+  for (const std::uint32_t member : _app.members)
   {
-    hasRemote = hasRemote || std::ranges::any_of(_app.shapes[member].interfaces,
-                                                 [this](const InterfaceShape& _entry)
+    hasRemote = hasRemote || std::ranges::any_of(_app.manifest.components[member].interfaces,
+                                                 [this](const PCode::InterfaceShape& _entry)
                                                  {
                                                    return _entry.role == PCode::InterfaceRole::Imported &&
                                                           _entry.linkKind == PCode::LinkKind::Splittable &&
@@ -1142,7 +1151,8 @@ bool RuntimeCore::LeadsTo(const Serving& _serving, const LoadedApp& _app, const 
 }
 
 std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindProgramImport(const Serving& _serving, const LoadedApp& _app,
-                                                                                  std::uint32_t _component, const InterfaceShape& _import,
+                                                                                  std::uint32_t _component,
+                                                                                  const PCode::InterfaceShape& _import,
                                                                                   const Encoding::ProgramImport& _handed) const noexcept
 {
   // The record says what each import is. Whether it fits is checked here.
@@ -1173,7 +1183,7 @@ std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindProgramImpor
 }
 
 std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindImport(const Serving& _serving, const LoadedApp& _app,
-                                                                           std::uint32_t _component, const InterfaceShape& _import,
+                                                                           std::uint32_t _component, const PCode::InterfaceShape& _import,
                                                                            std::size_t& _nextGranted) const noexcept
 {
   const Encoding::AppLink* const link = FindLink(_app.manifest, _component, _import.hash);
@@ -1216,7 +1226,7 @@ std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindImport(const
   return std::unexpected(link != nullptr ? PCode::Detail::LinkMismatch : PCode::Detail::WrongInterface);
 }
 
-PCode::Detail RuntimeCore::FindExport(Serving& _serving, const ComponentShape& _entry) noexcept
+PCode::Detail RuntimeCore::FindExport(Serving& _serving, const Encoding::AppComponent& _entry) noexcept
 {
   const Crypto::Hash256 wanted = _serving.program ? m_settings.interfaces.program
                                                   : (_serving.delivered ? m_settings.interfaces.kept : _serving.binding.exportedInterface);
@@ -1238,22 +1248,25 @@ PCode::Detail RuntimeCore::FindExport(Serving& _serving, const ComponentShape& _
 
 PCode::Detail RuntimeCore::BindInstance(Serving& _serving, const LoadedApp& _app, Encoding::StartInstance& _outStart) noexcept
 {
-  if (const PCode::Detail detail = FindExport(_serving, _app.shapes[_app.entry]); detail != PCode::Detail::None)
+  if (const PCode::Detail detail = FindExport(_serving, _app.manifest.components[_app.members.front()]); detail != PCode::Detail::None)
   {
     return detail;
   }
-  const std::vector<std::uint32_t> group = FusedGroupOf(_app.manifest, _app.entry);
-  if (group.size() > Encoding::INSTANCE_MEMBERS_MAX)
-  {
-    return PCode::Detail::TooLarge;
-  }
+  const std::vector<std::uint32_t>& group = _app.members;
   std::map<Crypto::Hash256, std::size_t> nextGranted; // for each interface, where to look on among what was granted
   std::size_t nextHanded = 0;
-  for (const std::uint32_t component : group)
+  for (std::size_t index = 0; index < group.size(); ++index)
   {
-    const ComponentShape& shape = _app.shapes[component];
+    const std::uint32_t component = group[index];
+    const Encoding::AppComponent& described = _app.manifest.components[component];
+    const Encoding::ComponentBuild* const build = BuildToRun(described);
+    if (build == nullptr)
+    {
+      return PCode::Detail::NotPublished; // loading saw to it that there is one
+    }
+    const PCode::ComponentShape shape = ShapeOf(described, *build);
     Encoding::InstanceMember member;
-    for (const InterfaceShape& entry : shape.interfaces)
+    for (const PCode::InterfaceShape& entry : shape.interfaces)
     {
       if (entry.role != PCode::InterfaceRole::Imported)
       {
@@ -1264,7 +1277,7 @@ PCode::Detail RuntimeCore::BindInstance(Serving& _serving, const LoadedApp& _app
       {
         // Both are there: the group holds whatever a fused link leads to, and the links were checked.
         const auto place = static_cast<std::uint32_t>(std::ranges::find(group, link->exporter) - group.begin());
-        const auto exported = FindInterface(_app.shapes[link->exporter], PCode::InterfaceRole::Exported, entry.hash);
+        const auto exported = FindInterface(_app.manifest.components[link->exporter], PCode::InterfaceRole::Exported, entry.hash);
         if (!exported)
         {
           return PCode::Detail::LinkMismatch;
@@ -1290,13 +1303,14 @@ PCode::Detail RuntimeCore::BindInstance(Serving& _serving, const LoadedApp& _app
                                                            .handle = _serving.handles.size()});
       _outStart.provided.push_back({.interfaceHash = entry.hash, .messageBytesMax = MESSAGE_BYTES_MAX});
     }
-    member.component = _app.components[component];
-    _outStart.members.push_back(std::move(member));
+    member.component = _app.files[index];
     // Every component has a memory of its own, and frame slots of its own that the instance holds to one ceiling.
     _outStart.memoryBytesMax = shape.memoryBytes > std::numeric_limits<std::uint64_t>::max() - _outStart.memoryBytesMax
                                  ? std::numeric_limits<std::uint64_t>::max()
                                  : _outStart.memoryBytesMax + shape.memoryBytes;
     _outStart.frameSlotCountMax = std::max(_outStart.frameSlotCountMax, shape.frameSlotCount);
+    member.shape = shape;
+    _outStart.members.push_back(std::move(member));
   }
   // A record that hands more than the program asks for was made for another program.
   return _serving.program && nextHanded != _serving.program->imports.size() ? PCode::Detail::WrongInterface : PCode::Detail::None;
@@ -1825,8 +1839,14 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
     return;
   }
   case What::InstanceStart:
-    if (!DoneResultsOf<Encoding::InstanceStarted>(Encoding::ReadRuntimeToInstanceAnswer(_record)))
+    if (const auto started = Encoding::ReadRuntimeToInstanceAnswer(_record); !DoneResultsOf<Encoding::InstanceStarted>(started))
     {
+      if (started && started->detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::ShapeDiffers))
+      {
+        // The manifest says something of a component that is not so. Nothing of the app ran.
+        FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::LinkMismatch));
+        return;
+      }
       FinishNone(_serving, PCode::Outcome::NotCommitted, DetailNumber(PCode::Detail::Faulted));
       return;
     }

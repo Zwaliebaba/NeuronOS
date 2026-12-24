@@ -12,6 +12,7 @@
 #include "Encoding/OutsideMessages.h"
 #include "Encoding/OwnerRequest.h"
 #include "Runtime/Component.h"
+#include "Runtime/ComponentShape.h"
 #include "Tests/BrokerCoreTests/Household.h"
 #include "Tests/BrokerCoreTests/Machine.h"
 #include "Tools/Assembler/Assembler.h"
@@ -56,9 +57,11 @@ struct Job
     Assert::IsTrue(verified.has_value(), L"the component must verify");
     model = verified->Interfaces()[0].hash;
     job = verified->Interfaces()[1].hash;
+    shape = Runtime::ShapeOf(*verified);
   }
 
   Bytes component;
+  PCode::ComponentShape shape; // as the manifest of its app would say it
   Hash256 model{};
   Hash256 job{};
 };
@@ -80,6 +83,10 @@ struct Job
 /// at all, and all of the record is used.
 [[nodiscard]] inline Encoding::BrokerToRuntimeAnswer CheckAgain(const Encoding::CheckResult& _asked)
 {
+  if (Runtime::ReadComponentShape(_asked.component) != _asked.shape)
+  {
+    return {.outcome = PCode::Outcome::Busy, .detail = 0, .results = {}}; // no instance starts
+  }
   std::size_t next = 0;
   const auto ran = OutsideMock::RunConfined(
     _asked.component, _asked.interfaceHash, _asked.operation, _asked.values,
@@ -295,12 +302,13 @@ struct Abroad
   [[nodiscard]] Encoding::RuntimeToBrokerAnswer Run(const Job& _job, std::uint32_t _operation, Bytes _values,
                                                     std::vector<Hash256> _answeredThere = {}, std::size_t _place = 0)
   {
-    return SendData({{.number = Encoding::RUN_COMPONENT_FIELD, .bytes = _job.component},
-                     {.number = Encoding::RUN_TERMS_FIELD,
-                      .bytes = *Encoding::WriteRunTerms(
-                        {.interfaceHash = _job.job, .operation = _operation, .answeredThere = std::move(_answeredThere)})},
-                     {.number = Encoding::RUN_VALUES_FIELD, .bytes = std::move(_values)}},
-                    _place);
+    return SendData(
+      {{.number = Encoding::RUN_COMPONENT_FIELD, .bytes = _job.component},
+       {.number = Encoding::RUN_TERMS_FIELD,
+        .bytes = *Encoding::WriteRunTerms(
+          {.interfaceHash = _job.job, .operation = _operation, .answeredThere = std::move(_answeredThere), .shape = _job.shape})},
+       {.number = Encoding::RUN_VALUES_FIELD, .bytes = std::move(_values)}},
+      _place);
   }
 
   [[nodiscard]] Encoding::SendCall Booking(const Encoding::CallPurpose& _purpose, std::size_t _place = 0) const

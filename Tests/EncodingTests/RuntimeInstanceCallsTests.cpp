@@ -30,9 +30,15 @@ void RequireAnswer(std::string_view _hex, const Encoding::RuntimeToInstanceAnswe
 [[nodiscard]] Encoding::StartInstance SampleStart()
 {
   return {.members = {{.component = {1, 2, 3},
+                       .shape = {.interfaces = {{.role = PCode::InterfaceRole::Imported,
+                                                 .hash = Name(0x73),
+                                                 .linkKind = PCode::LinkKind::Fused,
+                                                 .operations = {PCode::OperationKind::Write, PCode::OperationKind::Read}}},
+                                 .memoryBytes = 4096,
+                                 .frameSlotCount = 64},
                        .imports = {Encoding::MemberImport{.memberIndex = 1, .interfaceIndex = 2},
                                    Encoding::ProvidedImport{.providedIndex = 0, .handle = 7}}},
-                      {.component = {4}, .imports = {}}},
+                      {.component = {4}, .shape = {}, .imports = {}}},
           .provided = {{.interfaceHash = Name(0x71), .messageBytesMax = 4096}},
           .memoryBytesMax = std::uint64_t{1} << 26u,
           .frameSlotCountMax = std::uint64_t{1} << 20u,
@@ -108,7 +114,7 @@ public:
     Encoding::StartInstance start = SampleStart();
     start.members.clear();
     RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteRuntimeToInstance(start));
-    start.members.resize(Encoding::INSTANCE_MEMBERS_MAX + 1, {.component = {1}, .imports = {}});
+    start.members.resize(Encoding::INSTANCE_MEMBERS_MAX + 1, {.component = {1}, .shape = {}, .imports = {}});
     RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteRuntimeToInstance(start));
     start.members.pop_back();
     Assert::IsTrue(Encoding::WriteRuntimeToInstance(start).has_value());

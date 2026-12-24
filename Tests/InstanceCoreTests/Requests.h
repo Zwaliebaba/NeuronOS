@@ -6,6 +6,7 @@
 #include "CppUnitTest.h"
 #include "Encoding/RuntimeInstanceCalls.h"
 #include "Runtime/Component.h"
+#include "Runtime/ComponentShape.h"
 #include "Tests/InstanceCoreTests/FakeRuntime.h"
 
 #include <cstdint>
@@ -32,6 +33,7 @@ inline Encoding::StartInstance StartRequest()
     }
   }
   start.members.push_back({.component = std::move(file),
+                           .shape = Runtime::ShapeOf(*component),
                            .imports = {Encoding::ProvidedImport{.providedIndex = 0, .handle = CONSOLE_HANDLE},
                                        Encoding::ProvidedImport{.providedIndex = 1, .handle = JOURNAL_HANDLE}}});
   start.memoryBytesMax = 1024;

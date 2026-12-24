@@ -22,6 +22,7 @@
 #include "Encoding/ServiceParts.h"
 #include "Encoding/SigningChain.h"
 #include "Encoding/Token.h"
+#include "PCode/ComponentShape.h"
 
 #include <array>
 #include <cstddef>
@@ -317,6 +318,7 @@ struct ViewChanged
 struct CheckResult
 {
   std::vector<std::uint8_t> component;
+  PCode::ComponentShape shape; // as the order had it; only the instance holds the component against it (ADR-142)
   Crypto::Hash256 interfaceHash{};
   std::uint32_t operation = 0;
   std::vector<std::uint8_t> values;

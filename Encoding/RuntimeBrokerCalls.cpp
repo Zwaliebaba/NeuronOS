@@ -179,6 +179,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CheckResult>& _check) noexcept
 {
   _archive.Bytes(_check.component, 1, EFFECT_ORDER_BYTES_MAX);
+  DescribeShape(_archive, _check.shape);
   DescribeName(_archive, _check.interfaceHash);
   _archive.U32(_check.operation);
   _archive.Bytes(_check.values, 0, EFFECT_ORDER_BYTES_MAX);

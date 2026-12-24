@@ -49,7 +49,7 @@ void RuntimeCore::OnCheckResult(std::uint64_t _call, std::uint64_t _deadlineNano
     m_outputs.emplace_back(AnswerOf(_call, std::nullopt));
     return;
   }
-  auto check = ResultCheck::Make(std::move(_asked), m_settings.readShape);
+  auto check = ResultCheck::Make(std::move(_asked));
   if (!check)
   {
     m_outputs.emplace_back(AnswerOf(_call, false)); // no run of it gives any result
@@ -119,7 +119,7 @@ void RuntimeCore::HandleCheck(std::uint64_t _id, What _what, std::span<const std
   {
     if (!DoneResultsOf<Encoding::InstanceStarted>(std::move(answer)))
     {
-      EndCheck(_id, std::nullopt); // there was no room for it
+      EndCheck(_id, std::nullopt); // there was no room for it, or it is no component of that shape
       return;
     }
     Ask(Neighbor::Instance, checking.instance, Encoding::WriteRuntimeToInstance(checking.check.Entry()), checking.deadlineNanoseconds,

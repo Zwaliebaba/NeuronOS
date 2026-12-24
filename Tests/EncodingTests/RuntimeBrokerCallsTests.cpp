@@ -169,6 +169,7 @@ public:
                   Encoding::ReadBrokerToRuntime);
     const Encoding::CheckResult check{
       .component = {0x51, 0x52},
+      .shape = SampleShape(),
       .interfaceHash = Name(0x71),
       .operation = 5,
       .values = SomeValues(),

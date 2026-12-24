@@ -160,6 +160,7 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="CallAttempt.h" />
     <ClInclude Include="ComponentFile.h" />
+    <ClInclude Include="ComponentShape.h" />
     <ClInclude Include="Fault.h" />
     <ClInclude Include="Instruction.h" />
     <ClInclude Include="InterfaceDescription.h" />

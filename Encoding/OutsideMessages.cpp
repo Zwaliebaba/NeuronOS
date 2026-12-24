@@ -68,6 +68,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _terms.interfaceHash);
   _archive.U32(_terms.operation);
   DescribeNames(_archive, _terms.answeredThere, 0, ANSWERED_INTERFACES_MAX);
+  DescribeShape(_archive, _terms.shape);
 }
 
 Crypto::Hash256 RunInterface() noexcept

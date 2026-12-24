@@ -372,6 +372,7 @@ void CallSending::CheckResult(const std::shared_ptr<Sending>& _sending, OutsideA
   }
   auto record = Encoding::WriteBrokerToRuntime(Encoding::BrokerToRuntime{Encoding::CheckResult{
     .component = fields[Encoding::RUN_COMPONENT_FIELD].bytes,
+    .shape = terms->shape,
     .interfaceHash = terms->interfaceHash,
     .operation = terms->operation,
     .values = fields[Encoding::RUN_VALUES_FIELD].bytes,

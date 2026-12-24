@@ -69,12 +69,14 @@ def refused(outcome, detail, results=None):
 
 
 def runtime_and_instance():
-  member = sized(b"\x01\x02\x03") + listed([u8(1) + u32(1) + u32(2), u8(2) + u32(0) + u64(7)])
+  # A shape: the role, the name, the kind of the link and of each operation; then the memory and the frame slots.
+  shape = listed([u8(1) + name(0x73) + u8(1) + listed([u8(2), u8(1)])]) + u64(4096) + u64(64)
+  member = sized(b"\x01\x02\x03") + shape + listed([u8(1) + u32(1) + u32(2), u8(2) + u32(0) + u64(7)])
   handles = listed([u32(0) + u64(9) + u8(1)])
   returned = u8(1) + u8(DONE) + u32(0) + listed([u64(9)]) + VALUES
   return {
     ("RuntimeToInstance", False): {
-      "StartInstance": request(1, listed([member, sized(b"\x04") + listed([])]) + listed([name(0x71) + u64(4096)])
+      "StartInstance": request(1, listed([member, sized(b"\x04") + listed([]) + u64(0) + u64(0) + listed([])]) + listed([name(0x71) + u64(4096)])
                                + u64(1 << 26) + u64(1 << 20) + u32(256)),
       "EnterInstance": request(2, u32(1) + u32(2) + u32(3) + handles + VALUES),
     },
@@ -143,7 +145,7 @@ def runtime_and_broker():
                            + VALUES),
       "ServeLookUp": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + LOOK_UP + u8(1) + name(0x78) + NO + listed([]) + VALUES),
       "ViewChanged": request(2, u64(7)),
-      "CheckResult": request(3, sized(b"\x51\x52") + name(0x71) + u32(5) + VALUES
+      "CheckResult": request(3, sized(b"\x51\x52") + listed([u8(2) + name(0x71) + u8(2) + listed([u8(1)])]) + u64(4096) + u64(64) + name(0x71) + u32(5) + VALUES
                              + listed([name(0x74) + u32(6) + sized(b"\x01") + u8(DONE) + u32(0) + sized(b"\x02")])
                              + u8(REJECTED) + u32(256) + sized(b"\x03")),
     },

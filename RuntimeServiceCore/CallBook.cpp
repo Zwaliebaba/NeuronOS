@@ -47,7 +47,38 @@ void CallBook::AskScreen(const Encoding::RuntimeToScreen& _request, OnScreenAnsw
       { onAnswer(AnswerIn(Encoding::ReadRuntimeToScreenAnswer(_record))); });
 }
 
-void CallBook::Ask(Neighbor _to, std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault> _record, OnRecord _onRecord) noexcept
+void CallBook::AskLauncher(const Encoding::LauncherCall& _request, OnLauncherAnswer _onAnswer) noexcept
+{
+  Ask(Neighbor::Launcher, Encoding::WriteLauncherCall(_request), [onAnswer = std::move(_onAnswer)](std::span<const std::uint8_t> _record)
+      { onAnswer(AnswerIn(Encoding::ReadLauncherAnswer(_record))); });
+}
+
+void CallBook::StartInstance(std::uint64_t _instance, const Encoding::StartInstance& _request, OnInstanceAnswer _onAnswer) noexcept
+{
+  Ask(
+    Neighbor::Instance, Encoding::WriteRuntimeToInstance(_request), [onAnswer = std::move(_onAnswer)](std::span<const std::uint8_t> _record)
+    { onAnswer(AnswerIn(Encoding::ReadRuntimeToInstanceAnswer(_record))); }, _instance);
+}
+
+void CallBook::AskRaw(const AppAsk& _ask, OnRecord _onRecord) noexcept
+{
+  if (const auto* const store = std::get_if<Encoding::RuntimeToStore>(&_ask))
+  {
+    Ask(Neighbor::Store, Encoding::WriteRuntimeToStore(*store), std::move(_onRecord));
+  }
+  else if (const auto* const broker = std::get_if<Encoding::RuntimeToBroker>(&_ask))
+  {
+    Ask(Neighbor::Broker, Encoding::WriteRuntimeToBroker(*broker), std::move(_onRecord));
+  }
+}
+
+void CallBook::DropInstance(std::uint64_t _instance) noexcept
+{
+  m_outputs.emplace_back(InstanceDropped{.instance = _instance});
+}
+
+void CallBook::Ask(Neighbor _to, std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault> _record, OnRecord _onRecord,
+                   std::uint64_t _instance) noexcept
 {
   const std::uint64_t tag = ++m_lastTag;
   m_waiting.emplace(tag, std::move(_onRecord));
@@ -57,7 +88,7 @@ void CallBook::Ask(Neighbor _to, std::expected<std::vector<std::uint8_t>, Encodi
     return;
   }
   m_outputs.emplace_back(OutgoingCall{.to = _to,
-                                      .instance = 0,
+                                      .instance = _instance,
                                       .tag = tag,
                                       .record = *std::move(_record),
                                       .deadlineNanoseconds = m_now.monotonicNanoseconds + CALL_NANOSECONDS});

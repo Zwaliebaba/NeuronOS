@@ -66,13 +66,19 @@ holds, and is believed beyond that.
 
 Untrusted compute that runs components has an interface NeuronCore defines, with one operation and three fields: the
 component's bytes, the terms, and the values the operation is called with. The terms are the interface and the
-operation to call, and the interfaces whose calls the machine may answer itself. **They are fields like any others, so
+operation to call, the interfaces whose calls the machine may answer itself, and the component's shape, as the
+manifest of its app says it. The shape tells the machine nothing that the component doesn't. **They are fields like any others, so
 the export decision has to name each**, the component's bytes included. There is no second way for work to leave.
 
 ### Checking by running again
 
 The broker hands the runtime the component, the terms, the values, the recorded answers, and the result to compare.
 The runtime starts an instance for it, as confined as any app's, and says whether the result is the same.
+
+**The runtime takes the component apart no more than an app's** ([ADR-142](ADR-142-bringing-in-an-app.md)), because it
+holds the content keys. It goes by the shape in the terms, and the instance holds the component against that before
+anything runs. If the two differ, or the bytes are no component, nothing runs and the check could not be made: the
+result is *not trusted*, with detail 82.
 
 - **It has no capability.** Every import leads to the check itself, and to nothing else: no object, no other instance,
   no console, no clock and no randomness. Its calls are answered from the record or not at all. So a check can't cause an effect,
