@@ -154,6 +154,41 @@ thrown it away would judge the log differently from the others.
 keeps that signature for as long as it holds the event, also when later links are signed. The broker doesn't take a
 suspension for its link alone, because it would have to read the event before it knows who made it.
 
+### A change above a cut is held whatever working key it names
+
+*Added 2026-12-24, after the attack review of bringing in an app (finding 15 of P57). Not yet reviewed by the owner.*
+
+A change names the certificate of the working key it was made under. The broker used to look for that certificate
+first, and answered *not yet* while it was not there, or while that key had not signed the chain as far as the change.
+A home device that was taken over can make that last for good: it writes a change that names a certificate nobody
+made, and signs the chain above it with its true key, so every store takes the change. Removing or suspending the
+device changed nothing, and whatever waits for every change to be judged, such as the survey of an app's versions,
+waited for ever. Suspending is the remedy the design names for a stolen device, and here it was none.
+
+The rules read a working key's certificate for one thing: whether the key was certified after a lift, which makes
+work above a suspension count again. So where the certificate is not held, or its key did not sign that far, the
+broker now asks the rules as if the key had been certified after every lift of the device, which is the most any key
+can bring. If the item is held or refused even so, that is the answer, and no certificate that comes later changes
+it. If it would count, the broker goes on answering *not yet*, since only a known key can make it count.
+
+- It is the device's item: the link is on the chain the broker holds, and a chain is held only as far as one of the
+  device's known working keys signed it.
+- Held gives nothing. It is shown for review and counts for nothing, and accepting it takes a root key.
+- A certificate that names another device is refused as before, when it is held. Until then the change is held, so
+  this one answer can go from held to refused. Neither counts.
+- An item of a device that is no device of yours, or that names its own removal, is refused without the key too.
+- What follows in `JudgeChange` is unchanged: who may write the object, the order of an inherited object, the
+  delegation.
+
+**Still open, and the same kind of fault.** Each can stay *not yet* for good, and is told to the reviewer:
+
+- A change **at or below** the cut, or by a device that was never cut, that names a certificate nobody made. Nothing
+  can say what it is. Whoever shows or updates something must not stop at its being there (ADR-142's survey passes
+  over it since finding 15).
+- A change that carries a delegation whose token nobody made, also above a cut.
+- A write to an inherited object whose certificate is not held is left out of the order, and what chose to follow it
+  waits with it (ADR-077).
+
 ### What the first stage refuses
 
 Each of these is refused and never ignored, so that a later version can give it a meaning:
