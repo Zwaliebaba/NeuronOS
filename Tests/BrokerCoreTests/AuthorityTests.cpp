@@ -647,6 +647,33 @@ public:
     check(Encoding::AcceptEverything{}, ChangeVerdict::NotYet);
   }
 
+  /// The laptop has a second working key, whose certificate is held and which signed nothing yet. The change names it.
+  TEST_METHOD(ReviewAChangeUnderAKeyThatNeverSignedThatFar)
+  {
+    Household house;
+    Household::Device second = house.devices[LAPTOP];
+    second.workingKey = TestKey(50);
+    house.Certify(second, WALL_START - DAY, WALL_START + 365 * DAY);
+    const auto write = [&]
+    {
+      const Hash256 certificate = std::exchange(house.devices[LAPTOP].certificateName, second.certificateName);
+      Bytes change = Write(house, LAPTOP, house.counter);
+      house.devices[LAPTOP].certificateName = certificate;
+      static_cast<void>(Write(house, LAPTOP, house.counter)); // the first key signs above it
+      return change;
+    };
+    const Bytes below = write();
+    const Encoding::ItemLink cut = house.chains[LAPTOP].end;
+    const Bytes above = write();
+    const Encoding::SignedRecord suspension = house.Suspension(CENTER, LAPTOP, cut);
+    Books books(house);
+    books.Hold(second.certificate);
+    Assert::IsTrue(books.identity->authority.JudgeChange(above) == ChangeVerdict::NotYet);
+    books.TakeEvent(suspension);
+    Assert::IsTrue(books.identity->authority.JudgeChange(below) == ChangeVerdict::NotYet);
+    Assert::IsTrue(books.identity->authority.JudgeChange(above) == ChangeVerdict::Held);
+  }
+
   TEST_METHOD(NoOtherDevicePublishesAnApp)
   {
     for (const auto& [role, isInteractive] : {std::pair(Encoding::DeviceRole::Home, false), std::pair(Encoding::DeviceRole::Cache, true)})

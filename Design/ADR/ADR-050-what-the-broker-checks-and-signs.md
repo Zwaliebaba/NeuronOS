@@ -168,8 +168,9 @@ waited for ever. Suspending is the remedy the design names for a stolen device, 
 The rules read a working key's certificate for one thing: whether the key was certified after a lift, which makes
 work above a suspension count again. So where the certificate is not held, or its key did not sign that far, the
 broker now asks the rules as if the key had been certified after every lift of the device, which is the most any key
-can bring. If the item is held or refused even so, that is the answer, and no certificate that comes later changes
-it. If it would count, the broker goes on answering *not yet*, since only a known key can make it count.
+can bring. If the item is held or refused even so, that is the answer, and no certificate of the device that comes
+later changes it; the one exception is the third point below. If it would count, the broker goes on answering *not
+yet*, since only a known key can make it count.
 
 - It is the device's item: the link is on the chain the broker holds, and a chain is held only as far as one of the
   device's known working keys signed it.
@@ -179,6 +180,14 @@ it. If it would count, the broker goes on answering *not yet*, since only a know
 - An item of a device that is no device of yours, or that names its own removal, is refused without the key too.
 - What follows in `JudgeChange` is unchanged: who may write the object, the order of an inherited object, the
   delegation.
+
+**Held can now turn back into *not yet*, and the runtime has to bear that** (finding 24 of the same review). After a
+lift, or after held work above the item is accepted, an item without its key would count if its key were known, so
+it waits again. A held change is among the heads of a merge object, so the edits your other devices made meanwhile
+follow it. `ObjectReader::Build` therefore passes over every change that does not count now, and not only a refused
+one, while something waits for it: what follows is shown without it, and the document is built anew at each verdict,
+so a certificate that comes late still brings the change in. This holds for any change that is not judged yet, also
+one that only waits for the log to arrive: what follows it is shown before it is.
 
 **Still open, and the same kind of fault.** Each can stay *not yet* for good, and is told to the reviewer:
 
