@@ -1,7 +1,11 @@
 // BrokerCore/IdentityReader.cpp
 #include "pch.h"
 #include "BrokerCore/IdentityReader.h"
+#include "BrokerCore/SessionProofs.h"
+#include "BrokerCore/SignatureCheck.h"
 #include "Crypto/HashKind.h"
+#include "Crypto/SigningKey.h"
+#include "Encoding/StandingCertificate.h"
 #include "Crypto/SecureWipe.h"
 #include "Encoding/KeptCalls.h"
 #include "Encoding/KeyEvent.h"
@@ -111,7 +115,15 @@ bool IdentityReader::TakeForLock(std::span<const std::uint8_t> _kept, bool _isOf
       return false;
     }
     m_shut = Shut{.record = std::move(*record), .kept = {_kept.begin(), _kept.end()}, .isOfDevice = _isOfDevice};
-    Fail("this machine is locked");
+    if (_isOfDevice && m_shut->record.holds == Encoding::LockedKeys::Device)
+    {
+      // A device may receive while it is locked, if it kept a standing key when it was last unlocked.
+      ReadStandingKeys();
+    }
+    else
+    {
+      Fail("this machine is locked");
+    }
     return false;
   }
   case KeyLock::Taken::Open:
@@ -140,6 +152,14 @@ bool IdentityReader::Unlock(Encoding::DeviceLockKind _kind,
   }
   const Shut shut = std::move(*m_shut);
   m_shut.reset();
+  // Whatever was read while it was locked is read again: the store may hold more by now, and the identity that was
+  // given out is the caller's to end.
+  m_standing.reset();
+  m_identity.reset();
+  m_eventCount = 0;
+  m_waitingEvents.clear();
+  m_waitingCredentials = {};
+  m_chainsToRead.clear();
   if (shut.isOfDevice)
   {
     TakeDeviceKeys(shut.kept);
@@ -147,6 +167,85 @@ bool IdentityReader::Unlock(Encoding::DeviceLockKind _kind,
   else
   {
     TakeMachineKeys(shut.kept);
+  }
+  return true;
+}
+
+std::optional<Encoding::StandingKeys> IdentityReader::TakeStandingKeys() noexcept
+{
+  return std::exchange(m_standing, std::nullopt);
+}
+
+const Crypto::Hash256& IdentityReader::IdentityName() const noexcept
+{
+  return m_keys ? m_keys->identity : m_shut->record.identity;
+}
+
+void IdentityReader::ReadStandingKeys() noexcept
+{
+  Ask<Encoding::KeptValueRead>(Encoding::ReadKeptValue{Encoding::KEPT_STANDING_KEYS},
+                               [this](Encoding::KeptValueRead&& _read)
+                               {
+                                 auto standing = _read.bytes ? Encoding::ReadStandingKeys(*_read.bytes)
+                                                             : std::expected<Encoding::StandingKeys, Encoding::EncodingFault>(
+                                                                 std::unexpected(Encoding::EncodingFault::Truncated));
+                                 if (!standing)
+                                 {
+                                   Fail("this machine is locked"); // and it receives nothing until it is unlocked
+                                   return;
+                                 }
+                                 m_standing = std::move(*standing);
+                                 ReadFloor();
+                               });
+}
+
+bool IdentityReader::IsStandingKeyHeld() const noexcept
+{
+  if (!m_shut || !m_standing)
+  {
+    return false;
+  }
+  // The names beside the lock are under its seal, but nobody has opened it. Whoever writes to the disk writes them
+  // and the standing key alike, so what holds them together is the log: the certificate is one of this device that
+  // the log holds, its working key signed for the standing key, and the secrets are that key's.
+  const Encoding::DeviceLockRecord& record = m_shut->record;
+  const KeyLog& log = m_identity->log;
+  const auto standing = Encoding::ReadStandingCertificate(m_standing->certificate);
+  const Encoding::WorkingKeyCertificate* working = standing ? log.FindCertificate(standing->signer.certificate) : nullptr;
+  const Encoding::AddDevice* device = log.FindDevice(record.device);
+  const auto machine = device != nullptr ? Encoding::NameOf(device->signingKeys) : std::unexpected(Encoding::EncodingFault::Truncated);
+  const auto signatures = Encoding::ReadSignatureRecord(m_standing->signatures);
+  const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::StandingCertificate, m_standing->certificate);
+  const auto workingKeys =
+    working != nullptr ? Encoding::NameOf(working->workingKeys) : std::unexpected(Encoding::EncodingFault::Truncated);
+  if (working == nullptr || !machine || *machine != record.machine || !workingKeys || !signatures || signatures->subject != name ||
+      signatures->groups.size() != 1 || signatures->groups[0].keyGroup != *workingKeys || standing->signer.device != record.device ||
+      standing->signer.certificate != record.certificate || working->device != record.device ||
+      standing->standingKeys == working->workingKeys || standing->standingKeys == device->signingKeys ||
+      standing->standingKeys.keys.size() != m_standing->secrets.size() || m_identity->clock.IsTooFarAhead(standing->issuedAtNanoseconds) ||
+      m_identity->clock.HasPassed(standing->expiresAtNanoseconds) ||
+      standing->expiresAtNanoseconds - std::min(standing->issuedAtNanoseconds, standing->expiresAtNanoseconds) >
+        STANDING_CERTIFICATE_NANOSECONDS ||
+      !log.IsAccepted(record.device) || !log.IsCertifiedAfterLifts(record.device, working->position) ||
+      CheckGroup(working->workingKeys, name, signatures->groups[0]) != SignatureVerdict::Holds)
+  {
+    return false;
+  }
+  for (std::size_t index = 0; index < m_standing->secrets.size(); ++index)
+  {
+    const Encoding::SigningSecret& secret = m_standing->secrets[index];
+    const Encoding::PublicKey& named = standing->standingKeys.keys[index];
+    if (secret.algorithm != static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519) || secret.algorithm != named.algorithm ||
+        secret.Bytes().size() != Crypto::ED25519_SEED_BYTES)
+    {
+      return false;
+    }
+    const Crypto::SigningKey key(secret.Bytes().first<Crypto::ED25519_SEED_BYTES>());
+    const Crypto::PublicKeyView made = key.PublicKey();
+    if (!std::ranges::equal(made.bytes, named.bytes))
+    {
+      return false;
+    }
   }
   return true;
 }
@@ -320,7 +419,7 @@ void IdentityReader::ReadFloor() noexcept
                                    }
                                    floor = *kept;
                                  }
-                                 m_identity = std::make_unique<LocalIdentity>(m_port, m_keys->identity, floor);
+                                 m_identity = std::make_unique<LocalIdentity>(m_port, IdentityName(), floor);
                                  ReadEvents(0);
                                });
 }
@@ -432,13 +531,24 @@ void IdentityReader::SettleLog() noexcept
     return;
   }
   m_identity->clock.TakeLowering(m_identity->log.Judged());
-  if (m_keys)
-  {
-    std::erase(m_withheld, m_keys->device);
-  }
-  m_identity->log.Withhold(std::move(m_withheld), m_withheldBy);
-  m_withheld.clear();
+  std::erase(m_withheld, m_keys ? m_keys->device : m_shut ? m_shut->record.device : Crypto::Hash256{});
+  // A copy: a device that is unlocked later is read again, and the list is read once.
+  m_identity->log.Withhold(std::vector(m_withheld), m_withheldBy);
 
+  if (m_shut)
+  {
+    // Locked: no key was read, and none is. The device goes by the names beside its lock, which the log has to bear out.
+    if (!IsStandingKeyHeld())
+    {
+      m_identity.reset();
+      m_standing.reset();
+      Fail("this machine is locked");
+      return;
+    }
+    m_identity->lockedSelf = m_shut->record.device;
+    ReadChainsOfDevices();
+    return;
+  }
   std::string_view reason;
   m_identity->signer = m_keys ? Signer::Open(*m_keys, m_identity->log, reason) : nullptr;
   m_identity->hasFixtureKeys = m_keys && (m_lock.IsThere() ? m_lock.IsStandIn() : m_keys->sealing == Encoding::KeySealing::Open);
@@ -450,6 +560,11 @@ void IdentityReader::SettleLog() noexcept
     Fail(reason);
     return;
   }
+  ReadChainsOfDevices();
+}
+
+void IdentityReader::ReadChainsOfDevices() noexcept
+{
   for (const Rules::KeyEvent& event : m_identity->log.Judged().events)
   {
     if (event.kind == Rules::KeyEventKind::AddDevice)

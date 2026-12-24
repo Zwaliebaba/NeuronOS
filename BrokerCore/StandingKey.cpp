@@ -38,7 +38,8 @@ std::optional<std::vector<std::uint8_t>> MakeStandingKeys(Platform::Port& _port,
   const Rules::DeviceStanding standing = Rules::StandingOf(_identity.log.Judged(), self);
   // Nobody takes a locked session from a device that is removed or suspended, or under a working key from before a
   // lift. Such a device gets its key when it is unlocked after that has changed.
-  if (device == nullptr || working == nullptr || !standing.isYours || standing.isRemoved || standing.isSuspended ||
+  // Nor does a device that came back from a backup and only reads sign anything (ADR-083).
+  if (_identity.isReadOnly || device == nullptr || working == nullptr || !standing.isYours || standing.isRemoved || standing.isSuspended ||
       !_identity.log.IsCertifiedAfterLifts(self, working->position))
   {
     return std::nullopt;
@@ -90,12 +91,12 @@ std::optional<std::vector<std::uint8_t>> MakeStandingKeys(Platform::Port& _port,
   return written ? std::optional(std::move(*written)) : std::nullopt;
 }
 
-void KeepNewStandingKey(ServingParts& _parts) noexcept
+bool KeepNewStandingKey(ServingParts& _parts) noexcept
 {
   auto keys = MakeStandingKeys(_parts.port, _parts.identity);
   if (!keys)
   {
-    return;
+    return false;
   }
   _parts.committer.Commit(
     [keys = std::move(*keys)](const Encoding::ChainPlace&) mutable -> std::optional<CommitPlan>
@@ -106,6 +107,7 @@ void KeepNewStandingKey(ServingParts& _parts) noexcept
       return plan;
     },
     [](CommitEnd&&) {});
+  return true;
 }
 
 } // namespace Neuron::BrokerCore

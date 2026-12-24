@@ -127,6 +127,10 @@ struct Renewal
 [[nodiscard]] bool IsDue(const ServingParts& _parts) noexcept
 {
   const LocalIdentity& identity = _parts.identity;
+  if (identity.signer == nullptr)
+  {
+    return false; // a locked device has no device key to certify a new one with
+  }
   const Crypto::Hash256& self = identity.Self();
   const Rules::DeviceStanding standing = Rules::StandingOf(identity.log.Judged(), self);
   const Encoding::WorkingKeyCertificate* certificate = identity.log.FindCertificate(identity.signer->Name().certificate);

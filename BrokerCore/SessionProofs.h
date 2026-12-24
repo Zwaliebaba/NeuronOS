@@ -18,6 +18,7 @@
 #include "BrokerCore/MachineSigner.h"
 #include "BrokerCore/TrustedClock.h"
 #include "Crypto/Hash256.h"
+#include "Encoding/DeviceKeys.h"
 #include "Encoding/Keys.h"
 #include "Encoding/SessionCertificate.h"
 #include "Encoding/StandingCertificate.h"
@@ -50,15 +51,21 @@ inline constexpr std::uint64_t STANDING_CERTIFICATE_NANOSECONDS = NANOSECONDS_PE
 /// the two is there, and outlives whoever is given this.
 struct SessionSelf
 {
-  const LocalIdentity* identity = nullptr; // it has its signer
+  const LocalIdentity* identity = nullptr; // it has its signer, unless the device is locked
   const MachineSigner* machine = nullptr;
   const TrustedClock* clock = nullptr; // the identity's own where there is one
+  /// Where the device is locked (ADR-144): its standing key, which is all it proves a session with. The identity then
+  /// has no signer, and the device is a peer of the locked kind to the others.
+  const Encoding::StandingKeys* standing = nullptr;
 
   /// As the session names this machine to itself.
   [[nodiscard]] Session::PeerName Name() const noexcept
   {
-    return identity != nullptr ? Session::PeerName{.kind = Session::PeerKind::Device, .name = identity->Self()}
-                               : Session::PeerName{.kind = Session::PeerKind::Machine, .name = machine->Name()};
+    if (identity == nullptr)
+    {
+      return {.kind = Session::PeerKind::Machine, .name = machine->Name()};
+    }
+    return {.kind = standing != nullptr ? Session::PeerKind::Locked : Session::PeerKind::Device, .name = identity->Self()};
   }
 };
 
@@ -85,7 +92,8 @@ public:
   /// answer until the asking ends, and nobody else is a peer meanwhile.
   [[nodiscard]] const std::optional<Crypto::Hash256>& ApproverKeys() const noexcept;
 
-  /// Whether this machine takes a locked device of yours as a peer at all (ADR-144): only a device does, by its log.
+  /// Whether this machine takes a locked device of yours as a peer at all (ADR-144): only a device does, by its log,
+  /// and not while it is locked itself. Two locked devices have nothing to say to each other that either believes.
   [[nodiscard]] bool TakesLocked() const noexcept;
   /// How to find out whether a device has a session here as itself. While it has, the same device is no peer as a
   /// locked one. Unless it is set, no device is taken to be here.
@@ -140,6 +148,9 @@ private:
                               const Crypto::SessionPublicKey& _sessionKey,
                               std::optional<Encoding::WorkingKeyCertificate>& _outCertificate) const noexcept;
   [[nodiscard]] std::shared_ptr<const Session::OwnSessionKey> MakeKey(std::uint64_t _issuedAtNanoseconds) const noexcept;
+  [[nodiscard]] std::shared_ptr<const Session::OwnSessionKey> MakeLockedKey(std::shared_ptr<Session::OwnSessionKey>&& _key,
+                                                                            const Crypto::SessionPublicKey& _sessionKey,
+                                                                            std::uint64_t _issuedAtNanoseconds) const noexcept;
   /// Whom the proof of a locked device shows (ADR-144): a device the log accepts, under a working key that counts, whose
   /// standing key signed for the session key. None for anything less, and none at a machine that has no log.
   [[nodiscard]] std::optional<Session::PeerName> LockedOwnerOf(const Crypto::SessionPublicKey& _sessionKey,

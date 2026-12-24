@@ -432,8 +432,7 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   answers a secret with how its lock stands and tries it against nothing. Unlocked is the broker's memory alone:
   after any new start it is locked again. Only a test makes such a lock so far, of kind 4 under a secret of its
   own. Still to come: the broker counts no wrong tries (the chip does, for the PIN), detail 88 is given out by
-  nothing, a locked broker has no standing key and so receives nothing itself, and nothing but the broker's end locks
-  it.
+  nothing, and nothing but the broker's end locks it.
   **Before a lock of kind 1 to 3 is made, the desk's request for it carries a PIN or nothing** (finding 19): by
   [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md) neither the runtime nor the screen sees what a chip or
   a security key answered, and a wrong try reaches the chip from this desk alone. A machine whose keys are under a
@@ -470,9 +469,28 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   days, or with the working key's certificate where that is sooner (finding 21), and a key equal to the working key
   or a machine key is never certified (finding 20). A device that is suspended, removed or not certified since a lift
   makes none, and neither does one whose lock opens by itself, which is never locked. A test shows that another
-  device takes a session proved with what the store holds. **Nothing uses the key yet**: a locked broker still takes
-  and makes no session, so the only locked peers are a test's. Here the key is software's; in a chip it comes with
-  P36's port.
+  device takes a session proved with what the store holds. While the device stays unlocked it makes the next one
+  when the last is half over, and one that could make none, because it was suspended or only reads a backup, tries
+  again every ten minutes (the review's points 26 and 27). Here the key is software's; in a chip it comes with P36's
+  port.
+- **A locked device that kept a standing key receives** (`BrokerCore/Broker.h`, `LockedService`). Its broker reads no
+  key. It reads the names beside the lock, the standing key, the time floor, the log, the credentials and the chains,
+  and judges them as an unlocked broker does. It takes the standing key only where the log bears it out: the
+  certificate is this device's, signed by a working key of it that the log holds and that counts since the last
+  lift, for 30 days at most and in force, no key the device has otherwise, and the secrets make the keys it names.
+  Whoever writes to the disk writes the names and the key alike, so nothing else ties them. Otherwise the broker is
+  as locked as one without a standing key. With it, the broker proves its sessions as a peer of the locked kind,
+  dials your devices when its store has a round for them, takes from them the round of sync alone, and tells its
+  store that they are believed. It answers its store the five questions that sync asks, each judged by the log, and
+  everything else, of the store and of the runtime, with detail 86 as before. It puts nothing on its chain: a commit
+  with an item for it is refused. It takes no locked peer itself, tells no addresses, and makes no working key anew.
+  When the lock is opened all of that ends, sessions included, and the identity is read from the store again with
+  its keys. A test runs two brokers through it, both ways, and one hands the broker forged standing keys.
+  **Still to come here**: a call for a locked device is not yet answered with detail 86 to its caller, placement is
+  not told which devices are locked, a root-signed key event can't be handed in at a locked device's desk, a
+  suspended or removed device is not told, and a device that locks does not tell the other end that its session as
+  a device is over (finding 25): the session layer ends a connection without a word, so the other end refuses the
+  locked proof until that connection has been idle for five minutes.
 - **A store whose keys lie open is left as it was found**: its broker has no lock and writes its keys back open. That
   is the store of a unit test. The fixture tool writes lock records, with a stand-in's lock. This way in has to go
   before a real identity is made.

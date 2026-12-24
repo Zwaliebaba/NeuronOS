@@ -215,6 +215,7 @@ private:
   std::map<Crypto::Hash256, Told> m_told; // what each device that is yours was passed on last
   std::uint64_t m_nextTellNanoseconds = UINT64_MAX;
   bool m_isQuiet = false;
+  bool m_isLocked = false; // this device is locked (ADR-144): it syncs, and tells nobody anything else
   std::optional<Encoding::PeerAddress> m_approver;
   std::optional<Encoding::PeerAddress> m_introduced;
   std::vector<Crypto::Hash256> m_lifted;

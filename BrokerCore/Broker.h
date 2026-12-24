@@ -100,6 +100,27 @@ private:
     TaskDecisions tasks;
   };
 
+  /// What a device does while it is locked and has a standing key (ADR-144): it syncs with your other devices, as a
+  /// peer of the locked kind, and judges what that brings by its log. It has no key that signs or opens anything.
+  struct LockedService
+  {
+    LockedService(Platform::Port& _port, Neighbor& _store, Neighbor& _runtime, Neighbor& _gate, std::unique_ptr<LocalIdentity>&& _identity,
+                  Encoding::StandingKeys&& _standing, const std::optional<Encoding::PeerAddress>& _peerAddress,
+                  const Encoding::DeviceAddresses& _addresses) noexcept;
+
+    void OnRequest(Session::RequestArrived&& _request) noexcept;
+
+    std::unique_ptr<LocalIdentity> identity;
+    Encoding::StandingKeys standing;
+    Committer committer;
+    CheckRunner checks;
+    PeerSessions sessions;
+    DeviceWatch watch;
+    IdentityView view; // told to nobody: the runtime of a locked device is asked nothing
+    ServingParts parts;
+    StoreQuestions storeQuestions;
+  };
+
   void TakeChannel(const Platform::ChannelHandedIn& _handed) noexcept;
   void OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::string_view _reason) noexcept;
   void StartWithoutIdentity() noexcept;
@@ -117,7 +138,7 @@ private:
   void TakeLauncherCall(const Ipc::CallArrived& _call) noexcept;
   void TakeGateCall(const Ipc::CallArrived& _call) noexcept;
   void TakeRuntimeCall(Ipc::CallArrived&& _call) noexcept;
-  void TakeStoreCall(Ipc::CallArrived&& _call) noexcept;
+  void TakeStoreCall(Ipc::CallArrived&& _call, StoreQuestions& _questions) noexcept;
   void Maintain() noexcept;
   void KeepFloor() noexcept;
   void KeepAddresses() noexcept;
@@ -132,12 +153,14 @@ private:
   std::unique_ptr<Neighbor> m_store;
   std::unique_ptr<Neighbor> m_runtime;
   std::unique_ptr<IdentityReader> m_reader;
-  std::unique_ptr<Service> m_service; // there once the identity has been read
-  std::unique_ptr<Joining> m_joining; // in its place where the store holds no identity
+  std::unique_ptr<Service> m_service;             // there once the identity has been read
+  std::unique_ptr<LockedService> m_lockedService; // there while a device that kept a standing key is locked
+  std::unique_ptr<Joining> m_joining;             // in its place where the store holds no identity
   // Locked (ADR-144): the machine's keys are under a lock that waits for a secret. The broker has no key. It signs
   // nothing, reads nothing a session brings, and answers the desk that unlocks it alone.
   bool m_isLocked = false;
   bool m_wasUnlocked = false;                                // a person opened the lock since this start: such a device gets a standing key
+  std::uint64_t m_nextStandingKeyNanoseconds = 0;            // when it makes the next one
   std::deque<std::pair<Neighbor*, Ipc::CallArrived>> m_held; // calls that came before any of the three
   std::uint64_t m_nextMaintenanceNanoseconds = 0;
   std::optional<std::uint64_t> m_nextExpiryNanoseconds; // on the wall clock

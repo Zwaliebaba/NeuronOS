@@ -419,6 +419,148 @@ public:
     Assert::IsTrue(next.has_value() && !(next->secrets == kept->secrets));
   }
 
+  // The whole of it with two brokers: the edge is unlocked once, locked again by a new start, and then syncs with the
+  // center as a locked device, in both directions, until somebody unlocks it (ADR-144).
+  TEST_METHOD(ALockedDeviceSyncsWithAnotherUnderItsStandingKeyUntilItIsUnlocked)
+  {
+    const Household house;
+    Machine machine(house, {EDGE, CENTER});
+    StoreStandIn& edge = machine.At(0).store;
+    StoreStandIn& center = machine.At(1).store;
+    const Hash256 edgeName = house.devices[EDGE].name;
+    const Hash256 centerName = house.devices[CENTER].name;
+    PutUnderLock(edge, SecretOfTheTest());
+    const auto unlock = [&machine]
+    {
+      const auto answer =
+        machine.Ask(0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest(
+                         {.desk = Encoding::OwnerDesk::Lock, .body = *Encoding::WriteLockRequest(Unlocking(SecretOfTheTest()))})});
+      return Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer)->outcome == Outcome::Done;
+    };
+    const auto round = [&machine](std::size_t _from, const Hash256& _to, Bytes _message)
+    { return machine.AskAsStore(_from, Encoding::CarrySync{.device = _to, .objects = {}, .message = std::move(_message)}); };
+    machine.Start();
+    Assert::IsTrue(machine.RunUntil([&machine] { return machine.HasSaid("this machine is locked"); }));
+    // Never unlocked, it has no standing key, and so it is nobody to the center.
+    Assert::IsFalse(machine.HasSaid("It receives from your other devices"));
+    Assert::IsTrue(round(0, centerName, {1}).detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::DeviceLocked));
+
+    Assert::IsTrue(unlock());
+    Assert::IsTrue(machine.RunUntil([&edge] { return edge.brokerValues.contains(Encoding::KEPT_STANDING_KEYS); }));
+    machine.CutPower();
+    machine.Start();
+    Assert::IsTrue(machine.RunUntil([&machine] { return machine.HasSaid("It receives from your other devices"); }),
+                   L"a device with a standing key did not start as one that receives");
+
+    // The edge's store asks a round of the center. The center answers a locked device, and its store is told so.
+    center.syncAnswer = {.objects = {}, .described = {}, .message = {7, 7}};
+    edge.syncAnswer = {.objects = {}, .described = {}, .message = {9}};
+    const auto asked = round(0, centerName, {5, 6});
+    Assert::IsTrue(asked.outcome == Outcome::Done, L"a locked device's round did not reach the center");
+    Assert::IsTrue(ResultOf<Encoding::SyncCarried>(asked) == Encoding::SyncCarried{.message = {7, 7}, .isBelieved = true});
+    Assert::AreEqual(std::size_t{1}, center.syncsServed.size());
+    Assert::IsTrue(center.syncsServed[0].device == edgeName && center.syncsServed[0].message == Bytes{5, 6});
+    Assert::IsFalse(center.syncsServed[0].isBelieved, L"the center's store was not told that the device is locked");
+
+    // And the center's round is carried to it over the session the edge made. The edge believes the center.
+    const auto carried = round(1, edgeName, {8});
+    Assert::IsTrue(carried.outcome == Outcome::Done, L"no round was carried to the locked device");
+    Assert::IsTrue(ResultOf<Encoding::SyncCarried>(carried) == Encoding::SyncCarried{.message = {9}, .isBelieved = false});
+    Assert::AreEqual(std::size_t{1}, edge.syncsServed.size());
+    Assert::IsTrue(edge.syncsServed[0].device == centerName && edge.syncsServed[0].isBelieved);
+
+    // What the round brings is judged by the log, as on any device. Everything else is still answered as locked.
+    const auto taken = machine.AskAsStore(0, Encoding::TakeKeyEvents{.events = {house.events.back()}});
+    Assert::IsTrue(taken.outcome == Outcome::Done, L"a locked device did not judge a key event");
+    const auto refused = machine.Ask(0, Encoding::FindHosts{house.counter});
+    Assert::IsTrue(refused.outcome == Outcome::Rejected &&
+                   refused.detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::DeviceLocked));
+    const std::uint64_t numberBefore = edge.Number();
+
+    // Unlocked, it is the device again: its locked session is gone, and the center believes what it answers.
+    Assert::IsTrue(unlock());
+    Assert::IsTrue(machine.RunUntil([&machine] { return machine.HasSaid("The identity broker is ready. "); }));
+    Assert::AreEqual(numberBefore, edge.Number(), L"a locked device put something on its chain");
+    Assert::IsTrue(machine.RunUntil(
+                     [&]
+                     {
+                       const auto again = round(1, edgeName, {8});
+                       return again.outcome == Outcome::Done && ResultOf<Encoding::SyncCarried>(again).isBelieved;
+                     },
+                     5 * 60 * SECOND),
+                   L"the unlocked device was not reached as itself");
+    Assert::IsTrue(edge.syncsServed.back().isBelieved);
+  }
+
+  // Whoever writes to a locked device's disk writes the standing key too. A locked broker takes one only where the
+  // log bears it out, and otherwise stays shut to everybody.
+  TEST_METHOD(ALockedDeviceReceivesNothingUnderAStandingKeyThatTheLogDoesNotBearOut)
+  {
+    Scene scene;
+    StartLocked(scene);
+    Assert::IsTrue(AskLockDesk(scene, Unlocking(SecretOfTheTest())).outcome == Outcome::Done);
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.Store().brokerValues.contains(Encoding::KEPT_STANDING_KEYS); }));
+    const Bytes good = scene.Store().brokerValues.at(Encoding::KEPT_STANDING_KEYS);
+    const Encoding::StandingKeys kept = *Encoding::ReadStandingKeys(good);
+    const Encoding::StandingCertificate standing = *Encoding::ReadStandingCertificate(kept.certificate);
+    const Household::Device& edge = scene.house.devices[EDGE];
+    const Household::Device& center = scene.house.devices[CENTER];
+    const auto signedBy = [&kept](const Encoding::StandingCertificate& _certificate, const TestKey& _key)
+    {
+      Encoding::StandingKeys changed = kept;
+      changed.certificate = *Encoding::WriteStandingCertificate(_certificate);
+      changed.signatures = _key.Sign(Crypto::HashOf(Crypto::HashKind::StandingCertificate, changed.certificate));
+      return *Encoding::WriteStandingKeys(changed);
+    };
+    const auto startsReceiving = [&scene](const Bytes& _standing, std::optional<std::uint64_t> _wallClock = {})
+    {
+      const std::size_t lockedCount = scene.machine.SaidCount("until it is unlocked."); // the last line it says
+      const std::size_t receivingCount = scene.machine.SaidCount("It receives from your other devices");
+      scene.machine.CutPower();
+      scene.Store().brokerValues[Encoding::KEPT_STANDING_KEYS] = _standing;
+      if (_wallClock)
+      {
+        scene.machine.SetWallClock(*_wallClock);
+      }
+      scene.machine.Start();
+      Assert::IsTrue(scene.machine.RunUntil([&] { return scene.machine.SaidCount("until it is unlocked.") > lockedCount; }),
+                     L"it did not start locked");
+      return scene.machine.SaidCount("It receives from your other devices") > receivingCount;
+    };
+    Assert::IsTrue(startsReceiving(good), L"the standing key it kept itself is not taken");
+
+    // Secrets of another key than the certificate names.
+    Encoding::StandingKeys other = kept;
+    other.secrets = {TestKey(77).Secret()};
+    Assert::IsFalse(startsReceiving(*Encoding::WriteStandingKeys(other)));
+    // A key that the test certifies itself: signed by nobody, by the device key, by another device's working key, for
+    // another device, for too long, or the working key itself.
+    Encoding::StandingCertificate forged = standing;
+    forged.standingKeys = TestKey(77).Group();
+    other.certificate = *Encoding::WriteStandingCertificate(forged);
+    Assert::IsFalse(startsReceiving(*Encoding::WriteStandingKeys(other)), L"a certificate that nobody signed was taken");
+    Assert::IsFalse(startsReceiving(signedBy(standing, edge.deviceKey)));
+    Assert::IsFalse(startsReceiving(signedBy(standing, center.workingKey)));
+    forged = standing;
+    forged.signer = center.Signer();
+    Assert::IsFalse(startsReceiving(signedBy(forged, center.workingKey)), L"another device's standing key was taken");
+    forged = standing;
+    forged.expiresAtNanoseconds = forged.issuedAtNanoseconds + 31 * DAY;
+    Assert::IsFalse(startsReceiving(signedBy(forged, edge.workingKey)), L"a standing key for more than 30 days was taken");
+    forged = standing;
+    forged.standingKeys = edge.workingKey.Group();
+    other = kept;
+    other.certificate = *Encoding::WriteStandingCertificate(forged);
+    other.signatures = edge.workingKey.Sign(Crypto::HashOf(Crypto::HashKind::StandingCertificate, other.certificate));
+    other.secrets = {edge.workingKey.Secret()};
+    Assert::IsFalse(startsReceiving(*Encoding::WriteStandingKeys(other)), L"the working key was taken as a standing key");
+    // What does not read, and a key whose time is over.
+    Assert::IsFalse(startsReceiving(Bytes{1, 0, 9}));
+    Assert::IsFalse(startsReceiving(good, standing.expiresAtNanoseconds + 2 * DAY), L"a standing key was taken after its time");
+    // Whatever stands there, the device still unlocks.
+    Assert::IsTrue(AskLockDesk(scene, Unlocking(SecretOfTheTest())).outcome == Outcome::Done);
+  }
+
   // A device whose lock anybody opens is never locked, and so has nothing to be when it is.
   TEST_METHOD(ADeviceThatOpensItselfKeepsNoStandingKey)
   {

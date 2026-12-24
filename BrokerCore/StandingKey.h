@@ -8,6 +8,7 @@
 
 #include "BrokerCore/LocalIdentity.h"
 #include "BrokerCore/ServingParts.h"
+#include "BrokerCore/SessionProofs.h"
 #include "Platform/Port.h"
 
 #include <cstdint>
@@ -23,8 +24,14 @@ namespace Neuron::BrokerCore
 /// now, where a key could not be drawn, or where nothing could be signed.
 [[nodiscard]] std::optional<std::vector<std::uint8_t>> MakeStandingKeys(Platform::Port& _port, const LocalIdentity& _identity) noexcept;
 
-/// Makes one and has the store keep it, in the place of the one before. Nobody waits for it: a device whose standing
-/// key was not kept receives nothing while it is locked, and gets another when it is unlocked next.
-void KeepNewStandingKey(ServingParts& _parts) noexcept;
+/// How long an unlocked device keeps one standing key before it makes the next: half of what the key counts for, so
+/// that a device which is locked at any moment still receives for as long again.
+inline constexpr std::uint64_t STANDING_KEY_RENEWAL_NANOSECONDS = STANDING_CERTIFICATE_NANOSECONDS / 2;
+/// How soon it tries again where none could be made: the device is suspended, or only reads, or has no key that counts.
+inline constexpr std::uint64_t STANDING_KEY_RETRY_NANOSECONDS = 600 * NANOSECONDS_PER_SECOND;
+
+/// Makes one and has the store keep it, in the place of the one before. False where none was made. Nobody waits for
+/// the keeping: a device whose standing key was not kept receives nothing while it is locked.
+[[nodiscard]] bool KeepNewStandingKey(ServingParts& _parts) noexcept;
 
 } // namespace Neuron::BrokerCore

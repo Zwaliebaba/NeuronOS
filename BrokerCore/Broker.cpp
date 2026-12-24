@@ -46,7 +46,7 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
                          std::unique_ptr<LocalIdentity>&& _identity, const std::optional<Encoding::PeerAddress>& _peerAddress,
                          const Encoding::DeviceAddresses& _addresses, Outside* _outside) noexcept
   : identity(std::move(_identity)),
-    committer(_store, *identity->signer, identity->chains),
+    committer(_store, identity->Self(), identity->signer.get(), identity->chains),
     checks(_store, identity->creations, identity->orders),
     sessions(_port, _gate, SessionSelf{.identity = identity.get(), .machine = nullptr, .clock = &identity->clock}, _peerAddress,
              [this](Session::RequestArrived&& _request) { OnRequest(std::move(_request)); }),
@@ -168,6 +168,56 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
     });
   RenewWorkingKeyIfLifted(parts);
   door.ReadInbox();
+}
+
+Broker::LockedService::LockedService(Platform::Port& _port, Neighbor& _store, Neighbor& _runtime, Neighbor& _gate,
+                                     std::unique_ptr<LocalIdentity>&& _identity, Encoding::StandingKeys&& _standing,
+                                     const std::optional<Encoding::PeerAddress>& _peerAddress,
+                                     const Encoding::DeviceAddresses& _addresses) noexcept
+  : identity(std::move(_identity)),
+    standing(std::move(_standing)),
+    committer(_store, identity->Self(), nullptr, identity->chains),
+    checks(_store, identity->creations, identity->orders),
+    sessions(_port, _gate, SessionSelf{.identity = identity.get(), .machine = nullptr, .clock = &identity->clock, .standing = &standing},
+             _peerAddress, [this](Session::RequestArrived&& _request) { OnRequest(std::move(_request)); }),
+    watch(_port, sessions),
+    view(_runtime),
+    parts{.port = _port,
+          .store = _store,
+          .runtime = _runtime,
+          .identity = *identity,
+          .committer = committer,
+          .checks = checks,
+          .sessions = sessions,
+          .watch = watch,
+          .view = view},
+    storeQuestions(parts)
+{
+  StateHeirs(parts); // the store is told which device it is on, as at any start
+  sessions.LoadAddresses(_addresses);
+  sessions.KeepAddressesOf(identity->log.Members());
+  sessions.SetPeers(identity->PeerDevices());
+}
+
+void Broker::LockedService::OnRequest(Session::RequestArrived&& _request) noexcept
+{
+  // A device of yours asks a round of sync, and nothing else is taken from anybody. It has proved its working key,
+  // so the store is told that what it states counts.
+  auto request = Encoding::ReadPeerRequest(_request.request);
+  auto* sync = request && _request.peer.kind == Session::PeerKind::Device ? std::get_if<Encoding::PeerSync>(&*request) : nullptr;
+  if (sync == nullptr)
+  {
+    sessions.End(_request.exchange);
+    return;
+  }
+  storeQuestions.Receive(_request.peer.name, false, std::move(*sync),
+                         [this, exchange = _request.exchange](Encoding::PeerSyncAnswer&& _answer)
+                         {
+                           if (auto record = Encoding::WritePeerAnswer(Encoding::PeerAnswer{std::move(_answer)}))
+                           {
+                             sessions.Answer(exchange, std::move(*record), parts.port.MonotonicNanoseconds() + 60 * NANOSECONDS_PER_SECOND);
+                           }
+                         });
 }
 
 void Broker::Service::OnRequest(Session::RequestArrived&& _request) noexcept
@@ -352,6 +402,21 @@ void Broker::TakeChannel(const Platform::ChannelHandedIn& _handed) noexcept
 
 void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::string_view _reason) noexcept
 {
+  if (_identity != nullptr && m_reader->IsLocked())
+  {
+    // No key was read. What the store kept of the standing key holds by the log, so the device receives (ADR-144).
+    auto standing = m_reader->TakeStandingKeys();
+    if (standing)
+    {
+      m_lockedService = std::make_unique<LockedService>(m_port, *m_store, *m_runtime, *m_gate, std::move(_identity), std::move(*standing),
+                                                        m_peerAddress, m_reader->Addresses());
+    }
+    m_isLocked = true;
+    Say("The identity broker is ready, and this machine is locked. It has no key, signs nothing and serves nothing");
+    Say(m_lockedService ? "until it is unlocked. It receives from your other devices meanwhile, and can read none of it."
+                        : "until it is unlocked.");
+    return;
+  }
   if (_identity == nullptr)
   {
     if (m_reader->IsLocked())
@@ -392,11 +457,6 @@ void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::str
   m_service->sessions.SetQuiet(m_service->restoring.IsReading());
   m_service->sessions.SetMachines(machines);
   m_service->backup.Start(machines);
-  if (m_wasUnlocked)
-  {
-    // What it is to the others when it is locked next: a key that is made anew at each unlocking (ADR-144).
-    KeepNewStandingKey(m_service->parts);
-  }
   Say(m_service->identity->lock.IsThere()
         ? "The identity broker is ready. This is a first-stage build: its keys are under the lock of a test, which anybody opens,"
         : "The identity broker is ready. This is a first-stage build: its keys are fixture keys that lie open in the store,");
@@ -566,6 +626,12 @@ void Broker::TakeLockedCall(Neighbor& _neighbor, Ipc::CallArrived&& _call) noexc
              .outcome = PCode::Outcome::Rejected, .detail = DetailOf(Encoding::ServiceDetail::DeviceLocked), .results = {}});
     return;
   }
+  if (m_lockedService)
+  {
+    // What the store asks is what sync needs, all of it, and each is judged by the log (ADR-144).
+    TakeStoreCall(std::move(_call), m_lockedService->storeQuestions);
+    return;
+  }
   Answer(_neighbor, _call.call,
          Encoding::StoreToBrokerAnswer{
            .outcome = PCode::Outcome::Rejected, .detail = DetailOf(Encoding::ServiceDetail::DeviceLocked), .results = {}});
@@ -610,7 +676,9 @@ bool Broker::ServeLockDesk(Ipc::IncomingCallId _call, std::span<const std::uint8
     else if (unlock->secret.size() == Encoding::DEVICE_LOCK_SECRET_BYTES &&
              m_reader->Unlock(unlock->kind, std::span<const std::uint8_t, Encoding::DEVICE_LOCK_SECRET_BYTES>(unlock->secret)))
     {
-      // The reader goes on from where it stopped, and what came meanwhile waits for it as at any start.
+      // The reader reads the identity with its keys, and what came meanwhile waits for it as at any start. What the
+      // device did while it was locked ends here: its sessions as a locked one, and whatever waited in them.
+      m_lockedService.reset();
       m_isLocked = false;
       m_wasUnlocked = true;
       result = Encoding::DeviceUnlocked{};
@@ -657,6 +725,15 @@ Platform::NextTurn Broker::EndTurn() noexcept
       m_exitStatus = EXIT_RENEWED;
     }
   }
+  if (m_lockedService)
+  {
+    if (m_lockedService->sessions.NextWakeNanoseconds() <= m_port.MonotonicNanoseconds())
+    {
+      m_lockedService->sessions.Turn();
+    }
+    m_lockedService->watch.Turn();
+    m_lockedService->committer.Turn();
+  }
   if (m_service)
   {
     if (m_service->sessions.NextWakeNanoseconds() <= m_port.MonotonicNanoseconds())
@@ -673,6 +750,14 @@ Platform::NextTurn Broker::EndTurn() noexcept
     m_service->lifts.Turn();
     Maintain();
     KeepAddresses();
+    if (const std::uint64_t now = m_port.MonotonicNanoseconds(); m_wasUnlocked && now >= m_nextStandingKeyNanoseconds)
+    {
+      // What it is to the others when it is locked next: a key that is made anew at each unlocking, and again before
+      // the last one is half over, so that a device that stays unlocked for long does not lock with a spent one. A
+      // device that could make none, because it is suspended or only reads, tries again soon (ADR-144).
+      m_nextStandingKeyNanoseconds =
+        now + (KeepNewStandingKey(m_service->parts) ? STANDING_KEY_RENEWAL_NANOSECONDS : STANDING_KEY_RETRY_NANOSECONDS);
+    }
     m_service->tasks.Turn();
     m_service->committer.Turn();
     m_service->view.Turn();
@@ -741,7 +826,7 @@ void Broker::TakeCalls() noexcept
     }
     else if (neighbor == m_store.get())
     {
-      TakeStoreCall(std::move(call));
+      TakeStoreCall(std::move(call), m_service->storeQuestions);
     }
     else
     {
@@ -771,6 +856,10 @@ void Broker::TakeGateCall(const Ipc::CallArrived& _call) noexcept
   if (arrived != nullptr && m_service)
   {
     m_service->sessions.Receive(*arrived);
+  }
+  else if (arrived != nullptr && m_lockedService)
+  {
+    m_lockedService->sessions.Receive(*arrived);
   }
   else if (arrived != nullptr && m_joining)
   {
@@ -856,7 +945,7 @@ void Broker::TakeRuntimeCall(Ipc::CallArrived&& _call) noexcept
   }
 }
 
-void Broker::TakeStoreCall(Ipc::CallArrived&& _call) noexcept
+void Broker::TakeStoreCall(Ipc::CallArrived&& _call, StoreQuestions& _questions) noexcept
 {
   auto request = Encoding::ReadStoreToBroker(_call.record);
   if (!request)
@@ -865,7 +954,7 @@ void Broker::TakeStoreCall(Ipc::CallArrived&& _call) noexcept
            Encoding::StoreToBrokerAnswer{.outcome = PCode::Outcome::Rejected, .detail = DetailOf(PCode::Detail::BadValue), .results = {}});
     return;
   }
-  StoreQuestions& questions = m_service->storeQuestions;
+  StoreQuestions& questions = _questions;
   if (const auto* events = std::get_if<Encoding::TakeKeyEvents>(&*request))
   {
     questions.Serve(_call.call, *events);
@@ -1002,8 +1091,14 @@ std::uint64_t Broker::NextWakeNanoseconds() noexcept
        m_service->pairing.NextWakeNanoseconds(), m_service->lifts.NextWakeNanoseconds(), m_service->backup.NextWakeNanoseconds(),
        m_service->restoring.NextWakeNanoseconds(), m_service->recoveryKey.NextWakeNanoseconds(), m_service->epochs.NextWakeNanoseconds(),
        m_service->introduction.NextWakeNanoseconds(), m_service->tasks.NextWakeNanoseconds(), m_nextMaintenanceNanoseconds,
+       m_wasUnlocked ? m_nextStandingKeyNanoseconds : UINT64_MAX,
        m_service->sessions.HasAddressesToKeep() && !m_isKeepingAddresses && !m_service->identity->isReadOnly ? m_nextAddressesNanoseconds
                                                                                                              : UINT64_MAX});
+  }
+  if (m_lockedService)
+  {
+    next = std::min({next, m_lockedService->committer.IsDue() ? 0 : next, m_lockedService->sessions.NextWakeNanoseconds(),
+                     m_lockedService->watch.NextWakeNanoseconds()});
   }
   if (m_joining)
   {

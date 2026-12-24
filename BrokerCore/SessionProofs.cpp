@@ -3,8 +3,10 @@
 #include "BrokerCore/SessionProofs.h"
 #include "BrokerCore/SignatureCheck.h"
 #include "Crypto/HashKind.h"
+#include "Crypto/SigningKey.h"
 #include "Crypto/X25519.h"
 #include "Encoding/Credentials.h"
+#include "Encoding/DeviceKeys.h"
 #include "Encoding/Keys.h"
 #include "Encoding/SessionCertificate.h"
 #include "Encoding/WorkingKeyCertificate.h"
@@ -106,6 +108,10 @@ std::shared_ptr<const Session::OwnSessionKey> SessionProofs::MakeKey(std::uint64
     proof.sessionSignatures = machine.SignSessionCertificate(Crypto::HashOf(Crypto::HashKind::MachineSessionCertificate, *item));
     proof.sessionCertificate = *std::move(item);
   }
+  else if (m_self.standing != nullptr)
+  {
+    return MakeLockedKey(std::move(key), sessionKey, _issuedAtNanoseconds);
+  }
   else
   {
     const Signer& signer = *m_self.identity->signer;
@@ -134,6 +140,70 @@ std::shared_ptr<const Session::OwnSessionKey> SessionProofs::MakeKey(std::uint64
   }
   key->proof = *std::move(written);
   return key;
+}
+
+std::shared_ptr<const Session::OwnSessionKey> SessionProofs::MakeLockedKey(std::shared_ptr<Session::OwnSessionKey>&& _key,
+                                                                           const Crypto::SessionPublicKey& _sessionKey,
+                                                                           std::uint64_t _issuedAtNanoseconds) const noexcept
+{
+  // The device is locked: its standing key signs, under a hash kind that nothing but a locked session's proof is
+  // checked by (ADR-144). Every part of the proof but the last is as the store kept it.
+  const Encoding::StandingKeys& kept = *m_self.standing;
+  const auto standing = Encoding::ReadStandingCertificate(kept.certificate);
+  const LocalIdentity& identity = *m_self.identity;
+  const Encoding::AddDevice* device = standing ? identity.log.FindDevice(standing->signer.device) : nullptr;
+  const auto held = identity.credentials.Collect(standing ? standing->signer.certificate : Crypto::Hash256{}, {});
+  if (device == nullptr || !held || held->items.size() != 1 || standing->signer.device != identity.Self() ||
+      standing->standingKeys.keys.size() != kept.secrets.size())
+  {
+    return nullptr;
+  }
+  auto item =
+    Encoding::WriteLockedSessionCertificate({.device = identity.Self(),
+                                             .standingCertificate = Crypto::HashOf(Crypto::HashKind::StandingCertificate, kept.certificate),
+                                             .sessionKey = _sessionKey,
+                                             .issuedAtNanoseconds = _issuedAtNanoseconds,
+                                             .expiresAtNanoseconds = _issuedAtNanoseconds + SESSION_CERTIFICATE_NANOSECONDS});
+  const auto group = Encoding::NameOf(standing->standingKeys);
+  if (!item || !group)
+  {
+    return nullptr;
+  }
+  const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::LockedSessionCertificate, *item);
+  Encoding::GroupSignature signatures{.keyGroup = *group, .signatures = {}};
+  for (const Encoding::SigningSecret& secret : kept.secrets)
+  {
+    if (secret.algorithm != static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519) ||
+        secret.Bytes().size() != Crypto::ED25519_SEED_BYTES)
+    {
+      return nullptr;
+    }
+    const Crypto::SigningKey signingKey(secret.Bytes().first<Crypto::ED25519_SEED_BYTES>());
+    Encoding::Signature signature{.algorithm = secret.algorithm, .bytes = std::vector<std::uint8_t>(signingKey.SignatureBytes())};
+    if (!signingKey.Sign(name, signature.bytes))
+    {
+      return nullptr;
+    }
+    signatures.signatures.push_back(std::move(signature));
+  }
+  auto sessionSignatures = Encoding::WriteSignatureRecord({.subject = name, .groups = {std::move(signatures)}});
+  if (!sessionSignatures)
+  {
+    return nullptr;
+  }
+  auto written = Encoding::WriteLockedSessionProof({.machineKeys = device->signingKeys,
+                                                    .workingKeyCertificate = held->items[0].item,
+                                                    .workingKeySignatures = held->items[0].signatures,
+                                                    .standingCertificate = kept.certificate,
+                                                    .standingSignatures = kept.signatures,
+                                                    .sessionCertificate = std::move(*item),
+                                                    .sessionSignatures = std::move(*sessionSignatures)});
+  if (!written)
+  {
+    return nullptr;
+  }
+  _key->proof = *std::move(written);
+  return std::move(_key);
 }
 
 bool SessionProofs::IsInForce(std::uint64_t _issuedAtNanoseconds, std::uint64_t _expiresAtNanoseconds) const noexcept
@@ -202,7 +272,7 @@ bool SessionProofs::ShowsKey(const Encoding::SessionProof& _proof, const Crypto:
 
 bool SessionProofs::TakesLocked() const noexcept
 {
-  return m_self.identity != nullptr;
+  return m_self.identity != nullptr && m_self.standing == nullptr;
 }
 
 void SessionProofs::SetDeviceThere(std::function<bool(const Crypto::Hash256&)>&& _isThere) noexcept

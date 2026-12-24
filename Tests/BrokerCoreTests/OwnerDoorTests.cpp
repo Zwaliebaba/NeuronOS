@@ -404,8 +404,9 @@ public:
     Assert::IsTrue(desk.machine.RunUntil([&desk] { return desk.machine.HasSaid("this machine is locked"); }));
     const Encoding::AskUnlock unlock{.kind = Encoding::DeviceLockKind::PinAndChip, .secret = {secret.begin(), secret.end()}};
     const Bytes request = *Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Lock, .body = *Encoding::WriteLockRequest(unlock)});
-    // Whether this unlocks the device or refuses the record that somebody changed is the build's to choose.
-    static_cast<void>(desk.machine.Ask(0, Encoding::OwnerAsks{request}));
+    // Whether this unlocks the device or refuses the record that somebody changed is the build's to choose. So is
+    // whether an answer still arrives: this build ends in the turn in which it answers, and nobody waits for it here.
+    desk.machine.At(0).runtimeAsked.emplace_back(RuntimeAsked{.request = Encoding::OwnerAsks{request}, .timeLeftNanoseconds = 20 * SECOND});
     static_cast<void>(desk.machine.RunUntil([&desk] { return desk.machine.At(0).exitStatus.has_value(); }, 10 * SECOND));
     Assert::IsTrue(desk.machine.At(0).exitStatus == BrokerCore::EXIT_NOT_STARTED, L"a record that somebody changed was served");
     static_cast<void>(

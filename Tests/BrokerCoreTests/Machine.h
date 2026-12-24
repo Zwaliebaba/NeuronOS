@@ -117,6 +117,11 @@ public:
     return std::ranges::any_of(m_simulation.ConsoleLines(),
                                [_words](const SimulatedPlatform::ConsoleLine& _line) { return _line.text.contains(_words); });
   }
+  [[nodiscard]] std::size_t SaidCount(std::string_view _words) const
+  {
+    return static_cast<std::size_t>(std::ranges::count_if(m_simulation.ConsoleLines(), [_words](const SimulatedPlatform::ConsoleLine& _line)
+                                                          { return _line.text.contains(_words); }));
+  }
   void SetWallClock(std::uint64_t _nanoseconds)
   {
     m_simulation.SetWallClock(m_machine, static_cast<std::int64_t>(_nanoseconds));

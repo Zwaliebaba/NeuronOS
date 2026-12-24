@@ -15,11 +15,12 @@ constexpr std::uint32_t COMMITTED_ANSWER_BYTES_MAX = std::uint32_t{2} * 1024 * 1
 
 } // namespace
 
-Committer::Committer(Neighbor& _store, const Signer& _signer, ChainBook& _chains) noexcept
+Committer::Committer(Neighbor& _store, const Crypto::Hash256& _device, const Signer* _signer, ChainBook& _chains) noexcept
   : m_store(_store),
+    m_device(_device),
     m_signer(_signer),
     m_chains(_chains),
-    m_end(_chains.EndOf(_signer.Name().device))
+    m_end(_chains.EndOf(_device))
 {
 }
 
@@ -56,10 +57,16 @@ void Committer::Turn() noexcept
       continue;
     }
     std::optional<Encoding::ItemLink> link;
+    if (plan->item && m_signer == nullptr)
+    {
+      // A locked device has no key that signs for a place on its chain.
+      next.onCommitted(
+        {.outcome = PCode::Outcome::Rejected, .detail = static_cast<std::uint32_t>(Encoding::ServiceDetail::DeviceLocked), .refusal = {}});
+      continue;
+    }
     if (plan->item)
     {
-      link = Encoding::ItemLink{.number = place.number,
-                                .hash = Encoding::LinkOf(m_signer.Name().device, place, plan->item->kind, plan->item->name)};
+      link = Encoding::ItemLink{.number = place.number, .hash = Encoding::LinkOf(m_device, place, plan->item->kind, plan->item->name)};
     }
     auto record = Encoding::WriteBrokerToStore(Encoding::CommitEntries{std::move(plan->entries)});
     if (!record)
@@ -97,10 +104,10 @@ void Committer::Settle(CallResult&& _result, const std::optional<Encoding::ItemL
     m_isLost = true;
     return;
   }
-  if (PCode::EffectOf(answer->outcome) == PCode::Effect::Done && _link)
+  if (PCode::EffectOf(answer->outcome) == PCode::Effect::Done && _link && m_signer != nullptr)
   {
     m_end = *_link;
-    m_chains.Append(m_signer.Name().device, m_signer.Name().certificate, *_link);
+    m_chains.Append(m_device, m_signer->Name().certificate, *_link);
   }
   CommitEnd end{.outcome = answer->outcome, .detail = answer->detail, .refusal = {}};
   if (auto* committed = answer->results ? std::get_if<Encoding::EntriesCommitted>(&*answer->results) : nullptr)
