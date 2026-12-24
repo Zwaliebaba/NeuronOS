@@ -368,17 +368,17 @@ PlatformP256Key MakeP256KeyOnPlatform()
 
 Bytes P256AgreeOnPlatform(const PlatformP256Key& _key, std::span<const std::uint8_t> _peerPublicKey)
 {
-  constexpr ULONG NUMBER_BYTES = 32;
+  constexpr std::size_t NUMBER_BYTES = 32;
   Assert::IsTrue(_key.privateKey.size() == NUMBER_BYTES && _key.publicKey.size() == 2 * NUMBER_BYTES &&
                  _peerPublicKey.size() == 2 * NUMBER_BYTES);
   const Algorithm algorithm = OpenAlgorithm(BCRYPT_ECDH_P256_ALGORITHM);
   Bytes blob;
-  AppendHeader(blob, BCRYPT_ECCKEY_BLOB{.dwMagic = BCRYPT_ECDH_PRIVATE_P256_MAGIC, .cbKey = NUMBER_BYTES});
+  AppendHeader(blob, BCRYPT_ECCKEY_BLOB{.dwMagic = BCRYPT_ECDH_PRIVATE_P256_MAGIC, .cbKey = static_cast<ULONG>(NUMBER_BYTES)});
   blob.insert(blob.end(), _key.publicKey.begin(), _key.publicKey.end());
   blob.insert(blob.end(), _key.privateKey.begin(), _key.privateKey.end());
   const Key privateKey = ImportKeyPair(algorithm, BCRYPT_ECCPRIVATE_BLOB, blob, 0);
   blob.clear();
-  AppendHeader(blob, BCRYPT_ECCKEY_BLOB{.dwMagic = BCRYPT_ECDH_PUBLIC_P256_MAGIC, .cbKey = NUMBER_BYTES});
+  AppendHeader(blob, BCRYPT_ECCKEY_BLOB{.dwMagic = BCRYPT_ECDH_PUBLIC_P256_MAGIC, .cbKey = static_cast<ULONG>(NUMBER_BYTES)});
   blob.insert(blob.end(), _peerPublicKey.begin(), _peerPublicKey.end());
   const Key publicKey = ImportKeyPair(algorithm, BCRYPT_ECCPUBLIC_BLOB, blob, 0);
 
