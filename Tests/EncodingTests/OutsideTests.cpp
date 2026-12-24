@@ -152,7 +152,7 @@ public:
     statement.region = Region("EU");
     RequireFault(EncodingFault::UnknownNumber, Encoding::WriteOutsideStatement(statement));
     statement = StatementOfARun();
-    statement.answers.assign(Encoding::RECORDED_ANSWERS_MAX + 1, statement.answers[0]);
+    statement.answers.assign(Encoding::RECORDED_ANSWERS_MAX + 1, Encoding::RecordedAnswer(statement.answers[0]));
     RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteOutsideStatement(statement));
     statement = StatementOfARun();
     statement.answers[0].values.assign(Encoding::RECORDED_BYTES_MAX + 1, 0);
@@ -165,7 +165,7 @@ public:
     statement.result.assign(Encoding::RECEIPT_BYTES_MAX, 1);
     statement.answers[0].values.assign(Encoding::RECORDED_BYTES_MAX, 2);
     statement.answers[0].results.assign(Encoding::RECORDED_BYTES_MAX, 3);
-    statement.answers.assign(Encoding::RECORDED_ANSWERS_MAX, statement.answers[0]);
+    statement.answers.assign(Encoding::RECORDED_ANSWERS_MAX, Encoding::RecordedAnswer(statement.answers[0]));
     const auto written = Encoding::WriteOutsideStatement(statement);
     Assert::IsTrue(written.has_value());
     Assert::IsTrue(Encoding::ReadOutsideStatement(*written) == statement);

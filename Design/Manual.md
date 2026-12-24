@@ -97,15 +97,37 @@ The center runs alone here, so whatever waits for the edge stays *not yet synced
 |---|---|
 | **Your tasks**, on the left | Type what you want to get done and press *Add*. Open a task to change its goal, mark it finished or sensitive, name what belongs to it, or say which device runs it. A new task is sensitive |
 | **Names** | See every name you gave. A name you gave to two things while your devices were apart is shown with both, until you choose |
-| **Your devices** | See and name your devices, and suspend another one. The card of the device you sit at leads to *Its backup*: how old the last one is, what failed and the storage nodes it goes to. There you can press *Back up now* or stop using a node. The center of these steps has no storage node, and one can't be added on the screen yet |
+| **Your devices** | See and name your devices, and suspend another one. The card of the device you sit at leads to *Its backup*: how old the last one is, what failed and the storage nodes it goes to. There you can press *Back up now*, add a storage node or stop using one. *Add a device* is on the page too. Both need a second machine: [Add a machine](#add-a-machine) |
 
-- **What takes a root key can't be approved yet**: removing a device, ending a suspension, and marking a task not
-  sensitive. So **a device you suspend stays suspended, and a task you mark sensitive stays sensitive**, until you
+- **What takes a root key can't be approved yet**: adding or removing a device, ending a suspension, and marking a task
+  not sensitive. So **a device you suspend stays suspended, and a task you mark sensitive stays sensitive**, until you
   start again from step 1.
 - **When NeuronCore itself asks you something, the band along the top of the window turns amber** and says *NeuronCore
   asks you*, with an amber edge around the whole window. An app can imitate the question, but not the band or the edge.
   You can't answer yes until you had the time to read it, and on a long question the yes is on the last page.
 - **Closing the window stops the whole installation**, sync and backup included, until you start it again.
+
+### Add a machine
+
+An installation whose folder is empty is no device of yours yet, and its window shows a page of its own. There it can
+become a storage node or one of your devices. **There are no written steps for starting one on a second PC yet**, and
+this has run on simulated machines only. This is what the two screens ask:
+
+| | At the new machine | At your device |
+|---|---|---|
+| **A storage node** | *Serve a device*. It shows a number | *Its backup*, then *Add a storage node*. Type the new machine's address and that number |
+| **One of your devices** | *Make it one of my devices*. Type your device's address and the number it shows | *Your devices*, then *Add a device*. It shows a number |
+
+- **Then each side shows a number that you type at the other**, within five minutes. If the code doesn't match, stop:
+  something else answered.
+- **The storage node asks how much room your device gets.** It can't read what it keeps. The backup itself and the note
+  of which backup was the latest go to two different machines.
+- **A storage node can be added today. A device can't**: your device shows everything up to the last step, which takes a
+  root key.
+- **A machine that was removed, or suspended, is recognized.** End a suspension on *Your devices*. A removed machine
+  comes back only as another one, after *Make new keys* on its page. Both wait for a root key too.
+- **After a loss, coming back can't be begun in the window yet.** A device that came back shows what was found, and only
+  reads until you say to go on, unless the backup was found complete and the latest.
 
 ## When something goes wrong
 
@@ -134,7 +156,8 @@ profile for each confined program, and nothing removes those yet.
 
 ## What you can't do yet
 
-- Set up an installation with keys of your own, or add a device or a storage node, without the test tools.
+- Set up an installation with keys of your own, add a device, or come back after losing every device, without the test
+  tools.
 - Use a security key, or the chip in your PC, for your keys.
 - Bring in an app, or open one other than those the test tools put in.
 - Bring in files from Windows, such as photos, or take files out.
