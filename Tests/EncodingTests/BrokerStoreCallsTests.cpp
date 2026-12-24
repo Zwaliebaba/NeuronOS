@@ -101,12 +101,16 @@ public:
                                                        Encoding::CommitSignatures{.signatures = {0x23}}}});
     RequireRequest(SAMPLE_KEEP_KEY_GRANT, Encoding::KeepKeyGrant{.grant = {0x35}});
     RequireRequest(SAMPLE_LIST_EPOCHS, Encoding::ListEpochs{.object = Name(0x68), .start = 3});
-    RequireRequest(SAMPLE_READ_EPOCH, Encoding::ReadEpoch{.epoch = Name(0xA2), .keyGroup = Name(0xC0)});
+    RequireRequest(SAMPLE_READ_EPOCH, Encoding::ReadEpoch{.epoch = Name(0xA2), .keyGroup = Name(0xC0), .signedBy = Name(0x11)});
     RequireRequest(SAMPLE_READ_WRITES, Encoding::ReadWrites{.object = Name(0x68), .start = 4});
     RequireRequest(SAMPLE_READ_HELD_THROUGH, Encoding::ReadHeldThrough{.device = Name(0x14), .upTo = 9});
     RequireRequest(SAMPLE_STATE_ORDER_HEAD, Encoding::StateOrderHead{.object = Name(0x68), .head = Name(0x69)});
     RequireRequest(SAMPLE_SERVE_NODE, Encoding::ServeNode{.call = {0x61, 0x62}});
     RequireRequest(SAMPLE_READ_FOR_BACKUP, Encoding::ReadForBackup{.question = {0x64, 0x65}});
+    RequireRequest(SAMPLE_LIST_EPOCHS_WITHOUT_GRANT,
+                   Encoding::ListEpochsWithoutGrant{.keyGroup = Name(0xC0), .signedBy = Name(0x11), .after = Name(0xA1)});
+    RequireRequest(SAMPLE_LIST_EPOCHS_WITHOUT_GRANT_FROM_THE_FIRST,
+                   Encoding::ListEpochsWithoutGrant{.keyGroup = Name(0xC0), .signedBy = Name(0x11), .after = {}});
     RequireRequest(SAMPLE_STATE_NO_HEIRS, Encoding::StateHeirs{});
     RequireRequest(SAMPLE_STATE_HEIRS, Encoding::StateHeirs{.self = Name(0x11),
                                                             .heirs = {{.device = Name(0x14), .heir = Name(0x11), .start = 9},
@@ -143,6 +147,11 @@ public:
     RequireAnswer(SAMPLE_HEIRS_STATED, Done<Answer>(Encoding::HeirsStated{}));
     RequireAnswer(SAMPLE_NODE_SERVED, Done<Answer>(Encoding::NodeServed{.answer = {0x63}}));
     RequireAnswer(SAMPLE_BACKUP_READ, Done<Answer>(Encoding::BackupRead{.answer = {0x66}}));
+    RequireAnswer(SAMPLE_EPOCHS_WITHOUT_GRANT_LISTED,
+                  Done<Answer>(Encoding::EpochsWithoutGrantListed{
+                    .epochs = {{.object = Name(0x68), .epoch = Name(0xA2)}, {.object = Name(0x69), .epoch = Name(0xA4)}},
+                    .through = Name(0xA7),
+                    .isLast = false}));
   }
 
   TEST_METHOD(WhatTheStoreAsksIsTheKnownBytes)

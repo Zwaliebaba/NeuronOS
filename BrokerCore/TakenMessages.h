@@ -30,14 +30,15 @@ enum class Standing : std::uint8_t
 [[nodiscard]] constexpr bool IsTaken(Standing _standing, Session::PeerKind _kind, const Encoding::PeerRequest& _request,
                                      bool _isIntroductionOpen = false) noexcept
 {
-  // What your devices ask each other: a call, a round of sync, a key, key events that a root key signed, and where the
-  // others were seen (ADR-140). The key events are what a device sends another whose suspension was lifted (ADR-124),
-  // and that one takes them as from any device. Addresses go to accepted devices only and are taken from them only:
-  // no storage node, no stranger and no device that was lifted or suspended has a session of this kind.
+  // What your devices ask each other: a call, a round of sync, a key, key events that a root key signed, where the
+  // others were seen (ADR-140), and the recovery key's locks (ADR-137). The key events are what a device sends another
+  // whose suspension was lifted (ADR-124), and that one takes them as from any device. Addresses go to accepted devices
+  // only and are taken from them only: no storage node, no stranger and no device that was lifted or suspended has a
+  // session of this kind. Locks are heard from home devices only, which the part that keeps them checks.
   const bool isBetweenDevices =
     std::holds_alternative<Encoding::PeerCall>(_request) || std::holds_alternative<Encoding::PeerSync>(_request) ||
     std::holds_alternative<Encoding::PeerKeyAsk>(_request) || std::holds_alternative<Encoding::PeerKeyEvents>(_request) ||
-    std::holds_alternative<Encoding::PeerAddresses>(_request);
+    std::holds_alternative<Encoding::PeerAddresses>(_request) || std::holds_alternative<Encoding::PeerLocks>(_request);
   // What a machine that asks to join says to the device that approves (ADR-076).
   const bool isOfAPairing = std::holds_alternative<Encoding::PairingCommit>(_request) ||
                             std::holds_alternative<Encoding::PairingOpen>(_request) ||

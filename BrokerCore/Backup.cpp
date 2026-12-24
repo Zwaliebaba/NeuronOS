@@ -788,6 +788,7 @@ void Backup::SignManifest() noexcept
     Encoding::BackupHead head;
     std::vector<std::uint8_t> manifest;
     Encoding::BackupBook book;
+    std::optional<std::vector<std::uint8_t>> locks; // the record of the recovery key's locks the manifest names
   };
   const auto made = std::make_shared<Made>();
   const std::uint64_t number = m_run->number;
@@ -814,6 +815,14 @@ void Backup::SignManifest() noexcept
       }
       made->book = m_book;
       made->book.generation += 1;
+      // The recovery key's locks as this device holds them now go with this manifest and are named in it (ADR-137):
+      // what a machine that comes back takes for this device's locks is what this device signed for.
+      made->locks = m_parts.recoveryKey != nullptr ? m_parts.recoveryKey->LocksForBackup() : std::nullopt;
+      std::vector<Crypto::Hash256> lockRecords;
+      if (made->locks)
+      {
+        lockRecords.push_back(Encoding::NameOfNodeItem(NodeItemKind::RecoveryKeyLocks, *made->locks));
+      }
       auto manifest = Encoding::WriteBackupRecord(Encoding::BackupManifest{.device = self,
                                                                            .generation = made->book.generation,
                                                                            .previous = m_book.lastManifest,
@@ -822,7 +831,8 @@ void Backup::SignManifest() noexcept
                                                                            .logFrontier = run.frontier,
                                                                            .credentialLists = run.credentialLists,
                                                                            .chains = run.chains,
-                                                                           .objects = run.objects});
+                                                                           .objects = run.objects,
+                                                                           .lockRecords = std::move(lockRecords)});
       if (!manifest)
       {
         Fail(BackupTrouble::TooLarge);
@@ -864,20 +874,21 @@ void Backup::SignManifest() noexcept
       }
       m_book.generation = made->book.generation;
       m_book.lastManifest = made->book.lastManifest;
-      Publish(std::move(made->head), std::move(made->manifest));
+      Publish(std::move(made->head), std::move(made->manifest), std::move(made->locks));
     });
 }
 
-void Backup::Publish(Encoding::BackupHead&& _head, std::vector<std::uint8_t>&& _manifest) noexcept
+void Backup::Publish(Encoding::BackupHead&& _head, std::vector<std::uint8_t>&& _manifest,
+                     std::optional<std::vector<std::uint8_t>>&& _locks) noexcept
 {
   if (!m_run)
   {
     return;
   }
-  // First the recovery key's private half, locked, if this device holds it: a backup that nobody can open once every
-  // device is gone is not finished (ADR-136). Only the backup node is sent it, and it is the same item every time until
-  // a lock changes.
-  std::optional<std::vector<std::uint8_t>> locks = m_parts.recoveryKey != nullptr ? m_parts.recoveryKey->LocksForBackup() : std::nullopt;
+  // First the recovery key's private half, locked, as the manifest names it: a manifest never reaches a node before
+  // what it names (ADR-083), and a backup that nobody can open once every device is gone is not finished (ADR-136).
+  // Only the backup node is sent it, and it is the same item every time until a lock changes.
+  std::optional<std::vector<std::uint8_t>> locks = std::move(_locks);
   if (!locks)
   {
     PublishManifest(std::move(_head), std::move(_manifest));
