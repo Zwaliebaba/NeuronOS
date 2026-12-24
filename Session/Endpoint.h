@@ -103,6 +103,8 @@ public:
   /// Where the connection with that peer goes now, which is where its handshake came from or where the connection
   /// followed it since (ADR-075). None without a connection. It says where the peer was found, and nothing else.
   [[nodiscard]] std::optional<Encoding::PeerAddress> AddressOf(const PeerName& _peer) const noexcept;
+  /// Which connection new requests to that peer go to. Another number is another session.
+  [[nodiscard]] std::optional<Encoding::ConnectionId> ConnectionOf(const PeerName& _peer) const noexcept;
 
   /// Sends a request to a peer, which is tried at the address unless a connection to it is there already. One
   /// RequestEnded follows, at the deadline at the latest.

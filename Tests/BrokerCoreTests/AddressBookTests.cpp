@@ -208,6 +208,23 @@ public:
     }
   }
 
+  TEST_METHOD(WhatADevicePassedOnIsForgottenWhenItIsNoLongerAccepted)
+  {
+    AddressBook book;
+    book.NoteHeard(Device(2), Device(1), At(20));
+    book.NoteHeard(Device(3), Device(1), At(30));
+    static_cast<void>(book.TakeChanged());
+    // Device 3 was suspended: it stays a device of yours, and what it said goes.
+    const std::vector<Crypto::Hash256> accepted{Device(1), Device(2)};
+    book.KeepHeardFrom(accepted);
+    const auto kept = book.TakeChanged();
+    Assert::IsTrue(kept.has_value());
+    Assert::AreEqual<std::size_t>(1, kept->devices.front().heard.size());
+    Assert::IsTrue(kept->devices.front().heard.front().teller == Device(2));
+    book.KeepHeardFrom(accepted);
+    Assert::IsFalse(book.TakeChanged().has_value(), L"nothing changed, and it is kept again");
+  }
+
   TEST_METHOD(WhatWasKeptIsThereAfterAStartAndARemovedDeviceIsForgotten)
   {
     AddressBook book;
@@ -228,6 +245,37 @@ public:
     const auto after = again.TakeChanged();
     Assert::IsTrue(after.has_value());
     Assert::AreEqual<std::size_t>(1, after->devices.size());
+  }
+
+  TEST_METHOD(AnAddressThatAStolenDeviceClaimedOnceIsNotLostForItsOwner)
+  {
+    // Device 2 is here at 7, and this is the only address known. Device 3 was stolen, is on the path for one moment, and
+    // answers in place of 2. Then it is gone, and is seen elsewhere.
+    AddressBook book;
+    book.NoteSeen(Device(2), At(7));
+    book.NoteSeen(Device(3), At(7));
+    book.NoteSeen(Device(3), At(9));
+    Assert::IsTrue(book.HasAddressFor(Device(2)), L"one answer of another device took away the only address for good");
+  }
+
+  TEST_METHOD(RemovingTheDeviceThatClaimedAnAddressGivesItBack)
+  {
+    AddressBook book;
+    book.NoteSeen(Device(2), At(7));
+    book.NoteSeen(Device(3), At(7));
+    book.Retain([](const Crypto::Hash256& _device) { return _device != Device(3); });
+    Assert::IsTrue(book.HasAddressFor(Device(2)), L"the stolen device was removed, and what it did stays");
+  }
+
+  TEST_METHOD(ThePersonsAddressIsTriedAfterAStartThoughAStolenDeviceClaimedIt)
+  {
+    AddressBook book;
+    book.SetHint(At(7));
+    book.NoteSeen(Device(3), At(7));
+    AddressBook again;
+    again.Load(*book.TakeChanged());
+    again.SetHint(At(7)); // the person says it again
+    Assert::IsTrue(again.HasAddressFor(Device(2)), L"the address the person typed is passed over");
   }
 };
 

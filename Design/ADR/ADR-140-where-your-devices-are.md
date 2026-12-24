@@ -26,10 +26,14 @@ device every 15 seconds for good, and with more than four away it did not rest a
 - **Heard.** Where another device of yours says it saw that device. At most two for each device, the newest first,
   and one for each teller, so one teller can't fill the places.
 - **The address the installation was started with names no device.** `--peer` is tried for each device after that
-  device's own addresses, until a session proves which device is there. From then on it is that device's address and
-  nobody else's. A dial that somebody else answers tells who it was (`Session::AnotherAnswered`): that device proved
+  device's own addresses, until a session of this run of the broker proves an accepted device there. While that device stays
+  accepted the start address is tried for nobody else, and after a start it is tried again: what was kept does not
+  hold it back. A dial that somebody else answers tells who it was (`Session::AnotherAnswered`): that device proved
   itself in the handshake as fully as the one asked for would have, so it is seen there, and one try finds out whose
   the address is. The dial itself goes on as before, since whoever saw a hello can answer it.
+- **A device that is seen where another was seen takes nothing from the other.** Both keep the address. One answer
+  from a device in other hands would otherwise take away the only way to one of yours, for good (review finding 48).
+  The address of a device that really moved costs one try at the longest pause until it is found elsewhere.
 - **A machine that joins by a code keeps the address the person typed**, as where the device that added it was seen:
   the pairing's session proved that device there. It is written by the same commit as the log. So after its restart
   as a device it finds that device with no address on its command line, and the others through it.
@@ -49,7 +53,9 @@ its word. What is passed on is where a device saw the *others*, and this is why 
   order to be told.
 - **Heard never takes the place of seen.** It is tried after it, and only when the device is not there.
 - **Heard never brings a try forward.** See the bounds below: only a session that proves the device ends its pause.
-- At most once a minute to one device, and only when what this device saw has changed.
+- At most once a minute to one device, when what this device saw has changed or the session with that device is a
+  new one: it may have started again and hold nothing of what it was told (review finding 49).
+- **What a device passed on is forgotten when it is suspended or removed.**
 
 ### Devices that are away cost next to nothing
 
@@ -60,7 +66,8 @@ its word. What is passed on is where a device saw the *others*, and this is why 
 - **One allowance for all devices that are away:** four tries may begin at once, and one more every 5 seconds. So the
   number of tries has a bound that does not grow with the log: 12 a minute, however many devices were added.
 - **A request to a device that is there** joins its connection, and one to a device that is being tried joins that
-  try. Neither counts.
+  try. Neither counts. A try that reaches its device is not counted either. A try that another device answered is
+  counted: a device that answers for the others would otherwise lift the allowance (review finding 50).
 - **The object store rests as long.** A device that did not answer is asked again after up to 2 minutes, where it was
   15 seconds. The rest ends when that device states something to this store, which it does when it is back. After a
   short break the wait is no longer than the break was.
@@ -87,10 +94,10 @@ passed on. Those of a suspended device are kept: its lift is carried to where it
   and under that device's pause. Measured: one device that is told every minute that an absent device is at a third
   machine's address sends that machine 44 datagrams in 8 minutes, about 5 a minute (`DeviceAddressTests`). For all absent devices together the allowance holds it to 12 tries a minute. So the thief
   gets less traffic to a third machine out of each of your devices than it could send itself.
-- **It cannot move where a device is seen**, for others. On the network path it can answer a hello in place of
-  another device, and is then seen at that address itself. That keeps it from being found, and nobody else.
-- **After its suspension** nothing it says is heard: it has no device session. What it said before stays as heard
-  until the teller is removed, and costs what is above.
+- **It cannot take a device's address away.** On the network path it can answer a hello in place of another device,
+  and is then seen at that address as well. The other device keeps the address, so when the thief is off the path the
+  two find each other again. While it stays on the path it can keep them apart, as anybody there can.
+- **After its suspension** nothing it says is heard, it has no device session, and what it said before is forgotten.
 
 ## Consequences and limits
 

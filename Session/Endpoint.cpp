@@ -259,6 +259,14 @@ std::optional<Encoding::PeerAddress> Endpoint::AddressOf(const PeerName& _peer) 
   return std::nullopt;
 }
 
+std::optional<Encoding::ConnectionId> Endpoint::ConnectionOf(const PeerName& _peer) const noexcept
+{
+  const auto peer = m_peers.find(_peer);
+  return peer != m_peers.end() && peer->second.current != 0 && m_connections.contains(peer->second.current)
+           ? std::optional(peer->second.current)
+           : std::nullopt;
+}
+
 void Endpoint::EndWaiting(const Peer& _peer) noexcept
 {
   for (const WaitingRequest& request : _peer.waiting)

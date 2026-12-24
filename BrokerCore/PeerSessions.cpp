@@ -48,6 +48,8 @@ PeerSessions::PeerSessions(Platform::Port& _port, Neighbor& _gate, const Session
 void PeerSessions::SetPeers(std::span<const Crypto::Hash256> _devices) noexcept
 {
   m_devices.assign(_devices.begin(), _devices.end());
+  m_book.KeepHintOwnerAmong(m_devices);
+  m_book.KeepHeardFrom(m_devices);
   std::erase_if(m_told, [this](const auto& _told) { return std::ranges::find(m_devices, _told.first) == m_devices.end(); });
   std::erase_if(m_dialling, [this](const auto& _dial) { return std::ranges::find(m_devices, _dial.first) == m_devices.end(); });
   TellEndpoint();
@@ -199,9 +201,15 @@ bool PeerSessions::Ask(const Crypto::Hash256& _device, std::vector<std::uint8_t>
   {
     return false;
   }
+  const bool wasDialled = m_dialling.contains(_device);
   const auto address = AddressFor(_device);
-  return address && Ask({.kind = Session::PeerKind::Device, .name = _device}, *address, std::move(_request), _deadlineNanoseconds,
-                        std::move(_onEnded));
+  const bool isAsked = address && Ask({.kind = Session::PeerKind::Device, .name = _device}, *address, std::move(_request),
+                                      _deadlineNanoseconds, std::move(_onEnded));
+  if (!isAsked && !wasDialled)
+  {
+    m_dialling.erase(_device); // the session had no room for it, so no try is under way
+  }
+  return isAsked;
 }
 
 bool PeerSessions::Reach(const Crypto::Hash256& _device, std::uint64_t _deadlineNanoseconds, OnReached&& _onReached) noexcept
@@ -210,8 +218,15 @@ bool PeerSessions::Reach(const Crypto::Hash256& _device, std::uint64_t _deadline
   {
     return false;
   }
+  const bool wasDialled = m_dialling.contains(_device);
   const auto address = AddressFor(_device);
-  return address && Reach({.kind = Session::PeerKind::Device, .name = _device}, *address, _deadlineNanoseconds, std::move(_onReached));
+  const bool isAsked =
+    address && Reach({.kind = Session::PeerKind::Device, .name = _device}, *address, _deadlineNanoseconds, std::move(_onReached));
+  if (!isAsked && !wasDialled)
+  {
+    m_dialling.erase(_device); // the session had no room for it, so no try is under way
+  }
+  return isAsked;
 }
 
 bool PeerSessions::IsAway(const Crypto::Hash256& _device) const noexcept
@@ -387,7 +402,13 @@ void PeerSessions::TellAddresses() noexcept
     const Session::PeerName peer{.kind = Session::PeerKind::Device, .name = device};
     Told& told = m_told[device]; // R16: one for each device that is yours
     // Only over a connection that is there: nobody is dialled to be told, and no stranger is told.
-    if (told.isUnderWay || told.seenNumber == m_book.SeenNumber() || !m_endpoint.HasConnection(peer))
+    const auto connection = m_endpoint.ConnectionOf(peer);
+    if (connection && told.connection != connection)
+    {
+      told.connection = connection; // it may have started again, and hold nothing of what it was told
+      told.seenNumber.reset();
+    }
+    if (told.isUnderWay || told.seenNumber == m_book.SeenNumber() || !connection)
     {
       continue;
     }
@@ -478,7 +499,6 @@ void PeerSessions::Tell(Session::SessionEvent&& _event) noexcept
         std::ranges::find(m_devices, another->shown.name) != m_devices.end())
     {
       m_book.NoteSeen(another->shown.name, another->address);
-      m_book.GiveBack(); // the try found a device that is there
     }
   }
 }

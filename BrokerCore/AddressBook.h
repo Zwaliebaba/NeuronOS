@@ -10,9 +10,12 @@
 //     never take its place: what a device says of another is worth less than what this device saw.
 //
 // And one address that names no device: the one the installation was started with. It is tried for each device after
-// that device's own addresses, until a session proves which device is there. From then on it is that device's address
-// and nobody else's. So a person who starts an installation with an address is heard also where older addresses are
-// kept.
+// that device's own addresses, until a session of this run of the process proves an accepted device there. While that
+// device stays accepted, the address is tried for nobody else. So a person who starts an installation with an address
+// is heard also where older addresses are kept, whatever those say.
+//
+// Two devices may be kept at one address. A device that is seen where another was seen takes nothing from it: one
+// answer from a device in other hands must not take away the only way to one of yours (review finding 48).
 //
 // Devices that are away cost next to nothing. A device that was tried and not found is tried again after a pause that
 // doubles up to DIAL_PAUSE_LAST_NANOSECONDS, whatever asks for it, and all tries for devices that are not there share
@@ -52,6 +55,11 @@ public:
   void Load(const Encoding::DeviceAddresses& _kept) noexcept;
   /// The address the installation was started with, which names no device.
   void SetHint(const std::optional<Encoding::PeerAddress>& _address) noexcept;
+  /// The address that names no device is tried again once the device that was found there is not accepted any more.
+  void KeepHintOwnerAmong(std::span<const Crypto::Hash256> _accepted) noexcept;
+  /// Forgets what any device passed on that is not among these: one that was suspended or removed is heard on nothing,
+  /// and that goes for what it said before, too.
+  void KeepHeardFrom(std::span<const Crypto::Hash256> _accepted) noexcept;
   /// Forgets every device for which this says no.
   void Retain(const std::function<bool(const Crypto::Hash256&)>& _isKept) noexcept;
 
@@ -67,8 +75,7 @@ public:
   [[nodiscard]] std::optional<Encoding::PeerAddress> First(const Crypto::Hash256& _device) const noexcept;
   /// The try found nobody, or somebody else. The next one waits longer, and goes to the device's next address.
   void NoteFailed(const Crypto::Hash256& _device, std::uint64_t _nowNanoseconds) noexcept;
-  /// A session proved the device at that address. So no other device is there: one that was last seen there is not
-  /// known to be anywhere now.
+  /// A session proved the device at that address. Another that was last seen there keeps it as where it was last.
   void NoteSeen(const Crypto::Hash256& _device, const Encoding::PeerAddress& _address) noexcept;
   /// A try that NoteSeen ended was for a device that is there: it is not counted against the allowance.
   void GiveBack() noexcept;
@@ -98,10 +105,10 @@ private:
   [[nodiscard]] std::vector<Encoding::PeerAddress> Candidates(const Crypto::Hash256& _device, const Known* _known) const noexcept;
   [[nodiscard]] Known* Find(const Crypto::Hash256& _device) noexcept;
   [[nodiscard]] Known* FindOrAdd(const Crypto::Hash256& _device) noexcept;
-  [[nodiscard]] bool IsSomebodysSeen(const Encoding::PeerAddress& _address) const noexcept;
 
   std::map<Crypto::Hash256, Known> m_devices; // at most ADDRESSED_DEVICES_MAX with an address, and those under a pause
   std::optional<Encoding::PeerAddress> m_hint;
+  std::optional<Crypto::Hash256> m_hintOwner; // whom a session of this life of the process proved there
   std::uint32_t m_allowance = DIAL_ALLOWANCE_MAX;
   std::uint64_t m_allowanceAtNanoseconds = 0;
   std::uint64_t m_seenNumber = 0;

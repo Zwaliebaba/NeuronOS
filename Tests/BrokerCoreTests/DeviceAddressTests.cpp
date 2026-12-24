@@ -188,6 +188,48 @@ public:
     Assert::IsTrue(early <= 8 * DATAGRAMS_PER_TRY_MAX, L"more datagrams than the first tries allow");
   }
 
+  TEST_METHOD(AStolenDeviceThatAnswersOnceDoesNotMakeTheBrokerForgetWhereAnotherIs)
+  {
+    // The edge was seen at 1, and nothing else is known of it. The stolen laptop stands there for a moment and answers.
+    Scene scene;
+    scene.machine.At(0).store.brokerValues[Encoding::KEPT_DEVICE_ADDRESSES] =
+      *Encoding::WriteDeviceAddresses({.devices = {{.device = scene.house.devices[EDGE].name, .seen = {AddressAt(1)}, .heard = {}}}});
+    scene.machine.Start();
+    static_cast<void>(scene.machine.AskAsStore(0, Encoding::CarrySync{scene.house.devices[EDGE].name, {}, {5, 6}}));
+    static_cast<void>(scene.machine.RunUntil([] { return false; }, 5 * MINUTE));
+    const Encoding::DeviceAddresses kept = scene.Kept();
+    Assert::IsTrue(scene.KeptOf(kept, LAPTOP) != nullptr, L"the laptop did not answer, so the test shows nothing");
+    Assert::IsTrue(scene.KeptOf(kept, EDGE) != nullptr, L"the only address of the edge is gone, in the store too");
+  }
+
+  TEST_METHOD(ADeviceThatLostWhatItWasToldIsToldAgain)
+  {
+    Scene scene;
+    Encoding::PeerAddress edgeWas = AddressAt(7);
+    scene.machine.At(0).store.brokerValues[Encoding::KEPT_DEVICE_ADDRESSES] =
+      *Encoding::WriteDeviceAddresses({.devices = {{.device = scene.house.devices[EDGE].name, .seen = {edgeWas}, .heard = {}}}});
+    Stranger& laptop = Held(scene.machine.around.stranger);
+    laptop.answer = [](const Session::RequestArrived&)
+    { return std::optional(*Encoding::WritePeerAnswer(Encoding::PeerAddressesTaken{})); };
+    scene.machine.Start();
+    const auto toldCount = [&laptop]
+    {
+      return std::ranges::count_if(laptop.arrived,
+                                   [](const Session::RequestArrived& _arrived)
+                                   {
+                                     const auto request = Encoding::ReadPeerRequest(_arrived.request);
+                                     return request && std::holds_alternative<Encoding::PeerAddresses>(*request);
+                                   });
+    };
+    Assert::IsTrue(scene.machine.ReachAsStranger(0));
+    Assert::IsTrue(scene.machine.RunUntil([&] { return toldCount() == 1; }, 5 * MINUTE));
+    // It ends before its store was given what it heard, and starts again with nothing.
+    laptop.isAnotherMachine = true;
+    static_cast<void>(scene.machine.RunUntil([] { return false; }, 5 * SECOND));
+    Assert::IsTrue(scene.machine.ReachAsStranger(0));
+    Assert::IsTrue(scene.machine.RunUntil([&] { return toldCount() == 2; }, 30 * MINUTE), L"it is never told again");
+  }
+
 private:
   /// What one try that nobody answers sends: the session's hellos until it gives the try up.
   static constexpr std::uint64_t DATAGRAMS_PER_TRY_MAX = 16;

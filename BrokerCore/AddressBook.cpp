@@ -35,9 +35,22 @@ AddressBook::Known* AddressBook::FindOrAdd(const Crypto::Hash256& _device) noexc
   return &m_devices[_device];
 }
 
-bool AddressBook::IsSomebodysSeen(const Encoding::PeerAddress& _address) const noexcept
+void AddressBook::KeepHintOwnerAmong(std::span<const Crypto::Hash256> _accepted) noexcept
 {
-  return std::ranges::any_of(m_devices, [&_address](const auto& _known) { return _known.second.seen == _address; });
+  if (m_hintOwner && std::ranges::find(_accepted, *m_hintOwner) == _accepted.end())
+  {
+    m_hintOwner.reset();
+  }
+}
+
+void AddressBook::KeepHeardFrom(std::span<const Crypto::Hash256> _accepted) noexcept
+{
+  for (auto& [device, known] : m_devices)
+  {
+    const std::size_t droppedCount = std::erase_if(known.heard, [&_accepted](const Encoding::HeardAddress& _heard)
+                                                   { return std::ranges::find(_accepted, _heard.teller) == _accepted.end(); });
+    m_isChanged = m_isChanged || droppedCount != 0;
+  }
 }
 
 void AddressBook::Load(const Encoding::DeviceAddresses& _kept) noexcept
@@ -99,7 +112,7 @@ std::vector<Encoding::PeerAddress> AddressBook::Candidates(const Crypto::Hash256
   }
   // The address that names no device, last, and only until a session has proved which device is there. Last and not
   // only where nothing else is known: it is how a person says where a device is now, when what was kept is old.
-  if (m_hint && !IsSomebodysSeen(*m_hint) && std::ranges::find(candidates, *m_hint) == candidates.end())
+  if (m_hint && !m_hintOwner && std::ranges::find(candidates, *m_hint) == candidates.end())
   {
     candidates.push_back(*m_hint);
   }
@@ -182,15 +195,18 @@ void AddressBook::NoteSeen(const Crypto::Hash256& _device, const Encoding::PeerA
   known->nextDialNanoseconds = 0;
   known->failedCount = 0;
   known->turn = 0;
+  if (m_hint == _address)
+  {
+    m_hintOwner = _device;
+  }
+  else if (m_hintOwner == _device)
+  {
+    m_hintOwner.reset();
+  }
   if (known->seen != _address)
   {
-    for (auto& [device, other] : m_devices)
-    {
-      if (other.seen == _address)
-      {
-        other.seen.reset();
-      }
-    }
+    // Another device that was seen there keeps it: one answer must not take the only way to it away for good. A device
+    // that moved is found elsewhere, and until then the address costs a try at the longest pause.
     known->seen = _address;
     // What was passed on and is the same says nothing more now.
     std::erase_if(known->heard, [&_address](const Encoding::HeardAddress& _heard) { return _heard.address == _address; });

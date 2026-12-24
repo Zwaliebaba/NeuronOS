@@ -179,7 +179,8 @@ private:
   std::map<Crypto::Hash256, Encoding::PeerAddress> m_dialling; // the tries under way, at most one for a device
   struct Told
   {
-    std::uint64_t seenNumber = 0;
+    std::optional<std::uint64_t> seenNumber;
+    std::optional<Encoding::ConnectionId> connection;
     std::uint64_t atNanoseconds = 0;
     bool isUnderWay = false;
   };
