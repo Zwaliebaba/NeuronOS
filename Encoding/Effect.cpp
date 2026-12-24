@@ -39,34 +39,11 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.U64(_order.costMicrocentsMax);
   DescribeName(_archive, _order.decision);
   _archive.Optional(_order.approval, [&_archive](auto& _name) { DescribeName(_archive, _name); });
-  bool isFirst = true;
-  std::uint32_t previous = 0;
-  _archive.List(_order.fields, 0, ORDER_FIELDS_MAX,
-                [&_archive, &isFirst, &previous](auto& _field)
-                {
-                  _archive.U32(_field.number);
-                  _archive.Require(isFirst || previous < _field.number, EncodingFault::NotInOrder);
-                  isFirst = false;
-                  previous = _field.number;
-                  _archive.Bytes(_field.bytes, 0, EFFECT_ORDER_BYTES_MAX);
-                });
+  DescribeOrderFields(_archive, _order.fields);
   // Data that is sent changes nothing at the other end, so it spends nothing and takes no approval beside the decision.
   const bool isData = _order.kind == EffectKind::SendData;
   _archive.Require(!isData || _order.costMicrocentsMax == 0, EncodingFault::Contradiction);
   _archive.Require(isData != _order.approval.has_value(), EncodingFault::Contradiction);
-}
-
-template <class Archive>
-void DescribeRegions(Archive& _archive, typename Archive::template Field<std::vector<std::uint32_t>>& _regions) noexcept
-{
-  std::uint32_t previousRegion = 0;
-  _archive.List(_regions, 1, EXPORT_REGIONS_MAX,
-                [&_archive, &previousRegion](auto& _region)
-                {
-                  _archive.U32(_region);
-                  _archive.Require(previousRegion < _region, EncodingFault::NotInOrder);
-                  previousRegion = _region;
-                });
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ExportDecision>& _decision) noexcept
@@ -75,7 +52,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _decision.decidedBy);
   DescribeLifetime(_archive, _decision.issuedAtNanoseconds, _decision.expiresAtNanoseconds);
   DescribeName(_archive, _decision.destination);
-  DescribeRegions(_archive, _decision.regions);
+  DescribeRegions(_archive, _decision.regions, 1);
   DescribeName(_archive, _decision.interfaceHash);
   bool isFirst = true;
   ExportedField previous{};
@@ -95,7 +72,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   DescribeName(_archive, _permit.decision);
   DescribeTime(_archive, _permit.goodUntilNanoseconds);
-  DescribeRegions(_archive, _permit.regions);
+  DescribeRegions(_archive, _permit.regions, 1);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<EffectApproval>& _approval) noexcept

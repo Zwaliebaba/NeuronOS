@@ -18,6 +18,7 @@
 #include "Encoding/HostingDecision.h"
 #include "Encoding/Keys.h"
 #include "Encoding/SigningChain.h"
+#include "Encoding/TaskRegions.h"
 #include "Encoding/Token.h"
 
 #include <cstddef>
@@ -32,8 +33,9 @@
 namespace Neuron::BrokerCore
 {
 
-/// What the book holds at most of what one device signed: tokens, hosting decisions and approvals (AGENTS.md R16). Every
-/// device has its own room, so one that was taken over can't fill another's. What finds no room is set aside.
+/// What the book holds at most of what one device signed: tokens, hosting decisions, approvals and limits to regions
+/// (AGENTS.md R16). Every device has its own room, so one that was taken over can't fill another's. What finds no room is
+/// set aside.
 inline constexpr std::size_t CREDENTIALS_HELD_MAX = 16384;
 inline constexpr std::size_t CREDENTIAL_BYTES_HELD_MAX = std::size_t{16} * 1024 * 1024;
 /// Beside that, what each device's withdrawals may take, with those that a later one replaced: the object store keeps
@@ -75,6 +77,8 @@ public:
   [[nodiscard]] const std::map<Crypto::Hash256, Encoding::HostingDecision>& HostingDecisions() const noexcept;
   [[nodiscard]] const Encoding::Approval* FindApproval(const Crypto::Hash256& _name) const noexcept;
   [[nodiscard]] const std::map<Crypto::Hash256, Encoding::Approval>& Approvals() const noexcept;
+  /// Every record that limits a task to regions, by its name, or none. What they come to is for BrokerCore/RegionLimits.h.
+  [[nodiscard]] const std::map<Crypto::Hash256, Encoding::TaskRegions>* FindTaskRegions(const Crypto::Hash256& _task) const noexcept;
 
   [[nodiscard]] const Encoding::AgentDelegation* FindAgentDelegation(const Crypto::Hash256& _name) const noexcept;
   [[nodiscard]] const std::map<Crypto::Hash256, Encoding::AgentDelegation>& AgentDelegations() const noexcept;
@@ -166,10 +170,11 @@ private:
   std::map<Crypto::Hash256, Encoding::HostingDecision> m_hostingDecisions;
   std::map<Crypto::Hash256, Encoding::Approval> m_approvals;
   std::map<Crypto::Hash256, Encoding::AgentDelegation> m_agentDelegations;
-  std::map<MatterKey, std::map<Crypto::Hash256, Withdrawals>> m_withdrawals; // by matter and device
-  std::set<Crypto::Hash256> m_withdrawalNames;                               // of every one that was taken
-  std::map<Crypto::Hash256, Room> m_roomTaken;                               // by the withdrawals of a device
-  std::map<Crypto::Hash256, Room> m_itemRoomTaken;                           // by what else a device signed
+  std::map<Crypto::Hash256, std::map<Crypto::Hash256, Encoding::TaskRegions>> m_taskRegions; // by task and name
+  std::map<MatterKey, std::map<Crypto::Hash256, Withdrawals>> m_withdrawals;                 // by matter and device
+  std::set<Crypto::Hash256> m_withdrawalNames;                                               // of every one that was taken
+  std::map<Crypto::Hash256, Room> m_roomTaken;                                               // by the withdrawals of a device
+  std::map<Crypto::Hash256, Room> m_itemRoomTaken;                                           // by what else a device signed
 };
 
 } // namespace Neuron::BrokerCore

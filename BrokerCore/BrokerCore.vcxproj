@@ -186,6 +186,8 @@
     <ClCompile Include="NodeServing.cpp" />
     <ClCompile Include="ObjectCreations.cpp" />
     <ClCompile Include="Orders.cpp" />
+    <ClCompile Include="OutsideDesk.cpp" />
+    <ClCompile Include="OutsideMachines.cpp" />
     <ClCompile Include="Pairing.cpp" />
     <ClCompile Include="OwnerDoor.cpp" />
     <ClCompile Include="PairingDesk.cpp" />
@@ -193,6 +195,7 @@
     <ClCompile Include="Recovering.cpp" />
     <ClCompile Include="Restoring.cpp" />
     <ClCompile Include="RecoveryKey.cpp" />
+    <ClCompile Include="RegionLimits.cpp" />
     <ClCompile Include="RuntimeQuestions.cpp" />
     <ClCompile Include="ServingParts.cpp" />
     <ClCompile Include="SessionProofs.cpp" />
@@ -250,9 +253,12 @@
     <ClInclude Include="NodeServing.h" />
     <ClInclude Include="ObjectCreations.h" />
     <ClInclude Include="Orders.h" />
+    <ClInclude Include="OutsideDesk.h" />
+    <ClInclude Include="OutsideMachines.h" />
     <ClInclude Include="Pairing.h" />
     <ClInclude Include="OwnerDoor.h" />
     <ClInclude Include="PeerSessions.h" />
+    <ClInclude Include="RegionLimits.h" />
     <ClInclude Include="RuntimeQuestions.h" />
     <ClInclude Include="ServingParts.h" />
     <ClInclude Include="SessionProofs.h" />

@@ -3,6 +3,7 @@
 #include "BrokerCore/RuntimeQuestions.h"
 #include "BrokerCore/AuditLog.h"
 #include "BrokerCore/EffectsJournal.h"
+#include "BrokerCore/RegionLimits.h"
 #include "Rules/DecidedOrder.h"
 
 #include <set>
@@ -27,6 +28,12 @@ void RuntimeQuestions::Say(Ipc::IncomingCallId _call, Encoding::RuntimeToBrokerA
 void RuntimeQuestions::Reject(Ipc::IncomingCallId _call, std::uint32_t _detail) noexcept
 {
   Say(_call, {.outcome = PCode::Outcome::Rejected, .detail = _detail, .results = {}});
+}
+
+std::optional<std::uint64_t> RuntimeQuestions::LatencyTo(const Crypto::Hash256& _device) const noexcept
+{
+  const auto roundTrip = m_parts.sessions.SmoothedRoundTripNanoseconds(_device); // none for this device, which has no session
+  return roundTrip ? std::optional(*roundTrip / 1000) : std::nullopt;
 }
 
 void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindHosts& _question) noexcept
@@ -64,6 +71,7 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindHost
         }
         // What can't be told is taken for sensitive.
         found.sensitivity = sensitive && !*sensitive ? Encoding::TaskSensitivity::NotSensitive : Encoding::TaskSensitivity::Sensitive;
+        found.limit = LimitOf(identity, *task);
       }
       if (creation != nullptr && IsTaskObject(*creation))
       {
@@ -82,8 +90,12 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindHost
           {
             m_parts.watch.Look(deciding);
           }
-          found.hosts.push_back(
-            {.device = deciding, .role = added->role, .nodePlace = added->nodePlace, .isThisDevice = isSelf, .isReachable = isThere});
+          found.hosts.push_back({.device = deciding,
+                                 .role = added->role,
+                                 .nodePlace = added->nodePlace,
+                                 .isThisDevice = isSelf,
+                                 .isReachable = isThere,
+                                 .latencyMicroseconds = LatencyTo(deciding)});
         }
       }
       for (const Crypto::Hash256& device : candidates)
@@ -104,8 +116,12 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindHost
         {
           m_parts.watch.Look(device);
         }
-        found.hosts.push_back(
-          {.device = device, .role = added->role, .nodePlace = added->nodePlace, .isThisDevice = isSelf, .isReachable = isThere});
+        found.hosts.push_back({.device = device,
+                               .role = added->role,
+                               .nodePlace = added->nodePlace,
+                               .isThisDevice = isSelf,
+                               .isReachable = isThere,
+                               .latencyMicroseconds = LatencyTo(device)});
       }
       Say(_call, {.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(found)});
       return CheckStep::Done;

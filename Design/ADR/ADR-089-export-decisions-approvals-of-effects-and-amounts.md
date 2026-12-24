@@ -37,8 +37,8 @@ on a decision it heard of long ago, and ending one needs no word to reach anybod
 
 If the deciding device can't be reached, nothing is sent and the outcome is *not committed*.
 
-**The region is the sending device's knowledge.** `Outside::RegionOf` says where a destination is. Who tells the
-broker that, for a real destination, is P30's.
+**The region is the sending device's knowledge.** `Outside::RegionOf` says where a destination is: what a person wrote down
+when they added the machine ([ADR-093](ADR-093-machines-that-are-not-yours.md)).
 
 ### The approval of an effect
 

@@ -50,7 +50,9 @@ enum class OwnerDesk : std::uint8_t
   Tasks = 2,     // tasks, sensitivity, hosting and approvals: Encoding/TaskRequests.h
   Reserved3 = 3, // given out in the build plan and not built yet: rejected until it is
   Pairing = 4,   // pairing a device by a code: Encoding/PairingRequest.h
-  Backup = 5     // storage nodes, the backup and coming back from it: Encoding/BackupDesk.h
+  Backup = 5,    // storage nodes, the backup and coming back from it: Encoding/BackupDesk.h
+  Reserved6 = 6, // given out in the build plan and not built yet
+  Outside = 7    // machines that are not yours, and a task's limit to regions: Encoding/OutsideDesk.h
 };
 
 struct OwnerRequest

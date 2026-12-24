@@ -68,6 +68,12 @@ using Encoding::RecordVerdict;
       return delegation->signer;
     }
     break;
+  case CredentialKind::TaskRegions:
+    if (const auto limit = Encoding::ReadTaskRegions(_item.item))
+    {
+      return limit->signer;
+    }
+    break;
   case CredentialKind::WorkingKeyCertificate:
     break;
   }
@@ -255,6 +261,16 @@ RecordVerdict CredentialBook::TakeSigned(const Crypto::Hash256& _name, const Enc
     break;
   case CredentialKind::Withdrawal:
     return TakeWithdrawal(_name, _item, *workingKeys);
+  case CredentialKind::TaskRegions:
+    if (auto limit = Encoding::ReadTaskRegions(_item.item); limit)
+    {
+      verdict = Admit(limit->signer, *workingKeys, _item);
+      if (verdict == RecordVerdict::Taken)
+      {
+        m_taskRegions[limit->task][_name] = std::move(*limit);
+      }
+    }
+    break;
   case CredentialKind::WorkingKeyCertificate:
   case CredentialKind::Approval:
     break; // taken elsewhere
@@ -429,6 +445,12 @@ bool CredentialBook::IsAgentStopped(const Crypto::Hash256& _agent) const noexcep
   // Also one by a device that was removed since. The log is asked each time, since it may forget an event that never counted.
   return found != m_withdrawals.end() &&
          std::ranges::any_of(found->second, [this](const auto& _ofDevice) { return MayWithdraw(_ofDevice.first); });
+}
+
+const std::map<Crypto::Hash256, Encoding::TaskRegions>* CredentialBook::FindTaskRegions(const Crypto::Hash256& _task) const noexcept
+{
+  const auto found = m_taskRegions.find(_task);
+  return found == m_taskRegions.end() ? nullptr : &found->second;
 }
 
 bool CredentialBook::IsWithdrawn(const Crypto::Hash256& _name) const noexcept

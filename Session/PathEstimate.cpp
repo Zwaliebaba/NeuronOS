@@ -89,4 +89,9 @@ std::size_t PathEstimate::WindowBytes() const noexcept
   return m_windowBytes;
 }
 
+std::optional<std::uint64_t> PathEstimate::SmoothedRoundTripNanoseconds() const noexcept
+{
+  return m_hasSample ? std::optional(m_smoothedNanoseconds) : std::nullopt;
+}
+
 } // namespace Neuron::Session

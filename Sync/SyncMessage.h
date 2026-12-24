@@ -208,7 +208,8 @@ enum class RecordKind : std::uint8_t
   HostingDecision = 4,
   Approval = 5,
   Withdrawal = 6,
-  AgentDelegation = 7
+  TaskRegions = 7,
+  AgentDelegation = 8
 };
 
 struct FetchedRecord

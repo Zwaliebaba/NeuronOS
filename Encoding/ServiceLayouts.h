@@ -6,6 +6,7 @@
 
 #include "Encoding/CallLayouts.h"
 #include "Encoding/Change.h"
+#include "Encoding/Effect.h"
 #include "Encoding/KeptCalls.h"
 #include "Encoding/ServiceAnswer.h"
 #include "Encoding/ServiceParts.h"
@@ -139,6 +140,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Implied(_host.nodePlace, _host.role == DeviceRole::Node, [&_archive](auto& _place) { _archive.Enumerated(_place); });
   _archive.Flag(_host.isThisDevice);
   _archive.Flag(_host.isReachable);
+  _archive.Optional(_host.latencyMicroseconds, [&_archive](auto& _latency) { _archive.U64(_latency); });
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadKeptValue>& _read) noexcept
@@ -222,6 +224,23 @@ template <class Answer> [[nodiscard]] std::expected<Answer, EncodingFault> ReadS
     return std::unexpected(fault);
   }
   return answer;
+}
+
+/// What an order sends, as the order and the question to the machine that gets it both say it.
+template <class Archive>
+void DescribeOrderFields(Archive& _archive, typename Archive::template Field<std::vector<OrderField>>& _fields) noexcept
+{
+  bool isFirst = true;
+  std::uint32_t previous = 0;
+  _archive.List(_fields, 0, ORDER_FIELDS_MAX,
+                [&_archive, &isFirst, &previous](auto& _field)
+                {
+                  _archive.U32(_field.number);
+                  _archive.Require(isFirst || previous < _field.number, EncodingFault::NotInOrder);
+                  isFirst = false;
+                  previous = _field.number;
+                  _archive.Bytes(_field.bytes, 0, EFFECT_ORDER_BYTES_MAX);
+                });
 }
 
 } // namespace Neuron::Encoding

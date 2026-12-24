@@ -5,10 +5,12 @@
 #pragma once
 
 #include "BrokerCore/ServingParts.h"
+#include "Crypto/Hash256.h"
 #include "Encoding/RuntimeBrokerCalls.h"
 #include "Ipc/CallEvent.h"
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace Neuron::BrokerCore
@@ -33,6 +35,8 @@ private:
   /// What an agent may do on this device now, in the order of the objects. False while a creation is missing.
   [[nodiscard]] bool FindOfAgent(const Encoding::Principal& _agent, std::vector<Encoding::GrantedCapability>& _outFound) const noexcept;
   void Say(Ipc::IncomingCallId _call, Encoding::RuntimeToBrokerAnswer&& _answer) noexcept;
+  /// There and back, in microseconds, while there is a session with that device.
+  [[nodiscard]] std::optional<std::uint64_t> LatencyTo(const Crypto::Hash256& _device) const noexcept;
   void Reject(Ipc::IncomingCallId _call, std::uint32_t _detail) noexcept;
 
   ServingParts& m_parts;

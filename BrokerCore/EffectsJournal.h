@@ -56,8 +56,10 @@ inline constexpr std::uint64_t EXPORT_PERMIT_NANOSECONDS = NANOSECONDS_PER_SECON
 /// its view stays fresh, its clock may be as far off as a view may be old, and an intent ends within the longest end.
 inline constexpr std::uint64_t JOURNAL_GAP_NANOSECONDS = 2 * FRESHNESS_NANOSECONDS + EFFECT_END_NANOSECONDS_MAX;
 
-/// AGENTS.md R16: requests that wait, tasks whose state is at hand, and intents of one task read from its writes.
-inline constexpr std::size_t JOURNAL_WAITING_MAX = 64;
+/// AGENTS.md R16: requests that wait or are served, how many of them may be effects, so that taking a decision back
+/// always finds room, tasks whose state is at hand, and intents of one task read from its writes.
+inline constexpr std::size_t JOURNAL_ASKED_MAX = 64;
+inline constexpr std::size_t JOURNAL_EFFECTS_ASKED_MAX = 48;
 inline constexpr std::size_t JOURNAL_TASKS_MAX = 256;
 inline constexpr std::size_t JOURNAL_TAKEN_MAX = std::size_t{1} << 16u;
 
@@ -106,7 +108,8 @@ private:
     std::optional<Encoding::JournalEntry> kept; // what was kept of the intent when it was read
     bool isResuming = false;                    // it was being sent when the broker last ended
     std::optional<Encoding::JournalStart> start;
-    bool isSpending = false; // the approval is a root key's, with an amount
+    std::vector<Encoding::RegionName> decidedRegions; // of the export decision
+    bool isSpending = false;                          // the approval is a root key's, with an amount
     std::uint64_t approvedMicrocents = 0;
     Encoding::SpendingTotal approvalTotal;
     Encoding::SpendingTotal principalTotal;
@@ -160,11 +163,21 @@ private:
   void TakeIntent(const AskedPtr& _asked) noexcept;
   /// Ends a request that is not carried out: refused, or, of an intent that was being sent before, as unknown.
   void Stop(const AskedPtr& _asked, PCode::Outcome _outcome, std::uint32_t _detail) noexcept;
+  /// Asks the destination what became of an intent that was sent, where its interface promises an answer. What it can't
+  /// say is answered as `_otherwise` is, and changes nothing that is kept.
+  void LookUpOutside(const AskedPtr& _asked, std::function<void()>&& _otherwise) noexcept;
+  /// The totals that an intent was counted in when it was sent, for when its outcome is learned later.
+  void LoadTotalsOfEntry(const AskedPtr& _asked, std::function<void(bool)>&& _onLoaded) noexcept;
+  /// Whether the destination of an order is in a region where the task may go now, or why not. It is asked again when
+  /// the reservation is made.
+  [[nodiscard]] std::optional<std::uint32_t> FaultOfRegion(const Asked& _asked) const noexcept;
   /// The export decision an order names, if what was kept under that name is one that lets the order leave now.
   [[nodiscard]] std::expected<Encoding::ExportDecision, std::uint32_t> CheckDecision(const Asked& _asked, const Kept& _kept) const noexcept;
   [[nodiscard]] OrderStep FollowOrder(Asked& _asked, bool _isLast) noexcept;
   [[nodiscard]] std::optional<CommitPlan> BuildTaken(const AskedPtr& _asked, const Encoding::ChainPlace& _place) noexcept;
   void Dispatch(const AskedPtr& _asked) noexcept;
+  /// The answer to an intent that was sent, for the first time or once more.
+  void OnSent(const AskedPtr& _asked, OutsideAnswer&& _answer) noexcept;
   void End(const AskedPtr& _asked, OutsideAnswer&& _answer) noexcept;
   /// What one commit keeps of an intent: its entry, the totals where they were read, and what an heir keeps. Empty
   /// where one of them could not be written.
@@ -188,9 +201,22 @@ private:
   };
   [[nodiscard]] TaskState& StateOf(const Crypto::Hash256& _task) noexcept;
 
+  /// What is being served of one task. Requests of one task are served one after another, and those of two tasks don't
+  /// wait for each other. A request whose commits rest on what it read is `now`. One that waits for a machine that is not
+  /// yours is `abroad` until it ends: it reads no decision any more and writes its own intent and the totals, so what
+  /// touches neither goes on beside it.
+  struct Lane
+  {
+    AskedPtr now;
+    AskedPtr abroad;
+  };
+  [[nodiscard]] bool MayStart(const Asked& _asked) const noexcept;
+  /// Call it before anything is asked of the destination.
+  void GoAbroad(const AskedPtr& _asked) noexcept;
+
   ServingParts& m_parts;
   std::deque<AskedPtr> m_waiting;
-  bool m_isServing = false;
+  std::map<Crypto::Hash256, Lane> m_lanes; // by task, and only of those that are served now
   std::map<Crypto::Hash256, TaskState> m_tasks;
 };
 

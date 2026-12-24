@@ -39,6 +39,8 @@
 #include "Encoding/Manifest.h"
 #include "Encoding/NodeCalls.h"
 #include "Encoding/NodeRecord.h"
+#include "Encoding/OutsideDesk.h"
+#include "Encoding/OutsideMessages.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
@@ -49,6 +51,7 @@
 #include "Encoding/SessionContent.h"
 #include "Encoding/StartedPrograms.h"
 #include "Encoding/StoreRecord.h"
+#include "Encoding/TaskRegions.h"
 #include "Encoding/TaskRequests.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
@@ -113,7 +116,7 @@ void CheckSecurityKeySignature(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 76> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+constexpr std::array<Check, 82> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
                                        CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
                                        CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
                                        CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
@@ -185,8 +188,13 @@ constexpr std::array<Check, 76> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadJournalEntry, Encoding::WriteJournalEntry>,
                                        CheckRecord<Encoding::ReadSpendingTotal, Encoding::WriteSpendingTotal>,
                                        CheckRecord<Encoding::ReadJournalStart, Encoding::WriteJournalStart>,
-
                                        CheckRecord<Encoding::ReadToldLocks, Encoding::WriteToldLocks>,
+                                       CheckRecord<Encoding::ReadOutsideQuestion, Encoding::WriteOutsideQuestion>,
+                                       CheckRecord<Encoding::ReadOutsideStatement, Encoding::WriteOutsideStatement>,
+                                       CheckRecord<Encoding::ReadRunTerms, Encoding::WriteRunTerms>,
+                                       CheckRecord<Encoding::ReadOutsideRequest, Encoding::WriteOutsideRequest>,
+                                       CheckRecord<Encoding::ReadOutsideResult, Encoding::WriteOutsideResult>,
+                                       CheckRecord<Encoding::ReadTaskRegions, Encoding::WriteTaskRegions>,
                                        CheckRecord<Encoding::ReadAgentDelegation, Encoding::WriteAgentDelegation>,
                                        CheckRecord<Encoding::ReadAuditBatch, Encoding::WriteAuditBatch>,
                                        CheckRecord<Encoding::ReadAuditMark, Encoding::WriteAuditMark>};

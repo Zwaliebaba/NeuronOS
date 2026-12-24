@@ -33,35 +33,54 @@ using PCode::Outcome;
 
 constexpr std::uint64_t MINUTE = 60 * SECOND;
 
+[[nodiscard]] Encoding::RegionName Region(std::string_view _name)
+{
+  return {_name.begin(), _name.end()};
+}
+
 /// A machine that is not yours. It does what it is sent, once for an intent where it honors one, and says so.
 class OutsideStandIn final : public BrokerCore::Outside
 {
 public:
-  [[nodiscard]] std::optional<std::uint32_t> RegionOf(const Hash256& _destination) const noexcept override
+  [[nodiscard]] std::optional<Encoding::RegionName> RegionOf(const Hash256& _destination, const Hash256& _interfaceHash,
+                                                             EffectKind) const noexcept override
   {
-    return _destination == destination ? std::optional(region) : std::nullopt;
+    return _destination == destination && _interfaceHash == Filled(0x71) ? std::optional(region) : std::nullopt;
   }
   [[nodiscard]] bool HonorsIntentKey(const Hash256&) const noexcept override
   {
     return honorsIntentKey;
   }
+  [[nodiscard]] Encoding::LookUpPromise LookUpOf(const Hash256&) const noexcept override
+  {
+    return lookUp;
+  }
   void Send(BrokerCore::OutsideSend&& _send, OnAnswer&& _onAnswer) noexcept override
   {
     sent.push_back(_send);
-    if (_send.intent && (!honorsIntentKey || known.insert(*_send.intent).second))
+    if (_send.intent && (!honorsIntentKey || known.insert(_send.intent->name).second))
     {
-      ++doneCount[*_send.intent];
+      ++doneCount[_send.intent->name];
     }
-    _onAnswer({.outcome = outcome, .detail = 0, .spentMicrocents = spentMicrocents, .receipt = receipt});
+    _onAnswer(
+      {.outcome = outcome, .detail = 0, .spentMicrocents = spentMicrocents, .receipt = receipt, .evidence = BrokerCore::OutsideEvidence{}});
+  }
+  void Find(BrokerCore::OutsideFind&& _find, OnAnswer&& _onAnswer) noexcept override
+  {
+    lookedUp.push_back(_find);
+    _onAnswer(BrokerCore::OutsideAnswer(found));
   }
 
   Hash256 destination = Filled(0x70);
-  std::uint32_t region = 1;
+  Encoding::RegionName region = Region("eu-one");
   bool honorsIntentKey = false;
+  Encoding::LookUpPromise lookUp = Encoding::LookUpPromise::None;
   Outcome outcome = Outcome::Done;
   std::uint64_t spentMicrocents = 0;
   Bytes receipt = {7, 7};
   std::vector<BrokerCore::OutsideSend> sent;
+  BrokerCore::OutsideAnswer found; // what it says of an intent that is looked up
+  std::vector<BrokerCore::OutsideFind> lookedUp;
   std::set<Hash256> known;
   std::map<Hash256, std::size_t> doneCount; // how often each intent was carried out
 };
@@ -133,7 +152,7 @@ struct Effects
             .interfaceHash = Encoding::EffectsInterface(),
             .operation = _operation,
             .purpose = _purpose,
-            .evidence = Encoding::EvidencePolicy::Yours,
+            .evidence = Encoding::EvidencePolicy::Signed,
             .passedHandles = {},
             .values = std::move(_values),
             .kept = {},
@@ -147,7 +166,7 @@ struct Effects
             .issuedAtNanoseconds = WALL_START - MINUTE,
             .expiresAtNanoseconds = WALL_START + DAY,
             .destination = outside.destination,
-            .regions = {1, 4},
+            .regions = {Region("eu-one"), Region("eu-two")},
             .interfaceHash = Filled(0x71),
             .fields = {{.operation = 2, .field = 0}, {.operation = 2, .field = 1}}};
   }
@@ -431,7 +450,7 @@ public:
 
     effects.Done(effects.machine.Ask(0, effects.Effect(order, Effects::First(5))));
     Assert::AreEqual(std::size_t{1}, effects.outside.sent.size());
-    Assert::IsTrue(effects.outside.sent.front().intent == Filled(5) && effects.outside.sent.front().fields == order.fields);
+    Assert::IsTrue(Held(effects.outside.sent.front().intent).name == Filled(5) && effects.outside.sent.front().fields == order.fields);
     // That it was taken is a write of the task's object, which the device that decides next will find.
     Assert::AreEqual(std::size_t{1}, effects.machine.At(0).store.writes.at(effects.task).size());
 
@@ -505,10 +524,10 @@ public:
     effects.Refused(effects.machine.Ask(0, effects.Effect(order, Effects::First(9))), ServiceDetail::DecisionNeeded);
 
     // The destination is in a region that was not decided, or nothing reaches it.
-    effects.outside.region = 2;
+    effects.outside.region = Region("us-one");
     effects.Refused(effects.machine.Ask(0, effects.Effect(effects.Order(center), Effects::First(10))), ServiceDetail::DecisionNeeded);
     effects.Refused(sendData(), ServiceDetail::DecisionNeeded);
-    effects.outside.region = 4;
+    effects.outside.region = Region("eu-two");
     effects.outside.destination = Filled(0x74);
     effects.Refused(effects.machine.Ask(0, effects.Effect(effects.Order(center), Effects::First(11))), ServiceDetail::DecisionNeeded);
     effects.outside.destination = Filled(0x70);
@@ -771,7 +790,8 @@ public:
     effects.outside.outcome = Outcome::Unreachable;
     Assert::AreEqual(static_cast<std::uint32_t>(Outcome::Unreachable), static_cast<std::uint32_t>(pay(20, 6).outcome));
     effects.outside.outcome = Outcome::Done;
-    effects.outside.spentMicrocents = 20;
+    // It says that it spent more than it was let, which counts for no more than that.
+    effects.outside.spentMicrocents = 5000;
     effects.Done(pay(20, 7));
     effects.Refused(pay(1, 8), ServiceDetail::AmountExceeded);
     Assert::AreEqual(std::size_t{4}, effects.outside.sent.size());

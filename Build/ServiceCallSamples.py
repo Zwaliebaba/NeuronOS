@@ -53,7 +53,7 @@ ENTRY_EIGHT = u64(8) + u8(5) + name(0x48) + name(0x47)  # a call (ADR-129)
 STRETCH = link(7, 0x47) + listed([u8(5) + name(0x48), u8(1) + name(0x49)])  # a call, then a change
 SIGNED = sized(b"\x21\x22") + sized(b"\x23")
 ADDRESS = bytes(10) + b"\xff\xff" + bytes([192, 0, 2, 1]) + u16(4433)
-HOSTS = [name(0x11) + u8(1) + YES + YES, name(0x14) + u8(3) + u8(2) + NO + NO]
+HOSTS = [name(0x11) + u8(1) + YES + YES + NO, name(0x14) + u8(3) + u8(2) + NO + NO + optional(u64(21000))]
 
 
 def request(number, body=b""):
@@ -123,7 +123,8 @@ def runtime_and_broker():
       "ReadAsAgent": request(12, name(0x98) + name(0x91)),
     },
     ("RuntimeToBroker", True): {
-      "HostsFound": done(1, listed(HOSTS) + u8(3)),
+      "HostsFound": done(1, listed(HOSTS) + u8(3) + NO + listed([])),
+      "HostsFoundInRegions": done(1, listed([]) + u8(2) + YES + listed([sized(b"eu-north"), sized(b"eu-west")])),
       "CapabilitiesFound": done(2, u64(6) + listed([GRANTED, GRANTED_UNTIL])),
       "CapabilityChecked": done(3, u64(6) + GRANTED_UNTIL),
       "CapabilityRefused": refused(REJECTED, CAPABILITY_REVOKED),
@@ -144,10 +145,15 @@ def runtime_and_broker():
                            + VALUES),
       "ServeLookUp": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + LOOK_UP + u8(1) + name(0x78) + NO + listed([]) + VALUES),
       "ViewChanged": request(2, u64(7)),
+      "CheckResult": request(3, sized(b"\x51\x52") + name(0x71) + u32(5) + VALUES
+                             + listed([name(0x74) + u32(6) + sized(b"\x01") + u8(DONE) + u32(0) + sized(b"\x02")])
+                             + u8(REJECTED) + u32(256) + sized(b"\x03")),
     },
     ("BrokerToRuntime", True): {
       "CallServed": done(1, NO + listed([DELEGATED]) + VALUES),
       "ViewTaken": done(2),
+      "ResultIsSame": done(3, YES),
+      "ResultDiffers": done(3, NO),
     },
   }
 
@@ -206,8 +212,8 @@ def runtime_and_placement():
   unmeasured = listed([]) + NO + NO + NO + NO + NO
   measured = (listed([gpu]) + optional(u64(1 << 30)) + optional(sized(b"eu-west")) + optional(u64(9000)) + optional(u64(5000000))
               + optional(mains))
-  here = HOSTS[0] + unmeasured + yes + unknown + yes + no
-  node = HOSTS[1] + measured + yes + yes + yes + yes
+  here = HOSTS[0] + unmeasured + yes + unknown + yes + no + yes
+  node = HOSTS[1] + measured + yes + yes + yes + yes + no
   return {
     ("RuntimeToPlacement", False): {
       "RankHosts": request(1, name(0x73) + needs + listed([here, node]) + optional(criteria(1000, 2, 3, 4)) + optional(battery)

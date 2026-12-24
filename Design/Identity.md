@@ -638,9 +638,10 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **Finding your devices** — see *Networking* in [Vision.md](Vision.md#open-topics). The session between
   them is [ADR-052](ADR/ADR-052-datagrams-and-the-session.md) and
   [ADR-074](ADR/ADR-074-who-is-at-each-end-of-a-session.md).
-- **Machines that are not in your key-event log.** How untrusted compute and a mock are told who you
-  are, and how each checks a capability of yours ([Vision.md](Vision.md#open-topics)). For a storage
-  node that is [ADR-082](ADR/ADR-082-the-storage-node-and-who-may-use-it.md).
+- **Machines that are not in your key-event log.** A storage node knows you by
+  [ADR-082](ADR/ADR-082-the-storage-node-and-who-may-use-it.md). Untrusted compute and a mock learn only
+  your device's keys and check no capability
+  ([ADR-093](ADR/ADR-093-machines-that-are-not-yours.md)). An account with a real provider is open.
 - **Time and lifetimes.** Token lifetimes and renewal intervals, how clocks are kept trustworthy,
   and a freshness rule that holds against two devices vouching for each other. The freshness period
   is one day, and a device makes its clock's reading durable at most a minute behind

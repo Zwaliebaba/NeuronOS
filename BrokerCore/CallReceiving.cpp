@@ -178,8 +178,16 @@ void CallReceiving::CheckAndServe(const std::shared_ptr<Received>& _received, co
       }
       if (callee != nullptr && IsTaskObject(*callee))
       {
-        note(DetailOf(PCode::Detail::BadValue)); // a call to a task's object cites no delegation, and is refused if it does
-        ServeTask(received);
+        // A call to a task's object cites no delegation, and is refused if it does.
+        note(DetailOf(PCode::Detail::BadValue));
+        if (IsTaskCallAccepted(received->call))
+        {
+          ServeTask(received);
+        }
+        else
+        {
+          Refuse(received->onAnswer, {.detail = DetailOf(Encoding::ServiceDetail::ViewNotFresh)});
+        }
         return CheckStep::Done;
       }
       const auto judged = Judge(*received);
@@ -242,6 +250,17 @@ std::expected<void, Refusal> CallReceiving::Judge(Received& _received) const noe
   _received.serve.capability = *granted;
   _received.serve.passedHandles = std::move(*passed);
   return {};
+}
+
+bool CallReceiving::IsTaskCallAccepted(const Encoding::CallRecord& _call) const noexcept
+{
+  if (_call.operation != Encoding::EFFECT_OPERATION && _call.operation != Encoding::EXPORT_OPERATION)
+  {
+    return true; // what is yours alone to ask is judged by the journal
+  }
+  const LocalIdentity& identity = m_parts.identity;
+  const Crypto::Hash256& from = _call.route.signer.device;
+  return from == identity.Self() ? identity.IsViewFresh() : identity.IsCallerAccepted(from, Rules::CallKind::Privileged);
 }
 
 void CallReceiving::ServeTask(const std::shared_ptr<Received>& _received) noexcept

@@ -10,6 +10,7 @@
 #include "Encoding/Keys.h"
 #include "Encoding/Manifest.h"
 #include "Encoding/ServiceLayouts.h"
+#include "Encoding/TaskRegions.h"
 #include "Encoding/WorkingKeyCertificate.h"
 
 #include <algorithm>
@@ -31,9 +32,9 @@ template <> struct LastNumber<KeepingService>
 namespace
 {
 
-/// The largest of the three a credential can be. Its own reader holds it to its own ceiling.
-constexpr std::size_t CREDENTIAL_BYTES_MAX =
-  std::max({WORKING_KEY_CERTIFICATE_BYTES_MAX, TOKEN_BYTES_MAX, HOSTING_DECISION_BYTES_MAX, AGENT_DELEGATION_BYTES_MAX});
+/// The largest that a credential of any kind can be. Its own reader holds it to its own ceiling.
+constexpr std::size_t CREDENTIAL_BYTES_MAX = std::max(
+  {WORKING_KEY_CERTIFICATE_BYTES_MAX, TOKEN_BYTES_MAX, HOSTING_DECISION_BYTES_MAX, TASK_REGIONS_BYTES_MAX, AGENT_DELEGATION_BYTES_MAX});
 
 } // namespace
 

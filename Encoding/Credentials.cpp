@@ -5,6 +5,7 @@
 #include "Encoding/Approval.h"
 #include "Encoding/HostingDecision.h"
 #include "Encoding/SharedLayouts.h"
+#include "Encoding/TaskRegions.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 
@@ -26,6 +27,8 @@ namespace
     return Crypto::HashKind::Approval;
   case CredentialKind::Withdrawal:
     return Crypto::HashKind::Withdrawal;
+  case CredentialKind::TaskRegions:
+    return Crypto::HashKind::TaskRegions;
   case CredentialKind::AgentDelegation:
     return Crypto::HashKind::AgentDelegation;
   case CredentialKind::WorkingKeyCertificate:
@@ -46,6 +49,8 @@ namespace
     return APPROVAL_BYTES_MAX;
   case CredentialKind::Withdrawal:
     return WITHDRAWAL_BYTES_MAX;
+  case CredentialKind::TaskRegions:
+    return TASK_REGIONS_BYTES_MAX;
   case CredentialKind::AgentDelegation:
     return AGENT_DELEGATION_BYTES_MAX;
   case CredentialKind::WorkingKeyCertificate:

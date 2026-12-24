@@ -252,9 +252,9 @@ another notation may be added beside it, and is not required.
 - **P-code and the compiler** — optimization, debugging, and upgrading one component of an app
   ([Components.md](Components.md#deferred)). The instructions, the component format, the verifier's
   rules and the compiler are decided and built ([Compiler.md](Compiler.md)).
-- **Machines that are not in your key-event log** — how untrusted compute and a mock are told who you
-  are, and how each checks a capability of yours. A storage node is settled
-  ([ADR-082](ADR/ADR-082-the-storage-node-and-who-may-use-it.md)).
+- **Machines that are not in your key-event log** — how an account with a real provider works. A
+  storage node is settled ([ADR-082](ADR/ADR-082-the-storage-node-and-who-may-use-it.md)), and so are
+  untrusted compute and the mocks ([ADR-093](ADR/ADR-093-machines-that-are-not-yours.md)).
 - **Display and input** — accessibility, and text that is composed. That NeuronCore draws everything
   itself on a surface the port provides is the *owner's decision, 2026-12-22*, and how a view draws
   and takes input is settled ([ADR-120](ADR/ADR-120-what-a-view-hands-over-to-be-drawn.md),

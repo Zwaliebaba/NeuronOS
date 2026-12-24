@@ -64,37 +64,6 @@ constexpr std::uint32_t CONTENT_VERSION = 1;
   return Crypto::HashOf(Crypto::HashKind::Request, bytes);
 }
 
-/// What placement is asked about the hosts of an active object. The broker names a host only while the hosting decision
-/// that lets it act for the object is in force, so the object is placed there, its capabilities are valid there and it
-/// keeps the object. What the machines are like stays unknown.
-[[nodiscard]] Encoding::RankHosts RankingOf(const Crypto::Hash256& _object, const Encoding::HostsFound& _found) noexcept
-{
-  Encoding::RankHosts rank;
-  rank.object = _object;
-  switch (_found.sensitivity)
-  {
-  case Encoding::TaskSensitivity::NotSensitive:
-    rank.needs.isSensitive = Encoding::Fact::No;
-    break;
-  case Encoding::TaskSensitivity::Sensitive:
-    rank.needs.isSensitive = Encoding::Fact::Yes;
-    break;
-  case Encoding::TaskSensitivity::Unknown:
-    break; // which placement takes for sensitive
-  }
-  rank.needs.isRegionLimited = Encoding::Fact::No; // nothing can limit an active object to regions yet
-  for (const Encoding::HostCandidate& host : _found.hosts)
-  {
-    rank.hosts.push_back({.host = host,
-                          .measured = {},
-                          .reachesObjects = Encoding::Fact::Yes,
-                          .isCleared = Encoding::Fact::Yes,
-                          .hasCapabilities = Encoding::Fact::Yes,
-                          .holdsData = host.isThisDevice ? Encoding::Fact::Yes : Encoding::Fact::Unknown});
-  }
-  return rank;
-}
-
 /// Whether placement ruled every host out. The hosting set's own order does not stand in for that.
 [[nodiscard]] bool IsNoMachineFit(const std::expected<Encoding::RuntimeToPlacementAnswer, Encoding::EncodingFault>& _answer) noexcept
 {
@@ -254,6 +223,11 @@ void RuntimeCore::Handle(std::uint64_t _tag, std::span<const std::uint8_t> _reco
   }
   const Waiting waiting = found->second;
   m_waiting.erase(found);
+  if (m_checks.contains(waiting.serving))
+  {
+    HandleCheck(waiting.serving, waiting.what, _record, _end);
+    return;
+  }
   if (waiting.serving != 0)
   {
     if (Serving* serving = ServingOf(waiting.serving))
@@ -497,6 +471,10 @@ RuntimeCore::Serving* RuntimeCore::ServingOfInstance(std::uint64_t _instance) no
 std::uint64_t RuntimeCore::NextDeadlineNanoseconds() const noexcept
 {
   std::uint64_t next = m_keyAskAtNanoseconds;
+  for (const auto& [id, checking] : m_checks)
+  {
+    next = std::min(next, checking.deadlineNanoseconds);
+  }
   for (const auto& [id, serving] : m_servings)
   {
     if (serving.stage != Stage::Committing)
@@ -525,6 +503,7 @@ void RuntimeCore::OnTime(const Moment& _now) noexcept
   {
     AskKeepingKey();
   }
+  EndLateChecks();
   std::vector<std::uint64_t> late;
   for (const auto& [id, serving] : m_servings)
   {
@@ -589,8 +568,13 @@ void RuntimeCore::OnCall(Neighbor _from, std::uint64_t _instance, std::uint64_t 
     {
       OnServeCall(_call, _deadlineNanoseconds, std::move(*serve));
     }
+    else if (auto* check = request ? std::get_if<Encoding::CheckResult>(&*request) : nullptr)
+    {
+      OnCheckResult(_call, _deadlineNanoseconds, std::move(*check));
+    }
     else if (request)
     {
+      m_manifests.ForgetAll(); // another publication of an app may count now
       answer(Encoding::WriteBrokerToRuntimeAnswer({.results = Encoding::ViewTaken{}}));
     }
     else
@@ -610,6 +594,7 @@ void RuntimeCore::OnCall(Neighbor _from, std::uint64_t _instance, std::uint64_t 
     else if (const auto* changed = request ? std::get_if<Encoding::ObjectChanged>(&*request) : nullptr)
     {
       answer(Encoding::WriteStoreToRuntimeAnswer({.results = Encoding::ObjectChangeTaken{}}));
+      m_manifests.Forget(changed->object);
       WakeWatchers(changed->object);
     }
     else
@@ -632,6 +617,11 @@ void RuntimeCore::OnCall(Neighbor _from, std::uint64_t _instance, std::uint64_t 
       {
         serving->hasInstanceEnded = true;
         Stopped(*serving, true);
+      }
+      else if (const auto check = m_checks.find(CheckOfInstance(ended->instance)); check != m_checks.end())
+      {
+        check->second.hasInstanceEnded = true;
+        EndCheck(check->first, std::nullopt);
       }
     }
     else
@@ -660,6 +650,11 @@ void RuntimeCore::OnInstanceChannel(std::uint64_t _instance, const Moment& _now)
     serving->hasChannel = true;
     StartInstanceIfReady(*serving);
   }
+  else if (const auto check = m_checks.find(CheckOfInstance(_instance)); check != m_checks.end())
+  {
+    check->second.hasChannel = true;
+    StartCheckIfReady(check->first, check->second);
+  }
   Settle();
 }
 
@@ -669,6 +664,10 @@ void RuntimeCore::OnInstanceGone(std::uint64_t _instance, const Moment& _now) no
   if (Serving* serving = ServingOfInstance(_instance))
   {
     Stopped(*serving, true);
+  }
+  else if (const std::uint64_t check = CheckOfInstance(_instance); check != 0)
+  {
+    EndCheck(check, std::nullopt);
   }
   Settle();
 }
@@ -1017,9 +1016,15 @@ void RuntimeCore::Prepare(Serving& _serving) noexcept
   ContinueApp(_serving);
 }
 
+std::uint64_t RuntimeCore::NextInstanceNumber() noexcept
+{
+  m_lastInstance = m_lastInstance < Encoding::INSTANCE_NUMBER_MAX ? m_lastInstance + 1 : 1;
+  return m_lastInstance;
+}
+
 void RuntimeCore::Launch(Serving& _serving) noexcept
 {
-  _serving.instance = m_lastInstance < Encoding::INSTANCE_NUMBER_MAX ? ++m_lastInstance : (m_lastInstance = 1);
+  _serving.instance = NextInstanceNumber();
   m_instances[_serving.instance] = _serving.id;
   AskFor(_serving, Neighbor::Launcher, Encoding::WriteLauncherCall(Encoding::LaunchInstance{.instance = _serving.instance}), What::Launch);
 }
@@ -1305,6 +1310,7 @@ void RuntimeCore::StartInstanceIfReady(Serving& _serving) noexcept
     FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(detail));
     return;
   }
+  m_manifests.Keep(_serving.binding.app, app->manifest, m_now.monotonicNanoseconds); // what it calls next may be of the same app
   _serving.app.reset(); // the files are on their way, and nothing else is read of them
   _serving.stage = Stage::Starting;
   AskFor(_serving, Neighbor::Instance, Encoding::WriteRuntimeToInstance(start), What::InstanceStart);
@@ -1971,15 +1977,24 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
           }
         }
       }
-      ++_serving.waitingCount;
-      Ask(Neighbor::Placement, 0, Encoding::WriteRuntimeToPlacement(RankingOf(callOut.object, *found)), callOut.deadlineNanoseconds,
-          {.what = What::Rank, .serving = _serving.id, .kept = {}});
+      const auto target = _serving.targetBindings.find(callOut.object);
+      callOut.plan.emplace(
+        PlanFor(callOut.object, *found, target == _serving.targetBindings.end() ? std::nullopt : std::optional(target->second)));
+      Continue(*callOut.plan, callOut.deadlineNanoseconds, {.what = What::Plan, .serving = _serving.id, .kept = {}});
+    }
+    return;
+  case What::Plan:
+    if (_serving.callOut && _serving.callOut->plan)
+    {
+      _serving.callOut->plan->Take(_record, m_now.monotonicNanoseconds);
+      Continue(*_serving.callOut->plan, _serving.callOut->deadlineNanoseconds, {.what = What::Plan, .serving = _serving.id, .kept = {}});
     }
     return;
   case What::Rank:
     if (_serving.callOut)
     {
       const auto answer = Encoding::ReadRuntimeToPlacementAnswer(_record);
+      Explain(_serving.callOut->object, _serving.callOut->plan, answer);
       if (IsNoMachineFit(answer))
       {
         AnswerCallOut(_serving, PCode::Outcome::Rejected, 0);
@@ -2067,11 +2082,15 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
   case What::ListKept:
   case What::ReadKept:
   case What::KeptHosts:
+  case What::KeptPlan:
   case What::KeptRank:
   case What::KeptSend:
   case What::KeptAwait:
   case What::KeptResolve:
   case What::ReadPrograms:
+  case What::CheckLaunch: // HandleCheck
+  case What::CheckStart:
+  case What::CheckEnter:
     return;
   case What::WatchAllowed:
   case What::WatchObject:
@@ -2147,6 +2166,11 @@ void RuntimeCore::NoteThatNothingHappened(Serving& _serving, PCode::Outcome _out
 void RuntimeCore::OnCallOut(std::uint64_t _instance, std::uint64_t _call, std::uint64_t _deadlineNanoseconds,
                             std::span<const std::uint8_t> _record) noexcept
 {
+  if (const std::uint64_t check = CheckOfInstance(_instance); check != 0)
+  {
+    OnCallOutOfCheck(check, _call, _record);
+    return;
+  }
   Serving* serving = ServingOfInstance(_instance);
   auto request = Encoding::ReadInstanceToRuntime(_record);
   if (serving == nullptr || !request)
@@ -2377,6 +2401,67 @@ void RuntimeCore::RemoteCall(Serving& _serving) noexcept
   ++_serving.waitingCount;
   Ask(Neighbor::Broker, 0, Encoding::WriteRuntimeToBroker(Encoding::FindHosts{.object = remote.capability.object}),
       callOut.deadlineNanoseconds, {.what = What::Hosts, .serving = _serving.id, .kept = {}});
+}
+
+void RuntimeCore::SetPlacementKnowledge(PlacementKnowledge _knowledge) noexcept
+{
+  m_knowledge = std::move(_knowledge);
+}
+
+const PlacementExplained* RuntimeCore::PlacementOf(const Crypto::Hash256& _object) const noexcept
+{
+  return m_placements.Find(_object);
+}
+
+std::map<Crypto::Hash256, std::uint64_t> RuntimeCore::TakeMeasuredLatencies() noexcept
+{
+  return std::exchange(m_latencies, {});
+}
+
+PlacementPlan RuntimeCore::PlanFor(const Crypto::Hash256& _object, const Encoding::HostsFound& _found,
+                                   const std::optional<Encoding::ActiveBinding>& _binding) noexcept
+{
+  for (const Encoding::HostCandidate& host : _found.hosts)
+  {
+    if (host.latencyMicroseconds)
+    {
+      m_latencies[host.device] = *host.latencyMicroseconds;
+    }
+  }
+  return {_object, _found, _binding, m_epochKeys, m_manifests};
+}
+
+void RuntimeCore::Continue(PlacementPlan& _plan, std::uint64_t _deadlineNanoseconds, const Waiting& _waiting) noexcept
+{
+  if (Serving* const serving = ServingOf(_waiting.serving))
+  {
+    ++serving->waitingCount;
+  }
+  if (const auto ask = _plan.Next(m_now.monotonicNanoseconds))
+  {
+    if (const auto* store = std::get_if<Encoding::RuntimeToStore>(&*ask))
+    {
+      Ask(Neighbor::Store, 0, Encoding::WriteRuntimeToStore(*store), _deadlineNanoseconds, _waiting);
+    }
+    else if (const auto* broker = std::get_if<Encoding::RuntimeToBroker>(&*ask))
+    {
+      Ask(Neighbor::Broker, 0, Encoding::WriteRuntimeToBroker(*broker), _deadlineNanoseconds, _waiting);
+    }
+    return;
+  }
+  Waiting ranking = _waiting;
+  ranking.what = _waiting.what == What::Plan ? What::Rank : What::KeptRank;
+  Ask(Neighbor::Placement, 0, Encoding::WriteRuntimeToPlacement(_plan.Ranking(m_knowledge)), _deadlineNanoseconds, ranking);
+}
+
+void RuntimeCore::Explain(const Crypto::Hash256& _object, std::optional<PlacementPlan>& _plan,
+                          const std::expected<Encoding::RuntimeToPlacementAnswer, Encoding::EncodingFault>& _answer) noexcept
+{
+  if (auto ranked = ResultsOf<Encoding::HostsRanked>(_answer); ranked != std::nullopt && _plan)
+  {
+    m_placements.Keep(_object, _plan->Explain(std::move(*ranked), m_knowledge));
+  }
+  _plan.reset();
 }
 
 void RuntimeCore::LookUpRemote(Serving& _serving, const SentNote* _note) noexcept
@@ -2767,13 +2852,23 @@ void RuntimeCore::HandleKept(Kept& _kept, What _what, std::span<const std::uint8
       _kept.candidates.push_back(host.device);
     }
     _kept.nextCandidate = 0;
-    Ask(Neighbor::Placement, 0, Encoding::WriteRuntimeToPlacement(RankingOf(_kept.record.capability.object, *found)),
-        After(m_now.monotonicNanoseconds, m_settings.awaitNanoseconds), {.what = What::KeptRank, .serving = 0, .kept = name});
+    _kept.plan.emplace(PlanFor(_kept.record.capability.object, *found, std::nullopt));
+    Continue(*_kept.plan, After(m_now.monotonicNanoseconds, m_settings.awaitNanoseconds),
+             {.what = What::KeptPlan, .serving = 0, .kept = name});
     return;
   }
+  case What::KeptPlan:
+    if (_kept.plan)
+    {
+      _kept.plan->Take(_record, m_now.monotonicNanoseconds);
+      Continue(*_kept.plan, After(m_now.monotonicNanoseconds, m_settings.awaitNanoseconds),
+               {.what = What::KeptPlan, .serving = 0, .kept = name});
+    }
+    return;
   case What::KeptRank:
   {
     const auto answer = Encoding::ReadRuntimeToPlacementAnswer(_record);
+    Explain(_kept.record.capability.object, _kept.plan, answer);
     if (IsNoMachineFit(answer))
     {
       // What rules them out may change: a task is marked not sensitive, or a machine is described.

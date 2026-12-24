@@ -48,6 +48,8 @@ constexpr std::size_t SHOWN_CREDENTIAL_BYTES_MAX = Encoding::CREDENTIALS_BYTES_M
     return Encoding::CredentialKind::Withdrawal;
   case Sync::RecordKind::AgentDelegation:
     return Encoding::CredentialKind::AgentDelegation;
+  case Sync::RecordKind::TaskRegions:
+    return Encoding::CredentialKind::TaskRegions;
   case Sync::RecordKind::KeyEvent:
   case Sync::RecordKind::WorkingKeyCertificate:
     break;

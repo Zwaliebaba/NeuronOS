@@ -29,16 +29,17 @@ enum class CredentialKind : std::uint8_t
   WorkingKeyCertificate = 1,
   Token = 2,
   HostingDecision = 3,
-  Approval = 4,       // signed by a root key and by the deciding device: two groups
-  Withdrawal = 5,     // ends the approvals, the hosting decisions or the agent it is about
-  AgentDelegation = 9 // what an agent may do for a task (ADR-090). 6 to 8 are unused
+  Approval = 4,        // signed by a root key and by the deciding device: two groups
+  Withdrawal = 5,      // ends the approvals, the hosting decisions or the agent it is about
+  AgentDelegation = 9, // what an agent may do for a task (ADR-090)
+  TaskRegions = 10     // limits a task to regions (Encoding/TaskRegions.h)
 };
 
-/// Whether a number is one of the kinds, which have a gap.
+/// The numbers between the two groups of kinds belong to other records, or to none yet, so the last number says too little.
 [[nodiscard]] constexpr bool IsCredentialKind(CredentialKind _kind) noexcept
 {
-  return _kind >= CredentialKind::WorkingKeyCertificate &&
-         (_kind <= CredentialKind::Withdrawal || _kind == CredentialKind::AgentDelegation);
+  return (_kind >= CredentialKind::WorkingKeyCertificate && _kind <= CredentialKind::Withdrawal) ||
+         _kind == CredentialKind::AgentDelegation || _kind == CredentialKind::TaskRegions;
 }
 
 struct Credential

@@ -24,6 +24,9 @@
 #include "RuntimeServiceCore/AppLoading.h"
 #include "RuntimeServiceCore/ComponentShape.h"
 #include "RuntimeServiceCore/ContentSeal.h"
+#include "RuntimeServiceCore/PlacementKnowledge.h"
+#include "RuntimeServiceCore/PlacementPlan.h"
+#include "RuntimeServiceCore/ResultCheck.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
 
 #include <cstddef>
@@ -228,6 +231,14 @@ public:
   /// only what came from another device.
   [[nodiscard]] std::vector<Crypto::Hash256> TakeWrittenObjects() noexcept;
 
+  /// What the workspace says about where work runs, as it is known from now on.
+  void SetPlacementKnowledge(PlacementKnowledge _knowledge) noexcept;
+  /// Why the last call to this object from here went where it did, or null where there was none. Valid until the next
+  /// call of this core.
+  [[nodiscard]] const PlacementExplained* PlacementOf(const Crypto::Hash256& _object) const noexcept;
+  /// How far other devices are, in microseconds there and back, as the broker measured it since this was last asked.
+  [[nodiscard]] std::map<Crypto::Hash256, std::uint64_t> TakeMeasuredLatencies() noexcept;
+
   /// The apps that have a view which can be opened on this device.
   [[nodiscard]] std::vector<Crypto::Hash256> AppsWithViews() const noexcept;
 
@@ -260,6 +271,7 @@ private:
     ReadEpoch,
     RecordStart,
     Hosts,
+    Plan,
     Rank,
     Send,
     Epoch,
@@ -272,6 +284,7 @@ private:
     ListKept,
     ReadKept,
     KeptHosts,
+    KeptPlan,
     KeptRank,
     KeptSend,
     KeptAwait,
@@ -280,7 +293,10 @@ private:
     WatchAllowed,
     WatchObject,
     WatchHosts,
-    WatchSync
+    WatchSync,
+    CheckLaunch,
+    CheckStart,
+    CheckEnter
   };
 
   struct Waiting
@@ -364,6 +380,7 @@ private:
     Crypto::Hash256 object{}; // the active object it leads to, where it leads to one
     Crypto::Hash256 fingerprint{};
     bool isWrite = false;
+    std::optional<PlacementPlan> plan = std::nullopt; // until its hosts are ranked
     std::vector<Crypto::Hash256> candidates;
     std::size_t nextCandidate = 0;
     bool isRetrySend = false;
@@ -442,6 +459,7 @@ private:
     KeptIntentRecord record; // as the store holds it
     bool isBusy = false;
     std::uint64_t retryAtNanoseconds = 0;
+    std::optional<PlacementPlan> plan = std::nullopt; // until its hosts are ranked
     std::vector<Crypto::Hash256> candidates;
     std::size_t nextCandidate = 0;
     KeptIntentRecord sending; // the record as the attempt under way writes it
@@ -492,6 +510,7 @@ private:
   void OnLookedUp(Serving& _serving, PCode::Outcome _outcome, std::uint32_t _detail, std::vector<std::uint8_t> _values) noexcept;
   void ReadObject(Serving& _serving) noexcept;
   void Prepare(Serving& _serving) noexcept;
+  [[nodiscard]] std::uint64_t NextInstanceNumber() noexcept;
   void Launch(Serving& _serving) noexcept;
   void StartInstanceIfReady(Serving& _serving) noexcept;
   void ContinueApp(Serving& _serving) noexcept;
@@ -534,6 +553,16 @@ private:
   void KeeperCall(Serving& _serving) noexcept;
   void RemoteCall(Serving& _serving) noexcept;
   void SendRemote(Serving& _serving) noexcept;
+
+  // ── Where a call goes (PlacementPlan.h) ──
+  [[nodiscard]] PlacementPlan PlanFor(const Crypto::Hash256& _object, const Encoding::HostsFound& _found,
+                                      const std::optional<Encoding::ActiveBinding>& _binding) noexcept;
+  /// Asks what the plan needs next, or has the hosts ranked where that is nothing.
+  void Continue(PlacementPlan& _plan, std::uint64_t _deadlineNanoseconds, const Waiting& _waiting) noexcept;
+  /// Keeps the answer for whoever asks why, and is done with the plan.
+  void Explain(const Crypto::Hash256& _object, std::optional<PlacementPlan>& _plan,
+               const std::expected<Encoding::RuntimeToPlacementAnswer, Encoding::EncodingFault>& _answer) noexcept;
+
   void OnRemoteAnswered(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
   void WatchCall(Serving& _serving) noexcept;
   void ViewCall(Serving& _serving) noexcept;
@@ -549,6 +578,29 @@ private:
   [[nodiscard]] std::uint32_t KeptCountOf(const Crypto::Hash256& _object) const noexcept;
   void ReadBase(Serving& _serving) noexcept;
   void ContinueBase(Serving& _serving) noexcept;
+
+  // ── Running a component again, to check what another machine says it gave (ADR-092) ──
+  struct Checking
+  {
+    std::uint64_t brokerCall = 0;
+    std::uint64_t deadlineNanoseconds = 0;
+    std::uint64_t instance = 0;
+    bool isLaunched = false;
+    bool hasChannel = false;
+    bool hasInstanceEnded = false;
+    ResultCheck check;
+  };
+
+  void OnCheckResult(std::uint64_t _call, std::uint64_t _deadlineNanoseconds, Encoding::CheckResult _asked) noexcept;
+  void LaunchCheck(std::uint64_t _id, Checking& _checking) noexcept;
+  void StartCheckIfReady(std::uint64_t _id, Checking& _checking) noexcept;
+  void HandleCheck(std::uint64_t _id, What _what, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
+  void OnCallOutOfCheck(std::uint64_t _id, std::uint64_t _call, std::span<const std::uint8_t> _record) noexcept;
+  /// Answers the broker and ends the instance. Without a verdict the check could not be made.
+  void EndCheck(std::uint64_t _id, std::optional<bool> _isSame) noexcept;
+  void EndLateChecks() noexcept;
+  /// The number of the check that runs in this instance, or zero.
+  [[nodiscard]] std::uint64_t CheckOfInstance(std::uint64_t _instance) const noexcept;
 
   // ── Kept intents ──
   void TakeKept(const KeptIntentRecord& _record) noexcept;
@@ -573,7 +625,8 @@ private:
   std::uint64_t m_lastServing = 0;
   std::uint64_t m_lastInstance = 0;
   std::map<std::uint64_t, Serving> m_servings;
-  std::map<std::uint64_t, std::uint64_t> m_instances; // an instance's number, and the call it serves
+  std::map<std::uint64_t, Checking> m_checks;         // by numbers of the same count as the servings
+  std::map<std::uint64_t, std::uint64_t> m_instances; // an instance's number, and the call it serves or the check
   std::map<Crypto::Hash256, ObjectQueue> m_objects;
   std::map<Crypto::Hash256, Kept> m_kept; // by the name of its record
   struct ViewProgram
@@ -588,6 +641,10 @@ private:
   std::optional<KeepingSeal> m_keeping;                   // from the broker, once after the start
   std::uint64_t m_keyAskAtNanoseconds = Ipc::NO_DEADLINE; // when it is asked for again
   EpochKeys m_epochKeys;
+  PlacementKnowledge m_knowledge;
+  KnownManifests m_manifests;
+  PlacementsExplained m_placements;
+  std::map<Crypto::Hash256, std::uint64_t> m_latencies; // for `TakeMeasuredLatencies`
   /// Intents of which a write to the store was asked for and got no answer: it may still arrive. A restart ends every
   /// service together (ADR-057), and such a write with them, so this need not outlive the core.
   std::set<Crypto::Hash256> m_unsettled;
