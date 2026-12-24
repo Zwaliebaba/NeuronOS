@@ -124,6 +124,9 @@ public:
   [[nodiscard]] bool HasPeerBroken() const noexcept;
   /// Whether anything was kept.
   [[nodiscard]] bool HasMadeProgress() const noexcept;
+  /// An answer of this round came from the device while it was locked (ADR-144), or from whoever has its standing
+  /// key. From here on the round never says that the other store's log was read to its end.
+  void NoteNotBelieved() noexcept;
   /// Whether the store has no room for what the round would keep.
   [[nodiscard]] bool IsStoreFull() const noexcept;
 
@@ -241,6 +244,7 @@ private:
   std::uint64_t m_pageStart = 0;
   bool m_isLastPage = false;
   bool m_hasReadLog = false; // the other store's key events, in this pass
+  bool m_isBelieved = true;  // no answer of this round came from a locked device
   std::vector<Crypto::Hash256> m_page;
   std::vector<Crypto::Hash256> m_lacking;
   std::size_t m_lackingNext = 0;

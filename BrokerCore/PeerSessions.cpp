@@ -278,6 +278,26 @@ bool PeerSessions::IsLockedThere(const Crypto::Hash256& _device) const noexcept
          !m_endpoint.HasConnection({.kind = Session::PeerKind::Device, .name = _device});
 }
 
+void PeerSessions::LookFor(const Crypto::Hash256& _device) noexcept
+{
+  const Session::PeerName peer{.kind = Session::PeerKind::Device, .name = _device};
+  if (m_isQuiet || m_endpoint.HasConnection(peer) || m_dialling.contains(_device))
+  {
+    return;
+  }
+  const std::uint64_t now = m_port.MonotonicNanoseconds();
+  const auto address = m_book.Dial(_device, now);
+  if (!address)
+  {
+    return;
+  }
+  m_dialling[_device] = *address;
+  if (!Reach(peer, *address, now + Session::REACH_NANOSECONDS, [](bool) {}))
+  {
+    m_dialling.erase(_device); // the session had no room for it, so no try is under way
+  }
+}
+
 bool PeerSessions::AskLocked(const Crypto::Hash256& _device, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
                              OnEnded&& _onEnded) noexcept
 {
@@ -592,9 +612,9 @@ void PeerSessions::Tell(Session::SessionEvent&& _event) noexcept
              another->asked.name == another->shown.name && m_dialling.erase(another->asked.name) != 0)
     {
       // The device that was looked for answered there, locked (ADR-144). It is not away and it is nobody else, so the
-      // try does not count against the address. Nor is the address noted as where the device is: whoever has its
-      // standing key answers like that from anywhere.
-      m_book.GiveBack();
+      // try does not count as a failure. Nor is the address noted as where the device is: whoever has its standing
+      // key answers like that from anywhere, and so the next try goes to the next address that is known of it.
+      m_book.NoteLocked(another->asked.name);
     }
   }
 }

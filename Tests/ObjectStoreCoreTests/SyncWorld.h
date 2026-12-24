@@ -1206,7 +1206,7 @@ inline void RestOfInstallation::TakeEvents() noexcept
         {
           if (m_world.MayLeave(m_nodeNumber, reply.to, served->objects, served->described, false))
           {
-            reply.answer.results = Encoding::SyncCarried{.message = served->message};
+            reply.answer.results = Encoding::SyncCarried{.message = served->message, .isBelieved = !node.isLocked};
           }
           else
           {

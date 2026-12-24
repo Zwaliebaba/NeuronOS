@@ -172,7 +172,7 @@ public:
                          .verdicts = {RecordVerdict::Taken, RecordVerdict::Refused, RecordVerdict::NotYet, RecordVerdict::Spent}}));
     RequireStoreAnswer(SAMPLE_CREDENTIALS_TAKEN, Done<StoreAnswer>(Encoding::CredentialsTaken{.verdicts = {RecordVerdict::NotYet}}));
     RequireStoreAnswer(SAMPLE_CHAIN_TAKEN, Done<StoreAnswer>(Encoding::ChainTaken{.signedUpTo = 8}));
-    RequireStoreAnswer(SAMPLE_SYNC_CARRIED, Done<StoreAnswer>(Encoding::SyncCarried{.message = {0x51}}));
+    RequireStoreAnswer(SAMPLE_SYNC_CARRIED, Done<StoreAnswer>(Encoding::SyncCarried{.message = {0x51}, .isBelieved = true}));
   }
 
   TEST_METHOD(AScopeThatNobodyFilledInNamesNoObject)

@@ -77,6 +77,9 @@ public:
   void NoteFailed(const Crypto::Hash256& _device, std::uint64_t _nowNanoseconds) noexcept;
   /// A session proved the device at that address. Another that was last seen there keeps it as where it was last.
   void NoteSeen(const Crypto::Hash256& _device, const Encoding::PeerAddress& _address) noexcept;
+  /// The try found the device locked (ADR-144), or whoever has its standing key. It is no failure, and nothing is
+  /// kept of the address. The next try comes as soon as after a first failure, and goes to the device's next address.
+  void NoteLocked(const Crypto::Hash256& _device) noexcept;
   /// A try that NoteSeen ended was for a device that is there: it is not counted against the allowance.
   void GiveBack() noexcept;
   /// Another device passed it on. Its own word about itself is kept like any other's.

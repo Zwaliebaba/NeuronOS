@@ -344,6 +344,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SyncCarried>& _carried) noexcept
 {
   _archive.Bytes(_carried.message, 0, SYNC_BYTES_MAX);
+  _archive.Flag(_carried.isBelieved);
 }
 
 std::expected<std::vector<std::uint8_t>, EncodingFault> WriteBrokerToStore(const BrokerToStore& _request) noexcept

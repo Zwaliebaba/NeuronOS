@@ -116,7 +116,7 @@ void StoreQuestions::Serve(Ipc::IncomingCallId _call, Encoding::CarrySync&& _que
                                Encoding::StoreToBrokerAnswer carried{.outcome = _outcome, .detail = 0, .results = {}};
                                if (_outcome == PCode::Outcome::Done)
                                {
-                                 carried.results = Encoding::SyncCarried{std::move(_message)};
+                                 carried.results = Encoding::SyncCarried{.message = std::move(_message), .isBelieved = true};
                                }
                                Say(_call, std::move(carried));
                              });
@@ -206,7 +206,8 @@ void StoreQuestions::Carry(Ipc::IncomingCallId _call, Encoding::CarrySync& _ques
   }
   auto request = Encoding::WritePeerRequest(
     Encoding::PeerSync{.timeLeftNanoseconds = _deadlineNanoseconds - now, .message = std::move(_question.message)});
-  const auto onEnded = [this, _call](Session::RequestOutcome _outcome, std::vector<std::uint8_t>&& _bytes)
+  const bool isLocked = m_parts.sessions.IsLockedThere(_question.device);
+  const auto onEnded = [this, _call, isLocked](Session::RequestOutcome _outcome, std::vector<std::uint8_t>&& _bytes)
   {
     if (_outcome != Session::RequestOutcome::Answered)
     {
@@ -224,7 +225,8 @@ void StoreQuestions::Carry(Ipc::IncomingCallId _call, Encoding::CarrySync& _ques
     Encoding::StoreToBrokerAnswer carried{.outcome = sync->outcome, .detail = sync->detail, .results = {}};
     if (sync->outcome == PCode::Outcome::Done)
     {
-      carried.results = Encoding::SyncCarried{std::move(sync->message)};
+      // The store is told over which kind of session the answer came, so that it remembers nothing of a locked one's.
+      carried.results = Encoding::SyncCarried{.message = std::move(sync->message), .isBelieved = !isLocked};
     }
     Say(_call, std::move(carried));
   };
@@ -232,11 +234,14 @@ void StoreQuestions::Carry(Ipc::IncomingCallId _call, Encoding::CarrySync& _ques
   {
     Reject(_call, DetailOf(PCode::Detail::TooLarge));
   }
-  else if (m_parts.sessions.IsLockedThere(_question.device))
+  else if (isLocked)
   {
     // The device is there, locked: the round goes over the session it made. Its store gives what it holds, and each
     // item proves itself.
     m_carriedLocked.insert(_question.device);
+    // Whoever has a copy of its standing key may be the one that is there. The device itself is looked for beside
+    // it, as often as one that is away, or a copy would keep the two apart for as long as its certificate lasts.
+    m_parts.sessions.LookFor(_question.device);
     if (!m_parts.sessions.AskLocked(_question.device, std::move(*request), _deadlineNanoseconds, onEnded))
     {
       Say(_call, {.outcome = PCode::Outcome::Busy, .detail = 0, .results = {}});

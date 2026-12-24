@@ -124,6 +124,9 @@ public:
   /// Whether a device of yours has a session here as a locked one (ADR-144), and none as a device. A locked device is
   /// never dialed: it comes, and what is asked of it goes over the session it made.
   [[nodiscard]] bool IsLockedThere(const Crypto::Hash256& _device) const noexcept;
+  /// Begins a try for a device that has no session as itself, where the address book lets one begin, and asks
+  /// nothing of it. A device that is found ends the session it has here as a locked one.
+  void LookFor(const Crypto::Hash256& _device) noexcept;
   /// Asks it over that session. False without one, and then nothing follows. What comes back is a store's answer to a
   /// round of sync and nothing else, and nothing in it is believed for having come from that device.
   [[nodiscard]] bool AskLocked(const Crypto::Hash256& _device, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,

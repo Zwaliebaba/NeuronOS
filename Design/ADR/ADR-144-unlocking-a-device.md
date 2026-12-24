@@ -456,7 +456,23 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   kept as the device's address, and a dial to a device that a locked one answers is neither a failure of that
   address nor a sighting. **Nobody is here as a device and as the same device locked**: a locked proof is refused
   while the device has a session as itself, and the locked session ends when the device comes as itself. Each of
-  these has a test. Nothing makes a standing key yet, so the only locked peers are a test's.
+  these has a test.
+- **What a locked device answered is not remembered either** (the review's findings 22 to 24). The broker tells the
+  store with each carried answer whether it came from the device itself (`SyncCarried.isBelieved`). A round with an
+  answer that did not never says that the log was read to its end, and when it ends, how far the device's lists were
+  read and what of them was set aside stand as they stood before that answer. Otherwise a thief leaves a withdrawal
+  out of a list, and the device itself is later read from behind it. While a round goes over a locked session, the
+  device itself is still looked for at the address book's pace, and a locked answer to a dial moves the next try to
+  the device's next address: a copy of a standing key keeps nobody from finding the device.
+- **A device that a person unlocked makes a standing key** (`BrokerCore/StandingKey.h`). After each unlocking at
+  desk 8 the broker draws a new key, has the working key sign its certificate, and has the store keep both in the
+  clear as kept value 15 (`Encoding::StandingKeys`), in the place of the one before. The certificate ends after 30
+  days, or with the working key's certificate where that is sooner (finding 21), and a key equal to the working key
+  or a machine key is never certified (finding 20). A device that is suspended, removed or not certified since a lift
+  makes none, and neither does one whose lock opens by itself, which is never locked. A test shows that another
+  device takes a session proved with what the store holds. **Nothing uses the key yet**: a locked broker still takes
+  and makes no session, so the only locked peers are a test's. Here the key is software's; in a chip it comes with
+  P36's port.
 - **A store whose keys lie open is left as it was found**: its broker has no lock and writes its keys back open. That
   is the store of a unit test. The fixture tool writes lock records, with a stand-in's lock. This way in has to go
   before a real identity is made.

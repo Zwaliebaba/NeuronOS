@@ -576,6 +576,9 @@ struct ChainTaken
 struct SyncCarried
 {
   std::vector<std::uint8_t> message;
+  /// Whether the answer came over a session that the device proved as itself. One that came from a locked device
+  /// (ADR-144) is used for the items in it, and nothing it says of that device's lists is remembered.
+  bool isBelieved = false;
 
   bool operator==(const SyncCarried&) const = default;
 };
