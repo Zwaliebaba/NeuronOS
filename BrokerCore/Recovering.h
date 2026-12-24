@@ -20,6 +20,8 @@
 //      the backup is (Encoding/RecoveryNote.h), in the way a machine that joins does (BrokerCore/Adopting.h), and the
 //      broker starts again as a device that only reads until the backup is judged (BrokerCore/Restoring.h).
 //
+// AskStopRecovery ends it at any time before the third step keeps anything, and the machine is as it was before.
+//
 // All of it is in memory until the third step: a power cut before then loses a conversation and no more. The third step
 // is the store's commits, in parts, and one that was cut short is begun again from the first step and skips what is held.
 //
@@ -83,6 +85,7 @@ private:
     std::vector<std::unique_ptr<NodeReader>> readers;
     Encoding::RecoveryStage stage = Encoding::RecoveryStage::FindingNodes;
     Encoding::BackupTrouble trouble = Encoding::BackupTrouble::None;
+    std::optional<Encoding::NodeRole> troubleAt;               // which node a failed search failed at
     std::vector<Encoding::SignedRecord> events;                // what the nodes hold of the log, then what of it is kept
     std::vector<std::vector<Encoding::SignedRecord>> eventsOf; // while reading: what each node gave, in the order of `readers`
     std::unique_ptr<KeyLog> log;                               // judged from `events`

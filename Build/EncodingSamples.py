@@ -683,7 +683,7 @@ def backup_records(certificate):
   found.append(("AskBackupState", "BackupRequest", VERSION + u8(6)))
   found.append(("AskBackUpNow", "BackupRequest", VERSION + u8(7)))
   found.append(("NodesChanged", "BackupResult", VERSION + u8(3)))
-  found.append(("BackupStateShown", "BackupResult", VERSION + u8(4) + nodes + u8(3) + u8(1) + u64(2) + u64(START) + u32(2)))
+  found.append(("BackupStateShown", "BackupResult", VERSION + u8(4) + name(0x67) + nodes + u8(3) + u8(1) + u64(2) + u64(START) + u32(2)))
   found.append(("BackupBegun", "BackupResult", VERSION + u8(5)))
   found += [(sample, record, VERSION + data) for sample, record, data in recovery_records(address)]
   return found
@@ -700,7 +700,10 @@ def recovery_records(address):
   devices = listed([name(0x11) + u64(2) + u64(START) + u8(1) + u32(1), name(0x13) + u64(1) + u64(START) + u8(0) + u32(0)])
   # Awaiting the signature, with no trouble, the backup not yet judged and the device to be read-only.
   state = (u8(4) + u8(1) + u8(1) + u8(1) + sized(event) + devices + listed([name(0x13)]) + listed([name(0x13)])
-           + u32(0) + u8(0))
+           + u32(0) + u8(0) + optional(None))
+  # The search for the nodes failed at the checkpoint, which was not reached.
+  failed = (u8(8) + u8(2) + u8(1) + u8(0) + sized(b"") + listed([]) + listed([]) + listed([]) + u32(0) + u8(0)
+            + optional(u8(2)))
   locks = VERSION + recovery_key_records()[0][2]
   return [
     # The identity number, 15 bytes, then each node as it was written down: its address and its number, 12 bytes whose
@@ -714,6 +717,7 @@ def recovery_records(address):
     ("RecoveryBegun", "BackupResult", u8(6) + listed([sized(permit)]) + listed([ROOT_ONE])),
     ("RecoveryBegunFinding", "BackupResult", u8(6) + listed([]) + listed([])),
     ("RecoveryStateShown", "BackupResult", u8(7) + state),
+    ("RecoveryStateFailedAtANode", "BackupResult", u8(7) + failed),
     # Each node with its permission, the verdict NotYet, and read-only.
     ("NoteOfARecovery", "RecoveryNote",
      backup_node + shown + optional(checkpoint_node + shown) + u8(1) + u8(1) + listed([]) + u8(0)),
@@ -753,6 +757,7 @@ def recovery_key_records():
     ("AskTypeIntroductionCodeWithRoom", "BackupRequest", u8(18) + u32(123_456) + optional(u64(1 << 30))),
     ("AskIntroduceNode", "BackupRequest", u8(19) + bytes(10) + b"\xff\xff\x0a\x00\x00\x07" + u16(4100) + u32(87_654_321) + u8(2)),
     ("AskConfirmNode", "BackupRequest", u8(20) + u32(654_321)),
+    ("AskStopRecovery", "BackupRequest", u8(21)),
     ("IntroductionIsOpen", "BackupResult", u8(9) + u32(87_654_321)),
     ("IntroductionCodeMatched", "BackupResult",
      u8(10) + u8(1) + optional(PAIR + name(0x61) + u8(1) + listed([name(0x41), name(0x42)]) + u8(3)) + optional(None)),

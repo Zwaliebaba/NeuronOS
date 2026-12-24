@@ -178,6 +178,7 @@ public:
     Held(request.checkpoint).number = Encoding::NodeNumberOf(lost.falseKey.Name());
     const Encoding::RecoveryState state = lost.Find(request);
     Assert::IsTrue(state.stage == Encoding::RecoveryStage::Failed && state.trouble == BackupTrouble::NotYourNode);
+    Assert::IsTrue(state.troubleAt == NodeRole::Checkpoint, L"the state does not say that it was the checkpoint");
   }
 
   TEST_METHOD(ANodeThatDoesNotAnswerIsUnreachableAndTwoNodesAtOnePlaceAreRefused)
@@ -195,6 +196,45 @@ public:
     lost.machine.At(BACKUP_NODE).isUnplugged = true;
     const Encoding::RecoveryState state = lost.Find(request);
     Assert::IsTrue(state.stage == Encoding::RecoveryStage::Failed && state.trouble == BackupTrouble::Unreachable);
+    Assert::IsTrue(state.troubleAt == NodeRole::Backup, L"the state does not say which node was not reached");
+  }
+
+  TEST_METHOD(ARecoveryThePersonStopsLeavesTheMachineFreeAndBeginsAgain)
+  {
+    Lost lost;
+    const Encoding::AskBeginRecovery request = lost.BeginRequest(lost.house.identity);
+    // Stopped while it waits for the root key: until then the machine does nothing else, and after it everything.
+    Assert::IsTrue(lost.Find(request).stage == Encoding::RecoveryStage::AwaitingPermits);
+    Assert::IsTrue(lost.AskDesk(NEWCOMER, Encoding::AskOpenIntroduction{}).outcome == Outcome::Busy);
+    Assert::IsTrue(lost.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskStopRecovery{}) == Encoding::RecoveryState{});
+    Assert::IsTrue(lost.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{}) == Encoding::RecoveryState{});
+    // Stopping what is not there is no fault.
+    Assert::IsTrue(lost.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskStopRecovery{}) == Encoding::RecoveryState{});
+
+    // Stopped while a node that is not there is looked for: the answer that comes late finds no attempt.
+    lost.machine.At(CHECKPOINT_NODE).isUnplugged = true;
+    Assert::IsTrue(lost.Done<Encoding::RecoveryBegun>(NEWCOMER, request).permits.empty());
+    lost.Wait(SECOND);
+    Assert::IsTrue(lost.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{}).stage ==
+                   Encoding::RecoveryStage::FindingNodes);
+    Assert::IsTrue(lost.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskStopRecovery{}) == Encoding::RecoveryState{});
+    lost.Wait(60 * SECOND);
+    Assert::IsTrue(lost.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{}) == Encoding::RecoveryState{},
+                   L"a search that was stopped ended in something");
+    lost.machine.At(CHECKPOINT_NODE).isUnplugged = false;
+
+    // Stopped while the nodes are read, and begun anew: it comes all the way to the event the root key signs.
+    lost.BeginRecovery(lost.house.rootKeys[0], lost.house.identity);
+    Assert::IsTrue(lost.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskStopRecovery{}) == Encoding::RecoveryState{});
+    lost.BeginRecovery(lost.house.rootKeys[0], lost.house.identity);
+    Assert::IsTrue(lost.RecoveryAfterReading().stage == Encoding::RecoveryStage::AwaitingSignature);
+    // And stopped there, with the event unsigned, the machine is free for what it did not do meanwhile.
+    Assert::IsTrue(lost.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskStopRecovery{}) == Encoding::RecoveryState{});
+    Assert::IsTrue(lost.AskDesk(NEWCOMER, Encoding::AskOpenIntroduction{}).outcome != Outcome::Busy,
+                   L"a stopped recovery holds the machine");
+    // A device has nothing of the kind to stop.
+    Assert::IsTrue(lost.AskDesk(CENTER, Encoding::AskStopRecovery{}).outcome == Outcome::Rejected);
+    Assert::IsFalse(lost.machine.around.isBroken);
   }
 
   TEST_METHOD(AMachineThatStoresForOthersSaysWhyItDoesNotComeBack)

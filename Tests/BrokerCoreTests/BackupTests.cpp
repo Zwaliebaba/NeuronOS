@@ -32,6 +32,7 @@ public:
     Scene scene;
     scene.Start();
     Assert::IsTrue(scene.State().standing == BackupStanding::NoNode);
+    Assert::IsTrue(scene.State().identity == scene.house.identity, L"the state does not say whose backup it is");
     Assert::IsTrue(scene.AskDesk(CENTER, Encoding::AskBackUpNow{}).outcome == Outcome::Rejected, L"a backup began with no node to go to");
     scene.NameBoth();
     const Encoding::BackupState state = scene.StateAfterTheRun();

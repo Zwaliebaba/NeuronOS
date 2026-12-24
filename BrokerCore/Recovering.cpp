@@ -182,6 +182,7 @@ Encoding::RecoveryState Recovering::State() const noexcept
   {
     state.stage = m_attempt->stage;
     state.trouble = m_attempt->trouble;
+    state.troubleAt = m_attempt->stage == RecoveryStage::Failed ? m_attempt->troubleAt : std::nullopt;
     if (m_attempt->stage == RecoveryStage::AwaitingSignature)
     {
       state.addDevice = m_attempt->addDevice;
@@ -209,13 +210,6 @@ void Recovering::Ask(const Encoding::BackupRequest& _request, OnAnswer&& _onAnsw
     _onAnswer(std::holds_alternative<Encoding::AskRecoveryState>(_request) ? Done(State()) : Refused(Outcome::Busy, 0));
     return;
   }
-  if (std::holds_alternative<Encoding::AskStopRecovery>(_request))
-  {
-    m_sessions.SetSought(std::nullopt, {});
-    m_attempt.reset();
-    _onAnswer(Done(State()));
-    return;
-  }
   if (const auto* begin = std::get_if<Encoding::AskBeginRecovery>(&_request))
   {
     Begin(*begin, std::move(_onAnswer));
@@ -231,6 +225,18 @@ void Recovering::Ask(const Encoding::BackupRequest& _request, OnAnswer&& _onAnsw
   else if (const auto* recover = std::get_if<Encoding::AskRecover>(&_request))
   {
     Recover(*recover, std::move(_onAnswer));
+  }
+  else if (std::holds_alternative<Encoding::AskStopRecovery>(_request))
+  {
+    // The person does not go on. Nothing was kept before the last step, so forgetting the attempt forgets all of it:
+    // the readers and their permissions go with it, an answer still on its way finds no attempt of its number, and
+    // nobody is looked for at any address. The machine is free again to begin anew, to join or to serve.
+    if (m_attempt)
+    {
+      m_attempt.reset();
+      m_sessions.SetSought(std::nullopt, {});
+    }
+    _onAnswer(Done(State()));
   }
   else
   {
@@ -282,6 +288,11 @@ bool Recovering::IsSeeking(std::uint64_t _serial) const noexcept
 void Recovering::FailSeeking(Encoding::BackupTrouble _trouble, std::string_view _why) noexcept
 {
   m_sessions.SetSought(std::nullopt, {});
+  if (m_attempt)
+  {
+    // The backup node is looked for first, so with none found yet it is that one.
+    m_attempt->troubleAt = m_attempt->nodes.empty() ? Encoding::NodeRole::Backup : Encoding::NodeRole::Checkpoint;
+  }
   Fail(_trouble, _why);
 }
 

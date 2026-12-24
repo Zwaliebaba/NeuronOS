@@ -234,7 +234,9 @@ struct AskConfirmNode
   bool operator==(const AskConfirmNode&) const = default;
 };
 
-/// At a machine without an identity: ends a recovery that the person gave up.
+/// Ends a recovery the person does not go on with, at a machine without an identity: whatever was found, read or
+/// waited for is forgotten, and the machine is free to begin again, to join or to serve. Answered with RecoveryState.
+/// Once the machine is keeping what makes it a device, nothing stops it and the answer is busy.
 struct AskStopRecovery
 {
   bool operator==(const AskStopRecovery&) const = default;
@@ -297,6 +299,7 @@ enum class BackupTrouble : std::uint8_t
 /// approval; it does not hold intents this device has served, what is running, or drafts.
 struct BackupState
 {
+  /// The name of the identity this device is of. A screen shows its number beside the nodes' (ADR-131).
   Crypto::Hash256 identity{};
   std::vector<NamedNode> nodes;
   BackupStanding standing = BackupStanding::NoNode;
@@ -381,6 +384,10 @@ struct RecoveryState
   /// More such records came than this device keeps: the lock that opens may be among those left out. It takes more
   /// lost devices with locks than a household has.
   bool areLocksCut = false;
+  /// Where the nodes were looked for and that failed: which of the two it was. A page that offers to leave the
+  /// checkpoint out says at that moment what that means: nobody then notices when the backup is an old one, and whoever
+  /// stands between this machine and the checkpoint can bring that about (ADR-131).
+  std::optional<NodeRole> troubleAt;
 
   bool operator==(const RecoveryState&) const = default;
 };

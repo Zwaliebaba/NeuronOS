@@ -285,8 +285,20 @@ run on two machines.
 - **A checkpoint you name must answer.** If its paper is there and the machine is not, the search fails, and you begin
   again without it. Leaving it out is what the design calls coming back with an *unknown* backup. The machine does not
   drop a node you named by itself: that would let whoever holds the line decide that the checkpoint is not asked.
+- **The state says which of the two nodes a search failed at** (`RecoveryState.troubleAt`; the security review's point
+  30). The way on from a checkpoint that does not answer is to leave it out, and that is exactly what somebody who
+  blocks the checkpoint wants. So the page must say at that moment what it means: nobody then notices when the backup
+  is an old one.
+- **A node that lies can leave your real root key out of its answer**, and then the wrong security key is asked (point
+  31). Nothing is lost by it: no node takes the permission. The page must say that the node may be at fault, not the key.
 - Both nodes must have different addresses and different numbers.
 - **A machine that serves anybody refuses to come back**, with detail 77, the same as for a join.
+- **A recovery that was begun can be stopped**, by `AskStopRecovery`, at any time before the machine keeps what makes
+  it a device. Until then nothing is kept, so stopping forgets everything: the nodes found, the permissions, what was
+  read. Without it a machine that began to come back and found no root key at hand would do nothing else until its
+  broker started again. Asked for by the screen's pages.
+- **The state of a device's backup names the identity** (`BackupState.identity`), so that its screen can show the
+  identity number beside the nodes'.
 - **A node's list says how much of its room each machine has used.** `AskServed` asks the node's store once for each
   holding. A machine with nothing used never stored anything, which is how an introduction that was not finished on the
   device's side is noticed. When the store can't say, the list is shown without it.
@@ -307,6 +319,4 @@ the identity's name or of the node number taken out of the product, four of thos
 - **The node gives the root keys of the log it holds.** A node that holds an old log names root keys you have replaced
   since. The asking machine can't know, and the node takes the permission by its own log, so it works, and the reading
   then judges as before.
-- **The asking machine does not say which node failed** when you named two. The stage and the trouble are of the whole
-  search.
 - The two lengths, the hashes' inputs and the check are for the independent expert, as the first half's.

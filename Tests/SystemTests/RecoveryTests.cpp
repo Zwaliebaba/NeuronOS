@@ -406,6 +406,7 @@ public:
     const Encoding::RecoveryState sought = household.Find(household.WrittenDown(true));
     Assert::IsTrue(sought.stage == Encoding::RecoveryStage::Failed && sought.trouble == Encoding::BackupTrouble::Unreachable,
                    L"a checkpoint node that is gone was not said to be unreachable");
+    Assert::IsTrue(sought.troubleAt == Encoding::NodeRole::Checkpoint, L"the search does not say which node is gone");
     // So the person comes back from the backup node alone.
     const Encoding::RecoveryState state = household.ComeBack(false);
     Assert::IsTrue(state.verdict == Encoding::BackupVerdict::Unknown, L"a backup no checkpoint speaks for was not left unknown");

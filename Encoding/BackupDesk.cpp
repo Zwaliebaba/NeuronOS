@@ -191,8 +191,6 @@ template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::
 {
 }
 
-template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskStopRecovery>& /*_asked*/) noexcept {}
-
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<RecoveryBegun>& _begun) noexcept
 {
   _archive.List(_begun.permits, 0, RECOVERY_PERMITS_MAX,
@@ -227,6 +225,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.U32(_state.lockRecordCount);
   _archive.Require(_state.lockRecordCount <= RESTORED_LOCK_RECORDS_MAX, EncodingFault::SizeOutOfRange);
   _archive.Flag(_state.areLocksCut);
+  _archive.Optional(_state.troubleAt, [&_archive](auto& _role) { _archive.Enumerated(_role); });
+  _archive.Require(!_state.troubleAt || _state.stage == RecoveryStage::Failed, EncodingFault::Contradiction);
 }
 
 template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskRecoveryKeyState>& /*_asked*/) noexcept {}
@@ -316,6 +316,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Require(_asked.number < INTRODUCTION_NUMBER_END, EncodingFault::UnknownNumber);
   _archive.Enumerated(_asked.use);
 }
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskStopRecovery>& /*_asked*/) noexcept {}
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskConfirmNode>& _asked) noexcept
 {
