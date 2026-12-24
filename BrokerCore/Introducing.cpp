@@ -429,7 +429,8 @@ bool DeviceIntroduction::IsAskedHere(const Encoding::BackupRequest& _request) no
 
 bool DeviceIntroduction::IsUnderWay() const noexcept
 {
-  return m_asking.has_value();
+  // Once the second number was right the exchange is over, and what is left may take as long as a backup runs.
+  return m_asking && !m_asking->confirmed;
 }
 
 std::optional<Crypto::Hash256> DeviceIntroduction::Identity() const noexcept

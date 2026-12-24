@@ -94,6 +94,10 @@ struct AdmittedKeys
   KeyGroup unwrappingKeys;
   /// Six digits, for the person to type at the joining machine: it takes no key events before.
   std::uint32_t confirmation = 0;
+  /// The accepted device of this identity that has exactly these keys already, where there is one: a root key signed
+  /// for them in an earlier pairing that ended before the machine took the log. Then nothing is to be signed again, and
+  /// the second number is all the machine waits for.
+  std::optional<Crypto::Hash256> device;
 
   bool operator==(const AdmittedKeys&) const = default;
 };

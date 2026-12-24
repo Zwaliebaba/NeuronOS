@@ -232,7 +232,9 @@ g++ on Linux only. It was never run on two machines, and no screen asks for it y
 - **A right second number is kept.** A backup that runs holds the book, and the first backup begins as soon as the
   first node is added. So once the number was right, the five minutes end nothing any more: the device writes its book
   by itself when it can, another number is wrong without being counted, and the right number typed again is told
-  *added*. A device that may not change its book, a work device, is refused when it asks and not at the end.
+  *added*. From then on the device may open a pairing again. **A restart of the device while the book waits forgets the
+  number**, and the node has to be introduced again: nothing of an introduction is kept. A device that may not change
+  its book, a work device, is refused when it asks and not at the end.
 - A node that stores for an identity and has not read that identity's log yet answers *busy* to a code, and does not
   show *no log*. A machine that has not read whom it serves neither joins nor comes back, and takes no machine onto its
   list by whole keys while it joins or comes back (attack review of the code, findings 11 to 17).

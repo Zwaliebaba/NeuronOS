@@ -417,6 +417,11 @@ public:
       Assert::IsTrue(wrong.outcome == Outcome::Done &&
                      std::get<Encoding::NodeConfirmed>(*Encoding::ReadBackupResult(wrong.body)).verdict == NodeConfirmation::Wrong);
     }
+    // The exchange is over, so a pairing may be opened, however long the book waits.
+    scene.machine.At(CENTER).store.refusedKeptValue = Encoding::KEPT_BACKUP_BOOK;
+    Assert::IsTrue(
+      scene.AskOnce(CENTER, Encoding::OwnerDesk::Pairing, *Encoding::WritePairingRequest(Encoding::AskOpenPairing{})).outcome ==
+      Outcome::Done);
     scene.Wait(BrokerCore::PAIRING_NANOSECONDS + SECOND);
     const auto book = scene.Book();
     Assert::AreEqual(std::size_t{1}, book.size());

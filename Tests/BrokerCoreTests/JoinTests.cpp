@@ -303,6 +303,32 @@ public:
     scene.RequireStillNoDevice();
   }
 
+  TEST_METHOD(KeysThatARootKeySignedForAlreadyAreSaidToBeADevice)
+  {
+    // A root key signed, and the five minutes ended before the machine took the log. The person begins again at both.
+    // The code matches the same keys, and the device says that they are a device of yours already: nothing is signed
+    // twice, and the second number is all the machine waits for.
+    Scene scene;
+    scene.Start();
+    scene.Join(scene.approver, scene.Open());
+    const Encoding::CodeTyped first = scene.Type(scene.Code());
+    Assert::IsTrue(first.verdict == Encoding::CodeVerdict::Matches && !Held(first.admitted).device);
+    const Hash256 device = scene.Add(Held(first.admitted));
+    static_cast<void>(scene.machine.RunUntil([] { return false; }, BrokerCore::PAIRING_NANOSECONDS + SECOND));
+    scene.RequireStillNoDevice();
+
+    scene.Join(scene.approver, scene.Open());
+    const Encoding::CodeTyped again = scene.Type(scene.Code());
+    Assert::IsTrue(again.verdict == Encoding::CodeVerdict::Matches);
+    Assert::IsTrue(Held(again.admitted).signingKeys == Held(first.admitted).signingKeys);
+    Assert::IsTrue(Held(again.admitted).device == device, L"the device does not say that these keys were added before");
+    Assert::IsTrue(scene.Confirm(Held(again.admitted).confirmation));
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }),
+                   L"the machine did not become a device");
+    const auto keys = Encoding::ReadDeviceKeys(scene.JoinerStore().brokerValues.at(Encoding::KEPT_DEVICE_KEYS));
+    Assert::IsTrue(keys && keys->device == device);
+  }
+
   TEST_METHOD(SomebodyInTheMiddleFailsTo)
   {
     // The joining machine reaches the attacker where it meant to reach your device. The attacker has learnt the number

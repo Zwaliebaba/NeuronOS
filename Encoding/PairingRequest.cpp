@@ -73,6 +73,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   Describe(_archive, _keys.unwrappingKeys);
   _archive.U32(_keys.confirmation);
   _archive.Require(_keys.confirmation < TYPED_CODE_END, EncodingFault::UnknownNumber);
+  _archive.Optional(_keys.device, [&_archive](auto& _device) { DescribeName(_archive, _device); });
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CodeTyped>& _typed) noexcept

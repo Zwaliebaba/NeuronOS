@@ -115,7 +115,7 @@ public:
   /// What the person asks: to ask a node, or the second number. The answer is given once.
   void Serve(const Encoding::BackupRequest& _request, OnAnswer&& _onAnswer) noexcept;
 
-  /// Whether this device is asking a node now.
+  /// Whether this device is asking a node now, and the second number was not typed right yet.
   [[nodiscard]] bool IsUnderWay() const noexcept;
   /// Sends what is due, and ends an asking whose time is up or that somebody else answered.
   void Turn() noexcept;
