@@ -159,6 +159,7 @@
     <ClCompile Include="CallBook.cpp" />
     <ClCompile Include="ComponentShape.cpp" />
     <ClCompile Include="ContentSeal.cpp" />
+    <ClCompile Include="MachineDesk.cpp" />
     <ClCompile Include="ObjectReader.cpp" />
     <ClCompile Include="RuntimeCore.cpp" />
     <ClCompile Include="RuntimeProgram.cpp" />
@@ -176,6 +177,7 @@
     <ClInclude Include="CallBook.h" />
     <ClInclude Include="ComponentShape.h" />
     <ClInclude Include="ContentSeal.h" />
+    <ClInclude Include="MachineDesk.h" />
     <ClInclude Include="ObjectReader.h" />
     <ClInclude Include="RootKeySigner.h" />
     <ClInclude Include="RuntimeCore.h" />

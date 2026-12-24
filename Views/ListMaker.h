@@ -67,6 +67,13 @@ enum class Control : std::uint8_t
   NodeConfirmationField,
   ConfirmNode,
   StopAdding,
+  OpenServing, // at a machine that is no device: let a device introduce itself
+  DeviceCodeField,
+  TypeDeviceCode,
+  RoomField,
+  GiveRoom,
+  EndServing,
+  StopServing, // the machine `first`
   StartGoal,
   SaveGoal,
   Cancel,

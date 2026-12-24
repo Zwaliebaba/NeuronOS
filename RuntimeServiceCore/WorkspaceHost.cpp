@@ -95,6 +95,16 @@ template <class Results, class Answer> [[nodiscard]] Results* DoneIn(std::option
 
 WorkspaceHost::WorkspaceHost(RootKeySigner* _signer) noexcept
   : m_signer(_signer),
+    m_machine({.ask = [this](const Encoding::BackupRequest& _request, OnBackup _then) { AskBackup(_request, std::move(_then)); },
+               .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
+               .onChanged = [this] { Gather(); },
+               .sayWrong =
+                 [this](std::string _words)
+               {
+                 m_view.Say(std::move(_words), true);
+                 m_isDirty = true;
+               },
+               .sayRefused = [this](const Encoding::OwnerAnswer& _answer) { SayRefused(_answer.outcome, _answer.detail); }}),
     m_reader(m_calls, [this](const Crypto::Hash256& _object) { OnObject(_object); })
 {
 }
@@ -271,6 +281,7 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
 {
   m_calls.SetNow(_now);
   m_reader.OnTime();
+  m_machine.OnTime();
   if (m_introduceAtNanoseconds != 0 && m_introduceAtNanoseconds <= _now.monotonicNanoseconds)
   {
     GoOnIntroducing();
@@ -298,7 +309,7 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
 std::uint64_t WorkspaceHost::NextDeadlineNanoseconds() const noexcept
 {
   std::uint64_t next = m_reader.NextDeadlineNanoseconds();
-  for (const std::uint64_t at : {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds})
+  for (const std::uint64_t at : {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds()})
   {
     next = at == 0 ? next : std::min(next, at);
   }
@@ -368,7 +379,7 @@ void WorkspaceHost::AskDevices() noexcept
   }
   m_areDevicesStale = false;
   AskIdentity(Encoding::AskDevices{},
-              [this](const Encoding::OwnerAnswer& /*answer*/, const Encoding::IdentityResult* _result)
+              [this](const Encoding::OwnerAnswer& _answer, const Encoding::IdentityResult* _result)
               {
                 m_isAskingDevices = false;
                 if (const auto* known = _result != nullptr ? std::get_if<Encoding::DevicesKnown>(_result) : nullptr)
@@ -384,6 +395,10 @@ void WorkspaceHost::AskDevices() noexcept
                     Gather();
                   }
                 }
+                else if (_answer.detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::NoIdentity))
+                {
+                  m_machine.Begin(); // for good: a broker that becomes a device starts again, and all the services with it
+                }
                 else
                 {
                   m_retryAtNanoseconds = m_calls.Now().monotonicNanoseconds + RETRY_NANOSECONDS;
@@ -397,7 +412,7 @@ void WorkspaceHost::AskDevices() noexcept
 
 void WorkspaceHost::AskHowBackupStandsAfter(std::uint64_t _nanoseconds) noexcept
 {
-  if (!m_hasScreen)
+  if (!m_hasScreen || m_machine.Shown())
   {
     m_backupAtNanoseconds = 0;
     return;
@@ -409,7 +424,7 @@ void WorkspaceHost::AskHowBackupStandsAfter(std::uint64_t _nanoseconds) noexcept
 void WorkspaceHost::AskHowBackupStands() noexcept
 {
   m_backupAtNanoseconds = 0;
-  if (std::exchange(m_isAskingBackup, true))
+  if (m_machine.Shown() || std::exchange(m_isAskingBackup, true))
   {
     return;
   }
@@ -815,6 +830,7 @@ void WorkspaceHost::Gather() noexcept
 {
   Views::ShownWorkspace shown;
   shown.appsToOpen = m_appsWithViews;
+  shown.machine = m_machine.Shown();
   std::set<Crypto::Hash256> used = m_candidates;
   used.insert(m_foundTasks.begin(), m_foundTasks.end());
   std::map<Crypto::Hash256, ReadContent> wanted;
@@ -1523,6 +1539,27 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
     m_introduceAtNanoseconds = 0;
     ++m_introductionCount;
     Gather();
+  }
+  else if (std::holds_alternative<Views::OpenServingWish>(_wish))
+  {
+    m_machine.Open();
+  }
+  else if (const auto* typed = std::get_if<Views::TypeDeviceCodeWish>(&_wish))
+  {
+    m_machine.TypeCode(typed->code);
+  }
+  else if (const auto* room = std::get_if<Views::GiveRoomWish>(&_wish))
+  {
+    m_machine.GiveRoom(room->roomBytes);
+  }
+  else if (std::holds_alternative<Views::EndServingWish>(_wish))
+  {
+    m_machine.End();
+  }
+  else if (const auto* stop = std::get_if<Views::StopServingWish>(&_wish); stop != nullptr && m_shown.machine)
+  {
+    const Encoding::AskStopServing request{.machine = stop->machine};
+    Ask(Views::TextOfStopServing(request, *m_shown.machine), [this, request] { m_machine.StopServing(request.machine); });
   }
   else if (const auto* forget = std::get_if<Views::ForgetNodeWish>(&_wish))
   {

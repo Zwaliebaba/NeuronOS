@@ -93,13 +93,9 @@ public:
     AddService<GateCore::Gate>("Gate");
     AddService<BrokerCore::Broker>("Broker");
     AddService<PlacementCore::PlacementService>("Placement");
-    m_simulation.AddProgram("RuntimeService",
-                            [this, _signer](Platform::Port& _port) -> std::unique_ptr<Platform::Program>
-                            {
-                              return m_runtime ? m_runtime(_port)
-                                               : std::make_unique<RuntimeServiceCore::RuntimeProgram>(
-                                                   _port, RuntimeServiceCore::RuntimeSettings{}, _signer);
-                            });
+    m_simulation.AddProgram(
+      "RuntimeService", [_signer](Platform::Port& _port)
+      { return std::make_unique<RuntimeServiceCore::RuntimeProgram>(_port, RuntimeServiceCore::RuntimeSettings{}, _signer); });
     m_simulation.AddProgram("Screen",
                             [this](Platform::Port& _port)
                             {
@@ -134,18 +130,6 @@ public:
     m_simulation.Crash(process);
   }
 
-  /// What runs in the runtime's place from the next start on, at every machine.
-  void SetRuntime(std::function<std::unique_ptr<Platform::Program>(Platform::Port&)> _runtime)
-  {
-    m_runtime = std::move(_runtime);
-  }
-  /// Whether a runtime that has begun its first turn is at that machine.
-  [[nodiscard]] bool IsRuntimeAt(Side _side, const Platform::Port& _port)
-  {
-    return std::ranges::any_of(m_simulation.Running(Of(_side).machine, "RuntimeService"),
-                               [&](const auto& _process) { return &m_simulation.PortOf(_process) == &_port; });
-  }
-
   void Launch(Side _side)
   {
     constexpr std::array<std::string_view, 3> ARGUMENTS{"--installation home --address 10.0.0.1:4100 --peer 10.0.0.2:4200",
@@ -156,10 +140,10 @@ public:
   /// With a window for the person who sits there.
   void LaunchWithScreen(Side _side)
   {
-    Of(_side).launcher =
-      m_simulation.Launch(Of(_side).machine, "Launcher",
-                          _side == Side::Center ? "--installation home --address 10.0.0.1:4100 --peer 10.0.0.2:4200 --screen on"
-                                                : "--installation home --address 10.0.0.2:4200 --peer 10.0.0.1:4100 --screen on");
+    constexpr std::array<std::string_view, 3> ARGUMENTS{"--installation home --address 10.0.0.1:4100 --peer 10.0.0.2:4200 --screen on",
+                                                        "--installation home --address 10.0.0.2:4200 --peer 10.0.0.1:4100 --screen on",
+                                                        "--installation home --address 10.0.0.3:4300 --screen on"};
+    Of(_side).launcher = m_simulation.Launch(Of(_side).machine, "Launcher", ARGUMENTS[static_cast<std::size_t>(_side)]);
   }
   /// What is in that window, or nothing when there is none or nothing in it yet.
   [[nodiscard]] const ScreenCore::ShownPicture* PictureAt(Side _side)
@@ -365,7 +349,6 @@ private:
     return m_installations[static_cast<std::size_t>(_side)];
   }
 
-  std::function<std::unique_ptr<Platform::Program>(Platform::Port&)> m_runtime;
   const FixtureCore::FixtureState& m_fixture;
   SimulatedPlatform::SeededChoices m_choices;
   SimulatedPlatform::Simulation m_simulation;

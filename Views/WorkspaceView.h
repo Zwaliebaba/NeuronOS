@@ -114,9 +114,36 @@ struct StopAddingWish
   bool operator==(const StopAddingWish&) const = default;
 };
 
+// At a machine that is no device of anyone's (ADR-125, ADR-131).
+
+struct OpenServingWish
+{
+  bool operator==(const OpenServingWish&) const = default;
+};
+struct TypeDeviceCodeWish
+{
+  std::uint32_t code = 0;
+  bool operator==(const TypeDeviceCodeWish&) const = default;
+};
+struct GiveRoomWish
+{
+  std::uint64_t roomBytes = 0;
+  bool operator==(const GiveRoomWish&) const = default;
+};
+struct EndServingWish
+{
+  bool operator==(const EndServingWish&) const = default;
+};
+struct StopServingWish
+{
+  Crypto::Hash256 machine{};
+  bool operator==(const StopServingWish&) const = default;
+};
+
 using WorkspaceWish =
   std::variant<CreateTaskWish, SetGoalWish, FinishWish, GiveNameWish, ClearNameWish, MarkSensitiveWish, HostWish, StopHostingWish,
-               SuspendWish, LiftWish, RemoveWish, BackUpNowWish, ForgetNodeWish, IntroduceNodeWish, ConfirmNodeWish, StopAddingWish>;
+               SuspendWish, LiftWish, RemoveWish, BackUpNowWish, ForgetNodeWish, IntroduceNodeWish, ConfirmNodeWish, StopAddingWish,
+               OpenServingWish, TypeDeviceCodeWish, GiveRoomWish, EndServingWish, StopServingWish>;
 
 struct WorkspacePicture
 {
@@ -157,7 +184,8 @@ private:
     Names,
     Devices,
     Backup, // of this device
-    AddNode
+    AddNode,
+    Machine // the only one where this machine is no device
   };
   struct Scroll
   {
@@ -178,6 +206,8 @@ private:
   [[nodiscard]] std::int32_t DrawDevices(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] static std::int32_t DrawBackup(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawAddNode(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
+  [[nodiscard]] std::int32_t DrawMachine(ListMaker& _maker, const ShownMachine& _machine, std::int32_t _width) noexcept;
+  [[nodiscard]] std::int32_t DrawServing(ListMaker& _maker, const ShownServing& _serving, std::int32_t _y, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawNaming(ListMaker& _maker, const ShownWorkspace& _workspace, const Crypto::Hash256& _target,
                                         std::int32_t _y, std::int32_t _width) noexcept;
 

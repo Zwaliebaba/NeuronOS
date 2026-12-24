@@ -7,6 +7,7 @@
 #include "Drawing/Utf8.h"
 #include "Platform/Input.h"
 #include "Views/NameWords.h"
+#include "Views/PageParts.h"
 #include "WorkspaceCore/Names.h"
 #include "WorkspaceCore/Tasks.h"
 
@@ -30,25 +31,10 @@ constexpr std::uint32_t MAIN_PANEL = 4;
 constexpr std::int32_t ROOM_WIDTH_MIN = 480;
 constexpr std::int32_t ROOM_HEIGHT_MIN = 240;
 constexpr std::int32_t SIDE_WIDTH = 280;
-constexpr std::int32_t MARGIN = 24;
 constexpr std::int32_t CONTENT_WIDTH_MAX = 900;
-constexpr std::int32_t CARD_PADDING = 14;
-constexpr std::int32_t GAP = 10;
 constexpr std::int32_t TASK_ROW = 54;
 constexpr std::int32_t FRAME_HEIGHT = 340;
 constexpr std::int32_t NOTICE_UNITS = 40;
-
-constexpr TextLook TITLE{.sizeUnits = 24, .weight = 700, .color = Palette::INK};
-constexpr TextLook SECTION{.sizeUnits = 13, .weight = 700, .color = Palette::QUIET};
-constexpr TextLook CODE{.sizeUnits = 40, .weight = 700, .color = Palette::INK};
-constexpr TextLook BOLD{.sizeUnits = 15, .weight = 700, .color = Palette::INK};
-constexpr TextLook TEXT{.sizeUnits = 14, .weight = 400, .color = Palette::INK};
-constexpr TextLook QUIET{.sizeUnits = 13, .weight = 400, .color = Palette::QUIET};
-
-[[nodiscard]] ListMaker::Item Plain(Drawing::Role _role, std::string _name = {}, std::uint32_t _states = 0) noexcept
-{
-  return {.role = _role, .states = _states, .name = std::move(_name), .value = {}, .scrollUnits = 0, .contentUnits = 0};
-}
 
 struct Tones
 {
@@ -114,47 +100,11 @@ struct Tones
   return y + MARK_UNITS + 6;
 }
 
-/// Buttons beside each other, and on the next row where there is no room.
-class ButtonRow
-{
-public:
-  ButtonRow(ListMaker& _maker, std::int32_t _x, std::int32_t _y, std::int32_t _width) noexcept
-    : m_maker(_maker),
-      m_left(_x),
-      m_x(_x),
-      m_y(_y),
-      m_width(_width)
-  {
-  }
-
-  void Add(const Target& _target, std::string_view _label, ButtonLook _look = ButtonLook::Plain) noexcept
-  {
-    const std::int32_t width = WidthAtMost(_label, 14, 700) + 24;
-    if (m_x != m_left && m_x + width > m_left + m_width)
-    {
-      m_x = m_left;
-      m_y += BUTTON_UNITS + 8;
-    }
-    m_x += m_maker.Button(_target, _label, m_x, m_y, _look) + 8;
-  }
-  /// The first line below them.
-  [[nodiscard]] std::int32_t Below() const noexcept
-  {
-    return m_x == m_left ? m_y : m_y + BUTTON_UNITS + 8;
-  }
-
-private:
-  ListMaker& m_maker;
-  std::int32_t m_left;
-  std::int32_t m_x;
-  std::int32_t m_y;
-  std::int32_t m_width;
-};
-
 [[nodiscard]] bool IsField(Control _control) noexcept
 {
   return _control == Control::NewTaskField || _control == Control::GoalField || _control == Control::NameField ||
-         _control == Control::NodeAddressField || _control == Control::NodeNumberField || _control == Control::NodeConfirmationField;
+         _control == Control::NodeAddressField || _control == Control::NodeNumberField || _control == Control::NodeConfirmationField ||
+         _control == Control::DeviceCodeField || _control == Control::RoomField;
 }
 
 /// What is typed into a field is done with this, so that Enter does it too.
@@ -171,6 +121,10 @@ private:
     return Control::AskNode;
   case Control::NodeConfirmationField:
     return Control::ConfirmNode;
+  case Control::DeviceCodeField:
+    return Control::TypeDeviceCode;
+  case Control::RoomField:
+    return Control::GiveRoom;
   default:
     return Control::SaveName;
   }
@@ -197,13 +151,19 @@ private:
   return count == _count ? std::optional(value) : std::nullopt;
 }
 
-/// Six digits as they are read out: "012 345".
-[[nodiscard]] std::string CodeWords(std::uint32_t _code) noexcept
+/// Whole gigabytes, as they are counted on a disk's box.
+[[nodiscard]] std::optional<std::uint64_t> ReadRoom(std::string_view _text) noexcept
 {
-  std::string digits = std::to_string(_code);
-  digits.insert(0, digits.size() < 6 ? 6 - digits.size() : 0, '0');
-  digits.insert(3, 1, ' ');
-  return digits;
+  std::uint64_t value = 0;
+  for (const char character : _text)
+  {
+    if (character < '0' || character > '9' || _text.size() > 5)
+    {
+      return std::nullopt;
+    }
+    value = value * 10 + static_cast<std::uint64_t>(character - '0');
+  }
+  return value == 0 ? std::nullopt : std::optional(value * ROOM_UNIT_BYTES);
 }
 
 [[nodiscard]] std::string_view NodeRefusalWords(std::uint32_t _detail) noexcept
@@ -327,8 +287,12 @@ std::optional<WorkspacePicture> WorkspaceView::Draw(const ShownWorkspace& _works
     maker.Begin({.control = Control::Panel, .number = WINDOW_PANEL}, Units(0, 0, m_room.width, m_room.height),
                 Plain(Drawing::Role::Window, "Neuron OS"));
     maker.Fill(Units(0, 0, m_room.width, m_room.height), 0, Palette::GROUND);
-    const std::int32_t side = std::min(SIDE_WIDTH, m_room.width / 2);
-    DrawSide(maker, _workspace, side);
+    // A machine that is no device of anyone's has no tasks beside it.
+    const std::int32_t side = _workspace.machine ? 0 : std::min(SIDE_WIDTH, m_room.width / 2);
+    if (!_workspace.machine)
+    {
+      DrawSide(maker, _workspace, side);
+    }
     DrawMain(maker, _workspace, side, picture);
     maker.End();
     m_stops = maker.Stops();
@@ -435,8 +399,14 @@ void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace
     {.control = Control::Panel, .number = MAIN_PANEL}, Units(_left, 0, panelWidth, height),
     {.role = Drawing::Role::Group, .states = ItemState::CLIPS, .name = {}, .value = {}, .scrollUnits = m_main.at, .contentUnits = 0});
   std::int32_t content = 0;
-  switch (m_page)
+  switch (_workspace.machine ? Page::Machine : m_page)
   {
+  case Page::Machine:
+    if (_workspace.machine)
+    {
+      content = DrawMachine(_maker, *_workspace.machine, width);
+    }
+    break;
   case Page::Names:
     content = DrawNames(_maker, _workspace, width);
     break;
@@ -952,7 +922,7 @@ std::int32_t WorkspaceView::DrawAddNode(ListMaker& _maker, const ShownWorkspace&
   if (introduction != nullptr && introduction->standing.stage == NodeAskStage::CodeShown)
   {
     y += _maker.Paragraph("Type this code at the storage node:", MARGIN, y, _width, TEXT) + 8;
-    y += _maker.Paragraph(CodeWords(introduction->standing.code), MARGIN, y, _width, CODE) + 8;
+    y += _maker.Paragraph(DigitWords(introduction->standing.code, 6), MARGIN, y, _width, CODE) + 8;
     y +=
       _maker.Paragraph("When it matches, say there how much room this device gets. Then the node shows a second number. Type it here. If "
                        "the code doesn’t match, stop: something else answered in the node’s place.",
@@ -1294,6 +1264,42 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
   case Control::BackUpNow:
     m_wish = BackUpNowWish{};
     break;
+  case Control::OpenServing:
+    m_wish = OpenServingWish{};
+    StopTyping();
+    Focus({.control = Control::DeviceCodeField});
+    break;
+  case Control::TypeDeviceCode:
+    if (const auto code = ReadDigits(textOf({.control = Control::DeviceCodeField}), 6))
+    {
+      m_wish = TypeDeviceCodeWish{.code = *code};
+      m_fields.erase({.control = Control::DeviceCodeField});
+      Focus({.control = Control::RoomField});
+    }
+    else
+    {
+      Say("The code has six digits.", true);
+      Focus({.control = Control::DeviceCodeField});
+    }
+    break;
+  case Control::GiveRoom:
+    if (const auto room = ReadRoom(textOf({.control = Control::RoomField})))
+    {
+      m_wish = GiveRoomWish{.roomBytes = *room};
+    }
+    else
+    {
+      Say("Say how much in whole gigabytes, from 1 to 99999.", true);
+      Focus({.control = Control::RoomField});
+    }
+    break;
+  case Control::EndServing:
+    m_wish = EndServingWish{};
+    StopTyping();
+    break;
+  case Control::StopServing:
+    m_wish = StopServingWish{.machine = _target.first};
+    break;
   case Control::AddNode:
     open(Page::AddNode);
     Focus({.control = _workspace.introduction && _workspace.introduction->standing.stage == Encoding::NodeAskStage::CodeShown
@@ -1454,6 +1460,8 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
   case Control::NodeAddressField:
   case Control::NodeNumberField:
   case Control::NodeConfirmationField:
+  case Control::DeviceCodeField:
+  case Control::RoomField:
   case Control::AppFrame:
   case Control::Approve:
   case Control::Decline:

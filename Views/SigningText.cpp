@@ -436,6 +436,20 @@ QuestionText TextOfForgetting(const Encoding::AskForgetNode& _request, const Sho
   return text;
 }
 
+QuestionText TextOfStopServing(const Encoding::AskStopServing& _request, const ShownMachine& _machine) noexcept
+{
+  QuestionText text{.title = "Stop serving this machine?", .lines = {}, .approveLabel = "Stop serving it", .isSigned = false};
+  text.lines.push_back({.label = "Machine", .text = LongWords(_request.machine)});
+  const auto served = std::ranges::find(_machine.served, _request.machine, &ShownServed::machine);
+  if (served != _machine.served.end())
+  {
+    text.lines.push_back({.label = "Of identity", .text = LongWords(served->identity)});
+  }
+  text.lines.push_back({.label = "This means", .text = "It can send no backup here any more, and can’t read back what it sent."});
+  text.lines.push_back({.label = "What it stored", .text = "Stays here."});
+  return text;
+}
+
 QuestionText TextOfMarking(const Encoding::MarkSensitive& _request, const ShownWorkspace& _workspace) noexcept
 {
   QuestionText text{.title = "Mark a task as sensitive?", .lines = {}, .approveLabel = "Mark it sensitive", .isSigned = false};

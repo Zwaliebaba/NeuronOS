@@ -146,7 +146,21 @@ back up now and stop using a node.
 - **A node is added by its address and short numbers** ([ADR-131](ADR-131-introducing-a-storage-node.md)). The page says
   before it asks which node goes for it, because a device has one of each use. It says that a code that doesn't match
   means something else answered. Whoever stops adding is done at once here, and the broker puts nothing in its book
-  without the second number. What the node's person does has no screen yet.
+  without the second number.
+
+### A machine that is no device yet
+
+*Added by package P50.* Its broker answers nothing but the desks for joining and for the backup
+([ADR-125](ADR-125-a-broker-without-an-identity.md)). The runtime learns that from the first answer it gets, and the
+window then has one page and none of the workspace: there are no tasks to show, and nothing on it says otherwise.
+
+- **The page lets a device store its backup here**, by the numbers of ADR-131. What asked is shown before anybody can say
+  how much room it gets: its number, the use, the identity it says it is of, who else of that identity stores here, and
+  whether what this machine holds of the identity names the device.
+- **It lists the machines it serves**, by the numbers of their keys. A name of yours never reaches it.
+- **To stop serving one is a question and a press.** What was stored stays.
+- What the page knows is asked again after a restart. An introduction that was under way is over then.
+- Joining your devices and coming back from a backup aren't on it yet, and the page says so.
 
 ## What it leaves
 
@@ -172,4 +186,4 @@ frame and doesn't end when it is closed gets nowhere. A press on the board at on
 other, and until it is there the first says what is not yet synced. `Tests/RuntimeServiceCoreTests/AppFrameTests.cpp`
 holds whose input is whose. In `ScreenTests` a backup is also made by pressing, first at a storage node that is off and
 then at one that is on, and the node is dropped. A node
-is added by typing its address and its numbers, with a wrong one first, and the backup then goes there.
+is added by pressing and typing at both machines, with a wrong number at each, and the backup then goes there.

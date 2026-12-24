@@ -16,7 +16,6 @@
 #include "Encoding/StoreRecord.h"
 #include "Platform/Input.h"
 #include "ScreenCore/ShownPicture.h"
-#include "Tests/SystemTests/Homes.h"
 #include "Tests/SystemTests/SimulatedPair.h"
 #include "Tools/FixtureCore/FixtureKeys.h"
 #include "Tools/FixtureCore/OwnerBox.h"
@@ -28,6 +27,7 @@
 #include <format>
 #include <optional>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -230,13 +230,13 @@ SimulatedPlatform::SimulationSettings WithTallWindows()
 }
 
 /// Two machines with someone at each.
-struct People
+struct Desk
 {
   /// The first stage's machines: someone sits at the center, and the edge is a node.
   struct WithNode
   {
   };
-  People(std::uint64_t _seed, WithNode /*unused*/)
+  Desk(std::uint64_t _seed, WithNode /*unused*/)
     : keys(1),
       pair(_seed, WithTallWindows(), Fixture(), &keys)
   {
@@ -247,7 +247,7 @@ struct People
   struct WithScreenAtTheEdge
   {
   };
-  People(std::uint64_t _seed, WithScreenAtTheEdge /*unused*/)
+  Desk(std::uint64_t _seed, WithScreenAtTheEdge /*unused*/)
     : keys(1),
       pair(_seed, WithTallWindows(), Fixture(), &keys)
   {
@@ -256,7 +256,7 @@ struct People
     pair.LaunchWithScreen(Side::Edge);
   }
   /// Machines of the first stage with a view, and someone at the edge who can open it.
-  People(std::uint64_t _seed, const FixtureCore::FixtureState& _withView)
+  Desk(std::uint64_t _seed, const FixtureCore::FixtureState& _withView)
     : keys(1),
       pair(_seed, WithTallWindows(), _withView, &keys)
   {
@@ -267,7 +267,7 @@ struct People
   {
   };
   /// Someone at each, and each can open the board.
-  People(std::uint64_t _seed, WithBoards /*unused*/)
+  Desk(std::uint64_t _seed, WithBoards /*unused*/)
     : keys(1),
       pair(_seed, WithTallWindows(), TwoHomesWithBoard(), &keys)
   {
@@ -279,17 +279,20 @@ struct People
   struct WithStorageNode
   {
   };
-  struct OwnerAlone
+  struct WithEmptyMachine
   {
   };
-  /// Someone at the center. Nothing is started yet.
-  People(std::uint64_t _seed, OwnerAlone /*unused*/)
+  /// Someone at the center and someone at a third machine, whose store is empty.
+  Desk(std::uint64_t _seed, WithEmptyMachine /*unused*/)
     : keys(1),
       pair(_seed, WithTallWindows(), Fixture(), &keys)
   {
+    pair.LaunchWithScreen(Side::Newcomer);
+    pair.LaunchWithScreen(Side::Center);
+    pair.Launch(Side::Edge);
   }
   /// Someone at the center, whose backup goes to the third machine. That one is not started yet.
-  People(std::uint64_t _seed, WithStorageNode /*unused*/)
+  Desk(std::uint64_t _seed, WithStorageNode /*unused*/)
     : keys(1),
       pair(_seed, WithTallWindows(), WithNamedNode(), &keys)
   {
@@ -297,7 +300,7 @@ struct People
     pair.LaunchWithScreen(Side::Center);
     pair.Launch(Side::Edge);
   }
-  explicit People(std::uint64_t _seed)
+  explicit Desk(std::uint64_t _seed)
     : keys(1),
       pair(_seed, WithTallWindows(), TwoHomes(), &keys)
   {
@@ -336,6 +339,28 @@ struct People
   [[nodiscard]] bool Sees(Side _side, std::string_view _words, ScreenLayer _layer = ScreenLayer::Workspace)
   {
     return !Seen(_side, _words, _layer).empty();
+  }
+  /// The digits of the number that stands alone on a line of the workspace, in two halves.
+  [[nodiscard]] std::string NumberAt(Side _side, std::size_t _digitCount)
+  {
+    std::string found;
+    for (const DescribedItem& item : pair.PictureAt(_side)->Describe())
+    {
+      std::istringstream lines(item.text);
+      for (std::string line; std::getline(lines, line);)
+      {
+        const bool isNumber =
+          line.size() == _digitCount + 1 && line[_digitCount / 2] == ' ' &&
+          std::ranges::count_if(line, [](char _c) { return _c >= '0' && _c <= '9'; }) == static_cast<std::ptrdiff_t>(_digitCount);
+        if (isNumber)
+        {
+          std::erase(line, ' ');
+          found = line;
+        }
+      }
+    }
+    Assert::IsFalse(found.empty(), L"there is no number on the screen");
+    return found;
   }
   void Await(Side _side, std::string_view _words, ScreenLayer _layer = ScreenLayer::Workspace)
   {
@@ -456,319 +481,304 @@ TEST_CLASS(ScreenTests)
 public:
   TEST_METHOD(TwoInstallationsShowTheSameWorkspace)
   {
-    People people(1);
-    people.CreateTask(Side::Center, "Book a trip to Lisbon");
-    people.Await(Side::Edge, "Book a trip to Lisbon");
+    Desk desk(1);
+    desk.CreateTask(Side::Center, "Book a trip to Lisbon");
+    desk.Await(Side::Edge, "Book a trip to Lisbon");
     // And back: the other person's machine changes it, and the first shows that.
-    people.Press(Side::Edge, "Book a trip to Lisbon");
-    people.Press(Side::Edge, "Mark finished");
-    people.Await(Side::Center, "Open it again");
-    people.CreateTask(Side::Edge, "Paint the fence");
-    people.Await(Side::Center, "Paint the fence");
+    desk.Press(Side::Edge, "Book a trip to Lisbon");
+    desk.Press(Side::Edge, "Mark finished");
+    desk.Await(Side::Center, "Open it again");
+    desk.CreateTask(Side::Edge, "Paint the fence");
+    desk.Await(Side::Center, "Paint the fence");
   }
 
   TEST_METHOD(ANameGivenApartIsShownWithBothItsThingsUntilOneIsChosen)
   {
-    People people(2);
-    people.CreateTask(Side::Center, "Book a trip");
-    people.Await(Side::Edge, "Book a trip");
-    people.pair.Simulation().RunFor(5 * SECOND);
-    people.pair.CutLink();
+    Desk desk(2);
+    desk.CreateTask(Side::Center, "Book a trip");
+    desk.Await(Side::Edge, "Book a trip");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    desk.pair.CutLink();
     std::size_t place = 0;
     for (const Side side : BOTH_SIDES)
     {
-      people.Press(side, "Your devices");
-      people.Await(side, "Give it a name");
-      const auto buttons = people.Seen(side, "Give it a name");
+      desk.Press(side, "Your devices");
+      desk.Await(side, "Give it a name");
+      const auto buttons = desk.Seen(side, "Give it a name");
       Assert::IsTrue(buttons.size() == 2, L"two devices without a name");
       const Drawing::PixelRectangle& box = buttons[place++].visible;
-      people.PressAt(side, (box.left + box.right) / 2, (box.top + box.bottom) / 2);
-      people.Press(side, "A name for it");
-      people.Type(side, "Laptop");
-      people.Press(side, "Save");
-      people.Await(side, "“Laptop”");
+      desk.PressAt(side, (box.left + box.right) / 2, (box.top + box.bottom) / 2);
+      desk.Press(side, "A name for it");
+      desk.Type(side, "Laptop");
+      desk.Press(side, "Save");
+      desk.Await(side, "“Laptop”");
     }
-    people.pair.RestoreLink();
+    desk.pair.RestoreLink();
     for (const Side side : BOTH_SIDES)
     {
-      people.Press(side, "Names");
-      if (!people.pair.Simulation().RunUntil([&] { return people.Seen(side, "It means this one").size() == 2; }, SEEN_NANOSECONDS_MAX))
+      desk.Press(side, "Names");
+      if (!desk.pair.Simulation().RunUntil([&] { return desk.Seen(side, "It means this one").size() == 2; }, SEEN_NANOSECONDS_MAX))
       {
-        people.Fail(side, "the name is not shown with both");
+        desk.Fail(side, "the name is not shown with both");
       }
     }
-    people.Press(Side::Center, "It means this one");
+    desk.Press(Side::Center, "It means this one");
     for (const Side side : BOTH_SIDES)
     {
-      people.AwaitGone(side, "It means this one");
+      desk.AwaitGone(side, "It means this one");
     }
   }
 
   TEST_METHOD(ADeviceIsSuspendedAndRemovedFromTheScreen)
   {
-    People people(3);
-    people.CreateTask(Side::Center, "Book a trip");
-    people.Await(Side::Edge, "Book a trip");
-    people.pair.Simulation().RunFor(5 * SECOND);
-    people.Press(Side::Center, "Your devices");
+    Desk desk(3);
+    desk.CreateTask(Side::Center, "Book a trip");
+    desk.Await(Side::Edge, "Book a trip");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    desk.Press(Side::Center, "Your devices");
 
     // No is no.
-    people.Press(Side::Center, "Suspend …");
-    people.Await(Side::Center, "Not now", ScreenLayer::Request);
-    people.Answer(Side::Center, "Not now");
-    people.AwaitGone(Side::Center, "Not now", ScreenLayer::Request);
-    Assert::IsTrue(people.Sees(Side::Center, "Suspend …"));
+    desk.Press(Side::Center, "Suspend …");
+    desk.Await(Side::Center, "Not now", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Not now");
+    desk.AwaitGone(Side::Center, "Not now", ScreenLayer::Request);
+    Assert::IsTrue(desk.Sees(Side::Center, "Suspend …"));
 
-    people.Press(Side::Center, "Remove …");
-    people.Await(Side::Center, "Not now", ScreenLayer::Request);
-    people.Answer(Side::Center, "Remove it");
-    people.AwaitGone(Side::Center, "Not now", ScreenLayer::Request);
-    people.AwaitGone(Side::Center, "Remove …");
+    desk.Press(Side::Center, "Remove …");
+    desk.Await(Side::Center, "Not now", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Remove it");
+    desk.AwaitGone(Side::Center, "Not now", ScreenLayer::Request);
+    desk.AwaitGone(Side::Center, "Remove …");
   }
 
   TEST_METHOD(ATaskIsMarkedNotSensitiveWithASignatureAndSensitiveAgainWithoutOne)
   {
-    People people(4);
-    people.CreateTask(Side::Center, "Count the votes");
-    people.Await(Side::Edge, "Count the votes");
-    people.pair.Simulation().RunFor(5 * SECOND);
-    people.Press(Side::Center, "Mark not sensitive …");
-    people.Await(Side::Center, "Not now", ScreenLayer::Request);
-    Assert::IsTrue(people.Sees(Side::Center, "software", ScreenLayer::Request), L"the question has to say what signs");
-    people.Answer(Side::Center, "Mark it not sensitive");
-    people.Await(Side::Center, "Mark sensitive …");
-    people.Press(Side::Center, "Mark sensitive …");
-    people.Await(Side::Center, "Not now", ScreenLayer::Request);
-    people.Answer(Side::Center, "Mark it sensitive");
-    people.Await(Side::Center, "Mark not sensitive …");
+    Desk desk(4);
+    desk.CreateTask(Side::Center, "Count the votes");
+    desk.Await(Side::Edge, "Count the votes");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    desk.Press(Side::Center, "Mark not sensitive …");
+    desk.Await(Side::Center, "Not now", ScreenLayer::Request);
+    Assert::IsTrue(desk.Sees(Side::Center, "software", ScreenLayer::Request), L"the question has to say what signs");
+    desk.Answer(Side::Center, "Mark it not sensitive");
+    desk.Await(Side::Center, "Mark sensitive …");
+    desk.Press(Side::Center, "Mark sensitive …");
+    desk.Await(Side::Center, "Not now", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Mark it sensitive");
+    desk.Await(Side::Center, "Mark not sensitive …");
   }
 
   TEST_METHOD(ANodeIsAllowedToRunAnObjectOfASensitiveTaskAndStopped)
   {
     // The task of the first stage, which no workspace lists: it is shown all the same, with the objects that run.
-    People people(6, People::WithNode{});
-    people.Await(Side::Center, "Runs on Node");
-    people.pair.Simulation().RunFor(5 * SECOND);
+    Desk desk(6, Desk::WithNode{});
+    desk.Await(Side::Center, "Runs on Node");
+    desk.pair.Simulation().RunFor(5 * SECOND);
     // A goal makes it a task like any other, with a workspace to be in.
-    people.Press(Side::Center, "Change the goal");
-    people.Type(Side::Center, "Count the votes");
-    people.Press(Side::Center, "Save");
-    people.AwaitGone(Side::Center, "Save");
-    people.Await(Side::Center, "Count the votes");
-    people.Press(Side::Center, "Mark sensitive …");
-    people.Await(Side::Center, "Not now", ScreenLayer::Request);
-    people.Answer(Side::Center, "Mark it sensitive");
-    people.AwaitGone(Side::Center, "Runs on Node");
+    desk.Press(Side::Center, "Change the goal");
+    desk.Type(Side::Center, "Count the votes");
+    desk.Press(Side::Center, "Save");
+    desk.AwaitGone(Side::Center, "Save");
+    desk.Await(Side::Center, "Count the votes");
+    desk.Press(Side::Center, "Mark sensitive …");
+    desk.Await(Side::Center, "Not now", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Mark it sensitive");
+    desk.AwaitGone(Side::Center, "Runs on Node");
 
-    people.Await(Side::Center, "Let Node");
-    const std::string button = people.Seen(Side::Center, "Let Node").front().name;
-    people.Press(Side::Center, button);
-    people.Await(Side::Center, "Let a node work on a sensitive task?", ScreenLayer::Request);
-    people.Answer(Side::Center, "Allow it");
-    people.Await(Side::Center, "as you approved");
-    people.Press(Side::Center, "Stop …");
-    people.Await(Side::Center, "Not now", ScreenLayer::Request);
-    people.Answer(Side::Center, "Stop it");
-    people.AwaitGone(Side::Center, "Not now", ScreenLayer::Request);
+    desk.Await(Side::Center, "Let Node");
+    const std::string button = desk.Seen(Side::Center, "Let Node").front().name;
+    desk.Press(Side::Center, button);
+    desk.Await(Side::Center, "Let a node work on a sensitive task?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Allow it");
+    desk.Await(Side::Center, "as you approved");
+    desk.Press(Side::Center, "Stop …");
+    desk.Await(Side::Center, "Not now", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Stop it");
+    desk.AwaitGone(Side::Center, "Not now", ScreenLayer::Request);
   }
 
   TEST_METHOD(ACallThatIsOwedIsShownOnTheObjectThatKeptItUntilItIsDone)
   {
     // The demonstrator, with someone at the edge: the object keeps its post to the center while the network is cut.
-    People people(7, People::WithScreenAtTheEdge{});
-    people.Await(Side::Edge, "Pending: 1 call at");
-    Assert::AreEqual(std::size_t{1}, people.Seen(Side::Edge, "Pending").size(), L"it belongs to one object");
-    people.pair.RestoreLink();
-    people.AwaitGone(Side::Edge, "Pending");
+    Desk desk(7, Desk::WithScreenAtTheEdge{});
+    desk.Await(Side::Edge, "Pending: 1 call at");
+    Assert::AreEqual(std::size_t{1}, desk.Seen(Side::Edge, "Pending").size(), L"it belongs to one object");
+    desk.pair.RestoreLink();
+    desk.AwaitGone(Side::Edge, "Pending");
   }
 
   TEST_METHOD(AnAppShowsItsViewInItsTaskAndIsUsedThere)
   {
-    People people(8, WithBoard());
+    Desk desk(8, WithBoard());
     // What was not synced yet at the start is shown above the app, which moves when that is over.
-    people.Await(Side::Edge, "Open App");
-    people.pair.Simulation().RunFor(5 * SECOND);
-    people.PressLike(Side::Edge, "Open App");
-    people.Await(Side::Edge, "The tally is 0", ScreenLayer::App);
-    people.Press(Side::Edge, "Record 1", ScreenLayer::App);
-    people.Await(Side::Edge, "The tally is 1", ScreenLayer::App);
+    desk.Await(Side::Edge, "Open App");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    desk.PressLike(Side::Edge, "Open App");
+    desk.Await(Side::Edge, "The tally is 0", ScreenLayer::App);
+    desk.Press(Side::Edge, "Record 1", ScreenLayer::App);
+    desk.Await(Side::Edge, "The tally is 1", ScreenLayer::App);
     // By keys alone. They are the app's from its press on, until the workspace's own key takes them back.
-    people.Hit(Side::Edge, Platform::Key::Enter);
-    people.Await(Side::Edge, "The tally is 2", ScreenLayer::App);
-    people.Hit(Side::Edge, Platform::Key::F6);
-    people.Hit(Side::Edge, Platform::Key::Enter);
-    people.pair.Simulation().RunFor(3 * SECOND);
-    Assert::IsTrue(!people.Sees(Side::Edge, "The tally is 3", ScreenLayer::App), L"the app was told a key that was not for it");
-    if (people.Sees(Side::Edge, "Close App"))
+    desk.Hit(Side::Edge, Platform::Key::Enter);
+    desk.Await(Side::Edge, "The tally is 2", ScreenLayer::App);
+    desk.Hit(Side::Edge, Platform::Key::F6);
+    desk.Hit(Side::Edge, Platform::Key::Enter);
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    Assert::IsTrue(!desk.Sees(Side::Edge, "The tally is 3", ScreenLayer::App), L"the app was told a key that was not for it");
+    if (desk.Sees(Side::Edge, "Close App"))
     {
-      people.PressLike(Side::Edge, "Close App");
+      desk.PressLike(Side::Edge, "Close App");
     }
-    people.AwaitGone(Side::Edge, "The tally", ScreenLayer::App);
+    desk.AwaitGone(Side::Edge, "The tally", ScreenLayer::App);
     // Opened again it is another run, which reads what the last one wrote.
-    people.PressLike(Side::Edge, "Open App");
-    people.Await(Side::Edge, "The tally is 2", ScreenLayer::App);
+    desk.PressLike(Side::Edge, "Open App");
+    desk.Await(Side::Edge, "The tally is 2", ScreenLayer::App);
   }
 
   TEST_METHOD(APressInAnAppsViewShowsOnTheOtherScreen)
   {
-    People people(10, People::WithBoards{});
+    Desk desk(10, Desk::WithBoards{});
     for (const Side side : BOTH_SIDES)
     {
-      people.Await(side, "Open App");
+      desk.Await(side, "Open App");
     }
-    people.pair.Simulation().RunFor(5 * SECOND);
+    desk.pair.Simulation().RunFor(5 * SECOND);
     for (const Side side : BOTH_SIDES)
     {
-      people.PressLike(side, "Open App");
-      people.Await(side, "The tally is 0", ScreenLayer::App);
+      desk.PressLike(side, "Open App");
+      desk.Await(side, "The tally is 0", ScreenLayer::App);
     }
     // Apart, it is recorded where it was pressed, and said there that the other doesn't have it yet.
-    people.pair.CutLink();
-    people.Press(Side::Edge, "Record 1", ScreenLayer::App);
-    people.Await(Side::Edge, "The tally is 1", ScreenLayer::App);
+    desk.pair.CutLink();
+    desk.Press(Side::Edge, "Record 1", ScreenLayer::App);
+    desk.Await(Side::Edge, "The tally is 1", ScreenLayer::App);
     Assert::IsTrue(
-      people.pair.Simulation().RunUntil([&] { return people.Says(Side::Edge, "Not yet synced: 1 change"); }, SEEN_NANOSECONDS_MAX));
-    Assert::IsTrue(people.Sees(Side::Center, "The tally is 0", ScreenLayer::App));
-    people.pair.RestoreLink();
-    people.Await(Side::Center, "The tally is 1", ScreenLayer::App);
-    Assert::IsTrue(people.pair.Simulation().RunUntil([&] { return !people.Says(Side::Edge, "Not yet synced"); }, SEEN_NANOSECONDS_MAX));
-    people.Press(Side::Center, "Record 1", ScreenLayer::App);
-    people.Await(Side::Edge, "The tally is 2", ScreenLayer::App);
+      desk.pair.Simulation().RunUntil([&] { return desk.Says(Side::Edge, "Not yet synced: 1 change"); }, SEEN_NANOSECONDS_MAX));
+    Assert::IsTrue(desk.Sees(Side::Center, "The tally is 0", ScreenLayer::App));
+    desk.pair.RestoreLink();
+    desk.Await(Side::Center, "The tally is 1", ScreenLayer::App);
+    Assert::IsTrue(desk.pair.Simulation().RunUntil([&] { return !desk.Says(Side::Edge, "Not yet synced"); }, SEEN_NANOSECONDS_MAX));
+    desk.Press(Side::Center, "Record 1", ScreenLayer::App);
+    desk.Await(Side::Edge, "The tally is 2", ScreenLayer::App);
   }
 
   TEST_METHOD(AnAppThatImitatesAQuestionStaysInItsFrameAndIsEndedWhenItIsClosed)
   {
-    People people(9, WithImpostor());
-    people.Await(Side::Edge, "Open App");
-    people.pair.Simulation().RunFor(5 * SECOND);
-    people.PressLike(Side::Edge, "Open App");
+    Desk desk(9, WithImpostor());
+    desk.Await(Side::Edge, "Open App");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    desk.PressLike(Side::Edge, "Open App");
     // What is no list is not shown, and the app hears it. What imitates a question is shown as the app's.
-    people.Await(Side::Edge, "Allow it", ScreenLayer::App);
-    Assert::IsTrue(people.pair.HasSaid(Side::Edge, "impostor: refused"));
-    Assert::IsFalse(people.Sees(Side::Edge, "Allow it", ScreenLayer::Request) || people.Sees(Side::Edge, "Allow it"));
+    desk.Await(Side::Edge, "Allow it", ScreenLayer::App);
+    Assert::IsTrue(desk.pair.HasSaid(Side::Edge, "impostor: refused"));
+    Assert::IsFalse(desk.Sees(Side::Edge, "Allow it", ScreenLayer::Request) || desk.Sees(Side::Edge, "Allow it"));
     // It drew far beyond its frame, and nothing of it is there: what the workspace has beside the frame can be used.
-    people.PressLike(Side::Edge, "Close App");
-    people.AwaitGone(Side::Edge, "Allow it", ScreenLayer::App);
-    people.pair.Simulation().RunFor(10 * SECOND);
-    Assert::IsTrue(people.pair.HasSaid(Side::Edge, "impostor: closed"));
-    Assert::IsTrue(people.pair.HasSaid(Side::Edge, "program 1 did not run to its end"), L"it goes on after it was closed");
-    Assert::IsFalse(people.Sees(Side::Edge, "Allow it", ScreenLayer::App), L"a closed app shows something");
+    desk.PressLike(Side::Edge, "Close App");
+    desk.AwaitGone(Side::Edge, "Allow it", ScreenLayer::App);
+    desk.pair.Simulation().RunFor(10 * SECOND);
+    Assert::IsTrue(desk.pair.HasSaid(Side::Edge, "impostor: closed"));
+    Assert::IsTrue(desk.pair.HasSaid(Side::Edge, "program 1 did not run to its end"), L"it goes on after it was closed");
+    Assert::IsFalse(desk.Sees(Side::Edge, "Allow it", ScreenLayer::App), L"a closed app shows something");
   }
 
   TEST_METHOD(TheBackupIsMadeFromTheScreenAndItsNodeIsDropped)
   {
-    People people(11, People::WithStorageNode{});
+    Desk desk(11, Desk::WithStorageNode{});
     // The list on the left grows, and what is under it moves, until everything there is was read.
-    people.Await(Side::Center, "Runs on");
-    people.Press(Side::Center, "Your devices");
-    people.Await(Side::Center, "No backup was ever made");
-    people.Press(Side::Center, "Its backup");
+    desk.Await(Side::Center, "Runs on");
+    desk.Press(Side::Center, "Your devices");
+    desk.Await(Side::Center, "No backup was ever made");
+    desk.Press(Side::Center, "Its backup");
     // The node is off.
-    people.Press(Side::Center, "Back up now");
-    people.Await(Side::Center, "The last backup failed");
-    people.Await(Side::Center, "did not answer");
+    desk.Press(Side::Center, "Back up now");
+    desk.Await(Side::Center, "The last backup failed");
+    desk.Await(Side::Center, "did not answer");
     // It is switched on, and what is on it is the first backup.
-    people.pair.Launch(Side::Newcomer);
-    people.pair.Simulation().RunFor(20 * SECOND);
-    people.Press(Side::Center, "Back up now");
-    people.Await(Side::Center, "Last backup 2027-01-15");
-    people.AwaitGone(Side::Center, "The last backup failed");
+    desk.pair.Launch(Side::Newcomer);
+    desk.pair.Simulation().RunFor(20 * SECOND);
+    desk.Press(Side::Center, "Back up now");
+    desk.Await(Side::Center, "Last backup 2027-01-15");
+    desk.AwaitGone(Side::Center, "The last backup failed");
 
     // No is no.
-    people.Press(Side::Center, "Stop using it …");
-    people.Await(Side::Center, "Stop using a storage node?", ScreenLayer::Request);
-    people.Answer(Side::Center, "Not now");
-    people.AwaitGone(Side::Center, "Not now", ScreenLayer::Request);
-    Assert::IsTrue(people.Sees(Side::Center, "At 10.0.0.3:4300"));
-    people.Press(Side::Center, "Stop using it …");
-    people.Await(Side::Center, "Stop using a storage node?", ScreenLayer::Request);
-    people.Answer(Side::Center, "Stop using it");
-    people.Await(Side::Center, "This device has no storage node");
-    Assert::IsFalse(people.Sees(Side::Center, "Back up now"));
+    desk.Press(Side::Center, "Stop using it …");
+    desk.Await(Side::Center, "Stop using a storage node?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Not now");
+    desk.AwaitGone(Side::Center, "Not now", ScreenLayer::Request);
+    Assert::IsTrue(desk.Sees(Side::Center, "At 10.0.0.3:4300"));
+    desk.Press(Side::Center, "Stop using it …");
+    desk.Await(Side::Center, "Stop using a storage node?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Stop using it");
+    desk.Await(Side::Center, "This device has no storage node");
+    Assert::IsFalse(desk.Sees(Side::Center, "Back up now"));
   }
 
-  TEST_METHOD(AStorageNodeIsAddedByShortNumbers)
+  TEST_METHOD(ANodeAndADeviceAreIntroducedByPressingAtBoth)
   {
-    People people(12, People::OwnerAlone{});
-    // The node's person has no screen for it yet, so a stand-in asks for them.
-    Desk node;
-    people.pair.SetRuntime(
-      [&](Platform::Port& _port) -> std::unique_ptr<Platform::Program>
-      {
-        return std::make_unique<RuntimeOrScreen>(_port, [&](const Platform::Port& _asking, bool& /*outIsTestPackage*/)
-                                                 { return people.pair.IsRuntimeAt(Side::Newcomer, _asking) ? &node : nullptr; });
-      });
-    people.pair.Launch(Side::Newcomer);
-    people.pair.LaunchWithScreen(Side::Center);
-    people.pair.Launch(Side::Edge);
-    const auto atNode = [&]<class Result>(const Encoding::BackupRequest& _request, std::type_identity<Result> /*unused*/)
-    {
-      const auto asked = std::make_shared<Desk::Asked>(Desk::Asked{
-        .request = Encoding::OwnerAsks{.request = Held(Encoding::WriteOwnerRequest(
-                                         {.desk = Encoding::OwnerDesk::Backup, .body = Held(Encoding::WriteBackupRequest(_request))}))},
-        .answer = {}});
-      node.asked.push_back(asked);
-      Assert::IsTrue(people.pair.Simulation().RunUntil([&] { return asked->hasEnded; }, 60 * SECOND), L"the node did not answer");
-      const auto carried = std::get<Encoding::OwnerAnswered>(Held(Held(asked->answer).results));
-      return std::get<Result>(Held(Encoding::ReadBackupResult(Held(Encoding::ReadOwnerAnswer(carried.answer)).body)));
-    };
-    const auto typeAtNode = [&](std::uint32_t _code, std::optional<std::uint64_t> _room)
-    {
-      for (;;)
-      {
-        const auto typed = atNode(Encoding::AskTypeIntroductionCode{.code = _code, .roomBytes = _room},
-                                  std::type_identity<Encoding::IntroductionCodeTyped>{});
-        if (typed.verdict != Encoding::IntroductionVerdict::Waiting)
-        {
-          return typed;
-        }
-        people.pair.Simulation().RunFor(SECOND);
-      }
-    };
+    Desk desk(12, Desk::WithEmptyMachine{});
+    desk.Await(Side::Newcomer, "This machine is no device of yours yet");
+    desk.Await(Side::Center, "Runs on");
+    desk.Press(Side::Center, "Your devices");
+    desk.Press(Side::Center, "Its backup");
+    desk.Press(Side::Center, "Add a storage node");
+    desk.Press(Side::Newcomer, "Serve a device");
+    desk.Await(Side::Newcomer, "It is good for five minutes");
+    desk.Type(Side::Center, "10.0.0.3:4300");
+    desk.Press(Side::Center, "The number it shows");
+    desk.Type(Side::Center, desk.NumberAt(Side::Newcomer, 8));
+    desk.Press(Side::Center, "Ask it");
+    desk.Await(Side::Center, "Type this code at the storage node");
 
-    people.Await(Side::Center, "Runs on");
-    people.Press(Side::Center, "Your devices");
-    people.Await(Side::Center, "Its backup");
-    people.Press(Side::Center, "Its backup");
-    people.Press(Side::Center, "Add a storage node");
-    const std::uint32_t number = atNode(Encoding::AskOpenIntroduction{}, std::type_identity<Encoding::IntroductionIsOpen>{}).number;
-    people.Type(Side::Center, "10.0.0.3:4300");
-    people.Press(Side::Center, "The number it shows");
-    people.Type(Side::Center, std::format("{:08}", number));
-    people.Press(Side::Center, "Ask it");
-    people.Await(Side::Center, "Type this code at the storage node");
-    // The code is on the screen as six digits with a space in the middle.
-    std::optional<std::uint32_t> code;
-    for (const DescribedItem& item : people.pair.PictureAt(Side::Center)->Describe())
+    // A wrong code first, as one types them.
+    const std::string code = desk.NumberAt(Side::Center, 6);
+    const auto wrong = [](std::string _digits)
     {
-      for (std::size_t at = 0; at + 7 <= item.text.size(); ++at)
-      {
-        const std::string part = item.text.substr(at, 7);
-        const bool isCode = part[3] == ' ' && std::ranges::count_if(part, [](char _c) { return _c >= '0' && _c <= '9'; }) == 6 &&
-                            (at == 0 || item.text[at - 1] == '\n') && (at + 7 == item.text.size() || item.text[at + 7] == '\n');
-        code = isCode ? std::optional(static_cast<std::uint32_t>(std::stoul(part.substr(0, 3) + part.substr(4)))) : code;
-      }
-    }
-    Assert::IsTrue(typeAtNode(Held(code), std::nullopt).verdict == Encoding::IntroductionVerdict::Matches, L"the code did not match");
-    const std::uint32_t second = Held(typeAtNode(Held(code), std::uint64_t{64} << 20u).confirmation);
+      _digits.back() = _digits.back() == '0' ? '1' : '0';
+      return _digits;
+    };
+    desk.Press(Side::Newcomer, "The code, six digits");
+    desk.Type(Side::Newcomer, wrong(code));
+    desk.Press(Side::Newcomer, "Compare");
+    desk.Await(Side::Newcomer, "That code doesn’t match");
+    desk.Press(Side::Newcomer, "The code, six digits");
+    desk.Type(Side::Newcomer, code);
+    desk.Press(Side::Newcomer, "Compare");
+    desk.Await(Side::Newcomer, "To keep its backup here");
+    desk.Press(Side::Newcomer, "In gigabytes");
+    desk.Type(Side::Newcomer, "2");
+    desk.Press(Side::Newcomer, "Give it room");
+    desk.Await(Side::Newcomer, "Type this second number at the device");
+    const std::string second = desk.NumberAt(Side::Newcomer, 6);
 
-    people.Press(Side::Center, "The second number, six digits");
-    people.Type(Side::Center, std::format("{:06}", (second + 1) % 1'000'000));
-    people.Press(Side::Center, "Add it");
-    people.Await(Side::Center, "That is not the number the node shows");
-    people.Press(Side::Center, "The second number, six digits");
-    people.Type(Side::Center, std::format("{:06}", second));
-    people.Press(Side::Center, "Add it");
-    people.Await(Side::Center, "At 10.0.0.3:4300");
-    people.Await(Side::Center, "Last backup 2027-01-15");
+    desk.Press(Side::Center, "The second number, six digits");
+    desk.Type(Side::Center, wrong(second));
+    desk.Press(Side::Center, "Add it");
+    desk.Await(Side::Center, "That is not the number the node shows");
+    desk.Press(Side::Center, "The second number, six digits");
+    desk.Type(Side::Center, second);
+    desk.Press(Side::Center, "Add it");
+    desk.Await(Side::Center, "At 10.0.0.3:4300");
+    desk.Await(Side::Center, "Last backup 2027-01-15");
+
+    // The node goes on after its power was cut, and drops the device when its person says so.
+    desk.Press(Side::Newcomer, "Done");
+    desk.Await(Side::Newcomer, "Keeps its backup here, up to 2 GB");
+    desk.pair.CutPower(Side::Newcomer);
+    desk.pair.LaunchWithScreen(Side::Newcomer);
+    desk.Await(Side::Newcomer, "This machine is a storage node");
+    desk.Press(Side::Newcomer, "Stop serving it …");
+    desk.Await(Side::Newcomer, "Stop serving this machine?", ScreenLayer::Request);
+    desk.Answer(Side::Newcomer, "Stop serving it");
+    desk.Await(Side::Newcomer, "This machine is no device of yours yet");
+    desk.Press(Side::Center, "Back up now");
+    desk.Await(Side::Center, "The last backup failed");
   }
 
   TEST_METHOD(TheScreenComesBackWhenItsProcessEndsAndTheRuntimeShowsItAgain)
   {
-    People people(5);
-    people.CreateTask(Side::Center, "Water the plants");
-    Assert::IsTrue(people.pair.Crash(Side::Center, "Screen"));
-    people.Await(Side::Center, "Water the plants");
+    Desk desk(5);
+    desk.CreateTask(Side::Center, "Water the plants");
+    Assert::IsTrue(desk.pair.Crash(Side::Center, "Screen"));
+    desk.Await(Side::Center, "Water the plants");
   }
 };
 

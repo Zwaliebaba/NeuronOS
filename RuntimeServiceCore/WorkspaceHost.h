@@ -23,6 +23,7 @@
 #include "RuntimeServiceCore/AppFrame.h"
 #include "RuntimeServiceCore/CallBook.h"
 #include "RuntimeServiceCore/ObjectReader.h"
+#include "RuntimeServiceCore/MachineDesk.h"
 #include "RuntimeServiceCore/RootKeySigner.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
 #include "Views/QuestionView.h"
@@ -168,6 +169,7 @@ private:
 
   RootKeySigner* m_signer;
   CallBook m_calls;
+  MachineDesk m_machine;
   ObjectReader m_reader;
   Views::WorkspaceView m_view;
   AppFrame m_app;

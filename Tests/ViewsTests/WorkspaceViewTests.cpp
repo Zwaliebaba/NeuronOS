@@ -4,6 +4,7 @@
 #include "Platform/Input.h"
 #include "Tests/ViewsTests/Person.h"
 #include "Views/ShownWorkspace.h"
+#include "Views/SigningText.h"
 #include "Views/WorkspaceView.h"
 
 #include <algorithm>
@@ -404,6 +405,68 @@ public:
     seat.workspace.introduction->standing = {.stage = Encoding::NodeAskStage::Asking};
     seat.Press("Stop");
     static_cast<void>(seat.Wanted<Views::StopAddingWish>());
+  }
+
+  TEST_METHOD(AMachineThatIsNoDeviceServesOneByACode)
+  {
+    using Views::ServingStep;
+    Seat seat;
+    seat.workspace = Views::ShownWorkspace{};
+    seat.workspace.machine = Views::ShownMachine{};
+    std::string text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains("This machine is no device of yours yet"));
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Your devices").empty() && !text.contains("YOUR TASKS"), L"it has none of that");
+    seat.Press("Serve a device");
+    static_cast<void>(seat.Wanted<Views::OpenServingWish>());
+
+    seat.workspace.machine->serving = Views::ShownServing{.number = 1'234, .asked = {}};
+    Assert::IsTrue(TextIn(seat.Look()).contains("0000 1234"));
+    seat.Type("12 3456");
+    seat.Hit(Key::Enter);
+    Assert::AreEqual(std::uint32_t{123'456}, seat.Wanted<Views::TypeDeviceCodeWish>().code);
+
+    // What asked is shown before anybody says how much it gets, and what doesn't fit is said.
+    Views::ShownServing& serving = *seat.workspace.machine->serving;
+    serving.step = ServingStep::Asked;
+    serving.asked =
+      Encoding::IntroducedDevice{.keys = {}, .identity = Named(60), .use = Encoding::NodeRole::Checkpoint, .sameIdentity = {}};
+    text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains(Views::ShortWords(Named(60))) && text.contains("only which backup was the latest"));
+    Assert::IsTrue(text.contains("stores for no other device") && !text.contains("doesn’t name this device"));
+    serving.asked->sameIdentity = {Named(61)};
+    serving.asked->logSays = Encoding::HoldingWord::DoesNotName;
+    text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains(Views::MachineWords(Named(61))) && text.contains("doesn’t name this device"));
+    for (const std::string_view room : {"", "0", "1.5", "123456"})
+    {
+      seat.Press("In gigabytes");
+      seat.Type(room);
+      seat.Press("Give it room");
+      Assert::IsFalse(seat.view.TakeWish().has_value(), L"that is no amount");
+      seat.Press("In gigabytes");
+      static_cast<void>(
+        seat.view.Take(Encoding::KeyPressed{.key = static_cast<std::uint16_t>(Key::A), .hasControl = true}, seat.workspace));
+      seat.Hit(Key::Delete);
+    }
+    seat.Type("20");
+    seat.Press("Give it room");
+    Assert::AreEqual(std::uint64_t{20'000'000'000}, seat.Wanted<Views::GiveRoomWish>().roomBytes);
+    serving.step = ServingStep::Listed;
+    serving.confirmation = 42;
+    Assert::IsTrue(TextIn(seat.Look()).contains("000 042"));
+    seat.Press("Done");
+    static_cast<void>(seat.Wanted<Views::EndServingWish>());
+
+    seat.workspace.machine = Views::ShownMachine{
+      .served = {{.machine = Named(61), .identity = Named(60), .right = Encoding::MachineRight::Store, .roomBytes = 20'000'000'000}},
+      .serving = {}};
+    text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains("This machine is a storage node") && text.contains("up to 20 GB"));
+    seat.Press("Stop serving it …");
+    Assert::IsTrue(seat.Wanted<Views::StopServingWish>().machine == Named(61));
+    const Views::QuestionText question = Views::TextOfStopServing({.machine = Named(61)}, *seat.workspace.machine);
+    Assert::IsFalse(question.isSigned);
+    Assert::AreEqual(Views::LongWords(Named(61)), question.lines.front().text);
   }
 
   TEST_METHOD(AnAddressIsWrittenAsItIsTyped)

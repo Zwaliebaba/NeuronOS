@@ -147,6 +147,47 @@ struct ShownIntroduction
   bool operator==(const ShownIntroduction&) const = default;
 };
 
+/// A machine that this one stores for.
+struct ShownServed
+{
+  Crypto::Hash256 machine{};  // the name of its keys
+  Crypto::Hash256 identity{}; // whose backup it is, by that machine's word
+  Encoding::MachineRight right = Encoding::MachineRight::Store;
+  std::uint64_t roomBytes = 0;
+
+  bool operator==(const ShownServed&) const = default;
+};
+
+enum class ServingStep : std::uint8_t
+{
+  Number,  // the number is shown, and the code is to be typed
+  Waiting, // the code was typed before the device had sent what it is of
+  Asked,   // the code matched, and what asked is shown
+  Listed,  // it has its room, and the second number is shown
+  Ended,
+  Removed // refused: a removed device
+};
+
+/// A device that is being introduced to this machine (ADR-131).
+struct ShownServing
+{
+  ServingStep step = ServingStep::Number;
+  std::uint32_t number = 0; // eight digits
+  std::optional<Encoding::IntroducedDevice> asked;
+  std::uint32_t confirmation = 0; // six digits
+
+  bool operator==(const ShownServing&) const = default;
+};
+
+/// A machine that is no device of anyone's (ADR-125).
+struct ShownMachine
+{
+  std::vector<ShownServed> served;
+  std::optional<ShownServing> serving;
+
+  bool operator==(const ShownMachine&) const = default;
+};
+
 struct ShownWorkspace
 {
   bool isLoaded = false;                   // all that this device has of it was read once
@@ -159,6 +200,7 @@ struct ShownWorkspace
   std::vector<ShownState> states;    // of the workspace itself
   std::optional<ShownBackup> backup; // nothing until it was asked, and where this device keeps none
   std::optional<ShownIntroduction> introduction;
+  std::optional<ShownMachine> machine; // then there is nothing else
 
   bool operator==(const ShownWorkspace&) const = default;
 };
@@ -187,6 +229,11 @@ struct ShownWorkspace
 
 /// A storage node by its number: it has no name of yours.
 [[nodiscard]] std::string NodeWords(const Crypto::Hash256& _node) noexcept;
+/// How room is counted on the screen: in gigabytes as on a disk's box.
+inline constexpr std::uint64_t ROOM_UNIT_BYTES = 1'000'000'000;
+[[nodiscard]] std::string RoomWords(std::uint64_t _bytes) noexcept;
+/// Another machine by the number of its keys: there is no name of yours for it.
+[[nodiscard]] std::string MachineWords(const Crypto::Hash256& _machine) noexcept;
 /// As it is typed: "10.0.0.4:4400" or "[2001:db8:0:0:0:0:0:4]:4400".
 [[nodiscard]] std::string AddressWords(const Encoding::PeerAddress& _address) noexcept;
 /// Why a backup ended early, and what a person can do about it.
