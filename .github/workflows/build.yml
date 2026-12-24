@@ -107,8 +107,9 @@ jobs:
   windows:
     name: Debug|x64
     runs-on: windows-2025-vs2026
-    # The suites alone took 86 minutes on a slow runner on 2026-12-23.
-    timeout-minutes: 150
+    # The suites alone took 86 minutes on a slow runner on 2026-12-23, and more than 120 on 2026-12-24, with the
+    # demonstrator and the rehearsal still to come.
+    timeout-minutes: 210
 
     env:
       CONFIGURATION: Debug
