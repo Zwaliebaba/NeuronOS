@@ -1,0 +1,25 @@
+name: Rehearse TryKeyChip
+# Temporary, on this branch only: runs Build/TryKeyChip.py on real Windows. Never merged.
+on:
+  push:
+    branches: [claude/project-thread-k42gmc]
+permissions:
+  contents: read
+jobs:
+  rehearse:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025-vs2026, windows-11-vs2026-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rehearse with software keys
+        run: python Build\TryKeyChip.py --rehearse
+      - name: Try this runner's TPM, if it has one
+        if: always()
+        run: |
+          python Build\TryKeyChip.py
+          Write-Host "exit code $LASTEXITCODE"
+          exit 0
