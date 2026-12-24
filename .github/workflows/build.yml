@@ -214,7 +214,7 @@ jobs:
       - name: Make the two-machine package for ARM64 too
         shell: pwsh
         run: |
-          msbuild $env:SOLUTION "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Tools\Fixture;Tools\StandIn;Tools\SigningRuntime" `
+          msbuild $env:SOLUTION "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Tools\Fixture;Tools\StandIn;Tools\SigningRuntime;Screen" `
             /p:Configuration=$env:CONFIGURATION /p:Platform=ARM64 /m /nologo /v:minimal /warnaserror
           if ($LASTEXITCODE -ne 0) { throw "the ARM64 programs did not build." }
           python Build\PrepareInstallations.py --arm64
