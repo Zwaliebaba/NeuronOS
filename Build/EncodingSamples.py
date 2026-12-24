@@ -272,6 +272,8 @@ def task_records():
     ("StopHosting", "TaskRequest", VERSION + u8(4) + name(0x91) + name(0x92)),
     ("MarkSensitive", "TaskRequest", VERSION + u8(5) + name(0x93)),
     ("AskTasks", "TaskRequest", VERSION + u8(6) + listed([name(0x93), name(0x98)])),
+    ("AskWhatRestsOnAKey", "TaskRequest", VERSION + u8(7) + optional(root_key)),
+    ("AskWhatRestsOnNone", "TaskRequest", VERSION + u8(7) + u8(0)),
     ("ApprovalDrafted", "TaskAnswer", VERSION + u8(1) + sized(b"\x01\x02\x03")),
     ("ApprovalGiven", "TaskAnswer", VERSION + u8(2) + name(0x95)),
     ("ObjectHosted", "TaskAnswer", VERSION + u8(3) + name(0x97)),
@@ -280,6 +282,10 @@ def task_records():
     ("TasksKnown", "TaskAnswer", VERSION + u8(6) + listed([name(0x93) + u8(0) + u8(1), name(0x98) + u8(1) + u8(0)])
      + listed([name(0x97) + name(0x93) + name(0x91) + name(0x92) + optional(name(0x95)) + u64(START + HOUR),
                name(0x99) + name(0x98) + name(0x94) + name(0x11) + u8(0) + u64(START + HOUR)])),
+    ("WhatRestsOn", "TaskAnswer", VERSION + u8(7)
+     + listed([name(0x95) + name(0x93) + u8(1) + allow_hosting(), name(0x96) + name(0x98) + u8(2),
+               name(0x97) + name(0x98) + u8(3) + allow_spending()]) + u32(5)
+     + listed([name(0x97) + name(0x93) + name(0x91) + name(0x92) + optional(name(0x95)) + u64(START + HOUR)]) + u32(1)),
   ]
 
 

@@ -158,8 +158,10 @@
     <ClCompile Include="PlacementParts.cpp" />
     <ClCompile Include="QuestionView.cpp" />
     <ClCompile Include="RecoveryKeyPage.cpp" />
+    <ClCompile Include="RootKeyPage.cpp" />
     <ClCompile Include="ShownWorkspace.cpp" />
     <ClCompile Include="SigningText.cpp" />
+    <ClCompile Include="WhatStops.cpp" />
     <ClCompile Include="WorkspaceView.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -168,9 +170,11 @@
     <ClInclude Include="NameWords.h" />
     <ClInclude Include="PageParts.h" />
     <ClInclude Include="QuestionView.h" />
+    <ClInclude Include="ShownKeyStep.h" />
     <ClInclude Include="ShownWorkspace.h" />
     <ClInclude Include="ShownPackage.h" />
     <ClInclude Include="SigningText.h" />
+    <ClInclude Include="WhatStops.h" />
     <ClInclude Include="WorkspaceView.h" />
   </ItemGroup>
   <ItemGroup>

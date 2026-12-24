@@ -379,7 +379,7 @@ std::expected<void, Refusal> Authority::JudgeHosting(const Encoding::HostingDeci
 {
   // What an approval allows, and what was withdrawn, is for now alone. Whether a change counts is judged alike on every
   // device whatever it has learned since, so there neither is looked at.
-  if (_basis == Basis::Now && _decision.renewalOf)
+  if (_basis != Basis::LogAlone && _decision.renewalOf)
   {
     // The first one says when you decided it, and so which withdrawals end it.
     const Encoding::HostingDecision* first = m_credentials.FindHostingDecision(*_decision.renewalOf);
@@ -392,7 +392,7 @@ std::expected<void, Refusal> Authority::JudgeHosting(const Encoding::HostingDeci
       return Refuse(Refusal::Invalid);
     }
   }
-  if (_basis == Basis::Now && m_credentials.IsEnded(_decision))
+  if (_basis != Basis::LogAlone && m_credentials.IsEnded(_decision))
   {
     return Refuse(Refusal::Revoked);
   }
@@ -402,7 +402,7 @@ std::expected<void, Refusal> Authority::JudgeHosting(const Encoding::HostingDeci
   {
     return issued;
   }
-  if (_basis == Basis::Now && !m_log.IsAccepted(_decision.host))
+  if (_basis != Basis::LogAlone && !m_log.IsAccepted(_decision.host))
   {
     return Refuse(Refusal::Revoked);
   }
@@ -430,10 +430,10 @@ std::expected<void, Refusal> Authority::JudgeHosting(const Encoding::HostingDeci
   {
     return Refuse(Refusal::Invalid);
   }
-  return _basis == Basis::Now ? CheckWhatItRestsOn(_decision) : std::expected<void, Refusal>{};
+  return _basis != Basis::LogAlone ? CheckWhatItRestsOn(_decision, _basis) : std::expected<void, Refusal>{};
 }
 
-std::expected<void, Refusal> Authority::CheckWhatItRestsOn(const Encoding::HostingDecision& _decision) const noexcept
+std::expected<void, Refusal> Authority::CheckWhatItRestsOn(const Encoding::HostingDecision& _decision, Basis _basis) const noexcept
 {
   // Which of your machines hosts is known from the events a root key signed, and not from anything the decision says.
   const Encoding::AddDevice* host = m_log.FindDevice(_decision.host);
@@ -473,7 +473,7 @@ std::expected<void, Refusal> Authority::CheckWhatItRestsOn(const Encoding::Hosti
     // An approval of something else, such as spending, lets nothing be hosted.
     return Refuse(Refusal::NotApproved);
   }
-  return CheckApproval(*_decision.approval);
+  return JudgeApproval(*approval, _basis);
 }
 
 std::expected<void, Refusal> Authority::CheckApproval(const Crypto::Hash256& _approval) const noexcept
@@ -487,6 +487,21 @@ std::expected<void, Refusal> Authority::CheckApproval(const Crypto::Hash256& _ap
 }
 
 std::expected<void, Refusal> Authority::CheckApproval(const Encoding::Approval& _approval) const noexcept
+{
+  return JudgeApproval(_approval, Basis::Now);
+}
+
+std::expected<void, Refusal> Authority::CountsButForItsKey(const Encoding::Approval& _approval) const noexcept
+{
+  return JudgeApproval(_approval, Basis::NowByAnyRootKey);
+}
+
+std::expected<void, Refusal> Authority::CountsButForItsKey(const Encoding::HostingDecision& _decision) const noexcept
+{
+  return JudgeHosting(_decision, Basis::NowByAnyRootKey);
+}
+
+std::expected<void, Refusal> Authority::JudgeApproval(const Encoding::Approval& _approval, Basis _basis) const noexcept
 {
   if (m_credentials.IsEnded(_approval))
   {
@@ -502,8 +517,7 @@ std::expected<void, Refusal> Authority::CheckApproval(const Encoding::Approval& 
   {
     return Refuse(Refusal::Invalid);
   }
-  if (const auto issued = CheckIssued(_approval.signer, _approval.position, _approval.issuedAtNanoseconds, endNanoseconds, Basis::Now);
-      !issued)
+  if (const auto issued = CheckIssued(_approval.signer, _approval.position, _approval.issuedAtNanoseconds, endNanoseconds, _basis); !issued)
   {
     return issued;
   }
@@ -512,7 +526,8 @@ std::expected<void, Refusal> Authority::CheckApproval(const Encoding::Approval& 
   {
     return Refuse(Refusal::NotHeld);
   }
-  if (!IsApproverInForce(m_log.Judged(), _approval.approvedBy) || !m_log.AreAlgorithmsAccepted(*rootKey))
+  if (_basis != Basis::NowByAnyRootKey &&
+      (!IsApproverInForce(m_log.Judged(), _approval.approvedBy) || !m_log.AreAlgorithmsAccepted(*rootKey)))
   {
     return Refuse(Refusal::Revoked);
   }

@@ -30,6 +30,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <optional>
 #include <span>
 #include <sstream>
@@ -50,6 +51,77 @@ using Encoding::ScreenLayer;
 using ScreenCore::DescribedItem;
 
 constexpr std::uint64_t SEEN_NANOSECONDS_MAX = 90 * SECOND;
+
+/// The fixture's root keys, on security keys that wait for a touch where a test says so.
+class TouchedKeys final : public RuntimeServiceCore::RootKeys
+{
+public:
+  explicit TouchedKeys(FixtureCore::FixtureSeed _seed)
+    : m_keys(_seed)
+  {
+  }
+
+  [[nodiscard]] std::vector<Crypto::Hash256> Keys() const noexcept override
+  {
+    return m_keys.Keys();
+  }
+  [[nodiscard]] bool IsStandIn() const noexcept override
+  {
+    return true;
+  }
+  void Make(OnMade _onProgress) noexcept override
+  {
+    if (isWaiting)
+    {
+      _onProgress({.stage = Views::RootKeyStage::Touch, .step = 1, .stepCount = 2}, nullptr);
+    }
+    Begin([this, _onProgress] { m_keys.Make(_onProgress); });
+  }
+  void Sign(const Crypto::Hash256& _rootKey, RuntimeServiceCore::SignedKind _kind, std::span<const std::uint8_t> _record,
+            OnSigned _onProgress) noexcept override
+  {
+    Begin([this, _rootKey, _kind, record = std::vector(_record.begin(), _record.end()), _onProgress]
+          { m_keys.Sign(_rootKey, _kind, record, _onProgress); });
+  }
+  void GoOn() noexcept override {}
+  void GiveUp() noexcept override
+  {
+    // It is not dropped: a key that is touched after all must do nothing any more.
+  }
+  [[nodiscard]] std::optional<RuntimeServiceCore::LockSecret> SecretOfLock(const Crypto::Hash256& _rootKey,
+                                                                           const Crypto::Hash256& _salt) noexcept override
+  {
+    return m_keys.SecretOfLock(_rootKey, _salt);
+  }
+  [[nodiscard]] std::optional<RuntimeServiceCore::LockSecret> SecretForNewLock(const Crypto::Hash256& _rootKey) noexcept override
+  {
+    return m_keys.SecretForNewLock(_rootKey);
+  }
+
+  void Touch()
+  {
+    Assert::IsTrue(static_cast<bool>(m_pending), L"nothing waits for a key");
+    std::exchange(m_pending, {})();
+  }
+
+  bool isWaiting = false;
+
+private:
+  void Begin(std::function<void()> _do)
+  {
+    if (isWaiting)
+    {
+      m_pending = std::move(_do);
+    }
+    else
+    {
+      _do();
+    }
+  }
+
+  FixtureCore::FixtureRootKeys m_keys;
+  std::function<void()> m_pending;
+};
 
 /// Two devices of yours with a screen, and on both the view, if there is one.
 FixtureCore::FixtureState TwoHomesWith(std::span<const std::uint8_t> _view)
@@ -524,6 +596,14 @@ struct Desk
       });
     pair.Simulation().RunFor(200 * MILLISECOND);
   }
+  /// Presses the last of several buttons with exactly these words.
+  void PressLast(Side _side, std::string_view _words)
+  {
+    const auto seen = Seen(_side, _words);
+    Assert::IsFalse(seen.empty(), L"there is no such button");
+    const Drawing::PixelRectangle& box = seen.back().visible;
+    PressAt(_side, (box.left + box.right) / 2, (box.top + box.bottom) / 2);
+  }
   /// Presses the first button whose words begin like this, whatever it goes on with.
   void PressLike(Side _side, std::string_view _start)
   {
@@ -573,11 +653,11 @@ struct Desk
     Await(_side, "An app is here and waits for you");
     pair.Simulation().RunFor(3 * SECOND);
   }
-  void Agree(Side _side, std::string_view _title, std::string_view _button)
+  void Agree(Side _side, std::string_view _title, std::string_view _button, std::string_view _then = "It was brought in.")
   {
     Await(_side, _title, ScreenLayer::Request);
     Answer(_side, _button);
-    Await(_side, "It was brought in.");
+    Await(_side, _then);
   }
   void BringInNextHello(Side _side, std::uint64_t _version)
   {
@@ -635,7 +715,7 @@ struct Desk
     Await(Side::Center, "Made at the new one");
   }
 
-  FixtureCore::FixtureRootKeys keys;
+  TouchedKeys keys;
   SimulatedPair pair;
 };
 
@@ -1277,6 +1357,107 @@ public:
     desk.Await(Side::Center, "Open the recovery key?", ScreenLayer::Request);
     desk.Answer(Side::Center, "Open it");
     desk.Await(Side::Center, "It is open on this device now");
+  }
+
+  TEST_METHOD(ARootKeyIsReplacedAndWhatStoppedWaitsOnEachThingUntilItIsApprovedAgain)
+  {
+    const Crypto::Hash256 one = FixtureCore::RootKeyName(1, FixtureCore::FixtureRootKey::One).value_or(Crypto::Hash256{});
+    const Crypto::Hash256 two = FixtureCore::RootKeyName(1, FixtureCore::FixtureRootKey::Two).value_or(Crypto::Hash256{});
+    const Crypto::Hash256 three = FixtureCore::RootKeyName(1, FixtureCore::FixtureRootKey::Three).value_or(Crypto::Hash256{});
+    Desk desk(41, Desk::WithNode{});
+    desk.Await(Side::Center, "Runs on Node");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    desk.Press(Side::Center, "Change the goal");
+    desk.Type(Side::Center, "Count the votes");
+    desk.Press(Side::Center, "Save");
+    desk.AwaitGone(Side::Center, "Save");
+    desk.Await(Side::Center, "Count the votes");
+    // An object at the node by an approval, and a task that is not sensitive, both by the first root key.
+    desk.Press(Side::Center, "Mark sensitive …");
+    desk.Agree(Side::Center, "Mark a task as sensitive?", "Mark it sensitive", "Let Node");
+    desk.PressLike(Side::Center, "Let Node");
+    desk.Agree(Side::Center, "Let a node work on a sensitive task?", "Allow it", "as you approved");
+    desk.CreateTask(Side::Center, "Paint the fence");
+    desk.Press(Side::Center, "Paint the fence");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Center, "Mark not sensitive …");
+    desk.Agree(Side::Center, "Mark a task as not sensitive?", "Mark it not sensitive", "Mark sensitive …");
+
+    desk.Press(Side::Center, "Your devices");
+    desk.Press(Side::Center, "Replace it …");
+    desk.Await(Side::Center, "THE NEW KEY");
+    if (!desk.Sees(Side::Center, Views::LongWords(one)))
+    {
+      desk.PressLast(Side::Center, "Back");
+      desk.Await(Side::Center, "ROOT KEYS THAT COUNT");
+      desk.PressLast(Side::Center, "Replace it …");
+      desk.Await(Side::Center, Views::LongWords(one));
+    }
+    desk.Await(Side::Center, "1 task is sensitive again");
+    desk.Await(Side::Center, "1 object that a node may run by your approval");
+
+    // Looking for the key takes as long as it takes, and what is given up does nothing, also when it is touched later.
+    desk.keys.isWaiting = true;
+    desk.Press(Side::Center, "Make the new key");
+    desk.Await(Side::Center, "This is step 1 of 2.");
+    desk.keys.Touch();
+    desk.Await(Side::Center, "Replace one of your root keys?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Not now");
+    desk.AwaitGone(Side::Center, "Not now", ScreenLayer::Request);
+    desk.Press(Side::Center, "Replace the old key …");
+    desk.Await(Side::Center, "Replace one of your root keys?", ScreenLayer::Request);
+    Assert::IsTrue(desk.Sees(Side::Center, Views::LongWords(three), ScreenLayer::Request));
+    desk.Answer(Side::Center, "Replace it");
+    desk.Await(Side::Center, "Put in the security key that holds your root key " + Views::ShortWords(two));
+    desk.Press(Side::Center, "Give it up");
+    desk.Await(Side::Center, "No key was touched");
+    desk.keys.Touch();
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    Assert::IsTrue(desk.Sees(Side::Center, "WHAT STOPS WITH IT"), L"a key that was given up signed after all");
+    desk.Press(Side::Center, "Replace the old key …");
+    desk.Await(Side::Center, "Replace one of your root keys?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Replace it");
+    desk.Await(Side::Center, "Give it up");
+    desk.keys.Touch();
+    desk.Await(Side::Center, "This key counts no more");
+    desk.keys.isWaiting = false;
+
+    // The page says what is not finished: the lock for the new key, and the two that wait.
+    desk.Await(Side::Center, "1 task is sensitive again");
+    desk.Await(Side::Center, "1 object that a node may run by your approval");
+    desk.Await(Side::Center, "has no lock for 1 of your root keys");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Center, "Make the lock");
+    desk.Press(Side::Center, "Open it with this key …"); // the one that stayed: the new one has none
+    desk.Agree(Side::Center, "Open the recovery key?", "Open it", "It is open on this device now");
+    desk.Press(Side::Center, "Lock it for this key …");
+    desk.Agree(Side::Center, "Lock the recovery key", "Lock it", "Locked for that root key too");
+    desk.AwaitGone(Side::Center, "Has no lock");
+
+    // Each thing that stopped says so itself. One is approved again, with a key that counts, and the other is let be.
+    desk.Press(Side::Center, "Paint the fence");
+    desk.Await(Side::Center, "Sensitive again: waiting for your approval");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.keys.isWaiting = true;
+    desk.Press(Side::Center, "Mark not sensitive …");
+    desk.Agree(Side::Center, "Mark a task as not sensitive?", "Mark it not sensitive", "holds your root key " + Views::ShortWords(two));
+    // That one is at home, and this one is here.
+    desk.Press(Side::Center, "I have the other one here");
+    desk.Await(Side::Center, "your other root key signs from now on");
+    desk.keys.Touch();
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Center, "Mark not sensitive …");
+    desk.Agree(Side::Center, "Mark a task as not sensitive?", "Mark it not sensitive", "holds your root key " + Views::ShortWords(three));
+    desk.keys.Touch();
+    desk.keys.isWaiting = false;
+    desk.AwaitGone(Side::Center, "waiting for your approval");
+    desk.Press(Side::Center, "Count the votes");
+    desk.Await(Side::Center, "Stopped on Node");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.PressLike(Side::Center, "Leave it stopped on");
+    desk.Await(Side::Center, "Stop a device from running an object?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Stop it");
+    desk.AwaitGone(Side::Center, "Stopped on Node");
   }
 
   TEST_METHOD(AnAppIsBroughtInByPressingAndGoesBackToTheVersionBefore)

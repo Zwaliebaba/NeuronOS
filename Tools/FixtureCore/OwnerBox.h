@@ -13,7 +13,7 @@
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/ServiceParts.h"
 #include "Platform/Port.h"
-#include "RuntimeServiceCore/RootKeySigner.h"
+#include "RuntimeServiceCore/RootKeys.h"
 #include "Tools/FixtureCore/FixtureFault.h"
 #include "Tools/FixtureCore/FixtureKeys.h"
 
@@ -41,33 +41,41 @@ struct OwnerBoxes
 [[nodiscard]] std::expected<OwnerBoxes, FixtureFault>
 ExchangeOwnerBoxes(Platform::Port& _port, std::span<const std::vector<std::uint8_t>> _requests, std::uint64_t _timeoutNanoseconds) noexcept;
 
-/// Which of a fixture's two root keys.
+/// Which of a fixture's two root keys, or the one that can take the place of either.
 enum class FixtureRootKey : std::uint8_t
 {
   One,
-  Two
+  Two,
+  Three
 };
 
 /// The name of a fixture's root key, as a request to prepare an event states it.
 [[nodiscard]] std::expected<Crypto::Hash256, FixtureFault> RootKeyName(FixtureSeed _seed, FixtureRootKey _key) noexcept;
 
-/// The software root keys of a fixture as what signs when the person at a screen says yes (ADR-107), for a test.
-class FixtureRootKeys final : public RuntimeServiceCore::RootKeySigner
+/// The software root keys of a fixture as what signs when the person at a screen says yes (ADR-107), for a test. They
+/// answer before the call returns. The third is made once, and is there from then on.
+class FixtureRootKeys final : public RuntimeServiceCore::RootKeys
 {
 public:
   explicit FixtureRootKeys(FixtureSeed _seed) noexcept;
 
   [[nodiscard]] std::vector<Crypto::Hash256> Keys() const noexcept override;
   [[nodiscard]] bool IsStandIn() const noexcept override;
-  [[nodiscard]] std::optional<std::vector<std::uint8_t>> Sign(const Crypto::Hash256& _rootKey,
-                                                              const Crypto::Hash256& _subject) noexcept override;
+  void Make(OnMade _onProgress) noexcept override;
+  void Sign(const Crypto::Hash256& _rootKey, RuntimeServiceCore::SignedKind _kind, std::span<const std::uint8_t> _record,
+            OnSigned _onProgress) noexcept override;
+  void GoOn() noexcept override;
+  void GiveUp() noexcept override;
   /// The fixture's own locks open with these, and so do those made here. Neither secret nor salt is random.
   [[nodiscard]] std::optional<RuntimeServiceCore::LockSecret> SecretOfLock(const Crypto::Hash256& _rootKey,
                                                                            const Crypto::Hash256& _salt) noexcept override;
   [[nodiscard]] std::optional<RuntimeServiceCore::LockSecret> SecretForNewLock(const Crypto::Hash256& _rootKey) noexcept override;
 
 private:
+  [[nodiscard]] std::optional<FixtureRootKey> Find(const Crypto::Hash256& _rootKey) const noexcept;
+
   FixtureSeed m_seed;
+  bool m_isThirdMade = false;
   std::uint32_t m_madeCount = 0;
 };
 

@@ -32,6 +32,9 @@ inline constexpr std::size_t HOSTING_STOPPED_MAX = 1024;
 /// So many tasks one question may name, and so many hosting decisions its answer lists.
 inline constexpr std::size_t ASKED_TASKS_MAX = 1024;
 inline constexpr std::size_t KNOWN_HOSTINGS_MAX = 16384;
+/// What an answer names of what rests on a root key. It also says how many there are.
+inline constexpr std::size_t RESTING_APPROVALS_MAX = 512;
+inline constexpr std::size_t RESTING_HOSTINGS_MAX = 4096;
 
 /// The exact approval a root key is to sign, which is given back and kept nowhere.
 struct DraftApproval
@@ -89,7 +92,16 @@ struct AskTasks
   bool operator==(const AskTasks&) const = default;
 };
 
-using TaskRequest = std::variant<DraftApproval, GiveApproval, HostObject, StopHosting, MarkSensitive, AskTasks>;
+/// What rests on a root key alone, as far as this device has heard: what stops when the key is replaced. Without a key, it
+/// is asked of every root key that counts no more, and is then what waits for another approval. It changes nothing.
+struct AskWhatRestsOn
+{
+  std::optional<Crypto::Hash256> rootKey;
+
+  bool operator==(const AskWhatRestsOn&) const = default;
+};
+
+using TaskRequest = std::variant<DraftApproval, GiveApproval, HostObject, StopHosting, MarkSensitive, AskTasks, AskWhatRestsOn>;
 
 struct ApprovalDrafted
 {
@@ -152,8 +164,26 @@ struct TasksKnown
   bool operator==(const TasksKnown&) const = default;
 };
 
+struct RestingApproval
+{
+  Crypto::Hash256 approval{};
+  Crypto::Hash256 task{};
+  ApprovalBody body;
+
+  bool operator==(const RestingApproval&) const = default;
+};
+struct WhatRestsOn
+{
+  std::vector<RestingApproval> approvals; // in ascending order of their names, as many as there is room for
+  std::uint32_t approvalCount = 0;        // of all there are
+  std::vector<KnownHosting> hostings;     // that go by one of those approvals and by nothing else, in the same way
+  std::uint32_t hostingCount = 0;
+
+  bool operator==(const WhatRestsOn&) const = default;
+};
+
 /// One for each request, in the same order.
-using TaskAnswer = std::variant<ApprovalDrafted, ApprovalGiven, ObjectHosted, HostingStopped, TaskMarkedSensitive, TasksKnown>;
+using TaskAnswer = std::variant<ApprovalDrafted, ApprovalGiven, ObjectHosted, HostingStopped, TaskMarkedSensitive, TasksKnown, WhatRestsOn>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteTaskRequest(const TaskRequest& _request) noexcept;
 [[nodiscard]] std::expected<TaskRequest, EncodingFault> ReadTaskRequest(std::span<const std::uint8_t> _bytes) noexcept;

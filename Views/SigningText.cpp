@@ -6,6 +6,7 @@
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
 #include "Views/NameWords.h"
+#include "Views/WhatStops.h"
 
 #include <algorithm>
 #include <string_view>
@@ -186,7 +187,7 @@ void AddDevice(QuestionText& _text, std::string_view _label, const Crypto::Hash2
   AddThing(_text, _label, KnownAs(_workspace, _device), what, DEVICES, NamedThings(_workspace, true));
 }
 
-void AddTask(QuestionText& _text, const Crypto::Hash256& _task, const ShownWorkspace& _workspace) noexcept
+void AddTask(QuestionText& _text, const Crypto::Hash256& _task, const ShownWorkspace& _workspace, std::string_view _label = "Task") noexcept
 {
   Known known{.thing = _task, .names = {}};
   std::vector<Known> others;
@@ -201,10 +202,11 @@ void AddTask(QuestionText& _text, const Crypto::Hash256& _task, const ShownWorks
   const std::string_view what = FindTask(_workspace, _task) == nullptr ? "New: not in your workspace"
                                 : known.names.size() > 1               ? "Task, with goals that your devices wrote apart"
                                                                        : "Task in your workspace";
-  AddThing(_text, "Task", known, what, TASKS, others);
+  AddThing(_text, _label, known, what, TASKS, others);
 }
 
-void AddObject(QuestionText& _text, std::string_view _label, const Crypto::Hash256& _object, const ShownWorkspace& _workspace) noexcept
+void AddObject(QuestionText& _text, std::string_view _label, const Crypto::Hash256& _object, const ShownWorkspace& _workspace,
+               std::string_view _more = {}) noexcept
 {
   // What it is and where it belongs. Nothing here knows since when: a change carries no time that can be believed.
   std::string what = "New: in no task of yours";
@@ -217,7 +219,56 @@ void AddObject(QuestionText& _text, std::string_view _label, const Crypto::Hash2
       break;
     }
   }
-  AddThing(_text, _label, KnownAs(_workspace, _object), what, OBJECTS, NamedThings(_workspace, false));
+  AddThing(_text, _label, KnownAs(_workspace, _object), what + std::string(_more), OBJECTS, NamedThings(_workspace, false));
+}
+
+/// So many of each kind that stops are named in a question. The page it was asked from has more of them.
+constexpr std::size_t STOPPING_NAMED_MAX = 8;
+
+/// What ends with a root key, as the broker found it. The event itself names none of it, and no list is ever whole: what
+/// another device was told lately may not be here yet.
+void AddWhatStops(QuestionText& _text, const WhatStops& _stops, const ShownWorkspace& _workspace) noexcept
+{
+  _text.lines.push_back({.label = "What only it approved",
+                         .text = _stops.IsNothing()
+                                   ? "Nothing that this device has heard of"
+                                   : "Stops, and waits until you approve it again. This is what this device has heard of:"});
+  const auto add = [&_text](std::size_t _count, std::string_view _label, std::string_view _more, const auto& _addOne)
+  {
+    for (std::size_t index = 0; index < std::min(_count, STOPPING_NAMED_MAX); ++index)
+    {
+      _addOne(index);
+    }
+    if (_count > STOPPING_NAMED_MAX)
+    {
+      _text.lines.push_back(
+        {.label = std::string(_label), .text = Filled("And {} {}", {std::to_string(_count - STOPPING_NAMED_MAX), _more})});
+    }
+  };
+  add(_stops.tasks.size(), "Sensitive again", "more tasks",
+      [&](std::size_t _index) { AddTask(_text, _stops.tasks[_index], _workspace, "Sensitive again"); });
+  add(_stops.runs.size(), "May not run any more", "more objects on nodes",
+      [&](std::size_t _index)
+      {
+        const StoppingRun& run = _stops.runs[_index];
+        AddObject(_text, "May not run any more", run.object, _workspace,
+                  Filled(run.isHosted ? ", on {}" : ", on {}, where it does not run now", {DeviceWords(_workspace, run.host)}));
+      });
+  add(_stops.amounts.size(), "May not be spent any more", "more amounts",
+      [&](std::size_t _index)
+      {
+        const StoppingAmount& amount = _stops.amounts[_index];
+        const ShownTask* const task = FindTask(_workspace, amount.task);
+        _text.lines.push_back(
+          {.label = "May not be spent any more",
+           .text = Filled("{}\nIn {}\n{}", {AmountWords(amount.spending, _workspace),
+                                            task != nullptr && !task->goals.empty() ? QuotedStart(task->goals.front()) : TASKS.unnamed,
+                                            LongWords(amount.task)})});
+      });
+  if (_stops.unlistedCount != 0)
+  {
+    AddWarning(_text, Filled("{} more things stop that there was no room to list.", {std::to_string(_stops.unlistedCount)}));
+  }
 }
 
 [[nodiscard]] QuestionLine KeyLine(const Crypto::Hash256& _rootKey) noexcept
@@ -278,7 +329,8 @@ AcceptedWords(const std::variant<Encoding::AcceptNothing, Encoding::AcceptEveryt
 
 /// Puts what an event does into the question. False if it is an event that is not asked for on a screen yet: an identity's
 /// first one, a suspension, the switch to new root keys, the accepted algorithms and the recovery key.
-[[nodiscard]] bool SayEvent(QuestionText& _text, const Encoding::KeyEvent& _event, const ShownWorkspace& _workspace) noexcept
+[[nodiscard]] bool SayEvent(QuestionText& _text, const Encoding::KeyEvent& _event, const ShownWorkspace& _workspace,
+                            const Encoding::WhatRestsOn* _resting) noexcept
 {
   if (const auto* added = std::get_if<Encoding::AddDevice>(&_event.body))
   {
@@ -325,13 +377,14 @@ AcceptedWords(const std::variant<Encoding::AcceptNothing, Encoding::AcceptEveryt
     _text.approveLabel = "Let it take over";
     return true;
   }
-  if (const auto* replace = std::get_if<Encoding::ReplaceRootKey>(&_event.body))
+  if (const auto* replace = std::get_if<Encoding::ReplaceRootKey>(&_event.body); replace != nullptr && _resting != nullptr)
   {
     _text.title = "Replace one of your root keys?";
-    _text.lines = {{.label = "This key stops counting", .text = LongWords(replace->removedKey)},
-                   {.label = "What it approved", .text = "Ends with it"}};
+    _text.lines = {{.label = "This key stops counting", .text = LongWords(replace->removedKey)}};
     _text.approveLabel = "Replace it";
-    return AddKeyLine(_text, "This key counts from now on", replace->addedKey);
+    const bool isKey = AddKeyLine(_text, "This key counts from now on", replace->addedKey);
+    AddWhatStops(_text, WhatStopsOf(*_resting), _workspace);
+    return isKey;
   }
   if (const auto* lower = std::get_if<Encoding::LowerTimeFloor>(&_event.body))
   {
@@ -354,7 +407,7 @@ AcceptedWords(const std::variant<Encoding::AcceptNothing, Encoding::AcceptEveryt
 } // namespace
 
 std::optional<QuestionText> TextOfKeyEvent(std::span<const std::uint8_t> _event, const Crypto::Hash256& _rootKey,
-                                           const ShownWorkspace& _workspace) noexcept
+                                           const ShownWorkspace& _workspace, const Encoding::WhatRestsOn* _resting) noexcept
 {
   const auto event = Encoding::ReadKeyEvent(_event);
   if (!event)
@@ -363,7 +416,7 @@ std::optional<QuestionText> TextOfKeyEvent(std::span<const std::uint8_t> _event,
   }
   QuestionText text;
   text.isSigned = true;
-  if (!SayEvent(text, *event, _workspace))
+  if (!SayEvent(text, *event, _workspace, _resting))
   {
     return std::nullopt;
   }

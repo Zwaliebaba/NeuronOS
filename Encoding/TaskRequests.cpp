@@ -74,6 +74,32 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                    EncodingFault::NotInOrder);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskWhatRestsOn>& _asked) noexcept
+{
+  _archive.Optional(_asked.rootKey, [&_archive](auto& _key) { DescribeName(_archive, _key); });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<RestingApproval>& _resting) noexcept
+{
+  DescribeName(_archive, _resting.approval);
+  DescribeName(_archive, _resting.task);
+  DescribeChoice(_archive, _resting.body);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<WhatRestsOn>& _resting) noexcept
+{
+  _archive.List(_resting.approvals, 0, RESTING_APPROVALS_MAX, [&_archive](auto& _approval) { Describe(_archive, _approval); });
+  _archive.U32(_resting.approvalCount);
+  _archive.List(_resting.hostings, 0, RESTING_HOSTINGS_MAX, [&_archive](auto& _hosting) { Describe(_archive, _hosting); });
+  _archive.U32(_resting.hostingCount);
+  const auto isOutOfOrder = [](const Crypto::Hash256& _one, const Crypto::Hash256& _next) { return _one >= _next; };
+  _archive.Require(std::ranges::adjacent_find(_resting.approvals, isOutOfOrder, &RestingApproval::approval) == _resting.approvals.end() &&
+                     std::ranges::adjacent_find(_resting.hostings, isOutOfOrder, &KnownHosting::decision) == _resting.hostings.end(),
+                   EncodingFault::NotInOrder);
+  _archive.Require(_resting.approvalCount >= _resting.approvals.size() && _resting.hostingCount >= _resting.hostings.size(),
+                   EncodingFault::CountOutOfRange);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ApprovalDrafted>& _drafted) noexcept
 {
   _archive.Bytes(_drafted.approval, 1, APPROVAL_BYTES_MAX);

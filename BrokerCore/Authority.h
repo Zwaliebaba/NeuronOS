@@ -94,6 +94,10 @@ public:
   [[nodiscard]] std::expected<void, Refusal> CheckApproval(const Crypto::Hash256& _approval) const noexcept;
   /// The same for one that nobody holds yet, before anything is signed.
   [[nodiscard]] std::expected<void, Refusal> CheckApproval(const Encoding::Approval& _approval) const noexcept;
+  /// Whether it would count now if the root key it rests on were in force: what stops when that key is replaced, and what
+  /// waits for another approval once it was. This allows nothing.
+  [[nodiscard]] std::expected<void, Refusal> CountsButForItsKey(const Encoding::Approval& _approval) const noexcept;
+  [[nodiscard]] std::expected<void, Refusal> CountsButForItsKey(const Encoding::HostingDecision& _decision) const noexcept;
   /// The approval by which a node may host an object of a task now: of several, the one that lasts longest, and one that
   /// marks the task not sensitive before any other. NotApproved when there is none.
   [[nodiscard]] std::expected<Crypto::Hash256, Refusal> FindHostingApproval(const Crypto::Hash256& _task, const Crypto::Hash256& _object,
@@ -138,10 +142,12 @@ public:
                                                        const Encoding::LinkedItem& _item) const noexcept;
 
 private:
-  /// By what a delegation is judged: the clock, or no more than the log as it stood.
+  /// By what a delegation is judged: the clock, the clock without asking whether the root key that approved it is still in
+  /// force, or no more than the log as it stood.
   enum class Basis : std::uint8_t
   {
     Now,
+    NowByAnyRootKey,
     LogAlone
   };
 
@@ -149,7 +155,8 @@ private:
   [[nodiscard]] std::expected<void, Refusal> CheckHosting(const Crypto::Hash256& _decision, Basis _basis) const noexcept;
   [[nodiscard]] std::expected<void, Refusal> JudgeHosting(const Encoding::HostingDecision& _decision, Basis _basis) const noexcept;
   /// Whether a decision for a node rests on an approval that allows it now, and one for another device on none.
-  [[nodiscard]] std::expected<void, Refusal> CheckWhatItRestsOn(const Encoding::HostingDecision& _decision) const noexcept;
+  [[nodiscard]] std::expected<void, Refusal> CheckWhatItRestsOn(const Encoding::HostingDecision& _decision, Basis _basis) const noexcept;
+  [[nodiscard]] std::expected<void, Refusal> JudgeApproval(const Encoding::Approval& _approval, Basis _basis) const noexcept;
   /// The delegation of a principal that acts on a device: its token, and for an active object the device's hosting decision.
   [[nodiscard]] std::expected<const Encoding::Token*, Refusal> CheckDelegation(const Encoding::Principal& _holder,
                                                                                const Crypto::Hash256& _device,

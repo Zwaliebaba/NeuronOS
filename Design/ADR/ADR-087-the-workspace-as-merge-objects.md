@@ -77,6 +77,18 @@ three rules. They are in `Encoding/TaskRequests.h` and are answered by `BrokerCo
 | 4 Stop hosting | nothing | withdraws the decision and every approval to host it there |
 | 5 Mark sensitive | nothing | withdraws every approval that marked the task not sensitive |
 | 6 Ask about tasks | nothing | answers what counts for them; `Encoding/TaskRequests.h` |
+| 7 Ask what rests on a root key | nothing | answers which approvals and hostings count by that key alone |
+
+**Request 7 is for replacing a root key** *(added by package P37, not yet reviewed by the owner)*. Asked of a key that
+counts, it answers what stops with the key. Asked without a key, it answers what stopped with every key that counts no
+more, and so waits for you. Both are judged by the same rules as an approval in use, except for the one question whether
+its root key is in force.
+
+- **What another key in force gives as well isn't on the list**, because it doesn't stop. An amount of money is on it all
+  the same while its key counts: two amounts are two approvals.
+- **It is what this device has heard of.** An approval that another device recorded lately may be missing.
+- An answer names 512 approvals and 4096 hostings at most, and says how many there are.
+- It reads and allows nothing. A withdrawal takes something off the list for good, as with any approval.
 
 **Hosting on your own home device, or an object of a task that is not sensitive, is what ADR-041 leaves to a click.** The
 broker can't tell a click from a runtime that was taken over. Such a runtime could move an active object between your own

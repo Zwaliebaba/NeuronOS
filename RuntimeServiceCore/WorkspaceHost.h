@@ -29,7 +29,8 @@
 #include "RuntimeServiceCore/PackageDesk.h"
 #include "RuntimeServiceCore/PlacementKnowledge.h"
 #include "RuntimeServiceCore/RecoveryKeyDesk.h"
-#include "RuntimeServiceCore/RootKeySigner.h"
+#include "RuntimeServiceCore/RootKeyDesk.h"
+#include "RuntimeServiceCore/RootKeys.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
 #include "Views/QuestionView.h"
 #include "Views/ShownWorkspace.h"
@@ -51,8 +52,8 @@ namespace Neuron::RuntimeServiceCore
 class WorkspaceHost
 {
 public:
-  /// `_signer` outlives the host. Without one, what takes a root key can't be approved here.
-  explicit WorkspaceHost(RootKeySigner* _signer = nullptr) noexcept;
+  /// `_rootKeys` outlive the host. Without them, what takes a root key can't be approved here.
+  explicit WorkspaceHost(RootKeys* _rootKeys = nullptr) noexcept;
   WorkspaceHost(const WorkspaceHost&) = delete;
   WorkspaceHost& operator=(const WorkspaceHost&) = delete;
 
@@ -159,6 +160,8 @@ private:
   /// Asks for them where that was not done yet.
   void ListOnce() noexcept;
   void AskAboutTasks() noexcept;
+  /// Asks what waits for another approval because its root key counts no more, and what rests on the key that is looked at.
+  void AskWhatRests() noexcept;
   /// How the backup of this device stands. Nobody tells it, so it is asked again while someone may be looking.
   void AskHowBackupStands() noexcept;
   /// Whether this device came back from a backup and what was found of it, until there is nothing more to wait for.
@@ -233,12 +236,19 @@ private:
   void AskPairing(const Encoding::PairingRequest& _request, MachineDesk::OnPairing _then) noexcept;
   /// Has an event put into words, asked about, signed and submitted. The last is called once it counts.
   void PrepareEvent(const Encoding::KeyEventWish& _wish, Then _onDone = {}) noexcept;
+  void AskAboutEvent(const Crypto::Hash256& _rootKey, const std::vector<std::uint8_t>& _event, const Encoding::WhatRestsOn* _resting,
+                     Then _onDone) noexcept;
+  /// Asks whether the key that was made takes the place of this one.
+  void ReplaceRootKey(const Crypto::Hash256& _replaced) noexcept;
   void Approve(const Crypto::Hash256& _task, const Encoding::ApprovalBody& _body, Then _then) noexcept;
   void HostHere(const Crypto::Hash256& _task, const Crypto::Hash256& _object, const Crypto::Hash256& _host) noexcept;
   void HostObjects(std::vector<Crypto::Hash256> _objects, const Crypto::Hash256& _host, std::uint64_t _expiresAtNanoseconds) noexcept;
   void Ask(Views::QuestionText _text, Then _onApproved) noexcept;
-  /// The root key that signs here, or nothing after it was said that there is none.
-  [[nodiscard]] std::optional<Crypto::Hash256> RootKeyToSignWith() noexcept;
+  /// The root key that signs here, or nothing after it was said that there is none. `_last` signs only where there is no
+  /// other: it is the one that the signature takes away.
+  [[nodiscard]] std::optional<Crypto::Hash256> RootKeyToSignWith(const std::optional<Crypto::Hash256>& _last = {}) noexcept;
+  /// The root keys that count and can be asked here.
+  [[nodiscard]] std::vector<Crypto::Hash256> UsableRootKeys() const noexcept;
   /// Says so where it can’t be used here.
   [[nodiscard]] bool HasRootKey(const Crypto::Hash256& _rootKey) noexcept;
   void SayWrong(std::string _words) noexcept;
@@ -248,8 +258,8 @@ private:
   void Show() noexcept;
   void TakeInput(const Encoding::TakeInput& _taken) noexcept;
 
-  RootKeySigner* m_signer;
   CallBook m_calls;
+  RootKeyDesk m_keys;
   MachineDesk m_machine;
   DeviceAdding m_adding;
   PackageDesk m_packages;
@@ -287,6 +297,11 @@ private:
   std::vector<Crypto::Hash256> m_askedTasks;
   bool m_isAskingTasks = false;
   bool m_areTasksStale = false;
+  Views::WhatStops m_waiting;                     // for another approval, because its root key counts no more
+  std::optional<Crypto::Hash256> m_lookedAtKey;   // the root key whose page was opened last
+  std::optional<Views::ShownResting> m_resting;   // on it
+  std::optional<Crypto::Hash256> m_signingKey;    // the one that the person has at hand, until the runtime ends
+  std::optional<Encoding::KeyGroup> m_newRootKey; // made here, and none of the identity's yet
   std::map<Crypto::Hash256, SyncFacts> m_sync;
   std::map<Crypto::Hash256, KeptCounts> m_keptCounts; // by the object they are shown on
   PlacementKnowledge m_placement;

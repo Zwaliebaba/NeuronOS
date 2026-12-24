@@ -208,6 +208,40 @@ struct CloseRecoveryKeyWish
   bool operator==(const CloseRecoveryKeyWish&) const = default;
 };
 
+// A root key that another one takes the place of (ADR-041).
+
+/// Look up what rests on it.
+struct LookAtRootKeyWish
+{
+  Crypto::Hash256 rootKey{};
+  bool operator==(const LookAtRootKeyWish&) const = default;
+};
+/// Make a new one, and then ask whether it takes the place of this one.
+struct MakeRootKeyWish
+{
+  Crypto::Hash256 replaced{};
+  bool operator==(const MakeRootKeyWish&) const = default;
+};
+/// Ask that about the one that was made already.
+struct ReplaceRootKeyWish
+{
+  Crypto::Hash256 replaced{};
+  bool operator==(const ReplaceRootKeyWish&) const = default;
+};
+struct GoOnWithKeyWish
+{
+  bool operator==(const GoOnWithKeyWish&) const = default;
+};
+/// Let another root key sign from now on than the one that is being asked.
+struct UseOtherKeyWish
+{
+  bool operator==(const UseOtherKeyWish&) const = default;
+};
+struct GiveUpKeyWish
+{
+  bool operator==(const GiveUpKeyWish&) const = default;
+};
+
 // An app that comes in (ADR-142).
 
 /// Open the door for one package, in this task.
@@ -283,8 +317,9 @@ using WorkspaceWish =
                SuspendWish, LiftWish, RemoveWish, BackUpNowWish, ForgetNodeWish, IntroduceNodeWish, ConfirmNodeWish, StopAddingWish,
                OpenServingWish, TypeDeviceCodeWish, GiveRoomWish, EndServingWish, StopServingWish, JoinWish, ConfirmJoinWish,
                StopJoiningWish, MakeNewKeysWish, OpenPairingWish, TypeJoinCodeWish, AddDeviceWish, EndPairingWish, ContinueFromBackupWish,
-               OpenRecoveryKeyWish, LockRecoveryKeyWish, CloseRecoveryKeyWish, BringInAppWish, DropPackageWish, LookAtPackageWish,
-               PickAppWish, OfferVersionWish, PickForViewWish, MakeForViewWish, PreferWish, DescribeWish, SetWeightsWish>;
+               OpenRecoveryKeyWish, LockRecoveryKeyWish, CloseRecoveryKeyWish, LookAtRootKeyWish, MakeRootKeyWish, ReplaceRootKeyWish,
+               GoOnWithKeyWish, GiveUpKeyWish, UseOtherKeyWish, BringInAppWish, DropPackageWish, LookAtPackageWish, PickAppWish,
+               OfferVersionWish, PickForViewWish, MakeForViewWish, PreferWish, DescribeWish, SetWeightsWish>;
 
 struct WorkspacePicture
 {
@@ -330,6 +365,7 @@ private:
     AddNode,
     AddDevice,
     RecoveryKey,
+    RootKey, // that is being replaced
     Restore, // of this device from a backup
     Machine  // the only one where this machine is no device
   };
@@ -375,6 +411,8 @@ private:
   [[nodiscard]] std::int32_t DrawAddDevice(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] static std::int32_t DrawRestore(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] static std::int32_t DrawRecoveryKey(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
+  [[nodiscard]] static std::int32_t DrawRootKey(ListMaker& _maker, const ShownWorkspace& _workspace, const Crypto::Hash256& _rootKey,
+                                                std::int32_t _width) noexcept;
   /// A field with its hint, and the first line below it.
   [[nodiscard]] std::int32_t DrawField(ListMaker& _maker, Control _control, std::string_view _hint, std::int32_t _y,
                                        std::int32_t _width) noexcept;
@@ -390,6 +428,8 @@ private:
   [[nodiscard]] bool ActOnPackage(const Target& _target) noexcept;
   /// The same for where work runs.
   [[nodiscard]] bool ActOnPlacement(const Target& _target, const ShownWorkspace& _workspace) noexcept;
+  /// The same for a root key that is being replaced, and for the security key that something waits for.
+  [[nodiscard]] bool ActOnRootKey(const Target& _target) noexcept;
   void Act(const Target& _target, const ShownWorkspace& _workspace) noexcept;
   void MoveFocus(bool _isBack) noexcept;
   void Focus(const Target& _target) noexcept;
@@ -410,6 +450,7 @@ private:
   bool m_isTaskAwaited = false;               // it was opened before the workspace had it
   std::optional<Crypto::Hash256> m_app;       // in the frame of the open task
   std::optional<Crypto::Hash256> m_described; // the machine whose description is open
+  std::optional<Crypto::Hash256> m_rootKey;   // the one that is being replaced
   std::optional<Crypto::Hash256> m_naming;    // what a name is being typed for
   bool m_isChangingGoal = false;
   Encoding::NodeRole m_nodeUse = Encoding::NodeRole::Backup; // of the storage node that is being added

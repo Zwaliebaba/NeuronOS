@@ -22,9 +22,9 @@ void Wipe(std::vector<std::uint8_t>& _secret) noexcept
 
 } // namespace
 
-RecoveryKeyDesk::RecoveryKeyDesk(Host _host, RootKeySigner* _signer) noexcept
+RecoveryKeyDesk::RecoveryKeyDesk(Host _host, RootKeys* _rootKeys) noexcept
   : m_host(std::move(_host)),
-    m_signer(_signer)
+    m_rootKeys(_rootKeys)
 {
 }
 
@@ -82,7 +82,7 @@ void RecoveryKeyDesk::Take(const Encoding::RecoveryKeyState& _state) noexcept
 
 void RecoveryKeyDesk::Open(const Crypto::Hash256& _rootKey) noexcept
 {
-  if (!m_shown || m_signer == nullptr)
+  if (!m_shown || m_rootKeys == nullptr)
   {
     return;
   }
@@ -100,7 +100,7 @@ void RecoveryKeyDesk::Open(const Crypto::Hash256& _rootKey) noexcept
 
 void RecoveryKeyDesk::TryLock(const Crypto::Hash256& _rootKey, std::vector<Crypto::Hash256> _salts, std::size_t _place) noexcept
 {
-  auto secret = _place < _salts.size() ? m_signer->SecretOfLock(_rootKey, _salts[_place]) : std::nullopt;
+  auto secret = _place < _salts.size() ? m_rootKeys->SecretOfLock(_rootKey, _salts[_place]) : std::nullopt;
   if (!secret)
   {
     m_host.say("The key gave nothing that opens it. The recovery key stays locked.", true);
@@ -136,7 +136,7 @@ void RecoveryKeyDesk::TryLock(const Crypto::Hash256& _rootKey, std::vector<Crypt
 
 void RecoveryKeyDesk::Lock(const Crypto::Hash256& _rootKey) noexcept
 {
-  auto secret = m_signer != nullptr ? m_signer->SecretForNewLock(_rootKey) : std::nullopt;
+  auto secret = m_rootKeys != nullptr ? m_rootKeys->SecretForNewLock(_rootKey) : std::nullopt;
   if (!secret)
   {
     m_host.say("The key gave no secret. No lock was made.", true);

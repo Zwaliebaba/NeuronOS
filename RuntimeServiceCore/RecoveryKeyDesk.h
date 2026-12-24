@@ -8,7 +8,7 @@
 
 #include "Encoding/BackupDesk.h"
 #include "Encoding/OwnerRequest.h"
-#include "RuntimeServiceCore/RootKeySigner.h"
+#include "RuntimeServiceCore/RootKeys.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -34,7 +34,7 @@ public:
     std::function<void(const Encoding::OwnerAnswer&)> sayRefused;
   };
 
-  RecoveryKeyDesk(Host _host, RootKeySigner* _signer) noexcept;
+  RecoveryKeyDesk(Host _host, RootKeys* _rootKeys) noexcept;
 
   /// Nothing until it was asked, and on a device that is no home device.
   [[nodiscard]] const std::optional<Encoding::RecoveryKeyState>& Shown() const noexcept;
@@ -59,7 +59,7 @@ private:
   void TryLock(const Crypto::Hash256& _rootKey, std::vector<Crypto::Hash256> _salts, std::size_t _place) noexcept;
 
   Host m_host;
-  RootKeySigner* m_signer;
+  RootKeys* m_rootKeys;
   std::optional<Encoding::RecoveryKeyState> m_shown;
   bool m_isWanted = false;
   bool m_isAsking = false;

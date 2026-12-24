@@ -5,14 +5,17 @@
 #pragma once
 
 #include "Crypto/Hash256.h"
+#include "Encoding/Approval.h"
 #include "Encoding/BackupDesk.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerAddress.h"
 #include "Encoding/RuntimePlacementCalls.h"
+#include "Views/ShownKeyStep.h"
 #include "Views/ShownPackage.h"
 #include "WorkspaceCore/Machines.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <optional>
@@ -240,6 +243,45 @@ struct ShownMachine
   bool operator==(const ShownMachine&) const = default;
 };
 
+/// An object that a node may run by an approval.
+struct StoppingRun
+{
+  Crypto::Hash256 task{};
+  Crypto::Hash256 object{};
+  Crypto::Hash256 host{};
+  bool isHosted = false; // else it was approved, and the node was not told to
+
+  auto operator<=>(const StoppingRun&) const = default;
+};
+struct StoppingAmount
+{
+  Crypto::Hash256 task{};
+  Encoding::AllowSpending spending;
+
+  bool operator==(const StoppingAmount&) const = default;
+};
+/// What rests on a root key and stops with it, by what a person knows it as (Views/WhatStops.h).
+struct WhatStops
+{
+  std::vector<Crypto::Hash256> tasks; // that become sensitive again
+  std::vector<StoppingRun> runs;
+  std::vector<StoppingAmount> amounts;
+  std::size_t unlistedCount = 0; // more than an answer has room for
+
+  [[nodiscard]] bool IsNothing() const noexcept;
+
+  bool operator==(const WhatStops&) const = default;
+};
+
+/// What rests on one of your root keys, for the page that replaces it.
+struct ShownResting
+{
+  Crypto::Hash256 rootKey{};
+  WhatStops stops;
+
+  bool operator==(const ShownResting&) const = default;
+};
+
 struct ShownWorkspace
 {
   bool isLoaded = false; // all that this device has of it was read once
@@ -248,6 +290,10 @@ struct ShownWorkspace
   std::vector<ShownDevice> devices;
   std::vector<Encoding::RankingWeights> weights; // yours: none, or several where devices set them apart
   std::vector<Crypto::Hash256> rootKeys;
+  std::optional<Crypto::Hash256> newRootKey; // made here, and none of yours yet
+  std::optional<ShownKeyStep> keyStep;       // while something waits for a security key
+  std::optional<ShownResting> resting;       // on the key that was looked at last
+  WhatStops waiting;                         // for another approval, because its root key counts no more
   std::vector<ShownState> identityStates;
   std::vector<ShownState> states;    // of the workspace itself
   std::optional<ShownBackup> backup; // nothing until it was asked, and where this device keeps none

@@ -27,5 +27,6 @@ using FixtureSeed = std::uint64_t;
 /// that it is one (Encoding::LockSecretKind::StandIn), and a broker takes it only where its keys are fixture keys.
 inline constexpr std::string_view LOCK_SECRET_OF_ROOT_KEY_ONE = "recovery key lock secret, root key one";
 inline constexpr std::string_view LOCK_SECRET_OF_ROOT_KEY_TWO = "recovery key lock secret, root key two";
+inline constexpr std::string_view LOCK_SECRET_OF_ROOT_KEY_THREE = "recovery key lock secret, root key three"; // for no lock yet
 
 } // namespace Neuron::FixtureCore

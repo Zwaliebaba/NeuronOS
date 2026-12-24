@@ -111,7 +111,13 @@ enum class Control : std::uint8_t
   OpenRecoveryKey, // with the root key `first`
   LockRecoveryKey, // for the root key `first`
   CloseRecoveryKey,
-  BringInApp, // in the task `first`
+  OpenRootKey, // the page that replaces the root key `first`, for this and the next two
+  MakeRootKey,
+  ReplaceRootKey,
+  GoOnWithKey, // the other security key is in
+  GiveUpKey,
+  UseOtherKey, // the root key that is asked is not at hand
+  BringInApp,  // in the task `first`
   DropPackage,
   LookAtPackage,
   PickApp,      // the package is a version of the app `first`
