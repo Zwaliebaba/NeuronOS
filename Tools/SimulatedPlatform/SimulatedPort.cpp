@@ -55,8 +55,8 @@ std::size_t CharacterBytes(std::string_view _text) noexcept
   return length;
 }
 
-/// A line the console takes: valid UTF-8, with no control character in it.
-bool IsConsoleLine(std::string_view _text) noexcept
+/// A line a person can be shown: valid UTF-8, with no control character in it.
+bool IsLine(std::string_view _text) noexcept
 {
   while (!_text.empty())
   {
@@ -466,9 +466,41 @@ void SimulatedPort::ForgetStore(Platform::StoreId _store) noexcept
 
 // ── Console ──
 
+std::expected<Platform::WindowId, Platform::PortFault> SimulatedPort::OpenWindow(std::string_view _title) noexcept
+{
+  if (m_confined && !m_grants.display)
+    return std::unexpected(Platform::PortFault::Denied);
+  if (m_exitStatus)
+    return std::unexpected(Platform::PortFault::Failed);
+  if (_title.empty() || _title.size() > Platform::WINDOW_TITLE_BYTES_MAX || !IsLine(_title))
+    return std::unexpected(Platform::PortFault::Invalid);
+  if (m_window != nullptr)
+    return std::unexpected(Platform::PortFault::Exhausted);
+  const Platform::WindowId id{++m_lastWindow};
+  m_window = std::make_shared<SimulatedWindow>(m_simulation.m_schedule, m_simulation.m_settings.window, *this, id, _title);
+  m_window->Open();
+  return id;
+}
+
+std::expected<void, Platform::PortFault> SimulatedPort::ShowFrame(Platform::WindowId _window, const Platform::Frame& _frame,
+                                                                  const Platform::PixelRectangle& _changed) noexcept
+{
+  if (m_window == nullptr || m_window->Id() != _window)
+    return std::unexpected(Platform::PortFault::Invalid);
+  return m_window->ShowFrame(_frame, _changed);
+}
+
+void SimulatedPort::CloseWindow(Platform::WindowId _window) noexcept
+{
+  if (m_window == nullptr || m_window->Id() != _window)
+    return;
+  m_window->Close();
+  m_window.reset();
+}
+
 std::expected<void, Platform::PortFault> SimulatedPort::WriteLine(std::string_view _text) noexcept
 {
-  if (_text.size() > Platform::CONSOLE_LINE_BYTES_MAX || !IsConsoleLine(_text))
+  if (_text.size() > Platform::CONSOLE_LINE_BYTES_MAX || !IsLine(_text))
     return std::unexpected(Platform::PortFault::Invalid);
   if (m_exitStatus || m_simulation.MachineOf(m_machine).console == ConsoleState::Gone)
     return std::unexpected(Platform::PortFault::Closed);
@@ -533,6 +565,9 @@ void SimulatedPort::LetGo(bool _byItself) noexcept
   for (const auto& [number, opened] : m_stores)
     opened.store->Close();
   m_stores.clear();
+  if (m_window != nullptr)
+    m_window->Close();
+  m_window.reset();
   m_children.clear();
   // A process that ends by itself writes its last lines first, unless the console takes none; one that is ended does not.
   if (_byItself && m_simulation.MachineOf(m_machine).console == ConsoleState::Working)

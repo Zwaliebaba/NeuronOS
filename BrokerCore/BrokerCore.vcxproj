@@ -181,6 +181,7 @@
     <ClCompile Include="NodeHost.cpp" />
     <ClCompile Include="NodeReader.cpp" />
     <ClCompile Include="NodeServing.cpp" />
+    <ClCompile Include="ObjectCreations.cpp" />
     <ClCompile Include="Orders.cpp" />
     <ClCompile Include="Pairing.cpp" />
     <ClCompile Include="OwnerDoor.cpp" />
@@ -240,6 +241,7 @@
     <ClInclude Include="NodeHost.h" />
     <ClInclude Include="NodeReader.h" />
     <ClInclude Include="NodeServing.h" />
+    <ClInclude Include="ObjectCreations.h" />
     <ClInclude Include="Orders.h" />
     <ClInclude Include="Pairing.h" />
     <ClInclude Include="OwnerDoor.h" />

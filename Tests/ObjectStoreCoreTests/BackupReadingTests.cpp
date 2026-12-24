@@ -62,16 +62,17 @@ struct Listed
       {
         std::vector<Hash256>& items = listed.chains[chain->device];
         Assert::AreEqual(static_cast<std::uint64_t>(items.size()), chain->start.number, L"a stretch does not follow the one before");
+        std::vector<Encoding::LinkedItem> linked;
         for (const Encoding::BackedLink& link : chain->items)
         {
           items.push_back(link.name);
+          linked.push_back({.kind = link.kind, .name = link.name});
           // What it says is behind a link is what the index has there.
           const bool isChange = _index.FindChange(link.name) != nullptr;
-          Assert::IsTrue((link.kind == Encoding::BackedLinkKind::Change) == isChange);
+          Assert::IsTrue((link.kind == Encoding::LinkKind::Change && link.isHeld) == isChange);
         }
-        // It ends at a link that the signatures in it are over.
-        const auto links = Encoding::FollowChain(
-          chain->device, chain->start, std::vector<Hash256>(items.end() - static_cast<std::ptrdiff_t>(chain->items.size()), items.end()));
+        // It ends at a link that the signatures in it are over, which holds only if each kind is the one in its link.
+        const auto links = Encoding::FollowChain(chain->device, chain->start, linked);
         const auto signatures = Encoding::ReadSignatureRecord(chain->signatures);
         Assert::IsTrue(links && signatures && signatures->subject == links->hash, L"a stretch ends at a link nobody signed");
         listed.stretches[chain->device].push_back(name);

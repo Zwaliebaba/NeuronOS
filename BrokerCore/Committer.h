@@ -26,11 +26,12 @@
 namespace Neuron::BrokerCore
 {
 
-/// What one commit holds, and the name of the item that takes the number, if one does.
+/// What one commit holds, and the item that takes the number, if one does: its kind, which is in its link, and its name.
+/// The kind is the kind of the record that the plan's writer made, never one that a caller said (ADR-129).
 struct CommitPlan
 {
   std::vector<Encoding::CommitEntry> entries;
-  std::optional<Crypto::Hash256> item;
+  std::optional<Encoding::LinkedItem> item;
 };
 
 struct CommitEnd

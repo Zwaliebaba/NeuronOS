@@ -210,6 +210,7 @@ std::expected<LauncherOptions, std::string_view> ReadLauncherOptions(std::string
   std::optional<std::string> installation;
   std::optional<Encoding::NetworkAddress> ownAddress;
   std::optional<Encoding::NetworkAddress> peerAddress;
+  std::optional<bool> hasScreen;
   for (SkipSpaces(_commandLine); !_commandLine.empty(); SkipSpaces(_commandLine))
   {
     std::string_view option;
@@ -245,16 +246,27 @@ std::expected<LauncherOptions, std::string_view> ReadLauncherOptions(std::string
       }
       address = read;
     }
+    else if (option == "--screen")
+    {
+      if (hasScreen || (value != "on" && value != "off"))
+      {
+        return std::unexpected("--screen is given once, as on or off");
+      }
+      hasScreen = value == "on";
+    }
     else
     {
-      return std::unexpected("there is an option other than --installation, --address and --peer");
+      return std::unexpected("there is an option other than --installation, --address, --peer and --screen");
     }
   }
   if (!installation || !ownAddress)
   {
     return std::unexpected("--installation and --address are needed");
   }
-  return LauncherOptions{.installation = std::move(*installation), .ownAddress = *ownAddress, .peerAddress = peerAddress};
+  return LauncherOptions{.installation = std::move(*installation),
+                         .ownAddress = *ownAddress,
+                         .peerAddress = peerAddress,
+                         .hasScreen = hasScreen.value_or(false)};
 }
 
 } // namespace Neuron::LauncherCore

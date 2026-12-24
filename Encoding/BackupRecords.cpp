@@ -17,6 +17,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.U64(_head.generation);
   _archive.Require(_head.generation != 0, EncodingFault::SizeOutOfRange);
   Describe(_archive, _head.entry);
+  // What a head names is the manifest of a backup, whatever its writer says: a head over another kind of link is none.
+  _archive.Require(_head.entry.kind == LinkKind::BackupManifest, EncodingFault::BadLink);
   DescribeRecordBytes(_archive, _head.signatures, SIGNATURE_RECORD_BYTES_MAX);
 }
 

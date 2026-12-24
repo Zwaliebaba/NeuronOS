@@ -130,6 +130,8 @@ private:
   /// A line for the person, made of these parts after the launcher's name.
   void Say(std::initializer_list<std::string_view> _parts) noexcept;
 
+  /// Whether an installation started with these options has this service.
+  [[nodiscard]] bool IsThere(InstallationProcess _service) const noexcept;
   [[nodiscard]] std::size_t IndexOf(InstallationProcess _service) const noexcept;
   [[nodiscard]] bool NothingRuns() const noexcept;
 

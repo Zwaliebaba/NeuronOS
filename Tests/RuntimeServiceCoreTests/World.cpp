@@ -320,6 +320,8 @@ std::optional<std::vector<std::uint8_t>> World::Serve(RuntimeServiceCore::Neighb
     }
     return Encoding::WriteRuntimeToPlacementAnswer(answer).value_or(std::vector<std::uint8_t>{});
   }
+  case RuntimeServiceCore::Neighbor::Screen:
+    return std::nullopt; // nobody sits here
   case RuntimeServiceCore::Neighbor::Launcher:
     if (const auto call = Encoding::ReadLauncherCall(_record))
     {
@@ -584,7 +586,7 @@ Encoding::RuntimeToBrokerAnswer World::Commit(const Encoding::CommitVersion& _co
                                                               .manifest = Crypto::HashOf(Crypto::HashKind::Manifest, version.manifest)}};
   version.change = Encoding::WriteChange(change).value_or(std::vector<std::uint8_t>{});
   const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, version.change);
-  chainEnd = Encoding::LinkOf(EDGE, place, name);
+  chainEnd = Encoding::LinkOf(EDGE, place, Encoding::LinkKind::Change, name);
   // One durable step: the version, the intent's record and what the runtime keeps with it.
   object.versions.push_back(std::move(version));
   object.versionIntents.push_back(_commit.intent);

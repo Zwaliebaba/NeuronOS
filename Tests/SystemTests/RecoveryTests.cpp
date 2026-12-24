@@ -23,6 +23,8 @@
 #include "Encoding/StoreRecord.h"
 #include "Ipc/ChannelLink.h"
 #include "Tools/FixtureCore/FixtureKeys.h"
+#include "Tools/FixtureCore/StandInProgram.h"
+#include "Tools/FixtureCore/StandInScript.h"
 
 #include <algorithm>
 #include <array>
@@ -179,6 +181,73 @@ public:
     }
     Assert::IsTrue(homes.KeptAt(At::Newcomer, Encoding::KEPT_DEVICE_KEYS).has_value(), L"the machine has no device keys");
 
+    // P48 (ADR-129). The lost devices are removed, and the new device is the center's heir. The center's chain holds
+    // the manifest of its backup, which no store keeps an item for, and the heir's start is above it all the same.
+    const FixtureCore::FixtureNames& names = Fixture().names;
+    const auto rootKey = FixtureCore::RootKeyName(FIXTURE_SEED, FixtureCore::FixtureRootKey::One);
+    const auto remove = [&homes, &rootKey](const Hash256& _device, bool _isInherited)
+    {
+      const auto prepared = homes.DoneAtIdentityDesk<Encoding::EventPrepared>(
+        At::Newcomer, Encoding::AskPrepare{.rootKey = *rootKey,
+                                           .wish = Encoding::RemoveWish{.device = _device, .isInherited = _isInherited, .keeps = {}}});
+      const auto submitted = homes.DoneAtIdentityDesk<Encoding::EventSubmitted>(
+        At::Newcomer, Encoding::AskSubmit{{.record = prepared.event,
+                                           .signatures = RootSignature(Crypto::HashOf(Crypto::HashKind::KeyEvent, prepared.event))}});
+      if (submitted.verdict != Encoding::RecordVerdict::Taken || !submitted.counts)
+      {
+        homes.Fail("the removal of a lost device was not taken");
+      }
+      return std::get<Encoding::RemoveDevice>(Encoding::ReadKeyEvent(prepared.event)->body);
+    };
+    const Encoding::RemoveDevice removed = remove(names.centerDevice, true);
+    std::uint64_t manifestNumber = 0;
+    std::uint64_t lastWriteNumber = 0;
+    Hash256 head = names.centralObject;
+    for (const Encoding::StoreEntry& entry : homes.EntriesAt(At::Newcomer))
+    {
+      if (const auto* link = std::get_if<Encoding::ChainLinkEntry>(&entry))
+      {
+        const bool isManifest = link->device == names.centerDevice && link->link.kind == Encoding::LinkKind::BackupManifest;
+        manifestNumber = isManifest ? std::max(manifestNumber, link->link.number) : manifestNumber;
+      }
+      else if (const auto* stored = std::get_if<Encoding::ChangeEntry>(&entry))
+      {
+        const auto change = Encoding::ReadChange(stored->change);
+        const auto* write = change ? std::get_if<Encoding::WriteObject>(&change->body) : nullptr;
+        if (write != nullptr && write->object == names.centralObject && change->place.number > lastWriteNumber)
+        {
+          lastWriteNumber = change->place.number;
+          head = Crypto::HashOf(Crypto::HashKind::Change, stored->change);
+        }
+      }
+    }
+    if (!removed.heir || manifestNumber == 0 || removed.heir->start.number < manifestNumber || removed.heir->start != removed.cut)
+    {
+      homes.Fail(std::format("the heir starts at {} of the lost device's chain, whose backup is at {} and whose cut is at {}",
+                             removed.heir ? removed.heir->start.number : 0, manifestNumber, removed.cut.number));
+    }
+    Logger::WriteMessage(std::format("the heir starts at link {} of the lost center's chain; its backup's manifest is link {} and its last "
+                                     "write to the object it decided is link {}\n",
+                                     removed.heir->start.number, manifestNumber, lastWriteNumber)
+                           .c_str());
+    static_cast<void>(remove(names.edgeDevice, false));
+
+    // And it writes on in the object that the lost center decided, after the last of the center's writes.
+    const auto written = homes.AskAsRuntime(At::Newcomer, Encoding::CommitVersion{.object = names.centralObject,
+                                                                                  .follows = {head},
+                                                                                  .delegation = {},
+                                                                                  .intent = {},
+                                                                                  .objectType = FixtureCore::OBJECT_TYPE_CENTRAL,
+                                                                                  .contentVersion = 1,
+                                                                                  .chunks = {},
+                                                                                  .served = {},
+                                                                                  .kept = {}});
+    if (written.outcome != PCode::Outcome::Done)
+    {
+      homes.Fail(std::format("the heir's write after change {} of the center was refused: outcome {}, detail {}", lastWriteNumber,
+                             static_cast<unsigned>(written.outcome), written.detail));
+    }
+
     // The app's content was encrypted for the two devices that are lost, and for the recovery key. Its private half
     // came back locked: the new device opens nothing with it until the person gives the secret of a root key.
     Assert::IsTrue(homes.KeptAt(At::Newcomer, Encoding::KEPT_RECOVERY_KEY_LOCKS).has_value(), L"the locked recovery key did not come back");
@@ -187,7 +256,6 @@ public:
     {
       homes.Fail("the new device opened what was encrypted for the lost devices without the recovery key");
     }
-    const auto rootKey = FixtureCore::RootKeyName(FIXTURE_SEED, FixtureCore::FixtureRootKey::One);
     const auto secretOf = [](std::string_view _purpose)
     {
       const Hash256 secret = FixtureCore::FixtureSecret(FIXTURE_SEED, _purpose);
@@ -224,6 +292,38 @@ public:
     {
       homes.Fail("the epoch did not open with the device's own key after a start");
     }
+  }
+
+  // The two-machine test (Design/Demonstrator.md): the same, with the program its package puts in the runtime's place.
+  TEST_METHOD(TheTwoMachinePackagesStandInBacksUpAndRecovers)
+  {
+    Homes homes{1};
+    for (const At node : {At::BackupNode, At::CheckpointNode})
+    {
+      homes.PutStandIn(node, node == At::BackupNode ? FixtureCore::StandInRole::BackupNode : FixtureCore::StandInRole::CheckpointNode);
+      homes.Launch(node);
+      homes.RequireSaid(node, "this node serves the center's device now", 60 * SECOND);
+    }
+    homes.Launch(At::Center);
+    homes.Launch(At::Edge);
+    homes.RequireSaid(At::Edge, "program 1 ended with status 0", 200 * SECOND);
+    homes.Stop(At::Edge);
+    homes.Stop(At::Center);
+    const std::vector<Hash256> held = homes.ChangeNamesOfStopped(At::Center);
+    Assert::IsTrue(held.size() >= 2, L"the center held nothing to lose");
+
+    homes.PutStandIn(At::Center, FixtureCore::StandInRole::Center);
+    homes.Launch(At::Center);
+    homes.RequireSaid(At::Center, "the backup is whole on the nodes", 300 * SECOND);
+    homes.Lose(At::Center);
+    homes.Lose(At::Edge);
+
+    homes.PutStandIn(At::Newcomer, FixtureCore::StandInRole::Recover);
+    homes.Launch(At::Newcomer);
+    homes.RequireSaid(At::Newcomer, "recovered. The backup is verified, and this device may write", 600 * SECOND);
+    homes.Stop(At::Newcomer);
+    const std::vector<Hash256> back = homes.ChangeNamesOfStopped(At::Newcomer);
+    Assert::IsTrue(std::ranges::includes(back, held), L"a change the center held did not come back");
   }
 
   TEST_METHOD(WithoutTheCheckpointNodeTheBackupStaysUnknownAndReadOnly)

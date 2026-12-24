@@ -15,14 +15,15 @@ build plan need the same list before any of them can be written.
 
 ### Who calls whom
 
-**Six pairs share a channel, and no others.** The launcher's own channels are apart, and its records are its own.
+**Seven pairs share a channel, and no others.** The launcher's own channels are apart, and its records are its own.
 
 | Pair | Header in `Encoding` | Asked by the first | Asked by the second |
 |---|---|---|---|
 | Runtime, instance | `RuntimeInstanceCalls.h` | start, enter an operation | call out |
-| Runtime, identity broker | `RuntimeBrokerCalls.h` | find hosts, find and check capabilities, send a call, commit a version, judge changes, await a device, find an epoch and the keeping key, carry what the owner asks | serve a call, the view changed |
-| Runtime, object store | `RuntimeStoreCalls.h` | read an object, its changes, an item, a served intent, kept values, the sync state; keep a chunk; commit kept values | an object changed, its sync state changed |
+| Runtime, identity broker | `RuntimeBrokerCalls.h` | find hosts, find and check capabilities, send a call, commit a version or a creation, judge changes, await a device, find an epoch and the keeping key, carry what the owner asks | serve a call, the view changed |
+| Runtime, object store | `RuntimeStoreCalls.h` | read an object, its changes, an item, a served intent, kept values, the sync state; list the objects of a type; keep a chunk; commit kept values | an object changed, its sync state changed |
 | Runtime, placement | `RuntimePlacementCalls.h` | rank hosts | nothing |
+| Runtime, screen | `RuntimeScreenCalls.h` | show a picture | take what the person did |
 | Identity broker, object store | `BrokerStoreCalls.h` | commit entries; read key events, credentials, a chain, a creation, kept values; serve sync | take key events, credentials, a chain; carry sync; read the sync scope |
 | Identity broker, network gate | `BrokerGateCalls.h` | send datagrams | a message arrived |
 
@@ -151,6 +152,7 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 | 8 Find an epoch | object, name; optionally the epoch's name | its record, name; this device, name; the key, 32 bytes |
 | 9 Find the keeping key | nothing | the key, 32 bytes |
 | 10 The owner asks | a request, bytes that the runtime doesn't read, at most 4 MiB and 16 | the answer, as unread and as large |
+| 11 Commit a creation | the creation, as in a change; kept values | optionally the change's link, whose hash is the object's name; refusal ([ADR-107](ADR-107-how-neuroncore-asks-you.md)) |
 
 **Broker to runtime**
 
@@ -172,8 +174,9 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 | 7 Read a kept value | name | optionally bytes |
 | 8 List kept values | the name to start after, or zeros | names; last, flag |
 | 9 Read the sync state | object, name; a list of devices, at least one | how many changes, its creation among them, eight bytes; for each device how many of them it lacks, eight bytes |
-| 10 State what is pinned | a list of tasks, the one that matters most first: task, name; its objects, names; how much they may take, eight bytes; how much everything else may, eight bytes | nothing. It takes the place of what was stated before ([ADR-117](ADR-117-what-a-cache-device-keeps.md)) |
-| 11 Read whether a task is ready offline | task, name | 1 ready, 2 arriving, 3 key missing, 4 over budget or 5 unknown; how many items it needs and how many are ready, eight bytes each; a list of at most 64 missing keys: object, name; epoch, name |
+| 10 List objects | object type, four bytes; optionally the name to start after | names, in ascending order; last, flag |
+| 11 State what is pinned | a list of tasks, the one that matters most first: task, name; its objects, names; how much they may take, eight bytes; how much everything else may, eight bytes | nothing. It takes the place of what was stated before ([ADR-117](ADR-117-what-a-cache-device-keeps.md)) |
+| 12 Read whether a task is ready offline | task, name | 1 ready, 2 arriving, 3 key missing, 4 over budget or 5 unknown; how many items it needs and how many are ready, eight bytes each; a list of at most 64 missing keys: object, name; epoch, name |
 
 **Store to runtime**
 
@@ -188,6 +191,13 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 | Call | Request | Results |
 |---|---|---|
 | 1 Rank hosts | object, name; hosts, at least one | a list of: device, name, and why: 1 this device, 2 reachable, 3 not reachable |
+
+**Runtime to screen**, and back ([ADR-106](ADR-106-the-screens-process.md))
+
+| Call | Request | Results |
+|---|---|---|
+| 1 Show a picture | its number, eight bytes, rising; the workspace's list, bytes; optionally an app's: its list, the item that is its frame, four bytes, and its name in UTF-8; optionally a question: its list, and its number, eight bytes. A list has at most 1 MiB | whether the app's list was left out, flag |
+| 1 Take input, of the screen's | the picture the person had before them; whether its question can be read, flag; 1 the room changed, 2 a key, 3 text, 4 a button pressed, 5 released, 6 the pointer moved, 7 scrolled, or 8 presses were lost | none |
 
 **Broker to store**
 

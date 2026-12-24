@@ -282,7 +282,7 @@ public:
       {
         for (Sync::StretchItem& item : stretch.items)
         {
-          item.kind = item.name == lacked ? Sync::LinkedKind::Other : item.kind;
+          item.isGiven = item.name != lacked && item.isGiven;
         }
       }
       return Sync::WriteSyncAnswer(*answer).value_or(_answer);

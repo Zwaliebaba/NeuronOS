@@ -127,6 +127,15 @@
     <ProjectReference Include="..\..\RuntimeServiceCore\RuntimeServiceCore.vcxproj">
       <Project>{40B0A0B5-0CAE-41C4-B64A-6C3D9CC2EFCF}</Project>
     </ProjectReference>
+    <ProjectReference Include="..\..\Views\Views.vcxproj">
+      <Project>{8C41E7D5-2F90-4B6A-A7D3-51B9E02C64F8}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\WorkspaceCore\WorkspaceCore.vcxproj">
+      <Project>{263F0479-1A6A-48C7-8542-031B38E355F9}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Drawing\Drawing.vcxproj">
+      <Project>{7E0B9D52-3C6F-4F18-A2D7-9B51C4E8F603}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\..\Runtime\Runtime.vcxproj">
       <Project>{D95C76B0-0D95-4F6E-8B75-6271DD7356CB}</Project>
     </ProjectReference>

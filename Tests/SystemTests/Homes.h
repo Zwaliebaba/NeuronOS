@@ -24,6 +24,8 @@
 #include "Encoding/StoreRecord.h"
 #include "Ipc/ChannelLink.h"
 #include "Tools/FixtureCore/FixtureKeys.h"
+#include "Tools/FixtureCore/StandInProgram.h"
+#include "Tools/FixtureCore/StandInScript.h"
 
 #include <algorithm>
 #include <array>
@@ -60,8 +62,7 @@ struct Desk
 {
   struct Asked
   {
-    Bytes request;                                 // an OwnerRequest
-    std::optional<Encoding::RuntimeToBroker> call; // or this, which the runtime would ask
+    Encoding::RuntimeToBroker request; // what the person asks, or a call the runtime would make
     bool isSent = false;
     bool hasEnded = false;
     std::optional<Encoding::RuntimeToBrokerAnswer> answer;
@@ -196,8 +197,7 @@ private:
         {
           continue;
         }
-        auto record =
-          Encoding::WriteRuntimeToBroker(asked->call ? *asked->call : Encoding::RuntimeToBroker{Encoding::OwnerAsks{asked->request}});
+        auto record = Encoding::WriteRuntimeToBroker(asked->request);
         const auto call =
           record ? broker->second->Calls().Call(std::move(*record), ANSWER_BYTES_MAX, m_port.MonotonicNanoseconds() + CALL_NANOSECONDS)
                  : std::unexpected(Ipc::CallFault::TooLarge);
@@ -238,7 +238,7 @@ private:
 class RuntimeOrScreen final : public Platform::Program
 {
 public:
-  using Find = std::function<Desk*(const Platform::Port&)>;
+  using Find = std::function<Desk*(const Platform::Port&, bool&)>;
 
   RuntimeOrScreen(Platform::Port& _port, Find _find) noexcept
     : m_port(_port),
@@ -248,7 +248,13 @@ public:
 
   [[nodiscard]] Platform::NextTurn Start() noexcept override
   {
-    if (Desk* desk = m_find(m_port))
+    bool isTestPackage = false;
+    Desk* desk = m_find(m_port, isTestPackage);
+    if (isTestPackage)
+    {
+      m_program = std::make_unique<FixtureCore::StandInProgram>(m_port);
+    }
+    else if (desk != nullptr)
     {
       m_program = std::make_unique<Screen>(m_port, *desk);
     }
@@ -306,9 +312,12 @@ public:
     Add<BrokerCore::Broker>("Broker");
     Add<PlacementCore::PlacementService>("Placement");
     Add<InstanceCore::InstanceProgram>("Instance");
-    m_simulation.AddProgram(
-      "RuntimeService", [this](Platform::Port& _port)
-      { return std::make_unique<RuntimeOrScreen>(_port, [this](const Platform::Port& _asking) { return DeskOf(_asking); }); });
+    m_simulation.AddProgram("RuntimeService",
+                            [this](Platform::Port& _port)
+                            {
+                              return std::make_unique<RuntimeOrScreen>(_port, [this](const Platform::Port& _asking, bool& _outIsStandIn)
+                                                                       { return DeskOf(_asking, _outIsStandIn); });
+                            });
     m_simulation.AddProgram("Fixture", {});
     for (std::size_t index = 0; index < MACHINE_COUNT; ++index)
     {
@@ -412,6 +421,32 @@ public:
   {
     m_hasScreen[Index(_at)] = true;
   }
+  /// From its next start on, the test package's stand-in runs there in the runtime's place, and asks what the fixture
+  /// tool leaves for it now. The installation is stopped, or was never started.
+  void PutStandIn(At _at, FixtureCore::StandInRole _role)
+  {
+    const auto script = FixtureCore::MakeStandInScript({.role = _role,
+                                                        .seed = FIXTURE_SEED,
+                                                        .identity = Fixture().names.identity,
+                                                        .backupAddress = AddressOf(At::BackupNode),
+                                                        .checkpointAddress = AddressOf(At::CheckpointNode)});
+    Assert::IsTrue(script.has_value());
+    OnStoppedStore(_at, [&script](Platform::Port& _port)
+                   { Assert::IsTrue(FixtureCore::LeaveStandInScript(_port, *script, 30 * SECOND).has_value()); });
+    m_hasStandIn[Index(_at)] = true;
+  }
+  [[nodiscard]] std::vector<Hash256> ChangeNamesOfStopped(At _at)
+  {
+    std::vector<Hash256> names;
+    OnStoppedStore(_at,
+                   [&names](Platform::Port& _port)
+                   {
+                     const auto read = FixtureCore::ReadChangeNames(_port, 30 * SECOND);
+                     Assert::IsTrue(read.has_value());
+                     names = *read;
+                   });
+    return names;
+  }
   void Wait(std::uint64_t _nanoseconds)
   {
     static_cast<void>(m_simulation.RunUntil([] { return false; }, _nanoseconds));
@@ -457,11 +492,11 @@ public:
   {
     return AskDeskOnce(_at, Encoding::OwnerDesk::Backup, *Encoding::WriteBackupRequest(_request));
   }
-  /// Any desk of the owner's door, by what it is asked as bytes.
-  [[nodiscard]] Encoding::OwnerAnswer AskDeskOnce(At _at, Encoding::OwnerDesk _desk, Bytes _body)
+  /// What the runtime would ask the broker, from the stand-in that sits in its place.
+  [[nodiscard]] Encoding::RuntimeToBrokerAnswer AskAsRuntime(At _at, Encoding::RuntimeToBroker _request)
   {
     auto asked = std::make_shared<Desk::Asked>();
-    asked->request = *Encoding::WriteOwnerRequest({.desk = _desk, .body = std::move(_body)});
+    asked->request = std::move(_request);
     m_desks[Index(_at)].asked.push_back(asked);
     if (!m_simulation.RunUntil([&asked] { return asked->hasEnded; }, std::uint64_t{5} * 60 * SECOND))
     {
@@ -469,9 +504,15 @@ public:
     }
     if (!asked->answer)
     {
-      Fail("a broker did not answer what the person asked");
+      Fail("a broker did not answer what it was asked");
     }
-    const Encoding::RuntimeToBrokerAnswer& answer = *asked->answer;
+    return *asked->answer;
+  }
+  /// Any desk of the owner's door, by what it is asked as bytes.
+  [[nodiscard]] Encoding::OwnerAnswer AskDeskOnce(At _at, Encoding::OwnerDesk _desk, Bytes _body)
+  {
+    const Encoding::RuntimeToBrokerAnswer answer =
+      AskAsRuntime(_at, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest({.desk = _desk, .body = std::move(_body)})});
     if (answer.outcome != PCode::Outcome::Done)
     {
       return {.outcome = answer.outcome, .detail = answer.detail, .body = {}};
@@ -479,18 +520,6 @@ public:
     const auto* answered = answer.results ? std::get_if<Encoding::OwnerAnswered>(&*answer.results) : nullptr;
     Assert::IsTrue(answered != nullptr, L"the broker answered the person with something else");
     return Encoding::ReadOwnerAnswer(answered->answer).value_or(Encoding::OwnerAnswer{});
-  }
-  /// What the runtime would ask the broker for an app, asked in its place.
-  [[nodiscard]] Encoding::RuntimeToBrokerAnswer AskAsRuntime(At _at, const Encoding::RuntimeToBroker& _call)
-  {
-    auto asked = std::make_shared<Desk::Asked>();
-    asked->call = _call;
-    m_desks[Index(_at)].asked.push_back(asked);
-    if (!m_simulation.RunUntil([&asked] { return asked->hasEnded; }, std::uint64_t{5} * 60 * SECOND) || !asked->answer)
-    {
-      Fail("a broker did not answer what the runtime asked");
-    }
-    return *asked->answer;
   }
   /// A desk is busy while its broker reads or keeps its list, and a broker that is starting takes nothing yet.
   [[nodiscard]] Encoding::OwnerAnswer Ask(At _at, const Encoding::BackupRequest& _request)
@@ -533,7 +562,45 @@ public:
     return std::get<Result>(*result);
   }
 
+  /// What the person asks about the devices, with a root key in hand (ADR-076).
+  template <class Result> [[nodiscard]] Result DoneAtIdentityDesk(At _at, const Encoding::IdentityRequest& _request)
+  {
+    Encoding::OwnerAnswer answer = AskDesk(_at, Encoding::OwnerDesk::Identity, *Encoding::WriteIdentityRequest(_request));
+    for (int attempt = 0; attempt < 200 && answer.outcome != PCode::Outcome::Done; ++attempt)
+    {
+      Wait(SECOND / 4); // its view of the log is not fresh until it has read a node's to the end
+      answer = AskDesk(_at, Encoding::OwnerDesk::Identity, *Encoding::WriteIdentityRequest(_request));
+    }
+    if (answer.outcome != PCode::Outcome::Done)
+    {
+      Fail(std::format("a broker refused what the person asked about the devices: outcome {}, detail {}",
+                       static_cast<unsigned>(answer.outcome), answer.detail));
+    }
+    const auto result = Encoding::ReadIdentityResult(answer.body);
+    if (!result || !std::holds_alternative<Result>(*result))
+    {
+      Fail("a broker answered the person with another result");
+    }
+    return std::get<Result>(*result);
+  }
+
   // ── What their stores hold ──
+
+  /// Every entry a machine's store holds, in the order it took them.
+  [[nodiscard]] std::vector<Encoding::StoreEntry> EntriesAt(At _at) const
+  {
+    std::vector<Encoding::StoreEntry> entries;
+    for (const Bytes& bytes : StoreRecordsOf(_at))
+    {
+      const auto record = Encoding::ReadStoreRecord(bytes);
+      const auto* commit = record ? std::get_if<Encoding::StoreCommit>(&*record) : nullptr;
+      if (commit != nullptr)
+      {
+        entries.insert(entries.end(), commit->entries.begin(), commit->entries.end());
+      }
+    }
+    return entries;
+  }
 
   [[nodiscard]] std::vector<Bytes> StoreRecordsOf(At _at) const
   {
@@ -660,6 +727,15 @@ private:
   {
     m_simulation.AddProgram(_name, [](Platform::Port& _port) { return std::make_unique<Service>(_port); });
   }
+  template <class Use> void OnStoppedStore(At _at, const Use& _use)
+  {
+    const auto process = m_simulation.Launch(m_machines[Index(_at)], "Fixture", "");
+    Platform::Port& port = m_simulation.PortOf(process);
+    const Bytes installation(HOME.begin(), HOME.end());
+    Assert::IsTrue(port.OpenInstallation(installation).has_value());
+    _use(port);
+    m_simulation.Crash(process);
+  }
   void WriteFixture(At _at, const std::vector<Bytes>& _records)
   {
     const auto process = m_simulation.Launch(m_machines[Index(_at)], "Fixture", "");
@@ -670,7 +746,7 @@ private:
     m_simulation.Crash(process);
   }
   /// The desk of the machine that process runs on, if the stand-in for the screen is to run there.
-  [[nodiscard]] Desk* DeskOf(const Platform::Port& _port)
+  [[nodiscard]] Desk* DeskOf(const Platform::Port& _port, bool& _outIsStandIn)
   {
     for (std::size_t index = 0; index < MACHINE_COUNT; ++index)
     {
@@ -678,6 +754,7 @@ private:
       {
         if (&m_simulation.PortOf(process) == &_port)
         {
+          _outIsStandIn = m_hasStandIn[index];
           return m_hasScreen[index] ? &m_desks[index] : nullptr;
         }
       }
@@ -692,6 +769,7 @@ private:
   std::array<std::optional<At>, MACHINE_COUNT> m_peers{At::Edge, At::Center, std::nullopt, std::nullopt, std::nullopt};
   std::array<std::optional<std::uint16_t>, MACHINE_COUNT> m_ports{};
   std::array<bool, MACHINE_COUNT> m_hasScreen{};
+  std::array<bool, MACHINE_COUNT> m_hasStandIn{};
   std::array<Desk, MACHINE_COUNT> m_desks;
 };
 

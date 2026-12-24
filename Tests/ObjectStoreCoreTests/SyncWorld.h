@@ -262,7 +262,9 @@ public:
                        .name = {},
                        .link = {}};
     epoch.name = Encoding::NameOfItem(Encoding::ItemKind::EpochRecord, epoch.record);
-    epoch.link = {.device = m_device, .link = {.number = place.number, .item = epoch.name, .previous = place.previous}};
+    epoch.link = {
+      .device = m_device,
+      .link = {.number = place.number, .kind = Encoding::LinkKind::EpochRecord, .item = epoch.name, .previous = place.previous}};
     m_last = {.number = place.number, .hash = ObjectStoreCore::LinkOf(m_device, epoch.link.link)};
     return epoch;
   }
@@ -307,7 +309,7 @@ private:
                                                   .intent = {},
                                                   .body = std::move(_body)}));
     const Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, change);
-    m_last = {.number = place.number, .hash = Encoding::LinkOf(m_device, place, name)};
+    m_last = {.number = place.number, .hash = Encoding::LinkOf(m_device, place, Encoding::LinkKind::Change, name)};
     return {
       .name = name, .link = m_last.hash, .entry = {.change = std::move(change), .manifest = std::move(_manifest), .inheritedHead = {}}};
   }
@@ -1289,7 +1291,7 @@ inline Encoding::KeyEventsTaken RestOfInstallation::Judge(const Encoding::TakeKe
     {
       if (const auto* suspension = std::get_if<Encoding::SuspendDevice>(&event->body))
       {
-        subject = Encoding::LinkOf(suspension->signer.device, suspension->place, name);
+        subject = Encoding::LinkOf(suspension->signer.device, suspension->place, Encoding::LinkKind::KeyEvent, name);
       }
     }
     if (!event || node.refusedRecords.contains(name) || !HoldsSignatures(shown.signatures, subject))
@@ -1345,10 +1347,10 @@ inline Encoding::ChainTaken RestOfInstallation::Judge(const Encoding::TakeChain&
   node.chainsShown.push_back(_shown);
   std::uint64_t signedUpTo = 0;
   Encoding::ItemLink link = _shown.stretch.start;
-  for (const Hash256& item : _shown.stretch.items)
+  for (const Encoding::LinkedItem& item : _shown.stretch.items)
   {
     const Encoding::ChainPlace place{.number = link.number + 1, .previous = link.hash};
-    link = {.number = place.number, .hash = Encoding::LinkOf(_shown.device, place, item)};
+    link = {.number = place.number, .hash = Encoding::LinkOf(_shown.device, place, item.kind, item.name)};
     if (std::ranges::any_of(_shown.signatures, [&link](const Bytes& _record) { return HoldsSignatures(_record, link.hash); }))
     {
       signedUpTo = link.number;

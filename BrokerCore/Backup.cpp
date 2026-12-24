@@ -819,10 +819,11 @@ void Backup::SignManifest() noexcept
       const Crypto::Hash256 name = Encoding::NameOfNodeItem(NodeItemKind::Record, *manifest);
       made->book.lastManifest = name;
       made->manifest = std::move(*manifest);
-      made->head = {.device = self,
-                    .generation = made->book.generation,
-                    .entry = {.number = _place.number, .item = name, .previous = _place.previous},
-                    .signatures = m_parts.identity.signer->Sign(Encoding::LinkOf(self, _place, name))};
+      made->head = {
+        .device = self,
+        .generation = made->book.generation,
+        .entry = {.number = _place.number, .kind = Encoding::LinkKind::BackupManifest, .item = name, .previous = _place.previous},
+        .signatures = m_parts.identity.signer->Sign(Encoding::LinkOf(self, _place, Encoding::LinkKind::BackupManifest, name))};
       auto book = Encoding::WriteBackupBook(made->book);
       if (!book)
       {
@@ -831,7 +832,7 @@ void Backup::SignManifest() noexcept
       }
       // The manifest takes a number on this device's chain, and the book says so in the same step: a number is never
       // used twice, whatever is cut off after this.
-      CommitPlan plan{.entries = {}, .item = name};
+      CommitPlan plan{.entries = {}, .item = Encoding::LinkedItem{.kind = Encoding::LinkKind::BackupManifest, .name = name}};
       plan.entries.emplace_back(Encoding::CommitLink{.device = self, .entry = made->head.entry});
       plan.entries.emplace_back(Encoding::CommitSignatures{made->head.signatures});
       plan.entries.emplace_back(Encoding::CommitKeptValue{.owner = Encoding::KeptValueOwner::Broker,

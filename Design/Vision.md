@@ -252,7 +252,7 @@ another notation may be added beside it, and is not required.
 - **Machines that are not in your key-event log** — how untrusted compute, a storage node and a mock
   are told who you are, and how each checks a capability of yours.
 - **Display and input** — how a view draws and takes input, now that NeuronCore draws everything
-  itself on a surface the port provides *(owner's decision, 2026-12-22)*; fonts and
+  itself on a surface the port provides *(owner's decision, 2026-12-22)*, and
   accessibility ([Workspace.md](Workspace.md#deferred), [Platform.md](Platform.md#deferred)).
 - **More than one person** — sharing with other people, trust between owners, isolation between
   them, and federation ([Identity.md](Identity.md#deferred)).

@@ -37,7 +37,8 @@ enum class InstallationProcess : std::uint8_t
   Broker = 3,
   ObjectStore = 4,
   RuntimeService = 5,
-  Placement = 6
+  Placement = 6,
+  Screen = 7
 };
 
 inline constexpr std::size_t NETWORK_ADDRESS_BYTES = 16;
@@ -166,5 +167,10 @@ using ServiceCall = std::variant<StopService, InstanceProcessEnded>;
 inline constexpr std::uint32_t STATUS_STORE_DAMAGED = 100;
 /// A whole record of a byte store is not one this build wrote. Nothing was changed.
 inline constexpr std::uint32_t STATUS_STORE_UNREAD = 101;
+
+// ── What the screen tells it ──
+
+/// The person closed the window, which stops the installation, as closing the launcher's own window does (ADR-106).
+inline constexpr std::uint32_t STATUS_SCREEN_CLOSED = 102;
 
 } // namespace Neuron::Encoding

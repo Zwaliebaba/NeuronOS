@@ -12,6 +12,8 @@
 //   network      open a UDP socket through the port and send one datagram, and report both
 //   store <name> open the store, report "opened <count>", then append and flush without end, reporting "durable <count>"
 //                each time, until something stops it; or report "refused <fault>" if the port would not open it
+//   display      open a window and show a frame in it, and report both and what the job forbids; or, if the port refuses,
+//                try Windows itself for a window and for a key, and report that
 //   reach <path> try to read and to write in the folder, and report each answer
 //   confinement  try what a confined process must not do, and report each answer on the first channel
 //
@@ -111,6 +113,13 @@ std::string Outcome(bool _succeeded, DWORD _error)
   return "error " + std::to_string(_error);
 }
 
+/// A function of one of Windows's libraries, or none if the library does not load. It stays loaded.
+template <typename Fn> Fn Find(const wchar_t* _library, const char* _name)
+{
+  const HMODULE library = LoadLibraryExW(_library, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  return library == nullptr ? nullptr : reinterpret_cast<Fn>(GetProcAddress(library, _name));
+}
+
 /// Waits for the channel to close, so that everything sent on it was read.
 int AwaitClose(Port& _port, ChannelId _channel)
 {
@@ -160,8 +169,10 @@ int AwaitStop(Port& _port)
 /// Does what a person does who closes the console window of a running installation, which takes a while to stop.
 int CloseOwnConsole(Port& _port)
 {
+  // user32.dll is loaded and not linked, because a process without the display does not start with it (ADR-122).
   const HWND window = GetConsoleWindow();
-  if (window == nullptr || PostMessageW(window, WM_CLOSE, 0, 0) == FALSE)
+  const auto post = Find<decltype(&PostMessageW)>(L"user32.dll", "PostMessageW");
+  if (window == nullptr || post == nullptr || post(window, WM_CLOSE, 0, 0) == FALSE)
     return NO_WINDOW_STATUS;
   if (const int status = AwaitStop(_port); status != 0)
     return status;
@@ -171,6 +182,66 @@ int CloseOwnConsole(Port& _port)
   if (!_port.WriteLine("PortProbe: stopped"))
     return REPORT_LOST_STATUS;
   return STOPPED_CLEANLY_STATUS;
+}
+
+/// What Windows itself gives a process that the port refused a window: "denied" is neither a window nor a key.
+std::string TryPlatformDisplay()
+{
+  const auto create = Find<decltype(&CreateWindowExW)>(L"user32.dll", "CreateWindowExW");
+  const auto keyState = Find<decltype(&GetAsyncKeyState)>(L"user32.dll", "GetAsyncKeyState");
+  if (create == nullptr || keyState == nullptr)
+    return "platform denied"; // the library itself does not load
+  if (create(0, L"STATIC", L"PortProbe", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, nullptr, nullptr) != nullptr)
+    return "platform window";
+  // A key that is up and a call that is refused both answer 0, so the error says which it was.
+  SetLastError(ERROR_SUCCESS);
+  if (keyState(VK_SHIFT) != 0 || GetLastError() == ERROR_SUCCESS)
+    return "platform key";
+  return "platform denied";
+}
+
+int Display(Port& _port)
+{
+  using Neuron::Platform::PIXEL_BYTES;
+  constexpr std::uint32_t SIDE_PIXELS = 16;
+  const ChannelId report = _port.StartupChannels()[0];
+  const auto window = _port.OpenWindow("PortProbe");
+  if (!window)
+  {
+    Report(_port, report, "window refused " + std::to_string(static_cast<std::uint32_t>(window.error())));
+    Report(_port, report, TryPlatformDisplay());
+    Report(_port, report, "done");
+    return AwaitClose(_port, report);
+  }
+  const std::vector<std::uint8_t> pixels(std::size_t{SIDE_PIXELS} * SIDE_PIXELS * PIXEL_BYTES, 0x80);
+  bool isShown = false;
+  const std::uint64_t deadline = _port.MonotonicNanoseconds() + PROBE_WAIT_NANOSECONDS;
+  while (!isShown)
+  {
+    const auto event = _port.Wait(deadline);
+    if (std::holds_alternative<Neuron::Platform::TimedOut>(event))
+      return FORGOTTEN_STATUS;
+    if (const auto* failed = std::get_if<Neuron::Platform::WindowFailed>(&event))
+    {
+      Report(_port, report, "window failed " + std::to_string(static_cast<std::uint32_t>(failed->fault)));
+      break;
+    }
+    if (std::holds_alternative<Neuron::Platform::WindowChanged>(event) &&
+        _port.ShowFrame(*window,
+                        {.pixels = pixels, .widthPixels = SIDE_PIXELS, .heightPixels = SIDE_PIXELS, .rowBytes = SIDE_PIXELS * PIXEL_BYTES},
+                        {.left = 0, .top = 0, .widthPixels = SIDE_PIXELS, .heightPixels = SIDE_PIXELS}))
+      Report(_port, report, "window open");
+    isShown = std::holds_alternative<Neuron::Platform::FrameShown>(event);
+  }
+  if (isShown)
+    Report(_port, report, "frame shown");
+  JOBOBJECT_BASIC_UI_RESTRICTIONS limits{};
+  QueryInformationJobObject(nullptr, JobObjectBasicUIRestrictions, &limits, sizeof(limits), nullptr);
+  std::string digits(16, '\0');
+  const auto written = std::to_chars(digits.data(), digits.data() + digits.size(), limits.UIRestrictionsClass, 16);
+  Report(_port, report, "limits 0x" + digits.substr(0, static_cast<std::size_t>(written.ptr - digits.data())));
+  Report(_port, report, "done");
+  return AwaitClose(_port, report);
 }
 
 int AwaitHanded(Port& _port)
@@ -429,6 +500,8 @@ int Run()
     return Echo(port);
   if (mode == "network" && hasChannel)
     return Network(port);
+  if (mode == "display" && hasChannel)
+    return Display(port);
   if (mode == "store" && hasChannel && lines.size() > 1)
     return WriteStore(port, lines[1]);
   if (mode == "reach" && hasChannel && lines.size() > 1)

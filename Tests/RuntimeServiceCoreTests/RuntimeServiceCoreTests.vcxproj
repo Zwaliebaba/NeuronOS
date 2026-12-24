@@ -134,6 +134,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="AppFrameTests.cpp" />
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
@@ -160,6 +161,15 @@
     <ProjectReference Include="..\..\RuntimeServiceCore\RuntimeServiceCore.vcxproj">
       <Project>{40B0A0B5-0CAE-41C4-B64A-6C3D9CC2EFCF}</Project>
     </ProjectReference>
+    <ProjectReference Include="..\..\Views\Views.vcxproj">
+      <Project>{8C41E7D5-2F90-4B6A-A7D3-51B9E02C64F8}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\WorkspaceCore\WorkspaceCore.vcxproj">
+      <Project>{263F0479-1A6A-48C7-8542-031B38E355F9}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Drawing\Drawing.vcxproj">
+      <Project>{7E0B9D52-3C6F-4F18-A2D7-9B51C4E8F603}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\..\Tools\SimulatedPlatform\SimulatedPlatform.vcxproj">
       <Project>{E7F03851-BA50-41A2-B6D9-1135CCF8B98F}</Project>
     </ProjectReference>
@@ -171,9 +181,6 @@
     </ProjectReference>
     <ProjectReference Include="..\..\Merge\Merge.vcxproj">
       <Project>{4FBACDF0-1A72-4E5A-B9BB-96243E75B9F7}</Project>
-    </ProjectReference>
-    <ProjectReference Include="..\..\Rules\Rules.vcxproj">
-      <Project>{4E6197D1-1F9A-4FD6-BF16-7E9EA861837A}</Project>
     </ProjectReference>
     <ProjectReference Include="..\..\Ipc\Ipc.vcxproj">
       <Project>{5F8C16F2-065C-4EBA-BBBF-E140E77DB358}</Project>

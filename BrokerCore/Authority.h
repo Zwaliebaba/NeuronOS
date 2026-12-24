@@ -135,7 +135,7 @@ public:
   /// at the position the item cites. Judged alike on every device that holds the same log and chains.
   [[nodiscard]] Encoding::ChangeVerdict JudgeChainItem(const Encoding::SigningDevice& _signer, const Encoding::ChainPlace& _place,
                                                        std::span<const Crypto::Hash256> _position,
-                                                       const Crypto::Hash256& _name) const noexcept;
+                                                       const Encoding::LinkedItem& _item) const noexcept;
 
 private:
   /// By what a delegation is judged: the clock, or no more than the log as it stood.

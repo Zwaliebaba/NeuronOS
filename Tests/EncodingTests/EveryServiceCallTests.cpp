@@ -9,6 +9,7 @@
 #include "Encoding/RuntimeBrokerCalls.h"
 #include "Encoding/RuntimeInstanceCalls.h"
 #include "Encoding/RuntimePlacementCalls.h"
+#include "Encoding/RuntimeScreenCalls.h"
 #include "Encoding/RuntimeStoreCalls.h"
 #include "Tests/EncodingTests/ServiceSamples.h"
 #include "Tests/EncodingTests/ServiceSampleValues.h"
@@ -77,6 +78,10 @@ const std::array EVERY_DIRECTION{
   Direction{BROKER_TO_GATE_ANSWER_SAMPLES, ReadAndWrite<Encoding::ReadBrokerToGateAnswer, Encoding::WriteBrokerToGateAnswer>},
   Direction{GATE_TO_BROKER_SAMPLES, ReadAndWrite<Encoding::ReadGateToBroker, Encoding::WriteGateToBroker>},
   Direction{GATE_TO_BROKER_ANSWER_SAMPLES, ReadAndWrite<Encoding::ReadGateToBrokerAnswer, Encoding::WriteGateToBrokerAnswer>},
+  Direction{RUNTIME_TO_SCREEN_SAMPLES, ReadAndWrite<Encoding::ReadRuntimeToScreen, Encoding::WriteRuntimeToScreen>},
+  Direction{RUNTIME_TO_SCREEN_ANSWER_SAMPLES, ReadAndWrite<Encoding::ReadRuntimeToScreenAnswer, Encoding::WriteRuntimeToScreenAnswer>},
+  Direction{SCREEN_TO_RUNTIME_SAMPLES, ReadAndWrite<Encoding::ReadScreenToRuntime, Encoding::WriteScreenToRuntime>},
+  Direction{SCREEN_TO_RUNTIME_ANSWER_SAMPLES, ReadAndWrite<Encoding::ReadScreenToRuntimeAnswer, Encoding::WriteScreenToRuntimeAnswer>},
 };
 
 /// Tries something on every sample there is.
