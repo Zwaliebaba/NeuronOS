@@ -622,16 +622,16 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   identity events](#concurrent-identity-events), rule 6). Without that key a contested identity
   stays contested. Which pairs of events count as contradictory is in
   [ADR-032](ADR/ADR-032-the-rules-for-authority-and-commitment.md).
-- **Security-key profile.** Which authenticators are supported, through which interface a root key is
-  asked to sign (WebAuthn or raw CTAP; the format is the same,
-  [ADR-104](ADR/ADR-104-what-a-security-key-signs.md)), which name its keys are made for, and how the recovery secret is derived (the CTAP
-  `hmac-secret` extension or WebAuthn PRF). That it comes from the security key, and not from a code on
-  paper, is decided *(owner, 2026-12-23)*. These depend on the hardware and are checked on each
-  supported combination. Two things to hold to when it is taken up. The recovery secret must be
-  the one a security key gives only after its PIN: `hmac-secret` has a second one that it gives
-  without, and with that one a found security key and a copy of the backup would be enough to read
-  everything. And a security key has no display: it signs the event that the device it is plugged
-  into shows you, which rests on that device's platform being honest
+- **Security-key profile.** Which authenticators are supported, which name its keys are made for,
+  and how the recovery secret is derived (the CTAP `hmac-secret` extension or WebAuthn PRF). That it
+  comes from the security key, and not from a code on paper, is decided *(owner, 2026-12-23)*. So is
+  that the port asks through Windows's WebAuthn *(owner, 2026-12-24;
+  [ADR-145](ADR/ADR-145-reaching-a-security-key-through-windows.md))*. The rest depends on the
+  hardware and is checked on each supported combination. Two things to hold to when it is taken up.
+  The recovery secret must be the one a security key gives only after its PIN: `hmac-secret` has a
+  second one that it gives without, and with that one a found security key and a copy of the backup
+  would be enough to read everything. And a security key has no display: it signs the event that the
+  device it is plugged into shows you, which rests on that device's platform being honest
   ([Platform.md](Platform.md#what-is-trusted)).
 - **Finding your devices** — see *Networking* in [Vision.md](Vision.md#open-topics). The session between
   them is [ADR-052](ADR/ADR-052-datagrams-and-the-session.md) and
