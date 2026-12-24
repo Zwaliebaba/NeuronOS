@@ -97,7 +97,10 @@ demonstrator's tally and records one more.
   like any program's. **Each opening is a run of its own**, with an intent of its own: it doesn't take up the writes of the
   last one, as a program that is started again does ([ADR-060](ADR-060-the-runtime-service.md)). What a view has to keep
   is in objects.
-- **One view is open at a time, in the task it belongs to.** Opening another task closes it. A view that is closed is told
+- **One view is open at a time, in the task it belongs to.** Opening another task closes it. Every call it makes states
+  that task, and the broker refuses one that names an object of another
+  ([ADR-088](ADR-088-the-label-of-an-instance-and-the-effects-journal.md)). The same app opened in another task is another
+  run of it. A view that is closed is told
   so, and is ended after 5 seconds if it goes on. From the moment it is closed nothing it shows is seen.
 - **The runtime doesn't read the list.** `Screen` does, which holds nothing worth taking
   ([ADR-106](ADR-106-the-screens-process.md)). A list that breaks a rule is left out, and the app is told.

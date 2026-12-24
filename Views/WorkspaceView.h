@@ -220,6 +220,7 @@ struct WorkspacePicture
   std::vector<std::uint8_t> list;
   std::optional<std::uint32_t> frameItem; // where an app goes, if one is open
   std::optional<Crypto::Hash256> app;     // which one
+  Crypto::Hash256 task{};                 // and in which task it was opened
   Room frame;                             // its size
 };
 

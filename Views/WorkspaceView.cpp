@@ -589,6 +589,7 @@ std::int32_t WorkspaceView::DrawTask(ListMaker& _maker, const ShownWorkspace& _w
     _maker.End();
     _outPicture.frameItem = m_numbers.NumberOf(frame);
     _outPicture.app = m_app;
+    _outPicture.task = _task.task;
     _outPicture.frame = {.width = _width, .height = FRAME_HEIGHT};
     y += FRAME_HEIGHT + GAP;
   }

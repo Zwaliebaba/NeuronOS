@@ -172,7 +172,7 @@ void WorkspaceHost::OnScreenGone() noexcept
   // Nobody can see it any more, so it is not answered.
   m_question.reset();
   m_view.CloseApp();
-  m_app.Follow(std::nullopt, {}, m_lastPicture + 1);
+  m_app.Follow(std::nullopt, {}, {}, m_lastPicture + 1);
 }
 
 void WorkspaceHost::OnScreenCall(std::uint64_t _call, std::span<const std::uint8_t> _record, const Moment& _now) noexcept
@@ -1890,7 +1890,7 @@ void WorkspaceHost::Show() noexcept
       picture.workspace = std::move(drawn->list);
     }
   }
-  m_app.Follow(drawn->app, drawn->frame, picture.number);
+  m_app.Follow(drawn->app, drawn->task, drawn->frame, picture.number);
   if (drawn->app && drawn->frameItem)
   {
     std::string name = Views::NamesOf(m_shown, *drawn->app);
