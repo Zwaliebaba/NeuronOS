@@ -469,6 +469,7 @@ public:
       // Both hives of the account are among the users', each under a name of its own.
       reach.Walk(HKEY_USERS, L"\\Registry\\User", L"", until);
       const std::size_t ofTheAccounts = reach.Found().size();
+      Assert::IsFalse(reach.IsCutShort(), L"every key of an account was looked at");
       reach.Walk(HKEY_LOCAL_MACHINE, L"\\Registry\\Machine", L"SOFTWARE", until);
       reach.Walk(HKEY_LOCAL_MACHINE, L"\\Registry\\Machine", L"SYSTEM", until);
       port->CloseChannel(pair.first);

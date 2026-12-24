@@ -619,6 +619,18 @@ bool IsProfileKeyClosed(const ProfileKey& _key) noexcept
   return isClosed;
 }
 
+/// Whether nothing of a profile that was deleted is left. A key that a broken program made there can have a list that shuts
+/// the account out too, and may then outlive the profile; one that can't be looked at is one that is there.
+bool IsProfileKeyGone(const ProfileKey& _key) noexcept
+{
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  const DWORD read =
+    GetNamedSecurityInfoW(_key.path.c_str(), SE_REGISTRY_KEY, OWNER_SECURITY_INFORMATION, nullptr, nullptr, nullptr, nullptr, &descriptor);
+  if (read == ERROR_SUCCESS)
+    LocalFree(descriptor);
+  return read == ERROR_FILE_NOT_FOUND;
+}
+
 /// Takes the AppContainer's access away from its profile's registry keys as well, which Windows also grants it, for the same
 /// reason. GetAppContainerRegistryLocation is refused inside these processes, but a key opens by its path to whoever asks
 /// the kernel for it (ADR-025). Where Windows keeps them is not documented, so where the profile's own is not found it may
@@ -1309,8 +1321,9 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
     }
     else
     {
-      // Whether it is gone shows in whether it can be made.
       static_cast<void>(profiles.remove(containerName.c_str()));
+      if (!std::ranges::all_of(profileKeys, IsProfileKeyGone))
+        return std::unexpected(PortFault::Failed);
       made = make();
     }
   }

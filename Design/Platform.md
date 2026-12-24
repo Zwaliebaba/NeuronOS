@@ -169,7 +169,10 @@ by keeping each process to what it was handed.
   that leaves the machine still passes the broker, which is where the egress check is made
   ([Execution.md](Execution.md#egress)). The object store's process holds the storage, as
   ciphertext, and the runtime's process holds the content key of each object an instance has open
-  ([What NeuronCore is on a machine](#what-neuroncore-is-on-a-machine)).
+  ([What NeuronCore is on a machine](#what-neuroncore-is-on-a-machine)). **On Windows there is a way around this for a
+  process that was broken into**: it can write to registry keys that Windows leaves open to every confined process, and
+  another program on that PC could send on what it finds there
+  ([ADR-025](ADR/ADR-025-the-platform-contract.md)).
 - **Only the screen's process has a window, and so sees what you type.** Every other is kept from windows and
   keys altogether ([ADR-123](ADR/ADR-123-who-holds-the-window.md)).
 - **The port does the confining**, with what its platform offers: on Windows a less privileged
