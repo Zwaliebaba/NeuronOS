@@ -375,7 +375,7 @@ public:
                                                  .isSplittable = true,
                                                  .attempt = PCode::CallAttempt::First}};
     };
-    world.StartCaller(); // which is in no task
+    world.StartCaller(); // which nobody opened in a task
     auto programs = Encoding::ReadStartedPrograms(world.kept[Encoding::STARTED_PROGRAMS_NAME]);
     Assert::IsTrue(programs.has_value() && programs->programs.size() == 1);
     if (!programs)
@@ -391,7 +391,7 @@ public:
     Rig rig(world);
     rig.Run(10 * ONE_SECOND);
     Assert::AreEqual(std::size_t{1}, world.localSendTasks.size(), L"a view was started before anybody opened it");
-    Assert::IsFalse(world.localSendTasks[0].has_value(), L"a program that is in no task named one");
+    Assert::IsTrue(world.localSendTasks[0] == std::optional(TASK), L"a program is in the task of what it was handed to call");
     rig.OpenView(APP, NameOf(30, 1));
     rig.PassQuietly(10 * ONE_SECOND); // each opening is a run of its own by its time
     rig.OpenView(APP, NameOf(30, 2));
