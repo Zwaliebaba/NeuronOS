@@ -61,6 +61,8 @@ converted from JSON to C++. Its notice:
   `mlkem_768_encaps_test.json` in `MlKem768Vectors.h`, converted in the same way and cut to what is used.
 - `testvectors_v1/ecdsa_secp256r1_sha256_p1363_test.json` at commit cb2308fa39a7, in
   `WycheproofEcdsaP256.h`, converted from JSON to C++ without its comments and flags.
+- `testvectors_v1/ecdsa_secp256r1_sha256_test.json` at the same commit, in `WycheproofEcdsaP256Der.h`, converted in the
+  same way and cut to one key and one message.
 
 https://github.com/C2SP/wycheproof, under the Apache License, Version 2.0:
 

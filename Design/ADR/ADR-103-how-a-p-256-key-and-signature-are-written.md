@@ -49,6 +49,14 @@ Under algorithm number 3, `EcdsaP256`:
 
 **Converting a security key's output** (CTAP 2.1, COSE as RFC 9053 has it):
 
+Since [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md) the port passes these bytes on unread, and the
+broker converts them, with the two readers of `Crypto/SecurityKeyAnswer.h`. The reader of a new credential takes the one
+spelling that CTAP's canonical CBOR leaves a P-256 key, 77 bytes. It refuses a point that is not on the curve, an ID
+over 255 bytes, another name's hash, any byte that the flags don't announce, and a credential that was made without the
+touch or the PIN or that can be copied. It doesn't read what an extension says, the counter, the model's number or the
+two reserved flags. Nobody has signed any of this, so the broker keeps a credential only once it has signed something
+fresh with the PIN, and compares its ID and key with all that it holds.
+
 - A credential's key is a COSE_Key with `kty` 2 (EC2), `alg` −7 (ES256), `crv` 1 (P-256), and `x`
   and `y` of 32 bytes each. That becomes 0x04 ‖ x ‖ y. Any other `kty`, `alg`, `crv` or length is
   refused.
