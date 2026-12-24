@@ -8,8 +8,10 @@
 
 #include "Platform/OpenPort.h"
 #include "Platform/Port.h"
+#include "Tests/PlatformTests/RegistryReach.h"
 
 #include <windows.h>
+#include <sddl.h>
 
 #include <array>
 #include <cstdint>
@@ -430,6 +432,57 @@ public:
     beyond.place = Platform::PROCESS_PLACE_MAX + 1;
     Assert::AreEqual(static_cast<std::uint32_t>(Platform::PortFault::Invalid),
                      static_cast<std::uint32_t>(port->StartProcess(beyond).error()));
+  }
+
+  /// Where in the registry a confined process could leave something for whoever runs in its place after it (ADR-142), with
+  /// what the gate is granted too. What is found is written down and not asserted: it follows from what is installed. What
+  /// is asserted is that a key which admits confined processes is found, without which an empty list would say nothing.
+  PROBE_TEST_METHOD(WhereInTheRegistryAConfinedProcessMayWrite)
+  {
+    constexpr std::uint64_t WALK_MILLISECONDS_MAX = 60'000;
+    const std::wstring open = std::format(L"Software\\NeuronCorePlatformTests{}", GetCurrentProcessId());
+    PSECURITY_DESCRIPTOR everybody = nullptr;
+    // The account, and every AppContainer, the less privileged ones too, with the label that lets them write.
+    Assert::IsTrue(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;KA;;;WD)(A;;KA;;;AC)(A;;KA;;;S-1-15-2-2)S:(ML;;NW;;;LW)",
+                                                                        SDDL_REVISION_1, &everybody, nullptr) != FALSE);
+    SECURITY_ATTRIBUTES attributes{.nLength = sizeof(attributes), .lpSecurityDescriptor = everybody, .bInheritHandle = FALSE};
+    HKEY made = nullptr;
+    const LSTATUS making =
+      RegCreateKeyExW(HKEY_CURRENT_USER, open.c_str(), 0, nullptr, REG_OPTION_VOLATILE, KEY_READ, &attributes, &made, nullptr);
+    LocalFree(everybody);
+    Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, making);
+    RegCloseKey(made);
+
+    for (const bool isGate : {false, true})
+    {
+      auto port = OpenLauncher();
+      const auto pair = CreatePair(*port);
+      const std::array handed{pair.second};
+      const auto process = StartProbe(*port, "echo\nhello", handed, false, isGate);
+      Heard heard;
+      WaitUntil(*port, heard, [&] { return !heard.messages[pair.first].empty(); });
+      RegistryReach reach(L"PortProbe.exe");
+      const std::uint64_t until = GetTickCount64() + WALK_MILLISECONDS_MAX;
+      reach.Walk(HKEY_USERS, L"", until); // both hives of the account are here, each under a name of its own
+      const std::size_t ofTheAccounts = reach.Found().size();
+      reach.Walk(HKEY_LOCAL_MACHINE, L"SOFTWARE", until);
+      port->CloseChannel(pair.first);
+      WaitUntil(*port, heard, [&] { return heard.ended.contains(process); });
+
+      Logger::WriteMessage(std::format("{} {} keys, {} that the suite can't read{}\n", isGate ? "With the network:" : "With no grant:",
+                                       reach.KeyCount(), reach.UnreadCount(), reach.IsCutShort() ? ", and more it had no time for" : "")
+                             .c_str());
+      bool isOpenOneFound = false;
+      for (std::size_t index = 0; index < reach.Found().size(); ++index)
+      {
+        const auto& [path, rights] = reach.Found()[index];
+        isOpenOneFound = isOpenOneFound || path.ends_with(open);
+        Logger::WriteMessage(
+          std::format(L"  {}\\{} {:#x}\n", index < ofTheAccounts ? L"HKEY_USERS" : L"HKEY_LOCAL_MACHINE", path, rights).c_str());
+      }
+      Assert::IsTrue(isOpenOneFound, L"the key that admits it is found");
+    }
+    Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, RegDeleteKeyW(HKEY_CURRENT_USER, open.c_str()));
   }
 
 private:
