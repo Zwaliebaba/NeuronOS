@@ -144,7 +144,7 @@ The keys may also be those of a device that is suspended or was removed. Then th
 says so: `AdmittedKeys.standing` is new, yours, suspended or removed, and `device` names the device for all but new.
 For a suspended or a removed device one of the two key groups is enough, and a device this one was only told is
 suspended counts as suspended. The identity desk prepares no event that adds such keys again (detail 244, *device is
-suspended*, or 268, *device was removed*). Signed for again they would be a second device with the same keys: a
+suspended*, or 76, *device was removed*). Signed for again they would be a second device with the same keys: a
 suspension would end without the lift that says which of the device's work counts, and a removal would be undone for
 whoever holds a copy of the keys. A suspension ends by a lift. The machine of a removed device comes back with new
 keys: at a machine that is no device and serves nobody, `AskNewKeys` makes them, keeps them in place of the old ones
