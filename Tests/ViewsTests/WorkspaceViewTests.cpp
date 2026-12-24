@@ -510,10 +510,15 @@ public:
     seat.Press("Done");
     static_cast<void>(seat.Wanted<Views::EndServingWish>());
 
-    seat.workspace.machine = Views::ShownMachine{
-      .served = {{.machine = Named(61), .identity = Named(60), .right = Encoding::MachineRight::Store, .roomBytes = 20'000'000'000}},
-      .serving = {},
-      .joining = {}};
+    seat.workspace.machine = Views::ShownMachine{.served = {{.machine = Named(61),
+                                                             .identity = Named(60),
+                                                             .right = Encoding::MachineRight::Store,
+                                                             .roomBytes = 20'000'000'000,
+                                                             .usedBytes = {}}},
+                                                 .serving = {},
+                                                 .joining = {},
+                                                 .comingBack = {},
+                                                 .node = {}};
     text = TextIn(seat.Look());
     Assert::IsTrue(text.contains("This machine is a storage node") && text.contains("up to 20 GB"));
     seat.Press("Stop serving it …");
@@ -604,7 +609,7 @@ public:
     Assert::IsTrue(TextIn(seat.Look()).contains("It holds nothing of anyone’s"));
 
     // One that stores for others becomes no device.
-    seat.workspace.machine->served.push_back({.machine = Named(61), .identity = Named(60)});
+    seat.workspace.machine->served.push_back({.machine = Named(61), .identity = Named(60), .usedBytes = {}});
     Assert::IsTrue(ButtonsIn(seat.Look(), "Make it one of my devices").empty());
   }
 
@@ -1189,7 +1194,7 @@ public:
     Assert::IsTrue(seat.Wanted<Views::ComeBackWish>().asked.checkpoint == second);
 
     Views::ShownMachine& machine = *seat.workspace.machine;
-    machine.comingBack = Views::ShownComingBack{.stage = RecoveryStage::FindingNodes, .hasCheckpoint = true};
+    machine.comingBack = Views::ShownComingBack{.stage = RecoveryStage::FindingNodes, .troubleAt = {}, .hasCheckpoint = true};
     Assert::IsTrue(TextIn(seat.Look()).contains("your two storage nodes"));
     machine.comingBack->stage = RecoveryStage::AwaitingPermits;
     seat.Press("Let it read …");
@@ -1207,7 +1212,7 @@ public:
     for (const BackupTrouble trouble : {BackupTrouble::None, BackupTrouble::Unreachable, BackupTrouble::NotYourNode, BackupTrouble::Refused,
                                         BackupTrouble::Damaged, BackupTrouble::StoreFailed})
     {
-      machine.comingBack = Views::ShownComingBack{.stage = RecoveryStage::Failed, .trouble = trouble};
+      machine.comingBack = Views::ShownComingBack{.stage = RecoveryStage::Failed, .trouble = trouble, .troubleAt = {}};
       said.insert(TextIn(seat.Look()));
     }
     Assert::AreEqual(std::size_t{6}, said.size());

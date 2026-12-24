@@ -88,7 +88,8 @@ void ComingBack::Begin(const Encoding::AskBeginRecovery& _asked) noexcept
                  m_host.sayRefused(_answer);
                  return;
                }
-               m_shown = Views::ShownComingBack{.stage = RecoveryStage::FindingNodes, .hasCheckpoint = m_asked.checkpoint.has_value()};
+               m_shown = Views::ShownComingBack{
+                 .stage = RecoveryStage::FindingNodes, .troubleAt = {}, .hasCheckpoint = m_asked.checkpoint.has_value()};
                AskAgainAfter(AGAIN_NANOSECONDS);
                m_host.onChanged();
              });
