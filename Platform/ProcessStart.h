@@ -22,6 +22,8 @@ inline constexpr std::size_t PROGRAM_NAME_BYTES_MAX = 32;
 inline constexpr std::size_t STARTUP_BYTES_MAX = std::size_t{64} << 10u;
 /// The channels a process is handed when it starts.
 inline constexpr std::size_t STARTUP_CHANNEL_COUNT_MAX = 8;
+/// The places a program has for processes that are kept apart from each other, from 1.
+inline constexpr std::uint32_t PROCESS_PLACE_MAX = 256;
 
 /// What a process may reach beyond the channels it is handed. Everything is false unless the launcher says otherwise,
 /// and a process granted nothing can compute and use its channels, and nothing more (AGENTS.md R26).
@@ -41,6 +43,9 @@ struct ProcessStart
   std::span<const ChannelId> channels;        // handed over in this order and closed in the caller
   std::span<const std::uint8_t> startupBytes; // handed over as they are; the port reads none of them
   ProcessGrants grants;
+  /// 0, or the place this process has to itself. Two processes of one program in different places are kept as far apart
+  /// as two of different programs. A place is free again once ProcessEnded said that the one in it is gone (ADR-142).
+  std::uint32_t place = 0;
 };
 
 } // namespace Neuron::Platform

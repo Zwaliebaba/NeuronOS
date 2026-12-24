@@ -55,6 +55,11 @@ public:
   /// The process that sent from this end is gone, and some of what it sent goes with it: none, or all after some message.
   void LoseUnarrived(ChannelSide _side) noexcept;
 
+  /// Whether a process has this end, or had it. A door's outer end has nobody until somebody comes through.
+  [[nodiscard]] bool HasHolder(ChannelSide _side) const noexcept;
+
+  [[nodiscard]] bool IsClosed(ChannelSide _side) const noexcept;
+
   /// Whether something sent from this end has not arrived.
   [[nodiscard]] bool HasUnarrived(ChannelSide _side) const noexcept;
 

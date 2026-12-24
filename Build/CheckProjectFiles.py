@@ -103,7 +103,10 @@ PROJECTS = {
   "ObjectStoreCore": "ObjectStoreCore",
   "RuntimeServiceCore": "RuntimeServiceCore",
   "InstanceCore": "InstanceCore",
+  "IntakeCore": "IntakeCore",
+  "AppPackage": "AppPackage",
   "FixtureCore": "Tools/FixtureCore",
+  "PackCore": "Tools/PackCore",
   "Encoding": "Encoding",
   "Ipc": "Ipc",
   "Merge": "Merge",
@@ -125,7 +128,10 @@ PROJECTS = {
   "ObjectStore": "ObjectStore",
   "RuntimeService": "RuntimeService",
   "Instance": "Instance",
+  "HandIn": "HandIn",
+  "Intake": "Intake",
   "Fixture": "Tools/Fixture",
+  "Pack": "Tools/Pack",
   "StandIn": "Tools/StandIn",
   "SigningRuntime": "Tools/SigningRuntime",
   "CoreLibraryTests": "Tests/CoreLibraryTests",
@@ -156,6 +162,8 @@ PROJECTS = {
   "ObjectStoreCoreTests": "Tests/ObjectStoreCoreTests",
   "RuntimeServiceCoreTests": "Tests/RuntimeServiceCoreTests",
   "InstanceCoreTests": "Tests/InstanceCoreTests",
+  "IntakeCoreTests": "Tests/IntakeCoreTests",
+  "AppPackageTests": "Tests/AppPackageTests",
   "FixtureCoreTests": "Tests/FixtureCoreTests",
   "SystemTests": "Tests/SystemTests",
   "CallValuesFuzz": "Fuzz/CallValuesFuzz",
@@ -172,6 +180,7 @@ PROJECTS = {
   "MergeFuzz": "Fuzz/MergeFuzz",
   "RuntimeRecordsFuzz": "Fuzz/RuntimeRecordsFuzz",
   "SyncFuzz": "Fuzz/SyncFuzz",
+  "PackageFuzz": "Fuzz/PackageFuzz",
   "DrawingFuzz": "Fuzz/DrawingFuzz",
   "FontFuzz": "Fuzz/FontFuzz",
   "Hello": "Apps/Hello",
@@ -187,7 +196,7 @@ TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
 # (ADR-025). It is an application, so it has no Asan.
 TEST_PROGRAM_PROJECTS = {"PortProbe", "LauncherProbe"}
 TOOL_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(TOOLS_DIRECTORY + "/")}
-APPLICATION_PROJECTS = {"Pasm", "Ncc", "PortProbe", "LauncherProbe", "Launcher", "Gate", "Placement", "Screen", "Broker", "ObjectStore", "RuntimeService", "Instance", "Fixture", "StandIn", "SigningRuntime"}
+APPLICATION_PROJECTS = {"Pasm", "Ncc", "PortProbe", "LauncherProbe", "Launcher", "Gate", "Placement", "Screen", "Broker", "ObjectStore", "RuntimeService", "Instance", "Fixture", "StandIn", "SigningRuntime", "Intake", "HandIn", "Pack"}
 # A fuzz target is an executable of its own in Fuzz/, built in the Fuzz configuration and in nothing else (ADR-022).
 FUZZ_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(FUZZ_DIRECTORY + "/")}
 # An app is C that ncc compiles into a component: a Utility project in Apps/ that MSVC compiles nothing in, built in
@@ -203,7 +212,7 @@ FUZZED_LIBRARIES = SANITIZED_PROJECTS - TEST_PROJECTS
 
 # The fronts of development tools (AGENTS.md R13): they read and write files for a core that touches no platform, so
 # they may use the whole standard library. They are not a port, so the Windows SDK stays out of them all the same.
-TOOL_FRONT_PROJECTS = {"Pasm", "Ncc", "Fixture"}
+TOOL_FRONT_PROJECTS = {"Pasm", "Ncc", "Fixture", "HandIn", "Pack"}
 
 # The project graph (AGENTS.md §2): what each project may include from and reference. Self is implied.
 ALLOWED_DEPENDENCIES = {
@@ -253,7 +262,7 @@ ALLOWED_DEPENDENCIES = {
   # The IPC's fuzz target: Ipc::Connection against whatever the other end sends (ADR-044).
   "IpcFuzz": {"Ipc", "Platform", "PCode", "CoreLibrary"},
   "ServiceCallsFuzz": {"Encoding", "PCode", "Crypto", "CoreLibrary"},
-  "RuntimeRecordsFuzz": {"RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Encoding", "PCode", "Crypto", "CoreLibrary"},
+  "RuntimeRecordsFuzz": {"AppPackage", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Encoding", "PCode", "Crypto", "CoreLibrary"},
   # The store reader's fuzz target: Platform::StoreLog on made-up files. It touches no platform (ADR-035).
   "StoreFuzz": {"Platform"},
   # The libraries the services are built from, and their suites (ADR-042).
@@ -290,6 +299,7 @@ ALLOWED_DEPENDENCIES = {
   "SyncTests": {"Sync", "SimulatedPlatform", "Encoding", "PCode", "Crypto", "CoreLibrary"},
   # The fuzz target of the two readers of what object stores say to each other (ADR-062).
   "SyncFuzz": {"Sync", "Encoding", "PCode", "Crypto", "CoreLibrary"},
+  "PackageFuzz": {"IntakeCore", "AppPackage", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "LauncherCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # The stand-in for every service is also run in the suite's own process, on the simulated platform (ADR-056).
   "LauncherProbe": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
@@ -306,27 +316,40 @@ ALLOWED_DEPENDENCIES = {
   "BrokerCoreTests": {"BrokerCore", "SimulatedPlatform", "Rules", "Session", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStoreCore": {"Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStoreCoreTests": {"ObjectStoreCore", "SimulatedPlatform", "Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "RuntimeServiceCore": {"Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "RuntimeServiceCoreTests": {"RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "SimulatedPlatform", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  # Not Runtime: the service that holds the content keys takes no component apart (ADR-142).
+  "RuntimeServiceCore": {"AppPackage", "Views", "WorkspaceCore", "Drawing", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "RuntimeServiceCoreTests": {"AppPackageTests", "AppPackage", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "SimulatedPlatform", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "InstanceCore": {"Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  # A stranger's package is taken apart here and nowhere else before the yes (ADR-142).
+  "IntakeCore": {"AppPackage", "Runtime", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  # How a package looks and travels, and what is stored of it; and HandIn, which brings one (ADR-142).
+  "AppPackage": {"Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "InstanceCoreTests": {"InstanceCore", "SimulatedPlatform", "Assembler", "ComponentWriter", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "FixtureCore": {"RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "IntakeCoreTests": {"AppPackageTests", "IntakeCore", "AppPackage", "SimulatedPlatform", "Assembler", "ComponentWriter", "Runtime", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "AppPackageTests": {"AppPackage", "SimulatedPlatform", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "FixtureCore": {"AppPackage", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  # PackCore reads what each component is with Runtime, as the instance later does.
+  "PackCore": {"AppPackage", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # The suite holds what the tool writes against what reads it: the rules, the object store's index and judge, and the
   # simulated platform; it makes its components with the assembler (ADR-066).
-  "FixtureCoreTests": {"FixtureCore", "Assembler", "ComponentWriter", "SimulatedPlatform", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "ObjectStoreCore", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "FixtureCoreTests": {"AppPackage", "FixtureCore", "Assembler", "ComponentWriter", "SimulatedPlatform", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "ObjectStoreCore", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Launcher": {"LauncherCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Gate": {"GateCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Placement": {"PlacementCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Screen": {"ScreenCore", "Drawing", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Broker": {"BrokerCore", "Rules", "Session", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStore": {"ObjectStoreCore", "Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "RuntimeService": {"RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "RuntimeService": {"AppPackage", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Instance": {"InstanceCore", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "Fixture": {"FixtureCore", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  # Outside the installation: a person starts it, and nothing confines it.
+  "HandIn": {"AppPackage", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "Intake": {"IntakeCore", "AppPackage", "Runtime", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "Fixture": {"AppPackage", "FixtureCore", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "Pack": {"PackCore", "AppPackage", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # The test program that takes the runtime's place in the two-machine test (Design/Demonstrator.md).
-  "StandIn": {"FixtureCore", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "StandIn": {"AppPackage", "FixtureCore", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # The runtime's service with the fixture's root keys as signer, for the two-machine test.
-  "SigningRuntime": {"FixtureCore", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "SigningRuntime": {"AppPackage", "FixtureCore", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # An app references the compiler that builds it, and nothing else: its C links nothing of NeuronCore (ADR-027).
   "Hello": {APP_COMPILER},
   "Board": {APP_COMPILER},
@@ -334,7 +357,7 @@ ALLOWED_DEPENDENCIES = {
   "Ledger": {APP_COMPILER},
   "Tally": {APP_COMPILER},
   # Two whole installations, simulated in one process, so every service is linked here and nowhere else (ADR-070).
-  "SystemTests": {"LauncherCore", "GateCore", "BrokerCore", "PlacementCore", "ScreenCore", "ObjectStoreCore", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "InstanceCore", "FixtureCore", "SimulatedPlatform", "NccCore", "ComponentWriter", "Session", "Sync", "Merge", "Rules", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "SystemTests": {"AppPackage", "IntakeCore", "PackCore", "LauncherCore", "GateCore", "BrokerCore", "PlacementCore", "ScreenCore", "ObjectStoreCore", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "InstanceCore", "FixtureCore", "SimulatedPlatform", "NccCore", "ComponentWriter", "Session", "Sync", "Merge", "Rules", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
 }
 
 # AGENTS.md §2's one sanctioned subdirectory: <Project>/<Platform>/, in the project that implements the platform

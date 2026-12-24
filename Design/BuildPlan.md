@@ -37,9 +37,9 @@ was so when its package was planned, so *today* there is that day. This table is
 
 | State on 2026-12-24 | Packages |
 |---|---|
-| On `main`, whole | P01 to P22, P25, P27, P28, P31 to P35, P39, P40, P42 to P46, P48, P51, P53, P55, P56, P59 |
-| On `main` in part | P24, without pinning from the runtime. P26: the run in which one machine joins the other by short numbers waits for the owner (D19), and the steps to suspend, lift, remove and unlock are to come. P36, its signature format alone. P37, its first part. P41, without the runtime's half, so nothing is forgotten yet. P50, without the numbers for a total loss and beginning a recovery. P58, its first half. P57, its decision (ADR-142) and a test of the door it rests on |
-| In an open pull request | P24's pinning. P30. P36's process that asks a security key. P57. The second half of P58 |
+| On `main`, whole | P01 to P22, P24, P25, P27, P28, P31 to P35, P39, P40, P42 to P46, P48, P51, P53, P55, P56, P59 |
+| On `main` in part | P26: the run in which one machine joins the other by short numbers waits for the owner (D19), and the steps to suspend, lift, remove and unlock are to come. P36, its signature format alone. P37, its first part. P41, without the runtime's half, so nothing is forgotten yet. P50, without the numbers for a total loss and beginning a recovery. P58, its first half. P57, without the button and the question on the screen |
+| In an open pull request | P30. P36's process that asks a security key. The second half of P58 |
 | Built, and waiting for its place | P23. The rest of P37 |
 | Begun | P29. P61. P36, on hardware. P49, of which only the counting of days is built |
 | Not begun | P38, P47, P52, P54, P60, P62 |

@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "Views/WorkspaceView.h"
 
+#include "CoreLibrary/PlainText.h"
 #include "Encoding/AddressText.h"
 #include "Encoding/ServiceAnswer.h"
 #include "Drawing/Utf8.h"
@@ -1105,7 +1106,7 @@ bool WorkspaceView::TakeText(const std::vector<std::uint8_t>& _text) noexcept
 {
   TextField* field = FocusedField();
   const std::string text(_text.begin(), _text.end());
-  if (field == nullptr || !m_focus || !WorkspaceCore::IsPlainText(text))
+  if (field == nullptr || !m_focus || !CoreLibrary::IsPlainText(text))
   {
     return false;
   }
