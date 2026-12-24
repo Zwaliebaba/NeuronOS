@@ -1,0 +1,50 @@
+name: Try token
+# Temporary, on this branch only. Never merged.
+on:
+  push:
+    branches: [claude/project-thread-k42gmc]
+permissions:
+  contents: read
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2025-vs2026, platform: x64, ms: x64 }
+          - { runner: windows-11-vs2026-arm, platform: ARM64, ms: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: ${{ matrix.ms }}
+      - name: Try
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
+          $dump = & $vswhere -latest -products * -find '**\Host*\**\dumpbin.exe' | Select-Object -First 1
+          $out = "${{ matrix.platform }}\Debug"
+          function Make($p) { msbuild $p /p:Configuration=Debug /p:Platform=${{ matrix.platform }} "/p:SolutionDir=$pwd\" /m /nologo /v:minimal /warnaserror | Select-String 'error|warning|\.exe|\.dll' | ForEach-Object { "$_" }; "made ${p}: $LASTEXITCODE" }
+          function Say($what) {
+            "SAY == $what"
+            Remove-Item $out\PortProbe.exe, $out\SecurityKey.exe -ErrorAction Ignore
+            Make 'Tests\PortProbe\PortProbe.vcxproj'
+            Make 'SecurityKey\SecurityKey.vcxproj'
+            foreach ($e in 'PortProbe', 'SecurityKey') { if (Test-Path $out\$e.exe) { "headers of $e"; & $dump /headers "$out\$e.exe" | Select-String ' name$|Execute|Write|flags' | ForEach-Object { "$_" } } }
+            if (Test-Path $out\PortProbe.exe) { & $vstest "$out\PlatformTests.dll" /Platform:${{ matrix.platform }} "/Tests:TheGrantComesAlone,AQuestionIsAsked" | Select-String 'Passed|Failed' | ForEach-Object { "$_" } }
+          }
+          Make 'Tests\PlatformTests\PlatformTests.vcxproj'
+          git checkout -q 07c1c337c1e46b97aebe6d951158a88c32a77f57 -- SecurityKey Tests/PortProbe 2>$null
+          if ($LASTEXITCODE) { git fetch -q --depth 1 origin 07c1c337c1e46b97aebe6d951158a88c32a77f57; git checkout -q FETCH_HEAD -- SecurityKey Tests/PortProbe }
+          Say 'as it was'
+          git checkout -q HEAD -- SecurityKey Tests/PortProbe
+          Say 'whole link, own objects without Edit and Continue'
+          foreach ($l in 'Platform', 'PCode', 'CoreLibrary', 'Encoding', 'SecurityKeyCore') {
+            $f = "$l\$l.vcxproj"; $t = Get-Content $f -Raw
+            if ($t -notmatch 'Debug.x64.{0,3}">\s*<ClCompile>\s*<DebugInformationFormat>') { ($t -replace '(<FloatingPointModel>Precise</FloatingPointModel>)', '$1<DebugInformationFormat>ProgramDatabase</DebugInformationFormat>') | Set-Content $f }
+          }
+          Say 'whole link, the libraries too'
+          exit 0
