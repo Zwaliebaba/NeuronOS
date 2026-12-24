@@ -176,8 +176,8 @@ signature and added another could make an approval outlive its key.
   carried out before the stop stays ended when it is asked again.
 - **Nothing leaves a device's room yet.** Ended decisions and old renewals stay in it. After years of renewing, a device
   can fill its own room, and then it can neither give nor renew until it is removed and added anew. That is safe, but it
-  will look like a fault. Freeing places is for the clean-up of old data (P41). It must never free a withdrawal while
-  anything that it ends may still be held somewhere.
+  will look like a fault. Nothing frees places, and no package is named for it; the clean-up of old data (P41) does not.
+  Whatever does must never free a withdrawal while anything that it ends may still be held somewhere.
 - **Names of removals are never dropped from new approvals and decisions.** Each names every removed home and cache device,
   32 bytes for each. Beyond 128 names, removals and withdrawals together, nothing more is given.
 - **Hosting is approved for a list of objects and withdrawn as a whole.** To take one object of ten from a node ends the

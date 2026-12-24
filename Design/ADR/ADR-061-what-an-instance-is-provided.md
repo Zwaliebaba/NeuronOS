@@ -39,8 +39,9 @@ as ncc reads them. The runtime knows each by the hash of its description.
   delivery (ADR-060) at its export of `NcKept`.
 - **`NcCounter`.** `Add` is staged and saturates. `Read` is the sum over every admitted version plus
   what is staged. A version's content is one 64-bit sum, little-endian, and the content version is 1.
-  `Merge::Counter` is not used: it has no byte encoding for an operation, and a counter that only
-  ever adds needs none.
+  `Merge::Counter` is not used: it had no byte encoding for an operation when this was decided
+  ([ADR-053](ADR-053-the-content-of-a-change.md) has one), and a counter that only ever adds needs
+  none.
 - **`NcValue`.** `Write` stages at most 512 KiB, `Read` gives what is staged or else the content of
   the last admitted version. A value that does not fit the room the caller gave is *rejected* as
   *result too large*.
@@ -58,10 +59,11 @@ as ncc reads them. The runtime knows each by the hash of its description.
 - **A message of an instance is at most 1 MiB**, which is what a kept intent can hold.
 - **A program the installation starts is bound by its record, and not by what it holds**
   (`Encoding/StartedPrograms.h`, ADR-060). The record names one thing for each import, in the
-  component's order: the console, an active object with the capability to call it by, or an object
-  to watch. The runtime checks each against the component: the hash for the console and the watch,
-  the interface the record names for an object, and a splittable link for the last two. One that
-  does not fit, or a count that differs, and the program is not run.
+  component's order: the console, an active object with the capability to call it by, an object to
+  watch, or the frame a view draws in ([ADR-107](ADR-107-how-neuroncore-asks-you.md)). The runtime
+  checks each against the component: the hash for the console and the watch, the interface the record
+  names for an object, and a splittable link for the last two. One that does not fit, or a count that
+  differs, and the program is not run.
 - **`NcWatch.Next`** answers with the object's state on this machine once its version is above the
   one given, and at once if it already is. Otherwise it waits, and is answered *timed out* at its
   deadline: nothing changed, and nothing is left to resolve. A wait without a deadline is

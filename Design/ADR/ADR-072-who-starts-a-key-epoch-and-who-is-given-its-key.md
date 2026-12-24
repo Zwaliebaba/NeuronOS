@@ -134,7 +134,8 @@ writer in Python (`Build/EncodingSamples.py`, `Build/ServiceCallSamples.py`, `Bu
 - **Equal content under one key, epoch and writer gives equal bytes.** That is ADR-038's cipher: the
   store learns that two chunks are the same, and nothing else.
 - **A chunk may stay behind without a version.** When an epoch ends between sealing and committing,
-  the chunks sealed under it are stored and named by nothing. Nothing collects them yet.
+  the chunks sealed under it are stored and named by nothing. They go when the store is written anew
+  ([ADR-114](ADR-114-the-store-is-written-anew.md)).
 - **A grant is not withdrawn.** A device that held a key keeps what it read. The next epoch is what
   it does not get.
 - **Nothing here has run on two real machines**, and MSVC is the only compiler CI builds it with.

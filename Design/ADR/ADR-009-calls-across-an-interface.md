@@ -5,6 +5,9 @@ marked *(owner)*; five of them changed what was first built — three answering 
 review, two answering what this ADR first left open — and each says so. Everything else was
 settled while building, from [Components.md](../Components.md#interfaces), and was
 confirmed by the owner, as written, on 2026-12-22.
+[ADR-046](ADR-046-splittable-links-in-the-runtime.md) has since built splittable links, handles as
+values and outcomes whose effect is unknown, and replaces what this record says of them;
+[ADR-116](ADR-116-looking-an-outcome-up.md) added `lookupi`.
 
 ## Context
 
@@ -37,10 +40,10 @@ the call area, or when a call's bytes are counted.
 - **Each component has frame slots of its own**, and the machine's ceiling is held against each,
   not against their sum.
 - **A component is handed one handle for each import**, numbered from 1 in the order the imports
-  stand, each in its protocol's first state. That is the whole handle table for now.
+  stand, each in its protocol's first state. That was the whole handle table until ADR-046.
 - **An instance with a splittable interface is not started**, whichever side of it the component
-  is on. *(owner)* **An interface that passes a handle is verified in full, and an instance that
-  has one is not started.**
+  is on. *(owner)* **An interface that passes a handle is verified in full, and an instance that has
+  one is not started.** *Both are started since ADR-046.*
 
 **What a call is checked against, and in what order**
 
@@ -53,8 +56,9 @@ the call area, or when a call's bytes are counted.
    two are compared by hash, so a component that lists one interface twice, once for each of two
    handles, may name either entry with either handle.
 3. *Closed*: the handle's protocol has closed it.
-4. For `retryi`, *nothing to retry*. No link here is splittable, so no write's outcome is ever
-   unknown. The protocol is not consulted and the values are not looked at.
+4. For `retryi`, *nothing to retry*. When this was written no link was splittable, so no write's
+   outcome was ever unknown; since ADR-046 it can be. The protocol is not consulted and the values
+   are not looked at.
 5. *Out of order*: the protocol does not allow the operation in the handle's state.
 6. Fault 6, *call back*: the component the handle leads to is in a call. That includes the caller
    itself, when its import is bound to its own export, and any component further up that is
@@ -120,12 +124,12 @@ the first checks everything and writes nothing, and the second can't fail.
   every call that was carried out read as *done*, so a component in the middle could not hand on
   a failure from below. The component is trusted about its own effect: what it says it did, the
   caller takes.
-- **An exported function that returns an outcome whose effect is unknown, or a number that is no
-  outcome, has broken the interface**, and stops the instance as fault 8, *bad answer*, at the
-  instruction that returned, like an answer that is not the operation's results. *Unknown*
-  leaves a write for the caller to resolve, which needs `retryi`; a number that is no outcome
-  says nothing. The owner's answer said such outcomes stay refused; that refusing one is this
-  fault, and not something else, is this ADR's.
+- **An exported function that returns, across a fused link, an outcome whose effect is unknown, or a
+  number that is no outcome, has broken the interface**, and stops the instance as fault 8, *bad
+  answer*, at the instruction that returned, like an answer that is not the operation's results.
+  *Unknown* leaves a write for the caller to resolve, which needs `retryi`; a number that is no
+  outcome says nothing. The owner's answer said such outcomes stay refused; that refusing one is
+  this fault, and not something else, is this ADR's.
 - *(owner)* **An exported function's first slot is zero for now.**
 - *(owner)* **A called component whose answer is not the operation's results stops the
   instance**, as fault 8, *bad answer*. The report names the called component, its exported
@@ -180,9 +184,9 @@ runtime did besides for the same price, and the owner's answer is that all of it
   say that a capability has expired or was revoked. The rule that turns 1 to 255 into zero is
   for a component only. At first a provided interface was held to the component's rule.
 - *(owner)* **An outcome whose effect is unknown is not taken**: *not confirmed*, *timed out* and
-  *needs checking*. After one of those a handle has a write to resolve and `retryi` has
-  something to repeat, and neither is built. It narrowed the owner's first answer, and the
-  owner confirmed it.
+  *needs checking*. After one of those a handle has a write to resolve and `retryi` has something to
+  repeat, and neither was built then. Across a splittable link such an outcome is taken since
+  ADR-046. It narrowed the owner's first answer, and the owner confirmed it.
 - *(owner)* **An answer that can't be taken is refused to the embedding program, and the call stays
   pending**: a number that is no outcome, bytes that are not the operation's results, bytes with
   an outcome that carries none. Nothing has changed, and the program may answer again. It is
@@ -302,7 +306,8 @@ Neither of those two is in the tree. The decoder has a target of its own there s
   splittable link moves the parameters up by one. The independent review found it. *Done in
   ADR-046.*
 - **A call from outside is not held to a ceiling of its own**: its bytes are already in memory
-  when it arrives. The port will need one where they come off a channel.
+  when it arrives. Where they come off a channel, the IPC bounds them
+  ([ADR-044](ADR-044-the-ipc-between-the-processes.md)).
 - **Points 6 and 7 could be the other way round.** A call with a bad address made to a component
   that is waiting is fault 6 here, not fault 1. Both stop the instance.
 

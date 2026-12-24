@@ -49,12 +49,15 @@ front.
   node that joins its hosting set. It holds no commitment, because the epoch's record it names does.
 - **A chunk says nothing of what it belongs to.** The manifest does. Nothing is passed as associated data:
   the writer's key already depends on the epoch's name, and so on the object, and on the writer.
-- **There is no chunk without content.** An empty version has no chunks.
+- **There is no chunk without content.** An empty version has no chunks. What the runtime writes is never
+  empty here: a byte for its form is sealed with the content
+  ([ADR-073](ADR-073-what-the-runtime-service-seals.md)).
 
 ## What is worth a second look
 
 - **4 MiB for a chunk** fits four times into the largest call and allows 256 GiB in one version. The chunking
-  algorithm ([Objects.md](../Objects.md#deferred)) may cut far smaller, and can't cut larger.
+  algorithm may cut far smaller, and can't cut larger; it is [ADR-081](ADR-081-how-large-content-is-cut.md),
+  which does.
 - **256 readers and 256 hosting decisions.** A grant can add to the first and not to the second.
 - **Kinds 17 to 19 are left free.** They were kept for work going on at the same time.
 

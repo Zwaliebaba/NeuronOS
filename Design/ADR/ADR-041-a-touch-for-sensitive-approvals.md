@@ -128,9 +128,9 @@ P36 brings the security key, and P22 and P28 come before it. Until then:
 - **P27** does the same for the two that are not in the journal: marking a task not sensitive, and a
   hosting decision for a sensitive task. The record of signatures beside a hosting decision
   ([ADR-043](ADR-043-the-canonical-encodings.md)) has room for a second key's, but the broker refuses
-  more than one. What the decision itself lacks is the name of the approval it rests on. P27 adds that
-  name and the end date, has the broker take the root key's signature, and has the approval handed over
-  with each renewal. This changes a stored format, so it comes before real data.
+  more than one. What the decision itself lacked was the name of the approval it rests on. P27 added that name and
+  the end date, has the broker take the root key's signature, and has the approval handed over with each renewal.
+  This changes a stored format, so it comes before real data.
 - **Publishing an app** keeps its present check, a home device you sit at (ADR-096), and gains the key
   with P36. The key's signature can't go beside the version's change, because the store keeps only the
   latest signatures of a chain, and not in the publisher's place, because those keys are not checked
@@ -149,7 +149,9 @@ rules at work, and nothing about a touch.
 
 The formats in this section were proposed from reading the code. P27's part is built as
 [ADR-086](ADR-086-where-what-you-decide-about-a-task-lives.md) says, with a software key in tests. A touch without
-the PIN is enough there, and an approval ends with its key. Each is one function in `BrokerCore/ApprovalRules.h`. The rest has not been built or tested.
+the PIN is enough there, and an approval ends with its key. Each is one function in `BrokerCore/ApprovalRules.h`.
+What a security key signs, and the check of it, are built as [ADR-104](ADR-104-what-a-security-key-signs.md) says,
+and no real key has signed yet. The rest has not been built or tested.
 
 ## What this forecloses
 

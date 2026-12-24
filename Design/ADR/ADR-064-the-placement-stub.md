@@ -6,7 +6,7 @@ the process still holds.
 
 ## Context
 
-[Platform.md](../Platform.md#what-the-first-stage-builds) asks the first stage for this much:
+[ActiveObjects.md](../ActiveObjects.md#what-the-first-stage-is-made-of) asks the first stage for this much:
 *this machine if it is a host, otherwise the first reachable host in the hosting set's order*.
 [Execution.md](../Execution.md#placement) describes what placement is to become: constraints that
 filter, then a ranking by latency, cost and energy over a description of your machines. The first

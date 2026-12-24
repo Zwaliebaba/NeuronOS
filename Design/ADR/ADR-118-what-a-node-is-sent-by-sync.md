@@ -34,7 +34,7 @@ is everything. Otherwise it is a list of objects, each with how far it is shared
   chunks and components are not given, also when the node asks for them by name.
 - **The two count only what they share.** The digest a store states of a chain
   ([ADR-062](ADR-062-what-object-stores-say-to-each-other.md#what-a-store-states-of-a-chain)) folds in the changes in
-  the third column, and key events. So a node that holds all it may have states what the home device states, is
+  the third column, and no key events. So a node that holds all it may have states what the home device states, is
   offered nothing more, and counts as holding those changes. Without this the two would differ for ever.
 - **An object that is placed on a node later arrives with its earlier changes.** Its changes begin to count at the
   home device and not yet at the node. The two stop agreeing above the first of them, the stretch is sent again with
@@ -90,5 +90,6 @@ gives what its own broker allows, and the asking store keeps what it is given.
   home device already offers the node its objects. The node keeps what it is given, and the two count the same once
   its broker has caught up.
 - **Ciphertext of objects a node does not host** may go to it once content is encrypted
-  ([ActiveObjects.md](../ActiveObjects.md#nodes)). That is a fourth reach, with P20.
+  ([ActiveObjects.md](../ActiveObjects.md#nodes)). That would be a fourth reach. Content is encrypted since P20, and
+  the reach is not built.
 - A scope of more than 4096 objects needs to be read in parts.

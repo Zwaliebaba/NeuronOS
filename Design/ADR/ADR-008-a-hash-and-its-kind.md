@@ -18,9 +18,10 @@ component written until then.
 
 ## Decision
 
-- **A kind is four bytes in front of the thing's bytes: a number, little-endian.** The numbers are
-  1 to 8, in the order the design lists the kinds: blob, chunk, change, manifest, key event,
-  epoch's record, component, interface. Zero is never a kind.
+- **A kind is four bytes in front of the thing's bytes: a number, little-endian.** The first are 1
+  to 8, in the order the design lists the kinds, and later records added more
+  ([Objects.md](../Objects.md#what-an-object-is) has the list): blob, chunk, change, manifest, key
+  event, epoch's record, component, interface. Zero is never a kind.
 - **`Neuron::Crypto::HashOf(kind, bytes)` is the one function**, in `Crypto/HashKind.h`. It has no
   default kind and no overload without one. It is in `Crypto` because every project that takes a
   hash already references `Crypto`, and `CoreLibrary`, which `Crypto` stands on, cannot call it.
@@ -67,9 +68,9 @@ the container; MSVC builds it in CI only.
 - **BLAKE2b's own personalization field is not used**, as the owner decided: bytes in front work
   the same with any hash that may replace this one.
 - **A kind cannot be widened.** Four bytes are in every hash from here on.
-- **A component's own hash is still computed nowhere.** When it is, it is
-  `HashOf(HashKind::Component, file)`, and the kind is not part of the file
-  ([Components.md](../Components.md#the-component-file)).
+- **A component's own hash**, which an app's publishing and loading take
+  ([ADR-096](ADR-096-publishing-an-app.md)), is `HashOf(HashKind::Component, file)`, and the kind is
+  not part of the file ([Components.md](../Components.md#the-component-file)).
 - **`Hash256` is still 32 bytes of one algorithm.** R28 lets no format fix the size or the
   algorithm of a key or a signature; it says nothing of the kind about a hash, and neither does
   this.

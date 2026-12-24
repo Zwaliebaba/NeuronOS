@@ -230,7 +230,7 @@ states and the instance's label ([Platform.md](Platform.md#what-neuroncore-is-on
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **The interfaces NeuronCore offers** to components, and the list of P-code's instructions
+- **More interfaces for NeuronCore to offer** to components. The first ones are there
   ([Components.md](Components.md#deferred)).
 - **Resource ceilings** for CPU, memory, I/O and host calls — required before running any app you
   don't fully trust.

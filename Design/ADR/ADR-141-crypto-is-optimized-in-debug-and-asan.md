@@ -46,10 +46,10 @@ iterator stay on, and AddressSanitizer still instruments every access that is le
 **3. `Crypto` stays unoptimized in Fuzz.** The fuzz targets run for a fixed time, so nothing waits for them, and they
 keep running the code as it was written under the sanitizer.
 
-**4. CI still runs `CryptoTests` under AddressSanitizer on an unoptimized `Crypto`.** The second Asan job ends with
-one more build of `Crypto`, with `Build/UnoptimizedCrypto.props` named in MSBuild's `ForceImportAfterCppTargets`, and
-runs `CryptoTests` on it. The step reads the build's log and fails unless the compiler was given `/Od` and never an
-optimization, so that it can't quietly test the optimized library a second time.
+**4. CI still runs `CryptoTests` under AddressSanitizer on an unoptimized `Crypto`.** The Asan job that runs the rest
+of the suites ends with one more build of `Crypto`, with `Build/UnoptimizedCrypto.props` named in MSBuild's
+`ForceImportAfterCppTargets`, and runs `CryptoTests` on it. The step reads the build's log and fails unless the
+compiler was given `/Od` and never an optimization, so that it can't quietly test the optimized library a second time.
 
 **5. `Build/CheckProjectFiles.py` holds all of it.** Outside Release, every project's `Optimization` has to be
 `Disabled`, which nothing checked before. The one exception is named in `OPTIMIZED_PROJECTS`, with the configurations
@@ -116,7 +116,8 @@ and passed, in 5.7 minutes, so there the compiler was given `/Od` and no optimiz
 - **It is not Release.** `_DEBUG` is still defined, nothing is optimized across files, and the timing and step tests
   of ADR-101 still run in Release alone: Debug's optimized `Crypto` says nothing about whether a secret decides a
   branch.
-- **ARM64 follows x64**, as [ADR-016](ADR-016-arm64-is-built-not-run.md) asks, and nothing has run there.
+- **ARM64 follows x64**, as [ADR-016](ADR-016-arm64-is-built-not-run.md) asks, and CI runs it there
+  ([ADR-139](ADR-139-arm64-is-built-and-run.md)).
 
 ## What was considered and not done
 

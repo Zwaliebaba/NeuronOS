@@ -270,8 +270,8 @@ against the size of a component or against work for the compiler, their size win
 
 **The interpreter in this tree runs this list as it is written here.** It follows from the
 decisions in [The P-code machine](#the-p-code-machine). What writing the interpreter settled
-beyond it is in [ADR-007](ADR/ADR-007-what-the-interpreter-decides.md), and is for the owner to
-confirm. Nothing in it has been measured.
+beyond it is in [ADR-007](ADR/ADR-007-what-the-interpreter-decides.md), which the owner has
+confirmed. Nothing in it has been measured.
 
 - **There are 123 instructions, numbered from 1 in the order below.** Number 0 is never an
   instruction, so a word of zeros is not code.
@@ -284,9 +284,9 @@ confirm. Nothing in it has been measured.
 - **A function's last instruction is `jmp`, `ret`, `retv`, `stop` or `end`**, so running off the end
   of a function can't happen. `ret` appears only in a function that returns a value, and `retv` only
   in one that does not.
-- **Four instructions find a further value in the slot after one they name**: `callp`, `calli` and
-  `retryi` their arguments, and `compare` its second address. That is how an instruction that needs
-  four things fits in three fields without a second word.
+- **Five instructions find a further value in the slot after one they name**: `callp`, `calli`,
+  `retryi` and `lookupi` their arguments, and `compare` its second address. That is how an
+  instruction that needs four things fits in three fields without a second word.
 - **`stop` is always a fault and `end` never is.** A `stop` is the same kind of event as a division
   by zero or an access outside the memory, so nobody has to read a number to know which of the two
   happened.
@@ -1161,7 +1161,7 @@ owner has confirmed.
 | a label in the function, as a jump's `k` | The index of the instruction after that label |
 | a function's name, in `call` or as a number | That function's number |
 | a data label, as a number | The address of that data |
-| `Interface.Operation`, as `calli`'s or `retryi`'s `k` | That interface's place and that operation's number |
+| `Interface.Operation`, as the `k` of `calli`, `retryi` or `lookupi` | That interface's place and that operation's number |
 | `=` and a number or a name, as `constw`'s `k` | An entry of the constants section holding that number; equal numbers share one entry, and the entries are in the order they are first used |
 
 A number must fit its field: a 16-bit field takes 0 to 65,535, and `k` takes −2,147,483,648 to
@@ -1402,13 +1402,16 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 
 - **What is done at a change of P-code's version with results that were waiting to be checked.**
 - **The evidence that comes with an outcome**: how it is laid out and where `calli` puts it.
-- **The verifier's rules**, written so that each can be tested.
-- **The rest of floating point**: the routines an app's library provides, such as rounding to a
-  whole number.
-- **The attributes each macro expands to** for NeuronCore's compiler, and what else the compiler
-  knows beyond a header.
-- **The interfaces NeuronCore offers** to components.
-- **What the compiler does with C the standard leaves undefined.**
+- **More interfaces for NeuronCore to offer** to components. The first are the headers in `Apps/Nc`: the
+  console, a program's start, an active object's own state and kept calls, watching an object, and a view
+  ([ADR-061](ADR/ADR-061-what-an-instance-is-provided.md), [ADR-068](ADR/ADR-068-what-an-active-object-is-handed.md),
+  [ADR-107](ADR/ADR-107-how-neuroncore-asks-you.md)). Creating an object and passing a handle have none.
 - **Optimization** in the compiler, and translating P-code to the machine's own instructions.
-- **Debugging** an app.
+- **Debugging** an app, beyond the names and source lines that stand beside a component
+  ([ADR-098](ADR/ADR-098-names-and-source-lines.md)).
 - **Upgrades**: a new version of one component of an app while the others stay.
+
+Decided since: the verifier's rules ([ADR-004](ADR/ADR-004-what-the-verifier-refuses.md)), the library's
+floating point ([ADR-021](ADR/ADR-021-stage-2b-library.md), [ADR-024](ADR/ADR-024-stage-3b-library.md)),
+and in [Compiler.md](Compiler.md) the attributes the macros expand to and what the compiler does with C that
+the standard leaves undefined.

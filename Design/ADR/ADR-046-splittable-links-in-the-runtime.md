@@ -41,9 +41,10 @@ a retry may have, and who holds a handle given with a call that was not done.
 
 **After an outcome that is unknown**
 
-- **A write is then unresolved, and its handle allows only `retryi`.** Any `calli` on it, a read
-  included, is *rejected* as *unresolved*. The handle keeps the state it had, and moves by the
-  operation's *done* or *none* when a retry resolves it.
+- **A write is then unresolved, and its handle allows only `retryi`, and after *needs checking*
+  `lookupi` ([ADR-116](ADR-116-looking-an-outcome-up.md)).** Any `calli` on it, a read included, is
+  *rejected* as *unresolved*. The handle keeps the state it had, and moves by the operation's *done*
+  or *none* when a retry resolves it.
 - **A read leaves nothing to resolve.** It has no intent. The handle moves as for *none*, and the app
   calls again. Where a read's protocol moves the state, the two sides may then disagree, and the
   receiver's check is the one that counts.
