@@ -268,6 +268,8 @@ private:
 {
   _machine.Start({BrokerToStore{Encoding::ReadChain{.device = Name(DEVICE), .after = 0}}});
   Assert::IsTrue(_machine.RunUntilAnswered());
+  Assert::IsTrue(_machine.Told().storeExitStatus.has_value() || _machine.Told().brokerAnswers.size() == 1,
+                 L"the store neither ended nor answered");
   return _machine.Told().storeExitStatus;
 }
 
@@ -389,25 +391,21 @@ public:
     Assert::IsTrue(index.HoldsTheSameAs(IndexOf(plain.Stored())), L"the store that was written anew holds something else");
     Assert::IsTrue(BytesOf(machine.Stored()) * 2 < BytesOf(plain.Stored()));
 
-    // Whoever asks is answered the same from both, also after a start.
-    for (const bool isRestarted : {false, true})
+    // Whoever asks is answered the same from both, after a start and after one more. A machine starts its services
+    // once in a life, so each round begins with it switched off.
+    for (int round = 0; round < 2; ++round)
     {
-      if (isRestarted)
-      {
-        machine.SwitchOff();
-        plain.SwitchOff();
-      }
+      machine.SwitchOff();
+      plain.SwitchOff();
       plain.Start(work.reads);
       machine.Start(work.reads);
       Assert::IsTrue(plain.RunUntilAnswered() && machine.RunUntilAnswered());
       RequireAllDone(machine.Told());
+      RequireAllDone(plain.Told());
+      Assert::IsFalse(machine.Told().storeExitStatus.has_value() || plain.Told().storeExitStatus.has_value());
+      Assert::AreEqual(work.reads.size(), machine.Told().runtimeAnswers.size() + machine.Told().brokerAnswers.size());
       Assert::IsTrue(machine.Told().runtimeAnswers == plain.Told().runtimeAnswers);
       Assert::IsTrue(machine.Told().brokerAnswers == plain.Told().brokerAnswers);
-      if (!isRestarted)
-      {
-        machine.SwitchOff();
-        plain.SwitchOff();
-      }
     }
   }
 
