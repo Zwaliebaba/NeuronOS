@@ -107,6 +107,20 @@ one, on whether the answer was taken or refused. That is the one thing the desig
 measured and their steps are not recorded, as for every other primitive: nothing here says that MSVC's code for ARM64
 has no such branch.
 
+On CI, 2026-12-24, Release|x64, on a Xeon Platinum 8573C: **no step of the four depended on its secret, and no time
+did.** The largest |t| of the twelve rounds was 1.6.
+
+| Operation | Instructions | Mean cycles |
+|---|---|---|
+| P-256, the public key of a scalar | 7,000,962 | 1,230,000 |
+| P-256, agreeing | 7,006,093 | 1,240,000 |
+| P-256, blinding a point | 7,005,960 | 1,230,000 |
+| P-256, unblinding | 7,906,373 | 1,380,000 |
+
+They are the longest runs that are recorded, at less than half of what the recorder has room for. The step that tests
+the cryptography in Release took 8 minutes 49 seconds with them, against 2 minutes 53 before, and the whole job 32
+minutes.
+
 ## What it doesn't show
 
 - **Other processors.** Our code runs the same instructions on every x64 processor, though the C runtime's
