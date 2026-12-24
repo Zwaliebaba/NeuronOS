@@ -551,12 +551,16 @@ std::expected<Crypto::Hash256, Refusal> Authority::FindHostingApproval(const Cry
   Refusal refusal = Refusal::NotApproved;
   std::optional<Crypto::Hash256> longest;
   std::uint64_t longestNanoseconds = 0;
+  std::uint64_t issuedNanoseconds = 0;
   for (const auto& [name, approval] : m_credentials.Approvals())
   {
     const auto* hosting = std::get_if<Encoding::AllowHosting>(&approval.body);
     const std::uint64_t endNanoseconds = hosting != nullptr ? hosting->expiresAtNanoseconds : std::numeric_limits<std::uint64_t>::max();
     // What lets money be spent lets nothing be hosted.
-    if (approval.task != _task || endNanoseconds <= longestNanoseconds || std::holds_alternative<Encoding::AllowSpending>(approval.body) ||
+    // Of two that last as long, the one given last: a root key that is to be replaced has its place taken that way.
+    const bool isBetter =
+      endNanoseconds > longestNanoseconds || (endNanoseconds == longestNanoseconds && approval.issuedAtNanoseconds > issuedNanoseconds);
+    if (approval.task != _task || !isBetter || std::holds_alternative<Encoding::AllowSpending>(approval.body) ||
         (hosting != nullptr && (!mayHostSensitive || hosting->host != _node || !std::ranges::binary_search(hosting->objects, _object))))
     {
       continue;
@@ -565,6 +569,7 @@ std::expected<Crypto::Hash256, Refusal> Authority::FindHostingApproval(const Cry
     {
       longest = name;
       longestNanoseconds = endNanoseconds;
+      issuedNanoseconds = approval.issuedAtNanoseconds;
     }
     else if (checked.error() == Refusal::CreationMissing)
     {

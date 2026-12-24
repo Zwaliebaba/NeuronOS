@@ -721,6 +721,25 @@ public:
                                          "It does not run there now", "1 amount that may be spent", "Up to 3 cents for payments"})
       Assert::IsTrue(text.contains(words), L"something that stops is not on the page");
 
+    // Each of them can be approved with the other key first, but for the money.
+    constexpr std::string_view FIRST = "Approve it with another root key …";
+    Assert::AreEqual(std::size_t{1}, ButtonsIn(seat.Look(), FIRST).size());
+    Assert::IsTrue(text.contains("It goes on once its task is approved") && text.contains("Money can’t be approved beforehand") &&
+                   text.contains("Not if somebody else may have the key"));
+    seat.Press(FIRST);
+    Assert::IsTrue(seat.Wanted<Views::ApproveFirstWish>() == Views::ApproveFirstWish{.rootKey = Named(91), .what = Named(10), .host = {}});
+    seat.workspace.resting->stops.tasks.clear();
+    Assert::AreEqual(std::size_t{2}, ButtonsIn(seat.Look(), FIRST).size());
+    seat.Press(FIRST);
+    Assert::IsTrue(seat.Wanted<Views::ApproveFirstWish>() ==
+                   Views::ApproveFirstWish{.rootKey = Named(91), .what = Named(20), .host = Named(3)});
+    seat.workspace.tasks[0].isDecidedHere = false;
+    Assert::IsTrue(ButtonsIn(seat.Look(), FIRST).empty() && TextIn(seat.Look()).contains("can take an approval for it"));
+    seat.workspace.tasks[0].isDecidedHere = true;
+    seat.workspace.rootKeys = {Named(91)};
+    Assert::IsTrue(ButtonsIn(seat.Look(), FIRST).empty(), L"there is no other key");
+    seat.workspace.rootKeys = {Named(90), Named(91)};
+
     Assert::IsTrue(ButtonsIn(seat.Look(), "Replace the old key …").empty(), L"there is no new key yet");
     seat.Press("Make the new key");
     Assert::IsTrue(seat.Wanted<Views::MakeRootKeyWish>().replaced == Named(91));

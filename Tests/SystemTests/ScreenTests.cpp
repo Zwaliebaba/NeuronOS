@@ -1359,6 +1359,75 @@ public:
     desk.Await(Side::Center, "It is open on this device now");
   }
 
+  /// The page that replaces this root key, whichever place it has among them.
+  static void OpenRootKeyPage(Desk& _desk, const Crypto::Hash256& _rootKey)
+  {
+    _desk.Press(Side::Center, "Your devices");
+    _desk.Press(Side::Center, "Replace it …");
+    _desk.Await(Side::Center, "THE NEW KEY");
+    if (!_desk.Sees(Side::Center, Views::LongWords(_rootKey)))
+    {
+      _desk.PressLast(Side::Center, "Back");
+      _desk.Await(Side::Center, "ROOT KEYS THAT COUNT");
+      _desk.PressLast(Side::Center, "Replace it …");
+      _desk.Await(Side::Center, Views::LongWords(_rootKey));
+    }
+  }
+
+  TEST_METHOD(WhatIsApprovedWithTheOtherRootKeyFirstGoesOnWhenOneIsReplaced)
+  {
+    constexpr std::string_view FIRST = "Approve it with another root key …";
+    constexpr std::string_view NOTHING = "Nothing that this device has heard of rests on this key alone.";
+    const Crypto::Hash256 one = FixtureCore::RootKeyName(1, FixtureCore::FixtureRootKey::One).value_or(Crypto::Hash256{});
+    const Crypto::Hash256 two = FixtureCore::RootKeyName(1, FixtureCore::FixtureRootKey::Two).value_or(Crypto::Hash256{});
+    Desk desk(41, Desk::WithNode{});
+    desk.Await(Side::Center, "Runs on Node");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    desk.Press(Side::Center, "Change the goal");
+    desk.Type(Side::Center, "Count the votes");
+    desk.Press(Side::Center, "Save");
+    desk.AwaitGone(Side::Center, "Save");
+
+    // The task is not sensitive by the first key. The second says the same, and what the node runs of it rests on that.
+    OpenRootKeyPage(desk, one);
+    desk.Await(Side::Center, "It goes on once its task is approved.");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Center, FIRST);
+    desk.Await(Side::Center, "Mark a task as not sensitive?", ScreenLayer::Request);
+    Assert::IsTrue(desk.Sees(Side::Center, Views::LongWords(two), ScreenLayer::Request), L"the key that goes was asked");
+    desk.Answer(Side::Center, "Mark it not sensitive");
+    desk.Await(Side::Center, NOTHING);
+
+    // The same for a sensitive task, of which the node may run one object.
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Center, "Count the votes");
+    desk.Await(Side::Center, "Mark sensitive …");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Center, "Mark sensitive …");
+    desk.Agree(Side::Center, "Mark a task as sensitive?", "Mark it sensitive", "Let Node");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.PressLike(Side::Center, "Let Node");
+    desk.Agree(Side::Center, "Let a node work on a sensitive task?", "Allow it", "as you approved");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    OpenRootKeyPage(desk, one);
+    desk.Await(Side::Center, "1 object that a node may run by your approval");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Center, FIRST);
+    desk.Agree(Side::Center, "Let a node work on a sensitive task?", "Allow it", NOTHING);
+
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Center, "Make the new key");
+    desk.Await(Side::Center, "Replace one of your root keys?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Replace it");
+    desk.Await(Side::Center, "This key counts no more");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    Assert::IsFalse(desk.Sees(Side::Center, "waits until you approve it again"));
+    desk.Press(Side::Center, "Count the votes");
+    desk.Await(Side::Center, "Runs on Node");
+    Assert::IsTrue(desk.Sees(Side::Center, "as you approved"));
+    Assert::IsFalse(desk.Sees(Side::Center, "waiting for your approval") || desk.Sees(Side::Center, "Stopped on Node"));
+  }
+
   TEST_METHOD(ARootKeyIsReplacedAndWhatStoppedWaitsOnEachThingUntilItIsApprovedAgain)
   {
     const Crypto::Hash256 one = FixtureCore::RootKeyName(1, FixtureCore::FixtureRootKey::One).value_or(Crypto::Hash256{});
@@ -1383,16 +1452,7 @@ public:
     desk.Press(Side::Center, "Mark not sensitive …");
     desk.Agree(Side::Center, "Mark a task as not sensitive?", "Mark it not sensitive", "Mark sensitive …");
 
-    desk.Press(Side::Center, "Your devices");
-    desk.Press(Side::Center, "Replace it …");
-    desk.Await(Side::Center, "THE NEW KEY");
-    if (!desk.Sees(Side::Center, Views::LongWords(one)))
-    {
-      desk.PressLast(Side::Center, "Back");
-      desk.Await(Side::Center, "ROOT KEYS THAT COUNT");
-      desk.PressLast(Side::Center, "Replace it …");
-      desk.Await(Side::Center, Views::LongWords(one));
-    }
+    OpenRootKeyPage(desk, one);
     desk.Await(Side::Center, "1 task is sensitive again");
     desk.Await(Side::Center, "1 object that a node may run by your approval");
 

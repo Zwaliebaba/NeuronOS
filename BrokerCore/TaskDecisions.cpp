@@ -8,6 +8,7 @@
 #include "PCode/Outcome.h"
 
 #include <algorithm>
+#include <limits>
 #include <map>
 #include <set>
 #include <utility>
@@ -586,6 +587,13 @@ void TaskDecisions::Tell(const std::shared_ptr<Asked>& _asked, const Encoding::A
 namespace
 {
 
+/// Until when it lets a node host. A task that is not sensitive has no end to that.
+[[nodiscard]] std::uint64_t HostingEndOf(const Encoding::Approval& _approval) noexcept
+{
+  const auto* hosting = std::get_if<Encoding::AllowHosting>(&_approval.body);
+  return hosting != nullptr ? hosting->expiresAtNanoseconds : std::numeric_limits<std::uint64_t>::max();
+}
+
 /// Whether what `_other` allows holds all that `_approval` does. Of money it holds only that some may be spent there: two
 /// amounts are two approvals, and each has its own. One that ends sooner holds less, where `_isForAsLong`.
 [[nodiscard]] bool IsAsMuch(const Encoding::Approval& _approval, const Encoding::Approval& _other, bool _isForAsLong) noexcept
@@ -670,18 +678,17 @@ void TaskDecisions::TellWhatRestsOn(const std::shared_ptr<Asked>& _asked, const 
         }
       }
 
-      const auto goesByThem = [&](const Encoding::HostingDecision& _decision)
-      {
-        const Encoding::Approval* approval = _decision.approval ? identity.credentials.FindApproval(*_decision.approval) : nullptr;
-        return approval != nullptr && isOfThem(*approval);
-      };
-      std::map<std::pair<Crypto::Hash256, Crypto::Hash256>, std::uint64_t> hostedElsewhere; // the object and its host, until when
+      const auto approvalOf = [&identity](const Encoding::HostingDecision& _decision)
+      { return _decision.approval ? identity.credentials.FindApproval(*_decision.approval) : nullptr; };
+      // A decision is renewed until its approval ends, so the approvals are held against each other and not the decisions.
+      std::map<std::pair<Crypto::Hash256, Crypto::Hash256>, std::uint64_t> hostedElsewhere; // the object and its host
       for (const auto& [name, decision] : identity.credentials.HostingDecisions())
       {
-        if (decision.approval && !goesByThem(decision) && counts(identity.authority.CheckHosting(decision)))
+        const Encoding::Approval* const approval = approvalOf(decision);
+        if (approval != nullptr && !isOfThem(*approval) && counts(identity.authority.CheckHosting(decision)))
         {
           std::uint64_t& until = hostedElsewhere[{decision.object, decision.host}];
-          until = std::max(until, decision.expiresAtNanoseconds);
+          until = std::max(until, HostingEndOf(*approval));
         }
       }
       // A decision that was renewed in time is there twice, and is one thing that stops: the later one stands for both.
@@ -689,9 +696,14 @@ void TaskDecisions::TellWhatRestsOn(const std::shared_ptr<Asked>& _asked, const 
       std::set<std::pair<Crypto::Hash256, Crypto::Hash256>> unjudged; // counted and not named, as above
       for (const auto& [name, decision] : identity.credentials.HostingDecisions())
       {
+        const Encoding::Approval* const approval = approvalOf(decision);
+        if (approval == nullptr || !isOfThem(*approval))
+        {
+          continue;
+        }
         const auto elsewhere = hostedElsewhere.find({decision.object, decision.host});
-        const bool isHostedElsewhere = elsewhere != hostedElsewhere.end() && (!key || elsewhere->second >= decision.expiresAtNanoseconds);
-        if (!goesByThem(decision) || isHostedElsewhere)
+        const bool isHostedElsewhere = elsewhere != hostedElsewhere.end() && (!key || elsewhere->second >= HostingEndOf(*approval));
+        if (isHostedElsewhere)
         {
           continue;
         }

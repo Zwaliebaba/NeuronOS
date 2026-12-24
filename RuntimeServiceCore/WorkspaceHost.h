@@ -240,7 +240,13 @@ private:
                      Then _onDone) noexcept;
   /// Asks whether the key that was made takes the place of this one.
   void ReplaceRootKey(const Crypto::Hash256& _replaced) noexcept;
-  void Approve(const Crypto::Hash256& _task, const Encoding::ApprovalBody& _body, Then _then) noexcept;
+  /// `_notBy` is a root key that is about to go, so it is not asked for this.
+  void Approve(const Crypto::Hash256& _task, const Encoding::ApprovalBody& _body, Then _then,
+               const std::optional<Crypto::Hash256>& _notBy = {}) noexcept;
+  /// Approves with another root key what rests on one that is about to be replaced.
+  void ApproveFirst(const Views::ApproveFirstWish& _wish) noexcept;
+  /// Decides each of them again, now. The time of issue in them isn't read.
+  void HostAnew(std::vector<Encoding::HostObject> _hosted) noexcept;
   void HostHere(const Crypto::Hash256& _task, const Crypto::Hash256& _object, const Crypto::Hash256& _host) noexcept;
   void HostObjects(std::vector<Crypto::Hash256> _objects, const Crypto::Hash256& _host, std::uint64_t _expiresAtNanoseconds) noexcept;
   void Ask(Views::QuestionText _text, Then _onApproved) noexcept;

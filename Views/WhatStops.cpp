@@ -43,10 +43,18 @@ bool WhatStops::IsNothing() const noexcept
 WhatStops WhatStopsOf(const Encoding::WhatRestsOn& _resting) noexcept
 {
   WhatStops stops;
-  std::map<std::tuple<Crypto::Hash256, Crypto::Hash256, Crypto::Hash256>, bool> runs; // whether it is hosted
+  std::map<std::tuple<Crypto::Hash256, Crypto::Hash256, Crypto::Hash256>, StoppingRun> runs;
+  const auto runAt = [&runs](const Crypto::Hash256& _task, const Crypto::Hash256& _object, const Crypto::Hash256& _host,
+                             std::uint64_t _expiresAtNanoseconds) -> StoppingRun&
+  {
+    StoppingRun& run =
+      runs.try_emplace({_task, _object, _host}, StoppingRun{.task = _task, .object = _object, .host = _host}).first->second;
+    run.expiresAtNanoseconds = std::max(run.expiresAtNanoseconds, _expiresAtNanoseconds);
+    return run;
+  };
   for (const Encoding::KnownHosting& hosting : _resting.hostings)
   {
-    runs[{hosting.task, hosting.object, hosting.host}] = true;
+    runAt(hosting.task, hosting.object, hosting.host, 0).isHosted = true;
   }
   for (const Encoding::RestingApproval& approval : _resting.approvals)
   {
@@ -54,7 +62,7 @@ WhatStops WhatStopsOf(const Encoding::WhatRestsOn& _resting) noexcept
     {
       for (const Crypto::Hash256& object : allowed->objects)
       {
-        runs.try_emplace({approval.task, object, allowed->host}, false);
+        static_cast<void>(runAt(approval.task, object, allowed->host, allowed->expiresAtNanoseconds));
       }
     }
     else if (const auto* spending = std::get_if<Encoding::AllowSpending>(&approval.body))
@@ -67,9 +75,9 @@ WhatStops WhatStopsOf(const Encoding::WhatRestsOn& _resting) noexcept
     }
   }
   stops.runs.reserve(runs.size());
-  for (const auto& [place, isHosted] : runs)
+  for (const auto& [place, run] : runs)
   {
-    stops.runs.push_back({.task = std::get<0>(place), .object = std::get<1>(place), .host = std::get<2>(place), .isHosted = isHosted});
+    stops.runs.push_back(run);
   }
   std::ranges::sort(stops.tasks);
   const auto beyond = [](std::uint32_t _count, std::size_t _listed) { return _count > _listed ? _count - _listed : std::size_t{0}; };

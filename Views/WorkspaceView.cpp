@@ -1584,6 +1584,8 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
   case Control::OpenRootKey:
   case Control::MakeRootKey:
   case Control::ReplaceRootKey:
+  case Control::ApproveTaskFirst:
+  case Control::ApproveRunFirst:
   case Control::GoOnWithKey:
   case Control::GiveUpKey:
   case Control::UseOtherKey:

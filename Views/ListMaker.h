@@ -114,7 +114,9 @@ enum class Control : std::uint8_t
   OpenRootKey, // the page that replaces the root key `first`, for this and the next two
   MakeRootKey,
   ReplaceRootKey,
-  GoOnWithKey, // the other security key is in
+  ApproveTaskFirst, // the task `first` stays not sensitive, by another root key than the one that is to be replaced
+  ApproveRunFirst,  // the object `first` goes on at the node `second`, the same way
+  GoOnWithKey,      // the other security key is in
   GiveUpKey,
   UseOtherKey, // the root key that is asked is not at hand
   BringInApp,  // in the task `first`

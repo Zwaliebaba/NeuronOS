@@ -445,6 +445,34 @@ public:
                    L"what stops with the key is not on the list");
   }
 
+  /// What the screen asks for where the key is in hand: each thing approved by the other one first, for longer.
+  TEST_METHOD(WhatTheOtherKeyApprovedFirstGoesOnWithoutAStop)
+  {
+    Office office;
+    const Hash256& object = office.house.stranger;
+    // One way: the task is not sensitive, and what the node runs rests on that.
+    static_cast<void>(office.Approve(MarkNotSensitive{}, 1));
+    const Hash256 old = office.Done<Encoding::ObjectHosted>(office.Hosting(object, EDGE, 60)).decision;
+    Assert::IsFalse(office.machine.RunUntil([] { return false; }, SECOND)); // the second is given later, by the clock
+    static_cast<void>(office.Approve(MarkNotSensitive{}, 2));
+    Encoding::HostObject again = office.Hosting(object, EDGE, 61);
+    again.issuedAtNanoseconds += 1;
+    const Hash256 decision = office.Done<Encoding::ObjectHosted>(again).decision;
+    Assert::IsTrue(decision != old);
+    const auto isOfTheTask = [&office](const auto& _one) { return _one.task == office.house.otherTask; };
+    const auto resting = office.Done<Encoding::WhatRestsOn>(Encoding::AskWhatRestsOn{.rootKey = TestKey(1).Name()});
+    Assert::IsTrue(std::ranges::none_of(resting.approvals, isOfTheTask) && resting.hostingCount == 0);
+
+    office.talk.heard = {
+      office.house.RootEvent(Encoding::ReplaceRootKey{.removedKey = office.house.rootKeys[0].Name(), .addedKey = TestKey(6).Group()}, 1)};
+    office.Restart();
+    const auto known = office.Done<Encoding::TasksKnown>(Encoding::AskTasks{.tasks = {office.house.otherTask}});
+    Assert::IsFalse(known.tasks.at(0).isSensitive);
+    Assert::IsTrue(known.hostings.size() == 1 && known.hostings.at(0).decision == decision && known.hostings.at(0).object == object);
+    const auto waiting = office.Done<Encoding::WhatRestsOn>(Encoding::AskWhatRestsOn{});
+    Assert::IsTrue(std::ranges::none_of(waiting.approvals, isOfTheTask) && waiting.hostingCount == 0);
+  }
+
   /// The approval is here and its task isn't yet. It may count, so nobody is told that nothing stops.
   TEST_METHOD(WhatCannotBeJudgedIsCountedAndNotNamed)
   {

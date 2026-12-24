@@ -81,7 +81,8 @@ been paid does not come back. The
 request to replace a key lists what will stop, before you sign, and what is waiting afterwards
 ([ADR-107](ADR-107-how-neuroncore-asks-you.md), "Replacing a root key"). An app is not on that list, since no
 app is approved by a root key yet. If the
-key is broken or in your hand, approve those again with the other key first and nothing stops. If it
+key is broken or in your hand, approve those again with the other key first and nothing stops but
+the money, for which the next order asks you ([ADR-107](ADR-107-how-neuroncore-asks-you.md)). If it
 may have been stolen, remove it first.
 
 The alternative is to let approvals from before the removal stand. The approval would then have to say

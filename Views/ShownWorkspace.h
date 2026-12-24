@@ -249,7 +249,8 @@ struct StoppingRun
   Crypto::Hash256 task{};
   Crypto::Hash256 object{};
   Crypto::Hash256 host{};
-  bool isHosted = false; // else it was approved, and the node was not told to
+  bool isHosted = false;                  // else it was approved, and the node was not told to
+  std::uint64_t expiresAtNanoseconds = 0; // when the last approval of it ends, as far as the answer names one
 
   auto operator<=>(const StoppingRun&) const = default;
 };

@@ -228,6 +228,15 @@ struct ReplaceRootKeyWish
   Crypto::Hash256 replaced{};
   bool operator==(const ReplaceRootKeyWish&) const = default;
 };
+/// Approve with another root key what rests on this one, so that it doesn't stop when the key is replaced. Without a
+/// host it is that the task `what` is not sensitive, else that the host runs the object `what`.
+struct ApproveFirstWish
+{
+  Crypto::Hash256 rootKey{};
+  Crypto::Hash256 what{};
+  std::optional<Crypto::Hash256> host;
+  bool operator==(const ApproveFirstWish&) const = default;
+};
 struct GoOnWithKeyWish
 {
   bool operator==(const GoOnWithKeyWish&) const = default;
@@ -318,8 +327,8 @@ using WorkspaceWish =
                OpenServingWish, TypeDeviceCodeWish, GiveRoomWish, EndServingWish, StopServingWish, JoinWish, ConfirmJoinWish,
                StopJoiningWish, MakeNewKeysWish, OpenPairingWish, TypeJoinCodeWish, AddDeviceWish, EndPairingWish, ContinueFromBackupWish,
                OpenRecoveryKeyWish, LockRecoveryKeyWish, CloseRecoveryKeyWish, LookAtRootKeyWish, MakeRootKeyWish, ReplaceRootKeyWish,
-               GoOnWithKeyWish, GiveUpKeyWish, UseOtherKeyWish, BringInAppWish, DropPackageWish, LookAtPackageWish, PickAppWish,
-               OfferVersionWish, PickForViewWish, MakeForViewWish, PreferWish, DescribeWish, SetWeightsWish>;
+               ApproveFirstWish, GoOnWithKeyWish, GiveUpKeyWish, UseOtherKeyWish, BringInAppWish, DropPackageWish, LookAtPackageWish,
+               PickAppWish, OfferVersionWish, PickForViewWish, MakeForViewWish, PreferWish, DescribeWish, SetWeightsWish>;
 
 struct WorkspacePicture
 {

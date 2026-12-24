@@ -37,13 +37,38 @@ constexpr std::size_t NAMED_MAX = 100;
   return object != nullptr ? ObjectWords(_workspace, *object) : Filled("Object {}", {ShortWords(_object)});
 }
 
+/// Whether each thing that would stop can be approved from here before it does.
+enum class ApproveFirst : std::uint8_t
+{
+  No,
+  Yes,
+};
+
 /// Each kind with how many there are of it, and by name. Returns the first line below.
-[[nodiscard]] std::int32_t DrawWhatStops(ListMaker& _maker, const ShownWorkspace& _workspace, const WhatStops& _stops, std::int32_t _y,
-                                         std::int32_t _width) noexcept
+[[nodiscard]] std::int32_t DrawWhatStops(ListMaker& _maker, const ShownWorkspace& _workspace, const WhatStops& _stops, ApproveFirst _first,
+                                         std::int32_t _y, std::int32_t _width) noexcept
 {
   std::int32_t y = _y;
-  const auto draw =
-    [&](std::string_view _one, std::string_view _many, std::size_t _count, const std::function<std::string(std::size_t)>& _at)
+  const auto offer = [&](const Crypto::Hash256& _task, const Target& _target)
+  {
+    const ShownTask* const task = FindTask(_workspace, _task);
+    if (_first == ApproveFirst::No || task == nullptr)
+    {
+      return; // a question can say little of a task that is not in the workspace, so that waits until it is
+    }
+    if (!task->isDecidedHere)
+    {
+      y += _maker.Paragraph(Filled("Only {} can take an approval for it.", {DeviceWords(_workspace, task->decidedBy)}),
+                            MARGIN + CARD_PADDING, y, _width - CARD_PADDING, QUIET) +
+           4;
+      return;
+    }
+    ButtonRow row(_maker, MARGIN + CARD_PADDING, y, _width - CARD_PADDING);
+    row.Add(_target, "Approve it with another root key …");
+    y = row.Below();
+  };
+  const auto draw = [&](std::string_view _one, std::string_view _many, std::size_t _count,
+                        const std::function<std::string(std::size_t)>& _at, const std::function<void(std::size_t)>& _below)
   {
     if (_count == 0)
     {
@@ -53,6 +78,7 @@ constexpr std::size_t NAMED_MAX = 100;
     for (std::size_t index = 0; index < std::min(_count, NAMED_MAX); ++index)
     {
       y += _maker.Paragraph(_at(index), MARGIN + CARD_PADDING, y, _width - CARD_PADDING, TEXT) + 4;
+      _below(index);
     }
     if (_count > NAMED_MAX)
     {
@@ -62,21 +88,43 @@ constexpr std::size_t NAMED_MAX = 100;
     }
     y += 6;
   };
-  draw("task is sensitive again", "tasks are sensitive again", _stops.tasks.size(),
-       [&](std::size_t _index) { return NamedTask(_workspace, _stops.tasks[_index]); });
-  draw("object that a node may run by your approval", "objects that a node may run by your approval", _stops.runs.size(),
-       [&](std::size_t _index)
-       {
-         const StoppingRun& run = _stops.runs[_index];
-         return Filled(run.isHosted ? "{} on {}, in {}" : "{} on {}, in {}. It does not run there now",
-                       {NamedObject(_workspace, run.object), DeviceWords(_workspace, run.host), NamedTask(_workspace, run.task)});
-       });
-  draw("amount that may be spent", "amounts that may be spent", _stops.amounts.size(),
-       [&](std::size_t _index)
-       {
-         const StoppingAmount& amount = _stops.amounts[_index];
-         return Filled("{}, in {}", {AmountWords(amount.spending, _workspace), NamedTask(_workspace, amount.task)});
-       });
+  draw(
+    "task is sensitive again", "tasks are sensitive again", _stops.tasks.size(),
+    [&](std::size_t _index) { return NamedTask(_workspace, _stops.tasks[_index]); },
+    [&](std::size_t _index) { offer(_stops.tasks[_index], {.control = Control::ApproveTaskFirst, .first = _stops.tasks[_index]}); });
+  draw(
+    "object that a node may run by your approval", "objects that a node may run by your approval", _stops.runs.size(),
+    [&](std::size_t _index)
+    {
+      const StoppingRun& run = _stops.runs[_index];
+      return Filled(run.isHosted ? "{} on {}, in {}" : "{} on {}, in {}. It does not run there now",
+                    {NamedObject(_workspace, run.object), DeviceWords(_workspace, run.host), NamedTask(_workspace, run.task)});
+    },
+    [&](std::size_t _index)
+    {
+      const StoppingRun& run = _stops.runs[_index];
+      if (_first == ApproveFirst::Yes && std::ranges::contains(_stops.tasks, run.task))
+      {
+        y += _maker.Paragraph("It goes on once its task is approved.", MARGIN + CARD_PADDING, y, _width - CARD_PADDING, QUIET) + 4;
+        return;
+      }
+      offer(run.task, {.control = Control::ApproveRunFirst, .first = run.object, .second = run.host});
+    });
+  draw(
+    "amount that may be spent", "amounts that may be spent", _stops.amounts.size(),
+    [&](std::size_t _index)
+    {
+      const StoppingAmount& amount = _stops.amounts[_index];
+      return Filled("{}, in {}", {AmountWords(amount.spending, _workspace), NamedTask(_workspace, amount.task)});
+    },
+    [](std::size_t /*index*/) {});
+  if (_first == ApproveFirst::Yes && !_stops.amounts.empty())
+  {
+    y += _maker.Paragraph("Money can’t be approved beforehand: until the key is replaced, both amounts could be spent. The next order "
+                          "after that asks you.",
+                          MARGIN + CARD_PADDING, y, _width - CARD_PADDING, QUIET) +
+         8;
+  }
   if (_stops.unlistedCount != 0)
   {
     y +=
@@ -171,7 +219,7 @@ std::int32_t WorkspaceView::DrawRootKey(ListMaker& _maker, const ShownWorkspace&
       say("This stopped, and waits until you approve it again. It says so at its task too, where you can also let it be. If somebody else "
           "may have had the old key, don’t approve again what you don’t know.",
           TEXT);
-      y = DrawWhatStops(_maker, _workspace, waiting, y, _width);
+      y = DrawWhatStops(_maker, _workspace, waiting, ApproveFirst::No, y, _width);
     }
     if (_workspace.recoveryKey && lockless == 0 && waiting.IsNothing())
     {
@@ -207,7 +255,14 @@ std::int32_t WorkspaceView::DrawRootKey(ListMaker& _maker, const ShownWorkspace&
   else
   {
     say("What only this key approved stops with it, and waits until you approve it again. This is what this device has heard of.", TEXT);
-    y = DrawWhatStops(_maker, _workspace, stops, y, _width);
+    const bool hasOther = _workspace.rootKeys.size() > 1;
+    if (hasOther)
+    {
+      say("Approve it with another root key first, and it goes on. Not if somebody else may have the key: then replace it at once, and "
+          "approve afterwards only what you know.",
+          TEXT);
+    }
+    y = DrawWhatStops(_maker, _workspace, stops, hasOther ? ApproveFirst::Yes : ApproveFirst::No, y, _width);
   }
   section("THE NEW KEY");
   if (_workspace.newRootKey)
@@ -249,6 +304,12 @@ bool WorkspaceView::ActOnRootKey(const Target& _target) noexcept
     return true;
   case Control::ReplaceRootKey:
     m_wish = ReplaceRootKeyWish{.replaced = _target.first};
+    return true;
+  case Control::ApproveTaskFirst:
+    m_wish = ApproveFirstWish{.rootKey = m_rootKey.value_or(Crypto::Hash256{}), .what = _target.first, .host = {}};
+    return true;
+  case Control::ApproveRunFirst:
+    m_wish = ApproveFirstWish{.rootKey = m_rootKey.value_or(Crypto::Hash256{}), .what = _target.first, .host = _target.second};
     return true;
   case Control::GoOnWithKey:
     m_wish = GoOnWithKeyWish{};

@@ -39,6 +39,7 @@ constexpr std::uint64_t BACKUP_SOON_NANOSECONDS = 500'000'000;
 constexpr std::uint64_t BACKUP_RESTING_NANOSECONDS = 60'000'000'000;
 /// How soon the storage node that is being added is asked about again.
 constexpr std::uint64_t INTRODUCING_NANOSECONDS = 1'000'000'000;
+constexpr std::uint64_t SECOND_NANOSECONDS = 1'000'000'000;
 constexpr std::uint64_t DAY_NANOSECONDS = std::uint64_t{24} * 3600 * 1'000'000'000;
 /// How long after a latency of a machine was written the next may be.
 constexpr std::uint64_t LATENCY_PAUSE_NANOSECONDS = std::uint64_t{3600} * 1'000'000'000;
@@ -2254,47 +2255,129 @@ void WorkspaceHost::AskAboutEvent(const Crypto::Hash256& _rootKey, const std::ve
       });
 }
 
-void WorkspaceHost::Approve(const Crypto::Hash256& _task, const Encoding::ApprovalBody& _body, Then _then) noexcept
+void WorkspaceHost::Approve(const Crypto::Hash256& _task, const Encoding::ApprovalBody& _body, Then _then,
+                            const std::optional<Crypto::Hash256>& _notBy) noexcept
 {
-  const auto rootKey = RootKeyToSignWith();
+  const auto rootKey = RootKeyToSignWith(_notBy);
   if (!rootKey)
   {
     return;
   }
-  AskTask(Encoding::DraftApproval{.task = _task, .rootKey = *rootKey, .body = _body},
-          [this, key = *rootKey, then = std::move(_then)](const Encoding::OwnerAnswer& _answer, const Encoding::TaskAnswer* _result)
+  if (rootKey == _notBy)
+  {
+    m_view.Say("None of your other root keys can be asked here.", true);
+    m_isDirty = true;
+    return;
+  }
+  // The one other key there may be is the one that is about to go.
+  const bool hasOther = !_notBy && UsableRootKeys().size() > 1;
+  AskTask(
+    Encoding::DraftApproval{.task = _task, .rootKey = *rootKey, .body = _body},
+    [this, key = *rootKey, hasOther, then = std::move(_then)](const Encoding::OwnerAnswer& _answer, const Encoding::TaskAnswer* _result)
+    {
+      const auto* drafted = _result != nullptr ? std::get_if<Encoding::ApprovalDrafted>(_result) : nullptr;
+      if (drafted == nullptr)
+      {
+        SayRefused(_answer.outcome, _answer.detail);
+        return;
+      }
+      auto text = Views::TextOfApproval(drafted->approval, m_shown);
+      if (!text)
+      {
+        SayRefused(PCode::Outcome::Rejected, 0);
+        return;
+      }
+      Ask(*std::move(text),
+          [this, key, hasOther, approval = drafted->approval, then]
           {
-            const auto* drafted = _result != nullptr ? std::get_if<Encoding::ApprovalDrafted>(_result) : nullptr;
-            if (drafted == nullptr)
+            m_keys.Sign({.rootKey = key, .kind = SignedKind::Approval, .hasOther = hasOther}, approval,
+                        [this, approval, then](const std::vector<std::uint8_t>& _signatures)
+                        {
+                          AskTask(Encoding::GiveApproval{.approval = approval, .signatures = _signatures},
+                                  [this, then](const Encoding::OwnerAnswer& _given, const Encoding::TaskAnswer* _what)
+                                  {
+                                    if (_what == nullptr)
+                                    {
+                                      SayRefused(_given.outcome, _given.detail);
+                                      return;
+                                    }
+                                    AskAboutTasks();
+                                    then();
+                                  });
+                        });
+          });
+    });
+}
+
+void WorkspaceHost::ApproveFirst(const Views::ApproveFirstWish& _wish) noexcept
+{
+  if (!m_resting || m_resting->rootKey != _wish.rootKey)
+  {
+    return; // another key is looked at by now
+  }
+  // Longer than what rests on the key that goes: a decision goes by the approval that lasts longest, and that must be
+  // the new one. None that there is may outlast a new one.
+  const auto endOf = [now = static_cast<std::uint64_t>(m_calls.Now().wallNanoseconds)](const Views::StoppingRun& _run)
+  { return std::max(now + HOSTED_NANOSECONDS, _run.expiresAtNanoseconds + SECOND_NANOSECONDS); };
+  const std::vector<Views::StoppingRun>& runs = m_resting->stops.runs;
+  if (!_wish.host)
+  {
+    // What a node runs of the task by the old approval goes with the key too, so it is decided anew by the new one.
+    std::vector<Encoding::HostObject> hosted;
+    for (const Views::StoppingRun& run : runs)
+    {
+      if (run.task == _wish.what && run.isHosted)
+      {
+        hosted.push_back({.object = run.object, .host = run.host, .issuedAtNanoseconds = 0, .expiresAtNanoseconds = endOf(run)});
+      }
+    }
+    Approve(_wish.what, Encoding::MarkNotSensitive{}, [this, hosted] { HostAnew(hosted); }, _wish.rootKey);
+    return;
+  }
+  const auto run =
+    std::ranges::find_if(runs, [&_wish](const Views::StoppingRun& _run) { return _run.object == _wish.what && _run.host == _wish.host; });
+  const Views::ShownTask* const task = run != runs.end() ? Views::FindTask(m_shown, run->task) : nullptr;
+  if (task == nullptr)
+  {
+    return;
+  }
+  std::vector<Encoding::HostObject> hosted;
+  if (run->isHosted) // the decision there is goes with the key
+  {
+    hosted.push_back({.object = run->object, .host = run->host, .issuedAtNanoseconds = 0, .expiresAtNanoseconds = endOf(*run)});
+  }
+  if (!task->isSensitive && !std::ranges::contains(m_resting->stops.tasks, run->task))
+  {
+    HostAnew(hosted); // another key lets the whole task go to your nodes already
+    return;
+  }
+  Approve(
+    run->task, Encoding::AllowHosting{.host = run->host, .objects = {run->object}, .expiresAtNanoseconds = endOf(*run)},
+    [this, hosted] { HostAnew(hosted); }, _wish.rootKey);
+}
+
+void WorkspaceHost::HostAnew(std::vector<Encoding::HostObject> _hosted) noexcept
+{
+  if (_hosted.empty())
+  {
+    m_view.Say("It goes on when the key is replaced.", false);
+    m_isDirty = true;
+    AskAboutTasks();
+    return;
+  }
+  Encoding::HostObject request = _hosted.back();
+  request.issuedAtNanoseconds = static_cast<std::uint64_t>(m_calls.Now().wallNanoseconds);
+  _hosted.pop_back();
+  AskTask(request,
+          [this, rest = std::move(_hosted)](const Encoding::OwnerAnswer& _answer, const Encoding::TaskAnswer* _result)
+          {
+            if (_result == nullptr)
             {
               SayRefused(_answer.outcome, _answer.detail);
+              AskAboutTasks(); // what is left is still on the list, and can be asked for again
               return;
             }
-            auto text = Views::TextOfApproval(drafted->approval, m_shown);
-            if (!text)
-            {
-              SayRefused(PCode::Outcome::Rejected, 0);
-              return;
-            }
-            Ask(*std::move(text),
-                [this, key, approval = drafted->approval, then]
-                {
-                  m_keys.Sign({.rootKey = key, .kind = SignedKind::Approval, .hasOther = UsableRootKeys().size() > 1}, approval,
-                              [this, approval, then](const std::vector<std::uint8_t>& _signatures)
-                              {
-                                AskTask(Encoding::GiveApproval{.approval = approval, .signatures = _signatures},
-                                        [this, then](const Encoding::OwnerAnswer& _given, const Encoding::TaskAnswer* _what)
-                                        {
-                                          if (_what == nullptr)
-                                          {
-                                            SayRefused(_given.outcome, _given.detail);
-                                            return;
-                                          }
-                                          AskAboutTasks();
-                                          then();
-                                        });
-                              });
-                });
+            HostAnew(rest);
           });
 }
 
@@ -2519,6 +2602,10 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   else if (const auto* replacing = std::get_if<Views::ReplaceRootKeyWish>(&_wish))
   {
     ReplaceRootKey(replacing->replaced);
+  }
+  else if (const auto* first = std::get_if<Views::ApproveFirstWish>(&_wish))
+  {
+    ApproveFirst(*first);
   }
   else if (std::holds_alternative<Views::GoOnWithKeyWish>(_wish))
   {
