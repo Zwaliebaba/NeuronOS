@@ -40,11 +40,6 @@ constexpr std::size_t KNOWN_PUBLISHERS_MAX = 256;
                                                .version = newest->manifest.version};
 }
 
-[[nodiscard]] bool HasAsNewest(const SurveyedApp& _app, const Crypto::Hash256& _number) noexcept
-{
-  return std::ranges::count(_app.versions, true, &SurveyedVersion::isFollowed) == 1 && NewestOf(_app)->number == _number;
-}
-
 void AddPublishers(const SurveyedApps& _apps, Views::PackageFacts& _outFacts) noexcept
 {
   std::vector<Encoding::AppPublisher>& known = _outFacts.knownPublishers;
@@ -68,6 +63,11 @@ void AddPublishers(const SurveyedApps& _apps, Views::PackageFacts& _outFacts) no
 }
 
 } // namespace
+
+bool HasAsNewest(const SurveyedApp& _app, const Crypto::Hash256& _number) noexcept
+{
+  return std::ranges::count(_app.versions, true, &SurveyedVersion::isFollowed) == 1 && NewestOf(_app)->number == _number;
+}
 
 std::map<Crypto::Hash256, PCode::InterfaceShape> ImportsOutOf(const Encoding::AppManifest& _manifest) noexcept
 {
@@ -127,17 +127,23 @@ std::expected<Views::PackageFacts, PackageEnd> FactsOf(const AppPackage::Package
   // Anybody can copy a mark, so one is a version of an app only by the hand that made the app.
   const AppOrigin origin = OriginOf(facts.manifest);
   const SurveyedApp* app = nullptr;
+  bool isHadByOne = false;
   for (const SurveyedApp& have : _apps.apps)
   {
     if (have.origin == origin)
     {
       if (!facts.isFromStore && HasAsNewest(have, facts.number))
       {
-        return std::unexpected(PackageEnd::AlreadyNewest);
+        if (!origin.publisher || _wish.picked == have.app)
+        {
+          return std::unexpected(PackageEnd::AlreadyNewest);
+        }
+        isHadByOne = true; // another that is the same app may still lack it
+        continue;
       }
       facts.candidates.push_back(Named(have));
       const bool isMeant = facts.isFromStore ? _wish.storedIn == have.app : _wish.picked == have.app;
-      // Two that are the same app came in apart. The first one is taken until the person picks the other.
+      // Two that are the same app came in apart. The first one that lacks it is taken until the person picks the other.
       const bool isByDefault = !facts.isFromStore && !_wish.picked && origin.publisher && app == nullptr;
       app = isMeant || isByDefault ? &have : app;
     }
@@ -146,6 +152,10 @@ std::expected<Views::PackageFacts, PackageEnd> FactsOf(const AppPackage::Package
     {
       facts.bearsMarkOf.push_back(Named(have));
     }
+  }
+  if (isHadByOne && app == nullptr)
+  {
+    return std::unexpected(PackageEnd::AlreadyNewest);
   }
   if (facts.isFromStore && (app == nullptr || HasAsNewest(*app, facts.number)))
   {

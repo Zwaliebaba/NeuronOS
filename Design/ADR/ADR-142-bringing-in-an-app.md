@@ -178,11 +178,16 @@ Anybody can copy a mark, and a yes to a version gives its code what the app's ob
 - **An app that nobody signed is offered as new.** If you have unsigned apps with its mark you can pick the one that
   it is a version of. It is never picked for you.
 - **A signed app that you have twice**, because it came in at two devices that didn't know of each other, is taken for
-  the first of them, and you can pick the other.
+  the first of them that doesn't have this version as its newest, and you can pick the other. So bring the package in
+  once more for the second one. Of unsigned apps with the same mark, one
+  that has the version already ends it for all.
 - **Whose an app is follows from its first version**, the one that every later one follows. Where versions were
   published apart from the start and there is no such one, they all have to be by the same hand and with the same mark.
   Otherwise nothing becomes a version of that app any more.
-- **An app that can't be read here now is counted**, and the question says that this may be a version of it.
+- **An app that can't be read here now is counted**, and the question says that this may be a version of it. One with
+  a version that this device can't judge yet counts as unread only where a version that counts comes after it, or none
+  counts at all. A device that was taken over can write one that nobody can ever judge, and that must not keep the
+  maker's next version out.
 - **A publisher with a new key is another publisher**, until the old key can sign for the new one. That is not built.
 
 The function that publishes holds to this, and not only the question.
@@ -197,7 +202,7 @@ will be published:
   `HandIn` printed the same one. Few will compare them, so nothing rests on it.
 - **Whether it is new or a version of an app you have**, which version it follows, and whether the maker's number for
   it is lower than the one you have. If a package brings the newest version that you have already, the screen says so
-  and asks nothing.
+  and asks nothing, unless you have the app twice and the other one lacks it.
 - **Who made it.** A publisher you know is one whose key signed a version that counts on this device. For any other it
   says that you have approved nothing by them before, and compares the name with those you know. The name is the
   publisher's own word. The key's number stands beside it.
@@ -268,8 +273,9 @@ Another session of your account can reach it. Administrators can do as they like
 **A runtime that was taken over** can open a door, and it can publish without asking you, as it could before: the
 broker sees a home device's change and no press. Only P36's touch changes that. **It has a slow way out by the door**:
 any program of your account sees whether the pipe is there. The launcher therefore leaves at least ten seconds between
-the end of one `Intake` and the next, which makes it a few bits a minute. With `Intake` taken over as well it is a fast one. Either takes a
-program of the attacker's in your account, which could read the runtime's memory directly.
+the end of one `Intake` and the next, which makes it a few bits a minute. It doesn't keep the door shut: a door can be
+open for most of the time, about five minutes with ten seconds between. With `Intake` taken over as well the way out is
+a fast one. Either takes a program of the attacker's in your account, which could read the runtime's memory directly.
 
 **A `Screen` that was taken over** can press the button and the yes, but it has no package unless a program outside
 hands one in. P36's touch is for this too.

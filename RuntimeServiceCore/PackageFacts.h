@@ -30,6 +30,9 @@ inline constexpr std::size_t APP_IMPORTS_MAX = 32;
 /// Every interface that an import leads out of the app by, once.
 [[nodiscard]] std::map<Crypto::Hash256, PCode::InterfaceShape> ImportsOutOf(const Encoding::AppManifest& _manifest) noexcept;
 
+/// Whether the app has one version to follow, and it is the one with this number.
+[[nodiscard]] bool HasAsNewest(const SurveyedApp& _app, const Crypto::Hash256& _number) noexcept;
+
 /// The end of a package that is wrong whatever apps there are, and None for one that isn't. `_known` holds the
 /// interfaces that NeuronCore stands behind.
 [[nodiscard]] Views::PackageEnd FaultOf(const AppPackage::Package& _package, std::span<const PCode::InterfaceShape> _known) noexcept;

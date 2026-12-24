@@ -7,6 +7,7 @@
 #include "Encoding/AppManifest.h"
 #include "Encoding/Change.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace Neuron::RuntimeServiceCore
@@ -67,6 +68,22 @@ std::vector<AppVersion> AppHistory::Places() const noexcept
 bool AppHistory::IsUndecided() const noexcept
 {
   return m_isUndecided;
+}
+
+bool AppHistory::RestsOnUndecided() const noexcept
+{
+  std::vector<bool> isAfterOne(m_versions.size(), false);
+  for (std::size_t index = 0; index < m_versions.size(); ++index)
+  {
+    const StoredAppVersion& version = m_versions[index];
+    isAfterOne[index] = std::ranges::any_of(version.place.follows, [&](std::size_t _followed)
+                                            { return isAfterOne[_followed] || m_versions[_followed].isUndecided; });
+    if (isAfterOne[index] && version.place.isAdmitted)
+    {
+      return true;
+    }
+  }
+  return false;
 }
 
 void AppHistory::Refuse(PCode::Outcome _outcome, PCode::Detail _detail) noexcept
@@ -206,7 +223,8 @@ void AppHistory::TakeVerdicts(std::span<const std::uint8_t> _record) noexcept
       continue;
     }
     version.place.isAdmitted = judged->verdicts[index] == Encoding::ChangeVerdict::Admitted;
-    m_isUndecided = m_isUndecided || judged->verdicts[index] == Encoding::ChangeVerdict::NotYet;
+    version.isUndecided = judged->verdicts[index] == Encoding::ChangeVerdict::NotYet;
+    m_isUndecided = m_isUndecided || version.isUndecided;
   }
   m_toJudge.clear();
   if (m_versions.size() < m_changeCount)
