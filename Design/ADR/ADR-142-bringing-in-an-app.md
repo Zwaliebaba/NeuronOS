@@ -87,10 +87,19 @@ kinds and operations, and the memory it takes. From then on:
 - **The runtime checks the publisher's signature itself**, before the question, with at most four keys. The manifest
   and the signature are the only records of a stranger's that it reads. They are bounded and fuzzed, and it reads the
   same ones at every start.
+- **Nobody's code runs before its own instance has held its component against its shape, and each side of a call
+  judges by its own shape.** An interface's hash covers the kind of its link and of every operation, so two true
+  shapes that name the same hash can't differ, also where they come from two apps. Where one of them lies, its app
+  never starts. A caller that was broken into and calls a write a read brings no intent, and the runtime that serves
+  it refuses that, as it does today.
 
-**The price:** a shape that `Intake` was made to lie about shows at the first start and not before publishing. Nothing
-starts then, on any device, and the app stands still. The screen says why, and offers to publish the version before it
-again.
+**After your yes and before it writes, the runtime has a new instance hold each build against its shape and end.**
+Starting an instance verifies its component and lays out its memory. Only a call into it runs anything, and none is
+made. So a shape that `Intake` was made to lie about publishes nothing.
+
+**What is left:** a component that breaks the instance's reader as well gets past, and it gets past at every start
+too. It then has what an instance has. If a version is published and doesn't start all the same, the app stands still
+on every device. The screen says why, and offers to publish the version before it again.
 
 This changes ADR-097 for every app: a start reads the components that run and no longer all of them.
 
@@ -98,8 +107,8 @@ This changes ADR-097 for every app: a start reads the components that run and no
 
 **Instances of one installation share one AppContainer today, because apps are trusted for now**
 ([ADR-025](ADR-025-the-platform-contract.md)). An app of a stranger's ends that. The section above even sends a
-component that may break its reader into an instance. In a shared container it could make named objects that the
-others see: a way to signal between two apps, or between a sensitive task and another one, that no check of ours sees.
+component that may break its reader into an instance. In a shared container it could reach the named objects of an
+honest instance beside it.
 
 **The launcher has 256 places for instances, as many as may run at once, and each place is an AppContainer.** An
 instance gets the lowest place that is free, so no two that run share one, whether of one app or two. The launcher
@@ -108,14 +117,18 @@ goes on knowing nothing of apps, and its request keeps its shape.
 - A profile is made the first time that a place is used and kept, so a start costs no write to the registry after
   that. Few places are ever used where few instances run at once.
 - A place is given again only after its process and its job have ended. Named objects end with the last process that
-  holds them, and the port already keeps the profile's folder closed to the program. The probe has to show that the
-  next instance finds nothing of the one before, the profile's place in the registry included.
-- The instance's executable has to admit each container. That is one entry on the file for each place used, and an
-  access-control list has room for some hundreds. Many installations that share one folder of programs could reach the
-  end of it, and then an instance doesn't start.
+  holds them, and the port already closes the profile's folder to the program at each start. **The profile's place in
+  the registry isn't closed by the port, only refused in a test that asks Windows for it.** If a program can get at it
+  by its path, the port closes it as well, or deletes the profile and makes it anew each time a place falls free. The
+  same holds for `Intake`, which uses one container for one stranger after another.
+- The instance's executable has to admit each container. That is one entry on the file for each place used, and the
+  list ends at some 1,300, which is five installations with every place used. A capability of our own that every
+  instance of an installation holds, and that only this file admits, may make it one entry. That is to be tried.
 
 **What an instance that was broken into can then do**: compute, and use its one channel, on which the runtime takes it
-for taken over. It may still tell something to another by how busy it keeps the machine, which nothing here stops.
+for taken over. **Two that were both broken into may still find each other**, because whoever makes a named object
+says who may open it. They can also signal by how busy they keep the machine. An honest instance is out of their
+reach. An app that wasn't broken into has no name for anything.
 
 ### Where a package waits
 
@@ -143,7 +156,7 @@ long as nothing real is stored:
 
 **What an app asks for is worked out from the shapes and never stated beside them**, so the two can't differ. An app
 that asks for more than 32 different interfaces is refused, because the page that matters would be lost among the
-others.
+others. A shape has at most 256 interfaces, and 256 operations in each.
 
 ### Which app it is a version of
 
@@ -167,7 +180,8 @@ will be published:
 - **The app's name, and the package's number**, which is the manifest's hash, written as every number in a question.
   `HandIn` printed the same one. Few will compare them, so nothing rests on it.
 - **Whether it is new or a version of an app you have**, which version it follows, and whether the maker's number for
-  it is lower than the one you have. If you have this very version already, it says so and asks nothing.
+  it is lower than the one you have. If a package brings the newest version that you have already, the screen says so
+  and asks nothing.
 - **Who made it.** A publisher you know is one whose key signed a version that counts on this device. For any other it
   says that you have approved nothing by them before, and compares the name with those you know. The name is the
   publisher's own word. The key's number stands beside it.
@@ -189,15 +203,17 @@ the package, as *made for a later version*. ADR-107 asks about nothing that it c
 
 ### What your yes does
 
-1. The runtime works out anew what the version has to follow, by `WhatToFollow`, and which objects its code will run
-   in. If either is no longer what the question said, nothing is published and the question is asked again.
+1. The runtime has an instance hold each build against its shape, as above. Then it works out anew what the version
+   has to follow, by `WhatToFollow`, and which objects its code will run in. If either is no longer what the question
+   said, nothing is published and the question is asked again.
 2. For a new app it creates the app's object, in the task you opened the door in.
 3. It writes the version. The broker holds it to what it holds every publication to: a home device you sit at, and no
    token.
 
-**Two versions published apart** are shown side by side, with their numbers and what differs in what they ask for.
-Choosing one publishes its content again as a version that follows both, with the same question. The bytes are in the
-store, so no door is needed.
+**Two versions published apart** are shown side by side, the publisher first, then their numbers and what differs in
+what they ask for. Choosing one publishes its content again as a version that follows both, with the same question.
+**Only one by the app's own publisher is offered**: the other may be from a device that was stolen. The bytes are in
+the store, so no door is needed. Publishing the version before again works in the same way.
 
 **P36's touch comes after step 2**, because the key signs the app's number, and a new app has none before
 ([ADR-041](ADR-041-a-touch-for-sensitive-approvals.md)). If the touch never comes, an app without a version is left.
@@ -221,8 +237,9 @@ do:
 
 - It admits your account alone, with the single rights to read and write and not the one to make another instance. It
   refuses remote clients and names no AppContainer, which Windows requires before a confined program may open it.
-- **Its label bars programs of low integrity from reading as well as writing.** Windows bars only writing by default,
-  and one that opens the pipe to read has used up the one connection.
+- **Its label is medium, in so many words, and bars programs of low integrity from reading as well as writing.**
+  Windows bars only writing by default, and one that opens the pipe to read has used up the one connection. An
+  installation that was started as administrator would otherwise make a pipe that `HandIn` can't open.
 - It is the first and only instance of its name, and your account is named as its owner, also where the installation
   was started as administrator.
 - **`HandIn` lets nobody act in its name**: it opens the pipe with `SECURITY_SQOS_PRESENT` and `SECURITY_ANONYMOUS`.
@@ -256,11 +273,14 @@ little as possible to read wrongly.
 - By pressing and typing, on two simulated installations: a package made by the tree's ncc is handed in, approved on
   one and runs on both. Refused, it leaves the store as it was, byte for byte.
 - Nothing is started from a package before the yes: the launcher starts `Intake` and no instance.
-- An `Intake` that lies in every way it can. About the signature, a build's hash or a link: nothing is published.
-  About a shape: nothing starts, on either installation.
+- An `Intake` that lies in every way it can, about the signature, a build's hash, a link or a shape: nothing is
+  published. With an instance that lies about the shape as well, nothing is reached that an instance can't reach.
+- Two apps, one of which calls a write a read: the runtime that serves the call refuses it.
 - The runtime's program contains no reader of components, which the build can check.
-- On real Windows, two instances that run at once can't open a named object of each other's, and one that follows
-  another in its place finds nothing of it.
+- On real Windows, two processes in one place, one after the other: the first tries to leave something in every spot,
+  the registry by its path included, and the second finds nothing. The same for `Intake`.
+- On real Windows, two instances at once that help each other: the first makes an event, a section and a pipe that are
+  open to the other, and the second opens them by their full names. What works is written down here as a limit.
 - A mark that was copied, with another publisher and with none, never becomes a version of the app.
 - Packages that are damaged, cut off, too large, endless and silent each cost what is stated above.
 - A version published on the other device while the question is open brings a new question, and so does a new object.
@@ -291,6 +311,9 @@ little as possible to read wrongly.
 
 ## What it does not do
 
+- **Your yes is still a matter of trust.** A stranger's app is kept from what it wasn't handed. It isn't kept from
+  using up the processor, and what it is handed it may misuse. Ceilings on what an app uses come later
+  ([Execution.md](../Execution.md#instances)).
 - **Nothing but an app comes in this way.** A component can hold constant data, so an app can bring a picture along.
   Your files are another decision, and the owner's.
 - **How a publisher makes and keeps its key** is not said. A tool of ours packs components and a manifest into a
@@ -309,3 +332,7 @@ check components after the yes, let a yes make a stranger's package a version of
 pipe's server may act as. It showed unknown interfaces as numbers, named the objects once, and relied on Windows's
 default label. What was kept against the review: your account is admitted and not only your session, because a program
 started as administrator has another.
+
+The second look, at the next draft, passed the design. From it came the check by an instance before publishing, the
+order in which shapes are believed, and the limits of a container for each instance. Neither look ran anything on
+Windows.
