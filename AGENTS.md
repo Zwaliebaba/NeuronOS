@@ -247,6 +247,7 @@ Fuzz/
 ├── IpcFuzz             ← references Ipc, Platform, PCode, CoreLibrary: on one end of the IPC (ADR-044)
 ├── NamesFuzz           ← references ComponentWriter, PCode, Crypto, CoreLibrary: on the reader of names and source
 │                         lines, and back (ADR-098)
+├── PrinterFuzz         ← references Assembler, Runtime and what they need: on the printer of P-code, and back (ADR-005)
 ├── EncodingFuzz        ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a canonical encoding (ADR-043)
 ├── RuntimeRecordsFuzz  ← references RuntimeServiceCore, Encoding, PCode, Crypto, CoreLibrary: on the readers of what the
 │                         runtime's service has the store keep (ADR-060)

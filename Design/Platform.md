@@ -231,6 +231,9 @@ before the IPC and the first port are written, because it changes what the launc
   R26).
 - **So the first design can't open a file from the platform's folders, and can't save one there**
   *(follows)*. Getting data in and out is a later design.
+- **An app's package is to have one way in** *(decided, not built)*: a door that you open for one package,
+  each time by pressing a button, which a confined process with nothing else to its name reads
+  ([ADR-142](ADR/ADR-142-bringing-in-an-app.md)). NeuronCore sends nothing of yours out by it.
 - **The display, the keyboard and the pointer are the exception** *(follows)*. A view is drawn and
   takes input, or nothing could be used. What is on the screen can be captured by other programs of
   the platform, which is not defended against.

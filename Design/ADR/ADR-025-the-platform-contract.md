@@ -134,7 +134,8 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   file, no socket and no name for anything. They could still signal each other through named
   objects in their shared namespace. Apps are trusted for now
   ([Identity.md](../Identity.md#trust-and-threats)), so that is accepted and written down here. A
-  profile for each instance is the answer if it ever is not.
+  profile for each instance is the answer if it ever is not. *(That is decided in
+  [ADR-142](ADR-142-bringing-in-an-app.md), for when a stranger's app can come in, and not built.)*
 - **How a process learns its start.** The launcher passes each process a start-up record through
   an inherited pipe that is private to the port. The record holds the handles of its channels, the
   port's own fields (for the object store, the store directory, which comes with the storage row)
@@ -210,9 +211,13 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   AppContainer its profile's folder, which would give every process of the program a place to
   write and find again (AGENTS.md R26), so on each start the port gives that folder, and the
   package folder above it, a protected access-control list for the account alone, and the probe
-  checks that it can write nothing there. The profile's storage in the registry, which Windows
-  names only to a process inside the AppContainer, is tried by the probe too. Removing profiles
-  belongs with installing, which is deferred. The hash names the container; it is not a
+  checks that it can write nothing there. The profile's key in the registry is closed in the same
+  way *(2026-12-24)*. The probe had tried it only through `GetAppContainerRegistryLocation`, which is
+  refused. Asked for by its path, the key opened for reading and writing on the CI runner, so until
+  then a program that was broken into could leave something there for its next start. A profile whose
+  key the port has not closed yet is therefore deleted and made anew, which happens once for those
+  from before. Where Windows keeps the key is not documented, so a start fails when it is not found.
+  Removing profiles belongs with installing, which is deferred. The hash names the container; it is not a
   defence, and two installations whose hashes collide would share their programs' SIDs.
 - **The job** kills its process when the launcher's handle closes, ends it on an unhandled
   exception rather than reporting it, and allows one active process. **The process** starts
