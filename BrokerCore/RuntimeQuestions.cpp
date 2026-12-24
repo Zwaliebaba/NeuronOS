@@ -29,6 +29,12 @@ void RuntimeQuestions::Reject(Ipc::IncomingCallId _call, std::uint32_t _detail) 
   Say(_call, {.outcome = PCode::Outcome::Rejected, .detail = _detail, .results = {}});
 }
 
+std::optional<std::uint64_t> RuntimeQuestions::LatencyTo(const Crypto::Hash256& _device) const noexcept
+{
+  const auto roundTrip = m_parts.sessions.SmoothedRoundTripNanoseconds(_device); // none for this device, which has no session
+  return roundTrip ? std::optional(*roundTrip / 1000) : std::nullopt;
+}
+
 void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindHosts& _question) noexcept
 {
   m_parts.checks.Run(
@@ -83,8 +89,12 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindHost
           {
             m_parts.watch.Look(deciding);
           }
-          found.hosts.push_back(
-            {.device = deciding, .role = added->role, .nodePlace = added->nodePlace, .isThisDevice = isSelf, .isReachable = isThere});
+          found.hosts.push_back({.device = deciding,
+                                 .role = added->role,
+                                 .nodePlace = added->nodePlace,
+                                 .isThisDevice = isSelf,
+                                 .isReachable = isThere,
+                                 .latencyMicroseconds = LatencyTo(deciding)});
         }
       }
       for (const Crypto::Hash256& device : candidates)
@@ -105,8 +115,12 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindHost
         {
           m_parts.watch.Look(device);
         }
-        found.hosts.push_back(
-          {.device = device, .role = added->role, .nodePlace = added->nodePlace, .isThisDevice = isSelf, .isReachable = isThere});
+        found.hosts.push_back({.device = device,
+                               .role = added->role,
+                               .nodePlace = added->nodePlace,
+                               .isThisDevice = isSelf,
+                               .isReachable = isThere,
+                               .latencyMicroseconds = LatencyTo(device)});
       }
       Say(_call, {.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(found)});
       return CheckStep::Done;

@@ -7,6 +7,7 @@
 
 #include "Crypto/Hash256.h"
 #include "Encoding/EncodingFault.h"
+#include "Encoding/HardwareKind.h"
 #include "Encoding/RegionName.h"
 #include "Encoding/ServiceAnswer.h"
 #include "Encoding/ServiceParts.h"
@@ -30,12 +31,6 @@ enum class Fact : std::uint8_t
   Yes = 3
 };
 
-/// Hardware that a component may require. The numbers are also those in the stored description of your machines.
-enum class HardwareKind : std::uint8_t
-{
-  Gpu = 1
-};
-
 /// How a machine is powered. The numbers are also those in the stored description of your machines.
 enum class EnergyState : std::uint8_t
 {
@@ -48,8 +43,6 @@ enum class EnergyState : std::uint8_t
 {
   return _number >= static_cast<std::uint8_t>(EnergyState::Mains) && _number <= static_cast<std::uint8_t>(EnergyState::BatteryLow);
 }
-
-inline constexpr std::size_t HARDWARE_KINDS_MAX = 16;
 
 /// What the shared description of your machines says of one, seen from the device that asks. What is absent is unknown.
 /// It holds no role and no place: those are in HostCandidate, from the key-event log.

@@ -53,7 +53,7 @@ ENTRY_EIGHT = u64(8) + u8(5) + name(0x48) + name(0x47)  # a call (ADR-129)
 STRETCH = link(7, 0x47) + listed([u8(5) + name(0x48), u8(1) + name(0x49)])  # a call, then a change
 SIGNED = sized(b"\x21\x22") + sized(b"\x23")
 ADDRESS = bytes(10) + b"\xff\xff" + bytes([192, 0, 2, 1]) + u16(4433)
-HOSTS = [name(0x11) + u8(1) + YES + YES, name(0x14) + u8(3) + u8(2) + NO + NO]
+HOSTS = [name(0x11) + u8(1) + YES + YES + NO, name(0x14) + u8(3) + u8(2) + NO + NO + optional(u64(21000))]
 
 
 def request(number, body=b""):

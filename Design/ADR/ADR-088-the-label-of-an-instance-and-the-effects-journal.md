@@ -118,9 +118,9 @@ approve again.
 
 `EffectsJournal::Dispatch`, for effects, on the deciding device. `CallSending::SendData`, for data, on the device that
 holds it, after the deciding device's permit
-([ADR-089](ADR-089-export-decisions-approvals-of-effects-and-amounts.md)). Both go through `Outside`, which the product
-does not provide yet: a broker without one answers *not committed*, detail 235. Tests provide a stand-in. Real outside
-systems and mocks are P30.
+([ADR-089](ADR-089-export-decisions-approvals-of-effects-and-amounts.md)). Both go through `Outside`, which reaches
+the machines a person added ([ADR-093](ADR-093-machines-that-are-not-yours.md)). A destination that is not among them is
+*not committed*, detail 235.
 
 **The off-site backup is a third place, with a rule of its own** and no export decision
 ([Execution.md](../Execution.md#egress)): `MayLeaveForBackup` in `BrokerCore/BackupEgress.h`, which ADR-082 describes.

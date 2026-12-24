@@ -37,8 +37,8 @@ Each is one function in `PlacementCore/Constraints.h`. **What is unknown fails.*
 **No machine is excused, this device included.** Work limited to a region does not run on a laptop whose region nobody
 wrote down.
 
-**A machine of another kind passes neither 1 for sensitive work nor 4.** Untrusted compute comes as a candidate with P30,
-which adds its rows here.
+**A machine that is not known to be yours passes 1 only for work known to be not sensitive, and 4 only if an export
+decision is known to let its inputs leave** ([ADR-093](ADR-093-machines-that-are-not-yours.md)).
 
 **Where no machine is left the answer is *rejected*, detail 238**, with the list of what ruled out which. The runtime does
 not fall back on the hosting set's order then. It does so only where the scheduler can't be asked at all. A call ends as
@@ -89,6 +89,34 @@ Numbers, for whoever shows them to put into words:
 If it fails, it is in the list of those left out, with the reasons. If it was not offered, nothing happens. Where your
 choices are kept is in [ADR-095](ADR-095-the-description-of-your-machines.md).
 
+### What the runtime hands over
+
+Added on 2026-12-24 with P31's second step (`RuntimeServiceCore/PlacementPlan.h`). It is about the machines that host an
+active object, whenever one is called.
+
+- **The description, your choices and your weights** come from the workspace, which the runtime reads after its start,
+  with or without a screen, and follows from then on. **No call waits for them.** Until they were read, or where a part
+  can't be, machines are ranked without them. A description of which a part is missing or can't be read is not used at
+  all, since what is missing may be what matters. A node reads neither, because it holds neither.
+- **Whether a machine holds the data** is asked of the store, which knows how far it has synced with each device. This
+  device holds the data if its store has the object. Without an answer it is taken to hold it and the others are
+  unknown, which was the order before.
+- **What the work needs** is read from the manifest of the object's app
+  ([ADR-096](ADR-096-publishing-an-app.md)). A manifest is kept for a minute, so a new version may be ranked by the needs of
+  the one before. The machine that runs it reads its own.
+- **Latency**: what the description says, until this device's session measures twice as much or half. Machines within 2 ms
+  count as equally near.
+
+**Two things are not held to "what is unknown fails", and that is a choice to look at:**
+
+- **Needs that can't be read rule out no machine.** Otherwise an app that is not here yet would run nowhere, although a
+  machine that has it is reachable. A machine that can't run the component refuses it itself.
+- **A component that needs less than 256 MiB asks for no memory.** Otherwise nothing would run on a machine until
+  somebody wrote down its memory. The number is a guess.
+
+**The explanation is kept with what it was made without**: whether the choices and the description were not read yet,
+absent, not whole or read, and whether the needs were known. The runtime keeps the last one of 1024 objects, in memory.
+
 ## What this forecloses
 
 - **Placement protects nothing**, as before. A runtime that lies about a fact gets the machine it wants. The broker's
@@ -99,14 +127,11 @@ choices are kept is in [ADR-095](ADR-095-the-description-of-your-machines.md).
 
 ## What is not there yet
 
-- **The runtime asks about the hosts of an active object only**, and what it can say is little. The description, your
-  choice and your weights are in objects it does not read yet, and it can say that the data is here but not that it is
-  on another machine. Whether the task is sensitive comes from the broker with the hosts it finds
-  ([ADR-088](ADR-088-the-label-of-an-instance-and-the-effects-journal.md)). In practice the order today is this device,
-  the reachable ones, the rest.
-- **No component can say what hardware it needs**, and no task can limit its regions. The constraints are there and
-  nothing sets them.
-- **The explanation reaches the runtime and goes no further.** No screen shows it (P37).
+- **Only active objects are placed.** A program that is started from an app runs where it is started.
+- **Nothing offers a machine that is not yours as a candidate.** The scheduler rules on one (ADR-093), and no app's order
+  asks for one yet.
+- **No screen shows the explanation** or takes a choice, a weight or a description (P37). The runtime has the functions
+  that such a screen calls, and until then nothing in the product writes any of it but latency.
 
 ## What was checked
 
@@ -118,3 +143,9 @@ On Linux with g++ 13 under AddressSanitizer and UndefinedBehaviorSanitizer, thro
 - `EncodingTests`: the call and its answer against the second writer, and each rule of the format broken once.
 - `RuntimeServiceCoreTests`: where nothing fits, a call is rejected with nothing sent, and a kept intent waits and is
   sent once something fits. The scheduler there is a stand-in.
+- `SystemTests`, on the simulated platform with the real scheduler: two home devices host the same object. The one that is
+  described as cheap and on mains gets the call and signs the write. Choosing the other moves it, removing the choice
+  moves it back, and both hold after a power cut and a restart. A rented node that is praised in every entry and chosen
+  as well gets no sensitive work.
+- `RuntimeServiceCoreTests`: a description that is read, changed, absent, partly missing, and written by a later build;
+  one that a node made, which counts for nothing; a store that says who holds the data, and one that says nothing.

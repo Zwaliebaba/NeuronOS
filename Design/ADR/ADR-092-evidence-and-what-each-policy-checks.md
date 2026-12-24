@@ -51,8 +51,13 @@ in the sending device's broker, before anything of the result reaches the runtim
 - **Yours:** the statement holds, and running the component again here gives the same outcome, detail and result.
   What no component computed, such as a cloud model's answer, can't be run again and never meets it.
 
-**The policy that a call has when nobody chose one is *Yours*.** The refusal is the same whether a check failed or could not be
-made: a device that has no room to run the component again doesn't return the result unchecked.
+**The policy that a call has when nobody chose one is *Yours*.** The result is refused whether a check failed or could
+not be made: a device that has no room to run the component again doesn't return the result unchecked. Both are *not
+trusted*. The detail is 275 where the check gave something else, or the component can give no result that can be
+checked, and 274 where no check could be made, which may go better later.
+
+**A policy that no answer could meet is refused before anything is sent**: *Attested* always, and *Yours* for a
+destination that runs no component. Otherwise the data would have left for nothing.
 
 **An effect takes no policy.** Whether a hotel was booked is the hotel's to say. Its answer has to be a statement that
 holds, and is believed beyond that.
@@ -75,7 +80,12 @@ The runtime starts an instance for it, as confined as any app's, and says whethe
 - **A call has to be the recorded one**: the next one in the record, with the same interface, operation and values.
   Then it gets the recorded answer. Any other call, or an answer that nobody asked for, and the result is not the same.
 - **A component that passes or takes handles isn't checked this way.** Its result does not meet *Yours*.
-- The detail is 275 when the run gave something else.
+- **The component's first attempts alone are recorded.** One that repeats a call or looks an outcome up ends the check,
+  and its result does not meet *Yours*.
+- **NeuronCore's own details, those below 256, are dropped on both sides before the comparison**, because a machine may
+  not send them. An outcome that a machine may not send, such as *timed out*, reads as *needs checking* and so is never
+  the same.
+- **At most four checks run at once**, each with a time limit. One more is answered as one that could not be made.
 
 **A recorded answer is the machine's word, and running again can't test it.** A machine that may answer a component's
 question about the time can choose the time that gives the result it wants. So the caller says beforehand which
@@ -97,7 +107,7 @@ See the end of [ADR-093](ADR-093-machines-that-are-not-yours.md#what-was-tested)
 
 - **Checking costs as much as computing.** *Yours* protects against a machine that lies, and saves no work. It is of
   use where another machine has the time and yours checks later, or for a sample. Neither is offered yet.
-- **No app can ask for this yet.** The runtime hands no app's order to the broker (P29 and P31's second step). The
+- **No app can ask for this yet.** The runtime hands no app's order to the broker (P29). The
   broker, the runtime's check and the mock are there and are tested from the broker's door.
 - **Signatures are not kept.** The statement is checked and dropped. A dispute with a provider needs it kept, beside
   the journal's entry.

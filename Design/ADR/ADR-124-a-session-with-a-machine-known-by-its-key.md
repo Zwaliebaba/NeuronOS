@@ -199,7 +199,8 @@ safe as your certainty about who holds the device.**
   before and after make no session.
 - A machine has one address, kept with its key. Following it to a new one is as for devices
   ([ADR-075](ADR-075-new-keys-and-a-new-address.md)), and nothing finds it again after a restart elsewhere.
-- Backup asks machines with `PeerSessions::AskMachine` and `ReachMachine` (ADR-083). The outside systems do not yet.
+- Backup asks machines with `PeerSessions::AskMachine` and `ReachMachine` (ADR-083). Machines that are not yours are asked with
+  `PeerSessions::AskOutside` ([ADR-093](ADR-093-machines-that-are-not-yours.md)).
 - Sixteen is a guess. It is as many as the connections, so that no machine on the list is kept out by the others.
 
 ## How it was tested

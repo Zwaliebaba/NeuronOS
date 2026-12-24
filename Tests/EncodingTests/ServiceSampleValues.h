@@ -80,7 +80,8 @@ inline constexpr std::uint64_t LATER_NANOSECONDS = START_NANOSECONDS + HOUR_NANO
            .role = Encoding::DeviceRole::Node,
            .nodePlace = Encoding::NodePlace::Rented,
            .isThisDevice = false,
-           .isReachable = false}};
+           .isReachable = false,
+           .latencyMicroseconds = 21'000}};
 }
 
 /// Port 4433 of 192.0.2.1, held IPv4-mapped.

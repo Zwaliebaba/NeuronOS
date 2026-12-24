@@ -600,4 +600,9 @@ std::uint64_t PeerSessions::NextWakeNanoseconds() const noexcept
   return m_isDue ? 0 : std::min(m_endpoint.NextWakeNanoseconds(), m_nextTellNanoseconds);
 }
 
+std::optional<std::uint64_t> PeerSessions::SmoothedRoundTripNanoseconds(const Crypto::Hash256& _device) const noexcept
+{
+  return m_endpoint.SmoothedRoundTripNanoseconds({.kind = Session::PeerKind::Device, .name = _device});
+}
+
 } // namespace Neuron::BrokerCore

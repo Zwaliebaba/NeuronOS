@@ -163,6 +163,10 @@ public:
   void Turn() noexcept;
   [[nodiscard]] std::uint64_t NextWakeNanoseconds() const noexcept;
 
+  /// How long a round trip to a device of yours takes, evened out, while there is a session with it. Placement goes by
+  /// it, so nobody else has one: how long a stranger's answers take is theirs to choose.
+  [[nodiscard]] std::optional<std::uint64_t> SmoothedRoundTripNanoseconds(const Crypto::Hash256& _device) const noexcept;
+
 private:
   struct Asked
   {

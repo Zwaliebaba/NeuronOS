@@ -124,7 +124,27 @@ region or its answer. It opens no socket. The tests put it behind a session on s
 
 ## What was tested
 
-*To be written with the code.*
+On Linux (g++, optimized), on the simulated platform, with the mock behind a real session. The numbers are those of the
+change that brought this in.
+
+- **`Tests/BrokerCoreTests/OutsideTests`, 20 tests.** Each policy with answers that meet it and answers that don't. The mock
+  lies in every way it has: signature, question, component, region, result, an answer nobody asked for, an answer from
+  an interface that was not allowed, an outcome it may not say, more spent than was reserved. It fails in each way
+  Failure.md names. Outcomes are looked up with each of the three promises. An effect happens once across retries.
+  Limits to regions arrive in any order, and only the deciding device may give one. A machine that dials in, and another
+  machine at the address, get nothing.
+- **A sensitive task's bytes never reach a mock.** One of these tests takes random steps from six seeds, 40 steps each: it
+  sends, causes effects, looks up, marks tasks sensitive and back, limits regions and lets the mock fail. It searches
+  everything the mock was ever sent for the bytes of a sensitive task, and it checks that enough was sent for the search
+  to mean something.
+- **`Tests/RuntimeServiceCoreTests/ResultCheckTests`, 7 tests**, with the real interpreter. A check turns to no service
+  but the launcher and its own instance. A changed result, a call that is not the recorded one, an answer too many, a
+  component that runs on past its time, and a fifth check at once are each refused.
+- **`Tests/PlacementCoreTests`**: a machine that is not yours, or not known to be, is ruled out for work that is not known to be
+  free to leave.
+- **Not tested:** two real installations, UDP between them, or Windows beyond CI's run of the same suites. The broker's tests
+  and the runtime's check meet only through the message between them: the broker's tests answer it with the
+  interpreter in the test's own process.
 
 ## Limits
 
@@ -136,7 +156,12 @@ region or its answer. It opens no socket. The tests put it behind a session on s
 - **An heir that never received a limit doesn't know of it.** It holds no decision of the device before it either, so
   you decide again, regions included, before anything leaves.
 - **Nothing shows the list or asks for a limit yet.** The desk is there and the screen is P37's.
-- **No app offers its work to an untrusted machine yet** (ADR-092).
+- **No app offers its work to an untrusted machine yet** (ADR-092), so placement never has one among its candidates in
+  the product.
+- **Work of a limited task runs nowhere until the regions of your own machines are written down**, because placement
+  rules out a machine whose region is unknown, this device included (ADR-094). Whoever builds the screen for the limit
+  has to say so there.
+- **At most 1,024 limits are replaced by one new one.** Asking again takes the next ones.
 
 ## Alternatives
 

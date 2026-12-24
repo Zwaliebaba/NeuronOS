@@ -6,6 +6,7 @@
 
 #include "Crypto/HashKind.h"
 #include "Encoding/Credentials.h"
+#include "Encoding/HardwareKind.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
 #include "Encoding/Layout.h"
@@ -240,6 +241,25 @@ template <class Archive> void DescribeAddress(Archive& _archive, typename Archiv
   }
   _archive.U16(_address.portNumber);
   _archive.Require(_address.portNumber != 0, EncodingFault::Contradiction);
+}
+
+template <> struct LastNumber<HardwareKind>
+{
+  static constexpr HardwareKind VALUE = HardwareKind::Gpu;
+};
+
+/// Numbers of a stated list in ascending order, so that none is there twice.
+template <class Archive, class Numbers>
+void DescribeNumbers(Archive& _archive, Numbers& _numbers, std::size_t _minCount, std::size_t _maxCount) noexcept
+{
+  std::uint8_t previous = 0;
+  _archive.List(_numbers, _minCount, _maxCount,
+                [&_archive, &previous](auto& _number)
+                {
+                  _archive.Enumerated(_number);
+                  _archive.Require(previous < static_cast<std::uint8_t>(_number), EncodingFault::NotInOrder);
+                  previous = static_cast<std::uint8_t>(_number);
+                });
 }
 
 } // namespace Neuron::Encoding

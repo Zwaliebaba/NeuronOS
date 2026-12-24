@@ -13,11 +13,6 @@ template <> struct LastNumber<Fact>
   static constexpr Fact VALUE = Fact::Yes;
 };
 
-template <> struct LastNumber<HardwareKind>
-{
-  static constexpr HardwareKind VALUE = HardwareKind::Gpu;
-};
-
 template <> struct LastNumber<EnergyState>
 {
   static constexpr EnergyState VALUE = EnergyState::BatteryLow;
@@ -35,20 +30,6 @@ template <> struct LastNumber<PlacementConstraint>
 
 namespace
 {
-
-/// Numbers of a stated list in ascending order, so that none is there twice.
-template <class Archive, class Numbers>
-void DescribeNumbers(Archive& _archive, Numbers& _numbers, std::size_t _minCount, std::size_t _maxCount) noexcept
-{
-  std::uint8_t previous = 0;
-  _archive.List(_numbers, _minCount, _maxCount,
-                [&_archive, &previous](auto& _number)
-                {
-                  _archive.Enumerated(_number);
-                  _archive.Require(previous < static_cast<std::uint8_t>(_number), EncodingFault::NotInOrder);
-                  previous = static_cast<std::uint8_t>(_number);
-                });
-}
 
 template <class Archive> void DescribeUpTo(Archive& _archive, typename Archive::template Field<std::uint16_t>& _number) noexcept
 {
