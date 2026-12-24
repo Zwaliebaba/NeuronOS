@@ -448,9 +448,11 @@ void ObjectReader::Build(const Crypto::Hash256& _object, Entry& _entry) noexcept
   }
   if (isWanted && _entry.document->WaitingCount() != 0)
   {
+    // One that can't be judged yet may stay so for good. It may have been held once, and a held change is among the heads
+    // that your next edit follows, so without this a lifted suspension would hide every edit you made since.
     for (const HeldChange& change : _entry.changes)
     {
-      if (change.verdict == Encoding::ChangeVerdict::Refused)
+      if (!CountsNow(change.verdict))
       {
         take(change, false);
       }
