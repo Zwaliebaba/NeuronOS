@@ -92,6 +92,8 @@ template <class Record> [[nodiscard]] std::optional<Record> RecordOf(std::span<c
     return Sync::RecordKind::Approval;
   case Encoding::CredentialKind::Withdrawal:
     return Sync::RecordKind::Withdrawal;
+  case Encoding::CredentialKind::AgentDelegation:
+    return Sync::RecordKind::AgentDelegation;
   case Encoding::CredentialKind::WorkingKeyCertificate:
     break;
   }

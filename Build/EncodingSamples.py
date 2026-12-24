@@ -31,6 +31,7 @@ KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT, KIND_SESSION = 2, 6, 
 KIND_APP_MANIFEST = 23
 KIND_MACHINE_SESSION = 42
 KIND_BACKUP_PERMIT = 46
+KIND_AGENT_DELEGATION = 56
 KIND_APPROVAL, KIND_WITHDRAWAL = 28, 29
 KIND_INTERFACE, KIND_EXPORT_DECISION, KIND_EFFECT_APPROVAL, KIND_JOURNAL_ENTRY, KIND_SPENDING_TOTAL = 8, 38, 39, 40, 41
 
@@ -50,7 +51,8 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "ServedMachines", "BackupRequest", "BackupResult",
            "BackupRecord", "BackupHead", "BackupQuestion", "BackupAnswer", "BackupBook", "RecoveryNote",
            "RecoveryKeyLocks",
-           "EffectOrder", "ExportDecision", "ExportPermit", "EffectApproval", "JournalEntry", "SpendingTotal", "JournalStart"]
+           "EffectOrder", "ExportDecision", "ExportPermit", "EffectApproval", "JournalEntry", "SpendingTotal", "JournalStart",
+           "AgentDelegation"]
 
 
 def u8(value):
@@ -258,7 +260,18 @@ def allow_spending():
 def withdrawals():
   head = VERSION + SIGNER + name(0x98)
   return {"TaskIsSensitive": head + u8(1) + name(0x93) + listed([name(0x95), name(0x96)]),
-          "ObjectIsStopped": head + u8(2) + name(0x91) + name(0x92) + listed([])}
+          "ObjectIsStopped": head + u8(2) + name(0x91) + name(0x92) + listed([]),
+          "AgentIsStopped": head + u8(3) + name(0x98) + listed([])}
+
+
+def agent_scope():
+  """What an agent may do, from ADR-090: on two devices, to read one object and to do all with another."""
+  grants = [name(0x91) + u32(1), name(0x94) + u32(7)]
+  return listed([name(0x11), name(0x92)]) + listed(grants) + u64(5_000_000) + u64(100) + u64(START + HOUR)
+
+
+def agent_delegation():
+  return VERSION + name(0x98) + name(0x93) + agent_scope() + SIGNER + POSITION + LIFETIME + listed([name(0x95)])
 
 
 def task_records():
@@ -272,6 +285,8 @@ def task_records():
     ("StopHosting", "TaskRequest", VERSION + u8(4) + name(0x91) + name(0x92)),
     ("MarkSensitive", "TaskRequest", VERSION + u8(5) + name(0x93)),
     ("AskTasks", "TaskRequest", VERSION + u8(6) + listed([name(0x93), name(0x98)])),
+    ("DelegateToAgent", "TaskRequest", VERSION + u8(7) + name(0x98) + agent_scope()),
+    ("StopAgent", "TaskRequest", VERSION + u8(8) + name(0x98)),
     ("ApprovalDrafted", "TaskAnswer", VERSION + u8(1) + sized(b"\x01\x02\x03")),
     ("ApprovalGiven", "TaskAnswer", VERSION + u8(2) + name(0x95)),
     ("ObjectHosted", "TaskAnswer", VERSION + u8(3) + name(0x97)),
@@ -279,7 +294,10 @@ def task_records():
     ("TaskMarkedSensitive", "TaskAnswer", VERSION + u8(5)),
     ("TasksKnown", "TaskAnswer", VERSION + u8(6) + listed([name(0x93) + u8(0) + u8(1), name(0x98) + u8(1) + u8(0)])
      + listed([name(0x97) + name(0x93) + name(0x91) + name(0x92) + optional(name(0x95)) + u64(START + HOUR),
-               name(0x99) + name(0x98) + name(0x94) + name(0x11) + u8(0) + u64(START + HOUR)])),
+               name(0x99) + name(0x98) + name(0x94) + name(0x11) + u8(0) + u64(START + HOUR)])
+     + listed([name(0x98) + name(0x93) + u8(2) + u64(START + HOUR) + agent_scope()])),
+    ("AgentDelegated", "TaskAnswer", VERSION + u8(7) + name(0x97)),
+    ("AgentStopped", "TaskAnswer", VERSION + u8(8)),
   ]
 
 
@@ -709,6 +727,7 @@ def samples():
   found += [(sample, "Approval", KIND_APPROVAL, data) for sample, data in approvals().items()]
   found += [(sample, "ApprovalWithdrawal", KIND_WITHDRAWAL, data) for sample, data in withdrawals().items()]
   found += [(sample, record, None, data) for sample, record, data in task_records()]
+  found.append(("AgentDelegation", "AgentDelegation", KIND_AGENT_DELEGATION, agent_delegation()))
   found += [(sample, "Change", KIND_CHANGE, data) for sample, data in changes().items()]
   chunks = listed([name(0xA1) + name(0xA2) + name(0x11), name(0xA3) + name(0xA2) + name(0x13)])
   head = VERSION + name(0x68) + name(0x11) + u64(8) + u32(1) + u32(1)
@@ -736,7 +755,8 @@ def samples():
   found.append(("Introduction", "SessionIntroduction", None, VERSION + u64(7) + u64(9) + sized(proof)))
 
   items = [(1, KIND_CERTIFICATE, certificate), (2, KIND_TOKEN, tokens()["TokenFromDevice"]), (3, KIND_HOSTING, hosting),
-           (4, KIND_APPROVAL, approvals()["MarkNotSensitive"]), (5, KIND_WITHDRAWAL, withdrawals()["TaskIsSensitive"])]
+           (4, KIND_APPROVAL, approvals()["MarkNotSensitive"]), (5, KIND_WITHDRAWAL, withdrawals()["TaskIsSensitive"]),
+           (9, KIND_AGENT_DELEGATION, agent_delegation())]
   items.sort(key=lambda item: hash_of(item[1], item[2]))
   credentials = [u8(number) + sized(data) + sized(signature_record(hash_of(kind, data))) for number, kind, data in items]
   found.append(("CredentialsOfEachKind", "Credentials", None, VERSION + listed(credentials)))

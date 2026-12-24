@@ -19,6 +19,7 @@
 #include "Encoding/Change.h"
 #include "Encoding/Credentials.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/AgentDelegation.h"
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
@@ -326,6 +327,25 @@ public:
                                                    .after = _terms.after,
                                                    .approval = approval,
                                                    .renewalOf = _terms.renewalOf}),
+                  signer.workingKey);
+  }
+
+  /// A delegation to an agent, which lasts as long as one may unless the terms say less.
+  [[nodiscard]] Credential Delegated(std::size_t _signer, const Hash256& _agent, const Hash256& _task, const Encoding::AgentScope& _scope,
+                                     std::uint64_t _issuedAtNanoseconds = WALL_START - HOUR,
+                                     std::uint64_t _lifetimeNanoseconds = DAY) const
+  {
+    const Device& signer = devices[_signer];
+    return Signed(Encoding::CredentialKind::AgentDelegation,
+                  *Encoding::WriteAgentDelegation(
+                    {.agent = _agent,
+                     .task = _task,
+                     .scope = _scope,
+                     .signer = signer.Signer(),
+                     .position = position,
+                     .issuedAtNanoseconds = _issuedAtNanoseconds,
+                     .expiresAtNanoseconds = std::min(_issuedAtNanoseconds + _lifetimeNanoseconds, _scope.untilNanoseconds),
+                     .after = {}}),
                   signer.workingKey);
   }
 

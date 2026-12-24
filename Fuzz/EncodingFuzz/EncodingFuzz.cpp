@@ -12,6 +12,7 @@
 #include "Crypto/SecurityKeySignature.h"
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/AppManifest.h"
+#include "Encoding/AgentDelegation.h"
 #include "Encoding/Approval.h"
 #include "Encoding/BackupBook.h"
 #include "Encoding/BackupDesk.h"
@@ -111,7 +112,7 @@ void CheckSecurityKeySignature(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 72> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+constexpr std::array<Check, 73> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
                                        CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
                                        CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
                                        CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
@@ -182,7 +183,8 @@ constexpr std::array<Check, 72> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadEffectApproval, Encoding::WriteEffectApproval>,
                                        CheckRecord<Encoding::ReadJournalEntry, Encoding::WriteJournalEntry>,
                                        CheckRecord<Encoding::ReadSpendingTotal, Encoding::WriteSpendingTotal>,
-                                       CheckRecord<Encoding::ReadJournalStart, Encoding::WriteJournalStart>};
+                                       CheckRecord<Encoding::ReadJournalStart, Encoding::WriteJournalStart>,
+                                       CheckRecord<Encoding::ReadAgentDelegation, Encoding::WriteAgentDelegation>};
 
 } // namespace
 } // namespace Neuron::EncodingFuzz

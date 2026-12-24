@@ -84,6 +84,29 @@ std::expected<Encoding::GrantedCapability, Refusal> Authority::FindGrant(const E
   {
     return Refuse(Refusal::Revoked);
   }
+  if (_capability.delegation && _holder.kind == PrincipalKind::Agent)
+  {
+    const Encoding::AgentDelegation* delegation = m_credentials.FindAgentDelegation(_capability.delegation->token);
+    if (delegation == nullptr)
+    {
+      return Refuse(Refusal::NotHeld);
+    }
+    if (delegation->agent != _holder.name || _capability.delegation->hostingDecision || !MayRunAgent(*delegation, _device))
+    {
+      return Refuse(Refusal::Invalid);
+    }
+    if (const auto judged = JudgeAgentDelegation(*delegation, Basis::Now); !judged)
+    {
+      return Refuse(judged.error());
+    }
+    const auto rights = AgentRightsOver(*delegation, _capability.object);
+    if (!rights || *rights == 0)
+    {
+      return Refuse(rights ? Refusal::Invalid : rights.error());
+    }
+    return Encoding::GrantedCapability{
+      .capability = _capability, .rights = *rights, .expiresAtNanoseconds = delegation->expiresAtNanoseconds};
+  }
   if (_capability.delegation)
   {
     const auto token = CheckDelegation(_holder, _device, *_capability.delegation, Basis::Now);
@@ -240,7 +263,7 @@ std::expected<const Encoding::Token*, Refusal> Authority::CheckDelegation(const 
     break;
   }
   case PrincipalKind::Agent:
-    // Nothing says yet on which device an agent runs, so any device could speak for it.
+    // An agent holds no token: a token does not say on which device its holder runs, so any device could speak for it.
     return Refuse(Refusal::Invalid);
   }
   if (const auto held = CheckToken(*token, _basis); !held)
@@ -248,6 +271,120 @@ std::expected<const Encoding::Token*, Refusal> Authority::CheckDelegation(const 
     return Refuse(held.error());
   }
   return token;
+}
+
+std::optional<Encoding::Principal> Authority::HolderOf(const Encoding::Delegation& _delegation) const noexcept
+{
+  if (const Encoding::Token* token = m_credentials.FindToken(_delegation.token); token != nullptr)
+  {
+    return token->holder;
+  }
+  const Encoding::AgentDelegation* agent = m_credentials.FindAgentDelegation(_delegation.token);
+  return agent != nullptr ? std::optional(Encoding::Principal{.kind = PrincipalKind::Agent, .name = agent->agent}) : std::nullopt;
+}
+
+bool Authority::MayRunAgent(const Encoding::AgentDelegation& _delegation, const Crypto::Hash256& _device) const noexcept
+{
+  // A node runs no agent, whatever a delegation says. The role is what the log added the device with, which never changes.
+  const Encoding::AddDevice* device = m_log.FindDevice(_device);
+  return device != nullptr && device->role != DeviceRole::Node && std::ranges::binary_search(_delegation.scope.runsOn, _device);
+}
+
+std::expected<Crypto::Hash256, Refusal> Authority::FindAgentDelegation(const Crypto::Hash256& _agent,
+                                                                       const Crypto::Hash256& _device) const noexcept
+{
+  Refusal refusal = Refusal::NotHeld;
+  std::optional<Crypto::Hash256> longest;
+  std::uint64_t longestNanoseconds = 0;
+  std::uint64_t refusedNanoseconds = 0;
+  for (const auto& [name, delegation] : m_credentials.AgentDelegations())
+  {
+    if (delegation.agent != _agent || !MayRunAgent(delegation, _device))
+    {
+      continue;
+    }
+    const auto judged = JudgeAgentDelegation(delegation, Basis::Now);
+    if (judged && delegation.expiresAtNanoseconds > longestNanoseconds)
+    {
+      longest = name;
+      longestNanoseconds = delegation.expiresAtNanoseconds;
+    }
+    if (!judged && (judged.error() == Refusal::CreationMissing ||
+                    (refusal != Refusal::CreationMissing && delegation.expiresAtNanoseconds > refusedNanoseconds)))
+    {
+      refusal = judged.error();
+      refusedNanoseconds = delegation.expiresAtNanoseconds;
+    }
+  }
+  return longest ? std::expected<Crypto::Hash256, Refusal>(*longest) : Refuse(refusal);
+}
+
+std::expected<void, Refusal> Authority::CheckAgentDelegation(const Encoding::AgentDelegation& _delegation) const noexcept
+{
+  return JudgeAgentDelegation(_delegation, Basis::Now);
+}
+
+std::expected<void, Refusal> Authority::JudgeAgentDelegation(const Encoding::AgentDelegation& _delegation, Basis _basis) const noexcept
+{
+  // A stop is for now alone, as the clock is: whether a change counts is judged alike on every device whatever it has
+  // heard since.
+  if (_basis == Basis::Now && m_credentials.IsEnded(_delegation))
+  {
+    return Refuse(Refusal::Revoked);
+  }
+  if (_delegation.expiresAtNanoseconds - _delegation.issuedAtNanoseconds > AGENT_DELEGATION_NANOSECONDS_MAX)
+  {
+    return Refuse(Refusal::Invalid);
+  }
+  if (const auto issued =
+        CheckIssued(_delegation.signer, _delegation.position, _delegation.issuedAtNanoseconds, _delegation.expiresAtNanoseconds, _basis);
+      !issued)
+  {
+    return issued;
+  }
+  // The device that decides the task speaks for it, and saw to it that the agent is one of that task. A device that is
+  // not sent the agent's creation, as a node is not, has no more than that to go by, so nobody goes by more.
+  const Encoding::CreateObject* task = m_creations.Find(_delegation.task);
+  if (task == nullptr)
+  {
+    return Refuse(Refusal::CreationMissing);
+  }
+  const auto* decided = std::get_if<Encoding::DecidedByOneDevice>(&task->mode);
+  if (decided == nullptr || !IsTaskObject(*task) ||
+      !Decides(decided->device, _delegation.signer.device, _basis))
+  {
+    return Refuse(Refusal::Invalid);
+  }
+  return {};
+}
+
+std::expected<std::uint32_t, Refusal> Authority::AgentRightsOver(const Encoding::AgentDelegation& _delegation,
+                                                                 const Crypto::Hash256& _object) const noexcept
+{
+  const std::uint32_t rights = Encoding::RightsOver(_delegation.scope, _object);
+  if (rights == 0)
+  {
+    return 0;
+  }
+  const Encoding::CreateObject* creation = m_creations.Find(_object);
+  if (creation == nullptr)
+  {
+    return Refuse(Refusal::CreationMissing);
+  }
+  // Looked at each time, whatever the delegation says: the task is where an agent's reach ends.
+  if (creation->owningTask != _delegation.task || creation->objectType == Encoding::TASK_OBJECT_TYPE ||
+      creation->objectType == Encoding::AGENT_OBJECT_TYPE || creation->objectType == Encoding::AUDIT_LOG_OBJECT_TYPE)
+  {
+    return 0;
+  }
+  return creation->objectType == Encoding::APP_OBJECT_TYPE ? rights & ~Encoding::RIGHT_WRITE : rights;
+}
+
+bool Authority::Decides(const Crypto::Hash256& _firstDecider, const Crypto::Hash256& _device, Basis _basis) const noexcept
+{
+  bool isFrozen = false;
+  return _basis == Basis::LogAlone ? IsInDecidingLine(_firstDecider, _device)
+                                   : Rules::DecidingDevice(m_log.Judged(), _firstDecider, isFrozen) == _device && !isFrozen;
 }
 
 std::expected<void, Refusal> Authority::CheckToken(const Encoding::Token& _token, Basis _basis) const noexcept
@@ -418,15 +555,10 @@ std::expected<void, Refusal> Authority::JudgeHosting(const Encoding::HostingDeci
   {
     return Refuse(Refusal::Invalid);
   }
-  const auto decides = [this, _basis](const Crypto::Hash256& _firstDecider, const Crypto::Hash256& _device)
-  {
-    bool isFrozen = false;
-    return _basis == Basis::LogAlone ? IsInDecidingLine(_firstDecider, _device)
-                                     : Rules::DecidingDevice(m_log.Judged(), _firstDecider, isFrozen) == _device && !isFrozen;
-  };
   // An object that one device decides has one place, and that is there.
   const Crypto::Hash256* onePlace = DeciderOf(*object);
-  if (!decides(decided->device, _decision.signer.device) || (onePlace != nullptr && !decides(*onePlace, _decision.host)))
+  if (!Decides(decided->device, _decision.signer.device, _basis) ||
+      (onePlace != nullptr && !Decides(*onePlace, _decision.host, _basis)))
   {
     return Refuse(Refusal::Invalid);
   }
@@ -818,6 +950,45 @@ ChangeVerdict Authority::JudgeChainItem(const Encoding::SigningDevice& _signer, 
   return ChangeVerdict::NotYet;
 }
 
+std::expected<ChangeVerdict, Refusal> Authority::JudgeDelegatedWrite(const Encoding::Delegation& _delegation,
+                                                                     const Crypto::Hash256& _device,
+                                                                     const Crypto::Hash256& _object) const noexcept
+{
+  // By the log alone, and so not by the clock nor by what was withdrawn: two devices that heard of a stop at different
+  // times still show the same (AGENTS.md R25).
+  const Encoding::Token* token = m_credentials.FindToken(_delegation.token);
+  const Encoding::AgentDelegation* agent = m_credentials.FindAgentDelegation(_delegation.token);
+  if (token == nullptr && agent == nullptr)
+  {
+    return ChangeVerdict::NotYet;
+  }
+  std::expected<std::uint32_t, Refusal> rights = 0;
+  if (agent != nullptr)
+  {
+    const auto judged = JudgeAgentDelegation(*agent, Basis::LogAlone);
+    rights = judged ? AgentRightsOver(*agent, _object) : Refuse(judged.error());
+    if (_delegation.hostingDecision || !MayRunAgent(*agent, _device))
+    {
+      return ChangeVerdict::Refused;
+    }
+  }
+  else
+  {
+    const auto held = CheckDelegation(token->holder, _device, _delegation, Basis::LogAlone);
+    const bool isOfObject = token->target == Encoding::TokenTarget{Encoding::TargetKind::Object, _object};
+    rights = held ? std::expected<std::uint32_t, Refusal>(isOfObject ? token->rights : 0) : Refuse(held.error());
+  }
+  if (!rights && rights.error() == Refusal::CreationMissing)
+  {
+    return Refuse(Refusal::CreationMissing);
+  }
+  if (!rights && rights.error() == Refusal::NotHeld)
+  {
+    return ChangeVerdict::NotYet;
+  }
+  return rights && (*rights & Encoding::RIGHT_WRITE) != 0 ? ChangeVerdict::Admitted : ChangeVerdict::Refused;
+}
+
 std::expected<ChangeVerdict, Refusal> Authority::JudgeChange(std::span<const std::uint8_t> _change) const noexcept
 {
   // The bytes came from this device's own store, by way of the runtime, and were signed before they got there. They
@@ -839,6 +1010,10 @@ std::expected<ChangeVerdict, Refusal> Authority::JudgeChange(std::span<const std
   // Who may publish an app goes by how the device was added, which never changes, and nobody can hand it on. So it is
   // looked at before all that a device may not have yet, to say the same everywhere, and before anything that grows
   // with the signer's chain, because whoever hosts an app can make as many of these as the store takes.
+  if (object != nullptr && object->objectType == Encoding::AUDIT_LOG_OBJECT_TYPE && change->delegation)
+  {
+    return ChangeVerdict::Refused; // a device's broker writes its own log, for nobody else (ADR-091)
+  }
   if (object != nullptr && object->objectType == Encoding::APP_OBJECT_TYPE)
   {
     if (change->delegation)
@@ -915,25 +1090,14 @@ std::expected<ChangeVerdict, Refusal> Authority::JudgeChange(std::span<const std
   }
   if (change->delegation)
   {
-    const Encoding::Token* token = m_credentials.FindToken(change->delegation->token);
-    if (token == nullptr || write == nullptr)
+    if (write == nullptr)
     {
       return ChangeVerdict::NotYet;
     }
-    const auto delegated = CheckDelegation(token->holder, device, *change->delegation, Basis::LogAlone);
-    if (!delegated && delegated.error() == Refusal::CreationMissing)
+    const auto allowed = JudgeDelegatedWrite(*change->delegation, device, write->object);
+    if (!allowed || *allowed != ChangeVerdict::Admitted)
     {
-      return Refuse(Refusal::CreationMissing);
-    }
-    if (!delegated && delegated.error() == Refusal::NotHeld)
-    {
-      return ChangeVerdict::NotYet;
-    }
-    const bool isAllowed = delegated && (token->rights & Encoding::RIGHT_WRITE) != 0 &&
-                           token->target == Encoding::TokenTarget{Encoding::TargetKind::Object, write->object};
-    if (!isAllowed)
-    {
-      return ChangeVerdict::Refused;
+      return allowed;
     }
   }
   return admission == Rules::Admission::Held || isHeldInOrder ? ChangeVerdict::Held : ChangeVerdict::Admitted;

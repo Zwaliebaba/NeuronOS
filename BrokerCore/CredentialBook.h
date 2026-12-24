@@ -11,6 +11,7 @@
 
 #include "BrokerCore/KeyLog.h"
 #include "Crypto/Hash256.h"
+#include "Encoding/AgentDelegation.h"
 #include "Encoding/Approval.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Credentials.h"
@@ -42,7 +43,8 @@ inline constexpr std::size_t CREDENTIAL_BYTES_HELD_MAX = std::size_t{16} * 1024 
 inline constexpr std::size_t WITHDRAWALS_PER_DEVICE_MAX = 16384;
 inline constexpr std::size_t WITHDRAWAL_BYTES_PER_DEVICE_MAX = std::size_t{8} * 1024 * 1024;
 
-/// A matter as a map finds it: the task and zeros, which name nothing, or the object and its host.
+/// A matter as a map finds it: the task and zeros, which name nothing, the object and its host, or the agent and a one with
+/// zeros, which name nothing either.
 using MatterKey = std::pair<Crypto::Hash256, Crypto::Hash256>;
 [[nodiscard]] MatterKey KeyOf(const Encoding::WithdrawnMatter& _matter) noexcept;
 
@@ -74,6 +76,13 @@ public:
   [[nodiscard]] const Encoding::Approval* FindApproval(const Crypto::Hash256& _name) const noexcept;
   [[nodiscard]] const std::map<Crypto::Hash256, Encoding::Approval>& Approvals() const noexcept;
 
+  [[nodiscard]] const Encoding::AgentDelegation* FindAgentDelegation(const Crypto::Hash256& _name) const noexcept;
+  [[nodiscard]] const std::map<Crypto::Hash256, Encoding::AgentDelegation>& AgentDelegations() const noexcept;
+
+  /// Whether a device of yours has stopped an agent. That is for good: unlike what IsEnded says of an approval, nothing
+  /// that is given later counts again by naming the withdrawal (ADR-090).
+  [[nodiscard]] bool IsAgentStopped(const Crypto::Hash256& _agent) const noexcept;
+
   /// Whether a device of yours has ended an approval or a hosting decision: one that is held, by its name, or one that is
   /// not. Something given is ended unless its list `after` names every withdrawal about its matter that is held and that
   /// no other replaces, or a removal of the device that made it. Dates decide nothing, so the answer is the same in every
@@ -86,6 +95,8 @@ public:
   [[nodiscard]] bool IsWithdrawn(const Crypto::Hash256& _name) const noexcept;
   [[nodiscard]] bool IsEnded(const Encoding::Approval& _approval) const noexcept;
   [[nodiscard]] bool IsEnded(const Encoding::HostingDecision& _decision) const noexcept;
+  /// The same for a delegation, which ends with its agent, and with a device whose room is full.
+  [[nodiscard]] bool IsEnded(const Encoding::AgentDelegation& _delegation) const noexcept;
 
   /// What something about these matters has to name so that nothing this device has heard of ends it. None when it is more
   /// than one record names, or when nothing that is given now would count.
@@ -154,6 +165,7 @@ private:
   std::map<Crypto::Hash256, Encoding::Token> m_tokens;
   std::map<Crypto::Hash256, Encoding::HostingDecision> m_hostingDecisions;
   std::map<Crypto::Hash256, Encoding::Approval> m_approvals;
+  std::map<Crypto::Hash256, Encoding::AgentDelegation> m_agentDelegations;
   std::map<MatterKey, std::map<Crypto::Hash256, Withdrawals>> m_withdrawals; // by matter and device
   std::set<Crypto::Hash256> m_withdrawalNames;                               // of every one that was taken
   std::map<Crypto::Hash256, Room> m_roomTaken;                               // by the withdrawals of a device

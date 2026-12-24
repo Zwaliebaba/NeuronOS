@@ -66,6 +66,8 @@ struct ActiveBinding
 /// The type of a task's object (ADR-087). Its order of writes on the device that decides it is the task's effects
 /// journal, and calls to it are served by that device's broker (ADR-088).
 inline constexpr std::uint32_t TASK_OBJECT_TYPE = 3;
+/// The type of a device's audit log. Its broker creates it and writes it, and nobody else can (ADR-091).
+inline constexpr std::uint32_t AUDIT_LOG_OBJECT_TYPE = 16;
 
 struct CreateObject
 {
@@ -76,6 +78,13 @@ struct CreateObject
 
   bool operator==(const CreateObject&) const = default;
 };
+
+/// Whether an object is the object of a task: of that type, in no task itself and bound to no app. Its calls are served
+/// by the effects journal of the device that decides it, and by no runtime.
+[[nodiscard]] constexpr bool IsTaskObject(const CreateObject& _creation) noexcept
+{
+  return _creation.objectType == TASK_OBJECT_TYPE && !_creation.owningTask.has_value() && !_creation.binding.has_value();
+}
 
 struct WriteObject
 {

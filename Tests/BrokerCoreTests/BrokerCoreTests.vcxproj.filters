@@ -3,6 +3,7 @@
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="AddressBookTests.cpp" />
+    <ClCompile Include="AgentTests.cpp" />
     <ClCompile Include="ApprovalOrderHarnessTests.cpp" />
     <ClCompile Include="ApprovalTests.cpp" />
     <ClCompile Include="ApproverSignatureTests.cpp" />
@@ -37,6 +38,7 @@
     <ClInclude Include="HouseholdIdentity.h" />
     <ClInclude Include="Machine.h" />
     <ClInclude Include="NodeStoreStandIn.h" />
+    <ClInclude Include="Office.h" />
     <ClInclude Include="StoreStandIn.h" />
     <ClInclude Include="pch.h" />
   </ItemGroup>

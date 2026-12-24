@@ -4,6 +4,7 @@
 
 #include "Crypto/HashKind.h"
 #include "Encoding/Approval.h"
+#include "Encoding/AgentDelegation.h"
 #include "Encoding/Change.h"
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
@@ -53,6 +54,8 @@ constexpr std::uint64_t NANOSECONDS_IN_A_SECOND = 1'000'000'000;
     return Encoding::ReadApproval(_entry.credential).error_or(EncodingFault::None);
   case Encoding::CredentialKind::Withdrawal:
     return Encoding::ReadApprovalWithdrawal(_entry.credential).error_or(EncodingFault::None);
+  case Encoding::CredentialKind::AgentDelegation:
+    return Encoding::ReadAgentDelegation(_entry.credential).error_or(EncodingFault::None);
   case Encoding::CredentialKind::WorkingKeyCertificate:
     break;
   }

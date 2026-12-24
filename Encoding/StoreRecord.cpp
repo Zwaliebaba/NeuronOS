@@ -60,7 +60,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CredentialEntry>& _entry) noexcept
 {
-  _archive.Enumerated(_entry.kind);
+  DescribeCredentialKind(_archive, _entry.kind);
   _archive.Bytes(_entry.credential, 1, CREDENTIAL_BYTES_MAX);
 }
 
