@@ -65,6 +65,8 @@ converted from JSON to C++. Its notice:
 - `testvectors_v1/ecdh_secp256r1_ecpoint_test.json` at the same commit, in `WycheproofP256Agreement.h`,
   converted in the same way, with each private key written as 32 bytes, and cut to the cases whose
   public key is an uncompressed point.
+- `testvectors_v1/ecdsa_secp256r1_sha256_test.json` at the same commit, in `WycheproofEcdsaP256Der.h`, converted in the
+  same way and cut to one key and one message.
 
 https://github.com/C2SP/wycheproof, under the Apache License, Version 2.0:
 
