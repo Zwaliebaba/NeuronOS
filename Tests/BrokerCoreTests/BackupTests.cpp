@@ -60,7 +60,10 @@ using PCode::Outcome;
 constexpr std::size_t BACKUP_NODE = 1; // the places of the machines that are nodes
 constexpr std::size_t CHECKPOINT_NODE = 2;
 constexpr std::size_t REVIEW_LOG_EVENTS = 4096; // PAIRING_LOG_EVENTS_MAX
-constexpr std::size_t NEWCOMER = 3;             // where there is one: a machine without an identity that comes back from the backup
+// What the simulation does in a minute while a device only reads: 300,052 steps, nearly all of them the test's own
+// look for something to ask, five thousand times a second. With the fault this guards against it was 1,487,368.
+constexpr std::uint64_t STEPS_A_MINUTE_MAX = 600'000;
+constexpr std::size_t NEWCOMER = 3; // where there is one: a machine without an identity that comes back from the backup
 
 struct NodeAt
 {
@@ -1614,6 +1617,55 @@ public:
     const Encoding::RecoveryState state = scene.Verdict();
     Assert::IsTrue(state.verdict != Encoding::BackupVerdict::Verified,
                    L"the center's backup is on both nodes and was passed over, and the thief's is called verified");
+  }
+
+  TEST_METHOD(ADeviceThatOnlyReadsAsksForNoTurnToTellLocks)
+  {
+    // A device that came back and only reads tells nobody the locks. It must not ask for a turn to do so either: it did,
+    // for a time that had passed, and so had turn after turn for as long as it only read.
+    Scene scene(true);
+    scene.Start();
+    scene.NameBoth();
+    Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+    // The checkpoint node answers nothing, so the backup is not proven and the device that comes back only reads.
+    scene.machine.At(CHECKPOINT_NODE).store.serveNode = [](const Encoding::ServeNode&)
+    { return Encoding::BrokerToStoreAnswer{.outcome = Outcome::Busy, .detail = 0, .results = {}}; };
+    scene.ComeBack();
+    scene.TakeBack();
+    Assert::IsTrue(scene.Verdict().isReadOnly);
+    std::uint64_t steps = 0;
+    static_cast<void>(scene.machine.RunUntil(
+      [&steps]
+      {
+        ++steps;
+        return false;
+      },
+      60 * SECOND));
+    Assert::IsTrue(steps < STEPS_A_MINUTE_MAX, L"a broker that only reads has turns without end");
+  }
+
+  TEST_METHOD(ReviewADeviceThatOnlyReadsAsksForNoTurnToBackUp)
+  {
+    // It may be told by now where its backup is to go. The backup begins only once it no longer just reads.
+    Scene scene(true);
+    scene.Start();
+    scene.NameBoth();
+    Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+    scene.machine.At(CHECKPOINT_NODE).store.serveNode = [](const Encoding::ServeNode&)
+    { return Encoding::BrokerToStoreAnswer{.outcome = Outcome::Busy, .detail = 0, .results = {}}; };
+    scene.ComeBack();
+    scene.TakeBack();
+    static_cast<void>(scene.Done<Encoding::NodesChanged>(NEWCOMER, Encoding::AskNameNode{scene.Named(BACKUP_NODE, NodeRole::Backup)}));
+    Assert::IsTrue(scene.Verdict().isReadOnly);
+    std::uint64_t steps = 0;
+    static_cast<void>(scene.machine.RunUntil(
+      [&steps]
+      {
+        ++steps;
+        return false;
+      },
+      60 * SECOND));
+    Assert::IsTrue(steps < STEPS_A_MINUTE_MAX, std::format(L"a broker that only reads has turns without end: {}", steps).c_str());
   }
 
   TEST_METHOD(ReviewForgedHeadsDoNotPushOutTheOwnersHead)
