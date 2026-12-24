@@ -113,7 +113,9 @@ struct Scene
   /// At the joining machine.
   void Join(std::size_t _at, std::uint32_t _number)
   {
-    static_cast<void>(Done<Encoding::JoinBegun>(joiner, Encoding::AskJoin{.address = AddressAt(_at), .number = _number}));
+    // A machine is busy until it has read whom it serves, and joins only then.
+    const Encoding::AskJoin join{.address = AddressAt(_at), .number = _number};
+    static_cast<void>(machine.RunUntil([this, &join] { return Ask(joiner, join).outcome != Outcome::Busy; }));
   }
   /// Reads the code off the joining machine's console.
   [[nodiscard]] std::uint32_t Code()
@@ -267,6 +269,38 @@ public:
     Assert::IsTrue(carried.outcome == Outcome::Done, L"the new device's store reached nobody");
     const std::vector<Encoding::ServeSync>& served = scene.machine.At(scene.approver).store.syncsServed;
     Assert::IsTrue(!served.empty() && served.back().device == device && served.back().message == Bytes{5, 6});
+  }
+
+  TEST_METHOD(TheJoiningMachineSaysHowItsAskingStands)
+  {
+    // For a screen, which reads no console: the code, and where the asking is.
+    Scene scene;
+    scene.Start();
+    const auto state = [&scene] { return scene.Done<Encoding::JoinState>(scene.joiner, Encoding::AskJoinState{}); };
+    Assert::IsTrue(state() == Encoding::JoinState{.stage = Encoding::JoinStage::NotAsked, .code = 0});
+    // A device has no such asking.
+    Assert::IsTrue(scene.Ask(scene.approver, Encoding::AskJoinState{}).outcome == Outcome::Rejected);
+
+    scene.Join(scene.approver, scene.Open());
+    Assert::IsTrue(state().stage == Encoding::JoinStage::Asking || state().stage == Encoding::JoinStage::CodeShown);
+    const std::uint32_t code = scene.Code();
+    Assert::IsTrue(state() == Encoding::JoinState{.stage = Encoding::JoinStage::CodeShown, .code = code});
+    const Encoding::CodeTyped typed = scene.Type(code);
+    Assert::IsTrue(typed.verdict == Encoding::CodeVerdict::Matches);
+    Assert::IsTrue(state().stage == Encoding::JoinStage::CodeShown);
+    Assert::IsFalse(scene.Confirm((Held(typed.admitted).confirmation + 1) % BrokerCore::PAIRING_CODE_END));
+    Assert::IsTrue(state() == Encoding::JoinState{.stage = Encoding::JoinStage::CodeShown, .code = code});
+    Assert::IsTrue(scene.Confirm(Held(typed.admitted).confirmation));
+    // The number was right. It shows no code any more, and waits for a root key to sign.
+    Assert::IsTrue(state() == Encoding::JoinState{.stage = Encoding::JoinStage::Confirmed, .code = 0});
+
+    // Five minutes without the root key end it, and it says so until it is asked to join again.
+    static_cast<void>(scene.machine.RunUntil([] { return false; }, BrokerCore::PAIRING_NANOSECONDS + SECOND));
+    Assert::IsTrue(state().stage == Encoding::JoinStage::Ended);
+    Assert::IsTrue(state().stage == Encoding::JoinStage::Ended);
+    scene.Join(scene.approver, scene.Open());
+    Assert::IsTrue(state().stage != Encoding::JoinStage::Ended && state().stage != Encoding::JoinStage::NotAsked);
+    scene.RequireStillNoDevice();
   }
 
   TEST_METHOD(SomebodyInTheMiddleFailsTo)

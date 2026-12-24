@@ -55,6 +55,11 @@ public:
   void Start() noexcept;
   /// Whether the list names a machine.
   [[nodiscard]] bool IsNode() const noexcept;
+  /// Whether this machine can say now whom it serves: its list was read, and no other is on its way to the store. Until
+  /// then it may be a node, so it becomes no device.
+  [[nodiscard]] bool IsSettled() const noexcept;
+  /// Whether it stores for that identity and can't say now what the identity's log holds.
+  [[nodiscard]] bool IsLogUnread(const Crypto::Hash256& _holding) const noexcept;
 
   /// Whether strangers may come although no machine is served yet: while the person has an introduction open
   /// (BrokerCore/Introducing.h). A stranger is a reader, as at any node, and is told nothing.
