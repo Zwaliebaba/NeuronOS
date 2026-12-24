@@ -272,8 +272,9 @@ defended against from outside.
   reads the code, so what MSVC alone accepts is a cost that port will pay.
 - **A port calls only what the platform itself documents and ships** (AGENTS.md R14): its system
   calls or its system libraries, its sockets, and its key store for keys inside the TPM alone
-  ([ADR-105](ADR/ADR-105-reaching-the-tpm-through-windows.md)). A port is the one place a platform's
-  own headers are included.
+  ([ADR-105](ADR/ADR-105-reaching-the-tpm-through-windows.md)), and its WebAuthn for security keys
+  alone ([ADR-145](ADR/ADR-145-reaching-a-security-key-through-windows.md)). A port is the one place
+  a platform's own headers are included.
 - **On Windows, the oldest it supports is Windows 11 and Windows Server 2022** *(owner's
   decision; ADR-025)*.
 - **It is built and run on x86_64 and arm64** *(owner's decision; ADR-016,
