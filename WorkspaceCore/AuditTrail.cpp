@@ -119,7 +119,7 @@ AuditTrail ReadTrail(std::span<const LogVersion> _versions, std::span<const Trai
         const auto [held, isNew] = effects.try_emplace({effect.task, effect.intent}, entry);
         if (!isNew && SaysLess(held->second, entry))
         {
-          held->second = std::move(entry);
+          held->second = entry;
         }
       }
     }
@@ -129,11 +129,11 @@ AuditTrail ReadTrail(std::span<const LogVersion> _versions, std::span<const Trai
     TrailEffect shown{.effect = {}, .hasRow = false, .isConfirmed = false};
     shown.effect.task = taken.task;
     shown.effect.intent = taken.intent;
-    effects.try_emplace({taken.task, taken.intent}, TrailEntry{.atNanoseconds = 0, .device = taken.device, .what = std::move(shown)});
+    effects.try_emplace({taken.task, taken.intent}, TrailEntry{.atNanoseconds = 0, .device = taken.device, .what = shown});
   }
-  for (auto& [name, entry] : effects)
+  for (const auto& [name, entry] : effects)
   {
-    trail.entries.push_back(std::move(entry));
+    trail.entries.push_back(entry);
   }
   std::ranges::stable_sort(trail.entries, {}, [](const TrailEntry& _entry) { return std::pair(_entry.atNanoseconds, _entry.device); });
 

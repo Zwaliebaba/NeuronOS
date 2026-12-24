@@ -842,7 +842,7 @@ std::optional<Encoding::WrappedKey> EpochKeys::Wrap(const Crypto::Hash256& _cont
 
 std::optional<CommitPlan> EpochKeys::BuildEpoch(Writing& _writing, const Encoding::ChainPlace& _place) noexcept
 {
-  const auto refuse = [this, &_writing](PCode::Outcome _outcome, std::uint32_t _detail) -> std::optional<CommitPlan>
+  const auto refuse = [&_writing](PCode::Outcome _outcome, std::uint32_t _detail) -> std::optional<CommitPlan>
   {
     _writing.onFound(nullptr, nullptr, {.outcome = _outcome, .detail = _detail});
     return std::nullopt;

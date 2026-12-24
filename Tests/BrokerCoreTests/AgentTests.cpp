@@ -18,7 +18,6 @@
 
 #include <algorithm>
 #include <format>
-#include <random>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
@@ -122,7 +121,7 @@ public:
       objects.push_back(object);
     }
     const std::vector<Hash256> agents{team.own.agent, secondAgent, team.other.agent};
-    std::mt19937_64 random(29);
+    std::mt19937_64 random = RandomFrom(29);
     const auto pick = [&random](std::size_t _count) { return static_cast<std::size_t>(random() % _count); };
 
     Books books(team.house);
@@ -141,6 +140,7 @@ public:
         rights[objects[pick(objects.size())]] = 1 + static_cast<std::uint32_t>(pick(Encoding::RIGHTS_ALL));
       }
       std::vector<Encoding::AgentGrant> grants;
+      grants.reserve(rights.size());
       for (const auto& [object, mask] : rights)
       {
         grants.push_back({.object = object, .rights = mask});

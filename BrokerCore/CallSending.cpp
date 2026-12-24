@@ -323,6 +323,10 @@ void CallSending::HandToOutside(const std::shared_ptr<Sending>& _sending, Outsid
     End(*_sending, PCode::Outcome::Rejected, judged ? judged->error() : DetailOf(Refusal::CreationMissing));
     return;
   }
+  if (!_sending->data)
+  {
+    return;
+  }
   const Encoding::EffectOrder& order = *_sending->data;
   // The one place where data leaves (BrokerCore/Outside.h).
   _outside.Send(

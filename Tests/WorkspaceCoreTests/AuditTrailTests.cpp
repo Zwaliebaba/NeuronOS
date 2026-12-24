@@ -74,7 +74,7 @@ constexpr Hash256 TASK = Name(0x93);
 [[nodiscard]] LogVersion Version(const Hash256& _device, const AuditBatch& _batch)
 {
   Hash256 log = _device;
-  log[0] ^= 0xFF;
+  log[0] = static_cast<std::uint8_t>(~static_cast<std::uint32_t>(log[0]));
   return {.log = log, .device = _device, .batch = *Encoding::WriteAuditBatch(_batch)};
 }
 
@@ -97,9 +97,9 @@ public:
                                      Version(LAPTOP, Batch(1, {Use(START + 64 * MINUTE)}))};
     const std::vector<TrailDevice> devices{{.device = DESK, .heardUntilNanoseconds = START + 300 * MINUTE, .isRemoved = false},
                                            {.device = LAPTOP, .heardUntilNanoseconds = START + 65 * MINUTE, .isRemoved = false}};
-    std::mt19937_64 random(1);
-    for (std::size_t round = 0; round < 6; ++round)
+    for (std::uint64_t seed = 1; seed <= 6; ++seed)
     {
+      std::mt19937_64 random(seed);
       const AuditTrail trail = WorkspaceCore::ReadTrail(versions, devices, {});
       Assert::AreEqual(std::size_t{3}, trail.entries.size());
       Assert::IsTrue(trail.entries[0].device == DESK && trail.entries[1].device == LAPTOP && trail.entries[2].device == DESK);

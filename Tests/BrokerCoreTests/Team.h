@@ -20,6 +20,7 @@
 #include <initializer_list>
 #include <memory>
 #include <optional>
+#include <random>
 #include <utility>
 #include <vector>
 
@@ -29,6 +30,12 @@ namespace Neuron::BrokerCoreTests
 [[nodiscard]] inline Principal AgentPrincipal(const Hash256& _agent)
 {
   return {.kind = PrincipalKind::Agent, .name = _agent};
+}
+
+/// The same numbers in every run.
+[[nodiscard]] inline std::mt19937_64 RandomFrom(std::uint64_t _seed)
+{
+  return std::mt19937_64(_seed);
 }
 
 /// A household with a task that has an agent and a page, and another task that has both too.
@@ -57,10 +64,12 @@ struct Team
     // What is made twice alike is one link after the other, and so never the same.
     return house.Create({.mode = Encoding::MergeMode{}, .objectType = _type, .owningTask = _task, .binding = {}});
   }
-  [[nodiscard]] Encoding::AgentScope Scope(std::vector<Encoding::AgentGrant> _grants, std::vector<std::size_t> _devices = {CENTER, LAPTOP},
+  [[nodiscard]] Encoding::AgentScope Scope(std::vector<Encoding::AgentGrant> _grants,
+                                           const std::vector<std::size_t>& _devices = {CENTER, LAPTOP},
                                            std::uint64_t _untilNanoseconds = WALL_START + 30 * DAY) const
   {
     std::vector<Hash256> devices;
+    devices.reserve(_devices.size());
     for (const std::size_t device : _devices)
     {
       devices.push_back(house.devices[device].name);

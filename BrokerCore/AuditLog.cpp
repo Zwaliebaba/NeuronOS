@@ -431,7 +431,7 @@ void AuditLog::Close() noexcept
   {
     batch.others.push_back({.agent = agent, .count = count});
   }
-  m_writing.emplace();
+  m_writing = std::make_unique<Writing>();
   m_writing->waiting = std::move(open.waiting);
   m_writing->content = {Encoding::CONTENT_FORM};
   // It can't be refused: every row was made to fit. Should it be, its version holds the form alone, which no reader takes
@@ -533,7 +533,7 @@ void AuditLog::Create() noexcept
 
 void AuditLog::FindKey() noexcept
 {
-  if (m_writing->keyCount++ == KEY_ATTEMPTS_MAX)
+  if (!m_mark.log || m_writing->keyCount++ == KEY_ATTEMPTS_MAX)
   {
     Fail();
     return;
@@ -591,7 +591,7 @@ void AuditLog::Commit() noexcept
   m_parts.committer.Commit(
     [this](const Encoding::ChainPlace& _place) -> std::optional<CommitPlan>
     {
-      if (!m_parts.epochs->MayWriteUnder(*m_mark.log, {&m_writing->chunk, 1}))
+      if (!m_mark.log || !m_parts.epochs->MayWriteUnder(*m_mark.log, {&m_writing->chunk, 1}))
       {
         FindKey(); // a device was removed since. Nothing is written under a key it has
         return std::nullopt;
@@ -641,12 +641,13 @@ void AuditLog::Commit() noexcept
 std::optional<CommitPlan> AuditLog::BuildVersion(const Encoding::ChainPlace& _place) noexcept
 {
   const LocalIdentity& identity = m_parts.identity;
-  if (!identity.authority.CheckSigner(identity.signer->Name()))
+  if (!m_mark.log || !identity.authority.CheckSigner(identity.signer->Name()))
   {
     return std::nullopt;
   }
+  const Crypto::Hash256 log = *m_mark.log;
   Writing& writing = *m_writing;
-  auto manifest = Encoding::WriteManifest({.object = *m_mark.log,
+  auto manifest = Encoding::WriteManifest({.object = log,
                                            .device = identity.Self(),
                                            .number = _place.number,
                                            .objectType = Encoding::AUDIT_LOG_OBJECT_TYPE,
@@ -658,8 +659,8 @@ std::optional<CommitPlan> AuditLog::BuildVersion(const Encoding::ChainPlace& _pl
                                       .position = identity.log.PositionOf(identity.Self()),
                                       .delegation = {},
                                       .intent = {},
-                                      .body = Encoding::WriteObject{.object = *m_mark.log,
-                                                                    .follows = {m_mark.lastChange.value_or(*m_mark.log)},
+                                      .body = Encoding::WriteObject{.object = log,
+                                                                    .follows = {m_mark.lastChange.value_or(log)},
                                                                     .manifest = Crypto::HashOf(Crypto::HashKind::Manifest, *manifest)}})
              : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
   if (!change)
@@ -677,7 +678,7 @@ std::optional<CommitPlan> AuditLog::BuildVersion(const Encoding::ChainPlace& _pl
   {
     openSince = Now();
   }
-  writing.mark = {.log = m_mark.log, .nextNumber = m_mark.nextNumber + 1, .lastChange = name, .openSinceNanoseconds = openSince};
+  writing.mark = {.log = log, .nextNumber = m_mark.nextNumber + 1, .lastChange = name, .openSinceNanoseconds = openSince};
   auto mark = EntryOf(writing.mark);
   if (!mark)
   {

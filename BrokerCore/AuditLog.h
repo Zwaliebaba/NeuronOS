@@ -144,7 +144,7 @@ private:
   std::size_t m_underWay = 0;      // uses that began and were not noted yet
   std::vector<OnTold> m_beginning; // uses that wait for the mark
   Open m_open;
-  std::optional<Writing> m_writing;
+  std::unique_ptr<Writing> m_writing;          // the batch that is closed and not written yet, if there is one
   std::uint64_t m_dueNanoseconds = UINT64_MAX; // by the monotonic clock, as the next two
   std::uint64_t m_retryNanoseconds = 0;        // not before this, of a batch that failed
   std::uint64_t m_nextFullNanoseconds = 0;     // not before this, only for being full

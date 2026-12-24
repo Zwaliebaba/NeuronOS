@@ -90,7 +90,7 @@ struct Log
       const auto content =
         Encoding::OpenChunk(Crypto::WriterKey{key, chunk.epoch, chunk.writer}, *Encoding::ReadChunk(Store().chunks.at(chunk.address)));
       Assert::IsTrue(content && content->front() == Encoding::CONTENT_FORM);
-      batches.push_back(*Encoding::ReadAuditBatch(std::span(*content).subspan(1)));
+      batches.push_back(*Encoding::ReadAuditBatch(std::span(Held(content)).subspan(1)));
       Assert::AreEqual(static_cast<std::uint64_t>(batches.size()), batches.back().number);
     }
     return batches;
@@ -169,7 +169,7 @@ public:
     Workshop shop;
     Log log(shop);
     SimulatedAgent agent{shop};
-    std::mt19937_64 random(29);
+    std::mt19937_64 random = RandomFrom(29);
     std::map<AuditUseKey, std::uint64_t> expected;
     for (std::size_t count = 0; count < 150; ++count)
     {
@@ -268,8 +268,7 @@ public:
       Log log(shop);
       std::mt19937_64 random(seed);
       std::vector<Done> uses;
-      const std::uint64_t startedAt = 0; // the simulation's own time runs with the machine's clock
-      const auto now = [&shop, startedAt] { return WALL_START + (shop.machine->Simulation().NowNanoseconds() - startedAt); };
+      const auto now = [&shop] { return WALL_START + shop.machine->Simulation().NowNanoseconds(); };
       for (std::size_t round = 0; round < 12; ++round)
       {
         for (std::size_t count = random() % 4; count > 0; --count)
@@ -307,9 +306,9 @@ public:
         {
           counted += use.count;
         }
-        if (batch.gap)
+        if (const std::optional<Encoding::AuditGap>& gap = batch.gap)
         {
-          gaps.push_back(*batch.gap);
+          gaps.push_back(*gap);
         }
       }
       const auto inAGap = [&gaps](const Done& _use)
