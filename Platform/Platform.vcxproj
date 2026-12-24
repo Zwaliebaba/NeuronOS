@@ -151,19 +151,26 @@
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="Crc32c.cpp" />
+    <ClCompile Include="FrameCopy.cpp" />
+    <ClCompile Include="InputQueue.cpp" />
     <ClCompile Include="Port.cpp" />
     <ClCompile Include="StoreLog.cpp" />
     <ClCompile Include="Program.cpp" />
     <ClCompile Include="Windows\UdpSocket.cpp" />
+    <ClCompile Include="Windows\UserFunctions.cpp" />
     <ClCompile Include="Windows\WindowsPort.cpp" />
     <ClCompile Include="Windows\WindowsStore.cpp" />
     <ClCompile Include="Windows\WindowsStoreFile.cpp" />
+    <ClCompile Include="Windows\WindowsWindow.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="Crc32c.h" />
     <ClInclude Include="Event.h" />
+    <ClInclude Include="FrameCopy.h" />
     <ClInclude Include="Identifiers.h" />
+    <ClInclude Include="Input.h" />
+    <ClInclude Include="InputQueue.h" />
     <ClInclude Include="OpenPort.h" />
     <ClInclude Include="Port.h" />
     <ClInclude Include="PortFault.h" />
@@ -174,10 +181,12 @@
     <ClInclude Include="UdpAddress.h" />
     <ClInclude Include="Windows\ExclusiveLock.h" />
     <ClInclude Include="Windows\UdpSocket.h" />
+    <ClInclude Include="Windows\UserFunctions.h" />
     <ClInclude Include="Windows\WindowsPort.h" />
     <ClInclude Include="Windows\WindowsSdk.h" />
     <ClInclude Include="Windows\WindowsStore.h" />
     <ClInclude Include="Windows\WindowsStoreFile.h" />
+    <ClInclude Include="Windows\WindowsWindow.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

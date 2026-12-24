@@ -19,7 +19,7 @@ struct AnswerNumber
 
 template <> struct LastNumber<InstallationProcess>
 {
-  static constexpr InstallationProcess VALUE = InstallationProcess::Placement;
+  static constexpr InstallationProcess VALUE = InstallationProcess::Screen;
 };
 
 template <> struct LastNumber<LauncherAnswer>

@@ -68,6 +68,24 @@ void RequireAnswer(std::string_view _hex, const Encoding::TaskAnswer& _answer)
   RequireSample(_hex, _answer, Encoding::WriteTaskAnswer, Encoding::ReadTaskAnswer);
 }
 
+[[nodiscard]] Encoding::TasksKnown SampleTasks()
+{
+  return {.tasks = {{.task = Name(0x93), .isSensitive = false, .isDecidedHere = true},
+                    {.task = Name(0x98), .isSensitive = true, .isDecidedHere = false}},
+          .hostings = {{.decision = Name(0x97),
+                        .task = Name(0x93),
+                        .object = Name(0x91),
+                        .host = Name(0x92),
+                        .approval = Name(0x95),
+                        .expiresAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS},
+                       {.decision = Name(0x99),
+                        .task = Name(0x98),
+                        .object = Name(0x94),
+                        .host = Name(0x11),
+                        .approval = {},
+                        .expiresAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS}}};
+}
+
 } // namespace
 
 TEST_CLASS(ApprovalTests)
@@ -136,6 +154,7 @@ public:
                                                             .expiresAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS});
     RequireRequest(SAMPLE_STOP_HOSTING, Encoding::StopHosting{.object = Name(0x91), .host = Name(0x92)});
     RequireRequest(SAMPLE_MARK_SENSITIVE, Encoding::MarkSensitive{.task = Name(0x93)});
+    RequireRequest(SAMPLE_ASK_TASKS, Encoding::AskTasks{.tasks = {Name(0x93), Name(0x98)}});
   }
 
   TEST_METHOD(AnswersAboutATask)
@@ -145,6 +164,19 @@ public:
     RequireAnswer(SAMPLE_OBJECT_HOSTED, Encoding::ObjectHosted{.decision = Name(0x97)});
     RequireAnswer(SAMPLE_HOSTING_STOPPED, Encoding::HostingStopped{.objects = {Name(0x91), Name(0x94)}});
     RequireAnswer(SAMPLE_TASK_MARKED_SENSITIVE, Encoding::TaskMarkedSensitive{});
+    RequireAnswer(SAMPLE_TASKS_KNOWN, SampleTasks());
+  }
+
+  TEST_METHOD(WhatIsKnownOfTasksIsInOrder)
+  {
+    RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteTaskRequest(Encoding::AskTasks{}));
+    RequireFault(EncodingFault::NotInOrder, Encoding::WriteTaskRequest(Encoding::AskTasks{.tasks = {Name(2), Name(1)}}));
+    Encoding::TasksKnown known = SampleTasks();
+    std::swap(known.tasks[0], known.tasks[1]);
+    RequireFault(EncodingFault::NotInOrder, Encoding::WriteTaskAnswer(known));
+    known = SampleTasks();
+    known.hostings[1].decision = known.hostings[0].decision;
+    RequireFault(EncodingFault::NotInOrder, Encoding::WriteTaskAnswer(known));
   }
 };
 

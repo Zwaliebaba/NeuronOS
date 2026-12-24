@@ -228,6 +228,11 @@ void Simulation::FailStore(MachineNumber _machine, std::string_view _installatio
   installation->second.stores[std::string(_store)].nextFault = _fault;
 }
 
+SimulatedWindow* Simulation::WindowOf(ProcessNumber _process) noexcept
+{
+  return ProcessOf(_process).m_window.get();
+}
+
 void Simulation::DamageRecord(MachineNumber _machine, std::string_view _installation, std::string_view _store,
                               std::uint64_t _record) noexcept
 {
@@ -389,6 +394,27 @@ template <typename T> void Simulation::FoldKind(const T* _said) noexcept
     Fold(_said->recordCount);
   if constexpr (requires { _said->exitStatus; })
     Fold(_said->exitStatus);
+  if constexpr (requires { _said->window; })
+    Fold(NumberOf(_said->window));
+  if constexpr (requires { _said->widthPixels; })
+  {
+    Fold(_said->widthPixels);
+    Fold(_said->heightPixels);
+  }
+  if constexpr (requires { _said->key; })
+  {
+    Fold(NumberOf(_said->key));
+    Fold(_said->isDown ? 1u : 0u);
+  }
+  if constexpr (requires { _said->character; })
+    Fold(_said->character);
+  if constexpr (requires { _said->action; })
+    Fold(NumberOf(_said->action));
+  if constexpr (requires { _said->x; })
+  {
+    Fold(static_cast<std::uint32_t>(_said->x));
+    Fold(static_cast<std::uint32_t>(_said->y));
+  }
   if constexpr (requires { _said->bytes; })
   {
     Fold(_said->bytes.size());

@@ -76,16 +76,41 @@ struct Delegation
   bool operator==(const Delegation&) const = default;
 };
 
-/// The hash of the link that the item named `_item` makes at `_place` of the chain of `_device`. It is what a signature
-/// on an item that has a place is made over, and it takes nothing but what the item says and its name. A link has no
-/// version of its own: another form of it would be another kind.
-[[nodiscard]] Crypto::Hash256 LinkOf(const Crypto::Hash256& _device, const ChainPlace& _place, const Crypto::Hash256& _item) noexcept;
+/// What kind of item a link of a signing chain is (ADR-129). It is in the link's hash, so whoever holds only the names
+/// and kinds of a chain can work its links out, and nobody can pass an item of one kind off as another: under another
+/// kind it has another link, which its device did not sign. A record has one kind, by its type and never by what a
+/// sender says. Whatever else comes to stand on a chain takes the next number.
+enum class LinkKind : std::uint8_t
+{
+  None = 0, // not set. No link has it and no reader takes it: an item whose kind was forgotten does not get written
+  Change = 1,
+  KeyEvent = 2, // a suspension: the only key event a working key signs
+  EpochRecord = 3,
+  KeyGrant = 4,
+  Call = 5, // the first send of an intent
+  BackupManifest = 6
+};
+
+/// An item of a chain as a link is made of it: its kind and its name.
+struct LinkedItem
+{
+  LinkKind kind = LinkKind::None; // a kind that was not set is none, and is not written
+  Crypto::Hash256 name{};
+
+  bool operator==(const LinkedItem&) const = default;
+};
+
+/// The hash of the link that the item named `_item`, of kind `_kind`, makes at `_place` of the chain of `_device`. It
+/// is what a signature on an item that has a place is made over, and it takes nothing but what the item says, what it
+/// is and its name. A link has no version of its own: another form of it would be another hash kind.
+[[nodiscard]] Crypto::Hash256 LinkOf(const Crypto::Hash256& _device, const ChainPlace& _place, LinkKind _kind,
+                                     const Crypto::Hash256& _item) noexcept;
 
 /// Where the chain of `_device` stands after `_items`, the names of the items that follow `_start` in order. The
 /// answer says nothing about who made them: they are the device's only if it is the link that the device signed, or
 /// the one a cut names. A start that is no link, or a number past the last there is, is a BadLink.
 [[nodiscard]] std::expected<ItemLink, EncodingFault> FollowChain(const Crypto::Hash256& _device, const ItemLink& _start,
-                                                                 std::span<const Crypto::Hash256> _items) noexcept;
+                                                                 std::span<const LinkedItem> _items) noexcept;
 
 /// Puts names in the one order a record has them in, each once.
 void SortNames(std::vector<Crypto::Hash256>& _names) noexcept;
