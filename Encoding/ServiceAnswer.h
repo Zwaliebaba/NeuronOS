@@ -41,11 +41,21 @@ inline constexpr std::size_t SERVICE_RECORD_BYTES_MAX = std::size_t{16} * 1024 *
 /// in parts.
 inline constexpr std::size_t SERVICE_LIST_MAX = 1024;
 
+/// The first number of a ServiceDetail. The last is the one before PCode::DETAIL_FIRST_OF_AN_INTERFACE, and the numbers
+/// below stay free for PCode::Detail.
+inline constexpr std::uint32_t SERVICE_DETAIL_FIRST = 64;
+
 /// Why a service did not do what another asked, where the outcome alone does not say. They stay between the services:
-/// what an app is told is a PCode::Detail, and these numbers are outside that list's own.
+/// what an app is told is a PCode::Detail, and these numbers are outside that list's own. They are also below the
+/// numbers of an interface (PCode::DETAIL_FIRST_OF_AN_INTERFACE): what stands there an app says, or a machine that is
+/// not yours, and a person would read it as NeuronCore's word (ADR-111).
 enum class ServiceDetail : std::uint32_t
 {
   None = 0,
+  NodeKeysRefused = 74,       // it is no storage node for this device: its keys are of yours, or of no accepted algorithm (ADR-131)
+  NodeHasOtherUse = 75,       // it is this device's node for the other use already, and one machine for both checks nothing (ADR-131)
+  DeviceWasRemoved = 76,      // the identity's log names these keys as a removed device's (ADR-076, ADR-131)
+  ServesMachines = 77,        // a machine that stores for others does not become a device until it serves nobody (ADR-131)
   NotHere = 192,              // the answerer holds nothing by that name
   ChunkMissing = 193,         // a manifest names a chunk that is not stored
   ManifestMissing = 194,      // a change names a manifest that neither came with it nor is stored
@@ -82,13 +92,7 @@ enum class ServiceDetail : std::uint32_t
   IntentForgotten = 248,      // the intent ends no later than one this device has forgotten, so its record may be gone (ADR-115)
   IntentNotEnded = 249,       // an intent was to be forgotten whose end the mark that came with it does not cover (ADR-115)
   RecoveryKeyNotOpened = 250, // no lock this device holds opens for that root key, kind and secret (ADR-136)
-  RecoveryKeyShut = 251,      // the recovery key's private half is not open here, and what was asked needs it open
-  NodeKeysRefused =
-    266, // what answered is no storage node for this device: its keys are a device's of yours, or of an algorithm the log does not accept (ADR-131)
-  NodeHasOtherUse =
-    267, // it is this device's node for the other use already: a backup and its checkpoint on one machine check nothing (ADR-131)
-  DeviceWasRemoved = 268, // at a node: the log it holds of that identity names these keys as a removed device's (ADR-131)
-  ServesMachines = 269    // a machine that stores for others does not become a device until it serves nobody (ADR-131)
+  RecoveryKeyShut = 251       // the recovery key's private half is not open here, and what was asked needs it open
 };
 
 /// How a call was answered. The outcome is one of the fixed ones and is about what the call asked for
