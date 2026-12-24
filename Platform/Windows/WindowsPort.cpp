@@ -95,9 +95,13 @@ constexpr DWORD STARTUP_READ_MILLISECONDS = 10'000;
 // The variable through which a child learns its start-up pipe's handle. A process without it was started by a person.
 constexpr const wchar_t* STARTUP_VARIABLE = L"NEURONCORE_STARTUP";
 constexpr std::wstring_view CONTAINER_NAME_PREFIX = L"NeuronCore.";
-// Where Windows keeps a registry key for each AppContainer that has a profile, as SetNamedSecurityInfo names it.
+// Where Windows keeps registry keys for each AppContainer that has a profile, as SetNamedSecurityInfo names them: one by its
+// name and one by its SID. Each has a key below it for AppContainers that this one makes, with a list of its own.
 constexpr std::wstring_view PROFILE_KEYS =
   L"CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Storage\\";
+constexpr std::wstring_view PROFILE_NAME_KEYS =
+  L"CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings\\";
+constexpr std::wstring_view PROFILE_CHILDREN = L"\\Children";
 constexpr std::wstring_view PROGRAM_SUFFIX = L".exe";
 // What every process of a program that has places holds, followed by the program's name: the program's executable admits
 // this one capability, and nothing else does (ADR-142).
@@ -579,22 +583,34 @@ bool CloseProfileFolder(const ProfileFunctions& _functions, PSID _container) noe
   return true;
 }
 
-/// The profile's key in the registry, as the functions for security name it.
-std::wstring ProfileKey(const std::wstring& _containerName)
+/// A key of a profile, as the functions for security name it.
+struct ProfileKey
 {
-  return std::wstring(PROFILE_KEYS) + _containerName;
+  std::wstring path;
+  bool mayBeMissing = false;
+};
+
+/// The keys that Windows lets the AppContainer write to when it makes the profile. The two for AppContainers of its own may
+/// be missing, because the AppContainer can't make one: it can't write to the keys they are in.
+std::array<ProfileKey, 3> ProfileKeysOf(const std::wstring& _containerName, std::wstring_view _container)
+{
+  const std::wstring own = std::wstring(PROFILE_KEYS) + _containerName;
+  std::wstring named(PROFILE_NAME_KEYS);
+  named += _container;
+  named += PROFILE_CHILDREN;
+  return {ProfileKey{.path = own}, ProfileKey{.path = own + std::wstring(PROFILE_CHILDREN), .mayBeMissing = true},
+          ProfileKey{.path = std::move(named), .mayBeMissing = true}};
 }
 
-/// Whether CloseProfileKey closed the key of this profile before: its list is protected and has the one entry. The key of a
-/// profile that was just made is not closed, nor is one from before the port closed them, and one that is not there is not
-/// either.
-bool IsProfileKeyClosed(const std::wstring& _containerName) noexcept
+/// Whether CloseProfileKeys closed this key before: its list is protected and has the one entry.
+bool IsProfileKeyClosed(const ProfileKey& _key) noexcept
 {
   PACL dacl = nullptr;
   PSECURITY_DESCRIPTOR descriptor = nullptr;
-  if (GetNamedSecurityInfoW(ProfileKey(_containerName).c_str(), SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl,
-                            nullptr, &descriptor) != ERROR_SUCCESS)
-    return false;
+  const DWORD read =
+    GetNamedSecurityInfoW(_key.path.c_str(), SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &descriptor);
+  if (read != ERROR_SUCCESS)
+    return read == ERROR_FILE_NOT_FOUND && _key.mayBeMissing;
   SECURITY_DESCRIPTOR_CONTROL control = 0;
   DWORD revision = 0;
   const bool isClosed = GetSecurityDescriptorControl(descriptor, &control, &revision) != FALSE && (control & SE_DACL_PROTECTED) != 0 &&
@@ -603,18 +619,36 @@ bool IsProfileKeyClosed(const std::wstring& _containerName) noexcept
   return isClosed;
 }
 
-/// Takes the AppContainer's access away from its profile's registry key as well, which Windows also grants it, for the same
-/// reason. GetAppContainerRegistryLocation is refused inside these processes, but the key opens by its path to whoever asks
-/// the kernel for it (ADR-025). Where Windows keeps the key is not documented, so one that is not found may lie open
-/// somewhere else, and that is a failure.
-bool CloseProfileKey(const std::wstring& _containerName) noexcept
+/// Whether nothing of a profile that was deleted is left. A key that a broken program made there can have a list that shuts
+/// the account out too, and may then outlive the profile; one that can't be looked at is one that is there.
+bool IsProfileKeyGone(const ProfileKey& _key) noexcept
+{
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  const DWORD read =
+    GetNamedSecurityInfoW(_key.path.c_str(), SE_REGISTRY_KEY, OWNER_SECURITY_INFORMATION, nullptr, nullptr, nullptr, nullptr, &descriptor);
+  if (read == ERROR_SUCCESS)
+    LocalFree(descriptor);
+  return read == ERROR_FILE_NOT_FOUND;
+}
+
+/// Takes the AppContainer's access away from its profile's registry keys as well, which Windows also grants it, for the same
+/// reason. GetAppContainerRegistryLocation is refused inside these processes, but a key opens by its path to whoever asks
+/// the kernel for it (ADR-025). Where Windows keeps them is not documented, so where the profile's own is not found it may
+/// lie open somewhere else, and that is a failure.
+bool CloseProfileKeys(std::span<ProfileKey> _keys) noexcept
 {
   OwnerOnlySecurity security;
   if (!security.Build(KEY_ALL_ACCESS, CONTAINER_INHERIT_ACE))
     return false;
-  return SetNamedSecurityInfoW(ProfileKey(_containerName).data(), SE_REGISTRY_KEY,
-                               DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, security.Dacl(),
-                               nullptr) == ERROR_SUCCESS;
+  for (ProfileKey& key : _keys)
+  {
+    const DWORD set =
+      SetNamedSecurityInfoW(key.path.data(), SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr,
+                            nullptr, security.Dacl(), nullptr);
+    if (set != ERROR_SUCCESS && !(set == ERROR_FILE_NOT_FOUND && key.mayBeMissing))
+      return false;
+  }
+  return true;
 }
 
 /// The capabilities a process holds: none, unless it was granted the network or has a place (ADR-037, ADR-142).
@@ -1265,21 +1299,32 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   const ProfileFunctions profiles;
   if (!profiles.Found())
     return std::unexpected(PortFault::Failed);
+  LPWSTR containerText = nullptr;
+  if (FAILED(profiles.derive(containerName.c_str(), container.Out())) || ConvertSidToStringSidW(container.Get(), &containerText) == FALSE)
+    return std::unexpected(PortFault::Failed);
+  std::array<ProfileKey, 3> profileKeys = ProfileKeysOf(containerName, containerText);
+  LocalFree(containerText);
   // Windows starts a process in an AppContainer only once the AppContainer has a profile, which is made the first time
-  // and found by its name after that. One whose key the port has not closed was open to what ran in it, which may have left
+  // and found by its name after that. One whose keys the port has not closed was open to what ran in it, which may have left
   // a key with a list of its own there: it is deleted and made anew, once, as is one whose key is gone.
-  HRESULT made = profiles.create(containerName.c_str(), containerName.c_str(), L"NeuronCore", nullptr, 0, container.Out());
+  const auto make = [&profiles, &containerName]
+  {
+    UniqueSid same;
+    return profiles.create(containerName.c_str(), containerName.c_str(), L"NeuronCore", nullptr, 0, same.Out());
+  };
+  HRESULT made = make();
   if (made == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
   {
-    if (IsProfileKeyClosed(containerName))
+    if (std::ranges::all_of(profileKeys, IsProfileKeyClosed))
     {
-      made = profiles.derive(containerName.c_str(), container.Out());
+      made = S_OK;
     }
     else
     {
-      // Whether it is gone shows in whether it can be made.
       static_cast<void>(profiles.remove(containerName.c_str()));
-      made = profiles.create(containerName.c_str(), containerName.c_str(), L"NeuronCore", nullptr, 0, container.Out());
+      if (!std::ranges::all_of(profileKeys, IsProfileKeyGone))
+        return std::unexpected(PortFault::Failed);
+      made = make();
     }
   }
   if (FAILED(made))
@@ -1290,7 +1335,7 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   if (_start.grants.network && !held.AddNetwork())
     return std::unexpected(PortFault::Failed);
   const PSID reader = _start.place == 0 ? container.Get() : held.AddNamed(std::wstring(PROGRAM_CAPABILITY_PREFIX) + program);
-  if (reader == nullptr || !CloseProfileFolder(profiles, container.Get()) || !CloseProfileKey(containerName) || !GrantProgram(path, reader))
+  if (reader == nullptr || !CloseProfileFolder(profiles, container.Get()) || !CloseProfileKeys(profileKeys) || !GrantProgram(path, reader))
     return std::unexpected(PortFault::Failed);
 
   // The installation's stores are reached by a program started with the storage grant, and by no other.

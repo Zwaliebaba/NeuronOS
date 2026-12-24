@@ -325,7 +325,8 @@ void Backup::Turn() noexcept
 
 std::uint64_t Backup::NextWakeNanoseconds() const noexcept
 {
-  return m_run || m_isKeeping ? Platform::WAIT_FOREVER : m_nextRunNanoseconds;
+  // Not while the device only reads: Turn then begins nothing, and a time that has passed would come again at once.
+  return !m_isRead || m_run || m_isKeeping || m_parts.identity.isReadOnly ? Platform::WAIT_FOREVER : m_nextRunNanoseconds;
 }
 
 bool Backup::IsRun(std::uint64_t _number) const noexcept

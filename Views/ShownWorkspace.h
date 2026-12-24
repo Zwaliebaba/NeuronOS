@@ -239,6 +239,8 @@ struct ShownWorkspace
   bool operator==(const ShownWorkspace&) const = default;
 };
 
+/// While a decision is renewed there are two in force for the same host. A person sees one, which is the later one.
+void AddHosting(ShownObject& _outObject, const ShownHosting& _hosting) noexcept;
 [[nodiscard]] const ShownTask* FindTask(const ShownWorkspace& _workspace, const Crypto::Hash256& _task) noexcept;
 /// How many of the root keys that count have no lock of the recovery key that this device knows of.
 [[nodiscard]] std::size_t RootKeysWithoutLock(const ShownWorkspace& _workspace) noexcept;

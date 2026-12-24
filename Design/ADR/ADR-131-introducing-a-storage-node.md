@@ -213,7 +213,8 @@ bounds that hold for every reader.
 ## What is built
 
 The introduction, between simulated brokers and between whole simulated installations with their real stores. Built by
-g++ on Linux only. It was never run on two machines, and no screen asks for it yet.
+g++ on Linux only. It was never run on two machines. The screens of the node and of the device ask for it since package
+P50 ([ADR-107](ADR-107-how-neuroncore-asks-you.md)).
 
 - `BrokerCore/Pairing`: `ExchangeAsker` and `ExchangeApprover` are the one state machine. A join hands them hash kinds
   24 to 26 and its keys, an introduction kinds 50 to 52 and the device's keys, identity and use. The join's hashes are
