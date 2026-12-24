@@ -954,6 +954,20 @@ std::int32_t WorkspaceView::DrawAddNode(ListMaker& _maker, const ShownWorkspace&
   }
   if (introduction != nullptr)
   {
+    // The answer that it was added can be lost on the way, and then the same question says only that it is over.
+    const bool isOnList =
+      introduction->standing.stage != NodeAskStage::Refused && _workspace.backup &&
+      std::ranges::any_of(_workspace.backup->nodes, [&](const ShownNode& _node)
+                          { return _node.address == introduction->asked.address && _node.role == introduction->asked.use; });
+    if (isOnList)
+    {
+      y += _maker.Paragraph("It has ended, and the node at that address is on your list: nothing is left to be done.", MARGIN, y, _width,
+                            TEXT) +
+           8;
+      ButtonRow row(_maker, MARGIN, y, _width);
+      row.Add({.control = Control::StopAdding}, "Done", ButtonLook::Main);
+      return row.Below();
+    }
     y += _maker.Paragraph(
            introduction->standing.stage == NodeAskStage::Refused
              ? NodeRefusalWords(introduction->standing.detail)
@@ -1497,6 +1511,7 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
   case Control::SecondNumberField:
   case Control::BringSecondNumber:
   case Control::StopJoining:
+  case Control::MakeNewKeys:
   case Control::OpenPairing:
   case Control::JoinCodeField:
   case Control::TypeJoinCode:

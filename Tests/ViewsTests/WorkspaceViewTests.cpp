@@ -508,6 +508,7 @@ public:
       }
       const Views::QuestionText question = Views::TextOfContinuing(restore);
       Assert::AreEqual(restore.isReadOnly, question.lines.front().isWarning);
+      Assert::AreEqual(restore.isReadOnly, question.lines.front().text.contains("that device counts again"));
       Assert::IsTrue(std::ranges::any_of(question.lines, [](const Views::QuestionLine& _line)
                                          { return _line.text.contains(Views::LongWords(Named(70))); }));
     }
@@ -545,6 +546,8 @@ public:
     // After an end it can be begun again on the same page, and left.
     seat.workspace.machine->joining = Encoding::JoinState{.stage = JoinStage::Ended};
     Assert::IsTrue(TextIn(seat.Look()).contains("nothing was added here"));
+    seat.Press("Make new keys");
+    static_cast<void>(seat.Wanted<Views::MakeNewKeysWish>());
     seat.Press("Back");
     static_cast<void>(seat.Wanted<Views::StopJoiningWish>());
     seat.workspace.machine->joining.reset();
@@ -573,9 +576,11 @@ public:
     Assert::AreEqual(std::uint32_t{7'089}, seat.Wanted<Views::TypeJoinCodeWish>().code);
 
     seat.workspace.pairing->step = PairingStep::Matches;
-    seat.workspace.pairing->admitted =
-      Encoding::AdmittedKeys{.signingKeys = {}, .unwrappingKeys = {}, .confirmation = 654'321, .device = {}};
+    seat.workspace.pairing->admitted = Encoding::AdmittedKeys{
+      .signingKeys = {}, .unwrappingKeys = {}, .confirmation = 654'321, .device = {}, .standing = Encoding::KeysStanding::New};
     Assert::IsTrue(TextIn(seat.Look()).contains("654 321"));
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Add it …").empty(), L"what it may do is for the person to say");
+    seat.Press("A device with all my work");
     seat.Press("Add it …");
     Assert::IsTrue(seat.Wanted<Views::AddDeviceWish>() == Views::AddDeviceWish{.role = Encoding::DeviceRole::Home, .nodePlace = {}});
     seat.Press("A rented node");
@@ -588,6 +593,27 @@ public:
     Assert::IsTrue(TextIn(seat.Look()).contains("654 321") && ButtonsIn(seat.Look(), "Add it …").empty(), L"it is not added twice");
     seat.Press("Done");
     static_cast<void>(seat.Wanted<Views::EndPairingWish>());
+
+    // The keys of a device that was put out are no new machine's.
+    Views::ShownPairing known{.number = 0, .admitted = seat.workspace.pairing->admitted};
+    Held(known.admitted).device = Named(71);
+    for (const auto& [step, words] :
+         {std::pair{PairingStep::Suspended, "end its suspension"}, std::pair{PairingStep::Removed, "can’t come back"}})
+    {
+      known.step = step;
+      seat.workspace.pairing.reset();
+      seat.Press("Add a device");
+      seat.workspace.pairing = known;
+      const std::string text = TextIn(seat.Look());
+      Assert::IsTrue(text.contains(words) && !text.contains("654 321") && ButtonsIn(seat.Look(), "Add it …").empty());
+      seat.Press(step == PairingStep::Suspended ? "Your devices" : "Done");
+    }
+
+    // And what the last one was is not taken for the next.
+    seat.workspace.pairing.reset();
+    seat.Press("Add a device");
+    seat.workspace.pairing = Views::ShownPairing{.step = PairingStep::Matches, .admitted = known.admitted};
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Add it …").empty());
   }
 
   TEST_METHOD(AnAddressIsWrittenAsItIsTyped)

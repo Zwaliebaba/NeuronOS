@@ -199,7 +199,8 @@ list.
 - **Anyone who knows the identity's name may read.** It is all ciphertext. But it hands every stranger what the design
   shows only to the node: sizes, counts and times, and the ciphertext to keep for the day a key or an algorithm fails.
 - **A secret for reading, kept on paper.** One more thing to lose, and what you have after a fire is by design the root
-  key and the two addresses.
+  key, the two addresses, and numbers that are no secret
+  ([ADR-131](ADR-131-introducing-a-storage-node.md)).
 - **Let the log say who writes too.** Then a recovered device could back up again without the node's keeper. But a
   stolen laptop would fill the holding's room until its removal arrives, and nobody deletes. The list and a room per
   machine bound that.

@@ -192,7 +192,10 @@ std::int32_t WorkspaceView::DrawServing(ListMaker& _maker, const ShownServing& _
     say("Only then does it send its backup here.", TEXT);
     break;
   case ServingStep::Ended:
-    say("It has ended: the five minutes were over, or a code was wrong too often. Nothing was given to anyone.", TEXT);
+    say("It has ended: the five minutes were over, or a code was wrong too often. If the device is on the list of this machine all the "
+        "same, it has its "
+        "room: stop serving it there if you don’t want that.",
+        TEXT);
     break;
   case ServingStep::Removed:
     say("Refused. That device was removed from the identity it says it is of.", {.sizeUnits = 14, .weight = 700, .color = Palette::DANGER});

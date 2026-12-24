@@ -155,6 +155,11 @@ struct StopJoiningWish
 {
   bool operator==(const StopJoiningWish&) const = default;
 };
+/// It comes as another machine from then on.
+struct MakeNewKeysWish
+{
+  bool operator==(const MakeNewKeysWish&) const = default;
+};
 
 // At the device that adds it.
 
@@ -189,7 +194,7 @@ using WorkspaceWish =
   std::variant<CreateTaskWish, SetGoalWish, FinishWish, GiveNameWish, ClearNameWish, MarkSensitiveWish, HostWish, StopHostingWish,
                SuspendWish, LiftWish, RemoveWish, BackUpNowWish, ForgetNodeWish, IntroduceNodeWish, ConfirmNodeWish, StopAddingWish,
                OpenServingWish, TypeDeviceCodeWish, GiveRoomWish, EndServingWish, StopServingWish, JoinWish, ConfirmJoinWish,
-               StopJoiningWish, OpenPairingWish, TypeJoinCodeWish, AddDeviceWish, EndPairingWish, ContinueFromBackupWish>;
+               StopJoiningWish, MakeNewKeysWish, OpenPairingWish, TypeJoinCodeWish, AddDeviceWish, EndPairingWish, ContinueFromBackupWish>;
 
 struct WorkspacePicture
 {
@@ -292,7 +297,7 @@ private:
   std::optional<Crypto::Hash256> m_naming; // what a name is being typed for
   bool m_isChangingGoal = false;
   Encoding::NodeRole m_nodeUse = Encoding::NodeRole::Backup; // of the storage node that is being added
-  Control m_newDeviceUse = Control::UseForAll;               // of the device that is being added
+  std::optional<Control> m_newDeviceUse;                     // of the device that is being added, once it was said
   bool m_isRestoreSeen = false;                              // its page came up by itself once
   bool m_isAskingToJoin = false;                             // the page for it is open, at a machine that is no device
   std::map<Target, TextField> m_fields;

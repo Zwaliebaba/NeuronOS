@@ -295,6 +295,30 @@ void MachineDesk::StopJoining() noexcept
   }
 }
 
+void MachineDesk::MakeNewKeys() noexcept
+{
+  if (!m_shown)
+  {
+    return;
+  }
+  StopJoining();
+  m_host.askPairing(Encoding::AskNewKeys{},
+                    [this](const Encoding::OwnerAnswer& _answer, const Encoding::PairingResult* _result)
+                    {
+                      if (!m_shown || (_result != nullptr && std::holds_alternative<Encoding::NewKeysMade>(*_result)))
+                      {
+                        return;
+                      }
+                      if (_answer.outcome == PCode::Outcome::Busy)
+                      {
+                        m_host.sayWrong("Not yet: what was begun here with the old keys goes on until its five minutes are over. Try again "
+                                        "then.");
+                        return;
+                      }
+                      m_host.sayRefused(_answer);
+                    });
+}
+
 void MachineDesk::TakeJoinState(const Encoding::JoinState& _state) noexcept
 {
   using Encoding::JoinStage;

@@ -216,6 +216,7 @@ const FixtureCore::FixtureState& WithARecovery()
                                       .checkpoint = std::nullopt,
                                       .verdict = Encoding::BackupVerdict::Unknown,
                                       .isReadOnly = true,
+                                      .locks = {},
                                       .areLocksCut = false};
     state.centerRecords.push_back(KeptByTheBroker({{Encoding::KEPT_RECOVERY_NOTE, Held(Encoding::WriteRecoveryNote(note))}}));
     return state;
@@ -513,7 +514,7 @@ struct Desk
   // ── A machine that joins (ADR-076) ──
 
   /// Up to the moment the code matched at the center: a second number is there to type, and a machine to add.
-  void MatchTheCode()
+  void MatchTheCode(std::string_view _then = "Type this second number at the new machine")
   {
     Await(Side::Newcomer, "This machine is no device of yours yet");
     if (!Sees(Side::Center, "Add a device"))
@@ -532,7 +533,7 @@ struct Desk
     Press(Side::Center, "The code, six digits");
     Type(Side::Center, NumberAt(Side::Newcomer, 6));
     Press(Side::Center, "Compare");
-    Await(Side::Center, "Type this second number at the new machine");
+    Await(Side::Center, _then);
   }
   void BringTheSecondNumber(const std::string& _number)
   {
@@ -542,6 +543,7 @@ struct Desk
   }
   void SignForTheNewMachine()
   {
+    Press(Side::Center, "A device with all my work");
     Press(Side::Center, "Add it …");
     Await(Side::Center, "Add a device to your identity?", ScreenLayer::Request);
     Answer(Side::Center, "Add it");
@@ -559,6 +561,27 @@ struct Desk
   FixtureCore::FixtureRootKeys keys;
   SimulatedPair pair;
 };
+
+/// The root key signed for a machine whose broker ended before it took the log, and the person took the device that now
+/// stands in the list for one that went wrong. It comes again with the same keys.
+void RequireNoNewMachine(Desk& _desk, std::string_view _button, std::string_view _answer, std::string_view _words)
+{
+  _desk.MatchTheCode();
+  _desk.SignForTheNewMachine();
+  Assert::IsTrue(_desk.pair.Crash(Side::Newcomer, "Broker"));
+  _desk.Await(Side::Newcomer, "It holds nothing of anyone’s");
+  _desk.Press(Side::Center, "Done");
+  for (int device = 0; device < 2; ++device) // the edge and the new one
+  {
+    _desk.Press(Side::Center, _button);
+    _desk.Await(Side::Center, "Not now", ScreenLayer::Request);
+    _desk.Answer(Side::Center, _answer);
+    _desk.AwaitGone(Side::Center, "Not now", ScreenLayer::Request);
+    _desk.pair.Simulation().RunFor(5 * SECOND);
+  }
+  _desk.MatchTheCode(_words);
+  Assert::IsFalse(_desk.Sees(Side::Center, "Add it …") || _desk.Sees(Side::Center, "Type this second number at the new machine"));
+}
 
 } // namespace
 
@@ -977,6 +1000,32 @@ public:
       desk.MatchTheCode();
       desk.BringTheSecondNumber(desk.NumberAt(Side::Center, 6));
     }
+    desk.RequireOneWorkspace();
+  }
+
+  TEST_METHOD(TheKeysOfADeviceThatWasSuspendedAreNoNewMachines)
+  {
+    Desk desk(21, Desk::WithEmptyMachine{});
+    RequireNoNewMachine(desk, "Suspend …", "Suspend it", "This is a device of yours that you suspended");
+  }
+
+  TEST_METHOD(TheKeysOfADeviceThatWasRemovedAreNoNewMachines)
+  {
+    Desk desk(22, Desk::WithEmptyMachine{});
+    RequireNoNewMachine(desk, "Remove …", "Remove it", "This is a device that you removed");
+
+    // As another machine it can join. All services start again there with the new keys.
+    desk.Press(Side::Center, "Done");
+    desk.Press(Side::Newcomer, "Stop");
+    desk.Press(Side::Newcomer, "Make it one of my devices");
+    desk.Press(Side::Newcomer, "Make new keys");
+    desk.Await(Side::Newcomer, "goes on until its five minutes are over");
+    desk.pair.Simulation().RunFor(300 * SECOND);
+    desk.Press(Side::Newcomer, "Make new keys");
+    desk.AwaitGone(Side::Newcomer, "Make new keys");
+    desk.MatchTheCode();
+    desk.BringTheSecondNumber(desk.NumberAt(Side::Center, 6));
+    desk.SignForTheNewMachine();
     desk.RequireOneWorkspace();
   }
 

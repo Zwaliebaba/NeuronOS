@@ -81,6 +81,10 @@ template <class Results, class Answer> [[nodiscard]] Results* DoneIn(std::option
     return "Too much was decided about your devices for a new machine to take over in one go.";
   case ServiceDetail::ServesMachines:
     return "This machine stores for others. Stop serving them first.";
+  case ServiceDetail::DeviceIsSuspended:
+    return "These are the keys of a device that is suspended. End the suspension instead.";
+  case ServiceDetail::DeviceWasRemoved:
+    return "These are the keys of a device that was removed, and it can’t come back with them.";
   case ServiceDetail::NoWrap:
     return "One of your devices has no key that this can be encrypted for.";
   default:
@@ -574,6 +578,7 @@ void WorkspaceHost::GoOnIntroducing() noexcept
         else
         {
           *m_introduction = {.asked = m_introduction->asked, .standing = {.stage = NodeAskStage::Ended}};
+          AskHowBackupStands(); // the answer that it was added may be the one that was lost
         }
         Gather();
       });
@@ -1690,6 +1695,10 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   {
     m_machine.StopJoining();
   }
+  else if (std::holds_alternative<Views::MakeNewKeysWish>(_wish))
+  {
+    m_machine.MakeNewKeys();
+  }
   else if (std::holds_alternative<Views::OpenPairingWish>(_wish))
   {
     m_adding.Open();
@@ -1718,9 +1727,9 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   {
     m_machine.End();
   }
-  else if (const auto* stop = std::get_if<Views::StopServingWish>(&_wish); stop != nullptr && m_shown.machine)
+  else if (const auto* stopServing = std::get_if<Views::StopServingWish>(&_wish); stopServing != nullptr && m_shown.machine)
   {
-    const Encoding::AskStopServing request{.machine = stop->machine};
+    const Encoding::AskStopServing request{.machine = stopServing->machine};
     Ask(Views::TextOfStopServing(request, *m_shown.machine), [this, request] { m_machine.StopServing(request.machine); });
   }
   else if (const auto* forget = std::get_if<Views::ForgetNodeWish>(&_wish))

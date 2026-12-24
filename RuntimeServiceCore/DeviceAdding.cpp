@@ -16,6 +16,27 @@ constexpr std::uint64_t AGAIN_NANOSECONDS = 1'000'000'000;
 /// The broker's own five minutes began a little earlier, so what is shown is never good for longer than it says.
 constexpr std::uint64_t OPEN_NANOSECONDS = 300'000'000'000;
 
+[[nodiscard]] PairingStep StepOf(const std::optional<Encoding::AdmittedKeys>& _admitted) noexcept
+{
+  if (!_admitted)
+  {
+    return PairingStep::Ended;
+  }
+  switch (_admitted->standing)
+  {
+  case Encoding::KeysStanding::New:
+    return PairingStep::Matches;
+  case Encoding::KeysStanding::Yours:
+    // A pairing before this one may have ended between the signature and the second number. Only that is left.
+    return PairingStep::Added;
+  case Encoding::KeysStanding::Suspended:
+    return PairingStep::Suspended;
+  case Encoding::KeysStanding::Removed:
+    break;
+  }
+  return PairingStep::Removed;
+}
+
 } // namespace
 
 DeviceAdding::DeviceAdding(Host _host) noexcept
@@ -78,8 +99,7 @@ void DeviceAdding::Compare() noexcept
                {
                case Encoding::CodeVerdict::Matches:
                  m_shown->admitted = typed->admitted;
-                 // A pairing before this one may have ended between the signature and the second number.
-                 SetStep(!typed->admitted ? PairingStep::Ended : typed->admitted->device ? PairingStep::Added : PairingStep::Matches);
+                 SetStep(StepOf(typed->admitted));
                  return;
                case Encoding::CodeVerdict::Mismatch:
                  m_host.sayWrong("That code doesn’t match. Look again at the new machine. If it is typed right, something else asked in "
@@ -127,7 +147,7 @@ void DeviceAdding::SetStep(PairingStep _step) noexcept
   if (m_shown && m_shown->step != _step)
   {
     m_shown->step = _step;
-    if (_step == PairingStep::Added || _step == PairingStep::Ended)
+    if (_step != PairingStep::Number && _step != PairingStep::Waiting && _step != PairingStep::Matches)
     {
       m_atNanoseconds = 0;
       m_endsAtNanoseconds = 0;
