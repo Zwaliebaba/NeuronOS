@@ -1,6 +1,7 @@
 // BrokerCore/CallSending.cpp
 #include "pch.h"
 #include "BrokerCore/CallSending.h"
+#include "BrokerCore/AuditLog.h"
 #include "BrokerCore/Outside.h"
 #include "BrokerCore/Restoring.h"
 #include "Crypto/HashKind.h"
@@ -288,14 +289,43 @@ void CallSending::SendData(const std::shared_ptr<Sending>& _sending, std::span<c
     End(*_sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::DecisionNeeded));
     return;
   }
+  // Where an agent's data goes is in the trail before it leaves (ADR-091).
+  BeginUse(m_parts, _sending->asked.caller,
+           [this, _sending, outside, goodUntil = permit->goodUntilNanoseconds](bool _isBegun)
+           {
+             if (!_isBegun)
+             {
+               End(*_sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::TrailNotKept));
+               return;
+             }
+             const bool isLate = goodUntil <= m_parts.identity.clock.NowNanoseconds(); // the mark took too long
+             NoteUse(m_parts, _sending->asked.caller,
+                     {.agent = {},
+                      .kind = Encoding::AuditUseKind::DataSent,
+                      .object = _sending->data->destination,
+                      .interfaceHash = {},
+                      .operation = 0,
+                      .detail = isLate ? DetailOf(Encoding::ServiceDetail::DecisionNeeded) : 0});
+             if (isLate)
+             {
+               End(*_sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::DecisionNeeded));
+               return;
+             }
+             HandToOutside(_sending, *outside);
+           });
+}
+
+void CallSending::HandToOutside(const std::shared_ptr<Sending>& _sending, Outside& _outside) noexcept
+{
   // A suspension may have come in while the other device was asked.
   if (const auto judged = Judge(_sending->asked, true); !judged || !*judged)
   {
     End(*_sending, PCode::Outcome::Rejected, judged ? judged->error() : DetailOf(Refusal::CreationMissing));
     return;
   }
+  const Encoding::EffectOrder& order = *_sending->data;
   // The one place where data leaves (BrokerCore/Outside.h).
-  outside->Send(
+  _outside.Send(
     {.destination = order.destination,
      .intent = std::nullopt,
      .interfaceHash = order.interfaceHash,
@@ -333,14 +363,38 @@ void CallSending::Serve(Ipc::IncomingCallId _call, Encoding::SendCall&& _sending
     End(*sending, PCode::Outcome::Rejected, DetailOf(PCode::Detail::BadValue));
     return;
   }
+  BeginUse(m_parts, sending->asked.caller,
+           [this, sending](bool _isBegun)
+           {
+             if (_isBegun)
+             {
+               CheckAndDispatch(sending);
+             }
+             else
+             {
+               End(*sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::TrailNotKept));
+             }
+           });
+}
+
+void CallSending::CheckAndDispatch(const std::shared_ptr<Sending>& _sending) noexcept
+{
   m_parts.checks.Run(
-    [this, sending](bool _isLast)
+    [this, sending = _sending](bool _isLast)
     {
       const auto judged = Judge(sending->asked, _isLast);
       if (!judged)
       {
         return CheckStep::NeedsCreations;
       }
+      const Encoding::SendCall& asked = sending->asked;
+      NoteUse(m_parts, asked.caller,
+              {.agent = {},
+               .kind = Encoding::AuditUseKind::CallSent,
+               .object = asked.capability.object,
+               .interfaceHash = asked.interfaceHash,
+               .operation = asked.operation,
+               .detail = *judged ? 0 : judged->error()});
       if (*judged)
       {
         TurnIntoQuestion(*sending);

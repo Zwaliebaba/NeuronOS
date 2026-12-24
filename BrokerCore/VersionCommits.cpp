@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "BrokerCore/VersionCommits.h"
 
+#include "BrokerCore/AuditLog.h"
 #include "BrokerCore/EpochKeys.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/Manifest.h"
@@ -60,8 +61,8 @@ std::optional<std::expected<void, std::uint32_t>> VersionCommits::Judge(const En
     return refuse(DetailOf(Encoding::ServiceDetail::NotDecidedHere));
   }
 
-  // Whoever writes needs the right to: an active object by the token it holds, an agent by its delegation, and this device by its own authority,
-  // which on a node covers what is hosted there and nothing else.
+  // Whoever writes needs the right to: an active object by the token it holds, an agent by its delegation, and this
+  // device by its own authority, which on a node covers what is hosted there and nothing else.
   Encoding::Principal writer{.kind = Encoding::PrincipalKind::Device, .name = self};
   if (_version.delegation)
   {
@@ -146,13 +147,41 @@ void VersionCommits::Serve(Ipc::IncomingCallId _call, Encoding::CommitVersion&& 
 {
   auto version = std::make_shared<Version>(
     Version{.call = _call, .asked = std::move(_version), .deadlineNanoseconds = _deadlineNanoseconds, .change = {}, .inheritedHead = {}});
+  const auto holder = version->asked.delegation ? m_parts.identity.authority.HolderOf(*version->asked.delegation) : std::nullopt;
+  const Encoding::Principal writer = holder.value_or(Encoding::Principal{.kind = Encoding::PrincipalKind::Device, .name = m_parts.identity.Self()});
+  BeginUse(m_parts, writer,
+           [this, version, writer](bool _isBegun)
+           {
+             if (_isBegun)
+             {
+               CheckAndCommit(version, writer);
+             }
+             else
+             {
+               Reject(*version, DetailOf(Encoding::ServiceDetail::TrailNotKept));
+             }
+           });
+}
+
+void VersionCommits::CheckAndCommit(const std::shared_ptr<Version>& _version, const Encoding::Principal& _writer) noexcept
+{
   m_parts.checks.Run(
-    [this, version](bool _isLast)
+    [this, version = _version, _writer, isNoted = false](bool _isLast) mutable
     {
       const auto judged = Judge(version->asked, _isLast);
       if (!judged)
       {
         return CheckStep::NeedsCreations;
+      }
+      if (!std::exchange(isNoted, true)) // the order of its writes may take more than one round
+      {
+        NoteUse(m_parts, _writer,
+                {.agent = {},
+                 .kind = Encoding::AuditUseKind::Write,
+                 .object = version->asked.object,
+                 .interfaceHash = {},
+                 .operation = 0,
+                 .detail = *judged ? 0 : judged->error()});
       }
       if (!*judged)
       {

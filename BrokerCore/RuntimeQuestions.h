@@ -26,6 +26,9 @@ public:
   void Serve(Ipc::IncomingCallId _call, Encoding::JudgeChanges&& _question) noexcept;
   void Serve(Ipc::IncomingCallId _call, const Encoding::AwaitDevice& _question, std::uint64_t _deadlineNanoseconds) noexcept;
 
+  /// Counted in the audit trail before it is answered (ADR-091).
+  void Serve(Ipc::IncomingCallId _call, const Encoding::ReadAsAgent& _question) noexcept;
+
 private:
   /// What an agent may do on this device now, in the order of the objects. False while a creation is missing.
   [[nodiscard]] bool FindOfAgent(const Encoding::Principal& _agent, std::vector<Encoding::GrantedCapability>& _outFound) const noexcept;

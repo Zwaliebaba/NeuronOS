@@ -52,7 +52,7 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "BackupRecord", "BackupHead", "BackupQuestion", "BackupAnswer", "BackupBook", "RecoveryNote",
            "RecoveryKeyLocks",
            "EffectOrder", "ExportDecision", "ExportPermit", "EffectApproval", "JournalEntry", "SpendingTotal", "JournalStart",
-           "AgentDelegation"]
+           "AgentDelegation", "AuditBatch", "AuditMark"]
 
 
 def u8(value):
@@ -287,6 +287,7 @@ def task_records():
     ("AskTasks", "TaskRequest", VERSION + u8(6) + listed([name(0x93), name(0x98)])),
     ("DelegateToAgent", "TaskRequest", VERSION + u8(7) + name(0x98) + agent_scope()),
     ("StopAgent", "TaskRequest", VERSION + u8(8) + name(0x98)),
+    ("WriteTrail", "TaskRequest", VERSION + u8(9)),
     ("ApprovalDrafted", "TaskAnswer", VERSION + u8(1) + sized(b"\x01\x02\x03")),
     ("ApprovalGiven", "TaskAnswer", VERSION + u8(2) + name(0x95)),
     ("ObjectHosted", "TaskAnswer", VERSION + u8(3) + name(0x97)),
@@ -298,6 +299,7 @@ def task_records():
      + listed([name(0x98) + name(0x93) + u8(2) + u64(START + HOUR) + agent_scope()])),
     ("AgentDelegated", "TaskAnswer", VERSION + u8(7) + name(0x97)),
     ("AgentStopped", "TaskAnswer", VERSION + u8(8)),
+    ("TrailWritten", "TaskAnswer", VERSION + u8(9)),
   ]
 
 
@@ -713,6 +715,26 @@ def recovery_key_records():
   ]
 
 
+def audit_records():
+  """What a device's broker writes into its audit log, and where that log stands, from ADR-091."""
+  agent, task = name(0x98), name(0x93)
+  read = agent + task + u8(1) + name(0x91) + u32(0) + u32(0) + u64(7) + u64(START) + u64(START + HOUR)
+  refused = agent + task + u8(3) + bytes(32) + u32(0) + u32(24) + u64(1) + u64(START) + u64(START)
+  effect = task + name(0x72) + u8(2) + agent + name(0x11) + u8(2) + name(0x99) + name(0x95) + u64(500) + u64(START)
+  sent = effect + u8(1)
+  ended = effect + u8(2) + u8(1) + u32(0) + u64(400)
+  gap = optional(u64(START - HOUR) + u64(START))
+  whole = u64(3) + u64(START) + u64(START + HOUR) + gap + listed([read, refused]) + listed([sent, ended]) + \
+    listed([agent + u64(12)]) + u64(2)
+  return [
+    ("AuditBatch", "AuditBatch", VERSION + whole),
+    ("AuditBatchOfAGap", "AuditBatch",
+     VERSION + u64(1) + u64(START) + u64(START) + gap + listed([]) + listed([]) + listed([]) + u64(0)),
+    ("AuditMarkAtFirst", "AuditMark", VERSION + u8(0) + u64(1) + u8(0) + optional(u64(START))),
+    ("AuditMark", "AuditMark", VERSION + optional(name(0x6A)) + u64(4) + optional(name(0x6B)) + u8(0)),
+  ]
+
+
 def samples():
   """Every sample: (its name, its record, the kind its name is taken with or None, its bytes)."""
   found = [(sample, "KeyEvent", KIND_KEY_EVENT, data) for sample, data in key_events().items()]
@@ -727,6 +749,7 @@ def samples():
   found += [(sample, "Approval", KIND_APPROVAL, data) for sample, data in approvals().items()]
   found += [(sample, "ApprovalWithdrawal", KIND_WITHDRAWAL, data) for sample, data in withdrawals().items()]
   found += [(sample, record, None, data) for sample, record, data in task_records()]
+  found += [(sample, record, None, data) for sample, record, data in audit_records()]
   found.append(("AgentDelegation", "AgentDelegation", KIND_AGENT_DELEGATION, agent_delegation()))
   found += [(sample, "Change", KIND_CHANGE, data) for sample, data in changes().items()]
   chunks = listed([name(0xA1) + name(0xA2) + name(0x11), name(0xA3) + name(0xA2) + name(0x13)])

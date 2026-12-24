@@ -110,8 +110,15 @@ struct StopAgent
   bool operator==(const StopAgent&) const = default;
 };
 
+/// Has this device write down now what its agents did up to here (ADR-091), for a screen that is about to show the audit
+/// trail. What other devices did comes as each writes it.
+struct WriteTrail
+{
+  bool operator==(const WriteTrail&) const = default;
+};
+
 using TaskRequest =
-  std::variant<DraftApproval, GiveApproval, HostObject, StopHosting, MarkSensitive, AskTasks, DelegateToAgent, StopAgent>;
+  std::variant<DraftApproval, GiveApproval, HostObject, StopHosting, MarkSensitive, AskTasks, DelegateToAgent, StopAgent, WriteTrail>;
 
 struct ApprovalDrafted
 {
@@ -207,9 +214,14 @@ struct AgentStopped
   bool operator==(const AgentStopped&) const = default;
 };
 
+struct TrailWritten
+{
+  bool operator==(const TrailWritten&) const = default;
+};
+
 /// One for each request, in the same order.
 using TaskAnswer = std::variant<ApprovalDrafted, ApprovalGiven, ObjectHosted, HostingStopped, TaskMarkedSensitive, TasksKnown,
-                                AgentDelegated, AgentStopped>;
+                                AgentDelegated, AgentStopped, TrailWritten>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteTaskRequest(const TaskRequest& _request) noexcept;
 [[nodiscard]] std::expected<TaskRequest, EncodingFault> ReadTaskRequest(std::span<const std::uint8_t> _bytes) noexcept;

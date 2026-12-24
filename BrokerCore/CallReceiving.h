@@ -50,6 +50,7 @@ private:
 
   [[nodiscard]] std::expected<Encoding::CallRecord, Refused> Authenticate(const Crypto::Hash256& _from,
                                                                           const Encoding::PeerCall& _arrived) noexcept;
+  void CheckAndServe(const std::shared_ptr<Received>& _received, const Encoding::Principal& _caller) noexcept;
   [[nodiscard]] std::expected<void, Refusal> Judge(Received& _received) const noexcept;
   void Serve(const std::shared_ptr<Received>& _received) noexcept;
   /// A call to the object of a task, which no runtime serves: it goes to the task's effects journal (ADR-088).

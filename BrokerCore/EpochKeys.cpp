@@ -169,7 +169,56 @@ void EpochKeys::Serve(Ipc::IncomingCallId _call, const Encoding::FindEpoch& _que
         return CheckStep::NeedsCreations;
       }
       FindWritable(std::make_shared<Writing>(
-        Writing{.call = _call, .object = object, .deadlineNanoseconds = deadline, .candidates = {}, .next = 0, .started = {}, .made = {}}));
+        Writing{.onFound =
+                  [this, _call](const Crypto::Hash256* _epoch, const Known* _known, Failure _failure)
+                {
+                  if (_known != nullptr)
+                  {
+                    SayFound(_call, *_epoch, *_known);
+                  }
+                  else
+                  {
+                    Say(_call, _failure);
+                  }
+                },
+                .object = object,
+                .deadlineNanoseconds = deadline,
+                .candidates = {},
+                .next = 0,
+                .started = {},
+                .made = {}}));
+      return CheckStep::Done;
+    });
+}
+
+void EpochKeys::FindWritableKey(const Crypto::Hash256& _object, std::uint64_t _deadlineNanoseconds, OnWritable&& _onWritable) noexcept
+{
+  const auto onWritable = std::make_shared<OnWritable>(std::move(_onWritable));
+  m_parts.checks.Run(
+    [this, _deadlineNanoseconds, object = _object, onWritable](bool _isLast)
+    {
+      if (m_parts.identity.creations.Find(object) == nullptr)
+      {
+        if (!_isLast)
+        {
+          return CheckStep::NeedsCreations;
+        }
+        (*onWritable)(nullptr, nullptr);
+        return CheckStep::Done;
+      }
+      std::vector<Host> hosts;
+      if (!FindHosts(object, hosts) && !_isLast)
+      {
+        return CheckStep::NeedsCreations;
+      }
+      FindWritable(std::make_shared<Writing>(Writing{.onFound = [onWritable](const Crypto::Hash256* _epoch, const Known* _known, Failure)
+                                                     { (*onWritable)(_epoch, _known != nullptr ? &_known->key : nullptr); },
+                                                     .object = object,
+                                                     .deadlineNanoseconds = _deadlineNanoseconds,
+                                                     .candidates = {},
+                                                     .next = 0,
+                                                     .started = {},
+                                                     .made = {}}));
       return CheckStep::Done;
     });
 }
@@ -497,7 +546,7 @@ void EpochKeys::FindWritable(const std::shared_ptr<Writing>& _writing) noexcept
     const auto known = m_known.find(last->second);
     if (known != m_known.end() && IsWritable(known->first, known->second))
     {
-      SayFound(_writing->call, known->first, known->second);
+      _writing->onFound(&known->first, &known->second, {});
       return;
     }
     m_writing.erase(last);
@@ -507,7 +556,7 @@ void EpochKeys::FindWritable(const std::shared_ptr<Writing>& _writing) noexcept
                                    {
                                      if (_listed == nullptr)
                                      {
-                                       Say(_writing->call, _failure);
+                                       _writing->onFound(nullptr, nullptr, _failure);
                                        return;
                                      }
                                      _listed->epochs.resize(std::min(_listed->epochs.size(), EPOCH_CANDIDATES_MAX));
@@ -534,7 +583,7 @@ void EpochKeys::TryCandidate(const std::shared_ptr<Writing>& _writing) noexcept
                                            if (_known != nullptr && IsWritable(*_epoch, *_known))
                                            {
                                              m_writing.insert_or_assign(_writing->object, *_epoch);
-                                             SayFound(_writing->call, *_epoch, *_known);
+                                             _writing->onFound(_epoch, _known, {});
                                              return;
                                            }
                                            TryCandidate(_writing);
@@ -550,13 +599,13 @@ void EpochKeys::Start(const std::shared_ptr<Writing>& _writing) noexcept
                            {
                              if (PCode::EffectOf(_end.outcome) != PCode::Effect::Done || !_writing->made)
                              {
-                               Say(_writing->call, {.outcome = _end.outcome, .detail = _end.detail});
+                               _writing->onFound(nullptr, nullptr, {.outcome = _end.outcome, .detail = _end.detail});
                                return;
                              }
                              const Known* known = Keep(_writing->started, std::move(*_writing->made));
                              _writing->made.reset();
                              m_writing.insert_or_assign(_writing->object, _writing->started);
-                             SayFound(_writing->call, _writing->started, *known);
+                             _writing->onFound(&_writing->started, known, {});
                            });
 }
 
@@ -613,7 +662,7 @@ std::optional<CommitPlan> EpochKeys::BuildEpoch(Writing& _writing, const Encodin
 {
   const auto refuse = [this, &_writing](PCode::Outcome _outcome, std::uint32_t _detail) -> std::optional<CommitPlan>
   {
-    Say(_writing.call, {.outcome = _outcome, .detail = _detail});
+    _writing.onFound(nullptr, nullptr, {.outcome = _outcome, .detail = _detail});
     return std::nullopt;
   };
   LocalIdentity& identity = m_parts.identity;

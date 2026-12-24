@@ -1,6 +1,7 @@
 // BrokerCore/RuntimeQuestions.cpp
 #include "pch.h"
 #include "BrokerCore/RuntimeQuestions.h"
+#include "BrokerCore/AuditLog.h"
 #include "BrokerCore/EffectsJournal.h"
 #include "Rules/DecidedOrder.h"
 
@@ -188,6 +189,56 @@ bool RuntimeQuestions::FindOfAgent(const Encoding::Principal& _agent, std::vecto
     }
   }
   return isWhole;
+}
+
+void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::ReadAsAgent& _question) noexcept
+{
+  const Encoding::Principal agent{.kind = PrincipalKind::Agent, .name = _question.agent};
+  BeginUse(m_parts, agent,
+           [this, _call, agent, object = _question.object](bool _isBegun)
+           {
+             if (!_isBegun)
+             {
+               Reject(_call, DetailOf(Encoding::ServiceDetail::TrailNotKept));
+               return;
+             }
+             m_parts.checks.Run(
+               [this, _call, agent, object](bool _isLast)
+               {
+                 const LocalIdentity& identity = m_parts.identity;
+                 const auto delegation = identity.authority.FindAgentDelegation(agent.name, identity.Self());
+                 auto granted =
+                   delegation ? identity.authority.FindGrant(
+                                  agent, identity.Self(),
+                                  {.object = object, .delegation = Encoding::Delegation{.token = *delegation, .hostingDecision = {}}})
+                              : std::expected<Encoding::GrantedCapability, Refusal>(std::unexpected(delegation.error()));
+                 if (granted && (granted->rights & Encoding::RIGHT_READ) == 0)
+                 {
+                   granted = std::unexpected(Refusal::Invalid);
+                 }
+                 if (!granted && granted.error() == Refusal::CreationMissing && !_isLast)
+                 {
+                   return CheckStep::NeedsCreations;
+                 }
+                 const std::uint32_t detail = granted ? 0 : DetailOf(granted.error());
+                 NoteUse(m_parts, agent,
+                         {.agent = {},
+                          .kind = Encoding::AuditUseKind::Read,
+                          .object = object,
+                          .interfaceHash = {},
+                          .operation = 0,
+                          .detail = detail});
+                 if (granted)
+                 {
+                   Say(_call, {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::ReadAllowed{}});
+                 }
+                 else
+                 {
+                   Reject(_call, detail);
+                 }
+                 return CheckStep::Done;
+               });
+           });
 }
 
 void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::CheckCapability& _question) noexcept

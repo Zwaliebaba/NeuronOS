@@ -1,6 +1,7 @@
 // BrokerCore/CallReceiving.cpp
 #include "pch.h"
 #include "BrokerCore/CallReceiving.h"
+#include "BrokerCore/AuditLog.h"
 #include "BrokerCore/SignatureCheck.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/Credentials.h"
@@ -135,9 +136,41 @@ void CallReceiving::Receive(const Crypto::Hash256& _from, Encoding::PeerCall&& _
   const std::uint64_t timeLeft = received->call.route.timeLeftNanoseconds;
   received->deadlineNanoseconds = timeLeft < Ipc::NO_DEADLINE - now ? now + timeLeft : Ipc::NO_DEADLINE - 1;
 
+  // The journal of a task notes what is asked of it by itself.
+  const auto& delegation = received->call.route.capability.delegation;
+  const auto holder = delegation ? m_parts.identity.authority.HolderOf(*delegation) : std::nullopt;
+  const Encoding::Principal caller =
+    holder ? *holder : Encoding::Principal{.kind = Encoding::PrincipalKind::Device, .name = received->call.route.signer.device};
+  BeginUse(m_parts, caller,
+           [this, received, caller](bool _isBegun)
+           {
+             if (_isBegun)
+             {
+               CheckAndServe(received, caller);
+             }
+             else
+             {
+               Refuse(received->onAnswer, {.detail = DetailOf(Encoding::ServiceDetail::TrailNotKept)});
+             }
+           });
+}
+
+void CallReceiving::CheckAndServe(const std::shared_ptr<Received>& _received, const Encoding::Principal& _caller) noexcept
+{
   m_parts.checks.Run(
-    [this, received](bool _isLast)
+    [this, received = _received, _caller](bool _isLast)
     {
+      const auto note = [&](std::uint32_t _detail)
+      {
+        const Encoding::CallRecord& call = received->call;
+        NoteUse(m_parts, _caller,
+                {.agent = {},
+                 .kind = Encoding::AuditUseKind::CallServed,
+                 .object = call.route.capability.object,
+                 .interfaceHash = call.interfaceHash,
+                 .operation = call.operation,
+                 .detail = _detail});
+      };
       const Encoding::CreateObject* callee = m_parts.identity.creations.Find(received->call.route.capability.object);
       if (callee == nullptr && !_isLast && !m_parts.identity.creations.IsAbsent(received->call.route.capability.object))
       {
@@ -145,12 +178,14 @@ void CallReceiving::Receive(const Crypto::Hash256& _from, Encoding::PeerCall&& _
       }
       if (callee != nullptr && IsTaskObject(*callee))
       {
+        note(DetailOf(PCode::Detail::BadValue)); // a call to a task's object cites no delegation, and is refused if it does
         ServeTask(received);
         return CheckStep::Done;
       }
       const auto judged = Judge(*received);
       if (judged)
       {
+        note(0);
         Serve(received);
         return CheckStep::Done;
       }
@@ -158,6 +193,7 @@ void CallReceiving::Receive(const Crypto::Hash256& _from, Encoding::PeerCall&& _
       {
         return CheckStep::NeedsCreations;
       }
+      note(DetailOf(judged.error()));
       Refuse(received->onAnswer, {.detail = DetailOf(judged.error())});
       return CheckStep::Done;
     });

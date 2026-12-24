@@ -1,6 +1,7 @@
 // BrokerCore/EffectsJournal.cpp
 #include "pch.h"
 #include "BrokerCore/EffectsJournal.h"
+#include "BrokerCore/AuditLog.h"
 #include "BrokerCore/Restoring.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/Approval.h"
@@ -341,8 +342,33 @@ void EffectsJournal::Pump() noexcept
   m_isServing = true;
   const AskedPtr asked = m_waiting.front();
   m_waiting.pop_front();
+  const std::uint32_t operation = asked->call.operation;
+  if (operation == Encoding::EFFECT_OPERATION || operation == Encoding::EXPORT_OPERATION)
+  {
+    if (const auto order = Encoding::ReadEffectOrder(asked->call.values); order && order->caller.kind == Encoding::PrincipalKind::Agent)
+    {
+      // What an agent asks for is in the trail, whatever comes of it (ADR-091). It is noted when it is answered.
+      BeginUse(m_parts, order->caller,
+               [this, asked, agent = order->caller](bool _isBegun)
+               {
+                 if (!_isBegun)
+                 {
+                   Refuse(asked, Outcome::Rejected, DetailOf(ServiceDetail::TrailNotKept));
+                   return;
+                 }
+                 asked->agent = agent;
+                 Check(asked);
+               });
+      return;
+    }
+  }
+  Check(asked);
+}
+
+void EffectsJournal::Check(const AskedPtr& _asked) noexcept
+{
   m_parts.checks.Run(
-    [this, asked](bool _isLast)
+    [this, asked = _asked](bool _isLast)
     {
       const auto judged = Judge(*asked, _isLast);
       if (!judged)
@@ -391,6 +417,17 @@ void EffectsJournal::Finish(const AskedPtr& _asked, Encoding::AnswerRecord&& _an
   if (!_asked->onAnswer)
   {
     return;
+  }
+  if (_asked->agent)
+  {
+    const bool isRefused = PCode::EffectOf(_answer.outcome) == PCode::Effect::None && _answer.outcome != Outcome::Done;
+    NoteUse(m_parts, *_asked->agent,
+            {.agent = {},
+             .kind = Encoding::AuditUseKind::EffectAsked,
+             .object = _asked->task,
+             .interfaceHash = _asked->call.interfaceHash,
+             .operation = _asked->call.operation,
+             .detail = isRefused ? _answer.detail : 0});
   }
   const OnAnswer onAnswer = std::exchange(_asked->onAnswer, nullptr);
   onAnswer(std::move(_answer));
@@ -1000,6 +1037,7 @@ void EffectsJournal::Reserve(const AskedPtr& _asked) noexcept
                {
                  if (_isKept)
                  {
+                   NoteEntry(*_asked);
                    Dispatch(_asked);
                  }
                  else
@@ -1127,6 +1165,7 @@ void EffectsJournal::TakeIntent(const AskedPtr& _asked) noexcept
                                  if (PCode::EffectOf(_end.outcome) == PCode::Effect::Done)
                                  {
                                    state.heads = {_asked->taken};
+                                   NoteEntry(*_asked);
                                    // Durable, with what it may spend. Only now does anything leave.
                                    Dispatch(_asked);
                                    return;
@@ -1145,6 +1184,14 @@ void EffectsJournal::TakeIntent(const AskedPtr& _asked) noexcept
                                });
       return CheckStep::Done;
     });
+}
+
+void EffectsJournal::NoteEntry(const Asked& _asked) noexcept
+{
+  if (m_parts.audit != nullptr)
+  {
+    m_parts.audit->NoteEffect(_asked.entry, _asked.call.route.signer.device);
+  }
 }
 
 void EffectsJournal::Dispatch(const AskedPtr& _asked) noexcept
@@ -1206,6 +1253,7 @@ void EffectsJournal::End(const AskedPtr& _asked, OutsideAnswer&& _answer) noexce
              {
                if (_isKept)
                {
+                 NoteEntry(*_asked);
                  Finish(_asked, std::move(answer));
                }
                else

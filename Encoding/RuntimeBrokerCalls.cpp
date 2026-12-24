@@ -146,6 +146,12 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeKeptValues(_archive, _commit.kept);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadAsAgent>& _read) noexcept
+{
+  DescribeName(_archive, _read.agent);
+  DescribeName(_archive, _read.object);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ObjectCreated>& _created) noexcept
 {
   _archive.Optional(_created.change, [&_archive](auto& _change) { DescribeItem(_archive, _change); });

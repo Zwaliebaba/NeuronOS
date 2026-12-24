@@ -101,6 +101,7 @@ public:
     RequireRequest(SAMPLE_FIND_KEEPING_KEY, Encoding::FindKeepingKey{});
     RequireRequest(SAMPLE_OWNER_ASKS, Encoding::OwnerAsks{.request = {0x36, 0x37}});
     RequireRequest(SAMPLE_CREATE_NOTE, SampleNote());
+    RequireRequest(SAMPLE_READ_AS_AGENT, Encoding::ReadAsAgent{.agent = Name(0x98), .object = Name(0x91)});
     RequireRequest(SAMPLE_CREATE_TASK, Encoding::CommitCreation{.creation = {.mode = Encoding::DecidedByOneDevice{Name(0x11)},
                                                                              .objectType = Encoding::TASK_OBJECT_TYPE,
                                                                              .owningTask = {},
@@ -132,6 +133,7 @@ public:
     RequireAnswer(SAMPLE_EPOCH_FOUND, Done<Answer>(Encoding::EpochFound{.epoch = Name(0xA2), .writer = Name(0x11), .key = Name(0xE5)}));
     RequireAnswer(SAMPLE_KEEPING_KEY_FOUND, Done<Answer>(Encoding::KeepingKeyFound{.key = Name(0xE6)}));
     RequireAnswer(SAMPLE_OWNER_ANSWERED, Done<Answer>(Encoding::OwnerAnswered{.answer = {0x38}}));
+    RequireAnswer(SAMPLE_READ_ALLOWED, Done<Answer>(Encoding::ReadAllowed{}));
     RequireAnswer(SAMPLE_OBJECT_CREATED, Done<Answer>(Encoding::ObjectCreated{.change = Link(8, 0x48), .refusal = {}}));
     RequireAnswer(SAMPLE_NO_WRAP_FOR_THIS_DEVICE, NotDone<Answer>(Outcome::Rejected, DetailNumber(Encoding::ServiceDetail::NoWrap)));
   }

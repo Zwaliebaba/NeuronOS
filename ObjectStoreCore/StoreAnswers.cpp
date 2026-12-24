@@ -501,6 +501,12 @@ private:
   return name ? Done<BrokerToStoreAnswer>(Encoding::KeyGrantKept{}) : NotDone<BrokerToStoreAnswer>(OutcomeOf(name.error().fault));
 }
 
+[[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, Encoding::KeepLogChunk& _request) noexcept
+{
+  const auto name = _storage.KeepItem(Encoding::ItemKind::Chunk, std::move(_request.chunk));
+  return name ? Done<BrokerToStoreAnswer>(Encoding::LogChunkKept{}) : NotDone<BrokerToStoreAnswer>(OutcomeOf(name.error().fault));
+}
+
 [[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::ListEpochs& _request) noexcept
 {
   Encoding::EpochsListed result;

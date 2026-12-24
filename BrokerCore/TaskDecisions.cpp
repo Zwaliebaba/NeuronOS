@@ -1,6 +1,7 @@
 // BrokerCore/TaskDecisions.cpp
 #include "pch.h"
 #include "BrokerCore/TaskDecisions.h"
+#include "BrokerCore/AuditLog.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/Change.h"
 #include "Encoding/KeyEvent.h"
@@ -85,6 +86,10 @@ void TaskDecisions::Serve(std::span<const std::uint8_t> _body, std::uint64_t _de
   else if (const auto* agent = std::get_if<Encoding::StopAgent>(&*request))
   {
     StopAgent(asked, *agent);
+  }
+  else if (std::holds_alternative<Encoding::WriteTrail>(*request))
+  {
+    WriteTrail(asked);
   }
 }
 
@@ -613,7 +618,34 @@ void TaskDecisions::Delegate(const std::shared_ptr<Asked>& _asked, Encoding::Del
 
 void TaskDecisions::StopAgent(const std::shared_ptr<Asked>& _asked, const Encoding::StopAgent& _stopped) noexcept
 {
-  Withdraw(_asked, Encoding::AgentIsStopped{_stopped.agent}, []() -> Encoding::TaskAnswer { return Encoding::AgentStopped{}; });
+  Withdraw(_asked, Encoding::AgentIsStopped{_stopped.agent},
+           [this]() -> Encoding::TaskAnswer
+           {
+             if (m_parts.audit != nullptr)
+             {
+               m_parts.audit->Flush([](bool) {}); // so that what it did up to here can be read elsewhere soon
+             }
+             return Encoding::AgentStopped{};
+           });
+}
+
+void TaskDecisions::WriteTrail(const std::shared_ptr<Asked>& _asked) noexcept
+{
+  const auto answer = [_asked](bool _isWritten)
+  {
+    if (_isWritten)
+    {
+      _asked->onAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::TaskAnswer{Encoding::TrailWritten{}}});
+      return;
+    }
+    _asked->onAnswer({.outcome = PCode::Outcome::NotCommitted, .detail = DetailOf(ServiceDetail::TrailNotKept), .results = {}});
+  };
+  if (m_parts.audit == nullptr)
+  {
+    answer(false);
+    return;
+  }
+  m_parts.audit->Flush(answer);
 }
 
 Encoding::Credential TaskDecisions::Sign(const Encoding::AgentDelegation& _delegation) const noexcept

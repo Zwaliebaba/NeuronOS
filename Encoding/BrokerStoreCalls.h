@@ -332,9 +332,19 @@ struct ReadForBackup
   bool operator==(const ReadForBackup&) const = default;
 };
 
+/// A chunk that this device's broker sealed, for a version of its own that it commits next (ADR-091). It is kept as the
+/// chunks are that the runtime writes, and the answer comes once it is.
+struct KeepLogChunk
+{
+  std::vector<std::uint8_t> chunk; // a Chunk record
+
+  bool operator==(const KeepLogChunk&) const = default;
+};
+
 using BrokerToStore =
   std::variant<CommitEntries, ReadKeyEvents, ReadStoredCredentials, ReadChain, ReadKeptValue, ListKeptValues, ServeSync, ReadCreation,
-               KeepKeyGrant, ListEpochs, ReadEpoch, ReadWrites, ReadHeldThrough, StateOrderHead, StateHeirs, ServeNode, ReadForBackup>;
+               KeepKeyGrant, ListEpochs, ReadEpoch, ReadWrites, ReadHeldThrough, StateOrderHead, StateHeirs, ServeNode, ReadForBackup,
+               KeepLogChunk>;
 
 struct EntriesCommitted
 {
@@ -389,6 +399,11 @@ struct CreationRead
 struct KeyGrantKept
 {
   bool operator==(const KeyGrantKept&) const = default;
+};
+
+struct LogChunkKept
+{
+  bool operator==(const LogChunkKept&) const = default;
 };
 
 struct EpochsListed
@@ -449,7 +464,8 @@ struct BackupRead
 
 using BrokerToStoreAnswer = ServiceAnswer<
   std::variant<EntriesCommitted, KeyEventsRead, StoredCredentialsRead, ChainRead, KeptValueRead, KeptValuesListed, SyncServed, CreationRead,
-               KeyGrantKept, EpochsListed, EpochRead, WritesRead, HeldThroughRead, OrderHeadStated, HeirsStated, NodeServed, BackupRead>>;
+               KeyGrantKept, EpochsListed, EpochRead, WritesRead, HeldThroughRead, OrderHeadStated, HeirsStated, NodeServed, BackupRead,
+               LogChunkKept>>;
 
 // ── The store asks the broker ──
 

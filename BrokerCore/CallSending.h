@@ -56,9 +56,11 @@ private:
   [[nodiscard]] std::optional<std::expected<void, std::uint32_t>> JudgeLabel(const Encoding::SendCall& _asked, bool _isLast) noexcept;
   /// Of an order that only sends data, keeps the order here and makes the call the question whether it may leave.
   void TurnIntoQuestion(Sending& _sending) noexcept;
+  void CheckAndDispatch(const std::shared_ptr<Sending>& _sending) noexcept;
   void Dispatch(const std::shared_ptr<Sending>& _sending) noexcept;
   /// Sends the data of an order, once the device that decides its task has said that it may leave.
   void SendData(const std::shared_ptr<Sending>& _sending, std::span<const std::uint8_t> _permit) noexcept;
+  void HandToOutside(const std::shared_ptr<Sending>& _sending, Outside& _outside) noexcept;
   /// Checks once more, and makes the signed call. False when it was answered instead.
   [[nodiscard]] bool Sign(Sending& _sending, const std::optional<Encoding::ChainPlace>& _place) noexcept;
   void CommitAndSend(const std::shared_ptr<Sending>& _sending) noexcept;

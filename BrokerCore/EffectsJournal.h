@@ -93,6 +93,7 @@ private:
     std::uint64_t deadlineNanoseconds = 0;
     OnAnswer onAnswer;
     bool isHeir = false;
+    std::optional<Encoding::Principal> agent; // that asked, once the trail has a use of it under way
 
     // Of an effect and of a question whether data may leave:
     Encoding::EffectOrder order;
@@ -132,6 +133,9 @@ private:
   [[nodiscard]] std::optional<Judged> JudgeOrderCaller(const Asked& _asked, bool _isLast) noexcept;
 
   void Pump() noexcept;
+  void Check(const AskedPtr& _asked) noexcept;
+  /// What is kept of the effect now, for the audit trail.
+  void NoteEntry(const Asked& _asked) noexcept;
   void Begin(const AskedPtr& _asked) noexcept;
   void Finish(const AskedPtr& _asked, Encoding::AnswerRecord&& _answer) noexcept;
   void Refuse(const AskedPtr& _asked, PCode::Outcome _outcome, std::uint32_t _detail) noexcept;

@@ -120,6 +120,7 @@ def runtime_and_broker():
       "OwnerAsks": request(10, sized(b"\x36\x37")),
       "CreateNote": request(11, u8(1) + u32(6) + optional(name(0x73)) + NO + KEPT),
       "CreateTask": request(11, u8(2) + name(0x11) + u32(3) + NO + NO + listed([])),
+      "ReadAsAgent": request(12, name(0x98) + name(0x91)),
     },
     ("RuntimeToBroker", True): {
       "HostsFound": done(1, listed(HOSTS) + u8(3)),
@@ -135,6 +136,7 @@ def runtime_and_broker():
       "KeepingKeyFound": done(9, bytes([0xE6]) * 32),
       "OwnerAnswered": done(10, sized(b"\x38")),
       "ObjectCreated": done(11, optional(link(8, 0x48)) + NOT_REFUSED),
+      "ReadAllowed": done(12),
       "NoWrapForThisDevice": refused(REJECTED, NO_WRAP),
     },
     ("BrokerToRuntime", False): {
@@ -288,6 +290,7 @@ def broker_and_store():
       "StateNoHeirs": request(15, NO + listed([])),
       "ServeNode": request(16, sized(b"\x61\x62")),
       "ReadForBackup": request(17, sized(b"\x64\x65")),
+      "KeepLogChunk": request(18, sized(b"\x36")),
     },
     ("BrokerToStore", True): {
       "EntriesCommitted": done(1, NOT_REFUSED),
@@ -312,6 +315,7 @@ def broker_and_store():
       "HeirsStated": done(15),
       "NodeServed": done(16, sized(b"\x63")),
       "BackupRead": done(17, sized(b"\x66")),
+      "LogChunkKept": done(18),
     },
     ("StoreToBroker", False): {
       "TakeKeyEvents": request(1, listed([SIGNED])),

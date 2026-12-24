@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "Encoding/Effect.h"
 #include "Crypto/HashKind.h"
+#include "Encoding/EffectLayouts.h"
 #include "Encoding/ServiceLayouts.h"
 #include "Encoding/SharedLayouts.h"
 
@@ -27,16 +28,6 @@ constexpr std::string_view EFFECTS_INTERFACE_TEXT = "NeuronCore effects journal 
 }
 
 } // namespace
-
-template <> struct LastNumber<EffectKind>
-{
-  static constexpr EffectKind VALUE = EffectKind::Payment;
-};
-
-template <> struct LastNumber<JournalStep>
-{
-  static constexpr JournalStep VALUE = JournalStep::Ended;
-};
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<EffectOrder>& _order) noexcept
 {

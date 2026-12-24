@@ -106,6 +106,7 @@ public:
     RequireRequest(SAMPLE_READ_HELD_THROUGH, Encoding::ReadHeldThrough{.device = Name(0x14), .upTo = 9});
     RequireRequest(SAMPLE_STATE_ORDER_HEAD, Encoding::StateOrderHead{.object = Name(0x68), .head = Name(0x69)});
     RequireRequest(SAMPLE_SERVE_NODE, Encoding::ServeNode{.call = {0x61, 0x62}});
+    RequireRequest(SAMPLE_KEEP_LOG_CHUNK, Encoding::KeepLogChunk{.chunk = {0x36}});
     RequireRequest(SAMPLE_READ_FOR_BACKUP, Encoding::ReadForBackup{.question = {0x64, 0x65}});
     RequireRequest(SAMPLE_STATE_NO_HEIRS, Encoding::StateHeirs{});
     RequireRequest(SAMPLE_STATE_HEIRS, Encoding::StateHeirs{.self = Name(0x11),
@@ -142,6 +143,7 @@ public:
     RequireAnswer(SAMPLE_ORDER_HEAD_STATED, Done<Answer>(Encoding::OrderHeadStated{}));
     RequireAnswer(SAMPLE_HEIRS_STATED, Done<Answer>(Encoding::HeirsStated{}));
     RequireAnswer(SAMPLE_NODE_SERVED, Done<Answer>(Encoding::NodeServed{.answer = {0x63}}));
+    RequireAnswer(SAMPLE_LOG_CHUNK_KEPT, Done<Answer>(Encoding::LogChunkKept{}));
     RequireAnswer(SAMPLE_BACKUP_READ, Done<Answer>(Encoding::BackupRead{.answer = {0x66}}));
   }
 

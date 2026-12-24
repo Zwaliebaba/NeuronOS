@@ -10,6 +10,7 @@
     <ClCompile Include="RecoveryKey.cpp" />
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="ApprovalRules.cpp" />
+    <ClCompile Include="AuditLog.cpp" />
     <ClCompile Include="Authority.cpp" />
     <ClCompile Include="AddressBook.cpp" />
     <ClCompile Include="Adopting.cpp" />
@@ -67,6 +68,7 @@
     <ClInclude Include="RecoveryKey.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="ApprovalRules.h" />
+    <ClInclude Include="AuditLog.h" />
     <ClInclude Include="Authority.h" />
     <ClInclude Include="AddressBook.h" />
     <ClInclude Include="Adopting.h" />

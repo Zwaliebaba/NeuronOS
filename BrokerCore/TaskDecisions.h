@@ -88,6 +88,7 @@ private:
   void Mark(const std::shared_ptr<Asked>& _asked, const Encoding::MarkSensitive& _marked) noexcept;
   void Delegate(const std::shared_ptr<Asked>& _asked, Encoding::DelegateToAgent&& _delegated) noexcept;
   void StopAgent(const std::shared_ptr<Asked>& _asked, const Encoding::StopAgent& _stopped) noexcept;
+  void WriteTrail(const std::shared_ptr<Asked>& _asked) noexcept;
 
   /// Has a check made with the creations it needs, and then what it judged committed and taken into the book. The check
   /// is made again when the commit is built, because a removal or a withdrawal may have come in between.

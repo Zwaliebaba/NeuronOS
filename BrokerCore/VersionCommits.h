@@ -43,6 +43,7 @@ private:
     Answered
   };
 
+  void CheckAndCommit(const std::shared_ptr<Version>& _version, const Encoding::Principal& _writer) noexcept;
   /// Whether this device may make the version now, or the detail that says why not. None when a creation is missing.
   [[nodiscard]] std::optional<std::expected<void, std::uint32_t>> Judge(const Encoding::CommitVersion& _version, bool _isLast) noexcept;
   /// For an object that this device decides as an heir: whether the version follows the end of the order as it is judged

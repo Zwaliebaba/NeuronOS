@@ -159,6 +159,7 @@
     <ClCompile Include="BackupRecords.cpp" />
     <ClCompile Include="BackupMessages.cpp" />
     <ClCompile Include="Approval.cpp" />
+    <ClCompile Include="AuditBatch.cpp" />
     <ClCompile Include="BrokerGateCalls.cpp" />
     <ClCompile Include="BrokerStoreCalls.cpp" />
     <ClCompile Include="CallRecord.cpp" />
@@ -216,6 +217,7 @@
     <ClInclude Include="BackupLayouts.h" />
     <ClInclude Include="BackupMessages.h" />
     <ClInclude Include="Approval.h" />
+    <ClInclude Include="AuditBatch.h" />
     <ClInclude Include="ApprovalLayouts.h" />
     <ClInclude Include="BrokerGateCalls.h" />
     <ClInclude Include="BrokerStoreCalls.h" />
@@ -259,6 +261,7 @@
     <ClInclude Include="SigningChain.h" />
     <ClInclude Include="DeviceScreen.h" />
     <ClInclude Include="Effect.h" />
+    <ClInclude Include="EffectLayouts.h" />
     <ClInclude Include="RuntimeScreenCalls.h" />
     <ClInclude Include="StartedPrograms.h" />
     <ClInclude Include="StoreRecord.h" />

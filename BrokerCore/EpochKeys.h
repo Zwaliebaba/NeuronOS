@@ -44,6 +44,8 @@ class EpochKeys
 {
 public:
   using OnAnswer = std::function<void(Encoding::PeerKeyAnswer&&)>;
+  /// An epoch and its key, which are good for as long as the call lasts, or two nulls.
+  using OnWritable = std::function<void(const Crypto::Hash256*, const Encoding::EpochKey*)>;
 
   /// The parts outlive this.
   explicit EpochKeys(ServingParts& _parts) noexcept;
@@ -51,6 +53,9 @@ public:
   /// Without an epoch: one to write under, started now if there is none. With one: its key, to read with.
   void Serve(Ipc::IncomingCallId _call, const Encoding::FindEpoch& _question, std::uint64_t _deadlineNanoseconds) noexcept;
   void Serve(Ipc::IncomingCallId _call, const Encoding::FindKeepingKey& _question) noexcept;
+
+  /// An epoch to write under for the broker itself, which seals what its audit log holds (ADR-091).
+  void FindWritableKey(const Crypto::Hash256& _object, std::uint64_t _deadlineNanoseconds, OnWritable&& _onWritable) noexcept;
 
   /// Another device asks for the key of an epoch, wrapped for itself.
   void Receive(const Crypto::Hash256& _from, const Encoding::PeerKeyAsk& _asked, OnAnswer&& _onAnswer) noexcept;
@@ -96,7 +101,7 @@ private:
   };
   struct Writing
   {
-    Ipc::IncomingCallId call;
+    OnOpened onFound;
     Crypto::Hash256 object{};
     std::uint64_t deadlineNanoseconds = 0;
     std::vector<Crypto::Hash256> candidates;

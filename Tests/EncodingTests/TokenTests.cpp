@@ -95,7 +95,8 @@ void RequireRefused(EncodingFault _fault, const Token& _token)
                                               Signed(Encoding::CredentialKind::Token, SAMPLE_TOKEN_FROM_DEVICE),
                                               Signed(Encoding::CredentialKind::HostingDecision, SAMPLE_HOSTING),
                                               Signed(Encoding::CredentialKind::Approval, SAMPLE_MARK_NOT_SENSITIVE),
-                                              Signed(Encoding::CredentialKind::Withdrawal, SAMPLE_TASK_IS_SENSITIVE)}};
+                                              Signed(Encoding::CredentialKind::Withdrawal, SAMPLE_TASK_IS_SENSITIVE),
+                                              Signed(Encoding::CredentialKind::AgentDelegation, SAMPLE_AGENT_DELEGATION)}};
   std::ranges::sort(credentials.items, {}, [](const Encoding::Credential& _item) { return Encoding::NameOf(_item); });
   return credentials;
 }
