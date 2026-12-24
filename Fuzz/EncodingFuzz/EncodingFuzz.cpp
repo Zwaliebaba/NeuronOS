@@ -2,13 +2,14 @@
 //
 // The fuzz target of every reader in Encoding (AGENTS.md §3; ADR-043). The first byte of an input says which record
 // the rest is, so that one target covers them all, in the order of RECORDS in Build/EncodingSamples.py, which makes
-// the seeds. One reader is in Crypto and not in Encoding, because a security key's signature is an algorithm's bytes and
-// not a record (ADR-104).
+// the seeds. One entry is for Crypto and not for Encoding: a security key's signature is an algorithm's bytes and not a
+// record (ADR-104). The readers of what a security key gives in forms of its own get the same bytes (ADR-146).
 //
 // What a reader accepts must be written back as the bytes it was read from: a value has one spelling, or the same
 // thing has two hashes (AGENTS.md R21). What it refuses must have a reason. Anything else stops the process, and
 // libFuzzer keeps the input that did it.
 #include "pch.h"
+#include "Crypto/SecurityKeyAnswer.h"
 #include "Crypto/SecurityKeySignature.h"
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/AppManifest.h"
@@ -92,8 +93,74 @@ void CheckCallRecord(std::span<const std::uint8_t> _bytes) noexcept
   Require(!call || Encoding::FingerprintOf(*call).has_value());
 }
 
+// The INTEGER in DER that stands for the 32 bytes of `_number`, written behind `_size` bytes of `_out`.
+void WriteDerInteger(std::span<const std::uint8_t> _number, std::span<std::uint8_t> _out, std::size_t& _size) noexcept
+{
+  std::span<const std::uint8_t> value = _number;
+  while (value.size() > 1 && value[0] == 0)
+  {
+    value = value.subspan(1);
+  }
+  const bool hasZero = (value[0] & 0x80u) != 0;
+  _out[_size++] = 0x02;
+  _out[_size++] = static_cast<std::uint8_t>(value.size() + (hasZero ? 1 : 0));
+  if (hasZero)
+  {
+    _out[_size++] = 0;
+  }
+  std::ranges::copy(value, _out.subspan(_size).begin());
+  _size += value.size();
+}
+
+void CheckEcdsaSignatureInDer(std::span<const std::uint8_t> _bytes) noexcept
+{
+  const auto signature = Crypto::ReadEcdsaSignatureFromDer(_bytes);
+  if (!signature)
+  {
+    return;
+  }
+  // Two tags and sizes, and 33 bytes for each number, behind the tag and size of the whole.
+  std::array<std::uint8_t, 72> written{};
+  std::size_t size = 2;
+  WriteDerInteger(std::span(*signature).first(32), written, size);
+  WriteDerInteger(std::span(*signature).last(32), written, size);
+  written[0] = 0x30;
+  written[1] = static_cast<std::uint8_t>(size - 2);
+  Require(std::ranges::equal(std::span(written).first(size), _bytes));
+}
+
+void CheckNewCredential(std::span<const std::uint8_t> _bytes) noexcept
+{
+  Crypto::Hash256 nameHash{};
+  if (_bytes.size() < nameHash.size())
+  {
+    Require(!Crypto::ReadNewCredential(_bytes, nameHash).has_value());
+    return;
+  }
+  std::ranges::copy(_bytes.first(nameHash.size()), nameHash.begin());
+  const auto credential = Crypto::ReadNewCredential(_bytes, nameHash);
+  if (credential)
+  {
+    // The ID is what stands behind its size, and the key is the coordinates that stand behind the ID.
+    constexpr std::size_t ID_OFFSET = 55;
+    constexpr std::size_t X_OFFSET = 10;
+    constexpr std::size_t Y_OFFSET = 45;
+    constexpr std::size_t COSE_KEY_BYTES = 77;
+    Require(credential->id.data() == _bytes.data() + ID_OFFSET && !credential->id.empty() &&
+            credential->id.size() <= Crypto::CREDENTIAL_ID_BYTES_MAX);
+    Require(_bytes.size() >= ID_OFFSET + credential->id.size() + COSE_KEY_BYTES && _bytes.size() <= Crypto::AUTHENTICATOR_DATA_BYTES_MAX);
+    const std::span<const std::uint8_t> cose = _bytes.subspan(ID_OFFSET + credential->id.size(), COSE_KEY_BYTES);
+    const std::span<const std::uint8_t, Crypto::SECURITY_KEY_PUBLIC_KEY_BYTES> publicKey = credential->publicKey;
+    Require(publicKey[0] == 0x04 && std::ranges::equal(publicKey.subspan<1, 32>(), cose.subspan(X_OFFSET, 32)) &&
+            std::ranges::equal(publicKey.subspan<33, 32>(), cose.subspan(Y_OFFSET, 32)));
+    Require(std::ranges::equal(publicKey.last<Crypto::HASH256_BYTES>(), nameHash));
+  }
+}
+
 void CheckSecurityKeySignature(std::span<const std::uint8_t> _bytes) noexcept
 {
+  CheckEcdsaSignatureInDer(_bytes);
+  CheckNewCredential(_bytes);
   const auto parts = Crypto::ReadSecurityKeySignature(_bytes);
   if (parts)
   {

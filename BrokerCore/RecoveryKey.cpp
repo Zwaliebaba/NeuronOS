@@ -320,8 +320,11 @@ void RecoveryKey::Turn() noexcept
 std::uint64_t RecoveryKey::NextWakeNanoseconds() const noexcept
 {
   const std::uint64_t openUntil = m_open ? m_open->untilNanoseconds : std::numeric_limits<std::uint64_t>::max();
-  // While a home device has not been told this device's locks, it is looked for again each minute.
-  return m_hasUntold && !m_isTelling ? std::min(openUntil, m_tellAtNanoseconds) : openUntil;
+  // While a home device has not been told this device's locks, it is looked for again each minute. Not while this
+  // device tells nobody: a wake for a telling that TellOthers then leaves undone would come again at once, for as long
+  // as the device only reads. What ends that is an event, and the turn after it tells.
+  const bool isTellingDue = m_hasUntold && !m_isTelling && m_isRead && !m_parts.identity.isReadOnly;
+  return isTellingDue ? std::min(openUntil, m_tellAtNanoseconds) : openUntil;
 }
 
 const Crypto::XWingPrivateKey* RecoveryKey::Opened() const noexcept
