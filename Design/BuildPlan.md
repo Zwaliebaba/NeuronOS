@@ -271,6 +271,19 @@ the owner can overturn.
 | **H4** | An independent expert to review the cryptography, whom the owner arranges. Set aside by the owner on 2026-12-24 until real use comes near. Until then there is only test data | Any real secret |
 | **H5** | An ARM64 machine. The owner has one: it is the second machine of the two-machine test | P55, and any claim that NeuronCore runs there |
 
+## To look at once hardware keys work
+
+**The security key as the proof when a device is added.** The owner's idea, 2026-12-24, and not an order to build it.
+You would plug the security key into the new machine, where it signs, in place of typing the numbers of
+[ADR-076](ADR/ADR-076-the-owners-door.md). The key signs and never leaves its hardware, so nothing is handed over. It
+comes after P36, and what is looked at first is:
+
+- **How the new machine knows which identity it joins.** It can check that a key log it is handed names the plugged-in
+  key as a root key. That says nothing about whether the log is up to date, or whether that root key was replaced since.
+- **What the new machine could do with the key.** A security key has no display, so it signs what the machine it is
+  plugged into asks for. Today that is a device you already trust. Here it is the one you know least, and it gets the PIN.
+- **What is still typed.** The address stays until P38.
+
 ## The weak points
 
 - **No one here can run Windows but CI.** Confinement, IPC and UDP are seen working only on the
