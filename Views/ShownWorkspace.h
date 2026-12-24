@@ -5,7 +5,9 @@
 #pragma once
 
 #include "Crypto/Hash256.h"
+#include "Encoding/BackupDesk.h"
 #include "Encoding/KeyEvent.h"
+#include "Encoding/PeerAddress.h"
 
 #include <cstdint>
 #include <initializer_list>
@@ -36,6 +38,7 @@ enum class StateKind : std::uint8_t
   NeedsChecking, // `count` intents whose outcome is unknown and that are not sent again by themselves
   Contested,     // your two root keys contradict each other
   BackupAge,     // the last one was made at `timeNanoseconds`; zero for never
+  BackupFailed,  // the last try ended early, whatever there is from before
   RestoreVerified,
   RestoreStale,
   RestoreIncomplete,
@@ -114,6 +117,27 @@ struct ShownDevice
   bool operator==(const ShownDevice&) const = default;
 };
 
+/// A storage node that this device's backup goes to. It is none of your devices, and only this device was told of it.
+struct ShownNode
+{
+  Crypto::Hash256 node{};
+  Encoding::NodeRole role = Encoding::NodeRole::Backup;
+  Encoding::PeerAddress address;
+
+  bool operator==(const ShownNode&) const = default;
+};
+
+/// The backup that this device makes for itself (ADR-083).
+struct ShownBackup
+{
+  std::vector<ShownNode> nodes;
+  Encoding::BackupStanding standing = Encoding::BackupStanding::NoNode;
+  Encoding::BackupTrouble trouble = Encoding::BackupTrouble::None;
+  std::uint64_t doneAtNanoseconds = 0; // zero for never
+
+  bool operator==(const ShownBackup&) const = default;
+};
+
 struct ShownWorkspace
 {
   bool isLoaded = false;                   // all that this device has of it was read once
@@ -123,7 +147,8 @@ struct ShownWorkspace
   std::vector<ShownDevice> devices;
   std::vector<Crypto::Hash256> rootKeys;
   std::vector<ShownState> identityStates;
-  std::vector<ShownState> states; // of the workspace itself
+  std::vector<ShownState> states;    // of the workspace itself
+  std::optional<ShownBackup> backup; // nothing until it was asked, and where this device keeps none
 
   bool operator==(const ShownWorkspace&) const = default;
 };
@@ -149,6 +174,13 @@ struct ShownWorkspace
 [[nodiscard]] std::string ObjectWords(const ShownWorkspace& _workspace, const ShownObject& _object) noexcept;
 [[nodiscard]] std::string TaskWords(const ShownTask& _task) noexcept;
 [[nodiscard]] std::string KindWords(const ShownObject& _object) noexcept;
+
+/// A storage node by its number: it has no name of yours.
+[[nodiscard]] std::string NodeWords(const Crypto::Hash256& _node) noexcept;
+/// As it is typed: "10.0.0.4:4400" or "[2001:db8:0:0:0:0:0:4]:4400".
+[[nodiscard]] std::string AddressWords(const Encoding::PeerAddress& _address) noexcept;
+/// Why a backup ended early, and what a person can do about it.
+[[nodiscard]] std::string_view TroubleWords(Encoding::BackupTrouble _trouble) noexcept;
 
 /// "not yet synced", with what a person needs beside it.
 [[nodiscard]] std::string StateWords(const ShownWorkspace& _workspace, const ShownState& _state) noexcept;

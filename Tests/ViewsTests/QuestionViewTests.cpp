@@ -298,6 +298,23 @@ public:
       ExpectEveryPageWhole(Held(text), workspace, fonts);
     }
   }
+
+  TEST_METHOD(TheQuestionAboutAStorageNodeSaysWhatIsLost)
+  {
+    Views::ShownWorkspace workspace = SmallWorkspace();
+    workspace.backup = Views::ShownBackup{};
+    workspace.backup->nodes = {{.node = Named(50), .role = Encoding::NodeRole::Backup, .address = {.ipv6 = {}, .portNumber = 1}},
+                               {.node = Named(51), .role = Encoding::NodeRole::Checkpoint, .address = {.ipv6 = {}, .portNumber = 2}}};
+    const auto says = [&workspace](std::uint8_t _node, std::string_view _words)
+    {
+      const Views::QuestionText text = Views::TextOfForgetting({.node = Named(_node)}, workspace);
+      Assert::IsFalse(text.isSigned);
+      return std::ranges::any_of(text.lines, [_words](const Views::QuestionLine& _line) { return _line.text.contains(_words); });
+    };
+    Assert::IsTrue(says(50, Views::LongWords(Named(50))) && says(50, "makes no backup") && !says(50, "latest"));
+    Assert::IsTrue(says(51, "latest") && !says(51, "makes no backup"));
+    Assert::IsTrue(says(52, "no longer has it"));
+  }
 };
 
 } // namespace Neuron::ViewsTests
