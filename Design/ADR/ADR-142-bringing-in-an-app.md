@@ -176,7 +176,7 @@ The function that publishes holds to this, and not only the question.
 
 ### What the question says
 
-It follows [ADR-107](ADR-107-how-neuroncore-asks-you.md) and ADR-133 (names that look alike). When a
+It follows [ADR-107](ADR-107-how-neuroncore-asks-you.md) and [ADR-133](ADR-133-names-that-look-alike.md). When a
 package has arrived, the task says so, and the question opens when you press on it. Every word is from the bytes that
 will be published:
 
