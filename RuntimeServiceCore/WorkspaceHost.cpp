@@ -1271,6 +1271,68 @@ Views::ShownObject WorkspaceHost::ObjectAsShown(const Crypto::Hash256& _object) 
   return shown;
 }
 
+void WorkspaceHost::AddPlacement(Views::ShownObject& _outObject, std::span<const Crypto::Hash256> _workspaces) const noexcept
+{
+  if (!_outObject.isActive)
+  {
+    return;
+  }
+  std::set<Crypto::Hash256> preferred;
+  for (const Crypto::Hash256& workspace : _workspaces)
+  {
+    const auto chosen = WorkspaceCore::MachinesChosenFor(*m_reader.DocumentOf(workspace), _outObject.object);
+    preferred.insert(chosen.begin(), chosen.end());
+  }
+  _outObject.preferred.assign(preferred.begin(), preferred.end());
+  if (const auto found = m_placements.find(_outObject.object); found != m_placements.end())
+  {
+    _outObject.placement = found->second;
+  }
+}
+
+Views::ShownDescription WorkspaceHost::DescriptionOf(const Crypto::Hash256& _device,
+                                                     std::span<const Crypto::Hash256> _workspaces) const noexcept
+{
+  const Encoding::KnownDevice* const self = ThisDevice();
+  const auto machines = MachinesObject(_workspaces);
+  const ReadObjectState* const state = machines ? m_reader.StateOf(*machines) : nullptr;
+  // The workspace could name anything, and what someone else's object says of your machines is nothing to go by.
+  if (self == nullptr || state == nullptr || !state->creation || state->creation->objectType != WorkspaceCore::MACHINES_OBJECT_TYPE ||
+      !IsMadeByYourHands(*machines) || StateOf(*machines) != KnowledgeState::Read)
+  {
+    return {};
+  }
+  const WorkspaceCore::MergeDocument& description = *m_reader.DocumentOf(*machines);
+  return {.written = WorkspaceCore::WrittenOf(description, _device),
+          .latencyMicroseconds = WorkspaceCore::MeasurementsOf(description, self->device, _device).latencyMicroseconds};
+}
+
+void WorkspaceHost::OnPlacements(const std::function<const PlacementExplained*(const Crypto::Hash256&)>& _of) noexcept
+{
+  if (!m_hasScreen)
+  {
+    return;
+  }
+  std::map<Crypto::Hash256, Views::ShownPlacement> placements;
+  for (const Views::ShownTask& task : m_shown.tasks)
+  {
+    for (const Views::ShownObject& object : task.objects)
+    {
+      if (const PlacementExplained* const explained = object.isActive ? _of(object.object) : nullptr)
+      {
+        placements.try_emplace(object.object, Views::ShownPlacement{.ranked = explained->ranked,
+                                                                    .isDescriptionWhole = explained->machines != KnowledgeState::NotWhole,
+                                                                    .areNeedsKnown = explained->areNeedsKnown});
+      }
+    }
+  }
+  if (placements != m_placements)
+  {
+    m_placements = std::move(placements);
+    Gather();
+  }
+}
+
 void WorkspaceHost::Gather() noexcept
 {
   Views::ShownWorkspace shown;
@@ -1303,6 +1365,13 @@ void WorkspaceHost::Gather() noexcept
       bodies.insert(bodies.end(), listed.bodies.begin(), listed.bodies.end());
     }
     AddStates(workspace, shown.states);
+    for (const Encoding::RankingWeights& weights : WorkspaceCore::WeightsWritten(document))
+    {
+      if (!std::ranges::contains(shown.weights, weights))
+      {
+        shown.weights.push_back(weights);
+      }
+    }
   }
   for (const auto& [name, targets] : names)
   {
@@ -1397,6 +1466,10 @@ void WorkspaceHost::Gather() noexcept
         apps.insert(object.object); // the task holds it, whether a body lists it as an app or not
       }
     }
+    for (Views::ShownObject& object : one.objects)
+    {
+      AddPlacement(object, workspaces);
+    }
     one.apps.assign(apps.begin(), apps.end());
     one.views = ViewsIn(one);
     allApps.insert(apps.begin(), apps.end());
@@ -1420,6 +1493,7 @@ void WorkspaceHost::Gather() noexcept
                              .isThisDevice = device.isThisDevice,
                              .isRemoved = device.isRemoved,
                              .isSuspended = device.isSuspended,
+                             .description = DescriptionOf(device.device, workspaces),
                              .states = {}};
       if (device.isRemoved)
       {
@@ -1632,6 +1706,44 @@ void WorkspaceHost::ChooseMachine(const Crypto::Hash256& _object, const std::opt
         }
       }
     });
+}
+
+void WorkspaceHost::SetWeights(const std::optional<Encoding::RankingWeights>& _weights, const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  WithWorkspace(
+    [this, _weights](const Crypto::Hash256& _workspace)
+    {
+      WorkspaceCore::Edit chosen;
+      if (_weights && WorkspaceCore::SetRankingWeights(chosen, std::nullopt, *_weights))
+      {
+        Write(_workspace, std::move(chosen), {});
+      }
+      // They are the only ones from then on, in every workspace there is.
+      for (const Crypto::Hash256& workspace : Workspaces())
+      {
+        if ((workspace != _workspace || !_weights) && !WorkspaceCore::WeightsWritten(*m_reader.DocumentOf(workspace)).empty())
+        {
+          WorkspaceCore::Edit edit;
+          WorkspaceCore::LeaveWeightsToTheDefault(edit);
+          Write(workspace, std::move(edit), {});
+        }
+      }
+    });
+}
+
+void WorkspaceHost::Describe(const Views::DescribeWish& _wish) noexcept
+{
+  WorkspaceCore::Edit edit;
+  const bool isRight = (!_wish.region || WorkspaceCore::SetRegion(edit, _wish.machine, *_wish.region)) &&
+                       (!_wish.costMicrocentsPerHour || WorkspaceCore::SetCost(edit, _wish.machine, *_wish.costMicrocentsPerHour)) &&
+                       (!_wish.energy || WorkspaceCore::SetEnergy(edit, _wish.machine, *_wish.energy));
+  if (!isRight || edit.IsEmpty())
+  {
+    SayRefused(PCode::Outcome::Rejected, 0);
+    return;
+  }
+  DescribeMachines(std::move(edit), m_calls.Now());
 }
 
 void WorkspaceHost::OnMeasuredLatencies(const std::map<Crypto::Hash256, std::uint64_t>& _latencies, const Moment& _now) noexcept
@@ -2345,6 +2457,18 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   else if (const auto* pick = std::get_if<Views::PickAppWish>(&_wish))
   {
     m_packages.Pick(pick->app);
+  }
+  else if (const auto* preferred = std::get_if<Views::PreferWish>(&_wish))
+  {
+    ChooseMachine(preferred->object, preferred->machine, m_calls.Now());
+  }
+  else if (const auto* described = std::get_if<Views::DescribeWish>(&_wish))
+  {
+    Describe(*described);
+  }
+  else if (const auto* weighed = std::get_if<Views::SetWeightsWish>(&_wish))
+  {
+    SetWeights(weighed->weights, m_calls.Now());
   }
   else if (const auto* picked = std::get_if<Views::PickForViewWish>(&_wish))
   {

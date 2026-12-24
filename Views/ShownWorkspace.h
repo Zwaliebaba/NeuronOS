@@ -9,7 +9,9 @@
 #include "Encoding/KeyEvent.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerAddress.h"
+#include "Encoding/RuntimePlacementCalls.h"
 #include "Views/ShownPackage.h"
+#include "WorkspaceCore/Machines.h"
 
 #include <cstdint>
 #include <initializer_list>
@@ -69,6 +71,16 @@ struct ShownHosting
   bool operator==(const ShownHosting&) const = default;
 };
 
+/// Why the last call from this device to an object went where it did, or nowhere (ADR-094).
+struct ShownPlacement
+{
+  Encoding::HostsRanked ranked;
+  bool isDescriptionWhole = true; // else the description of your machines is there, and was not counted
+  bool areNeedsKnown = true;      // what its app needs of a machine
+
+  bool operator==(const ShownPlacement&) const = default;
+};
+
 struct ShownObject
 {
   Crypto::Hash256 object{};
@@ -77,6 +89,8 @@ struct ShownObject
   bool hasOnePlace = false;               // one device decides it, and it runs there alone
   std::optional<Crypto::Hash256> ownedBy; // another task, where this one only refers to it
   std::vector<ShownHosting> hostings;
+  std::vector<Crypto::Hash256> preferred; // the machine you chose for it, or several where devices chose apart
+  std::optional<ShownPlacement> placement;
   std::vector<ShownState> states;
 
   bool operator==(const ShownObject&) const = default;
@@ -107,6 +121,15 @@ struct ShownName
   bool operator==(const ShownName&) const = default;
 };
 
+/// What your devices say of one of your machines (ADR-095). None of it lets a machine run anything.
+struct ShownDescription
+{
+  WorkspaceCore::WrittenOfMachine written;          // by a person
+  std::optional<std::uint64_t> latencyMicroseconds; // measured from this device, there and back
+
+  bool operator==(const ShownDescription&) const = default;
+};
+
 struct ShownDevice
 {
   Crypto::Hash256 device{};
@@ -115,6 +138,7 @@ struct ShownDevice
   bool isThisDevice = false;
   bool isRemoved = false;
   bool isSuspended = false;
+  ShownDescription description;
   std::vector<ShownState> states;
 
   bool operator==(const ShownDevice&) const = default;
@@ -222,6 +246,7 @@ struct ShownWorkspace
   std::vector<ShownTask> tasks;
   std::vector<ShownName> names; // in the order of their bytes
   std::vector<ShownDevice> devices;
+  std::vector<Encoding::RankingWeights> weights; // yours: none, or several where devices set them apart
   std::vector<Crypto::Hash256> rootKeys;
   std::vector<ShownState> identityStates;
   std::vector<ShownState> states;    // of the workspace itself
@@ -272,6 +297,8 @@ struct ShownWorkspace
 /// The names that lead to it, each in quotes, or nothing.
 [[nodiscard]] std::string NamesOf(const ShownWorkspace& _workspace, const Crypto::Hash256& _target) noexcept;
 /// Its name, or what kind of thing it is with its short words.
+/// What counts of what is known of a machine, on one line. Empty for nothing.
+[[nodiscard]] std::string DescriptionWords(const ShownDescription& _description) noexcept;
 [[nodiscard]] std::string DeviceWords(const ShownWorkspace& _workspace, const Crypto::Hash256& _device) noexcept;
 [[nodiscard]] std::string ObjectWords(const ShownWorkspace& _workspace, const ShownObject& _object) noexcept;
 [[nodiscard]] std::string TaskWords(const ShownTask& _task) noexcept;

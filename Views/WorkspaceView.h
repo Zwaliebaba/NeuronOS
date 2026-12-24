@@ -256,13 +256,35 @@ struct MakeForViewWish
   bool operator==(const MakeForViewWish&) const = default;
 };
 
+/// The machine that an object's work goes to where it may, or none to leave it to NeuronCore.
+struct PreferWish
+{
+  Crypto::Hash256 object{};
+  std::optional<Crypto::Hash256> machine;
+  bool operator==(const PreferWish&) const = default;
+};
+/// What a person says of a machine. One of the three at a time.
+struct DescribeWish
+{
+  Crypto::Hash256 machine{};
+  std::optional<Encoding::RegionName> region;
+  std::optional<std::uint64_t> costMicrocentsPerHour;
+  std::optional<Encoding::EnergyState> energy;
+  bool operator==(const DescribeWish&) const = default;
+};
+struct SetWeightsWish
+{
+  std::optional<Encoding::RankingWeights> weights; // none for the usual ones
+  bool operator==(const SetWeightsWish&) const = default;
+};
+
 using WorkspaceWish =
   std::variant<CreateTaskWish, SetGoalWish, FinishWish, GiveNameWish, ClearNameWish, MarkSensitiveWish, HostWish, StopHostingWish,
                SuspendWish, LiftWish, RemoveWish, BackUpNowWish, ForgetNodeWish, IntroduceNodeWish, ConfirmNodeWish, StopAddingWish,
                OpenServingWish, TypeDeviceCodeWish, GiveRoomWish, EndServingWish, StopServingWish, JoinWish, ConfirmJoinWish,
                StopJoiningWish, MakeNewKeysWish, OpenPairingWish, TypeJoinCodeWish, AddDeviceWish, EndPairingWish, ContinueFromBackupWish,
                OpenRecoveryKeyWish, LockRecoveryKeyWish, CloseRecoveryKeyWish, BringInAppWish, DropPackageWish, LookAtPackageWish,
-               PickAppWish, OfferVersionWish, PickForViewWish, MakeForViewWish>;
+               PickAppWish, OfferVersionWish, PickForViewWish, MakeForViewWish, PreferWish, DescribeWish, SetWeightsWish>;
 
 struct WorkspacePicture
 {
@@ -303,7 +325,8 @@ private:
     Task,
     Names,
     Devices,
-    Backup, // of this device
+    Description, // of one of them
+    Backup,      // of this device
     AddNode,
     AddDevice,
     RecoveryKey,
@@ -337,6 +360,13 @@ private:
                                                 std::int32_t _y, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawNames(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawDevices(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
+  /// Why the last call went where it did, and the machine you prefer. Returns the first line below.
+  [[nodiscard]] static std::int32_t DrawPlacement(ListMaker& _maker, const ShownWorkspace& _workspace, const ShownObject& _object,
+                                                  std::int32_t _y, std::int32_t _inside) noexcept;
+  [[nodiscard]] std::int32_t DrawDescription(ListMaker& _maker, const ShownWorkspace& _workspace, const ShownDevice& _device,
+                                             std::int32_t _width) noexcept;
+  [[nodiscard]] static std::int32_t DrawWeights(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _y,
+                                                std::int32_t _width) noexcept;
   [[nodiscard]] static std::int32_t DrawBackup(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawAddNode(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawMachine(ListMaker& _maker, const ShownMachine& _machine, std::int32_t _width) noexcept;
@@ -358,6 +388,8 @@ private:
   [[nodiscard]] bool ActOnJoining(Control _control, const ShownWorkspace& _workspace) noexcept;
   /// The same for an app that is brought in.
   [[nodiscard]] bool ActOnPackage(const Target& _target) noexcept;
+  /// The same for where work runs.
+  [[nodiscard]] bool ActOnPlacement(const Target& _target, const ShownWorkspace& _workspace) noexcept;
   void Act(const Target& _target, const ShownWorkspace& _workspace) noexcept;
   void MoveFocus(bool _isBack) noexcept;
   void Focus(const Target& _target) noexcept;
@@ -375,9 +407,10 @@ private:
   std::vector<std::string> m_texts;
   Page m_page = Page::Task;
   std::optional<Crypto::Hash256> m_task;
-  bool m_isTaskAwaited = false;            // it was opened before the workspace had it
-  std::optional<Crypto::Hash256> m_app;    // in the frame of the open task
-  std::optional<Crypto::Hash256> m_naming; // what a name is being typed for
+  bool m_isTaskAwaited = false;               // it was opened before the workspace had it
+  std::optional<Crypto::Hash256> m_app;       // in the frame of the open task
+  std::optional<Crypto::Hash256> m_described; // the machine whose description is open
+  std::optional<Crypto::Hash256> m_naming;    // what a name is being typed for
   bool m_isChangingGoal = false;
   Encoding::NodeRole m_nodeUse = Encoding::NodeRole::Backup; // of the storage node that is being added
   std::optional<Control> m_newDeviceUse;                     // of the device that is being added, once it was said

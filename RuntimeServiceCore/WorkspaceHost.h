@@ -101,10 +101,14 @@ public:
 
   /// What the workspace says about where work runs, each time that is something else. Taken once.
   [[nodiscard]] std::optional<PlacementKnowledge> TakePlacementKnowledge() noexcept;
+  /// Looks up why the last call to each object on the screen went where it did, which `_of` answers. Null for none.
+  void OnPlacements(const std::function<const PlacementExplained*(const Crypto::Hash256&)>& _of) noexcept;
   /// Writes this into the description of your machines, as a person says it, and makes one where there is none yet.
   void DescribeMachines(WorkspaceCore::Edit _edit, const Moment& _now) noexcept;
   /// Your choice of the machine that an object's work goes to, or, without one, that it is left to the ranking again.
   void ChooseMachine(const Crypto::Hash256& _object, const std::optional<Crypto::Hash256>& _machine, const Moment& _now) noexcept;
+  /// Your weights, on every device of yours, or none for the scheduler's default.
+  void SetWeights(const std::optional<Encoding::RankingWeights>& _weights, const Moment& _now) noexcept;
   /// How far devices are from this one, in microseconds there and back. It is written into the description of your
   /// machines where it is far from what stands there.
   void OnMeasuredLatencies(const std::map<Crypto::Hash256, std::uint64_t>& _latencies, const Moment& _now) noexcept;
@@ -181,6 +185,12 @@ private:
   /// Asks the person about the package that is here.
   void AskAboutPackage() noexcept;
   [[nodiscard]] std::vector<Views::PackageObject> ObjectsOfApp(const Crypto::Hash256& _app) const noexcept;
+  /// What the workspaces say of an object that is called, and why its last call went where it did.
+  void AddPlacement(Views::ShownObject& _outObject, std::span<const Crypto::Hash256> _workspaces) const noexcept;
+  /// What the description of your machines says of one, if it is known whole.
+  [[nodiscard]] Views::ShownDescription DescriptionOf(const Crypto::Hash256& _device,
+                                                      std::span<const Crypto::Hash256> _workspaces) const noexcept;
+  void Describe(const Views::DescribeWish& _wish) noexcept;
   /// The active objects among those a task owns, as their creations have them.
   [[nodiscard]] std::vector<ViewObject> ActiveObjectsOf(const Views::ShownTask& _task) const noexcept;
   [[nodiscard]] const ViewChoices& ChoicesFor(const Crypto::Hash256& _task, const Crypto::Hash256& _app) const noexcept;
@@ -247,6 +257,7 @@ private:
   ObjectReader m_reader;
   Views::WorkspaceView m_view;
   AppFrame m_app;
+  std::map<Crypto::Hash256, Views::ShownPlacement> m_placements; // of the objects on the screen
   /// What the person chose for the view of an app, by the task and the app. It is kept until the runtime ends (ADR-128).
   std::map<std::pair<Crypto::Hash256, Crypto::Hash256>, ViewChoices> m_viewChoices;
   Views::ShownWorkspace m_shown;

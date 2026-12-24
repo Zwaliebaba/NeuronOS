@@ -502,6 +502,7 @@ bool RuntimeProgram::CarryOutputs() noexcept
     {
       m_core.SetPlacementKnowledge(*std::move(knowledge));
     }
+    m_workspace.OnPlacements([this](const Crypto::Hash256& _object) { return m_core.PlacementOf(_object); });
     std::ranges::move(m_workspace.TakeOutputs(), std::back_inserter(outputs));
     wasAny = CarryOutViews(); // the core does it in the next round
   }
