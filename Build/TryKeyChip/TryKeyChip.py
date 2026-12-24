@@ -2,13 +2,19 @@
 
     python TryKeyChip.py
 
-No administrator rights and no packages needed. It makes two test keys of its own in the TPM, uses them and deletes
+No administrator rights and no packages needed. It makes a few test keys of its own in the TPM, uses them and deletes
 them. It touches no other key and changes no setting. What it prints is also written to TryKeyChip.txt; it holds no
 secret and nothing that identifies the PC beyond its Windows version and the make of its TPM.
 
-The question it answers is whether the secret of a P-256 key agreement comes out of the TPM as it is, without
-Windows deriving a key from it. The curve arithmetic below is only here to check the TPM's answers against a second
-source. It is not constant-time and must never be used for a real key.
+What it answers (ADR-105, and "What it rests on" in ADR-144):
+1. Does the secret of a P-256 key agreement come out as it is, without Windows deriving a key from it?
+2. Can a key need an authorization that we hand over, with no window of Windows's?
+3. Does the TPM count a wrong one? This gives ONE wrong authorization. A TPM that Windows set up takes 32 before it
+   locks, and forgets one every 10 minutes. --wrong-tries, which is not part of the ordinary run, gives five.
+4. Does a program confined as NeuronCore's broker is reach the TPM? KeyChipConfined-*.exe beside this file does that.
+
+The curve arithmetic below is only here to check the TPM's answers against a second source. It is not constant-time
+and must never be used for a real key.
 
 --rehearse uses Windows's software keys instead. That shows the script works and says nothing about a TPM.
 """
@@ -21,6 +27,7 @@ import platform
 import secrets
 import statistics
 import struct
+import subprocess
 import sys
 import time
 import uuid
@@ -36,6 +43,14 @@ ECDSA_PUBLIC_P256 = 0x31534345
 ECDH_PUBLIC_P256 = 0x314B4345
 
 AGREEMENT_COUNT = 20
+
+# The errors that mean "wrong authorization" and "no more tries for now" (COM Error Codes (TPM, PLA, FVE), WinError.h).
+WRONG_AUTHORIZATION = {0x80290408, 0x8028008E, 0x80280001, 0x8009000B, 0x8010006B, 0x80280922, 0x8028098E, 0x802809A2}
+NO_MORE_TRIES = {0x80290409, 0x80280803, 0x80280921, 0x80284008}
+
+# TPM 2.0 Library, part 2: the properties that say how the TPM counts wrong authorizations.
+FIRST_LOCKOUT_PROPERTY = 0x20E
+LOCKOUT_PROPERTIES = ("wrong tries counted now", "tries before it locks", "seconds to forget one", "seconds of recovery")
 
 # P-256 (FIPS 186-4, D.1.2.3; SEC 2, 2.4.2).
 P = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
@@ -139,20 +154,32 @@ class KeyStore:
     def number_property(self, handle, name):
         return int.from_bytes(self.property(handle, name), "little")
 
-    def create(self, algorithm, name):
+    def authorize(self, key, authorization):
+        """Hands over the key's authorization: at its making to set it, and after each opening to use it."""
+        if authorization is not None:
+            property_name, value = authorization
+            self.call("NCryptSetProperty", key, property_name, value, len(value), SILENT)
+
+    def create(self, algorithm, name, authorization=None):
         key = ctypes.c_size_t(0)
         self.call("NCryptCreatePersistedKey", self.provider, ctypes.byref(key), algorithm, name, 0, 0)
         try:
             self.call("NCryptSetProperty", key, "Export Policy", ctypes.byref(ctypes.c_uint32(0)), 4, SILENT)
+            self.authorize(key, authorization)
             self.call("NCryptFinalizeKey", key, SILENT)
         except Refused:
             self.free(key)
             raise
         return key
 
-    def open(self, name):
+    def open(self, name, authorization=None):
         key = ctypes.c_size_t(0)
         self.call("NCryptOpenKey", self.provider, ctypes.byref(key), name, 0, SILENT)
+        try:
+            self.authorize(key, authorization)
+        except Refused:
+            self.free(key)
+            raise
         return key
 
     def export(self, key, blob_type):
@@ -199,6 +226,36 @@ class KeyStore:
 
     def free(self, handle):
         self.dll.NCryptFreeObject(handle)
+
+
+def lockout_state():
+    """How the TPM counts wrong authorizations, read from the TPM itself. This command only reads."""
+    tbs = ctypes.WinDLL("tbs.dll")
+    context = ctypes.c_void_p()
+    parameters = (ctypes.c_uint32 * 2)(2, 1 << 2)  # TBS_CONTEXT_PARAMS2: version 2, TPM 2.0
+    status = tbs.Tbsi_Context_Create(parameters, ctypes.byref(context))
+    if status != 0:
+        raise Refused("Tbsi_Context_Create", status)
+    try:
+        # TPM2_GetCapability(TPM_CAP_TPM_PROPERTIES), without a session.
+        command = struct.pack(">HIIIII", 0x8001, 22, 0x17A, 6, FIRST_LOCKOUT_PROPERTY, len(LOCKOUT_PROPERTIES))
+        answer, size = ctypes.create_string_buffer(4096), ctypes.c_uint32(4096)
+        status = tbs.Tbsip_Submit_Command(context, 0, 200, command, len(command), answer, ctypes.byref(size))
+        if status != 0:
+            raise Refused("Tbsip_Submit_Command", status)
+    finally:
+        tbs.Tbsip_Context_Close(context)
+    return read_lockout_answer(answer.raw[: size.value])
+
+
+def read_lockout_answer(answer):
+    if len(answer) < 19 or struct.unpack(">I", answer[6:10])[0] != 0:
+        raise ValueError(f"the TPM answered {answer[:10].hex()}")
+    count = struct.unpack(">I", answer[15:19])[0]
+    if len(answer) != 19 + 8 * count:
+        raise ValueError(f"the TPM's answer has another length than it says: {len(answer)} bytes")
+    pairs = dict(struct.unpack(">II", answer[19 + 8 * i : 27 + 8 * i]) for i in range(count))
+    return [pairs.get(FIRST_LOCKOUT_PROPERTY + index) for index in range(len(LOCKOUT_PROPERTIES))]
 
 
 class Report:
@@ -330,7 +387,179 @@ def check_agreement(store, report, name):
         store.free(key)
 
 
-def run(report, is_rehearsal):
+def say_lockout(report, when):
+    try:
+        state = lockout_state()
+    except (Refused, ValueError, OSError) as error:
+        report.say(f"          how the TPM counts can't be read {when} ({error})")
+        return None
+    report.say(f"          the TPM {when}: " + ", ".join(f"{n} {v}" for n, v in zip(LOCKOUT_PROPERTIES, state)))
+    return state
+
+
+def say_account(report):
+    is_administrator = ctypes.WinDLL("shell32.dll").IsUserAnAdmin() != 0
+    report.say(f"          run with administrator rights: {'yes' if is_administrator else 'no'}")
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"Software\Policies\Microsoft\Tpm") as key:
+            names = [winreg.EnumValue(key, index)[:2] for index in range(winreg.QueryInfoKey(key)[1])]
+        report.say("          this PC's TPM policy: " + (", ".join(f"{n} = {v}" for n, v in names) or "empty"))
+    except OSError:
+        report.say("          this PC's TPM policy: none set, so Windows's defaults")
+
+
+def authorized_agreement(store, name, authorization):
+    """One agreement with the key opened under `authorization`. True if the raw secret is right."""
+    key = store.open(name, authorization)
+    try:
+        point, secret = peer_for(store.public_key(key, ECDH_PUBLIC_P256), False)
+        return store.agree(key, point) == secret.to_bytes(32, "little")
+    finally:
+        store.free(key)
+
+
+def ways_to_authorize():
+    """Two ways the documents give: the TPM's own value for the key, then the text of a PIN."""
+    right, wrong = secrets.token_bytes(32), secrets.token_bytes(32)
+    yield "32 bytes as the key's own value", ("PCP_USAGEAUTH", right), ("PCP_USAGEAUTH", wrong)
+
+    def text(value):
+        return "SmartCardPin", (value.hex() + "\0").encode("utf-16-le")
+
+    yield "a PIN's text", text(right), text(wrong)
+
+
+def with_test_key(store, report, algorithm, name, authorization, body):
+    """Makes a key, runs `body`, and deletes the key whatever happened."""
+    store.free(store.create(algorithm, name, authorization))
+    try:
+        return body()
+    finally:
+
+        def delete():
+            store.delete(store.open(name))
+            return True, "deleted"
+
+        report.check(f"deleting {name.rsplit(' key ', 1)[-1]}", delete)
+
+
+def check_authorization(store, report, prefix, wrong_tries):
+    """A lock key as ADR-144 wants it. Gives at most one wrong authorization, unless `wrong_tries` says more."""
+    for label, right, wrong in ways_to_authorize():
+        name = f"{prefix} key with {label}"
+
+        def body():
+            def is_required():
+                key = store.open(name)
+                try:
+                    needs = store.property(key, "PCP_PASSWORD_REQUIRED")
+                finally:
+                    store.free(key)
+                return any(needs), f"Windows says {needs.hex()}"
+
+            # Asked, and not tried: a use without the authorization might count as a wrong one.
+            report.check(f"a key with {label} needs it", is_required)
+            if not report.check(
+                f"A KEY WITH {label.upper()} WORKS, WITH NO WINDOW",
+                lambda: (authorized_agreement(store, name, right), "the raw secret came out"),
+            ):
+                return False
+            check_wrong_authorization(store, report, name, right, wrong, wrong_tries)
+            return True
+
+        try:
+            if with_test_key(store, report, "ECDH_P256", name, right, body):
+                check_authorized_signing(store, report, prefix, right)
+                return
+        except (Refused, ValueError) as error:
+            report.results[f"making a key with {label}"] = False
+            report.say(f"  FAILED  making a key with {label}: {error}")
+
+
+def check_wrong_authorization(store, report, name, right, wrong, wrong_tries):
+    before = say_lockout(report, "before a wrong try")
+    if before and None not in before[:2] and before[0] + wrong_tries + 8 > before[1]:
+        report.say("          no wrong try is made: the TPM has counted too many already")
+        return
+    for number in range(1, wrong_tries + 1):
+
+        def refuses():
+            try:
+                worked = authorized_agreement(store, name, wrong)
+            except Refused as error:
+                if error.status in NO_MORE_TRIES:
+                    return False, f"no more tries: {error}"
+                known = " (wrong authorization)" if error.status in WRONG_AUTHORIZATION else ""
+                return True, f"refused{known} ({error})"
+            return False, f"a wrong authorization was taken, right secret: {worked}"
+
+        if not report.check(f"wrong authorization {number} is refused", refuses):
+            break
+    after = say_lockout(report, "after it")
+    if before and after and None not in (before[0], after[0]):
+        report.say(f"          the TPM {'COUNTED' if after[0] > before[0] else 'DID NOT COUNT'} it")
+    report.check(
+        "the right one still works after that",
+        lambda: (authorized_agreement(store, name, right), "the raw secret came out"),
+    )
+
+
+def check_authorized_signing(store, report, prefix, authorization):
+    name = f"{prefix} key that signs"
+
+    def signs():
+        key = store.open(name, authorization)
+        try:
+            digest = secrets.token_bytes(32)
+            signature = store.sign(key, digest)
+            is_valid = is_signature_valid(store.public_key(key, ECDSA_PUBLIC_P256), digest, signature)
+            return len(signature) == 64 and is_valid, f"{len(signature)} bytes"
+        finally:
+            store.free(key)
+
+    def body():
+        report.check("a signing key with an authorization signs, with no window", signs)
+
+    with_test_key(store, report, "ECDSA_P256", name, authorization, body)
+
+
+def machine():
+    """The machine's own processor, also when this Python is emulated."""
+    kernel = ctypes.WinDLL("kernel32.dll")
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    process, native = ctypes.c_uint16(0), ctypes.c_uint16(0)
+    kernel.IsWow64Process2.argtypes = [ctypes.c_void_p] * 3
+    kernel.IsWow64Process2(kernel.GetCurrentProcess(), ctypes.byref(process), ctypes.byref(native))
+    return {0x8664: "x64", 0xAA64: "arm64"}.get(native.value, f"0x{native.value:X}")
+
+
+def check_confined(report, is_rehearsal):
+    """Runs KeyChipConfined, whose lines say what a confined program reached."""
+    program = pathlib.Path(__file__).resolve().with_name(f"KeyChipConfined-{machine()}.exe")
+
+    def runs():
+        if not program.exists():
+            return False, f"{program.name} is not beside this script"
+        try:
+            done = subprocess.run(
+                [str(program), "software" if is_rehearsal else "tpm"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=180,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return False, f"it did not run: {error}"
+        for line in done.stdout.decode("ascii", "replace").splitlines():
+            report.say("          " + line)
+        return done.returncode == 0, f"exit status {done.returncode}, see the lines above"
+
+    report.check("A CONFINED PROGRAM REACHES THE KEYS", runs)
+
+
+def run(report, is_rehearsal, wrong_tries):
     try:
         store = KeyStore(SOFTWARE_PROVIDER if is_rehearsal else TPM_PROVIDER)
     except Refused as error:
@@ -339,6 +568,7 @@ def run(report, is_rehearsal):
         report.say("RESULT: Windows gives no access to a TPM on this PC. tpm.msc shows whether it has one that is ready.")
         return False
     check_provider(store, report, is_rehearsal)
+    say_account(report)
     prefix = f"NeuronCore test {uuid.uuid4()}"
     try:
         for algorithm, kind, use in (
@@ -367,17 +597,20 @@ def run(report, is_rehearsal):
                     return True, "deleted"
 
                 report.check(f"deleting the {kind} key", delete)
+        if is_rehearsal:
+            report.say("          keys with an authorization: left out, Windows's software keys have none")
+        else:
+            check_authorization(store, report, prefix, wrong_tries)
     finally:
         store.free(store.provider)
+    check_confined(report, is_rehearsal)
 
     failed = [name for name, is_good in report.results.items() if not is_good]
     report.say()
     if is_rehearsal:
         report.say("RESULT: a rehearsal with software keys. It says nothing about the TPM.")
     elif not failed:
-        report.say("RESULT: the TPM gives everything NeuronCore needs, the raw secret included.")
-    elif report.results.get("THE SECRET COMES OUT RAW"):
-        report.say("RESULT: the raw secret comes out, but something else failed: " + "; ".join(failed) + ".")
+        report.say("RESULT: the TPM gives everything NeuronCore needs.")
     else:
         report.say("RESULT: not everything works. Failed: " + "; ".join(failed) + ".")
     return not failed
@@ -386,12 +619,14 @@ def run(report, is_rehearsal):
 def main():
     parser = argparse.ArgumentParser(description="Tries what NeuronCore needs from this PC's TPM.")
     parser.add_argument("--rehearse", action="store_true", help="use Windows's software keys, to test this script")
-    is_rehearsal = parser.parse_args().rehearse
+    parser.add_argument("--wrong-tries", action="store_true", help="give five wrong authorizations; ask first")
+    arguments = parser.parse_args()
+    is_rehearsal = arguments.rehearse
     if sys.platform != "win32":
         sys.exit("This runs on Windows only.")
     report = Report()
-    report.say(f"TryKeyChip 1, Windows {platform.version()}, {platform.machine()}, Python {platform.python_version()}")
-    is_good = run(report, is_rehearsal)
+    report.say(f"TryKeyChip 2, Windows {platform.version()}, {machine()}, Python {platform.python_version()}")
+    is_good = run(report, is_rehearsal, 5 if arguments.wrong_tries else 1)
     path = pathlib.Path(__file__).resolve().with_suffix(".txt")
     try:
         path.write_text("\n".join(report.lines) + "\n", encoding="utf-8")
