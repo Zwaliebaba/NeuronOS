@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace Neuron::Session
 {
@@ -28,6 +29,8 @@ public:
   /// How long after a datagram was sent it is lost, when a later one has arrived.
   [[nodiscard]] std::uint64_t LossDelayNanoseconds() const noexcept;
   [[nodiscard]] std::size_t WindowBytes() const noexcept;
+  /// How long a round trip takes, evened out over the last ones. None before the first was measured.
+  [[nodiscard]] std::optional<std::uint64_t> SmoothedRoundTripNanoseconds() const noexcept;
 
 private:
   std::uint64_t m_smoothedNanoseconds = 333'000'000;

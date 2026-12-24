@@ -93,6 +93,8 @@ public:
   std::size_t backupQuestionCount = 0;
   /// What the next commit that takes a number is answered instead of being taken.
   std::optional<Encoding::BrokerToStoreAnswer> refusal;
+  /// The next commit that keeps the broker's value of this name is not taken.
+  std::optional<Hash256> refusedKeptValue;
   /// It takes no credentials, as a store without room.
   bool isFullOfCredentials = false;
   std::optional<Encoding::BrokerToStoreAnswer> refusalOfKeyEvents; // of the next commit that holds a key event
@@ -217,6 +219,17 @@ private:
                     [drop](const Encoding::SignedRecord& _event) { return std::ranges::binary_search(drop->names, NameOf(_event)); });
       ++commitCount;
       return Done(Encoding::EntriesCommitted{});
+    }
+    const bool keepsRefused = refusedKeptValue && std::ranges::any_of(_commit.entries,
+                                                                      [this](const Encoding::CommitEntry& _entry)
+                                                                      {
+                                                                        const auto* kept = std::get_if<Encoding::CommitKeptValue>(&_entry);
+                                                                        return kept != nullptr && kept->value.name == *refusedKeptValue;
+                                                                      });
+    if (keepsRefused)
+    {
+      refusedKeptValue.reset();
+      return {.outcome = PCode::Outcome::NotCommitted, .detail = 0, .results = {}};
     }
     if (isFullOfCredentials && std::holds_alternative<Encoding::CommitCredentials>(_commit.entries.front()))
     {
@@ -424,6 +437,30 @@ private:
       listed.epochs.assign(held->second.rbegin(), held->second.rend());
       listed.epochs.erase(listed.epochs.begin(),
                           listed.epochs.begin() + static_cast<std::ptrdiff_t>(std::min<std::uint64_t>(_asked.start, listed.epochs.size())));
+    }
+    return Done(std::move(listed));
+  }
+
+  [[nodiscard]] StoreAnswer Answer(const Encoding::ListEpochsWithoutGrant& _asked) const
+  {
+    // Two at a time, so that a test with three epochs sees more than one part.
+    Encoding::EpochsWithoutGrantListed listed{.epochs = {}, .through = _asked.after, .isLast = true};
+    for (auto next = epochs.upper_bound(_asked.after); next != epochs.end(); ++next)
+    {
+      if (listed.epochs.size() == 2)
+      {
+        listed.isLast = false;
+        break;
+      }
+      const auto record = Encoding::ReadEpochRecord(next->second);
+      // It holds one grant for a group, the last. One that another device signed does not count for the asker.
+      const auto held = grants.find({next->first, _asked.keyGroup});
+      const auto grant = held != grants.end() ? Encoding::ReadKeyGrant(held->second) : std::unexpected(Encoding::EncodingFault::Truncated);
+      if (record && !(grant && grant->head.signer.device == _asked.signedBy))
+      {
+        listed.epochs.push_back({.object = record->head.object, .epoch = next->first});
+      }
+      listed.through = next->first;
     }
     return Done(std::move(listed));
   }

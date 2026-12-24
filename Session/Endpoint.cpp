@@ -1071,4 +1071,10 @@ void Endpoint::Send(const Encoding::PeerAddress& _address, const Datagrams& _dat
   }
 }
 
+std::optional<std::uint64_t> Endpoint::SmoothedRoundTripNanoseconds(const PeerName& _peer) const noexcept
+{
+  const auto current = ConnectionOf(_peer);
+  return current ? m_connections.at(*current).SmoothedRoundTripNanoseconds() : std::nullopt;
+}
+
 } // namespace Neuron::Session

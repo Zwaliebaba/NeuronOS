@@ -40,7 +40,10 @@ wrote. A wrong region lets placement plan work where it may not go. The egress c
 is the one place where [ADR-087](ADR-087-the-workspace-as-merge-objects.md) shows both and this does not: a person can
 pick one of two names, and a scheduler can't pick one of two regions.
 
-**A latency is written again only when it has doubled or halved.** The object keeps every version.
+**A latency is written again only when it has doubled or halved**, and by one device for one machine at most once an
+hour. The object keeps every version. Up to 2 ms all are alike, so machines beside each other write nothing. It is
+measured by the encrypted session with one of your devices, evened out over its last round trips. A session
+that only showed that the other is there measured nothing yet. A node writes none.
 
 ### What you choose
 
@@ -60,13 +63,14 @@ not recorded is each placement that followed from it.
 - **Different weights set apart give way to the default.**
 - **Of two descriptions made apart, every device reads the one with the lower name.** What is only in the other is not
   read. The runtime creates an empty description right after the first workspace and lists it there
-  (`WorkspaceHost`), so that this stays rare. Where that is cut off, the workspace has none, and nothing makes one yet.
+  (`WorkspaceHost`), so that this stays rare. Where that is cut off, or the workspace is older, whoever first describes a
+  machine makes one.
+- **A workspace or description that a node made counts for nothing**, as with every object of the workspace.
 
 ## What this forecloses
 
 - **A node ranks without a description**, a choice or your weights, because it holds neither object.
-- **Measuring energy and cost is deferred** by Execution.md. They are typed in, and no screen takes them yet. Nothing
-  measures latency yet either: sessions could.
+- **Measuring energy and cost is deferred** by Execution.md. They are typed in, and no screen takes them yet.
 - **Entries of a removed device stay.** They name nothing that is ever offered again.
 
 ## What was checked

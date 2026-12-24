@@ -279,14 +279,16 @@ public:
   {
     using BrokerCore::IsTaken;
     using BrokerCore::Standing;
-    // Where the others were seen is the last (ADR-140): between accepted devices, and nobody else.
+    // Where the others were seen (ADR-140) and a home device's locks (ADR-137) are the last: between accepted devices,
+    // and nobody else.
     const std::vector<Encoding::PeerRequest> ofDevices{Encoding::PeerCall{}, Encoding::PeerSync{}, Encoding::PeerKeyAsk{},
-                                                       Encoding::PeerAddresses{}};
+                                                       Encoding::PeerAddresses{}, Encoding::PeerLocks{}};
     // What a machine that asks to join sends is taken in a pairing alone (Tests/BrokerCoreTests/JoinTests.cpp).
     const std::vector<Encoding::PeerRequest> ofAPairing{Encoding::PairingCommit{}, Encoding::PairingOpen{}, Encoding::PairingFetch{}};
     // Key events that a device hands another are the seventh (Tests/BrokerCoreTests/LiftTests.cpp).
     // What is asked of a storage node is the eighth (Tests/BrokerCoreTests/NodeHostTests.cpp).
-    Assert::AreEqual(std::variant_size_v<Encoding::PeerRequest>, ofDevices.size() + ofAPairing.size() + 2,
+    // What a device sends a machine it asks to store for it are the last two (Tests/BrokerCoreTests/IntroductionTests.cpp).
+    Assert::AreEqual(std::variant_size_v<Encoding::PeerRequest>, ofDevices.size() + ofAPairing.size() + 4,
                      L"a new message is on no list until it is put on one");
     for (const bool isOfDevices : {true, false})
     {
