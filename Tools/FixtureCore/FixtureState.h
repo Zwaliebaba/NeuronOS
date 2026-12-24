@@ -7,6 +7,7 @@
 #pragma once
 
 #include "Crypto/Hash256.h"
+#include "Encoding/Change.h"
 #include "Encoding/StoreRecord.h"
 #include "Tools/FixtureCore/FixtureFault.h"
 #include "Tools/FixtureCore/FixtureKeys.h"
@@ -55,6 +56,12 @@ struct FixtureInput
   bool isEdgeHome = false;
   /// The central machine starts the caller too, so that each machine writes and the other receives the write.
   bool isBothWays = false;
+  /// The central machine is the only one: the edge is a machine that joins it later by a code, with keys it draws itself
+  /// (Design/Demonstrator.md, "On two machines"). The center's own keys, and the key of the app's epoch, come from this
+  /// number instead of from `seed`, so that a tool that draws it gives each installation keys of its own. The root keys
+  /// and the recovery key still come from `seed`: they stand for what a person carries. `edgeRecords` is then empty, and
+  /// so are the names that are the edge's.
+  std::optional<FixtureSeed> centerOnlySeed;
 };
 
 /// The names everything in a fixture goes by.
@@ -86,21 +93,27 @@ struct FixtureState
 
 [[nodiscard]] std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _input) noexcept;
 
-/// What the center's device gives a device that joined it by a code (Design/Demonstrator.md): the decisions that it
-/// may host the app and the merge object, and the token its caller invokes that object with. Appended to the center's
-/// store while it is stopped, and synced to the new device from there. `_names` are the fixture's.
-struct JoinedGrant
+/// What a device gives a device that joined it by a code (JoinedSteps.h).
+struct JoinedGrantInput
 {
-  std::vector<std::vector<std::uint8_t>> centerRecords;
-  Crypto::Hash256 callerToken{};
+  Encoding::SigningDevice signer;  // the device that gives, which decides the task
+  Crypto::Hash256 workingSecret{}; // of its working key, for Ed25519
+  Crypto::Hash256 task{};
+  Crypto::Hash256 app{};
+  Crypto::Hash256 mergeObject{};
+  Crypto::Hash256 device{};        // the one that joined
+  std::uint64_t issuedAtNanoseconds = 0;
 };
 
-[[nodiscard]] std::expected<JoinedGrant, FixtureFault> GrantJoinedDevice(const FixtureInput& _input, const FixtureNames& _names,
-                                                                         const Crypto::Hash256& _device) noexcept;
+/// The decisions that the joined device may host the app and the merge object, and the token its caller invokes that
+/// object with, as records of the object store.
+[[nodiscard]] std::expected<std::vector<std::vector<std::uint8_t>>, FixtureFault>
+GrantJoinedDevice(const JoinedGrantInput& _input) noexcept;
 
-/// The record that has the joined device's runtime start the caller, appended to its store while it is stopped.
+/// The record that has the joined device's runtime start the caller.
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, FixtureFault>
-StartCallerAtJoinedDevice(const FixtureInput& _input, const FixtureNames& _names, const Crypto::Hash256& _device,
-                          const Crypto::Hash256& _callerToken) noexcept;
+StartCallerAtJoinedDevice(std::span<const std::uint8_t> _mergeComponent, std::span<const std::uint8_t> _callerComponent,
+                          const Crypto::Hash256& _app, const Crypto::Hash256& _mergeObject, const Crypto::Hash256& _device,
+                          const Crypto::Hash256& _token) noexcept;
 
 } // namespace Neuron::FixtureCore

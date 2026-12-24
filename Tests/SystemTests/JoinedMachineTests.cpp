@@ -452,26 +452,15 @@ public:
     Joining joining;
     joining.StartAfterTheDemonstrator();
     Homes& homes = joining.homes;
-    const Hash256 device = joining.Join();
+    static_cast<void>(joining.Join());
     joining.RequireBothSync();
-    const DemonstratorComponents& components = Demonstrator();
-    const FixtureCore::FixtureInput input{.seed = FIXTURE_SEED,
-                                          .issuedAtSeconds = 1'800'000'000,
-                                          .mergeComponent = components.tally,
-                                          .centralComponent = components.ledger,
-                                          .callerComponent = components.caller,
-                                          .helperComponents = {}};
-    const auto grant = FixtureCore::GrantJoinedDevice(input, Fixture().names, device);
-    Assert::IsTrue(grant.has_value());
-    const auto start = FixtureCore::StartCallerAtJoinedDevice(input, Fixture().names, device, grant->callerToken);
-    Assert::IsTrue(start.has_value());
     homes.Stop(At::Center);
-    homes.Append(At::Center, grant->centerRecords);
+    Assert::IsTrue(homes.JoinedStepAt(At::Center, FixtureCore::JoinedStep::Grant), L"the center could not grant");
     homes.RemoveScreen(At::Center);
     homes.Launch(At::Center);
     homes.Wait(60 * SECOND); // the grant reaches the new device
     homes.Stop(At::Newcomer);
-    homes.Append(At::Newcomer, {*start});
+    Assert::IsTrue(homes.JoinedStepAt(At::Newcomer, FixtureCore::JoinedStep::StartCaller), L"the grant did not reach the new device");
     homes.RemoveScreen(At::Newcomer);
     homes.Launch(At::Newcomer);
     homes.RequireSaid(At::Newcomer, "program 1 ended with status 0", 200 * SECOND);

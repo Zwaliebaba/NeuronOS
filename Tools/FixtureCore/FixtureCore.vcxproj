@@ -156,6 +156,7 @@
     <ClCompile Include="FixtureState.cpp" />
     <ClCompile Include="IdentitySteps.cpp" />
     <ClCompile Include="InstallationWriter.cpp" />
+    <ClCompile Include="JoinedSteps.cpp" />
     <ClCompile Include="OwnerBox.cpp" />
     <ClCompile Include="StandInProgram.cpp" />
     <ClCompile Include="StandInScript.cpp" />
@@ -169,6 +170,7 @@
     <ClInclude Include="FixtureState.h" />
     <ClInclude Include="IdentitySteps.h" />
     <ClInclude Include="InstallationWriter.h" />
+    <ClInclude Include="JoinedSteps.h" />
     <ClInclude Include="OwnerBox.h" />
     <ClInclude Include="StandInProgram.h" />
     <ClInclude Include="StandInScript.h" />
