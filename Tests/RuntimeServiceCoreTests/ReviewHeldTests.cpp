@@ -67,12 +67,8 @@ public:
     edit.Put(Title(), {_value});
     const auto written = m_reader.DocumentOf(m_object)->Write(edit);
     const auto sealed = RuntimeServiceCore::SealContent(m_key, Filled(3), Filled(1), written->content);
-    if (!sealed)
-    {
-      Assert::Fail(L"the content was not sealed");
-      return {};
-    }
-    const Bytes& chunk = *sealed;
+    Assert::IsTrue(sealed.has_value(), L"the content was not sealed");
+    const Bytes chunk = sealed.value_or(Bytes{});
     const Hash256 address = Crypto::HashOf(Crypto::HashKind::Chunk, chunk);
     m_chunks[address] = chunk;
     ++m_number;
