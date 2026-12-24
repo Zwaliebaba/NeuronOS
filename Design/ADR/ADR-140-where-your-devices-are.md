@@ -97,6 +97,9 @@ passed on. Those of a suspended device are kept: its lift is carried to where it
 - **It cannot take a device's address away.** On the network path it can answer a hello in place of another device,
   and is then seen at that address as well. The other device keeps the address, so when the thief is off the path the
   two find each other again. While it stays on the path it can keep them apart, as anybody there can.
+- **Where it answers once at the start address, that address is tried for nobody else** until it is suspended or the
+  broker starts again. That matters only for a device this one never saw, which is then found when it dials or when
+  another device passes its address on.
 - **After its suspension** nothing it says is heard, it has no device session, and what it said before is forgotten.
 
 ## Consequences and limits
