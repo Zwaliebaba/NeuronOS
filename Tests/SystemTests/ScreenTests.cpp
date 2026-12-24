@@ -675,6 +675,35 @@ public:
     desk.AwaitGone(Side::Edge, "Ready offline");
   }
 
+  TEST_METHOD(APhoneWhoseScreenIsOffGetsATaskReadyToo)
+  {
+    // ADR-117. Nobody looks at the phone until it is away from home.
+    Desk desk(32, Desk::WithPhone{});
+    desk.pair.CutPower(Side::Edge);
+    desk.pair.Launch(Side::Edge);
+    desk.CreateTask(Side::Center, "Book a trip to Lisbon");
+    const auto isReady = [&desk]
+    {
+      RuntimeServiceCore::RuntimeProgram* runtime = desk.pair.RuntimeAt(Side::Edge);
+      return runtime != nullptr &&
+             std::ranges::any_of(runtime->Workspace().Shown().tasks,
+                                 [](const Views::ShownTask& _task)
+                                 {
+                                   return std::ranges::any_of(_task.states, [](const auto& _state)
+                                                              { return _state.kind == Views::StateKind::ReadyOffline; });
+                                 });
+    };
+    Assert::IsTrue(desk.pair.Simulation().RunUntil(isReady, SEEN_NANOSECONDS_MAX), L"the task gets ready though nobody looks");
+    Assert::IsTrue(desk.pair.PictureAt(Side::Edge) == nullptr, L"there is no screen");
+
+    desk.pair.CutLink();
+    desk.pair.CutPower(Side::Edge);
+    desk.pair.LaunchWithScreen(Side::Edge);
+    desk.Press(Side::Edge, "Book a trip to Lisbon");
+    desk.AwaitGone(Side::Edge, "Active object");
+    desk.Await(Side::Edge, "Ready offline");
+  }
+
   TEST_METHOD(ANameGivenApartIsShownWithBothItsThingsUntilOneIsChosen)
   {
     Desk desk(2);
@@ -844,6 +873,74 @@ public:
     desk.Await(Side::Edge, "The tally is 2", ScreenLayer::App);
   }
 
+  TEST_METHOD(WorkGoesWhereTheDescriptionAndYourChoiceSayAlsoAfterARestart)
+  {
+    using Encoding::PlacementReason;
+    using RuntimeServiceCore::KnowledgeState;
+    const FixtureCore::FixtureNames& names = TwoHomesWithBoard().names;
+    Desk desk(12, Desk::WithBoards{});
+    // Both devices host the tally, and the board at the edge reads it all the time. Why its call went where it did:
+    const auto why = [&]() -> const RuntimeServiceCore::PlacementExplained*
+    {
+      const RuntimeServiceCore::RuntimeProgram* runtime = desk.pair.RuntimeAt(Side::Edge);
+      return runtime == nullptr ? nullptr : runtime->Core().PlacementOf(names.mergeObject);
+    };
+    const auto awaitThat = [&](const Crypto::Hash256& _device, std::optional<PlacementReason> _reason, std::string_view _what)
+    {
+      const auto isSo = [&]
+      {
+        const auto* explained = why();
+        return explained != nullptr && !explained->ranked.hosts.empty() && explained->ranked.hosts.front().device == _device &&
+               (!_reason || explained->ranked.hosts.front().reason == *_reason);
+      };
+      if (!desk.pair.Simulation().RunUntil(isSo, SEEN_NANOSECONDS_MAX))
+      {
+        desk.Fail(Side::Edge, std::string(_what));
+      }
+    };
+    const auto openBoard = [&]
+    {
+      desk.Await(Side::Edge, "Open App");
+      desk.pair.Simulation().RunFor(5 * SECOND);
+      desk.PressLike(Side::Edge, "Open App");
+      desk.Await(Side::Edge, "The tally is", ScreenLayer::App);
+    };
+    const auto choose = [&](const std::optional<Crypto::Hash256>& _machine)
+    { desk.pair.RuntimeAt(Side::Edge)->Workspace().ChooseMachine(names.mergeObject, _machine, desk.pair.NowAt(Side::Edge)); };
+    const auto restart = [&]
+    {
+      desk.pair.Simulation().RunFor(5 * SECOND); // what was written is stored
+      desk.pair.CutPower(Side::Edge);
+      desk.pair.LaunchWithScreen(Side::Edge);
+      openBoard();
+    };
+
+    openBoard();
+    awaitThat(names.edgeDevice, std::nullopt, "without a description it is served here");
+    Assert::IsTrue(why()->machines == KnowledgeState::None && why()->choices == KnowledgeState::None, L"and it is said that there is none");
+
+    // Described at the other device, and read at this one.
+    WorkspaceCore::Edit edit;
+    Assert::IsTrue(WorkspaceCore::SetCost(edit, names.centerDevice, 0) &&
+                   WorkspaceCore::SetEnergy(edit, names.centerDevice, Encoding::EnergyState::Mains));
+    desk.pair.RuntimeAt(Side::Center)->Workspace().DescribeMachines(std::move(edit), desk.pair.NowAt(Side::Center));
+    desk.Press(Side::Center, "Names"); // its runtime is asleep, and carries it out with what it hears next
+    awaitThat(names.centerDevice, std::nullopt, "the machine that is described as better has the data too, and gets the call");
+    Assert::IsTrue(why()->machines == KnowledgeState::Read && why()->areNeedsKnown);
+    desk.Press(Side::Edge, "Record 1", ScreenLayer::App);
+    desk.Await(Side::Edge, "The tally is 1", ScreenLayer::App);
+    Assert::IsTrue(desk.pair.SignersOf(Side::Center, names.mergeObject) == std::set{names.centerDevice}, L"and it did the work");
+
+    choose(names.edgeDevice);
+    awaitThat(names.edgeDevice, PlacementReason::Chosen, "the machine you chose comes first");
+    restart();
+    awaitThat(names.edgeDevice, PlacementReason::Chosen, "the choice outlives a restart");
+    choose(std::nullopt);
+    awaitThat(names.centerDevice, std::nullopt, "without the choice the ranking decides again");
+    restart();
+    awaitThat(names.centerDevice, std::nullopt, "and it does after a restart");
+  }
+
   TEST_METHOD(AnAppThatImitatesAQuestionStaysInItsFrameAndIsEndedWhenItIsClosed)
   {
     Desk desk(9, WithImpostor());
@@ -977,6 +1074,8 @@ public:
     // It still only reads after a start, and the person decides it once.
     desk.pair.CutPower(Side::Center);
     desk.pair.LaunchWithScreen(Side::Center);
+    desk.Await(Side::Center, "Go on from it as it is …");
+    desk.pair.Simulation().RunFor(SECOND); // the page moves while the rest is read
     desk.Press(Side::Center, "Go on from it as it is …");
     desk.Answer(Side::Center, "Go on");
     desk.Await(Side::Center, "What to do next");

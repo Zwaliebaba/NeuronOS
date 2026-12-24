@@ -39,6 +39,8 @@ constexpr std::uint64_t BACKUP_RESTING_NANOSECONDS = 60'000'000'000;
 /// How soon the storage node that is being added is asked about again.
 constexpr std::uint64_t INTRODUCING_NANOSECONDS = 1'000'000'000;
 constexpr std::uint64_t DAY_NANOSECONDS = std::uint64_t{24} * 3600 * 1'000'000'000;
+/// How long after a latency of a machine was written the next may be.
+constexpr std::uint64_t LATENCY_PAUSE_NANOSECONDS = std::uint64_t{3600} * 1'000'000'000;
 /// How long an object may run on a device by one decision, or on a node by one approval. The person sees the day.
 constexpr std::uint64_t HOSTED_NANOSECONDS = 30 * DAY_NANOSECONDS;
 /// What one screen shows and keeps up to date (AGENTS.md R16).
@@ -131,16 +133,26 @@ const Views::ShownWorkspace& WorkspaceHost::Shown() const noexcept
 
 // ── What comes in ──
 
+void WorkspaceHost::Start(const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  if (!std::exchange(m_hasStarted, true))
+  {
+    AskDevices();
+  }
+}
+
 void WorkspaceHost::OnScreen(const Moment& _now) noexcept
 {
   m_calls.SetNow(_now);
   m_hasScreen = true;
   m_isPictureOut = false;
   m_isDirty = true;
-  if (!std::exchange(m_hasStarted, true))
+  Start(_now);
+  ListOnce();
+  if (m_isListed)
   {
-    AskDevices();
-    List();
+    Gather(); // what was read while nobody looked, and how it is synced, which was not asked
   }
   AskHowBackupStands();
   AskHowRestoreStands();
@@ -221,7 +233,7 @@ void WorkspaceHost::OnNotice(Neighbor _from, std::span<const std::uint8_t> _reco
     return;
   }
   const Crypto::Hash256 object = changed != nullptr ? changed->object : synced->object;
-  if (changed != nullptr && !m_reader.IsOpen(object))
+  if (changed != nullptr && !m_reader.IsOpen(object) && IsReadHere())
   {
     List(); // it may be another one, made while the devices were apart
   }
@@ -323,10 +335,7 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
     m_retryAtNanoseconds = 0;
     AskDevices();
     AskAboutTasks();
-    if (!m_isListed)
-    {
-      List();
-    }
+    ListOnce();
     for (auto& [object, sync] : m_sync)
     {
       AskSyncOf(object);
@@ -430,6 +439,7 @@ void WorkspaceHost::AskDevices() noexcept
                   m_machine.Forget();
                   const bool isOther = m_devices != *known;
                   m_devices = *known;
+                  ListOnce();
                   if (isOther)
                   {
                     for (auto& [object, sync] : m_sync)
@@ -490,6 +500,20 @@ void WorkspaceHost::AskHowBackupStands() noexcept
                 Gather();
               }
             });
+}
+
+bool WorkspaceHost::IsReadHere() const noexcept
+{
+  const Encoding::KnownDevice* const self = ThisDevice();
+  return m_hasScreen || (self != nullptr && self->role != Encoding::DeviceRole::Node);
+}
+
+void WorkspaceHost::ListOnce() noexcept
+{
+  if (!m_isListed && !m_isListing && IsReadHere())
+  {
+    List();
+  }
 }
 
 void WorkspaceHost::AskHowRestoreStands() noexcept
@@ -725,6 +749,10 @@ void WorkspaceHost::AskSyncAgain(const Crypto::Hash256& _object) noexcept
 
 void WorkspaceHost::AskSyncOf(const Crypto::Hash256& _object) noexcept
 {
+  if (!m_hasScreen)
+  {
+    return; // it is only ever shown
+  }
   SyncFacts& sync = m_sync[_object];
   const ReadObjectState* state = m_reader.StateOf(_object);
   if (sync.isAsked || !sync.isStale || !m_devices || state == nullptr || !state->creation)
@@ -785,6 +813,36 @@ bool WorkspaceHost::IsOfYourHands(const Crypto::Hash256& _device) const noexcept
                                           { return _known.device == _device && _known.role != Encoding::DeviceRole::Node; });
 }
 
+const Encoding::KnownDevice* WorkspaceHost::ThisDevice() const noexcept
+{
+  if (!m_devices)
+  {
+    return nullptr;
+  }
+  const auto self = std::ranges::find(m_devices->devices, true, &Encoding::KnownDevice::isThisDevice);
+  return self == m_devices->devices.end() ? nullptr : &*self;
+}
+
+bool WorkspaceHost::IsMadeByYourHands(const Crypto::Hash256& _object) const noexcept
+{
+  const ReadObjectState* const state = m_reader.StateOf(_object);
+  return state != nullptr && state->creation && state->creationVerdict == Encoding::ChangeVerdict::Admitted &&
+         IsOfYourHands(state->createdBy);
+}
+
+KnowledgeState WorkspaceHost::StateOf(const Crypto::Hash256& _object) const noexcept
+{
+  const ReadObjectState* const state = m_reader.StateOf(_object);
+  if (state == nullptr || !state->isRead)
+  {
+    return KnowledgeState::NotReadYet;
+  }
+  // What waits for a change that was not read is not in the document either.
+  const WorkspaceCore::MergeDocument* const document = m_reader.DocumentOf(_object);
+  const bool isWhole = document != nullptr && document->WaitingCount() == 0 && state->unreadableCount == 0 && state->missingCount == 0;
+  return isWhole ? KnowledgeState::Read : KnowledgeState::NotWhole;
+}
+
 std::vector<Crypto::Hash256> WorkspaceHost::Workspaces() const noexcept
 {
   struct Candidate
@@ -843,7 +901,12 @@ std::vector<TaskToPin> WorkspaceHost::ToPin(const Views::ShownWorkspace& _shown,
     return {};
   }
   // The workspace goes first: without it no task is found. With it something is stated also when every task is finished.
+  // The description of your machines goes with it: where work runs is decided from it, also while the devices are apart.
   std::vector<TaskToPin> pinned{{.task = workspaces.front(), .objects = {workspaces.begin(), workspaces.end()}}};
+  if (const auto machines = MachinesObject(workspaces))
+  {
+    pinned.front().objects.insert(*machines);
+  }
   for (const Views::ShownTask& task : _shown.tasks)
   {
     if (task.isFinished)
@@ -1165,6 +1228,10 @@ void WorkspaceHost::Gather() noexcept
                                                           const ReadObjectState* state = m_reader.StateOf(_object);
                                                           return state != nullptr && state->isRead;
                                                         });
+  if (const auto machines = MachinesObject(workspaces))
+  {
+    wanted.insert_or_assign(*machines, ReadContent::Yes);
+  }
   shown.isLoaded = m_shown.isLoaded || (m_isListed && m_devices && isEveryCandidateRead && isEveryBodyRead);
   if (shown.isLoaded)
   {
@@ -1203,6 +1270,166 @@ void WorkspaceHost::Gather() noexcept
       AskSyncOf(object);
     }
   }
+  GatherPlacement(workspaces);
+  WriteLatencies();
+}
+
+// ── Where work runs ──
+
+std::optional<Crypto::Hash256> WorkspaceHost::MachinesObject(std::span<const Crypto::Hash256> _workspaces) const noexcept
+{
+  // One that a workspace names, the workspace that is written to first. Where that names none another may.
+  for (const Crypto::Hash256& workspace : _workspaces)
+  {
+    if (const auto machines = WorkspaceCore::MachinesObjectOf(*m_reader.DocumentOf(workspace)))
+    {
+      return machines;
+    }
+  }
+  return std::nullopt;
+}
+
+void WorkspaceHost::GatherPlacement(std::span<const Crypto::Hash256> _workspaces) noexcept
+{
+  PlacementKnowledge knowledge;
+  const Encoding::KnownDevice* const self = ThisDevice();
+  if (self != nullptr && m_isListed)
+  {
+    const auto machines = MachinesObject(_workspaces);
+    knowledge.choices = _workspaces.empty() ? KnowledgeState::None : KnowledgeState::Read;
+    for (const Crypto::Hash256& candidate : m_candidates)
+    {
+      // One whose maker does not count is no workspace, however little of it can be read.
+      const ReadObjectState* const state = m_reader.StateOf(candidate);
+      if (state == nullptr || !state->isRead)
+      {
+        knowledge.choices = KnowledgeState::NotReadYet;
+        break;
+      }
+      if (IsMadeByYourHands(candidate) && StateOf(candidate) != KnowledgeState::Read)
+      {
+        knowledge.choices = KnowledgeState::NotWhole;
+      }
+    }
+    if (!machines)
+    {
+      knowledge.machines = knowledge.choices == KnowledgeState::Read ? KnowledgeState::None : knowledge.choices;
+    }
+    else
+    {
+      knowledge.machines = StateOf(*machines);
+      const ReadObjectState* const state = m_reader.StateOf(*machines);
+      if (knowledge.machines == KnowledgeState::Read &&
+          (!IsMadeByYourHands(*machines) || !state->creation || state->creation->objectType != WorkspaceCore::MACHINES_OBJECT_TYPE))
+      {
+        knowledge.machines = KnowledgeState::None; // the workspace names something else
+      }
+    }
+    if (machines && m_devices && knowledge.machines == KnowledgeState::Read)
+    {
+      const WorkspaceCore::MergeDocument& description = *m_reader.DocumentOf(*machines);
+      for (const Encoding::KnownDevice& device : m_devices->devices)
+      {
+        if (!device.isRemoved)
+        {
+          knowledge.measured.emplace(device.device, WorkspaceCore::MeasurementsOf(description, self->device, device.device));
+        }
+      }
+      knowledge.energyHere = knowledge.measured[self->device].energy;
+    }
+    if (knowledge.choices == KnowledgeState::Read)
+    {
+      std::vector<const WorkspaceCore::MergeDocument*> documents;
+      std::ranges::transform(_workspaces, std::back_inserter(documents),
+                             [this](const Crypto::Hash256& _workspace) { return m_reader.DocumentOf(_workspace); });
+      AddChoices(documents, knowledge);
+    }
+  }
+  if (knowledge != m_placement)
+  {
+    m_placement = std::move(knowledge);
+    m_isPlacementNew = true;
+  }
+}
+
+std::optional<PlacementKnowledge> WorkspaceHost::TakePlacementKnowledge() noexcept
+{
+  return std::exchange(m_isPlacementNew, false) ? std::optional(m_placement) : std::nullopt;
+}
+
+void WorkspaceHost::DescribeMachines(WorkspaceCore::Edit _edit, const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  WithWorkspace(
+    [this, edit = std::move(_edit)](const Crypto::Hash256& _workspace)
+    {
+      m_descriptions.push_back(edit);
+      WriteDescriptions(_workspace);
+    });
+}
+
+void WorkspaceHost::ChooseMachine(const Crypto::Hash256& _object, const std::optional<Crypto::Hash256>& _machine,
+                                  const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  WithWorkspace(
+    [this, _object, _machine](const Crypto::Hash256& _workspace)
+    {
+      WorkspaceCore::Edit choice;
+      if (_machine && WorkspaceCore::ChooseMachine(choice, _object, *_machine))
+      {
+        Write(_workspace, std::move(choice), {});
+      }
+      // It is the only one from then on, in every workspace there is.
+      for (const Crypto::Hash256& workspace : Workspaces())
+      {
+        if ((workspace != _workspace || !_machine) && !WorkspaceCore::MachinesChosenFor(*m_reader.DocumentOf(workspace), _object).empty())
+        {
+          WorkspaceCore::Edit edit;
+          WorkspaceCore::LeaveToTheRanking(edit, _object);
+          Write(workspace, std::move(edit), {});
+        }
+      }
+    });
+}
+
+void WorkspaceHost::OnMeasuredLatencies(const std::map<Crypto::Hash256, std::uint64_t>& _latencies, const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  for (const auto& [device, latency] : _latencies)
+  {
+    m_latencies[device] = latency;
+  }
+  WriteLatencies();
+}
+
+void WorkspaceHost::WriteLatencies() noexcept
+{
+  if (m_placement.machines != KnowledgeState::Read)
+  {
+    return; // it is tried again with whatever is read next
+  }
+  const std::uint64_t now = m_calls.Now().monotonicNanoseconds;
+  const Crypto::Hash256 self = ThisDevice()->device;
+  WorkspaceCore::Edit edit;
+  bool isAny = false;
+  for (const auto& [device, latency] : m_latencies)
+  {
+    const auto written = m_placement.measured.find(device);
+    if (written == m_placement.measured.end() || !WorkspaceCore::IsLatencyWorthWriting(written->second.latencyMicroseconds, latency) ||
+        m_latencyWrittenUntil[device] > now)
+    {
+      continue;
+    }
+    // Every version of the object stays, so a line that comes and goes does not write one each time.
+    m_latencyWrittenUntil[device] = now + LATENCY_PAUSE_NANOSECONDS;
+    isAny = WorkspaceCore::SetLatency(edit, self, device, latency) || isAny;
+  }
+  if (const auto machines = isAny ? MachinesObject(Workspaces()) : std::nullopt)
+  {
+    // Nobody asked for it, so nobody hears when it fails. The next one measured is written instead.
+    m_reader.Write(*machines, std::move(edit), [](PCode::Outcome /*outcome*/, std::uint32_t /*detail*/) {});
+  }
 }
 
 // ── What the person wants ──
@@ -1221,19 +1448,24 @@ void WorkspaceHost::SayRefused(PCode::Outcome _outcome, std::uint32_t _detail) n
   m_isDirty = true;
 }
 
-void WorkspaceHost::Create(const Encoding::CreateObject& _creation, ThenWith _then) noexcept
+void WorkspaceHost::Create(const Encoding::CreateObject& _creation, ThenWith _then, Then _otherwise) noexcept
 {
-  m_calls.AskBroker(Encoding::CommitCreation{.creation = _creation, .kept = {}},
-                    [this, then = std::move(_then)](std::optional<Encoding::RuntimeToBrokerAnswer>&& _answer)
-                    {
-                      const auto* created = DoneIn<Encoding::ObjectCreated>(_answer);
-                      if (created == nullptr || !created->change)
-                      {
-                        SayRefused(_answer ? _answer->outcome : PCode::Outcome::TimedOut, _answer ? _answer->detail : 0);
-                        return;
-                      }
-                      then(created->change->hash);
-                    });
+  m_calls.AskBroker(
+    Encoding::CommitCreation{.creation = _creation, .kept = {}},
+    [this, then = std::move(_then), otherwise = std::move(_otherwise)](std::optional<Encoding::RuntimeToBrokerAnswer>&& _answer)
+    {
+      const auto* created = DoneIn<Encoding::ObjectCreated>(_answer);
+      if (created == nullptr || !created->change)
+      {
+        SayRefused(_answer ? _answer->outcome : PCode::Outcome::TimedOut, _answer ? _answer->detail : 0);
+        if (otherwise)
+        {
+          otherwise();
+        }
+        return;
+      }
+      then(created->change->hash);
+    });
 }
 
 void WorkspaceHost::Write(const Crypto::Hash256& _object, WorkspaceCore::Edit _edit, Then _then) noexcept
@@ -1275,19 +1507,40 @@ void WorkspaceHost::WithWorkspace(ThenWith _then) noexcept
            m_candidates.insert(_workspace);
            m_reader.Open(_workspace, ReadContent::Yes);
            then(_workspace);
-           CreateMachines(_workspace);
+           WriteDescriptions(_workspace);
          });
 }
 
-void WorkspaceHost::CreateMachines(const Crypto::Hash256& _workspace) noexcept
+void WorkspaceHost::WriteDescriptions(const Crypto::Hash256& _workspace) noexcept
 {
+  const auto named = MachinesObject(Workspaces());
+  if (const auto machines = named ? named : m_madeMachines)
+  {
+    for (WorkspaceCore::Edit& edit : std::exchange(m_descriptions, {}))
+    {
+      Write(*machines, std::move(edit), {});
+    }
+    return;
+  }
+  if (std::exchange(m_isMakingMachines, true))
+  {
+    return; // a second one made beside it would hold what the first does not
+  }
   Create(
     {.mode = Encoding::MergeMode{}, .objectType = WorkspaceCore::MACHINES_OBJECT_TYPE, .owningTask = std::nullopt, .binding = std::nullopt},
     [this, _workspace](const Crypto::Hash256& _machines)
     {
+      m_isMakingMachines = false;
+      m_madeMachines = _machines;
+      WriteDescriptions(_workspace);
       WorkspaceCore::Edit listing;
       static_cast<void>(WorkspaceCore::SetMachinesObject(listing, _machines));
       Write(_workspace, std::move(listing), {});
+    },
+    [this]
+    {
+      m_isMakingMachines = false;
+      m_descriptions.clear(); // it was said that they were refused
     });
 }
 

@@ -139,6 +139,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Implied(_host.nodePlace, _host.role == DeviceRole::Node, [&_archive](auto& _place) { _archive.Enumerated(_place); });
   _archive.Flag(_host.isThisDevice);
   _archive.Flag(_host.isReachable);
+  _archive.Optional(_host.latencyMicroseconds, [&_archive](auto& _latency) { _archive.U64(_latency); });
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadKeptValue>& _read) noexcept

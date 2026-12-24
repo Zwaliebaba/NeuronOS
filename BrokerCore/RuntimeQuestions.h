@@ -5,10 +5,12 @@
 #pragma once
 
 #include "BrokerCore/ServingParts.h"
+#include "Crypto/Hash256.h"
 #include "Encoding/RuntimeBrokerCalls.h"
 #include "Ipc/CallEvent.h"
 
 #include <cstdint>
+#include <optional>
 
 namespace Neuron::BrokerCore
 {
@@ -27,6 +29,8 @@ public:
 
 private:
   void Say(Ipc::IncomingCallId _call, Encoding::RuntimeToBrokerAnswer&& _answer) noexcept;
+  /// There and back, in microseconds, while there is a session with that device.
+  [[nodiscard]] std::optional<std::uint64_t> LatencyTo(const Crypto::Hash256& _device) const noexcept;
   void Reject(Ipc::IncomingCallId _call, std::uint32_t _detail) noexcept;
 
   ServingParts& m_parts;

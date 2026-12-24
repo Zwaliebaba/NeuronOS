@@ -84,6 +84,11 @@ std::optional<Crypto::Hash256> ChosenMachineFor(const MergeDocument& _workspace,
   return machines.size() == 1 ? std::optional(machines.front()) : std::nullopt;
 }
 
+std::vector<Crypto::Hash256> ObjectsWithAChoice(const MergeDocument& _workspace) noexcept
+{
+  return HashesOf(_workspace, EntryKind::ChosenMachine);
+}
+
 bool SetRankingWeights(Edit& _edit, std::optional<Encoding::EnergyState> _energyHere, const Encoding::RankingWeights& _weights) noexcept
 {
   if (!AreWeights(_weights) || (_energyHere && !Encoding::IsEnergyState(std::to_underlying(*_energyHere))))

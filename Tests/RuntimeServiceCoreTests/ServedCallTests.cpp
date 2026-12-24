@@ -253,9 +253,10 @@ public:
       Rig rig(world);
       (void)Ask(rig, CallFor(TALLY, TALLY_INTERFACE, RECORD, First(rig), Bytes64(5)));
       rig.Run(300 * ONE_SECOND);
-      Assert::IsTrue(world.askedNeeds.size() >= 2, L"both a call and a kept write are ranked");
-      for (const Encoding::WorkNeeds& needs : world.askedNeeds)
+      Assert::IsTrue(world.askedRankings.size() >= 2, L"both a call and a kept write are ranked");
+      for (const Encoding::RankHosts& ranking : world.askedRankings)
       {
+        const Encoding::WorkNeeds& needs = ranking.needs;
         Assert::IsTrue(needs.isSensitive == asked && needs.isRegionLimited == Fact::No);
       }
     }

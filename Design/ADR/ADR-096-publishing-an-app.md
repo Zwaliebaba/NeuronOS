@@ -64,6 +64,13 @@ else, the publisher's number for the version, the components, each with a build 
 P-code, and the links ([ADR-097](ADR-097-starting-an-app.md)). There are at most 64 components, 4
 builds of each and 1024 links. The number is for people to read. Nothing is decided by it.
 
+**Each build says what a machine must have to run it**: kinds of hardware (1 GPU, at most 16, in order), and the
+most memory an instance may take. So whoever chooses a machine reads the manifest and no component. The
+memory is in the component too, and an app where the two differ does not start
+(`RuntimeServiceCore::CheckNeeds`). The hardware is in the manifest alone, because no component can use any
+yet, so nothing can be held against it. Added on 2026-12-24 with P31 in the first version of the format,
+since no app was published to anybody; not yet reviewed by the owner.
+
 **The version's content is the publication and the builds.** The first chunk is the publication: the
 manifest, the publisher's keys and signature where there is one, and the size of each build. The
 builds follow in the manifest's order, in pieces of 1 MiB, each build at most 15 MiB. A device that has

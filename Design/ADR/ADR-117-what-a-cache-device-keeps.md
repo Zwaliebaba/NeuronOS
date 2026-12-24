@@ -110,7 +110,9 @@ every device, since a home device answers the same question.
 
 - **Nothing is stated before the workspace was read**, however long that takes, and an empty list never is.
 - **The workspace itself comes first, as if it were a task.** Without it no task is found, and with it there is something to
-  state when every task is finished, so that old content still gives way.
+  state when every task is finished, so that old content still gives way. The description of your machines
+  ([ADR-094](ADR-094-how-placement-chooses-and-says-why.md)) goes with it, because placement reads it while the devices are apart.
+- **A home or cache device does all this with or without a screen.** A node does it only where it has one.
 - **After it come the unfinished tasks in the order in which the screen lists them**, by their words. Nothing on a device says when
   a task was last worked on, and this order a person can at least see: what stands last is the first that does not fit.
 - **A task's objects are** itself, its body, what the body owns and refers to, what may run for it, and its apps.
@@ -129,7 +131,6 @@ every device, since a home device answers the same question.
 
 ## What this leaves open
 
-- **A device without a screen pins nothing yet.** The runtime reads the workspace once a screen was there (ADR-107).
 - **A wrap in an epoch's own record counts though nobody opened it.** Whoever began the epoch, a device that may write the object,
   can put junk there and make a task look ready. The broker would have to name the epochs that it opened.
 - **A task whose key is missing says only that it is not ready.** The store names the missing keys, and the screen does not
