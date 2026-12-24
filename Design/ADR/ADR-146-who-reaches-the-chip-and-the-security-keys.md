@@ -93,7 +93,10 @@ five minutes, until one is answered. An honest first setup with two security key
 credentials, eight secrets for the locks, and the trial and signing at the end. It ends the process when the `Screen`
 ends.
 
-**It reads one record from the broker, always of one size.** There are three:
+**It reads one record from the broker, always of one size.** That is one message of its channel, 2,118 bytes, and its
+answer is one message of 1,391 (`Encoding/SecurityKeyRecords.h`). There is no call around them, so this process has no
+reader of calls, and nothing is allocated for either, so a secret stands only in bytes that are wiped. There are three
+asks:
 
 | Ask | The broker gives | It gives back |
 |---|---|---|
