@@ -36,6 +36,7 @@
 #include <winternl.h>
 
 #include <array>
+#include <bit>
 #include <charconv>
 #include <cstdint>
 #include <system_error>
@@ -367,7 +368,7 @@ HANDLE AwaitHandle(Port& _port)
     if (const auto* message = std::get_if<Neuron::Platform::MessageArrived>(&event))
     {
       std::uintptr_t value = 0;
-      return Parse(Text(message->bytes), value) ? reinterpret_cast<HANDLE>(value) : nullptr;
+      return Parse(Text(message->bytes), value) ? std::bit_cast<HANDLE>(value) : nullptr;
     }
   }
 }

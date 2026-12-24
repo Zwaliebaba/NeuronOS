@@ -55,7 +55,6 @@ constexpr DWORD CLIENT_RIGHTS =
 
 struct CloseHandleOf
 {
-  using pointer = HANDLE;
   void operator()(HANDLE _handle) const noexcept
   {
     CloseHandle(_handle);
