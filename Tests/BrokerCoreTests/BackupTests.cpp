@@ -1217,7 +1217,7 @@ public:
     Assert::IsTrue(note.locks.size() == 1 && note.locks[0].number != 0);
     const std::uint64_t number = note.locks[0].number; // the field's name changed with the fix, as the reviewer said to adapt
     note.locks.clear();
-    for (const std::uint8_t salt : {0x61, 0x62, 0x63, 0x64})
+    for (const std::uint8_t salt : {std::uint8_t{0x61}, std::uint8_t{0x62}, std::uint8_t{0x63}, std::uint8_t{0x64}})
     {
       note.locks.push_back(
         {.device = scene.house.devices[CENTER].name, .number = number, .record = LocksOf(scene, {Locked(scene, 0, secret, salt)})});
@@ -1781,7 +1781,7 @@ private:
     Assert::IsTrue(early.isReadOnly && early.lockRecordCount == 1 && early.devices.size() == 1 && early.devices[0].generation == 2);
 
     const Encoding::SignedRecord removal =
-      scene.house.RootEvent(Encoding::RemoveDevice{.device = scene.house.devices[CENTER].name, .cut = *cut, .heir = {}, .keeps = {}});
+      scene.house.RootEvent(Encoding::RemoveDevice{.device = scene.house.devices[CENTER].name, .cut = Held(cut), .heir = {}, .keeps = {}});
     const auto took = scene.machine.AskAsStore(NEWCOMER, Encoding::TakeKeyEvents{{removal}});
     Assert::IsTrue(took.outcome == Outcome::Done &&
                    ResultOf<Encoding::KeyEventsTaken>(took).verdicts.at(0) == Encoding::RecordVerdict::Taken);

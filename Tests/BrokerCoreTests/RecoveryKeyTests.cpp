@@ -336,7 +336,7 @@ public:
     Home home;
     Bytes key;
     std::vector<Hash256> epochs;
-    for (const std::uint8_t keyByte : {0x4B, 0x4C, 0x4D})
+    for (const std::uint8_t keyByte : {std::uint8_t{0x4B}, std::uint8_t{0x4C}, std::uint8_t{0x4D}})
     {
       epochs.push_back(home.EpochOfTheEdge(key, keyByte));
     }
@@ -601,7 +601,7 @@ public:
     }
     Assert::IsTrue(home.machine.RunUntil([&] { return requests[before].end && requests[before + 1].end; }));
     const auto kept = Held(Encoding::ReadToldLocks(home.Store().brokerValues.at(Encoding::KEPT_TOLD_LOCKS)));
-    const auto answer = Encoding::ReadPeerAnswer(requests[before + 1].end->answer);
+    const auto answer = Encoding::ReadPeerAnswer(Held(requests[before + 1].end).answer);
     Assert::IsTrue(kept.tellers.at(0).record == last || !answer || !std::holds_alternative<Encoding::PeerLocksTaken>(*answer),
                    L"the last telling was dropped, and the teller was told it was taken");
   }
