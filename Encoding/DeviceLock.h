@@ -19,6 +19,7 @@
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/EncodingFault.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -97,7 +98,7 @@ struct DeviceLockRecord
 [[nodiscard]] bool IsDeviceLockRecord(std::span<const std::uint8_t> _bytes) noexcept;
 
 /// The order the locks of a record are in.
-[[nodiscard]] bool IsLockBefore(const DeviceLock& _one, const DeviceLock& _other) noexcept;
+[[nodiscard]] bool IsDeviceLockBefore(const DeviceLock& _one, const DeviceLock& _other) noexcept;
 
 /// Locks `_recordKey` under `_secret`. The lock is bound to the machine, the kind, the salt and the detail: with another
 /// of any of them it does not open. Nothing when the detail is too long.
@@ -109,6 +110,16 @@ struct DeviceLockRecord
 /// False, with `_outRecordKey` all zeros, when `_secret` is not the lock's.
 [[nodiscard]] bool OpenDeviceLock(const Crypto::Hash256& _machine, const DeviceLock& _lock,
                                   std::span<const std::uint8_t, DEVICE_LOCK_SECRET_BYTES> _secret, RecordKey& _outRecordKey) noexcept;
+
+/// The secret of a stand-in's lock where nobody chose another: these bytes, which everybody knows. A lock made with
+/// them opens for whoever starts the machine, and a broker opens it by itself. That is the lock of a test, of the
+/// fixture tool, and of every machine until the locks of kinds 1 and 3 are built.
+[[nodiscard]] std::array<std::uint8_t, DEVICE_LOCK_SECRET_BYTES> StandInLockSecret() noexcept;
+
+/// Tries `_secret` against each lock of `_kind`, and against no other. False, with `_outRecordKey` all zeros, when none
+/// of them opens.
+[[nodiscard]] bool OpenDeviceLocks(const DeviceLockRecord& _record, DeviceLockKind _kind,
+                                   std::span<const std::uint8_t, DEVICE_LOCK_SECRET_BYTES> _secret, RecordKey& _outRecordKey) noexcept;
 
 /// Seals a machine's keys under `_recordKey`. `_locks` are the ways in, in any order.
 [[nodiscard]] std::optional<DeviceLockRecord> SealMachineKeys(const Crypto::Hash256& _machine, const MachineKeys& _keys,
@@ -126,5 +137,22 @@ struct DeviceLockRecord
 /// Nothing when the key is not the record's, when the record seals a machine's keys, when anything in the clear was
 /// changed, or when the sealed keys name another identity, device or certificate than the record does.
 [[nodiscard]] std::optional<DeviceKeys> OpenDeviceKeys(const DeviceLockRecord& _record, const RecordKey& _recordKey) noexcept;
+
+/// For a test and for the fixture tool, whose keys are public: the kept value of keys under one stand-in's lock that
+/// the secret everybody knows opens. The record key and the salt are the caller's, so that a fixture is the same bytes
+/// each time it is made.
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteUnderStandIn(const Crypto::Hash256& _machine,
+                                                                                        const DeviceKeys& _keys,
+                                                                                        const RecordKey& _recordKey,
+                                                                                        const Crypto::Hash256& _salt) noexcept;
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteUnderStandIn(const Crypto::Hash256& _machine,
+                                                                                        const MachineKeys& _keys,
+                                                                                        const RecordKey& _recordKey,
+                                                                                        const Crypto::Hash256& _salt) noexcept;
+
+/// For a test: the keys of a kept value as a store holds it, whether they lie open or under a stand-in's lock that the
+/// secret everybody knows opens.
+[[nodiscard]] std::optional<DeviceKeys> ReadKeptDeviceKeys(std::span<const std::uint8_t> _kept) noexcept;
+[[nodiscard]] std::optional<MachineKeys> ReadKeptMachineKeys(std::span<const std::uint8_t> _kept) noexcept;
 
 } // namespace Neuron::Encoding

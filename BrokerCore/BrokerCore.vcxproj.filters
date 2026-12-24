@@ -4,6 +4,7 @@
     <ClCompile Include="Introducing.cpp" />
     <ClCompile Include="Joiner.cpp" />
     <ClCompile Include="Joining.cpp" />
+    <ClCompile Include="KeyLock.cpp" />
     <ClCompile Include="LiftCarrier.cpp" />
     <ClCompile Include="MachineSigner.cpp" />
     <ClCompile Include="Recovering.cpp" />
@@ -61,6 +62,7 @@
     <ClInclude Include="Introducing.h" />
     <ClInclude Include="Joiner.h" />
     <ClInclude Include="Joining.h" />
+    <ClInclude Include="KeyLock.h" />
     <ClInclude Include="LiftCarrier.h" />
     <ClInclude Include="MachineSigner.h" />
     <ClInclude Include="PairingDesk.h" />

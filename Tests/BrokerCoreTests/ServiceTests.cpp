@@ -5,10 +5,12 @@
 #include "pch.h"
 #include "BrokerCore/CheckRunner.h"
 #include "BrokerCore/ServingParts.h"
+#include "Encoding/DeviceLock.h"
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Manifest.h"
 #include "Encoding/PeerMessages.h"
+#include "Tests/BrokerCoreTests/UnderLock.h"
 #include "Tests/BrokerCoreTests/Household.h"
 #include "Tests/BrokerCoreTests/Machine.h"
 
@@ -190,6 +192,54 @@ public:
   {
     Scene scene;
     scene.Store().brokerValues[Encoding::KEPT_DEVICE_KEYS].pop_back();
+    EndsWith(scene, "keys can't be read");
+  }
+
+  TEST_METHOD(KeysUnderTheLockOfATestAreOpenedAtTheStart)
+  {
+    // A device whose keys were never in the store in the clear (ADR-144). In this stage its lock is a stand-in's, which
+    // the broker opens by itself, and it says so.
+    Scene scene;
+    PutUnderLock(scene.Store());
+    const Bytes kept = scene.Store().brokerValues.at(Encoding::KEPT_DEVICE_KEYS);
+    scene.machine.Start();
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("The identity broker is ready. "); }),
+                   L"a device under a stand-in's lock did not start");
+    Assert::IsTrue(scene.machine.HasSaid("under the lock of a test"));
+    Assert::IsFalse(scene.machine.HasSaid("lie open in the store"));
+    Assert::IsTrue(scene.Store().brokerValues.at(Encoding::KEPT_DEVICE_KEYS) == kept, L"starting wrote the keys again");
+  }
+
+  TEST_METHOD(KeysUnderALockThatNothingOpens)
+  {
+    // Until a locked broker is built, a lock that does not open by itself ends the start. No key is drawn in its place.
+    Scene scene;
+    std::array<std::uint8_t, Encoding::DEVICE_LOCK_SECRET_BYTES> secret{};
+    secret.fill(0x5E);
+    PutUnderLock(scene.Store(), secret);
+    const Bytes kept = scene.Store().brokerValues.at(Encoding::KEPT_DEVICE_KEYS);
+    EndsWith(scene, "keys are locked");
+    Assert::IsTrue(scene.Store().brokerValues.at(Encoding::KEPT_DEVICE_KEYS) == kept);
+    Assert::IsFalse(scene.Store().brokerValues.contains(Encoding::KEPT_MACHINE_KEYS));
+  }
+
+  TEST_METHOD(ALockRecordThatDoesNotRead)
+  {
+    Scene scene;
+    PutUnderLock(scene.Store());
+    scene.Store().brokerValues[Encoding::KEPT_DEVICE_KEYS].pop_back();
+    EndsWith(scene, "lock on this machine's keys can't be read");
+  }
+
+  TEST_METHOD(ALockRecordThatSaysItIsAnotherDevice)
+  {
+    // What a locked broker reads of the device stands in the clear and under the seal: changed, the record does not open.
+    Scene scene;
+    PutUnderLock(scene.Store());
+    auto record = Encoding::ReadDeviceLockRecord(scene.Store().brokerValues.at(Encoding::KEPT_DEVICE_KEYS));
+    Assert::IsTrue(record.has_value());
+    record->device = scene.house.devices[CENTER].name;
+    scene.Store().brokerValues[Encoding::KEPT_DEVICE_KEYS] = *Encoding::WriteDeviceLockRecord(*record);
     EndsWith(scene, "keys can't be read");
   }
 

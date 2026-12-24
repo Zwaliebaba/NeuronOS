@@ -44,7 +44,7 @@ bytes.
   its own on the root security key, not from the one that signs. A lock will also hold that credential's ID and public key.
 - A lock of kind **stand-in (2)** is made under bytes a test or the fixture tool made up. **A broker makes or opens a
   stand-in lock only where its own device keys lie open in the store**, which is so for fixture keys and for nothing
-  else. A lock says its kind, the kind is bound into the lock, and a secret is tried only against locks of the kind
+  else. Since [ADR-144](ADR-144-unlocking-a-device.md) that is: or where the device's own lock is a stand-in's. A lock says its kind, the kind is bound into the lock, and a secret is tried only against locks of the kind
   it is said to be: a stand-in never passes for a security key's secret.
 - The key of a lock: HKDF with HMAC-BLAKE2b, extract with the salt over the secret, expand to 44 bytes (key and nonce
   of ChaCha20-Poly1305) with what the lock is bound to: a label used for nothing else, the identity, the recovery

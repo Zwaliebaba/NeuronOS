@@ -9,10 +9,12 @@
 #include "CppUnitTest.h"
 #include "Crypto/KeyWrap.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/DeviceLock.h"
 #include "Encoding/KnownMachines.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
+#include "Tests/BrokerCoreTests/UnderLock.h"
 #include "Tests/BrokerCoreTests/Household.h"
 #include "Tests/BrokerCoreTests/Machine.h"
 
@@ -267,6 +269,38 @@ struct Scene
 TEST_CLASS(JoinTests)
 {
 public:
+  TEST_METHOD(AMachineWhoseKeysAreUnderALockBecomesADeviceUnderTheSameLock)
+  {
+    // The keys the machine was added with were never in its store in the clear, and they are not after it has become a
+    // device either: the device's record is under the lock the machine's was under (ADR-144).
+    Scene scene;
+    StoreStandIn& store = scene.JoinerStore();
+    PutUnderLock(store);
+    const auto asMachine = Encoding::ReadDeviceLockRecord(store.brokerValues.at(Encoding::KEPT_MACHINE_KEYS));
+    Assert::IsTrue(asMachine.has_value());
+    scene.Start();
+    scene.Join(scene.approver, scene.Open());
+    const Encoding::CodeTyped typed = scene.Type(scene.Code());
+    Assert::IsTrue(scene.Confirm(Held(typed.admitted).confirmation));
+    const Hash256 device = scene.Add(Held(typed.admitted));
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }),
+                   L"the machine did not become a device");
+    Assert::AreEqual(BrokerCore::EXIT_RENEWED, Held(scene.machine.At(scene.joiner).exitStatus));
+    Assert::IsFalse(store.brokerValues.contains(Encoding::KEPT_MACHINE_KEYS));
+
+    const Bytes kept = store.brokerValues.at(Encoding::KEPT_DEVICE_KEYS);
+    const auto asDevice = Encoding::ReadDeviceLockRecord(kept);
+    Assert::IsTrue(asDevice.has_value(), L"the device's keys lie open in the store");
+    Assert::IsTrue(asDevice->locks == asMachine->locks && asDevice->machine == asMachine->machine && asDevice->machine == scene.own.Name());
+    Assert::IsTrue(asDevice->identity == scene.house.identity && asDevice->device == device);
+    const auto keys = Encoding::ReadKeptDeviceKeys(kept);
+    Assert::IsTrue(keys.has_value() && keys->device == device && keys->deviceKeys == std::vector{scene.own.Secret()});
+    for (const auto* secrets : {&keys->deviceKeys, &keys->workingKeys, &keys->unwrappingKeys})
+    {
+      Assert::IsTrue(std::ranges::search(kept, secrets->front().Bytes().first(16)).empty(), L"a secret stands in the store in the clear");
+    }
+  }
+
   TEST_METHOD(AMachineWithAnEmptyStoreJoinsByACodeAndSyncs)
   {
     Scene scene;
@@ -411,8 +445,10 @@ public:
     const Bytes before = scene.JoinerStore().brokerValues.at(Encoding::KEPT_MACHINE_KEYS);
     static_cast<void>(scene.Done<Encoding::NewKeysMade>(scene.joiner, Encoding::AskNewKeys{}));
     const Bytes after = scene.JoinerStore().brokerValues.at(Encoding::KEPT_MACHINE_KEYS);
-    const auto keys = Encoding::ReadMachineKeys(after);
+    // New keys are new secrets: they are under a lock, though the old ones lay open (ADR-144).
+    const auto keys = Encoding::ReadKeptMachineKeys(after);
     Assert::IsTrue(keys.has_value() && after != before, L"the store does not hold new keys for the machine");
+    Assert::IsTrue(Encoding::IsDeviceLockRecord(after), L"the new keys lie open in the store");
     Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }),
                    L"the broker goes on with the old keys");
     Assert::IsTrue(scene.machine.At(scene.joiner).exitStatus == BrokerCore::EXIT_RENEWED);

@@ -221,7 +221,8 @@ using IdentityResult = std::variant<EventPrepared, EventSubmitted, DeviceSuspend
 //
 // Until a screen is built, a development tool writes requests into a kept value of the broker's while the installation
 // is stopped, and the broker carries each out once when it starts, and keeps the answers (ADR-076). The broker looks at
-// the inbox only where its device keys lie open in the store, which is so for fixture keys and for nothing else.
+// the inbox only where its device keys lie open in the store or under a stand-in's lock (ADR-144), which is so for
+// fixture keys and for nothing else.
 
 inline constexpr Crypto::Hash256 KEPT_OWNER_INBOX{3};
 inline constexpr Crypto::Hash256 KEPT_OWNER_OUTBOX{4};

@@ -367,7 +367,9 @@ void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::str
   m_service->sessions.SetQuiet(m_service->restoring.IsReading());
   m_service->sessions.SetMachines(machines);
   m_service->backup.Start(machines);
-  Say("The identity broker is ready. This is a first-stage build: its keys are fixture keys that lie open in the store,");
+  Say(m_service->identity->lock.IsThere()
+        ? "The identity broker is ready. This is a first-stage build: its keys are under the lock of a test, which anybody opens,"
+        : "The identity broker is ready. This is a first-stage build: its keys are fixture keys that lie open in the store,");
   Say("and no independent expert has reviewed how objects and sessions are encrypted. Don't use it for real data.");
 }
 
@@ -385,18 +387,22 @@ void Broker::StartWithoutIdentity() noexcept
 {
   if (const auto kept = m_reader->TakeMachineKeys())
   {
-    BeginJoining(*kept);
+    BeginJoining(*kept, m_reader->TakeLock());
     return;
   }
   // The first start of this machine. Its keys are made durable before anyone is shown them: a machine that came back
   // with other keys would be another machine to whoever was told these.
+  //
+  // And they are never written open (ADR-144): the first thing the store is handed that holds a secret is the lock
+  // record. In this stage its one lock is a stand-in's, which the broker opens by itself.
   auto keys = DrawMachineKeys(m_port);
-  if (!keys)
+  auto lock = keys ? KeyLock::MakeStandIn(m_port, *keys) : std::nullopt;
+  if (!keys || !lock)
   {
     FailToStart("it has no keys and can make none");
     return;
   }
-  auto bytes = Encoding::WriteMachineKeys(*keys);
+  auto bytes = lock->Write(*keys);
   if (!bytes)
   {
     FailToStart("its keys could not be written");
@@ -417,7 +423,7 @@ void Broker::StartWithoutIdentity() noexcept
     return;
   }
   m_store->Call(std::move(*record), 256, Ipc::NO_DEADLINE,
-                [this, keys = std::move(*keys)](CallResult&& _result)
+                [this, keys = std::move(*keys), lock = std::make_shared<KeyLock>(std::move(*lock))](CallResult&& _result)
                 {
                   const auto* answered = std::get_if<std::vector<std::uint8_t>>(&_result);
                   const auto answer = answered != nullptr ? Encoding::ReadBrokerToStoreAnswer(*answered)
@@ -429,11 +435,11 @@ void Broker::StartWithoutIdentity() noexcept
                     FailToStart("the object store did not keep this machine's keys");
                     return;
                   }
-                  BeginJoining(keys);
+                  BeginJoining(keys, std::move(*lock)); // the one copy of the record key goes on from here
                 });
 }
 
-void Broker::BeginJoining(const Encoding::MachineKeys& _keys) noexcept
+void Broker::BeginJoining(const Encoding::MachineKeys& _keys, KeyLock&& _lock) noexcept
 {
   std::unique_ptr<MachineSigner> signer = MachineSigner::Open(_keys);
   if (signer == nullptr)
@@ -441,9 +447,12 @@ void Broker::BeginJoining(const Encoding::MachineKeys& _keys) noexcept
     FailToStart("this build does not sign with the machine's keys");
     return;
   }
-  m_joining = std::make_unique<Joining>(m_port, *m_gate, *m_store, std::move(signer), m_reader->Machines().machines);
+  const bool isLocked = _lock.IsThere();
+  m_joining = std::make_unique<Joining>(m_port, *m_gate, *m_store, std::move(signer), std::move(_lock), m_reader->Machines().machines);
   Say("The identity broker is ready, and this machine is no device of anyone's yet. It signs nothing and serves nothing");
-  Say("until it is added to an identity. This is a first-stage build: its keys lie open in the store.");
+  Say(isLocked
+        ? "until it is added to an identity. This is a first-stage build: its keys are under the lock of a test, which anybody opens."
+        : "until it is added to an identity. This is a first-stage build: its keys lie open in the store.");
 }
 
 void Broker::RefuseWithoutIdentity(Neighbor& _neighbor, const Ipc::CallArrived& _call) noexcept

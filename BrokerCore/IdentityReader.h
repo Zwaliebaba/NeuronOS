@@ -8,6 +8,7 @@
 // read, and the reader says so, with the machine's own keys where the store holds them.
 #pragma once
 
+#include "BrokerCore/KeyLock.h"
 #include "BrokerCore/LocalIdentity.h"
 #include "BrokerCore/Neighbor.h"
 #include "Crypto/Hash256.h"
@@ -24,6 +25,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -55,6 +57,8 @@ public:
   [[nodiscard]] bool HasNoDeviceKeys() const noexcept;
   /// Where it has none: the machine's own keys, if the store holds them. Once.
   [[nodiscard]] std::optional<Encoding::MachineKeys> TakeMachineKeys() noexcept;
+  /// And the lock they are kept under, or no lock where they lie open. Once.
+  [[nodiscard]] KeyLock TakeLock() noexcept;
 
 private:
   void ReadMachines() noexcept;
@@ -72,6 +76,9 @@ private:
   void FinishChain() noexcept;
 
   void Fail(std::string_view _reason) noexcept;
+  /// Takes the kept value of the machine's keys for the lock. False, after the reading has failed, where it holds a
+  /// lock record that can't be read or that nothing here opens.
+  [[nodiscard]] bool TakeForLock(std::span<const std::uint8_t> _kept) noexcept;
 
   /// Asks the store, and goes on with the result of the kind that was asked for. Anything else ends the reading.
   template <class Result, class Request, class Fn> void Ask(const Request& _request, Fn&& _goOn) noexcept;
@@ -80,6 +87,7 @@ private:
   Neighbor& m_store;
   OnRead m_onRead;
   std::optional<Encoding::DeviceKeys> m_keys;
+  KeyLock m_lock;
   Encoding::KnownMachines m_machines;
   std::optional<Encoding::RecoveryNote> m_recoveryNote;
   Encoding::DeviceAddresses m_addresses;

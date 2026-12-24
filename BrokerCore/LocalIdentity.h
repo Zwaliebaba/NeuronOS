@@ -10,6 +10,7 @@
 #include "BrokerCore/KeyLog.h"
 #include "BrokerCore/LogSyncs.h"
 #include "BrokerCore/Signer.h"
+#include "BrokerCore/KeyLock.h"
 #include "BrokerCore/TrustedClock.h"
 #include "BrokerCore/Unwrapper.h"
 #include "Crypto/Hash256.h"
@@ -88,7 +89,9 @@ struct LocalIdentity
   /// The device came back from a backup that is not judged yet, or not verified, and only reads (ADR-083): it asks and
   /// answers no other device, decides nothing and sends nothing. BrokerCore/Restoring.h sets it.
   bool isReadOnly = false;
-  bool hasFixtureKeys = false;          // its keys lie open in the store, which only fixture keys do (ADR-076)
+  /// Its keys lie open in the store, or under a lock that anybody opens, which only fixture keys do (ADR-076, ADR-144).
+  bool hasFixtureKeys = false;
+  KeyLock lock;                         // what the store keeps its keys under (BrokerCore/KeyLock.h)
   std::unique_ptr<Signer> signer;       // there once the identity has been read whole
   std::unique_ptr<Unwrapper> unwrapper; // and so is this
 };

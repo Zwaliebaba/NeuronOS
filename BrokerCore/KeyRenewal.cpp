@@ -115,7 +115,7 @@ struct Renewal
 
   _keys.certificate = name;
   _keys.workingKeys = std::move(secrets);
-  auto kept = Encoding::WriteDeviceKeys(_keys);
+  auto kept = identity.lock.Write(_keys); // under the lock the old ones were under, and its record key (ADR-144)
   auto credentials = Encoding::WriteCredentials({.items = {std::move(credential)}});
   if (!kept || !credentials)
   {
@@ -157,7 +157,7 @@ void RenewWorkingKeyIfLifted(ServingParts& _parts) noexcept
       const auto answer = Encoding::ReadBrokerToStoreAnswer(*bytes);
       const auto* read = answer && answer->results ? std::get_if<Encoding::KeptValueRead>(&*answer->results) : nullptr;
       auto keys = read != nullptr && read->bytes
-                    ? Encoding::ReadDeviceKeys(*read->bytes)
+                    ? _parts.identity.lock.ReadDeviceKeys(*read->bytes)
                     : std::expected<Encoding::DeviceKeys, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
       // Another lift may have come in since, and a suspension too: it is judged again as things stand now.
       auto renewal = keys && IsDue(_parts) ? Make(_parts, std::move(*keys)) : std::nullopt;

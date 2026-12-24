@@ -9,9 +9,11 @@
 #include "BrokerCore/SessionProofs.h"
 #include "BrokerCore/TakenMessages.h"
 #include "CppUnitTest.h"
+#include "Encoding/DeviceLock.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/PeerMessages.h"
+#include "Tests/BrokerCoreTests/UnderLock.h"
 #include "Tests/BrokerCoreTests/Books.h"
 #include "Tests/BrokerCoreTests/Household.h"
 #include "Tests/BrokerCoreTests/HouseholdIdentity.h"
@@ -119,6 +121,41 @@ struct Scene
 TEST_CLASS(LiftTests)
 {
 public:
+  TEST_METHOD(ANewWorkingKeyIsKeptUnderTheLockTheOldOneWasUnder)
+  {
+    // The lock record is written again when the working key is made anew, under the same record key and with the same
+    // ways in (ADR-144). Nothing of the new key is in the store in the clear.
+    Scene scene({CENTER, LAPTOP});
+    StoreStandIn& store = scene.machine.At(1).store;
+    PutUnderLock(store);
+    const Bytes keptBefore = store.brokerValues.at(Encoding::KEPT_DEVICE_KEYS);
+    scene.Start();
+    scene.Suspend();
+    static_cast<void>(scene.Lift());
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(1).exitStatus.has_value(); }),
+                   L"the lift did not reach the suspended device");
+    Assert::AreEqual(BrokerCore::EXIT_RENEWED, Held(scene.machine.At(1).exitStatus));
+
+    const Bytes keptAfter = store.brokerValues.at(Encoding::KEPT_DEVICE_KEYS);
+    Assert::IsTrue(Encoding::IsDeviceLockRecord(keptAfter) && keptAfter != keptBefore, L"the new key is not under the lock");
+    const auto before = Encoding::ReadDeviceLockRecord(keptBefore);
+    const auto after = Encoding::ReadDeviceLockRecord(keptAfter);
+    Assert::IsTrue(before.has_value() && after.has_value());
+    Assert::IsTrue(after->locks == before->locks && after->machine == before->machine && after->device == before->device);
+    Assert::IsFalse(after->certificate == before->certificate);
+    const auto keysBefore = Encoding::ReadKeptDeviceKeys(keptBefore);
+    const auto keysAfter = Encoding::ReadKeptDeviceKeys(keptAfter);
+    Assert::IsTrue(keysBefore.has_value() && keysAfter.has_value());
+    Assert::IsFalse(keysAfter->workingKeys == keysBefore->workingKeys);
+    Assert::IsTrue(keysAfter->deviceKeys == keysBefore->deviceKeys);
+    Assert::IsTrue(std::ranges::search(keptAfter, keysAfter->workingKeys.front().Bytes().first(16)).empty(),
+                   L"the new working key stands in the store in the clear");
+
+    // Started again, it serves under the new key.
+    scene.machine.At(1).isRestartAsked = true;
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.ReadyCount() == 3; }), L"it did not start under its new key");
+  }
+
   TEST_METHOD(ALiftReachesASuspendedDeviceThatNobodyTouches)
   {
     Scene scene({CENTER, LAPTOP});

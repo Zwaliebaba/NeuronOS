@@ -88,6 +88,29 @@ std::optional<Encoding::MachineKeys> IdentityReader::TakeMachineKeys() noexcept
   return std::exchange(m_machineKeys, std::nullopt);
 }
 
+KeyLock IdentityReader::TakeLock() noexcept
+{
+  return std::exchange(m_lock, KeyLock{});
+}
+
+bool IdentityReader::TakeForLock(std::span<const std::uint8_t> _kept) noexcept
+{
+  switch (m_lock.Take(_kept))
+  {
+  case KeyLock::Taken::Unreadable:
+    Fail("the lock on this machine's keys can't be read");
+    return false;
+  case KeyLock::Taken::Locked:
+    // Until a locked broker is built, this is where it ends: nothing here has the secret of such a lock.
+    Fail("this machine's keys are locked, and this build opens only the lock of a test");
+    return false;
+  case KeyLock::Taken::Open:
+  case KeyLock::Taken::Unlocked:
+    break;
+  }
+  return true;
+}
+
 void IdentityReader::ReadMachines() noexcept
 {
   Ask<Encoding::KeptValueRead>(Encoding::ReadKeptValue{Encoding::KEPT_KNOWN_MACHINES},
@@ -184,7 +207,11 @@ void IdentityReader::ReadMachineKeys() noexcept
                                {
                                  if (_read.bytes)
                                  {
-                                   auto keys = Encoding::ReadMachineKeys(*_read.bytes);
+                                   if (!TakeForLock(*_read.bytes))
+                                   {
+                                     return;
+                                   }
+                                   auto keys = m_lock.ReadMachineKeys(*_read.bytes);
                                    Crypto::SecureWipe(_read.bytes->data(), _read.bytes->size());
                                    if (!keys)
                                    {
@@ -209,7 +236,11 @@ void IdentityReader::ReadKeys() noexcept
                                    ReadMachineKeys();
                                    return;
                                  }
-                                 auto keys = Encoding::ReadDeviceKeys(*_read.bytes);
+                                 if (!TakeForLock(*_read.bytes))
+                                 {
+                                   return;
+                                 }
+                                 auto keys = m_lock.ReadDeviceKeys(*_read.bytes);
                                  Crypto::SecureWipe(_read.bytes->data(), _read.bytes->size());
                                  if (!keys)
                                  {
@@ -359,7 +390,8 @@ void IdentityReader::SettleLog() noexcept
 
   std::string_view reason;
   m_identity->signer = m_keys ? Signer::Open(*m_keys, m_identity->log, reason) : nullptr;
-  m_identity->hasFixtureKeys = m_keys && m_keys->sealing == Encoding::KeySealing::Open;
+  m_identity->hasFixtureKeys = m_keys && (m_lock.IsThere() ? m_lock.IsStandIn() : m_keys->sealing == Encoding::KeySealing::Open);
+  m_identity->lock = std::move(m_lock);
   m_identity->unwrapper = m_keys && m_identity->signer ? Unwrapper::Open(*m_keys, m_identity->log, reason) : nullptr;
   m_keys.reset();
   if (m_identity->signer == nullptr || m_identity->unwrapper == nullptr)

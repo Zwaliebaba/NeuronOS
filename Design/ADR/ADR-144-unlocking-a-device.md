@@ -3,8 +3,8 @@
 **Status:** design only, second version. The owner asked for it on 2026-12-24 and chose what a locked device may still
 do (D20 in the build plan): it receives and stores what is encrypted, and reads nothing and runs nothing. Everything
 else here is a proposal of this ADR. An attack review did not pass the first version and passed this one as a design
-([What the review changed](#what-the-review-changed)). **Nothing is built, nothing was run on
-a TPM, and the code needs a review of its own.** Package P61 builds it.
+([What the review changed](#what-the-review-changed)). **Nothing was run on a TPM, and the code needs a review of
+its own.** Package P61 builds it, and how far it has come is in [What is built](#what-is-built).
 
 ## Context
 
@@ -90,8 +90,9 @@ the chip keys.
 
 ### What the secret opens
 
-The device's secrets are kept as one sealed record, the **lock record**, in place of the open one
-(`Encoding/DeviceKeys.h`, sealing *Locked*, 2). Sealed in it are:
+The device's secrets are kept as one sealed record, the **lock record**, in place of the open one. It is a record of
+its own (`Encoding/DeviceLock.h`), which begins with version 3 where the open records begin with 2 and 1, so that
+neither is ever read as the other. Sealed in it are:
 
 - the secrets of the working key, and of every key or half of a key that the device holds in software: today all of
   them, after P36 the ML-KEM half beside the unwrapping key and what the hedging and keeping keys are derived from
@@ -309,7 +310,9 @@ test** (`Tests/SystemTests/SealedStoreTests.cpp`, `AStoreKeepsNothingThatTheList
 both stores of the demonstrator as the disk has them, and fails when a store keeps a kind of item, an entry or a kept
 value that the test's list does not name with what it shows. Of the broker's own values the disk also shows the time
 floor, the machines it knows and serves, the backup's book, and for each lock of the recovery key its root key and
-salt. The one secret that the test still finds open is the fixture's device keys, which the lock record takes away.
+salt. Of a machine's keys the disk shows the lock record: which machine it is, the identity, the device and the
+certificate, and the kind and salt of each lock. The same test opens the lock records of the two fixture devices,
+whose lock is a stand-in's, and searches everything both stores wrote for each secret key: none is there.
 Sealing more of it under a key from the lock record is possible and is a later decision.
 
 ## What it rests on, and has not been tried
@@ -400,6 +403,29 @@ Microsoft's documentation, read on 2026-12-24. Nine and a half years is half a m
 - On the owner's machine: the six points above, then kinds 1 and 3 on its chip, and kind 2 once there are security
   keys.
 
+## What is built
+
+On the branch of P61, not on main, built with g++ on Linux alone and not yet reviewed:
+
+- **The lock record and its locks** (`Encoding/DeviceLock.h`), as [What the secret opens](#what-the-secret-opens)
+  has them, with a fuzz target and tests of what it refuses. A lock holds a *detail* of up to 512 bytes, which its
+  kind writes and which is bound into the lock: the point of a lock of kind 1, the credential of one of kind 2.
+  The locks are not under the record's seal: a lock that was changed does not open, and one that was added needs the
+  record key.
+- **The broker keeps keys under it** (`BrokerCore/KeyLock.h`). Keys that a broker draws, at a machine's first start
+  and when it is asked for new ones, are written as a lock record and never open. The record is written again under
+  the same record key and the same locks when the machine becomes a device and when its working key is made anew. A
+  broker that has a lock reads no open record.
+- **In this stage the one lock that is made is a stand-in's, under a secret that everybody knows, and the broker
+  opens it by itself at its start.** So no secret key is in a store's file in the clear, and nothing is protected from
+  whoever has the machine. Nobody is asked for a PIN yet, a device does not start locked, and a lock of any other
+  kind ends the broker's start. Those are the next steps.
+- **A store whose keys lie open is left as it was found**: its broker has no lock and writes its keys back open. That
+  is the store of a unit test. The fixture tool writes lock records, with a stand-in's lock. This way in has to go
+  before a real identity is made.
+- **A stand-in for the recovery key's secret and the owner's inbox are taken where the device's keys lie open or its
+  own lock has a stand-in's way in** ([below](#what-p61-takes-from-the-lists)), which in this stage is every device.
+
 ## What P61 takes from the lists
 
 Package P61. Broker kept value 15 (the standing key and its certificates), `PeerKind` 8 (`Locked`), `HashKind` 62 to
@@ -411,7 +437,8 @@ key. P61 keeps the lock record, the states, the `Locked` peer and the lock page.
 
 **P61 also changes one sentence of ADR-136.** A stand-in lock of the recovery key may be made or opened only "where
 its own device keys lie open in the store". With the lock record nothing lies open, so the condition becomes: only
-where the device's own lock is of kind 4.
+where the device's own lock is of kind 4. The same holds for the owner's inbox (ADR-076). As built, a lock with any
+way in of kind 4 counts, since one such way in protects nothing.
 
 ## What the review changed
 

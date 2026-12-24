@@ -108,7 +108,7 @@ struct OpenKeys
 [[nodiscard]] bool SealInto(DeviceLockRecord& _record, const RecordKey& _recordKey, std::vector<std::uint8_t>& _open,
                             std::vector<DeviceLock> _locks) noexcept
 {
-  std::ranges::sort(_locks, IsLockBefore);
+  std::ranges::sort(_locks, IsDeviceLockBefore);
   _record.locks = std::move(_locks);
   _record.sealed.assign(_open.size() + Crypto::CONTENT_TAG_BYTES, std::uint8_t{0});
   const Crypto::WriterKey key{_recordKey, LabelOf(RECORD_LABEL), _record.machine};
@@ -180,7 +180,7 @@ bool IsDeviceLockRecord(std::span<const std::uint8_t> _bytes) noexcept
   return _bytes.size() >= 2 && _bytes[0] == (DEVICE_LOCK_VERSION & 0xFFu) && _bytes[1] == (DEVICE_LOCK_VERSION >> 8u);
 }
 
-bool IsLockBefore(const DeviceLock& _one, const DeviceLock& _other) noexcept
+bool IsDeviceLockBefore(const DeviceLock& _one, const DeviceLock& _other) noexcept
 {
   return std::tie(_one.kind, _one.salt) < std::tie(_other.kind, _other.salt);
 }
@@ -226,6 +226,29 @@ bool OpenDeviceLock(const Crypto::Hash256& _machine, const DeviceLock& _lock,
   }
   const Crypto::WriterKey key{lockKey, LabelOf(LOCK_LABEL), _machine};
   return key.Open(AssociatedOf(binding, _lock.detail), _lock.sealedKey, recordKey); // which leaves zeros when it fails
+}
+
+std::array<std::uint8_t, DEVICE_LOCK_SECRET_BYTES> StandInLockSecret() noexcept
+{
+  constexpr std::string_view SECRET = "NeuronCore stand-in lock secret1";
+  static_assert(SECRET.size() == DEVICE_LOCK_SECRET_BYTES);
+  std::array<std::uint8_t, DEVICE_LOCK_SECRET_BYTES> secret{};
+  std::ranges::copy(SECRET, secret.begin());
+  return secret;
+}
+
+bool OpenDeviceLocks(const DeviceLockRecord& _record, DeviceLockKind _kind, std::span<const std::uint8_t, DEVICE_LOCK_SECRET_BYTES> _secret,
+                     RecordKey& _outRecordKey) noexcept
+{
+  for (const DeviceLock& lock : _record.locks)
+  {
+    if (lock.kind == _kind && OpenDeviceLock(_record.machine, lock, _secret, _outRecordKey))
+    {
+      return true;
+    }
+  }
+  std::ranges::fill(_outRecordKey.Fill(), std::uint8_t{0});
+  return false;
 }
 
 std::optional<DeviceLockRecord> SealMachineKeys(const Crypto::Hash256& _machine, const MachineKeys& _keys, const RecordKey& _recordKey,
@@ -299,6 +322,73 @@ std::optional<DeviceKeys> OpenDeviceKeys(const DeviceLockRecord& _record, const 
     return std::nullopt;
   }
   return std::move(*keys);
+}
+
+namespace
+{
+
+template <class Keys, class Seal>
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault>
+WriteUnderStandInWith(const Crypto::Hash256& _machine, const Keys& _keys, const RecordKey& _recordKey, const Crypto::Hash256& _salt,
+                      Seal _seal) noexcept
+{
+  auto lock = MakeDeviceLock(_machine, DeviceLockKind::StandIn, _salt, {}, StandInLockSecret(), _recordKey);
+  if (!lock)
+  {
+    return std::unexpected(EncodingFault::Contradiction);
+  }
+  std::vector<DeviceLock> locks;
+  locks.push_back(std::move(*lock));
+  const auto record = _seal(_machine, _keys, _recordKey, std::move(locks));
+  return record ? WriteDeviceLockRecord(*record) : std::unexpected(EncodingFault::Contradiction);
+}
+
+} // namespace
+
+std::expected<std::vector<std::uint8_t>, EncodingFault> WriteUnderStandIn(const Crypto::Hash256& _machine, const DeviceKeys& _keys,
+                                                                          const RecordKey& _recordKey,
+                                                                          const Crypto::Hash256& _salt) noexcept
+{
+  return WriteUnderStandInWith(_machine, _keys, _recordKey, _salt, SealDeviceKeys);
+}
+
+std::expected<std::vector<std::uint8_t>, EncodingFault> WriteUnderStandIn(const Crypto::Hash256& _machine, const MachineKeys& _keys,
+                                                                          const RecordKey& _recordKey,
+                                                                          const Crypto::Hash256& _salt) noexcept
+{
+  return WriteUnderStandInWith(_machine, _keys, _recordKey, _salt, SealMachineKeys);
+}
+
+std::optional<DeviceKeys> ReadKeptDeviceKeys(std::span<const std::uint8_t> _kept) noexcept
+{
+  if (!IsDeviceLockRecord(_kept))
+  {
+    auto keys = ReadDeviceKeys(_kept);
+    return keys ? std::optional<DeviceKeys>(std::move(*keys)) : std::nullopt;
+  }
+  const auto record = ReadDeviceLockRecord(_kept);
+  RecordKey recordKey;
+  if (!record || !OpenDeviceLocks(*record, DeviceLockKind::StandIn, StandInLockSecret(), recordKey))
+  {
+    return std::nullopt;
+  }
+  return OpenDeviceKeys(*record, recordKey);
+}
+
+std::optional<MachineKeys> ReadKeptMachineKeys(std::span<const std::uint8_t> _kept) noexcept
+{
+  if (!IsDeviceLockRecord(_kept))
+  {
+    auto keys = ReadMachineKeys(_kept);
+    return keys ? std::optional<MachineKeys>(std::move(*keys)) : std::nullopt;
+  }
+  const auto record = ReadDeviceLockRecord(_kept);
+  RecordKey recordKey;
+  if (!record || !OpenDeviceLocks(*record, DeviceLockKind::StandIn, StandInLockSecret(), recordKey))
+  {
+    return std::nullopt;
+  }
+  return OpenMachineKeys(*record, recordKey);
 }
 
 } // namespace Neuron::Encoding

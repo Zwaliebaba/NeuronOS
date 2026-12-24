@@ -383,7 +383,7 @@ public:
       MACHINE, KeysOfDevice(), key,
       {Locked(DeviceLockKind::StandIn, {}, Name(0x31)), Locked(DeviceLockKind::StandIn), Locked(DeviceLockKind::ByItself)});
     Assert::IsTrue(record.has_value());
-    Assert::IsTrue(record->locks.size() == 3 && std::ranges::is_sorted(record->locks, Encoding::IsLockBefore));
+    Assert::IsTrue(record->locks.size() == 3 && std::ranges::is_sorted(record->locks, Encoding::IsDeviceLockBefore));
     Assert::IsTrue(record->locks.front().kind == DeviceLockKind::ByItself);
 
     Assert::IsFalse(Encoding::SealDeviceKeys(MACHINE, KeysOfDevice(), key, {}).has_value(), L"sealed with no way in");

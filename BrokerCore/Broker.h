@@ -9,8 +9,8 @@
 // On a machine that is no device of anyone's yet the store holds no device keys. Then the broker starts without an
 // identity (BrokerCore/Joining.h; ADR-125): it serves nothing, and does the one thing that makes the machine a device.
 //
-// IN THE FIRST STAGE the keys are fixture keys that lie open in the object store, and an epoch is a stub, so nothing that is
-// stored is encrypted. The broker says so on the console each time it starts.
+// IN THE FIRST STAGE the keys are fixture keys that lie open in the object store, or keys of its own under a lock that
+// anybody opens (BrokerCore/KeyLock.h; ADR-144). The broker says so on the console each time it starts.
 #pragma once
 
 #include "BrokerCore/Backup.h"
@@ -102,7 +102,7 @@ private:
   void TakeChannel(const Platform::ChannelHandedIn& _handed) noexcept;
   void OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::string_view _reason) noexcept;
   void StartWithoutIdentity() noexcept;
-  void BeginJoining(const Encoding::MachineKeys& _keys) noexcept;
+  void BeginJoining(const Encoding::MachineKeys& _keys, KeyLock&& _lock) noexcept;
   void FailToStart(std::string_view _reason) noexcept;
   void RefuseWithoutIdentity(Neighbor& _neighbor, const Ipc::CallArrived& _call) noexcept;
   void RefuseWithoutIdentity(Neighbor& _neighbor, Ipc::IncomingCallId _call) noexcept;

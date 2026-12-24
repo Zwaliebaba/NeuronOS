@@ -47,8 +47,8 @@ public:
   using OnAnswer = std::function<void(Encoding::OwnerAnswer&&)>;
 
   /// All of them outlive this.
-  Joiner(Platform::Port& _port, Neighbor& _store, PeerSessions& _sessions, const TrustedClock& _clock,
-         const MachineSigner& _signer) noexcept;
+  Joiner(Platform::Port& _port, Neighbor& _store, PeerSessions& _sessions, const TrustedClock& _clock, const MachineSigner& _signer,
+         const KeyLock& _lock) noexcept;
 
   Joiner(const Joiner&) = delete;
   Joiner& operator=(const Joiner&) = delete;

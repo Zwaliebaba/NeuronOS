@@ -10,6 +10,7 @@
 #pragma once
 
 #include "BrokerCore/Joiner.h"
+#include "BrokerCore/KeyLock.h"
 #include "BrokerCore/MachineSigner.h"
 #include "BrokerCore/Neighbor.h"
 #include "BrokerCore/NodeHost.h"
@@ -36,7 +37,7 @@ inline constexpr std::uint64_t NEW_KEYS_END_NANOSECONDS = 100'000'000;
 struct Joining
 {
   /// The port and the gate outlive this.
-  Joining(Platform::Port& _port, Neighbor& _gate, Neighbor& _store, std::unique_ptr<MachineSigner>&& _signer,
+  Joining(Platform::Port& _port, Neighbor& _gate, Neighbor& _store, std::unique_ptr<MachineSigner>&& _signer, KeyLock&& _lock,
           std::span<const Encoding::KnownMachine> _machines) noexcept;
 
   Joining(const Joining&) = delete;
@@ -57,6 +58,8 @@ struct Joining
   Platform::Port& port;
   Neighbor& store;
   std::unique_ptr<MachineSigner> signer;
+  /// What the store keeps the machine's keys under, and will keep them under as a device's (BrokerCore/KeyLock.h).
+  KeyLock lock;
   /// The machine's own clock. It has no time floor: nothing that anyone signed has reached it.
   TrustedClock clock;
   PeerSessions sessions;

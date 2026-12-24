@@ -13,6 +13,7 @@
 #include "Encoding/Approval.h"
 #include "Encoding/Change.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/DeviceLock.h"
 #include "Encoding/EpochKey.h"
 #include "Encoding/EpochRecord.h"
 #include "Encoding/HostingDecision.h"
@@ -31,6 +32,7 @@
 
 #include <algorithm>
 #include <array>
+#include <expected>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -175,10 +177,13 @@ struct UnwrappingKey
 };
 static_assert(sizeof(Crypto::Hash256) == Crypto::XWING_SEED_BYTES);
 
+/// A device's keys as its broker keeps them: under a lock (ADR-144), and the lock is a stand-in's, which the broker
+/// opens by itself. The record key and the salt come from the seed like everything else, so nothing here is secret.
 [[nodiscard]] std::vector<std::uint8_t> DeviceKeysRecord(Builder& _builder, const Crypto::Hash256& _identity,
                                                          const Crypto::Hash256& _device, const Crypto::Hash256& _certificate,
                                                          const SignerKey& _deviceKey, const SignerKey& _workingKey,
-                                                         const UnwrappingKey& _unwrappingKey) noexcept
+                                                         const UnwrappingKey& _unwrappingKey, const Crypto::Hash256& _recordKey,
+                                                         const Crypto::Hash256& _salt) noexcept
 {
   Encoding::DeviceKeys keys;
   keys.identity = _identity;
@@ -187,7 +192,11 @@ static_assert(sizeof(Crypto::Hash256) == Crypto::XWING_SEED_BYTES);
   keys.deviceKeys.emplace_back(ED25519, _deviceKey.secret);
   keys.workingKeys.emplace_back(ED25519, _workingKey.secret);
   keys.unwrappingKeys.emplace_back(Crypto::WRAP_ALGORITHM_XWING, _unwrappingKey.seed);
-  return _builder.Take(Encoding::WriteDeviceKeys(keys));
+  Encoding::RecordKey recordKey;
+  std::ranges::copy(_recordKey, recordKey.Fill().begin());
+  const auto machine = Encoding::NameOf(_deviceKey.group);
+  return _builder.Take(machine ? Encoding::WriteUnderStandIn(*machine, keys, recordKey, _salt)
+                               : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(machine.error())));
 }
 
 /// What the caller is handed for each thing it imports: the console, a watch on the merge object, and the merge object
@@ -607,15 +616,19 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   // ── Each device's keys, which only its broker is shown ──
 
   const auto keepKeys = [&](Records& _store, const Crypto::Hash256& _device, const Crypto::Hash256& _certificate,
-                            const SignerKey& _deviceKey, const SignerKey& _workingKey, const UnwrappingKey& _unwrappingKey) noexcept
+                            const SignerKey& _deviceKey, const SignerKey& _workingKey, const UnwrappingKey& _unwrappingKey,
+                            std::string_view _recordKey, std::string_view _salt) noexcept
   {
-    builder.Commit({&_store}, {Encoding::KeptValueEntry{.service = Encoding::KeepingService::Broker,
-                                                        .name = Encoding::KEPT_DEVICE_KEYS,
-                                                        .value = DeviceKeysRecord(builder, names.identity, _device, _certificate,
-                                                                                  _deviceKey, _workingKey, _unwrappingKey)}});
+    builder.Commit({&_store},
+                   {Encoding::KeptValueEntry{.service = Encoding::KeepingService::Broker,
+                                             .name = Encoding::KEPT_DEVICE_KEYS,
+                                             .value = DeviceKeysRecord(builder, names.identity, _device, _certificate, _deviceKey,
+                                                                       _workingKey, _unwrappingKey, FixtureSecret(_input.seed, _recordKey),
+                                                                       FixtureSecret(_input.seed, _salt))}});
   };
-  keepKeys(center, names.centerDevice, names.centerCertificate, centerKey, centerWorking, centerUnwrapping);
-  keepKeys(edge, names.edgeDevice, names.edgeCertificate, edgeKey, edgeWorking, edgeUnwrapping);
+  keepKeys(center, names.centerDevice, names.centerCertificate, centerKey, centerWorking, centerUnwrapping, "center lock record key",
+           "center lock salt");
+  keepKeys(edge, names.edgeDevice, names.edgeCertificate, edgeKey, edgeWorking, edgeUnwrapping, "edge lock record key", "edge lock salt");
 
   // ── The recovery key's private half, locked once for each root key, on the home device (ADR-136) ──
   //

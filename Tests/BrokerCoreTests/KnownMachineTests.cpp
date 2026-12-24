@@ -10,6 +10,7 @@
 #include "BrokerCore/TakenMessages.h"
 #include "CppUnitTest.h"
 #include "Crypto/KeyWrap.h"
+#include "Encoding/DeviceLock.h"
 #include "Encoding/KnownMachines.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PeerMessages.h"
@@ -18,6 +19,7 @@
 #include "Tests/BrokerCoreTests/HouseholdIdentity.h"
 #include "Tests/BrokerCoreTests/Machine.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -351,8 +353,16 @@ public:
     scene.Start();
     Assert::IsTrue(store.brokerValues.contains(Encoding::KEPT_MACHINE_KEYS), L"its keys were shown before they were kept");
     const Bytes kept = store.brokerValues.at(Encoding::KEPT_MACHINE_KEYS);
-    const auto keys = Encoding::ReadMachineKeys(kept);
+    // Under a lock from the first write on (ADR-144): the store was never handed them in the clear.
+    Assert::IsTrue(Encoding::IsDeviceLockRecord(kept), L"the keys it drew lie open in the store");
+    Assert::IsFalse(Encoding::ReadMachineKeys(kept).has_value());
+    const auto keys = Encoding::ReadKeptMachineKeys(kept);
     Assert::IsTrue(keys.has_value() && keys->signingKeys.size() == 1 && keys->unwrappingKeys.size() == 1);
+    for (const auto* secrets : {&keys->signingKeys, &keys->unwrappingKeys})
+    {
+      const auto secret = secrets->front().Bytes();
+      Assert::IsTrue(std::ranges::search(kept, secret.first(16)).empty(), L"a secret key stands in what the store was handed");
+    }
     Assert::IsFalse(store.brokerValues.contains(Encoding::KEPT_DEVICE_KEYS));
     Assert::IsFalse(store.isBroken);
 

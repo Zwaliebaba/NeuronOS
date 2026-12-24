@@ -174,6 +174,7 @@
     <ClCompile Include="Introducing.cpp" />
     <ClCompile Include="Joiner.cpp" />
     <ClCompile Include="Joining.cpp" />
+    <ClCompile Include="KeyLock.cpp" />
     <ClCompile Include="KeyLog.cpp" />
     <ClCompile Include="KeyRenewal.cpp" />
     <ClCompile Include="LiftCarrier.cpp" />
@@ -209,6 +210,7 @@
     <ClInclude Include="Introducing.h" />
     <ClInclude Include="Joiner.h" />
     <ClInclude Include="Joining.h" />
+    <ClInclude Include="KeyLock.h" />
     <ClInclude Include="LiftCarrier.h" />
     <ClInclude Include="MachineSigner.h" />
     <ClInclude Include="PairingDesk.h" />

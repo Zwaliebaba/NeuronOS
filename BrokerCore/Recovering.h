@@ -51,7 +51,7 @@ public:
 
   /// All of them outlive this. The node host is told of the nodes, so that the sessions know them by their keys.
   Recovering(Platform::Port& _port, Neighbor& _store, PeerSessions& _sessions, NodeHost& _node, const TrustedClock& _clock,
-             const MachineSigner& _signer) noexcept;
+             const MachineSigner& _signer, const KeyLock& _lock) noexcept;
 
   Recovering(const Recovering&) = delete;
   Recovering& operator=(const Recovering&) = delete;

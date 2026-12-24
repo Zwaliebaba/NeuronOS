@@ -146,6 +146,7 @@
     <ClCompile Include="HeirTests.cpp" />
     <ClCompile Include="IntroductionTests.cpp" />
     <ClCompile Include="JoinTests.cpp" />
+    <ClCompile Include="KeyLockTests.cpp" />
     <ClCompile Include="KnownMachineTests.cpp" />
     <ClCompile Include="LifecycleTests.cpp" />
     <ClCompile Include="LiftTests.cpp" />
@@ -176,6 +177,7 @@
     <ClInclude Include="Machine.h" />
     <ClInclude Include="NodeStoreStandIn.h" />
     <ClInclude Include="StoreStandIn.h" />
+    <ClInclude Include="UnderLock.h" />
     <ClInclude Include="pch.h" />
   </ItemGroup>
   <ItemGroup>

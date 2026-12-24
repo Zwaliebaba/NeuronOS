@@ -8,6 +8,7 @@
 
 #include "Encoding/Chunk.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/DeviceLock.h"
 #include "Encoding/StartedPrograms.h"
 #include "RuntimeServiceCore/ContentSeal.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
@@ -41,9 +42,8 @@ constexpr std::size_t SOUGHT_BYTES = 48;
 /// What whoever takes the disk learns from one thing a store keeps (ADR-144, "What the store still shows").
 enum class Shown : std::uint8_t
 {
-  Nothing,  // sealed whole
-  Readable, // names, sizes, times, who signed: no content and no secret
-  Secret    // a secret that anybody reads. Only a fixture's keys may be here, and only until the lock record is built
+  Nothing, // sealed whole
+  Readable // names, sizes, times, who signed: no content and no secret
 };
 
 struct KeptThing
@@ -73,11 +73,11 @@ constexpr KeptThing KEPT_THINGS[] = {
   {"entry copy whole", Shown::Readable},
   {"entry chain signatures kept", Shown::Readable},
   {"entry forget intents", Shown::Readable},
-  {"broker 1 device keys", Shown::Secret},
+  {"broker 1 device keys", Shown::Readable}, // as a lock record: which machine and device, and the kind and salt of each lock
   {"broker 2 time floor", Shown::Readable},
   {"broker 3 owner inbox", Shown::Readable},
   {"broker 4 owner outbox", Shown::Readable},
-  {"broker 5 machine keys", Shown::Secret},
+  {"broker 5 machine keys", Shown::Readable}, // as a lock record
   {"broker 6 known machines", Shown::Readable},
   {"broker 7 served machines", Shown::Readable},
   {"broker 8 backup book", Shown::Readable},
@@ -252,6 +252,7 @@ public:
     Assert::IsTrue(pair.IsReconciled(), L"the demonstrator ran");
 
     std::set<std::string> found;
+    std::vector<Encoding::SigningSecret> secrets; // every secret key of the two machines
     for (const Side side : BOTH_SIDES)
     {
       for (const std::vector<std::uint8_t>& bytes : pair.StoreRecordsOf(side))
@@ -267,23 +268,49 @@ public:
         {
           const auto* kept = std::get_if<Encoding::KeptValueEntry>(&entry);
           found.insert(kept != nullptr ? NameOfKeptValue(*kept) : std::string(ENTRIES[entry.index()]));
+          // A machine's keys are kept as a lock record and as nothing else (ADR-144). The lock of these is a
+          // stand-in's, so the test can open it and learn which bytes must be nowhere.
+          if (kept != nullptr && kept->service == Encoding::KeepingService::Broker && kept->value &&
+              (kept->name == Encoding::KEPT_DEVICE_KEYS || kept->name == Encoding::KEPT_MACHINE_KEYS))
+          {
+            Assert::IsTrue(Encoding::IsDeviceLockRecord(*kept->value), L"a machine's keys lie open in its store");
+            if (const auto device = Encoding::ReadKeptDeviceKeys(*kept->value))
+            {
+              for (const auto* keys : {&device->deviceKeys, &device->workingKeys, &device->unwrappingKeys})
+              {
+                secrets.insert(secrets.end(), keys->begin(), keys->end());
+              }
+            }
+            else
+            {
+              const auto machine = Encoding::ReadKeptMachineKeys(*kept->value);
+              Assert::IsTrue(machine.has_value(), L"a lock record holds no keys that the test's secret opens");
+              secrets.insert(secrets.end(), machine->signingKeys.begin(), machine->signingKeys.end());
+              secrets.insert(secrets.end(), machine->unwrappingKeys.begin(), machine->unwrappingKeys.end());
+            }
+          }
         }
       }
     }
 
-    std::set<std::string> secrets;
     for (const std::string& name : found)
     {
-      const KeptThing* thing = FindKeptThing(name);
       const std::wstring wide(name.begin(), name.end());
-      Assert::IsTrue(thing != nullptr, (L"the store keeps a thing that no list says what it shows: " + wide).c_str());
-      if (thing->shown == Shown::Secret)
+      Assert::IsTrue(FindKeptThing(name) != nullptr, (L"the store keeps a thing that no list says what it shows: " + wide).c_str());
+    }
+    // No secret key of either machine is anywhere in what its store wrote, whatever the record around it is: the store
+    // is only ever added to, so a secret that was written open once would still be here.
+    Assert::IsTrue(secrets.size() >= 6, L"both devices have a device key, a working key and an unwrapping key");
+    for (const Side side : BOTH_SIDES)
+    {
+      for (const std::vector<std::uint8_t>& bytes : pair.StoreRecordsOf(side))
       {
-        secrets.insert(name);
+        for (const Encoding::SigningSecret& secret : secrets)
+        {
+          Assert::IsFalse(Holds(bytes, secret.Bytes().first(16)), L"a secret key lies open in a store");
+        }
       }
     }
-    // The fixture's keys, which lie open (ADR-050). The lock record of ADR-144 takes this away: then nothing is left here.
-    Assert::IsTrue(secrets == std::set<std::string>{"broker 1 device keys"}, L"a secret lies open in a store, or the known one is gone");
     for (const std::string_view expected : {"item chunk", "item manifest", "item epoch record", "entry change", "entry key event",
                                             "entry chain link", "broker 2 time floor", "runtime record"})
     {
