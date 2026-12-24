@@ -162,7 +162,7 @@ bool Recovering::IsAskedHere(const Encoding::BackupRequest& _request) noexcept
 {
   return std::holds_alternative<Encoding::AskBeginRecovery>(_request) || std::holds_alternative<Encoding::AskReadBackup>(_request) ||
          std::holds_alternative<Encoding::AskRecoveryState>(_request) || std::holds_alternative<Encoding::AskRecover>(_request) ||
-         std::holds_alternative<Encoding::AskContinueFromBackup>(_request);
+         std::holds_alternative<Encoding::AskContinueFromBackup>(_request) || std::holds_alternative<Encoding::AskStopRecovery>(_request);
 }
 
 bool Recovering::HasEnded() const noexcept
@@ -207,6 +207,13 @@ void Recovering::Ask(const Encoding::BackupRequest& _request, OnAnswer&& _onAnsw
   if (m_hasEnded || (m_attempt && m_attempt->stage == RecoveryStage::Adopting))
   {
     _onAnswer(std::holds_alternative<Encoding::AskRecoveryState>(_request) ? Done(State()) : Refused(Outcome::Busy, 0));
+    return;
+  }
+  if (std::holds_alternative<Encoding::AskStopRecovery>(_request))
+  {
+    m_sessions.SetSought(std::nullopt, {});
+    m_attempt.reset();
+    _onAnswer(Done(State()));
     return;
   }
   if (const auto* begin = std::get_if<Encoding::AskBeginRecovery>(&_request))

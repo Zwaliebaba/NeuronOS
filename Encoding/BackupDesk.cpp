@@ -59,6 +59,7 @@ template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackupState>& _state) noexcept
 {
+  DescribeName(_archive, _state.identity);
   DescribeNamedNodes(_archive, _state.nodes);
   _archive.Enumerated(_state.standing);
   _archive.Enumerated(_state.trouble);
@@ -189,6 +190,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskContinueFromBackup>& /*_asked*/) noexcept
 {
 }
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskStopRecovery>& /*_asked*/) noexcept {}
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<RecoveryBegun>& _begun) noexcept
 {

@@ -234,10 +234,17 @@ struct AskConfirmNode
   bool operator==(const AskConfirmNode&) const = default;
 };
 
+/// At a machine without an identity: ends a recovery that the person gave up.
+struct AskStopRecovery
+{
+  bool operator==(const AskStopRecovery&) const = default;
+};
+
 using BackupRequest =
   std::variant<AskServeMachine, AskStopServing, AskServed, AskNameNode, AskForgetNode, AskBackupState, AskBackUpNow, AskBeginRecovery,
                AskReadBackup, AskRecoveryState, AskRecover, AskContinueFromBackup, AskRecoveryKeyState, AskUnlockRecoveryKey,
-               AskLockRecoveryKey, AskForgetRecoveryKey, AskOpenIntroduction, AskTypeIntroductionCode, AskIntroduceNode, AskConfirmNode>;
+               AskLockRecoveryKey, AskForgetRecoveryKey, AskOpenIntroduction, AskTypeIntroductionCode, AskIntroduceNode, AskConfirmNode,
+               AskStopRecovery>;
 
 struct ServingChanged
 {
@@ -291,6 +298,7 @@ enum class BackupTrouble : std::uint8_t
 /// approval; it does not hold intents this device has served, what is running, or drafts.
 struct BackupState
 {
+  Crypto::Hash256 identity{};
   std::vector<NamedNode> nodes;
   BackupStanding standing = BackupStanding::NoNode;
   BackupTrouble trouble = BackupTrouble::None;
