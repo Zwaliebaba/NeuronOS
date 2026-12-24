@@ -266,7 +266,7 @@ struct WhatStops
   std::vector<Crypto::Hash256> tasks; // that become sensitive again
   std::vector<StoppingRun> runs;
   std::vector<StoppingAmount> amounts;
-  std::size_t unlistedCount = 0; // more than an answer has room for
+  std::size_t unlistedCount = 0; // there was no room for them, or their task is not on this device yet
 
   [[nodiscard]] bool IsNothing() const noexcept;
 
@@ -313,6 +313,10 @@ struct ShownWorkspace
 [[nodiscard]] const ShownTask* FindTask(const ShownWorkspace& _workspace, const Crypto::Hash256& _task) noexcept;
 /// How many of the root keys that count have no lock of the recovery key that this device knows of.
 [[nodiscard]] std::size_t RootKeysWithoutLock(const ShownWorkspace& _workspace) noexcept;
+/// The same of locks that this device made or opened itself: what another one brought may open nothing.
+[[nodiscard]] std::size_t RootKeysWithoutSureLock(const ShownWorkspace& _workspace) noexcept;
+/// What to say before that root key is replaced, where no other one is known to open the recovery key. Else empty.
+[[nodiscard]] std::string_view LastLockWords(const ShownWorkspace& _workspace, const Crypto::Hash256& _replaced) noexcept;
 [[nodiscard]] const ShownDevice* FindDevice(const ShownWorkspace& _workspace, const Crypto::Hash256& _device) noexcept;
 
 [[nodiscard]] const ShownApp* FindApp(const ShownWorkspace& _workspace, const Crypto::Hash256& _app) noexcept;

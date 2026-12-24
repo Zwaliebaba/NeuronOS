@@ -214,10 +214,17 @@ its place.
   there is no question.
 - **The new key is made first, and that changes nothing.** The question comes once it is there. *Not now* keeps the new key
   for another try until the runtime ends.
-- **The root key you keep signs**, and the replaced one only where it is the last.
+- **Another root key signs where one can be asked here**, and else the replaced one. The question says which.
+- **A warning says when no root key that stays has a sure lock of the recovery key**, on the page and in the question, and
+  what to do first. A lock that another device brought isn't sure. What this device doesn't know, it says.
+- **The question says that what the key signed elsewhere counts only if this device has heard of it**, such as the removal
+  of a stolen device ([ADR-033](ADR-033-frontiers-in-layers.md)), and to let your devices sync first.
+- **What a thief approved with the key is on the list like your own**, so the page says not to approve again what you don't
+  know.
 - **Afterwards each thing that stopped says so itself**: a task that it is sensitive again, an object on which node it
   stopped, with the button to approve it again and one to let it be. The page of the replaced key lists all of it, and says
-  that it is not finished while the recovery key has no lock for the new one.
+  that it is not finished while the recovery key has no lock for the new one
+  that this device made or opened, or while that isn't known here.
 
 ### Asking for a security key
 

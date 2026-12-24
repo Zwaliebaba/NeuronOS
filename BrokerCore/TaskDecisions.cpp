@@ -587,8 +587,8 @@ namespace
 {
 
 /// Whether what `_other` allows holds all that `_approval` does. Of money it holds only that some may be spent there: two
-/// amounts are two approvals, and each has its own.
-[[nodiscard]] bool IsAsMuch(const Encoding::Approval& _approval, const Encoding::Approval& _other) noexcept
+/// amounts are two approvals, and each has its own. One that ends sooner holds less, where `_isForAsLong`.
+[[nodiscard]] bool IsAsMuch(const Encoding::Approval& _approval, const Encoding::Approval& _other, bool _isForAsLong) noexcept
 {
   if (_approval.task != _other.task)
   {
@@ -605,7 +605,9 @@ namespace
   }
   const auto* hosting = std::get_if<Encoding::AllowHosting>(&_approval.body);
   const auto* other = std::get_if<Encoding::AllowHosting>(&_other.body);
-  return hosting != nullptr && other != nullptr && other->host == hosting->host && std::ranges::includes(other->objects, hosting->objects);
+  return hosting != nullptr && other != nullptr && other->host == hosting->host &&
+         (!_isForAsLong || other->expiresAtNanoseconds >= hosting->expiresAtNanoseconds) &&
+         std::ranges::includes(other->objects, hosting->objects);
 }
 
 } // namespace
@@ -620,11 +622,14 @@ void TaskDecisions::TellWhatRestsOn(const std::shared_ptr<Asked>& _asked, const 
       const auto isOfThem = [&](const Encoding::Approval& _approval)
       { return key ? _approval.approvedBy == *key : !std::ranges::contains(rootKeys, _approval.approvedBy); };
       bool isMissing = false;
-      const auto counts = [&isMissing](const std::expected<void, Refusal>& _checked)
+      const auto isUnjudged = [&isMissing](const std::expected<void, Refusal>& _checked)
       {
-        isMissing = isMissing || (!_checked && _checked.error() == Refusal::CreationMissing);
-        return _checked.has_value();
+        const bool is = !_checked && _checked.error() == Refusal::CreationMissing;
+        isMissing = isMissing || is;
+        return is;
       };
+      const auto counts = [&isUnjudged](const std::expected<void, Refusal>& _checked)
+      { return !isUnjudged(_checked) && _checked.has_value(); };
 
       std::multimap<Crypto::Hash256, const Encoding::Approval*> others; // that count, by their task
       for (const auto& [name, approval] : identity.credentials.Approvals())
@@ -637,13 +642,21 @@ void TaskDecisions::TellWhatRestsOn(const std::shared_ptr<Asked>& _asked, const 
       Encoding::WhatRestsOn resting;
       for (const auto& [name, approval] : identity.credentials.Approvals())
       {
-        if (!isOfThem(approval) || !counts(identity.authority.CountsButForItsKey(approval)))
+        if (!isOfThem(approval))
         {
           continue;
         }
+        if (const auto checked = identity.authority.CountsButForItsKey(approval); !counts(checked))
+        {
+          // Its task is not on this device yet. It may count, so it is counted and not named.
+          resting.approvalCount += isUnjudged(checked) ? 1 : 0;
+          continue;
+        }
         const auto [first, last] = others.equal_range(approval.task);
+        // Before the key goes, a shorter approval by the other one hides nothing. Afterwards one that you gave anew, for
+        // as long as you chose, is your answer.
         const bool isGivenElsewhere =
-          std::any_of(first, last, [&approval](const auto& _other) { return IsAsMuch(approval, *_other.second); });
+          std::any_of(first, last, [&](const auto& _other) { return IsAsMuch(approval, *_other.second, key.has_value()); });
         // The amount that a key still approves ends with it, whatever the other key approved beside it.
         const bool isAmount = std::holds_alternative<Encoding::AllowSpending>(approval.body);
         if (isGivenElsewhere && (!isAmount || !key))
@@ -662,27 +675,39 @@ void TaskDecisions::TellWhatRestsOn(const std::shared_ptr<Asked>& _asked, const 
         const Encoding::Approval* approval = _decision.approval ? identity.credentials.FindApproval(*_decision.approval) : nullptr;
         return approval != nullptr && isOfThem(*approval);
       };
-      std::set<std::pair<Crypto::Hash256, Crypto::Hash256>> hostedElsewhere; // the object and its host
+      std::map<std::pair<Crypto::Hash256, Crypto::Hash256>, std::uint64_t> hostedElsewhere; // the object and its host, until when
       for (const auto& [name, decision] : identity.credentials.HostingDecisions())
       {
         if (decision.approval && !goesByThem(decision) && counts(identity.authority.CheckHosting(decision)))
         {
-          hostedElsewhere.emplace(decision.object, decision.host);
+          std::uint64_t& until = hostedElsewhere[{decision.object, decision.host}];
+          until = std::max(until, decision.expiresAtNanoseconds);
         }
       }
       // A decision that was renewed in time is there twice, and is one thing that stops: the later one stands for both.
       std::map<std::pair<Crypto::Hash256, Crypto::Hash256>, std::pair<std::uint64_t, Crypto::Hash256>> stopping;
+      std::set<std::pair<Crypto::Hash256, Crypto::Hash256>> unjudged; // counted and not named, as above
       for (const auto& [name, decision] : identity.credentials.HostingDecisions())
       {
-        if (!goesByThem(decision) || hostedElsewhere.contains({decision.object, decision.host}) ||
-            !counts(identity.authority.CountsButForItsKey(decision)))
+        const auto elsewhere = hostedElsewhere.find({decision.object, decision.host});
+        const bool isHostedElsewhere = elsewhere != hostedElsewhere.end() && (!key || elsewhere->second >= decision.expiresAtNanoseconds);
+        if (!goesByThem(decision) || isHostedElsewhere)
         {
+          continue;
+        }
+        if (const auto checked = identity.authority.CountsButForItsKey(decision); !counts(checked))
+        {
+          if (isUnjudged(checked))
+          {
+            unjudged.emplace(decision.object, decision.host);
+          }
           continue;
         }
         auto& latest = stopping[{decision.object, decision.host}];
         latest = std::max(latest, {decision.expiresAtNanoseconds, name});
       }
-      resting.hostingCount = static_cast<std::uint32_t>(stopping.size());
+      std::erase_if(unjudged, [&stopping](const auto& _place) { return stopping.contains(_place); });
+      resting.hostingCount = static_cast<std::uint32_t>(stopping.size() + unjudged.size());
       for (const auto& [place, latest] : stopping)
       {
         const Encoding::HostingDecision* const decision = identity.credentials.FindHostingDecision(latest.second);

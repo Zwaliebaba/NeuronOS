@@ -85,7 +85,9 @@ more, and so waits for you. Both are judged by the same rules as an approval in 
 its root key is in force.
 
 - **What another key in force gives as well isn't on the list**, because it doesn't stop. An amount of money is on it all
-  the same while its key counts: two amounts are two approvals.
+  the same while its key counts: two amounts are two approvals. So is a hosting that the other key allows for a shorter
+  time.
+- **What can't be judged is counted and not named**, such as an approval whose task isn't on this device yet.
 - **It is what this device has heard of.** An approval that another device recorded lately may be missing.
 - An answer names 512 approvals and 4096 hostings at most, and says how many there are.
 - It reads and allows nothing. A withdrawal takes something off the list for good, as with any approval.

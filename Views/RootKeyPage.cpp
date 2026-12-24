@@ -79,9 +79,9 @@ constexpr std::size_t NAMED_MAX = 100;
        });
   if (_stops.unlistedCount != 0)
   {
-    y += _maker.Paragraph(Filled("And {} more that there is no room to list.", {std::to_string(_stops.unlistedCount)}), MARGIN, y, _width,
-                          BAD) +
-         8;
+    y +=
+      _maker.Paragraph(Filled("And {} more that can’t be listed here.", {std::to_string(_stops.unlistedCount)}), MARGIN, y, _width, BAD) +
+      8;
   }
   return y;
 }
@@ -150,11 +150,15 @@ std::int32_t WorkspaceView::DrawRootKey(ListMaker& _maker, const ShownWorkspace&
   {
     say("This key counts no more. Your other devices hear of it as they sync.", TEXT);
     section("NOT FINISHED YET");
-    const std::size_t lockless = RootKeysWithoutLock(_workspace);
+    const std::size_t lockless = RootKeysWithoutSureLock(_workspace);
+    if (!_workspace.recoveryKey)
+    {
+      say("Whether the new key has a lock of the recovery key is not known here. Look at a device that keeps all your work.", BAD);
+    }
     if (lockless != 0)
     {
-      say(Filled("The recovery key has no lock for {} of your root keys. With that key alone you can’t open your work after losing every "
-                 "device.",
+      say(Filled("This device made or opened no lock of the recovery key for {} of your root keys. With such a key alone you can’t be sure "
+                 "to open your work after losing every device.",
                  {std::to_string(lockless)}),
           BAD);
       ButtonRow row(_maker, MARGIN, y, _width);
@@ -164,10 +168,12 @@ std::int32_t WorkspaceView::DrawRootKey(ListMaker& _maker, const ShownWorkspace&
     const WhatStops& waiting = _workspace.waiting;
     if (!waiting.IsNothing())
     {
-      say("This stopped, and waits until you approve it again. It says so at its task too, where you can also let it be.", TEXT);
+      say("This stopped, and waits until you approve it again. It says so at its task too, where you can also let it be. If somebody else "
+          "may have had the old key, don’t approve again what you don’t know.",
+          TEXT);
       y = DrawWhatStops(_maker, _workspace, waiting, y, _width);
     }
-    if (lockless == 0 && waiting.IsNothing())
+    if (_workspace.recoveryKey && lockless == 0 && waiting.IsNothing())
     {
       say("Nothing that this device has heard of.", QUIET);
     }
@@ -176,11 +182,19 @@ std::int32_t WorkspaceView::DrawRootKey(ListMaker& _maker, const ShownWorkspace&
     return back.Below();
   }
 
-  say(
-    _workspace.rootKeys.size() > 1
-      ? "A new security key takes the place of this one, for good. You approve that with the root key you keep."
-      : "A new security key takes the place of this one, for good. It is the only root key you have left, so you approve it with this one.",
-    TEXT);
+  say("A new security key takes the place of this one, for good. You approve that with another root key where one can be asked here, and "
+      "else with this one. The question says which.",
+      TEXT);
+  if (const std::string_view warning = LastLockWords(_workspace, _rootKey); !warning.empty())
+  {
+    say(warning, BAD);
+    if (_workspace.recoveryKey)
+    {
+      ButtonRow row(_maker, MARGIN, y, _width);
+      row.Add({.control = Control::OpenRecoveryKeyPage}, "The recovery key");
+      y = row.Below();
+    }
+  }
   section("WHAT STOPS WITH IT");
   if (!_workspace.resting || _workspace.resting->rootKey != _rootKey)
   {

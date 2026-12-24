@@ -243,10 +243,39 @@ public:
                                    .body = Encoding::MarkNotSensitive{}});
     resting.approvalCount = 40;
     const auto many = Views::TextOfKeyEvent(Held(event), Named(90), SmallWorkspace(), &resting);
-    Assert::IsTrue(LinesOf(Held(many)).contains("And 13 more tasks") && LinesOf(Held(many)).contains("17 more things stop"));
+    Assert::IsTrue(LinesOf(Held(many)).contains("And 13 more tasks") && LinesOf(Held(many)).contains("17 more may stop"));
     const Encoding::WhatRestsOn none;
     Assert::IsTrue(
       LinesOf(Held(Views::TextOfKeyEvent(Held(event), Named(90), SmallWorkspace(), &none))).contains("Nothing that this device"));
+  }
+
+  /// Only the replaced key opens the recovery key. Where it is lost, nobody makes a lock for another one afterwards.
+  TEST_METHOD(ReplacingTheKeyWithTheOnlyLockSaysSo)
+  {
+    Encoding::KeyGroup added;
+    added.keys.push_back(
+      {.algorithm = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519), .bytes = std::vector<std::uint8_t>(32, 7)});
+    const auto event = Encoding::WriteKeyEvent(
+      {.restsOn = {Named(5)}, .hadSeen = {}, .body = Encoding::ReplaceRootKey{.removedKey = Named(91), .addedKey = added}});
+    Views::ShownWorkspace workspace = SmallWorkspace();
+    workspace.rootKeys = {Named(90), Named(91)};
+    workspace.recoveryKey = Encoding::RecoveryKeyState{};
+    workspace.recoveryKey->locks = {{.rootKey = Named(91), .salt = Named(1), .isOfRootKey = true, .ofDevice = {}}};
+    const Encoding::WhatRestsOn none;
+    Assert::IsTrue(LinesOf(Held(Views::TextOfKeyEvent(Held(event), Named(90), workspace, &none))).contains("recovery key"),
+                   L"the question hides that the way back after losing every device goes with this key");
+    // One that another device brought may open nothing. One that this device made is enough.
+    workspace.recoveryKey->locks.push_back({.rootKey = Named(90), .salt = Named(2), .isOfRootKey = true, .ofDevice = Named(2)});
+    const auto warns = [&](std::string_view _words)
+    { return LinesOf(Held(Views::TextOfKeyEvent(Held(event), Named(90), workspace, &none))).contains(_words); };
+    Assert::IsTrue(warns("lock it for the key you keep first"));
+    workspace.recoveryKey->locks.back().ofDevice.reset();
+    Assert::IsFalse(warns("recovery key"));
+    Assert::IsTrue(warns("a stolen device was removed"));
+    workspace.rootKeys = {Named(91)};
+    Assert::IsTrue(warns("Keep the old key until the new one has a lock"));
+    workspace.recoveryKey.reset();
+    Assert::IsTrue(warns("doesn’t know whether"));
   }
 
   TEST_METHOD(YesIsAPressAndItsReleaseOnTheButton)

@@ -62,6 +62,46 @@ std::size_t RootKeysWithoutLock(const ShownWorkspace& _workspace) noexcept
                           { return !std::ranges::contains(_workspace.recoveryKey->locks, _key, &Encoding::ShownLock::rootKey); }));
 }
 
+namespace
+{
+
+[[nodiscard]] bool HasSureLock(const Encoding::RecoveryKeyState& _state, const Crypto::Hash256& _rootKey) noexcept
+{
+  return std::ranges::any_of(_state.locks, [&](const Encoding::ShownLock& _lock) { return _lock.rootKey == _rootKey && !_lock.ofDevice; });
+}
+
+} // namespace
+
+std::size_t RootKeysWithoutSureLock(const ShownWorkspace& _workspace) noexcept
+{
+  return _workspace.recoveryKey ? static_cast<std::size_t>(std::ranges::count_if(_workspace.rootKeys, [&](const Crypto::Hash256& _key)
+                                                                                 { return !HasSureLock(*_workspace.recoveryKey, _key); }))
+                                : 0;
+}
+
+std::string_view LastLockWords(const ShownWorkspace& _workspace, const Crypto::Hash256& _replaced) noexcept
+{
+  if (!_workspace.recoveryKey)
+  {
+    return "This device doesn’t know whether a root key that you keep opens the recovery key. If only this one does and it is gone, your "
+           "work can’t be opened after you lost every device. Look at a device that keeps all your work first.";
+  }
+  const auto isKept = [&](const Crypto::Hash256& _key) { return _key != _replaced; };
+  if (std::ranges::any_of(_workspace.rootKeys,
+                          [&](const Crypto::Hash256& _key) { return isKept(_key) && HasSureLock(*_workspace.recoveryKey, _key); }))
+  {
+    return {};
+  }
+  if (std::ranges::none_of(_workspace.rootKeys, isKept))
+  {
+    return "Keep the old key until the new one has a lock of the recovery key. Until then no other one opens it, and without it your "
+           "work can’t be opened after you lost every device.";
+  }
+  return "No root key that you keep has a lock of the recovery key that this device made or opened. Without one, your work can’t be opened "
+         "after you lost every device, and nobody can make one later if this key is gone. Open the recovery key and lock it for the key "
+         "you keep first.";
+}
+
 std::int32_t WorkspaceView::DrawRecoveryKey(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept
 {
   std::int32_t y = MARGIN + _maker.Paragraph("The recovery key", MARGIN, MARGIN, _width, TITLE) + 8;

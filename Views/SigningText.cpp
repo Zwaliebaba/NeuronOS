@@ -267,7 +267,7 @@ void AddWhatStops(QuestionText& _text, const WhatStops& _stops, const ShownWorks
       });
   if (_stops.unlistedCount != 0)
   {
-    AddWarning(_text, Filled("{} more things stop that there was no room to list.", {std::to_string(_stops.unlistedCount)}));
+    AddWarning(_text, Filled("{} more may stop that can’t be listed here.", {std::to_string(_stops.unlistedCount)}));
   }
 }
 
@@ -383,6 +383,14 @@ AcceptedWords(const std::variant<Encoding::AcceptNothing, Encoding::AcceptEveryt
     _text.lines = {{.label = "This key stops counting", .text = LongWords(replace->removedKey)}};
     _text.approveLabel = "Replace it";
     const bool isKey = AddKeyLine(_text, "This key counts from now on", replace->addedKey);
+    if (const std::string_view warning = LastLockWords(_workspace, replace->removedKey); !warning.empty())
+    {
+      AddWarning(_text, std::string(warning));
+    }
+    // Whatever it signed that this event had not seen is void (Rules, ADR-033).
+    _text.lines.push_back({.label = "What it signed elsewhere",
+                           .text = "Counts only where this device has heard of it, also that a stolen device was removed. Let your devices "
+                                   "sync first."});
     AddWhatStops(_text, WhatStopsOf(*_resting), _workspace);
     return isKey;
   }

@@ -1425,7 +1425,7 @@ public:
     // The page says what is not finished: the lock for the new key, and the two that wait.
     desk.Await(Side::Center, "1 task is sensitive again");
     desk.Await(Side::Center, "1 object that a node may run by your approval");
-    desk.Await(Side::Center, "has no lock for 1 of your root keys");
+    desk.Await(Side::Center, "for 1 of your root keys");
     desk.pair.Simulation().RunFor(3 * SECOND);
     desk.Press(Side::Center, "Make the lock");
     desk.Press(Side::Center, "Open it with this key …"); // the one that stayed: the new one has none

@@ -731,14 +731,17 @@ public:
     // Afterwards the same page says what is not finished.
     seat.workspace.rootKeys = {Named(90), Named(92)};
     seat.workspace.newRootKey.reset();
-    Assert::IsTrue(TextIn(seat.Look()).contains("Nothing that this device has heard of"));
+    Assert::IsTrue(TextIn(seat.Look()).contains("is not known here"), L"what is not known is said to be done");
     seat.workspace.recoveryKey = Encoding::RecoveryKeyState{};
     seat.workspace.recoveryKey->locks = {
       {.rootKey = Named(90), .kind = Encoding::LockSecretKind::StandIn, .salt = Named(1), .isOfRootKey = true, .ofDevice = {}}};
     seat.workspace.waiting = Views::WhatStopsOf(RestingOnAKey());
     const std::string after = TextIn(seat.Look());
-    Assert::IsTrue(after.contains("counts no more") && after.contains("no lock for 1 of your root keys") &&
+    Assert::IsTrue(after.contains("counts no more") && after.contains("for 1 of your root keys") &&
                    after.contains("waits until you approve it again") && after.contains("1 task is sensitive again"));
+    // A lock that another device brought is not taken for the end of it.
+    seat.workspace.recoveryKey->locks.push_back(
+      {.rootKey = Named(92), .kind = Encoding::LockSecretKind::StandIn, .salt = Named(2), .isOfRootKey = true, .ofDevice = Named(2)});
     seat.Press("Make the lock");
     Assert::IsTrue(TextIn(seat.Look()).contains("The recovery key"));
   }

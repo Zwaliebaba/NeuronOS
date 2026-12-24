@@ -432,6 +432,38 @@ public:
     Assert::AreEqual(1u, restsOn(std::nullopt).hostingCount, L"nobody let the node run it anew");
   }
 
+  /// The other key lets the node host for a day only, and the replaced one for much longer: that stops, a day from now.
+  TEST_METHOD(AnApprovalThatEndsSoonerHidesNothingThatStops)
+  {
+    Office office;
+    AllowHosting allowed = office.ForThe(EDGE, {office.house.stranger});
+    const Hash256 lasting = office.Approve(allowed, 1);
+    allowed.expiresAtNanoseconds = WALL_START + 1 * DAY;
+    static_cast<void>(office.Approve(allowed, 2));
+    const auto resting = office.Done<Encoding::WhatRestsOn>(Encoding::AskWhatRestsOn{.rootKey = TestKey(1).Name()});
+    Assert::IsTrue(std::ranges::contains(resting.approvals, lasting, &Encoding::RestingApproval::approval),
+                   L"what stops with the key is not on the list");
+  }
+
+  /// The approval is here and its task isn't yet. It may count, so nobody is told that nothing stops.
+  TEST_METHOD(WhatCannotBeJudgedIsCountedAndNotNamed)
+  {
+    Office office;
+    static_cast<void>(office.Approve(office.ForThe(EDGE, {office.house.stranger}), 1));
+    static_cast<void>(office.Done<Encoding::ObjectHosted>(office.Hosting(office.house.stranger)));
+    static_cast<void>(office.Approve(MarkNotSensitive{}, 1));
+    const Encoding::AskWhatRestsOn ask{.rootKey = TestKey(1).Name()};
+    const auto known = office.Done<Encoding::WhatRestsOn>(ask);
+    // The household's first key marked its other task from the start, which makes three.
+    Assert::IsTrue(known.approvals.size() == 3 && known.approvalCount == 3 && known.hostings.size() == 1 && known.hostingCount == 1);
+    office.Store().creations.erase(office.house.otherTask);
+    office.Restart();
+    const auto resting = office.Done<Encoding::WhatRestsOn>(ask);
+    Assert::IsTrue(resting.approvals.size() == 1 && resting.approvals.at(0).task == office.house.task && resting.hostings.empty());
+    Assert::AreEqual(3u, resting.approvalCount);
+    Assert::AreEqual(1u, resting.hostingCount);
+  }
+
   TEST_METHOD(NoClickReplacesARootKey)
   {
     Office office;
