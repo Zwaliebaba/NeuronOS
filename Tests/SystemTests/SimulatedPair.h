@@ -204,6 +204,15 @@ public:
                                                         "--installation home --address 10.0.0.3:4300 --screen on"};
     Of(_side).launcher = m_simulation.Launch(Of(_side).machine, "Launcher", ARGUMENTS[static_cast<std::size_t>(_side)]);
   }
+  /// This machine is gone for good, and an empty one is started in its place, with a window and an address of its own.
+  void ReplaceByAnEmptyOne(Side _side)
+  {
+    CutPower(_side);
+    const Platform::UdpAddress address = Platform::Ipv4Address({10, 0, 0, 4}, 0);
+    Of(_side).machine = m_simulation.AddMachine({&address, 1});
+    m_simulation.AddInstallation(Of(_side).machine, INSTALLATION);
+    Of(_side).launcher = m_simulation.Launch(Of(_side).machine, "Launcher", "--installation home --address 10.0.0.4:4400 --screen on");
+  }
   /// What is in that window, or nothing when there is none or nothing in it yet.
   [[nodiscard]] const ScreenCore::ShownPicture* PictureAt(Side _side)
   {

@@ -1,5 +1,8 @@
 // Tests/ViewsTests/WorkspaceViewTests.cpp
 #include "pch.h"
+#include "Encoding/AddressText.h"
+#include "Encoding/BackupMessages.h"
+#include "Encoding/RecoveryNumbers.h"
 #include "Encoding/RuntimeScreenCalls.h"
 #include "Platform/Input.h"
 #include "Tests/ViewsTests/Person.h"
@@ -12,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -1056,6 +1060,196 @@ public:
     Assert::AreEqual(std::string("[2001:db8:0:0:0:0:0:1004]:4400"), Views::AddressWords(address));
     address.ipv6 = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 192, 168, 0, 10};
     Assert::AreEqual(std::string("192.168.0.10:4400"), Views::AddressWords(address));
+  }
+
+  TEST_METHOD(WhatIsWrittenDownIsTypedBackWithoutTheNumbersInView)
+  {
+    const std::string identity = Encoding::WriteNumberText(Encoding::IdentityNumberOf(Named(60)));
+    const std::string number = Encoding::WriteNumberText(Encoding::NodeNumberOf(Named(61)));
+    const std::string other = Encoding::WriteNumberText(Encoding::NodeNumberOf(Named(62)));
+    const auto address = Held(Encoding::ReadAddressText("192.168.1.20:4100"));
+    Seat seat;
+    seat.workspace.backup = Views::ShownBackup{
+      .identity = Named(60),
+      .nodes = {
+        {.node = Named(61), .role = Encoding::NodeRole::Backup, .address = address},
+        {.node = Named(62), .role = Encoding::NodeRole::Checkpoint, .address = Held(Encoding::ReadAddressText("[2001:db8::4]:4100"))}}};
+    seat.view.OpenBackup();
+    Assert::IsTrue(TextIn(seat.Look()).contains("You have not shown yet"));
+    seat.Press("What to write down");
+    std::string text = TextIn(seat.Look());
+    for (const std::string_view words :
+         {std::string_view(identity), std::string_view(number), std::string_view(other), std::string_view("Address: 192.168.1.20:4100"),
+          std::string_view("Address: [2001:db8:0:0:0:0:0:4]:4100")})
+      Assert::IsTrue(text.contains(words), L"a part of what is written down is missing");
+
+    seat.Press("I wrote them down");
+    text = TextIn(seat.Look());
+    Assert::IsFalse(text.contains(identity) || text.contains(number) || text.contains(other) || text.contains("192.168.1.20"),
+                    L"what is typed back can be read from the screen");
+    const auto typeIn = [&seat](std::string_view _field, std::string_view _words)
+    {
+      seat.Press(_field);
+      static_cast<void>(
+        seat.view.Take(Encoding::KeyPressed{.key = static_cast<std::uint16_t>(Key::A), .hasControl = true}, seat.workspace));
+      seat.Hit(Key::Delete);
+      seat.Type(_words);
+    };
+    const auto refuses = [&](std::string_view _why)
+    {
+      seat.Press("Compare");
+      Assert::IsFalse(seat.view.TakeWish().has_value(), L"a slip was taken");
+      Assert::IsTrue(TextIn(seat.Look()).contains(_why));
+    };
+    refuses("25 letters and digits");
+    typeIn("Your identity number", Encoding::WriteNumberText(Encoding::IdentityNumberOf(Named(99))));
+    refuses("not the one of your identity");
+    typeIn("Your identity number", identity);
+    refuses("no address");
+    typeIn("Its address", "192.168.1.21:4100");
+    refuses("not the address this device uses");
+    typeIn("Its address", " 192.168.1.20:4100 ");
+    typeIn("Its number", other); // the two nodes' numbers in the wrong places
+    refuses("not the number of that node");
+    typeIn("Its number", number);
+    refuses("no address");
+    typeIn("The address of this one", "[2001:db8::4]:4100");
+    typeIn("The number of this one", other);
+    seat.Hit(Key::Enter);
+    Assert::IsTrue(seat.Wanted<Views::NumbersCheckedWish>().things == std::vector{Named(60), Named(61), Named(62)});
+
+    // It is asked again only where something else is to be written down.
+    seat.workspace.writtenDown = {Named(60), Named(61), Named(62)};
+    Assert::IsFalse(TextIn(seat.Look()).contains("You have not shown yet"));
+    seat.workspace.backup->nodes[0].node = Named(63);
+    Assert::IsTrue(TextIn(seat.Look()).contains("You have not shown yet"));
+    seat.workspace.backup->nodes.clear();
+    Assert::IsTrue(ButtonsIn(seat.Look(), "What to write down").empty());
+    seat.view.OpenNumbers();
+    Assert::IsTrue(TextIn(seat.Look()).contains("nothing to write down yet"));
+  }
+
+  TEST_METHOD(ANodeShowsItsNumberAndWhoseBackupsItKeeps)
+  {
+    Seat seat;
+    seat.workspace = Views::ShownWorkspace{};
+    seat.workspace.machine = Views::ShownMachine{};
+    Views::ShownMachine& machine = *seat.workspace.machine;
+    machine.node = Named(61);
+    machine.served = {{.machine = Named(1), .identity = Named(60), .roomBytes = 20'000'000'000, .usedBytes = 3'000'000'000},
+                      {.machine = Named(2), .identity = Named(60), .roomBytes = 20'000'000'000, .usedBytes = 0},
+                      {.machine = Named(3), .identity = Named(59), .roomBytes = 20'000'000'000, .usedBytes = {}}};
+    const std::string text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains(Encoding::WriteNumberText(Encoding::NodeNumberOf(Named(61)))) &&
+                   text.contains(Encoding::WriteNumberText(Encoding::IdentityNumberOf(Named(60)))) &&
+                   text.contains(Encoding::WriteNumberText(Encoding::IdentityNumberOf(Named(59)))));
+    Assert::IsTrue(text.contains("It uses 3 GB now") && text.contains("It never stored anything here"));
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Come back from a backup").empty(), L"a machine that stores for others becomes no device");
+  }
+
+  TEST_METHOD(AnEmptyMachineComesBackByWhatWasWrittenDown)
+  {
+    using Encoding::BackupTrouble;
+    using Encoding::RecoveryStage;
+    const Encoding::SoughtNode first{.address = Held(Encoding::ReadAddressText("192.168.1.20:4100")),
+                                     .number = Encoding::NodeNumberOf(Named(61))};
+    const Encoding::SoughtNode second{.address = Held(Encoding::ReadAddressText("10.0.0.3:4300")),
+                                      .number = Encoding::NodeNumberOf(Named(62))};
+    Seat seat;
+    seat.workspace = Views::ShownWorkspace{};
+    seat.workspace.machine = Views::ShownMachine{};
+    seat.Press("Come back from a backup");
+    const auto refuses = [&seat](std::string_view _why)
+    {
+      seat.Press("Look for them");
+      Assert::IsFalse(seat.view.TakeWish().has_value(), L"a slip was taken");
+      Assert::IsTrue(TextIn(seat.Look()).contains(_why));
+    };
+    refuses("25 letters and digits");
+    std::string identity = Encoding::WriteNumberText(Encoding::IdentityNumberOf(Named(60)));
+    std::ranges::transform(identity, identity.begin(),
+                           [](char _letter) { return _letter >= 'A' && _letter <= 'Z' ? static_cast<char>(_letter + 32) : _letter; });
+    seat.Type(identity); // the field has the focus, and capitals don't matter
+    seat.Press("Its address");
+    seat.Type("192.168.1.20:4100");
+    refuses("has 20 letters and digits");
+    seat.Type(Encoding::WriteNumberText(first.number));
+    seat.Press("Look for them");
+    Assert::IsTrue(seat.Wanted<Views::ComeBackWish>().asked ==
+                   Encoding::AskBeginRecovery{.identity = Encoding::IdentityNumberOf(Named(60)), .backup = first, .checkpoint = {}});
+    seat.Press("The number of this one");
+    seat.Type(Encoding::WriteNumberText(first.number));
+    refuses("no address");
+    seat.Type("10.0.0.3:4300");
+    refuses("the same node twice");
+    seat.Press("The number of this one");
+    static_cast<void>(seat.view.Take(Encoding::KeyPressed{.key = static_cast<std::uint16_t>(Key::A), .hasControl = true}, seat.workspace));
+    seat.Type(Encoding::WriteNumberText(second.number));
+    seat.Hit(Key::Enter);
+    Assert::IsTrue(seat.Wanted<Views::ComeBackWish>().asked.checkpoint == second);
+
+    Views::ShownMachine& machine = *seat.workspace.machine;
+    machine.comingBack = Views::ShownComingBack{.stage = RecoveryStage::FindingNodes, .hasCheckpoint = true};
+    Assert::IsTrue(TextIn(seat.Look()).contains("your two storage nodes"));
+    machine.comingBack->stage = RecoveryStage::AwaitingPermits;
+    seat.Press("Let it read …");
+    static_cast<void>(seat.Wanted<Views::LetReadWish>());
+    machine.comingBack->stage = RecoveryStage::Reading;
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Let it read …").empty() && !ButtonsIn(seat.Look(), "Stop").empty());
+    machine.comingBack->stage = RecoveryStage::AwaitingSignature;
+    seat.Press("Add this machine …");
+    static_cast<void>(seat.Wanted<Views::BecomeDeviceWish>());
+    machine.comingBack->stage = RecoveryStage::Adopting;
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Stop").empty(), L"it can’t be stopped any more");
+
+    // Each end has words of its own, and what was typed is still there.
+    std::set<std::string> said;
+    for (const BackupTrouble trouble : {BackupTrouble::None, BackupTrouble::Unreachable, BackupTrouble::NotYourNode, BackupTrouble::Refused,
+                                        BackupTrouble::Damaged, BackupTrouble::StoreFailed})
+    {
+      machine.comingBack = Views::ShownComingBack{.stage = RecoveryStage::Failed, .trouble = trouble};
+      said.insert(TextIn(seat.Look()));
+    }
+    Assert::AreEqual(std::size_t{6}, said.size());
+    seat.Press("Look for them");
+    Assert::IsTrue(seat.Wanted<Views::ComeBackWish>().asked.backup == first);
+
+    // Stopped while it was under way, it can be begun again at once. Then Back is back.
+    machine.comingBack->stage = RecoveryStage::Reading;
+    seat.Press("Stop");
+    static_cast<void>(seat.Wanted<Views::StopComingBackWish>());
+    machine.comingBack.reset();
+    seat.Press("Back");
+    static_cast<void>(seat.Wanted<Views::StopComingBackWish>());
+    Assert::IsFalse(ButtonsIn(seat.Look(), "Serve a device").empty());
+  }
+
+  TEST_METHOD(WhatLetsAMachineReadIsAskedInTheNumbersOfThePaper)
+  {
+    const auto permitOf = [](std::uint8_t _identity, std::uint8_t _node)
+    {
+      const auto bytes = Encoding::WriteBackupPermit({.identity = Named(_identity),
+                                                      .node = Named(_node),
+                                                      .reader = Named(5),
+                                                      .issuedAtNanoseconds = 1'800'000'000'000'000'000,
+                                                      .expiresAtNanoseconds = 1'800'000'600'000'000'000,
+                                                      .fallbackKey = {}});
+      Assert::IsTrue(bytes.has_value());
+      return bytes.value_or(std::vector<std::uint8_t>{});
+    };
+    const auto question = Held(Views::TextOfPermits(std::vector{permitOf(60, 61), permitOf(60, 62)}, Named(90)));
+    std::string text;
+    for (const Views::QuestionLine& line : question.lines)
+      text += line.text + "\n";
+    Assert::IsTrue(question.isSigned);
+    for (const std::string& words :
+         {Encoding::WriteNumberText(Encoding::IdentityNumberOf(Named(60))), Encoding::WriteNumberText(Encoding::NodeNumberOf(Named(61))),
+          Encoding::WriteNumberText(Encoding::NodeNumberOf(Named(62))), Views::LongWords(Named(5)), Views::LongWords(Named(90))})
+      Assert::IsTrue(text.contains(words), L"the question doesn’t say it");
+    // Two identities in one question, bytes that are no permission, and none at all.
+    Assert::IsFalse(Views::TextOfPermits(std::vector{permitOf(60, 61), permitOf(59, 62)}, Named(90)).has_value());
+    Assert::IsFalse(Views::TextOfPermits(std::vector<std::vector<std::uint8_t>>{{1, 2, 3}}, Named(90)).has_value());
+    Assert::IsFalse(Views::TextOfPermits({}, Named(90)).has_value());
   }
 };
 

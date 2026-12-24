@@ -17,6 +17,8 @@ using Views::ServingStep;
 
 constexpr std::uint64_t AGAIN_NANOSECONDS = 1'000'000'000;
 constexpr std::uint64_t RETRY_NANOSECONDS = 5'000'000'000;
+/// The room that is used changes by itself, and with every answer the node adds up what it holds.
+constexpr std::uint64_t USED_ROOM_NANOSECONDS = 30'000'000'000;
 /// The broker's own five minutes began a little earlier, so what is shown is never good for longer than it says.
 constexpr std::uint64_t OPEN_NANOSECONDS = 300'000'000'000;
 
@@ -71,17 +73,21 @@ void MachineDesk::AskServed() noexcept
                  m_listAtNanoseconds = m_host.nowNanoseconds() + RETRY_NANOSECONDS;
                  return;
                }
+               if (!listed->served.machines.empty() && m_host.isSeen())
+               {
+                 m_listAtNanoseconds = m_host.nowNanoseconds() + USED_ROOM_NANOSECONDS;
+               }
                m_shown->served.clear();
                m_shown->node = Encoding::NameOf(listed->nodeKeys).value_or(Crypto::Hash256{});
                for (std::size_t index = 0; index != listed->served.machines.size(); ++index)
                {
                  const Encoding::ServedMachine& machine = listed->served.machines[index];
-                 m_shown->served.push_back({.machine = Encoding::NameOf(machine.keys).value_or(Crypto::Hash256{}),
-                                            .identity = machine.holding,
-                                            .right = machine.right,
-                                            .roomBytes = machine.roomBytes,
-                                            .usedBytes = index < listed->usedBytes.size() ? std::optional(listed->usedBytes[index])
-                                                                                          : std::nullopt});
+                 m_shown->served.push_back(
+                   {.machine = Encoding::NameOf(machine.keys).value_or(Crypto::Hash256{}),
+                    .identity = machine.holding,
+                    .right = machine.right,
+                    .roomBytes = machine.roomBytes,
+                    .usedBytes = index < listed->usedBytes.size() ? std::optional(listed->usedBytes[index]) : std::nullopt});
                }
                m_host.onChanged();
              });

@@ -1362,7 +1362,8 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
     m_main.at = 0;
   };
   m_words.clear();
-  if (ActOnJoining(_target.control, _workspace) || ActOnComingBack(_target.control, _workspace) || ActOnPackage(_target) || ActOnPlacement(_target, _workspace) || ActOnRootKey(_target))
+  if (ActOnJoining(_target.control, _workspace) || ActOnComingBack(_target.control, _workspace) || ActOnPackage(_target) ||
+      ActOnPlacement(_target, _workspace) || ActOnRootKey(_target))
   {
     return;
   }

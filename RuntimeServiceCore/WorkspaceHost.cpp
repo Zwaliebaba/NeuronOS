@@ -133,6 +133,7 @@ WorkspaceHost::WorkspaceHost(RootKeys* _rootKeys) noexcept
     m_machine({.ask = [this](const Encoding::BackupRequest& _request, OnBackup _then) { AskBackup(_request, std::move(_then)); },
                .askPairing = [this](const Encoding::PairingRequest& _request, MachineDesk::OnPairing _then)
                { AskPairing(_request, std::move(_then)); },
+               .isSeen = [this] { return m_hasScreen; },
                .askWhatThisIs = [this] { AskDevices(); },
                .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
                .onChanged = [this] { Gather(); },
@@ -559,9 +560,9 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
 std::uint64_t WorkspaceHost::NextDeadlineNanoseconds() const noexcept
 {
   std::uint64_t next = m_reader.NextDeadlineNanoseconds();
-  for (const std::uint64_t at :
-       {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds(), m_comingBack.NextNanoseconds(), m_adding.NextNanoseconds(),
-        m_packages.NextNanoseconds(), m_shelf.NextNanoseconds(), m_restoreAtNanoseconds, m_recoveryKey.NextNanoseconds()})
+  for (const std::uint64_t at : {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds(),
+                                 m_comingBack.NextNanoseconds(), m_adding.NextNanoseconds(), m_packages.NextNanoseconds(),
+                                 m_shelf.NextNanoseconds(), m_restoreAtNanoseconds, m_recoveryKey.NextNanoseconds()})
   {
     next = at == 0 ? next : std::min(next, at);
   }
@@ -1660,8 +1661,11 @@ void WorkspaceHost::Gather() noexcept
         {
           one.states.push_back({.kind = StateKind::BackupFailed});
         }
-        shown.backup = Views::ShownBackup{
-          .identity = m_backup->identity, .nodes = {}, .standing = m_backup->standing, .trouble = m_backup->trouble, .doneAtNanoseconds = m_backup->doneAtNanoseconds};
+        shown.backup = Views::ShownBackup{.identity = m_backup->identity,
+                                          .nodes = {},
+                                          .standing = m_backup->standing,
+                                          .trouble = m_backup->trouble,
+                                          .doneAtNanoseconds = m_backup->doneAtNanoseconds};
         for (const Encoding::NamedNode& node : m_backup->nodes)
         {
           shown.backup->nodes.push_back(

@@ -776,8 +776,9 @@ std::optional<QuestionText> TextOfPermits(std::span<const std::vector<std::uint8
       first = *permit;
       text.lines.push_back({.label = "Of the identity", .text = Encoding::WriteNumberText(Encoding::IdentityNumberOf(permit->identity))});
     }
-    text.lines.push_back({.label = "At the storage node", .text = Filled("{}\nUntil {}", {Encoding::WriteNumberText(Encoding::NodeNumberOf(permit->node)),
-                                                                                       TimeWords(permit->expiresAtNanoseconds)})});
+    text.lines.push_back({.label = "At the storage node",
+                          .text = Filled("{}\nUntil {}", {Encoding::WriteNumberText(Encoding::NodeNumberOf(permit->node)),
+                                                          TimeWords(permit->expiresAtNanoseconds)})});
   }
   if (!first)
   {

@@ -61,10 +61,11 @@ std::int32_t WorkspaceView::DrawMachine(ListMaker& _maker, const ShownMachine& _
     y += _maker.Paragraph(Encoding::WriteNumberText(Encoding::NodeNumberOf(*_machine.node)), MARGIN, y, _width,
                           {.sizeUnits = 20, .weight = 700, .color = Palette::INK}) +
          4;
-    y += _maker.Paragraph("Who has a backup here has this number on paper, beside the address of this machine. Compare it, and the identity "
-                          "number below.",
-                          MARGIN, y, _width, QUIET) +
-         8;
+    y +=
+      _maker.Paragraph("Who has a backup here has this number on paper, beside the address of this machine. Compare it, and the identity "
+                       "number below.",
+                       MARGIN, y, _width, QUIET) +
+      8;
   }
   _maker.Line("MACHINES IT SERVES", MARGIN, y + 8, _width, SECTION);
   y += 32;

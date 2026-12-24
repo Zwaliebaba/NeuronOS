@@ -68,7 +68,8 @@ constexpr std::string_view NO_IDENTITY_NUMBER =
 bool IsWrittenDown(const ShownWorkspace& _workspace) noexcept
 {
   const auto isThere = [&_workspace](const Crypto::Hash256& _thing) { return std::ranges::contains(_workspace.writtenDown, _thing); };
-  return _workspace.backup && isThere(_workspace.backup->identity) && std::ranges::all_of(_workspace.backup->nodes, isThere, &ShownNode::node);
+  return _workspace.backup && isThere(_workspace.backup->identity) &&
+         std::ranges::all_of(_workspace.backup->nodes, isThere, &ShownNode::node);
 }
 
 // ── At a device ──
@@ -278,7 +279,8 @@ bool WorkspaceView::ReadWrittenDown() noexcept
     const auto number = Encoding::ReadNodeNumberText(textOf(_number));
     if (!number)
     {
-      static_cast<void>(sayBad("The number of a node has 20 letters and digits, and what you typed isn’t one. Look at each sign again.", _number));
+      static_cast<void>(
+        sayBad("The number of a node has 20 letters and digits, and what you typed isn’t one. Look at each sign again.", _number));
       return std::nullopt;
     }
     return Encoding::SoughtNode{.address = *address, .number = *number};

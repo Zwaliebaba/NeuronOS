@@ -240,11 +240,10 @@ struct AskStopRecovery
   bool operator==(const AskStopRecovery&) const = default;
 };
 
-using BackupRequest =
-  std::variant<AskServeMachine, AskStopServing, AskServed, AskNameNode, AskForgetNode, AskBackupState, AskBackUpNow, AskBeginRecovery,
-               AskReadBackup, AskRecoveryState, AskRecover, AskContinueFromBackup, AskRecoveryKeyState, AskUnlockRecoveryKey,
-               AskLockRecoveryKey, AskForgetRecoveryKey, AskOpenIntroduction, AskTypeIntroductionCode, AskIntroduceNode, AskConfirmNode,
-               AskStopRecovery>;
+using BackupRequest = std::variant<AskServeMachine, AskStopServing, AskServed, AskNameNode, AskForgetNode, AskBackupState, AskBackUpNow,
+                                   AskBeginRecovery, AskReadBackup, AskRecoveryState, AskRecover, AskContinueFromBackup,
+                                   AskRecoveryKeyState, AskUnlockRecoveryKey, AskLockRecoveryKey, AskForgetRecoveryKey, AskOpenIntroduction,
+                                   AskTypeIntroductionCode, AskIntroduceNode, AskConfirmNode, AskStopRecovery>;
 
 struct ServingChanged
 {
