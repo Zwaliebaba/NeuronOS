@@ -15,21 +15,25 @@
 #include "Crypto/KeyWrap.h"
 #include "Crypto/SigningKey.h"
 #include "Crypto/XWing.h"
+#include "Encoding/DeviceAddresses.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
 #include "Tools/FixtureCore/FixtureKeys.h"
 
+#include <array>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -71,6 +75,76 @@ struct Joining
     homes.Launch(At::Center);
     homes.Launch(At::Newcomer);
     homes.RequireSaid(At::Newcomer, NO_DEVICE_YET, 60 * SECOND);
+  }
+
+  /// The same, and nobody is given an address but the edge, which is given the center's: the center and the new machine
+  /// start with none (ADR-140).
+  void StartWithOneAddress()
+  {
+    homes.Launch(At::Center);
+    homes.Launch(At::Edge);
+    homes.RequireSaid(At::Edge, "program 1 ended with status 0", 200 * SECOND);
+    homes.Stop(At::Center);
+    homes.PutScreen(At::Center);
+    homes.ClearPeer(At::Center);
+    homes.ClearPeer(At::Newcomer);
+    homes.Launch(At::Center);
+    homes.Launch(At::Newcomer);
+    homes.RequireSaid(At::Newcomer, NO_DEVICE_YET, 60 * SECOND);
+  }
+  /// The new machine becomes a home device, by a code and a root key's signature. Its name.
+  Hash256 Join()
+  {
+    const Encoding::AdmittedKeys admitted = TypeEverything();
+    const Hash256 device = Add(admitted);
+    RequireJoined(device);
+    return device;
+  }
+
+  // ── Where the devices are (ADR-140) ──
+
+  /// Where the store at a machine says each device was, by what a session of that machine's own showed.
+  [[nodiscard]] std::map<Hash256, Encoding::PeerAddress> SeenAt(At _at) const
+  {
+    std::map<Hash256, Encoding::PeerAddress> seen;
+    const auto kept = homes.KeptAt(_at, Encoding::KEPT_DEVICE_ADDRESSES);
+    const auto addresses = kept ? Encoding::ReadDeviceAddresses(*kept) : std::unexpected(Encoding::EncodingFault{});
+    for (const Encoding::AddressesOfDevice& device : addresses ? addresses->devices : std::vector<Encoding::AddressesOfDevice>{})
+    {
+      if (!device.seen.empty())
+      {
+        seen[device.device] = device.seen.front();
+      }
+    }
+    return seen;
+  }
+  /// Each of the three has seen the two others where they are now.
+  void RequireAllSeeEachOther(const Hash256& _newDevice)
+  {
+    const std::array<std::pair<At, Hash256>, 3> devices{std::pair{At::Center, Fixture().names.centerDevice},
+                                                        std::pair{At::Edge, Fixture().names.edgeDevice},
+                                                        std::pair{At::Newcomer, _newDevice}};
+    const auto missing = [&]() -> std::string
+    {
+      for (const auto& [at, self] : devices)
+      {
+        const std::map<Hash256, Encoding::PeerAddress> seen = SeenAt(at);
+        for (const auto& [other, device] : devices)
+        {
+          const auto found = seen.find(device);
+          if (other != at && (found == seen.end() || found->second != homes.AddressNow(other)))
+          {
+            return std::format("{} has not seen {} where it is", SPOKEN[static_cast<std::size_t>(at)],
+                               SPOKEN[static_cast<std::size_t>(other)]);
+          }
+        }
+      }
+      return {};
+    };
+    if (!Becomes([&] { return missing().empty(); }, 600 * SECOND))
+    {
+      homes.Fail(missing());
+    }
   }
 
   // ── The desks ──
@@ -278,6 +352,98 @@ struct Joining
 TEST_CLASS(JoinedMachineTests)
 {
 public:
+  TEST_METHOD(ThreeDevicesFindEachOtherFromOneAddressAndAfterAStartFromNone)
+  {
+    Joining joining;
+    joining.StartWithOneAddress();
+    Homes& homes = joining.homes;
+    // The new machine is told the center's address by the person, as the pairing has it, and nothing else.
+    const Hash256 device = joining.Join();
+    joining.RequireAllSeeEachOther(device);
+
+    // The edge and the new device were never given each other's address. With the center off, what is signed at the
+    // one reaches the other.
+    homes.Stop(At::Center);
+    const Hash256 withoutTheCenter = joining.AddANodeThatNeverRuns(At::Newcomer);
+    joining.RequireEvent(At::Edge, withoutTheCenter, "the new device and the edge do not reach each other without the center");
+
+    // Every machine starts again with no address on its command line, and they find each other by what they kept.
+    homes.Stop(At::Edge);
+    homes.Stop(At::Newcomer);
+    homes.ClearPeer(At::Edge);
+    for (const At at : {At::Newcomer, At::Edge, At::Center})
+    {
+      homes.Launch(at);
+    }
+    const Hash256 afterTheStart = joining.AddANodeThatNeverRuns(At::Center);
+    joining.RequireEvent(At::Newcomer, afterTheStart, "after a start with no address the new device is not found");
+    joining.RequireEvent(At::Edge, afterTheStart, "after a start with no address the edge is not found");
+    homes.Stop(At::Center);
+    const Hash256 again = joining.AddANodeThatNeverRuns(At::Newcomer);
+    joining.RequireEvent(At::Edge, again, "after a start with no address the new device and the edge do not reach each other");
+  }
+
+  TEST_METHOD(ADeviceThatComesBackAtAnotherAddressIsFound)
+  {
+    Joining joining;
+    joining.StartWithOneAddress();
+    Homes& homes = joining.homes;
+    const Hash256 device = joining.Join();
+    joining.RequireAllSeeEachOther(device);
+
+    // It moves while it can't reach the edge. The center sees where it is now, and the edge has that from the center.
+    homes.Stop(At::Newcomer);
+    homes.CutLink(At::Newcomer, At::Edge);
+    homes.SetPort(At::Newcomer, 4999);
+    homes.Launch(At::Newcomer);
+    if (!joining.Becomes(
+          [&]
+          {
+            const auto seen = joining.SeenAt(At::Center);
+            const auto found = seen.find(device);
+            return found != seen.end() && found->second == homes.AddressNow(At::Newcomer);
+          },
+          600 * SECOND))
+    {
+      homes.Fail("the center has not seen the device at its new address");
+    }
+    homes.Wait(120 * SECOND);
+    homes.MendLink(At::Newcomer, At::Edge);
+    joining.RequireAllSeeEachOther(device);
+    homes.Stop(At::Center);
+    const Hash256 signedThere = joining.AddANodeThatNeverRuns(At::Newcomer);
+    joining.RequireEvent(At::Edge, signedThere, "the edge does not reach the device at its new address");
+  }
+
+  TEST_METHOD(DevicesThatNeverRunMakeNoDifferenceToThoseThatAreThere)
+  {
+    // The same household twice: once as it is, once with 32 nodes in its log that never run.
+    std::array<std::uint64_t, 2> stepCounts{};
+    for (const std::size_t absentCount : {std::size_t{0}, std::size_t{32}})
+    {
+      Joining joining;
+      joining.StartWithOneAddress();
+      const Hash256 device = joining.Join();
+      Hash256 last{};
+      for (std::size_t absent = 0; absent < absentCount; ++absent)
+      {
+        last = joining.AddANodeThatNeverRuns(At::Center);
+      }
+      if (absentCount != 0)
+      {
+        joining.RequireEvent(At::Newcomer, last, "the new device does not hold the whole log");
+        joining.RequireEvent(At::Edge, last, "the edge does not hold the whole log");
+      }
+      joining.RequireAllSeeEachOther(device);
+      // Until every wait for a device that is away is as long as it gets.
+      joining.homes.Wait(20 * 60 * SECOND);
+      stepCounts[absentCount == 0 ? 0 : 1] = joining.homes.StepsIn(20 * 60 * SECOND);
+    }
+    Logger::WriteMessage(std::format("steps in 20 minutes: {} with none away, {} with 32 away", stepCounts[0], stepCounts[1]).c_str());
+    Assert::IsTrue(stepCounts[1] < stepCounts[0] + stepCounts[0] / 4,
+                   L"devices that never run cost the others a quarter more work, or more");
+  }
+
   TEST_METHOD(AnEmptyInstallationJoinsTheCenterByACodeAndSyncsBothWays)
   {
     Joining joining;

@@ -18,6 +18,7 @@
 #include "Encoding/NodeCalls.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/OwnerRequest.h"
+#include "Encoding/PairingRequest.h"
 #include "Encoding/EpochKey.h"
 #include "Encoding/EpochRecord.h"
 #include "BrokerCore/Recovering.h"
@@ -649,6 +650,44 @@ public:
     Assert::IsFalse(MayLeaveForBackup(book, backup.Name(), Encoding::NodeList{.kind = NodeItemKind::Record, .after = std::nullopt}, {}));
     Assert::IsFalse(MayLeaveForBackup(book, backup.Name(), Encoding::NodeLogRead{.after = std::nullopt}, {}));
     Assert::IsFalse(MayLeaveForBackup(book, backup.Name(), Encoding::NodeShowPermit{.permit = {1}, .signatures = {1}}, {}));
+  }
+
+  TEST_METHOD(AMachineIsMadeADeviceOneWayAtATime)
+  {
+    // A join and a recovery would each keep a log and this machine's keys, so one refuses to begin while the other
+    // is under way (the review's remark on P46's step 4).
+    const auto askToJoin = [](Scene& _scene)
+    {
+      const auto answer =
+        _scene.machine.Ask(NEWCOMER, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest(
+                                       {.desk = Encoding::OwnerDesk::Pairing,
+                                        .body = *Encoding::WritePairingRequest(Encoding::AskJoin{.address = AddressAt(0), .number = 1})})});
+      Assert::AreEqual(static_cast<std::uint32_t>(Outcome::Done), static_cast<std::uint32_t>(answer.outcome));
+      return *Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer);
+    };
+    {
+      Scene scene(true);
+      scene.Start();
+      scene.NameBoth();
+      Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+      scene.BeginRecovery(scene.house.rootKeys[0], scene.house.identity);
+      Assert::IsTrue(askToJoin(scene).outcome == Outcome::Busy, L"a join began while a recovery was under way");
+    }
+    {
+      Scene scene(true);
+      scene.Start();
+      scene.NameBoth();
+      Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+      Assert::IsTrue(askToJoin(scene).outcome == Outcome::Done);
+      const OwnerAnswer begun =
+        scene.AskDeskOnce(NEWCOMER, Encoding::AskBeginRecovery{.identity = scene.house.identity,
+                                                               .rootKey = scene.house.rootKeys[0].Name(),
+                                                               .backup = scene.Named(BACKUP_NODE, NodeRole::Backup),
+                                                               .checkpoint = scene.Named(CHECKPOINT_NODE, NodeRole::Checkpoint)});
+      Assert::IsTrue(begun.outcome == Outcome::Busy, L"a recovery began while a join was under way");
+      // How a recovery stands is said all the same.
+      Assert::IsTrue(scene.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{}).stage == Encoding::RecoveryStage::None);
+    }
   }
 
   TEST_METHOD(AMachineBecomesADeviceAgainFromARootKeyAndTheNodes)

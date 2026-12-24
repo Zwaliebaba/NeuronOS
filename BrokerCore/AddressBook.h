@@ -9,9 +9,10 @@
 //   - a few addresses that other devices passed on, each from another teller. They are tried after the first, and
 //     never take its place: what a device says of another is worth less than what this device saw.
 //
-// And one address that names no device: the one the installation was started with. Whoever is found there is tried as
-// each device that has no address yet, in turn, until a session proves which device it is. From then on it is that
-// device's address and nobody else's.
+// And one address that names no device: the one the installation was started with. It is tried for each device after
+// that device's own addresses, until a session proves which device is there. From then on it is that device's address
+// and nobody else's. So a person who starts an installation with an address is heard also where older addresses are
+// kept.
 //
 // Devices that are away cost next to nothing. A device that was tried and not found is tried again after a pause that
 // doubles up to DIAL_PAUSE_LAST_NANOSECONDS, whatever asks for it, and all tries for devices that are not there share
@@ -39,7 +40,7 @@ namespace Neuron::BrokerCore
 
 /// The pause after the first try that found a device not there, and the longest pause. Neither was measured.
 inline constexpr std::uint64_t DIAL_PAUSE_FIRST_NANOSECONDS = 2'000'000'000;
-inline constexpr std::uint64_t DIAL_PAUSE_LAST_NANOSECONDS = 300'000'000'000;
+inline constexpr std::uint64_t DIAL_PAUSE_LAST_NANOSECONDS = 120'000'000'000;
 /// How many tries for devices that are not there may begin at once, and how soon one more may.
 inline constexpr std::uint32_t DIAL_ALLOWANCE_MAX = 4;
 inline constexpr std::uint64_t DIAL_ALLOWANCE_NANOSECONDS = 5'000'000'000;

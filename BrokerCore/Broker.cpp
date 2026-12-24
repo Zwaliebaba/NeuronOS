@@ -423,7 +423,7 @@ void Broker::RefuseWithoutIdentity(Neighbor& _neighbor, const Ipc::CallArrived& 
       }
       else
       {
-        m_joining->joiner.Ask(asked->request, std::move(onAnswer));
+        m_joining->AskToJoin(asked->request, std::move(onAnswer));
       }
       return;
     }

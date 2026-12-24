@@ -64,6 +64,8 @@ public:
   void Ask(const Encoding::BackupRequest& _request, OnAnswer&& _onAnswer) noexcept;
   /// The store was asked to keep this machine as a device: the broker starts again and reads what is there.
   [[nodiscard]] bool HasEnded() const noexcept;
+  /// A recovery was begun and has not failed. Nothing else that makes this machine a device may begin meanwhile.
+  [[nodiscard]] bool IsUnderWay() const noexcept;
 
 private:
   struct Attempt

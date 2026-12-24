@@ -485,4 +485,9 @@ bool Joiner::HasEnded() const noexcept
   return m_hasEnded;
 }
 
+bool Joiner::IsUnderWay() const noexcept
+{
+  return m_attempt.has_value() || m_hasEnded;
+}
+
 } // namespace Neuron::BrokerCore

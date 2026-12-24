@@ -327,11 +327,11 @@ public:
   void Launch(At _at)
   {
     const std::size_t index = Index(_at);
-    std::string arguments = std::format("--installation home --address 10.0.0.{}:{}", index + 1, 4100 + 100 * index);
+    std::string arguments = std::format("--installation home --address 10.0.0.{}:{}", index + 1, PortOf(_at));
     // An installation knows one address at which it finds its other devices.
     if (const std::optional<At> peer = m_peers[index])
     {
-      arguments += std::format(" --peer 10.0.0.{}:{}", Index(*peer) + 1, 4100 + 100 * Index(*peer));
+      arguments += std::format(" --peer 10.0.0.{}:{}", Index(*peer) + 1, PortOf(*peer));
     }
     m_launchers[index] = m_simulation.Launch(m_machines[index], "Launcher", arguments);
   }
@@ -339,6 +339,27 @@ public:
   void SetPeer(At _at, At _peer)
   {
     m_peers[Index(_at)] = _peer;
+  }
+  /// From its next start on, that machine is given no address of anybody.
+  void ClearPeer(At _at)
+  {
+    m_peers[Index(_at)].reset();
+  }
+  /// From its next start on, that machine is at another port, which is another address.
+  void SetPort(At _at, std::uint16_t _port)
+  {
+    m_ports[Index(_at)] = _port;
+  }
+  [[nodiscard]] std::uint16_t PortOf(At _at) const
+  {
+    return m_ports[Index(_at)].value_or(AddressOf(_at).portNumber);
+  }
+  /// Where that machine is from its last start on.
+  [[nodiscard]] Encoding::PeerAddress AddressNow(At _at) const
+  {
+    Encoding::PeerAddress address = AddressOf(_at);
+    address.portNumber = PortOf(_at);
+    return address;
   }
   void CutPower(At _at)
   {
@@ -368,6 +389,23 @@ public:
   void CutLink(At _one, At _other)
   {
     m_simulation.CutLink(m_machines[Index(_one)], m_machines[Index(_other)]);
+  }
+  void MendLink(At _one, At _other)
+  {
+    m_simulation.RestoreLink(m_machines[Index(_one)], m_machines[Index(_other)]);
+  }
+  /// How many steps the simulation takes in that time: what the machines do while nothing is asked of them.
+  [[nodiscard]] std::uint64_t StepsIn(std::uint64_t _nanoseconds)
+  {
+    std::uint64_t stepCount = 0;
+    static_cast<void>(m_simulation.RunUntil(
+      [&stepCount]
+      {
+        ++stepCount;
+        return false;
+      },
+      _nanoseconds));
+    return stepCount;
   }
   /// From its next start on, the stand-in for the screen runs there in the runtime's place.
   void PutScreen(At _at)
@@ -652,6 +690,7 @@ private:
   std::array<SimulatedPlatform::MachineNumber, MACHINE_COUNT> m_machines{};
   std::array<SimulatedPlatform::ProcessNumber, MACHINE_COUNT> m_launchers{};
   std::array<std::optional<At>, MACHINE_COUNT> m_peers{At::Edge, At::Center, std::nullopt, std::nullopt, std::nullopt};
+  std::array<std::optional<std::uint16_t>, MACHINE_COUNT> m_ports{};
   std::array<bool, MACHINE_COUNT> m_hasScreen{};
   std::array<Desk, MACHINE_COUNT> m_desks;
 };

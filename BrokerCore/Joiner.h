@@ -60,6 +60,8 @@ public:
   [[nodiscard]] std::uint64_t NextWakeNanoseconds() const noexcept;
   /// The store was asked to keep this machine as a device. Kept or not, the broker starts again and reads what is there.
   [[nodiscard]] bool HasEnded() const noexcept;
+  /// A join was begun and has not ended or run out. Nothing else that makes this machine a device may begin meanwhile.
+  [[nodiscard]] bool IsUnderWay() const noexcept;
 
 private:
   enum class Stage : std::uint8_t

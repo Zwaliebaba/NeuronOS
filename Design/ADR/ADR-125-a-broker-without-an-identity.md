@@ -103,10 +103,13 @@ They are fixture-grade until key hardware seals them.
 - The machine's own clock has no time floor: nothing signed has reached it.
 - **The joining runs between whole installations with the real object store**, simulated, since 2026-12-23
   (`Tests/SystemTests/JoinedMachineTests`), with a stand-in for the screen. It was never run on two machines.
-- **An installation knows one address for all its other devices** (the launcher's `--peer`). So a third device joins,
-  but the three don't all reach each other: in the test the center is started with the new machine's address, and
-  does not reach the edge while it runs. A new machine also has to be started with the approving device's address,
-  beside typing it for the pairing, or it finds nobody after it has joined.
+- **A machine that joined keeps the address the person typed for the pairing**, as where the device that added it
+  is, and finds the others through that device ([ADR-140](ADR-140-where-your-devices-are.md)). Before that an
+  installation knew one address for all its other devices, and three did not all reach each other.
+- **One way at a time.** While a join is under way the backup desk refuses to begin a recovery, and while a recovery
+  is under way and has not failed the pairing desk refuses to join, both with *busy*. Each would keep a log and this
+  machine's keys as a device's, and the store would hold parts of both. A recovery that was begun and neither failed
+  nor finished holds the pairing desk until the installation starts again.
 - **Where a root key signed for the machine's keys before the second number is typed, the screen may get no answer to
   that number**: the machine is a device at once, and its broker has started again. The screen has to ask what the
   machine is, and not wait for the answer.

@@ -3,10 +3,12 @@
 #include "BrokerCore/Joining.h"
 #include "BrokerCore/TakenMessages.h"
 #include "Encoding/BackupDesk.h"
+#include "Encoding/OwnerRequest.h"
 #include "Encoding/PeerMessages.h"
 
 #include <optional>
 #include <utility>
+#include <variant>
 
 namespace Neuron::BrokerCore
 {
@@ -45,10 +47,29 @@ void Joining::AskBackupDesk(std::span<const std::uint8_t> _body, NodeHost::OnAns
   const auto request = Encoding::ReadBackupRequest(_body);
   if (request && Recovering::IsAskedHere(*request))
   {
+    // One way at a time. A join and a recovery would each keep a log and this machine's keys as a device's, and the
+    // store would hold parts of both. How a recovery stands may be asked at any time.
+    if (joiner.IsUnderWay() && !std::holds_alternative<Encoding::AskRecoveryState>(*request))
+    {
+      _onAnswer({.outcome = PCode::Outcome::Busy, .detail = 0, .body = {}});
+      return;
+    }
     recovering.Ask(*request, std::move(_onAnswer));
     return;
   }
   node.Ask(_body, std::move(_onAnswer)); // which also says what is wrong with a request that does not read
+}
+
+void Joining::AskToJoin(std::span<const std::uint8_t> _request, NodeHost::OnAnswer&& _onAnswer) noexcept
+{
+  // The other half of the same rule. What is no request of the pairing desk the joiner refuses as before.
+  const auto request = Encoding::ReadOwnerRequest(_request);
+  if (request && request->desk == Encoding::OwnerDesk::Pairing && recovering.IsUnderWay())
+  {
+    _onAnswer({.outcome = PCode::Outcome::Busy, .detail = 0, .body = {}});
+    return;
+  }
+  joiner.Ask(_request, std::move(_onAnswer));
 }
 
 bool Joining::HasEnded() const noexcept

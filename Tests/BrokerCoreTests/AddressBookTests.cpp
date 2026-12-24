@@ -23,6 +23,7 @@ using BrokerCore::AddressBook;
 using Encoding::PeerAddress;
 
 constexpr std::uint64_t START = 1000 * SECOND;
+constexpr std::uint64_t MINUTE = 60 * SECOND;
 
 [[nodiscard]] Crypto::Hash256 Device(std::uint8_t _number)
 {
@@ -64,6 +65,23 @@ public:
     Assert::IsFalse(book.HasAddressFor(Device(1)));
     Assert::IsFalse(book.Dial(Device(1), START + HOUR).has_value(), L"a device is tried at an address that is another's");
     Assert::IsTrue(book.First(Device(2)) == At(7));
+  }
+
+  TEST_METHOD(TheAddressItWasStartedWithIsTriedAlsoWhereAnOlderOneIsKept)
+  {
+    // Both devices moved while the other was off, and the person started this one with the other's new address.
+    AddressBook book;
+    book.NoteSeen(Device(1), At(7));
+    static_cast<void>(book.TakeChanged());
+    AddressBook again;
+    again.Load(
+      *Encoding::ReadDeviceAddresses(*Encoding::WriteDeviceAddresses({.devices = {{.device = Device(1), .seen = {At(7)}, .heard = {}}}})));
+    again.SetHint(At(8));
+    Assert::IsTrue(again.Dial(Device(1), START) == At(7));
+    again.NoteFailed(Device(1), START);
+    Assert::IsTrue(again.Dial(Device(1), START + MINUTE) == At(8), L"what the person typed is not tried");
+    again.NoteSeen(Device(1), At(8));
+    Assert::IsTrue(again.First(Device(1)) == At(8));
   }
 
   TEST_METHOD(ADeviceThatIsAwayIsTriedLessAndLessOften)

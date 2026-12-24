@@ -97,9 +97,9 @@ std::vector<Encoding::PeerAddress> AddressBook::Candidates(const Crypto::Hash256
       }
     }
   }
-  // The address that names no device, for a device nothing better is known of, and only until a session has proved
-  // which device is there.
-  if (candidates.empty() && m_hint && !IsSomebodysSeen(*m_hint))
+  // The address that names no device, last, and only until a session has proved which device is there. Last and not
+  // only where nothing else is known: it is how a person says where a device is now, when what was kept is old.
+  if (m_hint && !IsSomebodysSeen(*m_hint) && std::ranges::find(candidates, *m_hint) == candidates.end())
   {
     candidates.push_back(*m_hint);
   }
