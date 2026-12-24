@@ -2,8 +2,8 @@
 
 **Status:** the owner decided on 2026-12-24 that an app may come in at all, and that it comes in one at a time, each
 time you press a button (D16 in the [build plan](../BuildPlan.md)). The rest is not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for (package P57).
-Everything here is built but the question on the screen, which the package's facts are ready for
-(`Views/ShownPackage.h`). What is said here of Windows was read in Microsoft's documentation and in our port, and
+Everything here is built. How the question and the button look on the screen is in
+[ADR-107](ADR-107-how-neuroncore-asks-you.md). What is said here of Windows was read in Microsoft's documentation and in our port, and
 [below](#what-has-to-be-shown) is what was tried there. An attack review of the first draft changed much of it, which
 is at the end, and so did building it.
 
