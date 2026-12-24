@@ -92,6 +92,8 @@ struct Node
   Hash256 device{};
   Bytes addEvent;
   std::string program;
+  /// The broker stand-ins of the others tell their stores that this device comes as a locked one (ADR-144).
+  bool isLocked = false;
 
   // What the test has the stand-in ask the store, one after the other, and what it was answered.
   std::deque<Step> calls;
@@ -1464,10 +1466,11 @@ inline void RestOfInstallation::TakeLetters() noexcept
   {
     if (!letter.isAnswer)
     {
-      const auto record = Encoding::WriteBrokerToStore(
-        Encoding::BrokerToStore{Encoding::ServeSync{.device = m_world.NodeAt(letter.from).device,
-                                                    .message = letter.question,
-                                                    .scope = m_world.ScopeBetween(m_nodeNumber, letter.from)}});
+      const auto record =
+        Encoding::WriteBrokerToStore(Encoding::BrokerToStore{Encoding::ServeSync{.device = m_world.NodeAt(letter.from).device,
+                                                                                 .message = letter.question,
+                                                                                 .scope = m_world.ScopeBetween(m_nodeNumber, letter.from),
+                                                                                 .isBelieved = !m_world.NodeAt(letter.from).isLocked}});
       if (!record)
       {
         continue;

@@ -369,6 +369,113 @@ public:
     Assert::AreEqual(BrokerCore::EXIT_STOPPED, Held(scene.machine.At(0).exitStatus));
   }
 
+  // ---- Another device that comes locked (ADR-144) ----
+
+  [[nodiscard]] static Bytes SyncOf(std::uint8_t _fill)
+  {
+    return *Encoding::WritePeerRequest(Encoding::PeerSync{.timeLeftNanoseconds = 10 * SECOND, .message = Bytes(3, _fill)});
+  }
+
+  /// The machine the test plays comes anew: as the center locked, or as the center itself.
+  static void ComeAs(Scene& _scene, bool _isLocked)
+  {
+    Held(_scene.machine.around.stranger).isLocked = _isLocked;
+    Held(_scene.machine.around.stranger).isAnotherMachine = true;
+  }
+
+  TEST_METHOD(ALockedDeviceIsAnsweredARoundOfSyncAndTheStoreIsToldNotToBelieveIt)
+  {
+    Scene scene;
+    Held(scene.machine.around.stranger).isLocked = true;
+    scene.Start();
+    const Hash256 center = scene.house.devices[CENTER].name;
+    const auto ended = scene.machine.AskAsStranger(0, SyncOf(0x61));
+    Assert::IsTrue(ended.outcome == Session::RequestOutcome::Answered, L"a locked device was not answered a round of sync");
+    Assert::IsTrue(std::holds_alternative<Encoding::PeerSyncAnswer>(*Encoding::ReadPeerAnswer(ended.answer)));
+    Assert::AreEqual(std::size_t{1}, scene.Store().syncsServed.size());
+    Assert::IsTrue(scene.Store().syncsServed.back().device == center && scene.Store().syncsServed.back().message == Bytes(3, 0x61));
+    Assert::IsFalse(scene.Store().syncsServed.back().isBelieved, L"the store was told to believe what a locked device states");
+
+    // The same device, unlocked, is believed.
+    ComeAs(scene, false);
+    Assert::IsTrue(scene.machine.AskAsStranger(0, SyncOf(0x62)).outcome == Session::RequestOutcome::Answered);
+    Assert::IsTrue(scene.Store().syncsServed.back().isBelieved);
+  }
+
+  TEST_METHOD(ALockedDeviceMayAskTheRoundOfSyncAlone)
+  {
+    Scene scene;
+    Held(scene.machine.around.stranger).isLocked = true;
+    scene.Start();
+    const std::uint64_t before = scene.Store().Number();
+    const std::vector<Encoding::PeerRequest> others{
+      Encoding::PeerCall{.place = {}, .call = Bytes(8, 1), .signatures = Bytes(8, 2), .credentials = *Encoding::WriteCredentials({})},
+      Encoding::PeerKeyAsk{.object = scene.house.counter, .epoch = Filled(0x31)},
+      Encoding::PeerKeyEvents{.events = {scene.house.events.back()}},
+      Encoding::PeerAddresses{
+        .addresses = {{.device = scene.house.devices[LAPTOP].name, .address = {.ipv6 = {0xFD, 1}, .portNumber = 4000}}}},
+    };
+    for (const Encoding::PeerRequest& request : others)
+    {
+      // The session is there, and what is not on its list ends the connection without a word.
+      Assert::IsTrue(scene.machine.AskAsStranger(0, SyncOf(0x61)).outcome == Session::RequestOutcome::Answered);
+      const auto written = Encoding::WritePeerRequest(request);
+      Assert::IsTrue(written.has_value(), L"the test's request does not write");
+      const auto ended = scene.machine.AskAsStranger(0, *written);
+      Assert::IsTrue(ended.outcome != Session::RequestOutcome::Answered, L"a locked device was answered something else than sync");
+    }
+    Assert::AreEqual(before, scene.Store().Number(), L"something a locked device asked was written");
+  }
+
+  TEST_METHOD(ARoundIsCarriedToALockedDeviceOverTheSessionItMade)
+  {
+    Scene scene;
+    Held(scene.machine.around.stranger).isLocked = true;
+    scene.Start();
+    const Hash256 center = scene.house.devices[CENTER].name;
+    Assert::IsTrue(scene.machine.AskAsStranger(0, SyncOf(0x61)).outcome == Session::RequestOutcome::Answered);
+    // The store's own round with that device goes over the same session, and the answer comes back to the store.
+    const auto carried = scene.machine.AskAsStore(0, Encoding::CarrySync{.device = center, .objects = {}, .message = Bytes(4, 0x71)});
+    Assert::IsTrue(carried.outcome == Outcome::Done, L"nothing was carried to a locked device");
+    Assert::IsTrue(ResultOf<Encoding::SyncCarried>(carried).message == Bytes(4, 0x71));
+    Assert::AreEqual(std::size_t{1}, scene.Left().size());
+    // A call is never sent to it: it has no working key to answer a device's session with.
+    const auto call = scene.machine.Ask(0, scene.Send());
+    Assert::IsTrue(call.outcome != Outcome::Done, L"a call was sent to a locked device");
+    Assert::AreEqual(std::size_t{1}, scene.Left().size());
+  }
+
+  TEST_METHOD(NobodyIsHereAsADeviceAndAsTheSameDeviceLocked)
+  {
+    Scene scene;
+    scene.Start();
+    // The center is here as itself. Whoever comes as the center locked holds a copy of its standing key, and is refused.
+    Assert::IsTrue(scene.machine.AskAsStranger(0, SyncOf(0x61)).outcome == Session::RequestOutcome::Answered);
+    ComeAs(scene, true);
+    Assert::IsTrue(scene.machine.AskAsStranger(0, SyncOf(0x62)).outcome != Session::RequestOutcome::Answered,
+                   L"a device was taken as itself and as locked at once");
+    Assert::AreEqual(std::size_t{1}, scene.Store().syncsServed.size());
+  }
+
+  TEST_METHOD(ALockedSessionEndsWhenTheDeviceComesAsItself)
+  {
+    Scene scene;
+    Held(scene.machine.around.stranger).isLocked = true;
+    scene.Start();
+    const Hash256 center = scene.house.devices[CENTER].name;
+    Assert::IsTrue(scene.machine.AskAsStranger(0, SyncOf(0x61)).outcome == Session::RequestOutcome::Answered);
+    ComeAs(scene, false);
+    Assert::IsTrue(scene.machine.AskAsStranger(0, SyncOf(0x62)).outcome == Session::RequestOutcome::Answered);
+    Assert::IsTrue(scene.Store().syncsServed.back().isBelieved);
+    // What is carried to the device now goes to the device, and a call is sent again.
+    const auto carried = scene.machine.AskAsStore(0, Encoding::CarrySync{.device = center, .objects = {}, .message = Bytes(4, 0x72)});
+    Assert::IsTrue(carried.outcome == Outcome::Done);
+    Assert::IsTrue(scene.machine.Ask(0, scene.Send()).outcome == Outcome::Done);
+    // And whoever kept the standing key does not come back beside it.
+    ComeAs(scene, true);
+    Assert::IsTrue(scene.machine.AskAsStranger(0, SyncOf(0x63)).outcome != Session::RequestOutcome::Answered);
+  }
+
   TEST_METHOD(ADeviceWithoutALockSaysSo)
   {
     // The keys of this stage's tests lie open. There is nothing to unlock, and nothing is tried.

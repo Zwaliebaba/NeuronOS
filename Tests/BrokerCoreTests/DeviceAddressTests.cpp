@@ -98,6 +98,21 @@ public:
     Assert::IsTrue(scene.KeptOf(scene.Kept(), EDGE) == nullptr, L"it keeps an address of a device it never saw");
   }
 
+  // Whoever holds a locked device may be a thief, and where a thief is is not where the device is to be looked for
+  // (ADR-144).
+  TEST_METHOD(ALockedDeviceIsNotKeptWhereItsSessionCameFrom)
+  {
+    Scene scene;
+    Held(scene.machine.around.stranger).isLocked = true;
+    scene.machine.Start();
+    Assert::IsTrue(
+      scene.machine.AskAsStranger(0, *Encoding::WritePeerRequest(Encoding::PeerSync{.timeLeftNanoseconds = 10 * SECOND, .message = {1}}))
+          .outcome == Session::RequestOutcome::Answered,
+      L"the locked laptop got no session");
+    static_cast<void>(scene.machine.RunUntil([] { return false; }, 5 * MINUTE));
+    Assert::IsTrue(scene.KeptOf(scene.Kept(), LAPTOP) == nullptr, L"the broker kept where a locked device's session came from");
+  }
+
   TEST_METHOD(WhatItSawOfOneDeviceIsPassedOnToAnotherThatIsThere)
   {
     Scene scene;

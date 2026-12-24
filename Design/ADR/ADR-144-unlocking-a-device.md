@@ -432,7 +432,8 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   answers a secret with how its lock stands and tries it against nothing. Unlocked is the broker's memory alone:
   after any new start it is locked again. Only a test makes such a lock so far, of kind 4 under a secret of its
   own. Still to come: the broker counts no wrong tries (the chip does, for the PIN), detail 88 is given out by
-  nothing, a locked broker has no standing key and so receives nothing, and nothing but the broker's end locks it.
+  nothing, a locked broker has no standing key and so receives nothing itself, and nothing but the broker's end locks
+  it.
   **Before a lock of kind 1 to 3 is made, the desk's request for it carries a PIN or nothing** (finding 19): by
   [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md) neither the runtime nor the screen sees what a chip or
   a security key answered, and a wrong try reaches the chip from this desk alone. A machine whose keys are under a
@@ -442,9 +443,20 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   machine's keys sign for the working key, the working key for a standing key for 30 days at most, the standing key
   for the session key, each under a hash kind of its own (62 and 63). A device takes it only from a device its log
   accepts under a working key that counts, never from itself, and names the peer `Locked` (`PeerKind` 8), which
-  has bounds of its own and may ask the round of sync alone. **No session with a `Locked` peer is made yet**: no
-  broker lists one, and a request from one ends its connection, until the store is told the kind of the peer with
-  every question. Nothing makes a standing key yet either.
+  has bounds of its own and may ask the round of sync alone. A standing key that is the device's working key or one of
+  its machine's keys is refused (finding 20), or the proof would say nothing a device's proof does not.
+- **An unlocked device syncs with a locked one, and believes nothing it states** (`BrokerCore/PeerSessions.h`,
+  `BrokerCore/StoreQuestions.h`). A broker lists each of its devices as a `Locked` peer beside the device itself. A
+  locked peer's round of sync is handed to the store, any other request ends its connection. The store's round is
+  carried to a device over its locked session where it has no other. With every question of a round the broker
+  tells the store whether the peer is believed (`ServeSync.isBelieved`), and the store keeps no statement of what a
+  peer holds from one that is not: nothing is dropped or left unsent because a locked device said it has it. A
+  round that was carried to a locked device, or that ends while the device is here locked, makes nothing fresh and
+  ends no told list of what is withheld, whatever the store read. Where a locked device's session came from is not
+  kept as the device's address, and a dial to a device that a locked one answers is neither a failure of that
+  address nor a sighting. **Nobody is here as a device and as the same device locked**: a locked proof is refused
+  while the device has a session as itself, and the locked session ends when the device comes as itself. Each of
+  these has a test. Nothing makes a standing key yet, so the only locked peers are a test's.
 - **A store whose keys lie open is left as it was found**: its broker has no lock and writes its keys back open. That
   is the store of a unit test. The fixture tool writes lock records, with a stand-in's lock. This way in has to go
   before a real identity is made.

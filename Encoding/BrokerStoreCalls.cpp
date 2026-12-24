@@ -128,6 +128,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _serve.device);
   _archive.Bytes(_serve.message, 0, SYNC_BYTES_MAX);
   DescribeChoice(_archive, _serve.scope);
+  _archive.Flag(_serve.isBelieved);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadCreation>& _read) noexcept

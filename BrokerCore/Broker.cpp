@@ -189,10 +189,18 @@ void Broker::Service::OnRequest(Session::RequestArrived&& _request) noexcept
   }
   if (_request.peer.kind == Session::PeerKind::Locked)
   {
-    // A locked device's round of sync is answered once the store is told with every question that it comes from a
-    // peer whose statements are never believed (ADR-144). Until then there is no such session, and this ends one that
-    // came all the same: below here a peer's name is a device's, and what it says counts.
-    sessions.End(_request.exchange);
+    // A locked device of yours, which may ask the round of sync alone (BrokerCore/TakenMessages.h). The store is told
+    // with the message that nothing it states is believed (ADR-144). Nothing below here is reached: there a peer's
+    // name is a device's, and what it says counts.
+    if (auto* sync = std::get_if<Encoding::PeerSync>(&*request))
+    {
+      storeQuestions.Receive(_request.peer.name, true, std::move(*sync),
+                             [answer](Encoding::PeerSyncAnswer&& _answer) { answer(std::move(_answer)); });
+    }
+    else
+    {
+      sessions.End(_request.exchange);
+    }
     return;
   }
   if (_request.peer.kind == Session::PeerKind::Pairing)
@@ -232,7 +240,7 @@ void Broker::Service::OnRequest(Session::RequestArrived&& _request) noexcept
   }
   else if (auto* sync = std::get_if<Encoding::PeerSync>(&*request))
   {
-    storeQuestions.Receive(device, std::move(*sync), [answer](Encoding::PeerSyncAnswer&& _answer) { answer(std::move(_answer)); });
+    storeQuestions.Receive(device, false, std::move(*sync), [answer](Encoding::PeerSyncAnswer&& _answer) { answer(std::move(_answer)); });
   }
   else if (const auto* key = std::get_if<Encoding::PeerKeyAsk>(&*request))
   {

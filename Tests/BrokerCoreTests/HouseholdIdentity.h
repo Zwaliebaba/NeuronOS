@@ -126,12 +126,14 @@ struct LockedProofParts
 class HouseholdIdentity final : public Session::SessionIdentity
 {
 public:
-  HouseholdIdentity(const Household& _household, std::size_t _device)
+  HouseholdIdentity(const Household& _household, std::size_t _device, bool _isLocked = false)
   {
     const Household::Device& device = _household.devices[_device];
     Crypto::SessionPublicKey publicKey{};
-    auto key = Drawn(static_cast<std::uint8_t>(60 + _device), publicKey);
-    key->proof = *Encoding::WriteSessionProof(SessionProofOf(device, SessionCertificateOf(device, publicKey), device.workingKey));
+    auto key = Drawn(static_cast<std::uint8_t>((_isLocked ? 80 : 60) + _device), publicKey);
+    key->proof = _isLocked
+                   ? *Encoding::WriteLockedSessionProof(LockedProofOf(device, publicKey))
+                   : *Encoding::WriteSessionProof(SessionProofOf(device, SessionCertificateOf(device, publicKey), device.workingKey));
     m_key = std::move(key);
   }
   explicit HouseholdIdentity(const TestKey& _machine)

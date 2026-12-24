@@ -273,8 +273,9 @@ def broker_and_store():
       "ReadChain": request(4, name(0x14) + u64(7)),
       "BrokerReadsKeptValue": request(5, name(0x05)),
       "BrokerListsKeptValues": request(6, bytes(32)),
-      "ServeSync": request(7, name(0x14) + sized(b"\x51") + scope),
-      "ServeSyncOfEverything": request(7, name(0x14) + sized(b"\x51") + everything),
+      # The last byte: whether what the device states of itself counts, which it does not for a locked one (ADR-144).
+      "ServeSync": request(7, name(0x14) + sized(b"\x51") + scope + YES),
+      "ServeSyncOfEverything": request(7, name(0x14) + sized(b"\x51") + everything + NO),
       "ReadCreation": request(8, name(0x68)),
       "CommitKeyRecord": request(1, listed([u8(10) + u8(1) + sized(b"\x34"), u8(4) + sized(b"\x23")])),
       "CommitKeyGrant": request(1, listed([u8(10) + u8(2) + sized(b"\x35"), u8(4) + sized(b"\x23")])),

@@ -121,6 +121,13 @@ public:
   /// That reader is none any more: its connections end and its place is free. It may come again as any stranger may.
   void DismissReader(const Crypto::Hash256& _machine) noexcept;
   [[nodiscard]] bool IsReaderConnected(const Crypto::Hash256& _machine) const noexcept;
+  /// Whether a device of yours has a session here as a locked one (ADR-144), and none as a device. A locked device is
+  /// never dialed: it comes, and what is asked of it goes over the session it made.
+  [[nodiscard]] bool IsLockedThere(const Crypto::Hash256& _device) const noexcept;
+  /// Asks it over that session. False without one, and then nothing follows. What comes back is a store's answer to a
+  /// round of sync and nothing else, and nothing in it is believed for having come from that device.
+  [[nodiscard]] bool AskLocked(const Crypto::Hash256& _device, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
+                               OnEnded&& _onEnded) noexcept;
   /// The devices that this one hands their lift (ADR-124). Each may be dialled as a lifted device, and as nothing more.
   void SetLifted(std::span<const Crypto::Hash256> _devices) noexcept;
   /// Asks one of them. False when it is none of them or there is no address, and then nothing follows.
@@ -178,6 +185,8 @@ private:
   [[nodiscard]] std::optional<Encoding::PeerAddress> AddressFor(const Crypto::Hash256& _device) noexcept;
   /// What a request to a device showed: that it is there, and where, or that the try for it found nobody.
   void NoteDevice(const Session::PeerName& _peer, bool _isThere) noexcept;
+  /// Ends the session a device has as a locked one, if it has one.
+  void EndLocked(const Crypto::Hash256& _device) noexcept;
   /// Passes on where this device saw the others, to each device that is there and was not told the newest.
   void TellAddresses() noexcept;
   [[nodiscard]] bool Ask(const Session::PeerName& _peer, const Encoding::PeerAddress& _address, std::vector<std::uint8_t>&& _request,
@@ -206,6 +215,7 @@ private:
   std::optional<Encoding::PeerAddress> m_approver;
   std::optional<Encoding::PeerAddress> m_introduced;
   std::vector<Crypto::Hash256> m_lifted;
+  std::optional<Crypto::Hash256> m_endedLocked; // left out of the list for the moment it takes to end its session
   OnRequest m_onRequest;
   std::map<Session::RequestId, Asked> m_asked;
   std::map<Session::RequestId, Reaching> m_reaching;

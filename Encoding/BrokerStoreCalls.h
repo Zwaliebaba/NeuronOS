@@ -214,6 +214,10 @@ struct ServeSync
   Crypto::Hash256 device{};
   std::vector<std::uint8_t> message;
   SyncScope scope; // what the two may both have, as the broker sees it now
+  /// Whether what the device states of itself in the message counts here. It does for a device that proved a working
+  /// key. A locked device proved a standing key, which whoever has the machine has too (ADR-144): its question is
+  /// answered, and nothing is kept of what it says it holds. One that nobody filled in is not believed.
+  bool isBelieved = false;
 
   bool operator==(const ServeSync&) const = default;
 };

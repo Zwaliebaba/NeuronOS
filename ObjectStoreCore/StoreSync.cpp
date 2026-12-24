@@ -115,8 +115,10 @@ Encoding::BrokerToStoreAnswer StoreSync::Serve(const Encoding::ServeSync& _reque
   if (const auto* stated = std::get_if<Sync::CompareChains>(&*request))
   {
     // A device this store has no key event of yet is answered, since the broker let it through, but nothing is kept
-    // of what it states.
-    if (const auto found = m_peers.find(_request.device); found != m_peers.end())
+    // of what it states. The same goes for a device that is locked (ADR-144): behind its session there may be a thief,
+    // who would state that it holds everything, and a cache device would then drop what is nowhere else (ADR-117).
+    // What it stated before, when it was believed, stays as it was.
+    if (const auto found = m_peers.find(_request.device); found != m_peers.end() && _request.isBelieved)
     {
       TakeStatement(found->second, *stated, shared, _nowNanoseconds);
     }

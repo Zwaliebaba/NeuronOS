@@ -387,14 +387,16 @@ public:
   {
     SyncWorld world(21, 2);
     world.StartAll();
-    const auto garbage = world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{
-                                        .device = world.NodeAt(1).device, .message = Bytes(40, 0xa5), .scope = Encoding::EveryObject{}}});
+    const auto garbage =
+      world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{
+                     .device = world.NodeAt(1).device, .message = Bytes(40, 0xa5), .scope = Encoding::EveryObject{}, .isBelieved = true}});
     Assert::IsTrue(garbage.has_value() && std::get<Encoding::BrokerToStoreAnswer>(*garbage).outcome != PCode::Outcome::Done);
     // A later version of sync is told that this one does not know it.
     Bytes later = Written(Sync::WriteSyncRequest(Sync::ListRecords{.list = Sync::RecordList::KeyEvents, .start = 0, .before = {}}));
     later[0] = 2;
-    const auto unknown = world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{
-                                        .device = world.NodeAt(1).device, .message = later, .scope = Encoding::EveryObject{}}});
+    const auto unknown =
+      world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{
+                     .device = world.NodeAt(1).device, .message = later, .scope = Encoding::EveryObject{}, .isBelieved = true}});
     Assert::IsTrue(unknown.has_value() && std::get<Encoding::BrokerToStoreAnswer>(*unknown).outcome == PCode::Outcome::UnsupportedVersion);
     Assert::IsFalse(world.NodeAt(0).storeExitStatus.has_value());
   }
@@ -463,6 +465,30 @@ public:
     Assert::IsTrue(world.MissingAt(0, object, 1) == std::uint64_t{0});
   }
 
+  TEST_METHOD(WhatALockedDeviceStatesItHoldsIsNotKept)
+  {
+    // A locked device proved a key that whoever has the machine has too (ADR-144). It is sent what it lacks and gives
+    // what it holds, and that it says it holds something counts for nothing: otherwise a thief states that the stolen
+    // machine holds everything, and a cache device drops what is nowhere else (ADR-117).
+    SyncWorld world(37, 2);
+    world.NodeAt(1).isLocked = true;
+    world.StartAll();
+    const Hash256 object = world.MustCreate(0);
+    Assert::IsTrue(world.Write(0, object));
+    Assert::IsTrue(world.RunUntilSame(3 * MINUTE), L"a locked device was not sent what it lacks");
+    world.RunFor(2 * MINUTE);
+    Assert::IsTrue(world.MissingAt(0, object, 1) == std::uint64_t{2}, L"a locked device was believed to hold what it says");
+    // It gives what it holds all the same: what it wrote before it was locked arrives, and proves itself.
+    Assert::IsTrue(world.Write(1, object));
+    Assert::IsTrue(world.RunUntilSame(3 * MINUTE), L"nothing was taken from a locked device");
+    // The device it states to is believed by it as ever.
+    Assert::IsTrue(world.MissingAt(1, object, 0) == std::uint64_t{0});
+    // Unlocked, it proves a working key again, and its next statement counts.
+    world.NodeAt(1).isLocked = false;
+    world.RunFor(3 * MINUTE);
+    Assert::IsTrue(world.MissingAt(0, object, 1) == std::uint64_t{0});
+  }
+
   TEST_METHOD(ALaterStatementReplacesTheOneBeforeIt)
   {
     // A device whose store was set back to an older state says less than it said before, and is taken at its word.
@@ -485,7 +511,8 @@ public:
     std::erase_if(stated.chains, [&world](const Sync::ChainStatement& _chain) { return _chain.device == world.NodeAt(0).device; });
     const auto served = world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{.device = world.NodeAt(1).device,
                                                                                  .message = Written(Sync::WriteSyncRequest(stated)),
-                                                                                 .scope = Encoding::EveryObject{}}});
+                                                                                 .scope = Encoding::EveryObject{},
+                                                                                 .isBelieved = true}});
     Assert::IsTrue(SyncWorld::ResultsOf<Encoding::SyncServed>(served) != nullptr);
     Assert::IsTrue(world.MissingAt(0, object, 1) == std::uint64_t{2}, L"what a device no longer states was still counted as held");
   }

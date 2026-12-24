@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <set>
 
 namespace Neuron::BrokerCore
 {
@@ -32,8 +33,10 @@ public:
   void Serve(Ipc::IncomingCallId _call, Encoding::CarrySync&& _question, std::uint64_t _deadlineNanoseconds) noexcept;
   void Serve(Ipc::IncomingCallId _call, const Encoding::ReadSyncScope& _question) noexcept;
 
-  /// Hands another device's message to the store, and its answer to the continuation.
-  void Receive(const Crypto::Hash256& _from, Encoding::PeerSync&& _arrived, OnAnswer&& _onAnswer) noexcept;
+  /// Hands another device's message to the store, and its answer to the continuation. `_isLocked` says that the device
+  /// came as a locked one (ADR-144): the store answers it as it answers the device, and is told to keep nothing of
+  /// what it states.
+  void Receive(const Crypto::Hash256& _from, bool _isLocked, Encoding::PeerSync&& _arrived, OnAnswer&& _onAnswer) noexcept;
 
 private:
   void Say(Ipc::IncomingCallId _call, Encoding::StoreToBrokerAnswer&& _answer) noexcept;
@@ -45,6 +48,9 @@ private:
 
   ServingParts& m_parts;
   SyncScopeFinder m_scopes;
+  /// The devices to which a message of the round that is under way went over a session they have as a locked device
+  /// (ADR-144). What such a round read makes nothing fresh here. At most one entry for each device of the log.
+  std::set<Crypto::Hash256> m_carriedLocked;
 };
 
 } // namespace Neuron::BrokerCore

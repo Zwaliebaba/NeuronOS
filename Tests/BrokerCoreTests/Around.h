@@ -96,6 +96,8 @@ struct Stranger
   std::size_t device = LAPTOP; // the one it says it is
   /// With this it is no device: a machine that has this key and shows it.
   std::optional<TestKey> machineKey;
+  /// It is the device, locked (ADR-144): it shows a standing key and not the working key.
+  bool isLocked = false;
   /// Whom it takes for a peer beside the household's devices.
   std::vector<Session::PeerName> alsoPeers;
   /// Set while it stands on the way to the broker at this place, in whose stead it is reached.
@@ -461,7 +463,7 @@ private:
     }
     else
     {
-      m_identity.emplace(m_state.household, stranger.device);
+      m_identity.emplace(m_state.household, stranger.device, stranger.isLocked);
     }
     m_endpoint = std::make_unique<Session::Endpoint>(self, *m_identity, m_randomness);
     SetStrangersPeers();

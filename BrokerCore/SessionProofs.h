@@ -27,6 +27,7 @@
 #include "Session/SessionIdentity.h"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -83,6 +84,12 @@ public:
   /// At a machine that asks to join: the name of the keys of whoever answered it. It is the same one from the first
   /// answer until the asking ends, and nobody else is a peer meanwhile.
   [[nodiscard]] const std::optional<Crypto::Hash256>& ApproverKeys() const noexcept;
+
+  /// Whether this machine takes a locked device of yours as a peer at all (ADR-144): only a device does, by its log.
+  [[nodiscard]] bool TakesLocked() const noexcept;
+  /// How to find out whether a device has a session here as itself. While it has, the same device is no peer as a
+  /// locked one. Unless it is set, no device is taken to be here.
+  void SetDeviceThere(std::function<bool(const Crypto::Hash256&)>&& _isThere) noexcept;
 
   /// Whether this machine, which has no identity, is a storage node that lets a machine on no list show a permission to
   /// read (ADR-082). While it is, whoever dials it and shows keys that sign for its session key themselves is a peer of
@@ -143,6 +150,7 @@ private:
   Platform::Port& m_port;
   SessionSelf m_self;
   std::map<Crypto::Hash256, Encoding::KeyGroup> m_machines; // by name; bounded by whoever sets them
+  std::function<bool(const Crypto::Hash256&)> m_isDeviceThere;
   bool m_isPairingOpen = false;
   bool m_isJoining = false;
   bool m_isReadingOpen = false;

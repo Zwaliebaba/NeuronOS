@@ -200,6 +200,16 @@ bool SessionProofs::ShowsKey(const Encoding::SessionProof& _proof, const Crypto:
   return true;
 }
 
+bool SessionProofs::TakesLocked() const noexcept
+{
+  return m_self.identity != nullptr;
+}
+
+void SessionProofs::SetDeviceThere(std::function<bool(const Crypto::Hash256&)>&& _isThere) noexcept
+{
+  m_isDeviceThere = std::move(_isThere);
+}
+
 void SessionProofs::SetPairingOpen(bool _isOpen) noexcept
 {
   m_isPairingOpen = _isOpen && m_self.identity != nullptr;
@@ -322,6 +332,11 @@ std::optional<Session::PeerName> SessionProofs::LockedOwnerOf(const Crypto::Sess
   {
     return std::nullopt;
   }
+  // While the device is here as itself, whoever comes as the same device locked holds a copy of its standing key.
+  if (m_isDeviceThere && m_isDeviceThere(certificate->device))
+  {
+    return std::nullopt;
+  }
 
   // The standing key's, which that working key has to have signed, for 30 days at most.
   const Crypto::Hash256 standingName = Crypto::HashOf(Crypto::HashKind::StandingCertificate, proof->standingCertificate);
@@ -336,6 +351,12 @@ std::optional<Session::PeerName> SessionProofs::LockedOwnerOf(const Crypto::Sess
   if (!standing || standing->signer != Encoding::SigningDevice{.device = certificate->device, .certificate = certificateName} ||
       standing->expiresAtNanoseconds - standing->issuedAtNanoseconds > STANDING_CERTIFICATE_NANOSECONDS ||
       !IsInForce(standing->issuedAtNanoseconds, standing->expiresAtNanoseconds) || !log.AreAlgorithmsAccepted(standing->standingKeys))
+  {
+    return std::nullopt;
+  }
+  // A standing key is a key of its own. Were it the working key or the machine's, the key that signs changes would
+  // lie in reach of whoever has the machine, without a PIN (the code review's finding 20).
+  if (standing->standingKeys == certificate->workingKeys || standing->standingKeys == proof->machineKeys)
   {
     return std::nullopt;
   }

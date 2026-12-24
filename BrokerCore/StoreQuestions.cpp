@@ -152,7 +152,10 @@ void StoreQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::ReadSyncSc
   }
   // What a backup holds of a lost device's log is not word of that device: no round with it makes this view fresh.
   // A round that began while the backup answered may end after the verdict, so the devices it answered for are remembered.
-  if (_question.hasReadLog &&
+  // Nor is what a locked device answered: behind its session there may be a thief, who ends the list where it suits
+  // (ADR-144). A round of which any message went over such a session reads the log for the store and for nothing else.
+  const bool wasCarriedLocked = m_carriedLocked.erase(_question.device) != 0 || m_parts.sessions.IsLockedThere(_question.device);
+  if (_question.hasReadLog && !wasCarriedLocked &&
       (m_parts.restoring == nullptr || (!m_parts.restoring->IsReading() && !m_parts.restoring->HasAnsweredFor(_question.device))))
   {
     // The round's key events were shown to this broker before the store asked this.
@@ -229,6 +232,16 @@ void StoreQuestions::Carry(Ipc::IncomingCallId _call, Encoding::CarrySync& _ques
   {
     Reject(_call, DetailOf(PCode::Detail::TooLarge));
   }
+  else if (m_parts.sessions.IsLockedThere(_question.device))
+  {
+    // The device is there, locked: the round goes over the session it made. Its store gives what it holds, and each
+    // item proves itself.
+    m_carriedLocked.insert(_question.device);
+    if (!m_parts.sessions.AskLocked(_question.device, std::move(*request), _deadlineNanoseconds, onEnded))
+    {
+      Say(_call, {.outcome = PCode::Outcome::Busy, .detail = 0, .results = {}});
+    }
+  }
   else if (!m_parts.sessions.Ask(_question.device, std::move(*request), _deadlineNanoseconds, onEnded))
   {
     // Away, and not tried again yet (ADR-140), or no room for one more request.
@@ -238,7 +251,7 @@ void StoreQuestions::Carry(Ipc::IncomingCallId _call, Encoding::CarrySync& _ques
   }
 }
 
-void StoreQuestions::Receive(const Crypto::Hash256& _from, Encoding::PeerSync&& _arrived, OnAnswer&& _onAnswer) noexcept
+void StoreQuestions::Receive(const Crypto::Hash256& _from, bool _isLocked, Encoding::PeerSync&& _arrived, OnAnswer&& _onAnswer) noexcept
 {
   if (!m_parts.identity.log.IsAccepted(_from))
   {
@@ -249,7 +262,7 @@ void StoreQuestions::Receive(const Crypto::Hash256& _from, Encoding::PeerSync&& 
   const std::uint64_t deadline =
     _arrived.timeLeftNanoseconds < Ipc::NO_DEADLINE - now ? now + _arrived.timeLeftNanoseconds : Ipc::NO_DEADLINE - 1;
   m_parts.checks.Run(
-    [this, _from, deadline, message = std::make_shared<std::vector<std::uint8_t>>(std::move(_arrived.message)),
+    [this, _from, isLocked = _isLocked, deadline, message = std::make_shared<std::vector<std::uint8_t>>(std::move(_arrived.message)),
      onAnswer = std::move(_onAnswer)](bool _isLast)
     {
       auto scope = m_scopes.Find(_from, _isLast);
@@ -257,10 +270,9 @@ void StoreQuestions::Receive(const Crypto::Hash256& _from, Encoding::PeerSync&& 
       {
         return CheckStep::NeedsCreations;
       }
-      auto request =
-        scope
-          ? Encoding::WriteBrokerToStore(Encoding::ServeSync{.device = _from, .message = std::move(*message), .scope = std::move(*scope)})
-          : std::unexpected(Encoding::EncodingFault::TooLarge);
+      auto request = scope ? Encoding::WriteBrokerToStore(Encoding::ServeSync{
+                               .device = _from, .message = std::move(*message), .scope = std::move(*scope), .isBelieved = !isLocked})
+                           : std::unexpected(Encoding::EncodingFault::TooLarge);
       if (!request)
       {
         onAnswer({.outcome = PCode::Outcome::Rejected, .detail = DetailOf(PCode::Detail::TooLarge), .message = {}});
