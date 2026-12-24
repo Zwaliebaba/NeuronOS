@@ -161,10 +161,15 @@ record once the machine is a device.
   opened from the record. This settles one half of *Working keys* in
   [Identity.md](../Identity.md#deferred): unlocking is no reason for a new one.
 
+**The chip's keys can be lost while the lock record is still there**: the chip was cleared, the main board was
+changed, or Windows's key store dropped them, which a repair of the broker's confinement may do (P36 decides how the
+broker reaches the store, and it is not settled). The lock page then says that this device's keys are gone, and does
+not call it a wrong PIN. Nothing brings them back: the device is removed and added again.
+
 Unlocking is one ask at a desk of its own (desk 8, by the owner's door of ADR-076): the kind and what was typed, or
 what the security key gave. The broker asks the chip once, opens the record, and wipes the PIN. It keeps the chip
 keys' authorization and the opened secrets in memory until the device locks. A wrong PIN is answered as such (detail
-279), a chip that takes no more tries as that (280), and the screen says how long to wait.
+87), a chip that takes no more tries as that (88), and the screen says how long to wait.
 
 ### Locking is stopping
 
@@ -235,7 +240,7 @@ of these four has a test.
 - While a device is connected as `Device`, the same device as `Locked` is refused, and when a device connects as
   `Device`, a session that it has as `Locked` ends.
 - **A locked broker answers its own runtime and store four things**: unlocking, how the lock stands, taking a key
-  event that a root key signed, and what sync needs. Every other ask ends with detail 278.
+  event that a root key signed, and what sync needs. Every other ask ends with detail 86.
 
 **What the standing key can do is all that a thief has without your PIN.** It signs session certificates of that one
 kind and nothing else: its certificate has a hash kind that no rule for a change, a call, a token or a key event
@@ -283,7 +288,7 @@ can't open any of it, sign anything that counts, suspend a device or approve any
 
 - **A call to a locked device is never sent.** There is no session of the kind `Device` to send it on, so it ends
   *unreachable*, and a write to an object the device decides ends *not committed*
-  ([Failure.md](../Failure.md#outcomes)), each with a detail that says the device is locked (278). The workspace
+  ([Failure.md](../Failure.md#outcomes)), each with a detail that says the device is locked (86). The workspace
   shows the device as locked, not as gone.
 - **Placement doesn't rank a locked device** ([ADR-094](ADR-094-how-placement-chooses-and-says-why.md)). The broker
   knows the kind of each peer and tells placement which devices can run work now.
@@ -392,7 +397,7 @@ Microsoft's documentation, read on 2026-12-24. Nine and a half years is half a m
 
 Package P61. Broker kept value 15 (the standing key and its certificates), `PeerKind` 8 (`Locked`), `HashKind` 62 to
 64 (the standing certificate, a locked session's certificate, what a security key is asked for a lock), `ServiceDetail`
-278 to 280, desk 8, `RuntimeToBroker` 13 (lock now). `DeviceKeys` becomes version 3.
+86 to 88, desk 8, `RuntimeToBroker` 13 (lock now). `DeviceKeys` becomes version 3.
 
 P36 keeps the port's rows: a key in the chip with an authorization, a lock key, the agreement, and asking a security
 key. P61 keeps the lock record, the states, the `Locked` peer and the lock page.
