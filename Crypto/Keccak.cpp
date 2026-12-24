@@ -129,12 +129,31 @@ void Keccak::AddByte(std::size_t _offset, std::uint8_t _byte) noexcept
   m_state[_offset / 8] ^= std::uint64_t{_byte} << (8u * (_offset % 8));
 }
 
+// A whole lane is added in one step where the bytes allow it. Adding byte by byte reads and writes the same lane eight
+// times in a row, each read waiting for the write before it: that costs some processors about a thousand cycles in a
+// 200-byte message, and on one of them (Intel's Xeon 8370C) the time of it was seen to follow the bytes (ADR-101).
+// How many bytes there are, and so which way each one goes, is not secret; what they hold is. The lane is never a
+// variable of its own, so nothing of it is left on the stack to wipe.
 void Keccak::Add(std::span<const std::uint8_t> _piece) noexcept
 {
-  for (const std::uint8_t byte : _piece)
+  std::size_t at = 0;
+  while (at < _piece.size())
   {
-    AddByte(m_offset, byte);
-    ++m_offset;
+    if (m_offset % 8 == 0 && _piece.size() - at >= 8)
+    {
+      const std::span<const std::uint8_t, 8> bytes = _piece.subspan(at).first<8>();
+      m_state[m_offset / 8] ^= std::uint64_t{bytes[0]} | std::uint64_t{bytes[1]} << 8u | std::uint64_t{bytes[2]} << 16u |
+                               std::uint64_t{bytes[3]} << 24u | std::uint64_t{bytes[4]} << 32u | std::uint64_t{bytes[5]} << 40u |
+                               std::uint64_t{bytes[6]} << 48u | std::uint64_t{bytes[7]} << 56u;
+      at += 8;
+      m_offset += 8;
+    }
+    else
+    {
+      AddByte(m_offset, _piece[at]);
+      ++at;
+      ++m_offset;
+    }
     if (m_offset == m_rateBytes)
     {
       Permute(m_state);
