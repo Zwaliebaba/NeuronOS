@@ -23,6 +23,7 @@
 #include "Platform/UdpAddress.h"
 #include "Tools/SimulatedPlatform/Choices.h"
 #include "Tools/SimulatedPlatform/Schedule.h"
+#include "Tools/SimulatedPlatform/SimulatedChannel.h"
 #include "Tools/SimulatedPlatform/SimulatedClock.h"
 #include "Tools/SimulatedPlatform/SimulatedNetwork.h"
 #include "Tools/SimulatedPlatform/SimulatedPort.h"
@@ -90,6 +91,7 @@ struct ConsoleLine
 struct SimulatedInstallation
 {
   std::map<std::string, SimulatedStoreContents> stores;
+  std::weak_ptr<SimulatedChannel> door; // its first end is inside; the last one that was opened, whatever became of it
 };
 
 class Simulation
@@ -127,6 +129,9 @@ public:
 
   /// The status a process ended with, or nothing while it runs.
   [[nodiscard]] std::optional<std::uint32_t> ExitStatus(ProcessNumber _process) const noexcept;
+
+  /// The place a process was started in, or 0 (Platform/ProcessStart.h).
+  [[nodiscard]] std::uint32_t PlaceOf(ProcessNumber _process) const noexcept;
 
   // ── What goes wrong ──
 

@@ -19,6 +19,7 @@
 #include "Platform/Identifiers.h"
 #include "Platform/Port.h"
 #include "Platform/PortFault.h"
+#include "Platform/ProcessStart.h"
 #include "Platform/Program.h"
 
 #include <array>
@@ -46,6 +47,13 @@ inline constexpr std::uint32_t EXIT_STORE_REFUSED = 4;   // the object store can
 
 /// Instances that run at once, those that are ending or not yet reported included (AGENTS.md R16).
 inline constexpr std::size_t INSTANCE_COUNT_MAX = 256;
+static_assert(INSTANCE_COUNT_MAX <= Platform::PROCESS_PLACE_MAX, "each instance that runs has a place of its own (ADR-142)");
+
+/// How long the door stays shut after the one before it (ADR-142). It is kept here so that a runtime that is started again,
+/// or that somebody has taken over, can't have one open without a break.
+inline constexpr std::uint64_t BETWEEN_DOORS_NANOSECONDS = 10'000'000'000;
+/// How long Intake may be there: the five minutes of its door, and time to hand over what came.
+inline constexpr std::uint64_t INTAKE_NANOSECONDS = 360'000'000'000;
 
 /// How long all services together have to stop. Windows gives a console program five seconds once its window is closed.
 inline constexpr std::uint64_t STOP_NANOSECONDS = 4'000'000'000;
@@ -77,11 +85,13 @@ private:
     RestartDelay delay;
   };
 
-  /// An instance that has not ended. Its number is gone when the runtime it was started for is, or if that runtime was
+  /// An instance, or Intake, that has not ended. Its number is gone when the runtime it was started for is, or if that runtime was
   /// never told that it started.
   struct Instance
   {
     std::optional<std::uint64_t> number;
+    std::uint32_t place = 0; // which no other instance is in until this one has ended (ADR-142). Intake has none
+    std::uint64_t endAtNanoseconds = Platform::WAIT_FOREVER;
   };
 
   enum class Phase : std::uint8_t
@@ -121,6 +131,16 @@ private:
   [[nodiscard]] Encoding::LauncherAnswer Carry(const Encoding::LaunchInstance& _start) noexcept;
   [[nodiscard]] Encoding::LauncherAnswer Carry(const Encoding::EndInstance& _stop) noexcept;
   [[nodiscard]] Encoding::LauncherAnswer Carry(const Encoding::AskSecurityKeyProcess& _ask) noexcept;
+  [[nodiscard]] Encoding::LauncherAnswer Carry(const Encoding::LaunchIntake& _start) noexcept;
+  /// Why no process can be started under this number, or Done.
+  [[nodiscard]] Encoding::LauncherAnswer MayStart(std::uint64_t _number) const noexcept;
+  /// Starts a process under this number and hands the runtime its channel. The process gets the other end after the
+  /// channels it is handed besides, which stay the caller's when it is not started.
+  [[nodiscard]] Encoding::LauncherAnswer StartNumbered(std::uint64_t _number, std::string_view _program, Channels _handed,
+                                                       const Instance& _instance) noexcept;
+  void EndOverdue(std::uint64_t _nowNanoseconds) noexcept;
+  /// The lowest place no instance is in. There is one as long as fewer than INSTANCE_COUNT_MAX of them run.
+  [[nodiscard]] std::uint32_t FreePlace() const noexcept;
   void ReportEndedInstances() noexcept;
 
   // ── Stopping ──
@@ -153,6 +173,7 @@ private:
 
   std::map<Platform::ProcessId, Instance> m_instances;
   std::deque<Encoding::InstanceProcessEnded> m_endedInstances; // not yet reported
+  std::uint64_t m_nextDoorNanoseconds = 0;
 
   std::optional<Platform::ProcessId> m_securityKey; // the process that asks one, until its end is heard of
   SecurityKeyLimit m_securityKeyLimit;

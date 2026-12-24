@@ -112,10 +112,10 @@ public:
 
   template <class Number> void Enumerated(Number _value) noexcept
   {
-    static_assert(sizeof(Number) == 1);
-    const auto number = static_cast<std::uint8_t>(_value);
-    Require(number >= 1 && number <= static_cast<std::uint8_t>(LastNumber<Number>::VALUE), EncodingFault::UnknownNumber);
-    U8(number);
+    static_assert(std::to_underlying(LastNumber<Number>::VALUE) < 256);
+    const auto number = std::to_underlying(_value);
+    Require(number >= 1 && number <= std::to_underlying(LastNumber<Number>::VALUE), EncodingFault::UnknownNumber);
+    U8(static_cast<std::uint8_t>(number));
   }
 
   /// A length of four bytes, and the bytes.
@@ -283,10 +283,10 @@ public:
 
   template <class Number> void Enumerated(Number& _outValue) noexcept
   {
-    static_assert(sizeof(Number) == 1);
+    static_assert(std::to_underlying(LastNumber<Number>::VALUE) < 256);
     std::uint8_t number = 0;
     U8(number);
-    Require(number >= 1 && number <= static_cast<std::uint8_t>(LastNumber<Number>::VALUE), EncodingFault::UnknownNumber);
+    Require(number >= 1 && number <= std::to_underlying(LastNumber<Number>::VALUE), EncodingFault::UnknownNumber);
     if (m_fault == EncodingFault::None)
     {
       _outValue = static_cast<Number>(number);

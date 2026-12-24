@@ -73,6 +73,7 @@ public:
     }
     m_simulation.AddProgram("Screen", StandIn);
     m_simulation.AddProgram("Instance", StandIn);
+    m_simulation.AddProgram("Intake", {});
   }
 
   static std::unique_ptr<Platform::Program> StandIn(Platform::Port& _port)

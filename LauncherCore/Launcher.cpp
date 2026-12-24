@@ -151,6 +151,7 @@ Platform::NextTurn Launcher::EndTurn() noexcept
       ReplaceAlone(index);
     }
   }
+  EndOverdue(now);
   do
   {
     ReportEndedInstances();
@@ -173,6 +174,10 @@ Platform::NextTurn Launcher::EndTurn() noexcept
       next.deadlineNanoseconds = std::min(next.deadlineNanoseconds, service.link->Calls().NextDeadlineNanoseconds());
     }
     next.deadlineNanoseconds = std::min(next.deadlineNanoseconds, service.replaceAtNanoseconds.value_or(Platform::WAIT_FOREVER));
+  }
+  for (const auto& [process, instance] : m_instances)
+  {
+    next.deadlineNanoseconds = std::min(next.deadlineNanoseconds, instance.endAtNanoseconds);
   }
   if (m_phase == Phase::Restarting && NothingRuns())
   {
@@ -382,6 +387,10 @@ void Launcher::OnProcessEnded(const Platform::ProcessEnded& _ended) noexcept
     {
       m_endedInstances.push_back({.instance = *found->second.number, .exitStatus = _ended.exitStatus});
     }
+    if (found->second.place == 0)
+    {
+      m_nextDoorNanoseconds = m_port.MonotonicNanoseconds() + BETWEEN_DOORS_NANOSECONDS;
+    }
     m_instances.erase(found);
   }
 }
@@ -560,15 +569,19 @@ void Launcher::OnCall(std::size_t _index, const Ipc::CallArrived& _arrived) noex
     return;
   }
   Encoding::LauncherAnswer answer = Encoding::LauncherAnswer::NotStarted;
-  if (const auto* launch = std::get_if<Encoding::LaunchInstance>(&*call))
+  if (const auto* const launch = std::get_if<Encoding::LaunchInstance>(&*call))
   {
     answer = Carry(*launch);
   }
-  else if (const auto* end = std::get_if<Encoding::EndInstance>(&*call))
+  else if (const auto* const end = std::get_if<Encoding::EndInstance>(&*call))
   {
     answer = Carry(*end);
   }
-  else if (const auto* ask = std::get_if<Encoding::AskSecurityKeyProcess>(&*call))
+  else if (const auto* const intake = std::get_if<Encoding::LaunchIntake>(&*call))
+  {
+    answer = Carry(*intake);
+  }
+  else if (const auto* const ask = std::get_if<Encoding::AskSecurityKeyProcess>(&*call))
   {
     answer = Carry(*ask);
   }
@@ -582,9 +595,48 @@ void Launcher::OnCall(std::size_t _index, const Ipc::CallArrived& _arrived) noex
 
 Encoding::LauncherAnswer Launcher::Carry(const Encoding::LaunchInstance& _start) noexcept
 {
+  const Encoding::LauncherAnswer answer = MayStart(_start.instance);
+  return answer != Encoding::LauncherAnswer::Done
+           ? answer
+           : StartNumbered(_start.instance, m_plan.instanceProgram, {}, {.number = {}, .place = FreePlace()});
+}
+
+Encoding::LauncherAnswer Launcher::Carry(const Encoding::LaunchIntake& _start) noexcept
+{
   using Encoding::LauncherAnswer;
-  const auto isIt = [&_start](const auto& _entry) { return _entry.second.number == _start.instance; };
-  const auto wasIt = [&_start](const Encoding::InstanceProcessEnded& _ended) { return _ended.instance == _start.instance; };
+  if (!m_options.hasScreen)
+  {
+    return LauncherAnswer::NoDoor;
+  }
+  if (const LauncherAnswer answer = MayStart(_start.instance); answer != LauncherAnswer::Done)
+  {
+    return answer;
+  }
+  const std::uint64_t now = m_port.MonotonicNanoseconds();
+  if (now < m_nextDoorNanoseconds || std::ranges::any_of(m_instances, [](const auto& _entry) { return _entry.second.place == 0; }))
+  {
+    return LauncherAnswer::TooSoon;
+  }
+  const auto door = m_port.OpenDoor();
+  if (!door)
+  {
+    return door.error() == Platform::PortFault::Denied ? LauncherAnswer::NameTaken : LauncherAnswer::NotStarted;
+  }
+  const LauncherAnswer answer =
+    StartNumbered(_start.instance, m_plan.intakeProgram, {*door}, {.number = {}, .place = 0, .endAtNanoseconds = now + INTAKE_NANOSECONDS});
+  if (answer != LauncherAnswer::Done)
+  {
+    m_port.CloseChannel(*door); // which does nothing where a process has it
+    m_nextDoorNanoseconds = now + BETWEEN_DOORS_NANOSECONDS;
+  }
+  return answer;
+}
+
+Encoding::LauncherAnswer Launcher::MayStart(std::uint64_t _number) const noexcept
+{
+  using Encoding::LauncherAnswer;
+  const auto isIt = [_number](const auto& _entry) { return _entry.second.number == _number; };
+  const auto wasIt = [_number](const Encoding::InstanceProcessEnded& _ended) { return _ended.instance == _number; };
   if (std::ranges::any_of(m_instances, isIt) || std::ranges::any_of(m_endedInstances, wasIt))
   {
     return LauncherAnswer::NumberInUse;
@@ -593,32 +645,53 @@ Encoding::LauncherAnswer Launcher::Carry(const Encoding::LaunchInstance& _start)
   {
     return LauncherAnswer::TooMany;
   }
+  return m_phase == Phase::Running ? LauncherAnswer::Done : LauncherAnswer::NotStarted;
+}
+
+Encoding::LauncherAnswer Launcher::StartNumbered(std::uint64_t _number, std::string_view _program, Channels _handed,
+                                                 const Instance& _instance) noexcept
+{
+  using Encoding::LauncherAnswer;
   const auto runtime = m_services[IndexOf(InstallationProcess::RuntimeService)].process;
-  if (m_phase != Phase::Running || !runtime)
-  {
-    return LauncherAnswer::NotStarted;
-  }
   const auto pair = m_port.CreateChannelPair();
-  if (!pair)
+  if (!runtime || !pair)
   {
+    if (pair)
+    {
+      CloseAll({pair->first, pair->second});
+    }
     return LauncherAnswer::NotStarted;
   }
+  _handed.push_back(pair->first);
   const auto process =
-    m_port.StartProcess({.program = m_plan.instanceProgram, .channels = {&pair->first, 1}, .startupBytes = {}, .grants = {}});
+    m_port.StartProcess({.program = _program, .channels = _handed, .startupBytes = {}, .grants = {}, .place = _instance.place});
   if (!process)
   {
     CloseAll({pair->first, pair->second});
     return LauncherAnswer::NotStarted;
   }
   Instance& instance = m_instances[*process];
-  if (!m_port.HandChannel(pair->second, *runtime, _start.instance))
+  instance = _instance;
+  if (!m_port.HandChannel(pair->second, *runtime, _number))
   {
     m_port.CloseChannel(pair->second);
     m_port.StopProcess(*process);
     return LauncherAnswer::NotStarted;
   }
-  instance.number = _start.instance;
+  instance.number = _number;
   return LauncherAnswer::Done;
+}
+
+void Launcher::EndOverdue(std::uint64_t _nowNanoseconds) noexcept
+{
+  for (auto& [process, instance] : m_instances)
+  {
+    if (instance.endAtNanoseconds <= _nowNanoseconds)
+    {
+      instance.endAtNanoseconds = Platform::WAIT_FOREVER; // its end is on its way
+      m_port.StopProcess(process);
+    }
+  }
 }
 
 Encoding::LauncherAnswer Launcher::Carry(const Encoding::EndInstance& _stop) noexcept
@@ -680,6 +753,19 @@ Encoding::LauncherAnswer Launcher::Carry(const Encoding::AskSecurityKeyProcess& 
     return LauncherAnswer::NotStarted;
   }
   return LauncherAnswer::Done;
+}
+
+std::uint32_t Launcher::FreePlace() const noexcept
+{
+  std::array<bool, INSTANCE_COUNT_MAX> isTaken{};
+  for (const auto& [process, instance] : m_instances)
+  {
+    if (instance.place != 0)
+    {
+      isTaken[instance.place - 1] = true;
+    }
+  }
+  return static_cast<std::uint32_t>(std::ranges::find(isTaken, false) - isTaken.begin()) + 1;
 }
 
 void Launcher::ReportEndedInstances() noexcept

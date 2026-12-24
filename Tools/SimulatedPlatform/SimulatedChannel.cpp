@@ -67,7 +67,7 @@ std::expected<void, Platform::PortFault> SimulatedChannel::Send(ChannelSide _sid
   End& to = EndOf(Other(_side));
   if (_bytes.size() > Platform::CHANNEL_MESSAGE_BYTES_MAX)
     return std::unexpected(Platform::PortFault::Invalid);
-  if (from.otherGone)
+  if (from.otherGone || to.holder == nullptr)
     return std::unexpected(Platform::PortFault::Closed);
   if (to.coming.size() >= Platform::CHANNEL_MESSAGE_COUNT_IN_FLIGHT_MAX ||
       to.comingBytes + _bytes.size() > Platform::CHANNEL_BYTES_IN_FLIGHT_MAX)
@@ -130,6 +130,16 @@ void SimulatedChannel::LoseUnarrived(ChannelSide _side) noexcept
     to.comingBytes -= to.coming.back().bytes.size();
     to.coming.pop_back();
   }
+}
+
+bool SimulatedChannel::HasHolder(ChannelSide _side) const noexcept
+{
+  return EndOf(_side).holder != nullptr;
+}
+
+bool SimulatedChannel::IsClosed(ChannelSide _side) const noexcept
+{
+  return EndOf(_side).closed;
 }
 
 bool SimulatedChannel::HasUnarrived(ChannelSide _side) const noexcept

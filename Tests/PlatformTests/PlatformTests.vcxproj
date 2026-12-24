@@ -150,6 +150,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="RegistryReach.h" />
     <ClInclude Include="SimulatedDisk.h" />
     <ClInclude Include="StoreContract.h" />
     <ClInclude Include="WindowContract.h" />

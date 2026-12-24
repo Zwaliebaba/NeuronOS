@@ -119,6 +119,11 @@ std::vector<ProcessNumber> Simulation::Running(MachineNumber _machine, std::stri
   return running;
 }
 
+std::uint32_t Simulation::PlaceOf(ProcessNumber _process) const noexcept
+{
+  return ProcessOf(_process).m_place;
+}
+
 std::optional<std::uint32_t> Simulation::ExitStatus(ProcessNumber _process) const noexcept
 {
   return ProcessOf(_process).m_exitStatus;

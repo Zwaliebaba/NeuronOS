@@ -7,6 +7,7 @@
 #include "Ipc/ChannelLink.h"
 #include "Tests/LauncherCoreTests/SimulatedInstallation.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -31,11 +32,15 @@ constexpr Ipc::Window REPORTS{.callCountMax = 4, .callBytesMax = 256, .answerByt
 class HandRuntime
 {
 public:
-  explicit HandRuntime(SimulatedInstallation& _installation, const Ipc::Window& _window = REPORTS)
+  explicit HandRuntime(SimulatedInstallation& _installation, const Ipc::Window& _window = REPORTS,
+                       std::string_view _commandLine = COMMAND_LINE)
     : m_installation(_installation)
   {
     m_installation.Simulation().AddProgram("RuntimeService", {});
-    m_installation.Launch();
+    if (!_commandLine.empty()) // else it is there already
+    {
+      m_installation.Launch(_commandLine);
+    }
     Assert::IsTrue(m_installation.Simulation().RunUntil(
       [this] { return !m_installation.Simulation().Running(m_installation.Machine(), "RuntimeService").empty(); }, SECOND));
     m_process = m_installation.The("RuntimeService");
@@ -142,6 +147,16 @@ private:
   return _installation.Simulation().Running(_installation.Machine(), "Instance").size();
 }
 
+/// A program of the same account that is no part of the installation.
+[[nodiscard]] Platform::Port& Outside(SimulatedInstallation& _installation)
+{
+  _installation.Simulation().AddProgram("Outside", {});
+  Platform::Port& port = _installation.Simulation().PortOf(_installation.Simulation().Launch(_installation.Machine(), "Outside", ""));
+  constexpr std::string_view HOME = "home";
+  Assert::IsTrue(port.OpenInstallation({reinterpret_cast<const std::uint8_t*>(HOME.data()), HOME.size()}).has_value());
+  return port;
+}
+
 void RequireAnswer(LauncherAnswer _expected, LauncherAnswer _actual)
 {
   Assert::AreEqual(static_cast<std::uint32_t>(_expected), static_cast<std::uint32_t>(_actual));
@@ -188,6 +203,117 @@ public:
     RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchInstance{1000}));
   }
 
+  /// The port refuses a place that is taken, so a launcher that gave one twice would fail to start the instance.
+  TEST_METHOD(EachInstanceHasAPlaceOfItsOwnAndTheLowestIsGivenAgain)
+  {
+    SimulatedInstallation installation;
+    HandRuntime runtime(installation);
+    const auto places = [&installation]
+    {
+      std::vector<std::uint32_t> found;
+      for (const auto process : installation.Simulation().Running(installation.Machine(), "Instance"))
+      {
+        found.push_back(installation.Simulation().PlaceOf(process));
+      }
+      return found;
+    };
+    for (const std::uint64_t number : {1, 2, 3})
+    {
+      RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchInstance{number}));
+    }
+    Assert::IsTrue(places() == std::vector<std::uint32_t>{1, 2, 3});
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::EndInstance{2}));
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchInstance{4}));
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchInstance{5}));
+    Assert::IsTrue(places() == std::vector<std::uint32_t>{1, 3, 2, 4});
+  }
+
+  /// The door is Intake's, which is handed it first and the runtime's channel second, and is granted nothing.
+  TEST_METHOD(TheDoorIsOpenedForIntakeAndNotAgainAtOnce)
+  {
+    SimulatedInstallation installation;
+    HandRuntime runtime(installation, REPORTS, COMMAND_LINE_WITH_SCREEN);
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchInstance{1}));
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchIntake{7}));
+    RequireAnswer(LauncherAnswer::NumberInUse, runtime.Ask(Encoding::LaunchInstance{7}));
+    RequireAnswer(LauncherAnswer::TooSoon, runtime.Ask(Encoding::LaunchIntake{8}));
+    // It is in no instance's place, and takes none from them.
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchInstance{2}));
+    const ProcessNumber intake = installation.The("Intake");
+    Assert::AreEqual<std::uint32_t>(0, installation.Simulation().PlaceOf(intake));
+
+    Platform::Port& inside = installation.Simulation().PortOf(intake);
+    Assert::AreEqual<std::size_t>(2, inside.StartupChannels().size());
+    Assert::IsTrue(inside.StartupBytes().empty());
+    Platform::Port& outside = Outside(installation);
+    const auto entered = outside.EnterDoor();
+    Assert::IsTrue(entered.has_value() && outside.Send(*entered, std::array<std::uint8_t, 1>{5}).has_value());
+    const Platform::Event arrived = inside.Wait(inside.MonotonicNanoseconds() + SECOND);
+    const auto* const message = std::get_if<Platform::MessageArrived>(&arrived);
+    Assert::IsTrue(message != nullptr && message->channel == inside.StartupChannels()[0]);
+
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::EndInstance{7}));
+    Assert::IsTrue(runtime.Ended().size() == 1 && runtime.Ended().back().instance == 7);
+    // From its end, not from its start.
+    RequireAnswer(LauncherAnswer::TooSoon, runtime.Ask(Encoding::LaunchIntake{8}));
+    installation.Simulation().RunFor(LauncherCore::BETWEEN_DOORS_NANOSECONDS - SECOND);
+    RequireAnswer(LauncherAnswer::TooSoon, runtime.Ask(Encoding::LaunchIntake{8}));
+    installation.Simulation().RunFor(SECOND);
+    // Whoever came through the door before keeps its name for as long as they keep their end.
+    RequireAnswer(LauncherAnswer::NameTaken, runtime.Ask(Encoding::LaunchIntake{8}));
+    outside.CloseChannel(*entered);
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchIntake{8}));
+  }
+
+  TEST_METHOD(WhereNobodySitsThereIsNoDoor)
+  {
+    SimulatedInstallation installation;
+    HandRuntime runtime(installation);
+    RequireAnswer(LauncherAnswer::NoDoor, runtime.Ask(Encoding::LaunchIntake{1}));
+    Assert::IsFalse(Outside(installation).EnterDoor().has_value());
+  }
+
+  TEST_METHOD(ADoorThatAnotherProgramMadeFirstIsNotOpened)
+  {
+    SimulatedInstallation installation;
+    HandRuntime runtime(installation, REPORTS, COMMAND_LINE_WITH_SCREEN);
+    Platform::Port& other = Outside(installation);
+    const auto taken = other.OpenDoor();
+    Assert::IsTrue(taken.has_value());
+    RequireAnswer(LauncherAnswer::NameTaken, runtime.Ask(Encoding::LaunchIntake{1}));
+    Assert::AreEqual<std::size_t>(0, installation.Simulation().Running(installation.Machine(), "Intake").size());
+    other.CloseChannel(*taken);
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchIntake{1}));
+  }
+
+  /// One that somebody has taken over does not keep the door for longer than it may, whatever the runtime does.
+  TEST_METHOD(AnIntakeThatStaysIsEnded)
+  {
+    SimulatedInstallation installation;
+    HandRuntime runtime(installation, REPORTS, COMMAND_LINE_WITH_SCREEN);
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchIntake{1}));
+    installation.Simulation().RunFor(LauncherCore::INTAKE_NANOSECONDS - 5 * SECOND);
+    static_cast<void>(installation.The("Intake"));
+    installation.Simulation().RunFor(6 * SECOND);
+    Assert::AreEqual<std::size_t>(0, installation.Simulation().Running(installation.Machine(), "Intake").size());
+    runtime.Settle();
+    Assert::AreEqual<std::size_t>(1, runtime.Ended().size());
+  }
+
+  /// The ten seconds are the launcher's, so a new runtime has to wait them out too.
+  TEST_METHOD(ANewRuntimeGetsNoDoorAnySooner)
+  {
+    SimulatedInstallation installation;
+    HandRuntime runtime(installation, REPORTS, COMMAND_LINE_WITH_SCREEN);
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchIntake{1}));
+    installation.Simulation().Crash(runtime.Process());
+    installation.Simulation().RunFor(500 * MILLISECOND);
+    HandRuntime next(installation, REPORTS, {});
+    RequireAnswer(LauncherAnswer::TooSoon, next.Ask(Encoding::LaunchIntake{1}));
+    installation.Simulation().RunFor(LauncherCore::BETWEEN_DOORS_NANOSECONDS);
+    RequireAnswer(LauncherAnswer::Done, next.Ask(Encoding::LaunchIntake{1}));
+  }
+
   TEST_METHOD(ReportsWaitForARuntimeThatIsBehindAndNoneIsLost)
   {
     SimulatedInstallation installation;
@@ -231,8 +357,8 @@ public:
       {},
       {1, 0, 1},
       {2, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0},    // another version
-      {1, 0, 3, 1, 0, 0, 0, 0, 0, 0, 0},    // what only the broker may ask
-      {1, 0, 4, 1, 0, 0, 0, 0, 0, 0, 0},    // a fourth thing to ask
+      {1, 0, 4, 1, 0, 0, 0, 0, 0, 0, 0},    // what only the broker may ask
+      {1, 0, 5, 1, 0, 0, 0, 0, 0, 0, 0},    // a fifth thing to ask
       {1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0},    // no number
       {1, 0, 1, 5, 0, 0, 0, 0, 0, 0, 0x80}, // the label of a service's channel
     };

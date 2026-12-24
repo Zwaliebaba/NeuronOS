@@ -320,7 +320,8 @@ std::expected<Platform::ProcessId, Platform::PortFault> SimulatedPort::StartProc
   if (m_confined)
     return std::unexpected(Platform::PortFault::Denied);
   if (m_exitStatus || m_installation == nullptr || !IsName(_start.program, Platform::PROGRAM_NAME_BYTES_MAX) ||
-      _start.channels.size() > Platform::STARTUP_CHANNEL_COUNT_MAX || _start.startupBytes.size() > Platform::STARTUP_BYTES_MAX)
+      _start.channels.size() > Platform::STARTUP_CHANNEL_COUNT_MAX || _start.startupBytes.size() > Platform::STARTUP_BYTES_MAX ||
+      _start.place > Platform::PROCESS_PLACE_MAX)
     return std::unexpected(Platform::PortFault::Invalid);
   // Every channel handed over is an end of this process that it has not used, named once.
   for (auto channel = _start.channels.begin(); channel != _start.channels.end(); ++channel)
@@ -334,6 +335,11 @@ std::expected<Platform::ProcessId, Platform::PortFault> SimulatedPort::StartProc
       (_start.askingAt && Find(m_children, static_cast<std::uint32_t>(*_start.askingAt)) == nullptr) ||
       (grants.securityKeys && (grants.network || grants.storage || grants.receivesChannels || grants.display)))
     return std::unexpected(Platform::PortFault::Invalid);
+  // A child stays among these until its launcher has been told of its end.
+  if (_start.place != 0 &&
+      std::ranges::any_of(m_children, [&_start](const auto& _child)
+                          { return _child.second->m_place == _start.place && _child.second->m_programName == _start.program; }))
+    return std::unexpected(Platform::PortFault::Invalid);
   SimulatedPort* const child = m_simulation.Create(m_machine, _start.program);
   if (child == nullptr)
     return std::unexpected(Platform::PortFault::Invalid);
@@ -344,6 +350,7 @@ std::expected<Platform::ProcessId, Platform::PortFault> SimulatedPort::StartProc
   child->m_idAtLauncher = id;
   child->m_confined = true;
   child->m_grants = _start.grants;
+  child->m_place = _start.place;
   child->m_installation = m_installation;
   child->m_startupBytes.assign(_start.startupBytes.begin(), _start.startupBytes.end());
   for (const Platform::ChannelId channel : _start.channels)
@@ -359,6 +366,36 @@ void SimulatedPort::StopProcess(Platform::ProcessId _process) noexcept
 {
   if (SimulatedPort* const* const child = Find(m_children, static_cast<std::uint32_t>(_process)); child != nullptr)
     m_simulation.End(**child, STOPPED_EXIT_STATUS, false);
+}
+
+// ── The door ──
+
+std::expected<Platform::ChannelId, Platform::PortFault> SimulatedPort::OpenDoor() noexcept
+{
+  if (m_confined)
+    return std::unexpected(Platform::PortFault::Denied);
+  if (m_exitStatus || m_installation == nullptr)
+    return std::unexpected(Platform::PortFault::Invalid);
+  // A pipe's name is taken until both of its ends are gone.
+  if (const auto last = m_installation->door.lock();
+      last != nullptr &&
+      (!last->IsClosed(ChannelSide::First) || (last->HasHolder(ChannelSide::Second) && !last->IsClosed(ChannelSide::Second))))
+    return std::unexpected(Platform::PortFault::Denied);
+  const auto channel = std::make_shared<SimulatedChannel>(m_simulation.m_schedule, m_simulation.m_settings.channel);
+  m_installation->door = channel;
+  return AddEnd({channel, ChannelSide::First});
+}
+
+std::expected<Platform::ChannelId, Platform::PortFault> SimulatedPort::EnterDoor() noexcept
+{
+  if (m_confined)
+    return std::unexpected(Platform::PortFault::Denied);
+  if (m_exitStatus || m_installation == nullptr)
+    return std::unexpected(Platform::PortFault::Invalid);
+  const auto door = m_installation->door.lock();
+  if (door == nullptr || door->IsClosed(ChannelSide::First) || door->HasHolder(ChannelSide::Second))
+    return std::unexpected(Platform::PortFault::Closed);
+  return AddEnd({door, ChannelSide::Second});
 }
 
 // ── Network ──

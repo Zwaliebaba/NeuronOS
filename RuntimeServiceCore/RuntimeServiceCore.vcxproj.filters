@@ -2,20 +2,22 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="AppFrame.cpp" />
+    <ClCompile Include="AppHistory.cpp" />
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="AppConsole.cpp" />
     <ClCompile Include="AppCounter.cpp" />
     <ClCompile Include="AppKeeper.cpp" />
     <ClCompile Include="AppLinks.cpp" />
     <ClCompile Include="AppLoading.cpp" />
-    <ClCompile Include="AppPublication.cpp" />
+    <ClCompile Include="PackageDesk.cpp" />
+    <ClCompile Include="PackageFacts.cpp" />
+    <ClCompile Include="AppSurvey.cpp" />
     <ClCompile Include="AppValue.cpp" />
     <ClCompile Include="AppVersions.cpp" />
     <ClCompile Include="AppView.cpp" />
     <ClCompile Include="AppWatch.cpp" />
     <ClCompile Include="BlobSeal.cpp" />
     <ClCompile Include="CallBook.cpp" />
-    <ClCompile Include="ComponentShape.cpp" />
     <ClCompile Include="ContentSeal.cpp" />
     <ClCompile Include="DeviceAdding.cpp" />
     <ClCompile Include="MachineDesk.cpp" />
@@ -30,15 +32,17 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="AppFrame.h" />
+    <ClInclude Include="AppHistory.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="AppLinks.h" />
     <ClInclude Include="AppLoading.h" />
-    <ClInclude Include="AppPublication.h" />
+    <ClInclude Include="PackageDesk.h" />
+    <ClInclude Include="PackageFacts.h" />
+    <ClInclude Include="AppSurvey.h" />
     <ClInclude Include="AppVersions.h" />
     <ClInclude Include="BlobSeal.h" />
     <ClInclude Include="CallBook.h" />
     <ClInclude Include="CallParts.h" />
-    <ClInclude Include="ComponentShape.h" />
     <ClInclude Include="ContentSeal.h" />
     <ClInclude Include="DeviceAdding.h" />
     <ClInclude Include="MachineDesk.h" />

@@ -171,11 +171,28 @@ public:
 
   /// Starts a process confined to what the start states, handing it its channels. ProcessEnded says when it ends,
   /// however it ends. A process this one started also ends when this one does. Each channel handed is an end that
-  /// has not been sent on, nor waited on since it was made, as for HandChannel; an unknown program is Invalid.
+  /// has not been sent on, nor waited on since it was made, as for HandChannel; an unknown program is Invalid,
+  /// and so is a place that is none or that another process of the program is still in.
   [[nodiscard]] virtual std::expected<ProcessId, PortFault> StartProcess(const ProcessStart& _start) noexcept = 0;
 
   /// Ends a process this one started, at once and without asking it. ProcessEnded follows.
   virtual void StopProcess(ProcessId _process) noexcept = 0;
+
+  // ── The door ──
+  //
+  // The one way into an installation from outside it: a channel that this account's programs can find by the installation,
+  // and that takes one of them, once (ADR-142). What comes through it is anybody's word.
+
+  /// Makes a door of the installation this process opened, and gives its inner end, which is handed to a process unused.
+  /// Whoever has it waits: nothing can be sent on it before somebody came, and nothing says that somebody did but what
+  /// they send or that they are gone. The door is there until one program came through it or the end is closed. Denied
+  /// where there is something by its name already, whoever made that.
+  [[nodiscard]] virtual std::expected<ChannelId, PortFault> OpenDoor() noexcept = 0;
+
+  /// Goes through the door of the installation this process opened, for a program that a person started outside it.
+  /// Closed where no door is open or somebody else went through it. Denied where this account may not, or where what is
+  /// there is not this account's or is within reach of programs that are trusted less than this one.
+  [[nodiscard]] virtual std::expected<ChannelId, PortFault> EnterDoor() noexcept = 0;
 
   // ── Network ──
 

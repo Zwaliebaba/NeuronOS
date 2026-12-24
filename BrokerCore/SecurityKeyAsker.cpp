@@ -112,6 +112,8 @@ void SecurityKeyAsker::OnLauncherAnswer(std::uint64_t _number, const CallResult&
   case Encoding::LauncherAnswer::NumberInUse:
   case Encoding::LauncherAnswer::NotStarted:
   case Encoding::LauncherAnswer::NoSuchInstance:
+  case Encoding::LauncherAnswer::NoDoor:
+  case Encoding::LauncherAnswer::NameTaken:
     break;
   }
   End(std::unexpected(SecurityKeyFault::NotAsked));

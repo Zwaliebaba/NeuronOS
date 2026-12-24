@@ -1,7 +1,8 @@
 // Encoding/LauncherRecords.h
 //
-// What the launcher tells the services and they tell it (ADR-056): the bytes a service is started with, the two
-// things the runtime asks of the launcher, the one the broker does and the two things the launcher asks of a service. Calls between services
+// What the launcher tells the services and they tell it (ADR-056): the bytes a service is started with, the three
+// things the runtime asks of the launcher, the one the broker asks of it and the two things the launcher asks of a
+// service. Calls between services
 // are not here, and an app never sees any of this.
 //
 // The launcher is the one process that is not confined, so what it reads is as small as it can be: a call to it is
@@ -111,8 +112,17 @@ struct EndInstance
   bool operator==(const EndInstance&) const = default;
 };
 
+/// Open the installation's door and start Intake at it, with a channel labelled with this number (ADR-142). The number is
+/// one of the instances', and the process ends and is reported as an instance is.
+struct LaunchIntake
+{
+  std::uint64_t instance = 0;
+
+  bool operator==(const LaunchIntake&) const = default;
+};
+
 /// Start the process that asks a security key, and hand over its channel, labelled with this number (ADR-146). Only the
-/// broker may ask it, and only the runtime the two above. The process ends by itself, and its channel closes as it does.
+/// broker may ask it, and only the runtime the three above. The process ends by itself, and its channel closes as it does.
 /// The number is the broker's own, from 1 to INSTANCE_NUMBER_MAX. It takes a new one each time, because a channel may
 /// still be on its way when its process has ended.
 struct AskSecurityKeyProcess
@@ -122,7 +132,7 @@ struct AskSecurityKeyProcess
   bool operator==(const AskSecurityKeyProcess&) const = default;
 };
 
-using LauncherCall = std::variant<LaunchInstance, EndInstance, AskSecurityKeyProcess>;
+using LauncherCall = std::variant<LaunchInstance, EndInstance, LaunchIntake, AskSecurityKeyProcess>;
 
 enum class LauncherAnswer : std::uint8_t
 {
@@ -136,10 +146,15 @@ enum class LauncherAnswer : std::uint8_t
   NotStarted = 4,
   /// No instance has this number. If one had, InstanceProcessEnded is on its way.
   NoSuchInstance = 5,
+  /// Nobody sits at this machine, so it has no door.
+  NoDoor = 6,
+  /// A door is open, or was a moment ago. Or security keys were asked too often, or the last question wasn't answered.
+  /// Later it works again.
+  TooSoon = 7,
+  /// Another program has the door's name. No door was opened.
+  NameTaken = 8,
   /// No security key is asked where no screen runs, because nobody sits there.
-  NoScreen = 6,
-  /// Security keys were asked too often, or the last question wasn't answered. Later it is started again.
-  TooSoon = 7
+  NoScreen = 9
 };
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteLauncherCall(const LauncherCall& _call) noexcept;
