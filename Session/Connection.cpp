@@ -887,4 +887,9 @@ void Connection::FillContent(std::uint64_t _nowNanoseconds, Encoding::SessionCon
   }
 }
 
+std::optional<std::uint64_t> Connection::SmoothedRoundTripNanoseconds() const noexcept
+{
+  return m_path.SmoothedRoundTripNanoseconds();
+}
+
 } // namespace Neuron::Session

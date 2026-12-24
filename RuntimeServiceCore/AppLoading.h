@@ -53,13 +53,20 @@ struct LoadedApp
   std::vector<std::vector<std::uint8_t>> components; // the file of each, for this build's version of P-code
 };
 
+/// How far an app is read.
+enum class LoadUntil : std::uint8_t
+{
+  Everything, // so that it may run
+  Manifest    // of the publication that counts. Nothing in it is held against a component, so nothing may run by it
+};
+
 class AppLoading
 {
 public:
   /// `_component` is any build of the component to run, and `_provided` the interfaces NeuronCore stands behind. The keys
-  /// it is given by the broker are kept in `_keys`, which outlives it.
+  /// it is given by the broker are kept in `_keys`, which outlives it. `_readShape` is not used for a manifest alone.
   AppLoading(const Crypto::Hash256& _app, const Crypto::Hash256& _component, ShapeReader _readShape, std::vector<Crypto::Hash256> _provided,
-             EpochKeys& _keys) noexcept;
+             EpochKeys& _keys, LoadUntil _until = LoadUntil::Everything) noexcept;
 
   /// The next question. Nothing while one is open, and nothing once it ended.
   [[nodiscard]] std::optional<AppAsk> Next() noexcept;
@@ -105,6 +112,7 @@ private:
   Crypto::Hash256 m_component;
   ShapeReader m_readShape;
   std::vector<Crypto::Hash256> m_provided;
+  LoadUntil m_until;
 
   Step m_step = Step::Creation;
   bool m_isWaiting = false;

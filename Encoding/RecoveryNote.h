@@ -9,6 +9,7 @@
 #include "Encoding/BackupBook.h"
 #include "Encoding/BackupMessages.h"
 #include "Encoding/EncodingFault.h"
+#include "Encoding/RecoveryKeyLocks.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -45,6 +46,23 @@ struct RecoveryNode
   bool operator==(const RecoveryNode&) const = default;
 };
 
+/// The most records of locks a device that came back keeps of the lost devices' backups (AGENTS.md R16).
+inline constexpr std::size_t RESTORED_LOCK_RECORDS_MAX = 32;
+
+/// A record of the recovery key's locks (Encoding/RecoveryKeyLocks.h) that the backup of `device` named.
+struct RestoredLocks
+{
+  Crypto::Hash256 device{};
+  /// The number, in the device's chain, of the link of the manifest that names the record. All of a device's records
+  /// here are of one manifest: a later backup of the device that is proven takes the place of an earlier one, as on the
+  /// device itself a new lock replaced the old. Not the generation the manifest says of itself: a device in other
+  /// hands signs two manifests with one generation, but a number of its chain has one link (finding 39).
+  std::uint64_t number = 0;
+  std::vector<std::uint8_t> record; // a RecoveryKeyLocks record, of this identity
+
+  bool operator==(const RestoredLocks&) const = default;
+};
+
 struct RecoveryNote
 {
   RecoveryNode backup;
@@ -53,7 +71,13 @@ struct RecoveryNote
   /// The device reads and does nothing else: no sync with other devices, no decision of its own, nothing leaves it. So
   /// from the start, and until the backup is verified or the person says to go on from it.
   bool isReadOnly = true;
-  /// The backup node held more copies of the recovery key's locks than were read or kept (RecoveryState.areLocksCut).
+  /// The recovery key's locks as the lost devices backed them up (ADR-137), written with the verdict: in ascending
+  /// order of the devices, a device's records in the order its manifest names them, at most BACKUP_LOCK_RECORDS_MAX of
+  /// one device and all of one manifest. Only what a manifest names that
+  /// is a signed link of its device's chain, at or below any cut, is here, and each device's apart, so that nothing
+  /// one device put on the node stands in the place of what another backed up.
+  std::vector<RestoredLocks> locks;
+  /// More records came with proven backups than are kept here (RecoveryState.areLocksCut).
   bool areLocksCut = false;
 
   bool operator==(const RecoveryNote&) const = default;

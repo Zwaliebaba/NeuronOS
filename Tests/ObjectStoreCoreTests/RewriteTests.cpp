@@ -112,7 +112,8 @@ struct DyingWork
       RuntimeToStore{Encoding::ReadItem{.kind = Encoding::StoredItemKind::Chunk, .name = chunk, .object = creation.name}});
   }
   work.reads.emplace_back(BrokerToStore{Encoding::ReadChain{.device = Name(DEVICE), .after = 0}});
-  work.reads.emplace_back(BrokerToStore{Encoding::ReadEpoch{.epoch = EpochOf(creation.name).name, .keyGroup = Name(0x57)}});
+  work.reads.emplace_back(BrokerToStore{
+    Encoding::ReadEpoch{.epoch = EpochOf(creation.name).name, .keyGroup = Name(0x57), .signedBy = DeviceChain(DEVICE).Device()}});
   return work;
 }
 
@@ -268,6 +269,8 @@ private:
 {
   _machine.Start({BrokerToStore{Encoding::ReadChain{.device = Name(DEVICE), .after = 0}}});
   Assert::IsTrue(_machine.RunUntilAnswered());
+  Assert::IsTrue(_machine.Told().storeExitStatus.has_value() || _machine.Told().brokerAnswers.size() == 1,
+                 L"the store neither ended nor answered");
   return _machine.Told().storeExitStatus;
 }
 
@@ -389,25 +392,75 @@ public:
     Assert::IsTrue(index.HoldsTheSameAs(IndexOf(plain.Stored())), L"the store that was written anew holds something else");
     Assert::IsTrue(BytesOf(machine.Stored()) * 2 < BytesOf(plain.Stored()));
 
-    // Whoever asks is answered the same from both, also after a start.
-    for (const bool isRestarted : {false, true})
+    // Whoever asks is answered the same from both, after a start and after one more. A machine starts its services
+    // once in a life, so each round begins with it switched off.
+    for (int round = 0; round < 2; ++round)
     {
-      if (isRestarted)
-      {
-        machine.SwitchOff();
-        plain.SwitchOff();
-      }
+      machine.SwitchOff();
+      plain.SwitchOff();
       plain.Start(work.reads);
       machine.Start(work.reads);
       Assert::IsTrue(plain.RunUntilAnswered() && machine.RunUntilAnswered());
       RequireAllDone(machine.Told());
+      RequireAllDone(plain.Told());
+      Assert::IsFalse(machine.Told().storeExitStatus.has_value() || plain.Told().storeExitStatus.has_value());
+      Assert::AreEqual(work.reads.size(), machine.Told().runtimeAnswers.size() + machine.Told().brokerAnswers.size());
       Assert::IsTrue(machine.Told().runtimeAnswers == plain.Told().runtimeAnswers);
       Assert::IsTrue(machine.Told().brokerAnswers == plain.Told().brokerAnswers);
-      if (!isRestarted)
+    }
+  }
+
+  TEST_METHOD(TheGrantsOfTwoDevicesForOneEpochAreEachFoundByTheirSignerInAStoreWrittenAnew)
+  {
+    // ADR-137: a store keeps one grant of an epoch's key for each device that signed one. Two devices granted the same
+    // key group. After the store was written anew, each grant is still the one its signer is given.
+    DyingWork work = SomeDyingWork();
+    DeviceChain device(0x31);
+    const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
+    const FixtureEpoch epoch = EpochOf(creation.name);
+    const FixtureEpoch own = GrantOf(epoch, Name(0x57));
+    Encoding::KeyGrant later = *Encoding::ReadKeyGrant(own.record);
+    later.head.signer.device = Name(0x99);
+    later.reader.bytes.front() ^= 1U;
+    const Bytes other = Written(Encoding::WriteKeyGrant(later));
+    work.script.push_back(Commit({creation.entry}));
+    work.script.push_back(Commit(EpochEntries(creation.name)));
+    work.script.push_back(BrokerToStore{Encoding::KeepKeyGrant{own.record}});
+    work.script.push_back(BrokerToStore{Encoding::KeepKeyGrant{other}});
+    const auto read = [&epoch](const Hash256& _signedBy)
+    { return BrokerToStore{Encoding::ReadEpoch{.epoch = epoch.name, .keyGroup = Name(0x57), .signedBy = _signedBy}}; };
+    const Script reads{read(epoch.link.device), read(Name(0x99))};
+
+    Machine machine(3, {}, ObjectStoreCore::HELD_BYTES_MAX, EAGER);
+    machine.Start(work.script, {.waitsForEach = true});
+    Assert::IsTrue(machine.RunUntilAnswered());
+    Assert::IsFalse(machine.Told().storeExitStatus.has_value(), L"the store ended");
+    Assert::AreEqual(work.script.size(), machine.Told().AnsweredCount(), L"not every step was answered");
+    RequireAllDone(machine.Told());
+    machine.Simulation().RunFor(MINUTE);
+    Assert::IsTrue(WasSaid(machine, "written anew"), L"the store was never written anew");
+    const TwoStores stores = machine.BothStores();
+    Assert::IsTrue(stores.isWhole[0] != stores.isWhole[1], L"the old store was not removed");
+    const StoreIndex& index = stores.indexes[stores.isWhole[0] ? 0 : 1];
+    Assert::IsTrue(index.Generation() >= 1);
+
+    // Read at two starts of the store that was written anew.
+    for (int start = 0; start < 2; ++start)
+    {
+      machine.SwitchOff();
+      machine.Start(reads);
+      Assert::IsTrue(machine.RunUntilAnswered());
+      Assert::IsFalse(machine.Told().storeExitStatus.has_value(), L"the store ended");
+      Assert::AreEqual(reads.size(), machine.Told().brokerAnswers.size(), L"not every question was answered");
+      RequireAllDone(machine.Told());
+      const auto& answers = machine.Told().brokerAnswers;
+      const auto grantOf = [&answers](std::size_t _answer) -> std::optional<Bytes>
       {
-        machine.SwitchOff();
-        plain.SwitchOff();
-      }
+        const auto* results = answers.at(_answer).results ? std::get_if<Encoding::EpochRead>(&*answers.at(_answer).results) : nullptr;
+        return results != nullptr ? std::optional(results->grant) : std::nullopt;
+      };
+      Assert::IsTrue(grantOf(0) == std::optional(own.record), L"the device's own grant is not the one it is given after the rewrite");
+      Assert::IsTrue(grantOf(1) == std::optional(other), L"the other device's grant is not the one it is given after the rewrite");
     }
   }
 

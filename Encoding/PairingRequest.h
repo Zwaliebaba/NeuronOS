@@ -5,8 +5,8 @@
 // authority: a pairing that ends well leaves keys for the screen to show, and a root key still has to sign the event
 // that adds them.
 //
-// Two of the requests are for the device that approves, and one is for the machine that asks to join, whose broker
-// has no identity and takes no other request (ADR-125).
+// Two of the requests are for the device that approves, and three are for the machine that asks to join, whose broker
+// has no identity and takes no other request of this desk (ADR-125).
 #pragma once
 
 #include "Encoding/EncodingFault.h"
@@ -62,7 +62,22 @@ struct AskConfirmJoin
   bool operator==(const AskConfirmJoin&) const = default;
 };
 
-using PairingRequest = std::variant<AskOpenPairing, AskTypeCode, AskJoin, AskConfirmJoin>;
+/// On the joining machine: how its asking stands. It may be asked at any time and changes nothing, so a screen asks it
+/// again until there is a code to show.
+struct AskJoinState
+{
+  bool operator==(const AskJoinState&) const = default;
+};
+
+/// On a machine that is no device and serves nobody: make new keys for this machine and keep them in place of the old
+/// ones. It is the way on for a machine whose keys are a suspended or a removed device's, which no device adds again.
+/// Its broker starts again once they are kept, and to whoever was told the old keys this is another machine.
+struct AskNewKeys
+{
+  bool operator==(const AskNewKeys&) const = default;
+};
+
+using PairingRequest = std::variant<AskOpenPairing, AskTypeCode, AskJoin, AskConfirmJoin, AskJoinState, AskNewKeys>;
 
 /// What the person types at the joining machine, with this device's address.
 struct PairingIsOpen
@@ -81,12 +96,28 @@ enum class CodeVerdict : std::uint8_t
 };
 
 /// The keys that a matching code admits, for the screen to show by name and to put into the event that adds the device.
+/// What the log of the device that was asked says of the keys of the machine that asks.
+enum class KeysStanding : std::uint8_t
+{
+  New = 1,       // no device it knows has them
+  Yours = 2,     // an accepted device has exactly these keys: a root key signed for them already
+  Suspended = 3, // a device that is suspended, or that this device was told is, has its signing or its unwrapping keys
+  Removed = 4    // a device that was removed has them
+};
+
 struct AdmittedKeys
 {
   KeyGroup signingKeys;
   KeyGroup unwrappingKeys;
   /// Six digits, for the person to type at the joining machine: it takes no key events before.
   std::uint32_t confirmation = 0;
+  /// The device of this identity that has these keys already, where there is one, and below how it stands. Accepted: a
+  /// root key signed for them in an earlier pairing that ended before the machine took the log. Then nothing is to be
+  /// signed again, and the second number is all the machine waits for. Suspended or removed: this is no new machine,
+  /// and the person is told which device it is. No event that adds it again is prepared (BrokerCore/IdentityDesk.cpp):
+  /// a suspension ends by a lift, and a removed device's machine comes back with new keys (AskNewKeys).
+  std::optional<Crypto::Hash256> device;
+  KeysStanding standing = KeysStanding::New;
 
   bool operator==(const AdmittedKeys&) const = default;
 };
@@ -99,7 +130,8 @@ struct CodeTyped
   bool operator==(const CodeTyped&) const = default;
 };
 
-/// The joining machine has begun. Its code comes on its console once the other device has answered.
+/// The joining machine has begun. Its code comes on its console once the other device has answered, and AskJoinState
+/// gives it to a screen.
 struct JoinBegun
 {
   bool operator==(const JoinBegun&) const = default;
@@ -113,7 +145,31 @@ struct JoinConfirmed
   bool operator==(const JoinConfirmed&) const = default;
 };
 
-using PairingResult = std::variant<PairingIsOpen, CodeTyped, JoinBegun, JoinConfirmed>;
+enum class JoinStage : std::uint8_t
+{
+  NotAsked = 1,  // nobody asked this machine to join, since it started or since the last asking was begun anew
+  Asking = 2,    // the other device has not answered yet
+  CodeShown = 3, // there is a code to type at the other device, and this machine waits for that device's number
+  Confirmed = 4, // the number was right: it waits for a root key to sign, takes the key events and starts again as a device
+  Ended = 5      // the last asking is over and added nothing: begin again at both devices
+};
+
+/// How the asking stands at the joining machine.
+struct JoinState
+{
+  JoinStage stage = JoinStage::NotAsked;
+  std::uint32_t code = 0; // six digits, while one is shown; else zero
+
+  bool operator==(const JoinState&) const = default;
+};
+
+/// The new keys are kept, and the machine's broker starts again with them.
+struct NewKeysMade
+{
+  bool operator==(const NewKeysMade&) const = default;
+};
+
+using PairingResult = std::variant<PairingIsOpen, CodeTyped, JoinBegun, JoinConfirmed, JoinState, NewKeysMade>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WritePairingRequest(const PairingRequest& _request) noexcept;
 [[nodiscard]] std::expected<PairingRequest, EncodingFault> ReadPairingRequest(std::span<const std::uint8_t> _bytes) noexcept;
