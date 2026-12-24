@@ -5,7 +5,8 @@ def r(a, b):
     global s
     assert s.count(a) == 1, a
     s = s.replace(a, b)
-s = s.replace('#include "pch.h"', '#include "pch.h"\n', 1)
+r("SRWLOCK g_stopLock = SRWLOCK_INIT;", "SRWLOCK g_stopLock = SRWLOCK_INIT;")
+s = s.replace('#pragma comment(lib, "advapi32.lib")', '#pragma comment(lib, "advapi32.lib")\n#include <psapi.h>', 1)
 r("// The request to stop arrives on a thread", '''void SayTried(const char* _what, unsigned _one, unsigned _error)
 {
   std::string line = std::string(_what) + " " + std::to_string(_one) + " " + std::to_string(_error) + "\\r\\n";
@@ -19,7 +20,21 @@ r("// The request to stop arrives on a thread", '''void SayTried(const char* _wh
 // The request to stop arrives on a thread''')
 r("  if (FAILED(made))\n    return std::unexpected(PortFault::Failed);", '  if (FAILED(made))\n    SayTried("profile", 0, static_cast<unsigned>(made));\n  if (FAILED(made))\n    return std::unexpected(PortFault::Failed);')
 r("  const DWORD startError = started ? ERROR_SUCCESS : GetLastError();",
-  '  const DWORD startError = started ? ERROR_SUCCESS : GetLastError();\n  SayTried(asksSecurityKeys ? "ask: prepared" : "start: prepared", prepared, startError);')
+  '''  const DWORD startError = started ? ERROR_SUCCESS : GetLastError();
+  SayTried(asksSecurityKeys ? "ask: prepared" : "start: prepared", prepared, startError);
+  static bool isSaid = false;
+  if (!std::exchange(isSaid, true))
+  {
+    std::array<HMODULE, 300> modules{};
+    DWORD bytes = 0;
+    K32EnumProcessModules(GetCurrentProcess(), modules.data(), sizeof(modules), &bytes);
+    for (std::size_t index = 0; index < bytes / sizeof(HMODULE) && index < modules.size(); ++index)
+    {
+      std::array<char, 300> name{};
+      GetModuleFileNameA(modules[index], name.data(), 300);
+      SayTried(name.data(), 0, startError);
+    }
+  }''')
 r("  const DWORD error = GetLastError();\n  if (process->wait != nullptr)", '  const DWORD error = GetLastError();\n  SayTried("after its making", isHeld, error);\n  if (process->wait != nullptr)')
 r("  if (!CloseProfileFolder(profiles, _container.Get()) || !CloseProfileKey(_name) || !GrantProgram(_path, _container.Get()))\n    return std::unexpected(PortFault::Failed);",
   '''  const auto step = [](const char* _what, bool _isDone)

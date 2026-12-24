@@ -16,6 +16,9 @@
 //                try Windows itself for a window and for a key, and report that
 //   ask          report what it gave up as it started, ask a security key for a signature with a credential that no key has,
 //                give up after three seconds, and report what came of it (ADR-146)
+//   launch <path>  started by itself: start a probe that has a window and one that asks at it, in the installation in the
+//                folder, and write what the second reports on the output, a line each. A test runner may have changed how a
+//                process of its own starts others, so the launcher of these two is no test runner
 //   reach <path> try to read and to write in the folder, and report each answer
 //   door <path>  report its process's number, take the value of a pipe's handle that was put into it, wait for somebody to
 //                open that pipe, read one message, and then try to act as whoever opened it: report whether that can be
@@ -43,6 +46,7 @@
 #include <cstdint>
 #include <system_error>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -373,6 +377,50 @@ int AskKey(Port& _port)
     _port.GiveUpSecurityKey();
     deadline = _port.MonotonicNanoseconds() + (PROBE_WAIT_NANOSECONDS / 4);
   }
+}
+
+/// Starts a probe and waits until it is done. What it reports is written out if that is wanted.
+bool WatchProbe(Port& _port, const Neuron::Platform::ProcessStart& _start, bool _isWritten,
+                std::optional<Neuron::Platform::ProcessId>& _outProcess)
+{
+  const auto pair = _port.CreateChannelPair();
+  if (!pair)
+    return false;
+  Neuron::Platform::ProcessStart start = _start;
+  start.program = "PortProbe";
+  start.channels = {&pair->second, 1};
+  const auto process = _port.StartProcess(start);
+  if (!process)
+  {
+    static_cast<void>(_port.WriteLine("not started, fault " + std::to_string(static_cast<std::uint32_t>(process.error()))));
+    return false;
+  }
+  _outProcess = *process;
+  const std::uint64_t deadline = _port.MonotonicNanoseconds() + (PROBE_WAIT_NANOSECONDS / 2);
+  for (;;)
+  {
+    const auto event = _port.Wait(deadline);
+    const auto* const message = std::get_if<Neuron::Platform::MessageArrived>(&event);
+    if (message != nullptr && Text(message->bytes) == "done")
+      return true;
+    if (message != nullptr && _isWritten && !_port.WriteLine(Text(message->bytes)))
+      return false;
+    if (message == nullptr && !std::holds_alternative<Neuron::Platform::ConsoleWritable>(event))
+    {
+      static_cast<void>(_port.WriteLine("it ended or said nothing"));
+      return false;
+    }
+  }
+}
+
+int LaunchAsker(Port& _port, std::string_view _installation)
+{
+  std::optional<Neuron::Platform::ProcessId> shown;
+  std::optional<Neuron::Platform::ProcessId> asker;
+  const bool isAsked = _port.OpenInstallation(Bytes(_installation)).has_value() &&
+                       WatchProbe(_port, {.startupBytes = Bytes("display"), .grants = {.display = true}}, false, shown) &&
+                       WatchProbe(_port, {.startupBytes = Bytes("ask"), .grants = {.securityKeys = true}, .askingAt = shown}, true, asker);
+  return isAsked ? 0 : REPORT_LOST_STATUS;
 }
 
 int AwaitHanded(Port& _port)
@@ -759,6 +807,8 @@ int Run()
     return AwaitStop(port);
   if (mode == "close")
     return CloseOwnConsole(port);
+  if (mode == "launch" && lines.size() > 1)
+    return LaunchAsker(port, lines[1]);
   if (mode == "handed")
     return AwaitHanded(port);
   if (mode == "echo" && hasChannel)
