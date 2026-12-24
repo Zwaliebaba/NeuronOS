@@ -87,16 +87,18 @@ script asks for it yet. **These steps were read from the code, and nobody has fo
    x64\Debug\Launcher.exe --installation "$env:LOCALAPPDATA\NeuronCoreDemonstrator\Center" --address 127.0.0.1:4100 --screen on | Out-Host
    ```
 
-The next run of `RunDemonstrator.py` deletes what you did in it.
+The center runs alone here, so whatever waits for the edge stays *not yet synced*. The next run of
+`RunDemonstrator.py` deletes what you did.
 
 | In the window | You can |
 |---|---|
-| **Your tasks**, on the left | Type what you want to get done and press *Add*. Open a task to change its goal, mark it finished, or name what belongs to it |
+| **Your tasks**, on the left | Type what you want to get done and press *Add*. Open a task to change its goal, mark it finished or sensitive, name what belongs to it, or say which device runs it. A new task is sensitive |
 | **Names** | See every name you gave. A name you gave to two things while your devices were apart is shown with both, until you choose |
 | **Your devices** | See and name your devices, and suspend another one |
 
 - **What takes a root key can't be approved yet**: removing a device, ending a suspension, and marking a task not
-  sensitive. So **a device you suspend stays suspended** until you start again from step 1.
+  sensitive. So **a device you suspend stays suspended, and a task you mark sensitive stays sensitive**, until you
+  start again from step 1.
 - **When NeuronCore itself asks you something, the band along the top of the window turns amber** and says *NeuronCore
   asks you*, with an amber edge around the whole window. An app can imitate the question, but not the band or the edge.
   You can't answer yes until you had the time to read it, and on a long question the yes is on the last page.
