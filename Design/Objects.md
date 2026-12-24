@@ -1,9 +1,9 @@
 # Objects, sync and consistency
 
-**Status:** first design, agreed with the owner; last changed 2026-12-22, when
-the owner accepted the one section that was still a draft. It covers the scope set
-in [Vision.md](Vision.md#scope-of-the-first-design): one person, their own devices, all of them
-trusted for storage, plus an off-site backup that is trusted with nothing. It builds on
+**Status:** first design, agreed with the owner; last changed 2026-12-23, when the owner decided how
+long old versions are kept. It covers the scope set in
+[Vision.md](Vision.md#scope-of-the-first-design): one person, their own devices, all of them trusted
+for storage, plus an off-site backup that is trusted with nothing. It builds on
 [Identity.md](Identity.md) for principals, keys and capabilities.
 
 Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
@@ -69,12 +69,29 @@ another, whatever its bytes are (AGENTS.md R28).
 | Chain link | 16 |
 | Key grant | 20 |
 | Wrap context | 21 |
+| Session certificate | 22 |
 | App manifest | 23 |
+| Pairing commitment | 24 |
+| Pairing code | 25 |
+| Pairing confirmation | 26 |
+| Approval | 28 |
+| Withdrawal | 29 |
+| Machine's session certificate | 42 |
+| Backup permit | 46 |
+| Backup record | 47 |
+| Backup head | 48 |
 
 Kinds 9 to 16 came with the encodings ([ADR-043](ADR/ADR-043-the-canonical-encodings.md)), and 20
-and 21 with the keys of an epoch ([ADR-049](ADR/ADR-049-epochs-grants-and-chunks.md)). 23
-came with publishing an app ([ADR-096](ADR/ADR-096-publishing-an-app.md)). 22 is kept for a session's
-certificate, and 17 to 19 are free.
+and 21 with the keys of an epoch ([ADR-049](ADR/ADR-049-epochs-grants-and-chunks.md)). 22 came with
+the session between devices ([ADR-074](ADR/ADR-074-who-is-at-each-end-of-a-session.md)), 23 with
+publishing an app ([ADR-096](ADR/ADR-096-publishing-an-app.md)), 24 to 26 with pairing
+([ADR-076](ADR/ADR-076-the-owners-door.md)), 28 and 29 with approvals
+([ADR-086](ADR/ADR-086-where-what-you-decide-about-a-task-lives.md)), 42 with machines that are no
+devices ([ADR-124](ADR/ADR-124-a-session-with-a-machine-known-by-its-key.md)), and 46 to 48 with the
+backup ([ADR-082](ADR/ADR-082-the-storage-node-and-who-may-use-it.md),
+[ADR-083](ADR/ADR-083-the-backup-and-coming-back-from-total-loss.md)). `Crypto/HashKind.h` holds the
+list. A number that is missing here may be kept for something still to be built
+([BuildPlan.md](BuildPlan.md)).
 
 **Every version has a manifest.** It is signed, and it binds together everything needed
 to read that version and nothing else: the object it belongs to, the version, the object's type, the
@@ -206,7 +223,7 @@ objects can still see:
 | Who | Can see |
 |---|---|
 | **A relay** carrying traffic between your devices | Which of your devices talk, when, and how much |
-| **A storage node** holding the off-site backup | How many chunks you have and their sizes, when they change, the number of devices and root keys in your key-event log, and when you back up |
+| **A storage node** holding the off-site backup | How many chunks you have and their sizes, when they change, the number of devices and root keys in your key-event log, of what kind each thing is that a device signed and in which order ([ADR-129](ADR/ADR-129-a-link-says-what-kind-of-item-it-is.md)), and when you back up |
 | **Untrusted compute** | Everything it was given to work on, by design |
 
 Content, names and the structure inside objects stay hidden from all three.
@@ -466,9 +483,11 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   [ADR-081](ADR/ADR-081-how-large-content-is-cut.md). The encryption, which also commits
   to its key, is [ADR-038](ADR/ADR-038-encrypting-what-is-stored.md), and the key wrapping
   [ADR-039](ADR/ADR-039-wrapping-a-key.md).
-- **Encodings and formats.** The exact format of heads and backup manifests. Changes and
-  manifests have theirs ([ADR-043](ADR/ADR-043-the-canonical-encodings.md)), and so have epochs and
-  chunks ([ADR-049](ADR/ADR-049-epochs-grants-and-chunks.md)).
+- **Encodings and formats**, by now all decided: changes and manifests
+  ([ADR-043](ADR/ADR-043-the-canonical-encodings.md)), epochs and chunks
+  ([ADR-049](ADR/ADR-049-epochs-grants-and-chunks.md)), and backup manifests
+  ([ADR-083](ADR/ADR-083-the-backup-and-coming-back-from-total-loss.md)). A head has no record of
+  its own ([Durability](#durability)).
 - **How devices find each other** (*Networking* in [Vision.md](Vision.md#open-topics)). What they then
   say to sync is [ADR-062](ADR/ADR-062-what-object-stores-say-to-each-other.md).
 - **History.** Old versions are kept for 90 days, and then they are gone for good *(owner, 2026-12-23)*. Still

@@ -26,10 +26,11 @@ Design/Objects.md, "Off-site backup").
   and is not read: there is nothing to check it against. So no app runs to any effect, nothing is committed for one, and
   sync has no scope.
 - **It makes sessions only with machines it was told the keys of.** It has no log, so no device of any household is a
-  peer to it. It takes no message from them either
-  ([ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md), the closed lists).
-- **The one thing it does is join**, by a pairing code (below) or, later, from a backup. Each ends with the broker
-  holding a log that adds this machine's keys, and then it keeps device keys and starts again as a device.
+  peer to it. It takes no message from them either ([ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md), the
+  closed lists), unless its person made it a storage node ([ADR-082](ADR-082-the-storage-node-and-who-may-use-it.md)).
+- **The one thing it does is join**, by a pairing code (below) or from a backup
+  ([ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md)). Each ends with the broker holding a log that adds
+  this machine's keys, and then it keeps device keys and starts again as a device.
 
 ### Joining by a code
 
@@ -37,8 +38,8 @@ Design/Objects.md, "Off-site backup").
 the machine without an identity does (`BrokerCore/Joiner`).*
 
 - **One call of the runtime is read: what the person asks** (call 10). It is answered only at the desk for pairing,
-  with two requests: join at this address with this number, and here is the second number. Every other desk and every
-  other call is refused as before.
+  with two requests: join at this address with this number, and here is the second number. The desk for backup is
+  answered as well, since ADR-082 and ADR-083. Every other desk and every other call is refused as before.
 - **Nothing of a join is kept.** It lasts five minutes and lives in memory. After a restart the machine waits to be
   asked again. Asked again while one runs, it begins anew.
 - **It asks whoever answers at the typed address**, and only that address, with its machine keys as the proof.

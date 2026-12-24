@@ -1,8 +1,9 @@
 # ADR-101 — Secrets and the optimized build
 
 **Status:** that CI builds and tests Release for `Crypto` and `CryptoTests`, and for nothing else, is the
-owner's decision, 2026-12-22. It narrows the decision of 2026-12-19 that CI doesn't build Release. The rest
-is proposed, and waits for a review.
+owner's decision, 2026-12-22. It narrows the decision of 2026-12-19 that CI doesn't build Release. The rest is
+proposed, and waits for a review. Since [ADR-139](ADR-139-arm64-is-built-and-run.md) CI builds and tests Release of the
+two on ARM64 as well, with the timing tests; the steps are still recorded on x64 only.
 
 ## Context
 
@@ -58,7 +59,7 @@ reference. That job ends long before the longest one, and a sixth job would wait
 about five minutes of a runner and nothing of the pipeline's length.
 
 Neither suite runs in Debug or Asan, where the code is not the code that ships. The recorder's own checks
-do. Everything here is x64.
+do. Everything measured here is x64.
 
 ## What it showed
 
@@ -102,8 +103,8 @@ cleared with `std::array::fill`, and none when a `SecretBytes` was destroyed.
   `memcpy` may choose by processor, but how long an instruction takes differs. Intel documents a mode in
   which some instructions' time doesn't depend on their data, and no code here asks for it. The time was
   measured on whatever machine CI gave.
-- **ARM64.** Nothing was recorded or measured there. MSVC makes other code for it, so nothing above carries
-  over.
+- **ARM64.** No steps are recorded there. The timing tests run there since ADR-139. MSVC makes other code for it, so
+  nothing above carries over.
 - **Making an ML-KEM key.** Its steps depend on the matrix, which is public but comes from the same seed as
   the secret, so two seeds can't be compared. Each routine it hands a secret to also runs in encapsulating
   or decapsulating, but the optimizer may have made another copy of it here.

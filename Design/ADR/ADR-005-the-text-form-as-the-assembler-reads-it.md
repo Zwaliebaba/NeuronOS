@@ -98,7 +98,8 @@ its name wherever its interface's name says which interface is meant; the printe
 asks whether the operation's own name does, since a description in which two operations share
 one is not read ([ADR-004](ADR-004-what-the-verifier-refuses.md)). `Pasm print` assembles
 what it printed and says so when the bytes differ. The printer reads bytes from anywhere, so it is a parser in
-the sense of AGENTS.md §3 and gets a fuzz target with the first fuzz project.
+the sense of AGENTS.md §3 and is to get a fuzz target. It has none yet
+([ADR-022](ADR-022-fuzzing-the-component-reader.md)).
 
 ## What this forecloses
 

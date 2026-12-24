@@ -13,9 +13,11 @@ where the keys come from, what goes into which installation, or how it gets ther
 ## Decision
 
 **The tool is `Fixture --seed <n> --center <folder> --edge <folder> --merge <component>
---central <component> [--caller <component>] [--time <seconds>]`.** Both folders have to exist, as
-they do for the launcher. It writes each installation's object store through the port, as the store
-itself reads it, and refuses a store that holds anything.
+--central <component> [--caller <component> [--both-ways]] [--time <seconds>]`.** With `--both-ways`
+both machines run the caller, and the center has a token on the merge object too. The tool's two other
+uses, for the test of a backup, are in [Demonstrator.md](../Demonstrator.md#backup-and-recovery). Both
+folders have to exist, as they do for the launcher. It writes each installation's object store through
+the port, as the store itself reads it, and refuses a store that holds anything.
 
 - **Every key comes from `--seed`, so no fixture key is a secret.** Each secret is a hash of one
   sentence that says so, the number and the key's purpose. The same number and time give the same
@@ -29,8 +31,9 @@ itself reads it, and refuses a store that holds anything.
   as a node on your premises. No root secret is written anywhere.
 - **The task** is an object that one device decides, the central machine, because that is the one way
   a creation can name the task's deciding device.
-- **Both installations hold the same** log, certificates, creations, hosting decisions and tokens.
-  Each holds its own device's keys.
+- **Both installations hold the same** log, certificates, creations, hosting decisions and tokens, and
+  an approval that marks the task not sensitive, without which the edge could host nothing of it
+  ([ADR-086](ADR-086-where-what-you-decide-about-a-task-lives.md)). Each holds its own device's keys.
 - **One app** of all the components given, with every link that fits, which the central machine
   publishes ([ADR-096](ADR-096-publishing-an-app.md)). The tool checks the links before it signs, so
   components that don't fit each other are refused here.
@@ -43,14 +46,16 @@ itself reads it, and refuses a store that holds anything.
   app's chunks and manifest before the change that names them.
 - **The edge is told to start the caller** by a `StartedPrograms` record, a kept value of the
   runtime's. Its imports follow the component's own order: a watch on the merge object for `NcWatch`,
-  the console for `NcConsole`, and the merge object, with the edge's token, for its interface. A
-  caller that imports anything else is refused. Without `--caller` there is no record.
+  the console for `NcConsole`, and the merge object, with the edge's token, for its interface.
+  `NcView` makes the program a view ([ADR-107](ADR-107-how-neuroncore-asks-you.md)). A caller that
+  imports anything else is refused. Without `--caller` there is no record.
 - **Certificates, tokens and decisions last a year** from `--time`, or from the clock.
 
 ## What it does not do
 
-- **Object types** are 1 for the counter, 2 for the central object and 3 for the task. An app is 4,
-  which is the one number NeuronCore itself knows.
+- **Object types** are 1 for the counter, 2 for the central object and 3 for the task. An app is 4.
+  NeuronCore itself knows 3 and 4, and numbers of its own from 5 for the workspace and the screen
+  ([ADR-087](ADR-087-the-workspace-as-merge-objects.md)).
 - **A program's helper is handed nothing.** The caller may be fused to another component, but the
   record covers the caller's own imports only.
 - **An app with a flaw is made for the system tests alone**, through the library: one the node signed,

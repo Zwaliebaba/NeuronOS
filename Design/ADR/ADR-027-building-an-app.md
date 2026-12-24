@@ -29,10 +29,10 @@ The rules the answer has to fit:
 ## Decision
 
 - **The first app is `Apps/Hello`** *(owner)*. It prints one line and returns 0. It exists to settle the
-  shape of the build before a real app needs it. Nothing outside the tests runs a component yet,
-  because the runtime service doesn't exist, so `NccCoreTests` compiles `Apps/Hello/Hello.c` with the
-  library, runs it on the interpreter and holds it to what its leading comment says it prints. The
-  comment has the form a compiler test's has, so the suite reads it with the same function. Hello is
+  shape of the build before a real app needs it. When it was added nothing outside the tests ran a
+  component, because the runtime service didn't exist, so `NccCoreTests` compiles `Apps/Hello/Hello.c`
+  with the library, runs it on the interpreter and holds it to what its leading comment says it prints.
+  The comment has the form a compiler test's has, so the suite reads it with the same function. Hello is
   not a compiler test: it is not in `Apps/CompilerTests`, and the reference compiler does not build it.
 - **Each app is a project of its own** *(owner)*: `Apps/<Name>/<Name>.vcxproj` and its `.filters`, beside
   the app's C. It is a Utility project, so MSVC compiles nothing in it.
@@ -77,7 +77,8 @@ The rules the answer has to fit:
   fails when an app has no `x64\Debug\<Name>.component`. A Utility project whose target never ran
   builds green and writes nothing, the same trap as a test suite with no tests (AGENTS.md §3).
 - **The target is written out in the app's project.** One app does not make a shared `.props` file.
-  The second app does: it moves the target into a file both import, rather than copying it.
+  The second app does: it moves the target into a file both import, rather than copying it. *That was
+  not done: there are five apps, and each project has its own copy.*
 
 ## Consequences
 
@@ -93,9 +94,8 @@ The rules the answer has to fit:
 - **A change to any header under `Apps/` builds every app again.** That includes a compiler test's
   header. The inputs are coarse on purpose: a list narrower than ncc's include directories could
   miss a header that ncc reads.
-- **ncc's errors are not in MSBuild's canonical form.** A refused app fails the build with `MSB3073`,
-  and ncc's own line, with the file, line and column, is in the build's output. It is not a clickable
-  entry in the Error List. Matching MSBuild's form is a change to ncc's front, for later.
+- **ncc's errors were not in MSBuild's canonical form** when this was written. They are since
+  [ADR-028](ADR-028-several-errors-from-one-compile.md).
 - **Debug and Release build the same component.** Each uses the `Ncc.exe` of its own configuration,
   and nothing checks that the two give the same bytes. A Release build of the solution is now also
   the first time Release's ncc runs anywhere.

@@ -1,6 +1,8 @@
 # ADR-055 — When the object store answers, and what it does when storage fails
 
 **Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-22.
+[ADR-114](ADR-114-the-store-is-written-anew.md) changes what an answer rests on, which is a receipt and no count of
+records, and gives up a copy of the store that fails while it is written, without ending.
 
 ## Context
 

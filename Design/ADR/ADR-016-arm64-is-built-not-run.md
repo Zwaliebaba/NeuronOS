@@ -36,8 +36,9 @@ answer, so the interpreter does not depend on the processor:
 
 ## Decision
 
-- **Every project has `Debug|ARM64` and `Release|ARM64`** beside `Debug|x64` and `Release|x64`.
-  Each configuration on ARM64 is the same configuration on x64, setting for setting.
+- **Every project but an app's ([ADR-027](ADR-027-building-an-app.md)) has `Debug|ARM64` and
+  `Release|ARM64`** beside `Debug|x64` and `Release|x64`. Each configuration on ARM64 is the same
+  configuration on x64, setting for setting.
   - The ARM64 blocks are copies of the x64 blocks under their own `Configuration|Platform`
     condition, as the Visual Studio wizard writes them. The shared, unconditioned block of
     settings stays as it was.
@@ -55,8 +56,9 @@ answer, so the interpreter does not depend on the processor:
   stands in for it in CI is the platform alignment rule above, as it stands in for Release
   (AGENTS.md §6). It holds the settings and not the code: code that compiles only for x64 shows
   first in the next ARM64 build.
-- **No code is written for one processor.** Today nothing names `_M_ARM64` or `_M_X64`, and
-  nothing needs to. Code that must would be an ADR ([Platform.md](../Platform.md)).
+- **No code is written for one processor.** When this was written nothing named `_M_ARM64` or
+  `_M_X64`; since [ADR-139](ADR-139-arm64-is-built-and-run.md) only the timing and step tests of
+  `CryptoTests` do. Code that must would be an ADR ([Platform.md](../Platform.md)).
   `CoreLibrary/Machine.h` asserts a 64-bit little-endian machine, and ARM64 Windows is one.
 
 ## Trial

@@ -1,6 +1,10 @@
 # ADR-042 — The services and the libraries under them
 
 **Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-22.
+Later records added the program `Screen` and more edges, among them [ADR-066](ADR-066-the-fixture.md),
+[ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md),
+[ADR-087](ADR-087-the-workspace-as-merge-objects.md) and [ADR-106](ADR-106-the-screens-process.md). The graph as it
+is now is in [AGENTS.md §2](../../AGENTS.md#2-repository-shape) and `Build/CheckProjectFiles.py`.
 
 ## Context
 

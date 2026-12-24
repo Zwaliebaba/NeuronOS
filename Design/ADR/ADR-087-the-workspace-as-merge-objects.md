@@ -51,7 +51,8 @@ both, and so with two goals. Whoever opens such a name asks which was meant. A t
 opened again while apart is not finished, so it stays on every device.
 
 **A name is 1 to 256 bytes of UTF-8 without control characters, compared byte by byte.** Two names that look alike are
-two names. Showing that is the view's to do (P37).
+two names. In a question of NeuronCore's no two different names look the same
+([ADR-133](ADR-133-names-that-look-alike.md)).
 
 **A key or value that this build does not know is kept and not shown.** A later build can add a kind of entry, and an
 edit made by an older one does not lose it.
@@ -75,6 +76,7 @@ three rules. They are in `Encoding/TaskRequests.h` and are answered by `BrokerCo
 | 3 Host an object | an approval, where the host is a node | the deciding device signs a hosting decision |
 | 4 Stop hosting | nothing | withdraws the decision and every approval to host it there |
 | 5 Mark sensitive | nothing | withdraws every approval that marked the task not sensitive |
+| 6 Ask about tasks | nothing | answers what counts for them; `Encoding/TaskRequests.h` |
 
 **Hosting on your own home device, or an object of a task that is not sensitive, is what ADR-041 leaves to a click.** The
 broker can't tell a click from a runtime that was taken over. Such a runtime could move an active object between your own
@@ -129,8 +131,9 @@ number is a guess, on the balance ADR-041 describes, and easy to change.
 - **Expired decisions stay in the broker's memory.** At one renewal in 15 days for each hosted object that is little. It
   is not bounded.
 - **A document keeps every version it took.** Nothing here makes a snapshot, as nothing does for other merge objects.
-- **Nothing puts the workspace on a screen**, creates the first one, or pins an unfinished task's objects. P37 does the
-  first two. The pinning needs the placement of data that [Objects.md](../Objects.md#where-data-lives) describes.
+- **Nothing pins an unfinished task's objects.** The screen shows the workspace and creates the first one
+  ([ADR-106](ADR-106-the-screens-process.md)). The pinning needs the placement of data that
+  [Objects.md](../Objects.md#where-data-lives) describes.
 - **Whoever publishes an app follows `WhatToFollow`** (`RuntimeServiceCore/AppVersions.h`,
   [ADR-096](ADR-096-publishing-an-app.md)) and never `MergeDocument::Heads`, which gives the heads for the objects above.
   Nothing in this package publishes an app.

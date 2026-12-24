@@ -270,8 +270,8 @@ against the size of a component or against work for the compiler, their size win
 
 **The interpreter in this tree runs this list as it is written here.** It follows from the
 decisions in [The P-code machine](#the-p-code-machine). What writing the interpreter settled
-beyond it is in [ADR-007](ADR/ADR-007-what-the-interpreter-decides.md), and is for the owner to
-confirm. Nothing in it has been measured.
+beyond it is in [ADR-007](ADR/ADR-007-what-the-interpreter-decides.md), which the owner has
+confirmed. Nothing in it has been measured.
 
 - **There are 123 instructions, numbered from 1 in the order below.** Number 0 is never an
   instruction, so a word of zeros is not code.
@@ -284,9 +284,9 @@ confirm. Nothing in it has been measured.
 - **A function's last instruction is `jmp`, `ret`, `retv`, `stop` or `end`**, so running off the end
   of a function can't happen. `ret` appears only in a function that returns a value, and `retv` only
   in one that does not.
-- **Four instructions find a further value in the slot after one they name**: `callp`, `calli` and
-  `retryi` their arguments, and `compare` its second address. That is how an instruction that needs
-  four things fits in three fields without a second word.
+- **Five instructions find a further value in the slot after one they name**: `callp`, `calli`,
+  `retryi` and `lookupi` their arguments, and `compare` its second address. That is how an
+  instruction that needs four things fits in three fields without a second word.
 - **`stop` is always a fault and `end` never is.** A `stop` is the same kind of event as a division
   by zero or an access outside the memory, so nobody has to read a number to know which of the two
   happened.
@@ -1161,7 +1161,7 @@ owner has confirmed.
 | a label in the function, as a jump's `k` | The index of the instruction after that label |
 | a function's name, in `call` or as a number | That function's number |
 | a data label, as a number | The address of that data |
-| `Interface.Operation`, as `calli`'s or `retryi`'s `k` | That interface's place and that operation's number |
+| `Interface.Operation`, as the `k` of `calli`, `retryi` or `lookupi` | That interface's place and that operation's number |
 | `=` and a number or a name, as `constw`'s `k` | An entry of the constants section holding that number; equal numbers share one entry, and the entries are in the order they are first used |
 
 A number must fit its field: a 16-bit field takes 0 to 65,535, and `k` takes −2,147,483,648 to

@@ -38,17 +38,16 @@ from, how fast it is, and what it reports. Only a run could say.
   that points outside the file, and it verifies the accepted file a second time, which must
   succeed. A broken requirement calls `std::abort`, which libFuzzer reports as a crash with the
   input saved.
-- **`Fuzz|x64` is a fourth configuration: `Asan` with libFuzzer.** It is `Asan` with
-  `EnableFuzzer` set and nothing else changed, so it is unoptimized like Debug.
-  `Build/CheckProjectFiles.py` holds that: `EnableFuzzer` is set in `Fuzz` and nowhere else, a
-  library's `Fuzz` matches its `Asan` setting for setting apart from `EnableFuzzer`, and a fuzz
-  target carries the sanitizer's settings, `EnableFuzzer`, the debug libraries and no
-  optimization.
-- **Every library has it, because a target sees coverage only in instrumented code.** The seven
-  libraries have `Fuzz|x64`. A fuzz target has only `Fuzz|x64`, and the solution maps it to
-  `Fuzz` in every other configuration and does not build it there. The test suites and the
-  applications are not built in `Fuzz`. There is no `Fuzz` on ARM64, for the reason there is no
-  `Asan` there (ADR-013, ADR-016).
+- **`Fuzz|x64` is a fourth configuration: `Asan` with libFuzzer.** It is `Asan` with `EnableFuzzer`
+  set and nothing else changed, so it is unoptimized. `Crypto` alone differs, since it is optimized in
+  `Asan` ([ADR-141](ADR-141-crypto-is-optimized-in-debug-and-asan.md)). `Build/CheckProjectFiles.py`
+  holds that: `EnableFuzzer` is set in `Fuzz` and nowhere else, a library's `Fuzz` matches its `Asan`
+  setting for setting apart from `EnableFuzzer`, and a fuzz target carries the sanitizer's settings,
+  `EnableFuzzer`, the debug libraries and no optimization.
+- **Every library has it, because a target sees coverage only in instrumented code.** The libraries
+  have `Fuzz|x64`. A fuzz target has only `Fuzz|x64`, and the solution maps it to `Fuzz` in every
+  other configuration and does not build it there. The test suites and the applications are not built
+  in `Fuzz`. There is no `Fuzz` on ARM64, for the reason there is no `Asan` there (ADR-013, ADR-016).
 - **Seeds are compiled, not committed.** `Build/RunFuzz.py` runs ncc over every program in
   `Apps/CompilerTests`, with the C library, and gives the components it writes to
   `ComponentFuzz` as its corpus. Each run starts from those seeds alone, and nothing it finds is
@@ -169,8 +168,8 @@ and it still ends before the Debug and `Asan` jobs.
 
 `Fuzz/CallValuesFuzz` is for the routines of `Runtime/CallValues.h`, which turn a call's operands and
 results into bytes and back ([ADR-009](ADR-009-calls-across-an-interface.md),
-[ADR-046](ADR-046-splittable-links-in-the-runtime.md)). Those bytes will come from another machine
-once a session carries calls, and must not before this target exists (AGENTS.md §3).
+[ADR-046](ADR-046-splittable-links-in-the-runtime.md)). Those bytes come from another machine, and
+were not to before this target existed (AGENTS.md §3).
 
 - **An input is a description and what a call takes.** The description is read by `PCode`'s reader
   and one it refuses ends the input, since in the runtime it comes from a component that was
@@ -224,8 +223,8 @@ the other a few steps at a time, and the target holds them to this:
 - **A call out is well formed**: its bytes decode against the interface, and its deadline is no later
   than the one the caller gave.
 
-Its seeds are a component written for it in P-code's text form, assembled by `Pasm`, with 15 scripts
-and 64 strings from a fixed start. The scripts are there because chance did not reach a retry.
+Its seeds are a component written for it in P-code's text form, assembled by `Pasm`, with a set of
+scripts and 64 strings from a fixed start. The scripts are there because chance did not reach a retry.
 
 On Linux with clang, AddressSanitizer and UndefinedBehaviorSanitizer, two processes ran
 29.5 million inputs in 45 minutes, 11,000 a second together, with no finding.

@@ -102,7 +102,7 @@ the epoch's key for this device, either in the record or in a grant.
   screen, and ask the broker for the missing keys. Until then a cache device's
   store takes no chunk but those that are read, and drops nothing.
 - **Synced says more than it did.** That a change reached a phone says that the phone knows of it, and not that its content is
-  there. *Not yet synced* should be shown over home devices, which is the runtime's to do.
+  there. *Not yet synced* is therefore shown over home devices, which the runtime does.
 - **A version that is held for review.** Of an object that one device decides, the store needs the heads it knows. If the
   broker does not admit the newest, the version before it is what is shown, and this does not check that one.
 - **A home device that was suspended once does not count again after a lift**, for what gives way. That errs on the side of

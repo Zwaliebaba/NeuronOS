@@ -69,8 +69,9 @@ data behind the challenge, its origin included.
   for one. An approval that takes a touch alone is checked with this function, and its caller has to
   look at `isTouched`.
 
-So the owner's open question, whether a touch without the PIN is enough for an approval, changes which
-function a caller asks and nothing that is stored.
+So whether a touch without the PIN is enough for an approval changes which function a caller asks and
+nothing that is stored. The owner has since decided that it is
+([ADR-041](ADR-041-a-touch-for-sensitive-approvals.md)).
 
 ## What to know about it
 
@@ -126,9 +127,9 @@ In a Linux container only:
 - 4.2 million mutated inputs through `EncodingFuzz`'s entry for this record in 30 seconds, under the same
   sanitizers, with no failure. That was a simple mutator, not libFuzzer.
 
-`EncodingFuzz` has the reader as its last record, with two seeds, and holds it to writing back what it
-read. W3C's own examples were not used: the owner approved NIST's, the IETF's and Wycheproof's vectors
-only.
+`EncodingFuzz` has the reader as one of its records, with two seeds, and holds it to writing back what
+it read. W3C's own examples were not used: the owner approved NIST's, the IETF's and Wycheproof's
+vectors only.
 
 **Not shown:** that a real key's output, or the text Windows is handed, passes. That is the first thing
 P36 does with the hardware. Nobody but the author has reviewed it (AGENTS.md R15).

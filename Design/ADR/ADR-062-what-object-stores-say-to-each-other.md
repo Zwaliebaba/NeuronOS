@@ -6,8 +6,9 @@
 
 [Objects.md](../Objects.md#sync) says that devices sync peer to peer: they compare what each holds, send what is
 missing, and fetch chunks by hash. [ADR-111](ADR-111-the-calls-between-the-services.md) gives the object store two
-calls for it, *carry sync* and *serve sync*, with a message of up to 8 MiB that only stores read. This record says what
-is in that message. [ADR-063](ADR-063-how-a-sync-round-runs.md) says when a store asks, and what it keeps of an answer.
+calls for it, *carry sync* and *serve sync*, with a message of up to 8 MiB that only stores read, and in a recovery the
+broker ([ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md)). This record says what is in that message.
+[ADR-063](ADR-063-how-a-sync-round-runs.md) says when a store asks, and what it keeps of an answer.
 
 What matters most is that stores end up the same after any loss, repetition, reordering, cut link or crash.
 
@@ -105,6 +106,7 @@ a change. `Build/SyncSamples.py` is a second writer of every message, and `Fuzz/
 
 - What a node is sent is in [ADR-118](ADR-118-what-a-node-is-sent-by-sync.md): every link, and the items of what
   is placed on it. The digests above count only what the two devices share.
-- An item larger than a store record is P24's. The messages already carry items in pieces.
+- Large content is cut into chunks before it is stored ([ADR-081](ADR-081-how-large-content-is-cut.md)), and the
+  messages carry items in pieces.
 - A later version of these messages. A store that is asked in a version it does not know answers *unsupported
   version*, and the asker then waits a minute and asks again.

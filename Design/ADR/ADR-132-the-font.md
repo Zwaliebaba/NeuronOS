@@ -54,7 +54,7 @@ first. The price is the fewest characters of the three. What Plex lacks is drawn
 - **The license text has to be handed over with the program.** Nothing installs NeuronCore yet. Whoever packs `Screen.exe`
   puts `Fonts/LICENSE.txt` beside it, and what installs it later (P38) has to do the same.
 - **Letters of two alphabets that look alike** are not told apart by any font: a Cyrillic *а* is drawn as a Latin *a*. A
-  name that mixes them needs a rule of its own.
+  name that mixes them needs a rule of its own, which is [ADR-133](ADR-133-names-that-look-alike.md).
 - **Italic** is drawn upright, and Arabic, Hebrew, the scripts of India, Chinese and Japanese are boxes. Their fonts exist
   in the same family, and need the text layout that [ADR-121](ADR-121-from-a-list-to-pixels.md) leaves out first.
 - **Kerning.** Without it a pair such as *To* stands up to 0.065 of the text's size too wide in Plex Sans.

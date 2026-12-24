@@ -16,8 +16,9 @@ before every allocation (R16), and a kind in every hash and an algorithm in ever
 
 ### How a record is written
 
-- **A record begins with its version**, two bytes, and each kind of record has versions of its own. All are 1. A
-  reader refuses another version before it looks at anything else, and that is the outcome *unsupported version*.
+- **A record begins with its version**, two bytes, and each kind of record has versions of its own. All began at 1; the
+  device's keys and the session's handshake are now at 2. A reader refuses another version before it looks at anything
+  else, and that is the outcome *unsupported version*.
 - **Numbers are little-endian and nothing is padded.** A list is a count of four bytes and its elements. Keys,
   signatures and values are a length of four bytes and the bytes. A flag is one byte, 0 or 1. What may be absent has
   a flag in front. A choice is one byte, numbered from 1.
@@ -214,10 +215,10 @@ These went beyond what the design says, or chose where it left a choice:
 
 ## How it was tested
 
-- **Against a second writer.** `Build/EncodingSamples.py` shares no code with `Encoding/`. It writes 37 samples, at
-  least one of every record and every kind of key event, and the names of those that have one from Python's `hashlib`.
-  It works out a chain's links too.
-  `EncodingTests` builds the same values in C++ and gets the same bytes and names, both ways.
+- **Against a second writer.** `Build/EncodingSamples.py` shares no code with `Encoding/`. It writes samples, at least
+  one of every record and every kind of key event, and the names of those that have one from Python's `hashlib`. It
+  works out a chain's links too. `EncodingTests` builds the same values in C++ and gets the same bytes and names, both
+  ways.
 - **The rules are broken one at a time**, by values the writer has to refuse. On most samples, every shorter length, a byte too many, another version, and
   three changes of every byte are tried: whatever is still accepted is written back as the same bytes.
 - **A chain is forged** in `SigningChainTests`: an item is exchanged, left out, added, moved, or shown on another
@@ -233,7 +234,7 @@ These went beyond what the design says, or chose where it left a choice:
 - The first run of the suite found a fault in the writer: an outcome numbered 257 was cut down to one byte and written
   as *done*.
 
-MSVC builds it in CI only, and nothing here has run on ARM64.
+MSVC builds it in CI only, where its suite also runs on ARM64 ([ADR-139](ADR-139-arm64-is-built-and-run.md)).
 
 ## What this forecloses
 
