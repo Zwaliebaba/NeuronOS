@@ -105,6 +105,8 @@ public:
   [[nodiscard]] std::optional<Encoding::PeerAddress> AddressOf(const PeerName& _peer) const noexcept;
   /// Which connection new requests to that peer go to. Another number is another session.
   [[nodiscard]] std::optional<Encoding::ConnectionId> ConnectionOf(const PeerName& _peer) const noexcept;
+  /// How long a round trip takes on that connection, evened out. None without one, and before one was measured on it.
+  [[nodiscard]] std::optional<std::uint64_t> SmoothedRoundTripNanoseconds(const PeerName& _peer) const noexcept;
 
   /// Sends a request to a peer, which is tried at the address unless a connection to it is there already. One
   /// RequestEnded follows, at the deadline at the latest.

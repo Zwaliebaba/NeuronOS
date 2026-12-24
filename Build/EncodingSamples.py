@@ -438,10 +438,12 @@ def session_contents():
 def app_manifests():
   """An app of yours of two components, one with a build for two versions of P-code, and one of somebody else's, from
   ADR-096."""
-  components = [listed([u32(1) + name(0x81), u32(2) + name(0x80)]), listed([u32(1) + name(0x82)])]
+  gpu = listed([u8(1)])
+  components = [listed([u32(1) + name(0x81) + listed([]) + u64(4096), u32(2) + name(0x80) + gpu + u64(1 << 30)]),
+                listed([u32(1) + name(0x82) + listed([]) + u64(0)])]
   links = [u32(0) + name(0x83) + u32(1) + u8(1), u32(0) + name(0x84) + u32(0) + u8(2), u32(1) + name(0x83) + u32(0) + u8(2)]
   own = VERSION + optional(None) + u64(3) + listed(components) + listed(links)
-  foreign = VERSION + optional(group_name(PAIR)) + u64(1) + listed([listed([u32(1) + name(0x85)])]) + listed([])
+  foreign = VERSION + optional(group_name(PAIR)) + u64(1) + listed([listed([u32(1) + name(0x85) + listed([]) + u64(0)])]) + listed([])
   return own, foreign
 
 

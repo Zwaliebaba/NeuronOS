@@ -227,6 +227,7 @@
     <ClInclude Include="Datagram.h" />
     <ClInclude Include="EncodingFault.h" />
     <ClInclude Include="EpochKey.h" />
+    <ClInclude Include="HardwareKind.h" />
     <ClInclude Include="EpochRecord.h" />
     <ClInclude Include="HostingDecision.h" />
     <ClInclude Include="KeptCalls.h" />

@@ -42,7 +42,8 @@ inline constexpr std::uint32_t MACHINES_OBJECT_TYPE = 12;
                                                            const Crypto::Hash256& _machine) noexcept;
 
 /// Whether a latency is far enough from the one written to be written again: twice as long, or half. The object keeps
-/// every version it ever had, so each small change can't have one.
+/// every version it ever had, so each small change can't have one. Up to two milliseconds all are alike: machines beside
+/// each other would have one after another, and it makes no difference to where work runs.
 [[nodiscard]] bool IsLatencyWorthWriting(std::optional<std::uint64_t> _writtenMicroseconds, std::uint64_t _measuredMicroseconds) noexcept;
 
 } // namespace Neuron::WorkspaceCore

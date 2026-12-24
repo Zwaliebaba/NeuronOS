@@ -166,6 +166,8 @@
     <ClCompile Include="ComponentShape.cpp" />
     <ClCompile Include="ContentSeal.cpp" />
     <ClCompile Include="ObjectReader.cpp" />
+    <ClCompile Include="PlacementKnowledge.cpp" />
+    <ClCompile Include="PlacementPlan.cpp" />
     <ClCompile Include="RuntimeCore.cpp" />
     <ClCompile Include="RuntimeProgram.cpp" />
     <ClCompile Include="RuntimeRecords.cpp" />
@@ -184,6 +186,8 @@
     <ClInclude Include="ComponentShape.h" />
     <ClInclude Include="ContentSeal.h" />
     <ClInclude Include="ObjectReader.h" />
+    <ClInclude Include="PlacementKnowledge.h" />
+    <ClInclude Include="PlacementPlan.h" />
     <ClInclude Include="RootKeySigner.h" />
     <ClInclude Include="RuntimeCore.h" />
     <ClInclude Include="RuntimeProgram.h" />

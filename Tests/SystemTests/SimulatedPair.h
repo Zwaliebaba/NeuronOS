@@ -93,9 +93,14 @@ public:
     AddService<GateCore::Gate>("Gate");
     AddService<BrokerCore::Broker>("Broker");
     AddService<PlacementCore::PlacementService>("Placement");
-    m_simulation.AddProgram(
-      "RuntimeService", [_signer](Platform::Port& _port)
-      { return std::make_unique<RuntimeServiceCore::RuntimeProgram>(_port, RuntimeServiceCore::RuntimeSettings{}, _signer); });
+    m_simulation.AddProgram("RuntimeService",
+                            [this, _signer](Platform::Port& _port)
+                            {
+                              auto runtime =
+                                std::make_unique<RuntimeServiceCore::RuntimeProgram>(_port, RuntimeServiceCore::RuntimeSettings{}, _signer);
+                              m_runtimes[&_port] = runtime.get();
+                              return runtime;
+                            });
     m_simulation.AddProgram("Screen",
                             [this](Platform::Port& _port)
                             {
@@ -151,6 +156,19 @@ public:
     const auto running = m_simulation.Running(Of(_side).machine, "Screen");
     const auto screen = running.empty() ? m_screens.end() : m_screens.find(&m_simulation.PortOf(running.front()));
     return screen == m_screens.end() ? nullptr : screen->second->OnScreen(); // a process has its program from its first turn on
+  }
+  /// The runtime that runs there, or nothing when none does or it had no turn yet.
+  [[nodiscard]] RuntimeServiceCore::RuntimeProgram* RuntimeAt(Side _side)
+  {
+    const auto running = m_simulation.Running(Of(_side).machine, "RuntimeService");
+    const auto runtime = running.empty() ? m_runtimes.end() : m_runtimes.find(&m_simulation.PortOf(running.front()));
+    return runtime == m_runtimes.end() ? nullptr : runtime->second;
+  }
+  /// The time there, as the runtime is handed it.
+  [[nodiscard]] RuntimeServiceCore::Moment NowAt(Side _side)
+  {
+    Platform::Port& port = m_simulation.PortOf(m_simulation.Running(Of(_side).machine, "RuntimeService").front());
+    return {.monotonicNanoseconds = port.MonotonicNanoseconds(), .wallNanoseconds = port.WallClockNanoseconds()};
   }
   [[nodiscard]] SimulatedPlatform::SimulatedWindow* WindowAt(Side _side)
   {
@@ -300,6 +318,28 @@ public:
     return writes;
   }
 
+  /// The devices that signed them.
+  [[nodiscard]] std::set<Crypto::Hash256> SignersOf(Side _side, const Crypto::Hash256& _object) const
+  {
+    std::set<Crypto::Hash256> signers;
+    for (const auto& bytes : StoreRecordsOf(_side))
+    {
+      const auto record = Encoding::ReadStoreRecord(bytes);
+      const auto* commit = record ? std::get_if<Encoding::StoreCommit>(&*record) : nullptr;
+      for (const Encoding::StoreEntry& entry : commit != nullptr ? commit->entries : std::vector<Encoding::StoreEntry>{})
+      {
+        const auto* held = std::get_if<Encoding::ChangeEntry>(&entry);
+        const auto change = held != nullptr ? Encoding::ReadChange(held->change) : std::unexpected(Encoding::EncodingFault{});
+        const auto* write = change ? std::get_if<Encoding::WriteObject>(&change->body) : nullptr;
+        if (write != nullptr && write->object == _object)
+        {
+          signers.insert(change->signer.device);
+        }
+      }
+    }
+    return signers;
+  }
+
   /// The names of the objects of a type that a machine's store holds.
   [[nodiscard]] std::set<Crypto::Hash256> ObjectsOfType(Side _side, std::uint32_t _objectType) const
   {
@@ -380,6 +420,7 @@ private:
   SimulatedPlatform::Simulation m_simulation;
   std::array<Installation, 3> m_installations;
   std::map<const Platform::Port*, const ScreenCore::ScreenProgram*> m_screens; // that run now, or did
+  std::map<const Platform::Port*, RuntimeServiceCore::RuntimeProgram*> m_runtimes;
 };
 
 } // namespace Neuron::SystemTests
