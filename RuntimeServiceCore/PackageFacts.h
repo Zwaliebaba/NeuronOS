@@ -7,6 +7,7 @@
 
 #include "AppPackage/PackageFile.h"
 #include "Crypto/Hash256.h"
+#include "Encoding/AppManifest.h"
 #include "PCode/ComponentShape.h"
 #include "RuntimeServiceCore/AppSurvey.h"
 #include "Views/ShownPackage.h"
@@ -14,6 +15,7 @@
 #include <cstddef>
 #include <expected>
 #include <functional>
+#include <map>
 #include <optional>
 #include <span>
 #include <vector>
@@ -24,6 +26,9 @@ namespace Neuron::RuntimeServiceCore
 /// Different interfaces that lead out of an app. One that asks for more is refused, because what matters would be lost
 /// among the others.
 inline constexpr std::size_t APP_IMPORTS_MAX = 32;
+
+/// Every interface that an import leads out of the app by, once.
+[[nodiscard]] std::map<Crypto::Hash256, PCode::InterfaceShape> ImportsOutOf(const Encoding::AppManifest& _manifest) noexcept;
 
 /// The end of a package that is wrong whatever apps there are, and None for one that isn't. `_known` holds the
 /// interfaces that NeuronCore stands behind.

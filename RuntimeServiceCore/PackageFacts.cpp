@@ -23,23 +23,6 @@ using Views::PackageEnd;
 /// The different names of publishers that a question compares a new one with (AGENTS.md R16).
 constexpr std::size_t KNOWN_PUBLISHERS_MAX = 256;
 
-/// Every interface that an import leads out of the app by, once.
-[[nodiscard]] std::map<Crypto::Hash256, PCode::InterfaceShape> ImportsOutOf(const Encoding::AppManifest& _manifest) noexcept
-{
-  std::map<Crypto::Hash256, PCode::InterfaceShape> imports;
-  for (std::uint32_t index = 0; index < _manifest.components.size(); ++index)
-  {
-    for (const PCode::InterfaceShape& entry : _manifest.components[index].interfaces)
-    {
-      if (entry.role == PCode::InterfaceRole::Imported && FindLink(_manifest, index, entry.hash) == nullptr)
-      {
-        imports.emplace(entry.hash, entry);
-      }
-    }
-  }
-  return imports;
-}
-
 /// The version of an app that stands for it: the last that the next one follows.
 [[nodiscard]] const SurveyedVersion* NewestOf(const SurveyedApp& _app) noexcept
 {
@@ -85,6 +68,22 @@ void AddPublishers(const SurveyedApps& _apps, Views::PackageFacts& _outFacts) no
 }
 
 } // namespace
+
+std::map<Crypto::Hash256, PCode::InterfaceShape> ImportsOutOf(const Encoding::AppManifest& _manifest) noexcept
+{
+  std::map<Crypto::Hash256, PCode::InterfaceShape> imports;
+  for (std::uint32_t index = 0; index < _manifest.components.size(); ++index)
+  {
+    for (const PCode::InterfaceShape& entry : _manifest.components[index].interfaces)
+    {
+      if (entry.role == PCode::InterfaceRole::Imported && FindLink(_manifest, index, entry.hash) == nullptr)
+      {
+        imports.emplace(entry.hash, entry);
+      }
+    }
+  }
+  return imports;
+}
 
 PackageEnd FaultOf(const AppPackage::Package& _package, std::span<const PCode::InterfaceShape> _known) noexcept
 {
