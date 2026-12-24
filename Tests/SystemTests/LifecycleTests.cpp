@@ -292,6 +292,34 @@ public:
     Assert::IsFalse(home.HoldsEvent(Side::Edge, removal.record));
   }
 
+  TEST_METHOD(TheFixtureToolsStepsSuspendLiftAndRemoveTheOtherMachine)
+  {
+    // What Fixture.exe --identity leaves in a stopped center, carried out by its broker when it starts.
+    using Step = FixtureCore::IdentityStep;
+    Home home(5);
+    const auto take = [&](Step _step)
+    {
+      const auto done = home.pair.IdentityStep(Side::Center, _step);
+      Assert::IsTrue(done.has_value() && *done);
+      home.pair.Launch(Side::Center);
+      home.pair.Simulation().RunFor(10 * SECOND);
+      home.StopAt(Side::Center);
+      const auto checked = home.pair.IdentityStep(Side::Center, Step::Check);
+      Assert::IsTrue(checked.has_value() && *checked, L"the broker did not do what the tool left");
+    };
+    const auto suspended = [&] { return home.Done<Encoding::DevicesKnown>(home.Ask(Side::Center, {Encoding::AskDevices{}}).front()); };
+    take(Step::Suspend);
+    Assert::IsTrue(home.Known(suspended(), home.names.edgeDevice).isSuspended);
+    home.StopAt(Side::Center);
+    take(Step::PrepareLift);
+    take(Step::Submit);
+    Assert::IsFalse(home.Known(suspended(), home.names.edgeDevice).isSuspended);
+    home.StopAt(Side::Center);
+    take(Step::PrepareRemove);
+    take(Step::Submit);
+    Assert::IsTrue(home.Known(suspended(), home.names.edgeDevice).isRemoved);
+  }
+
   TEST_METHOD(ALiftSubmittedAtOneMachineReachesTheSuspendedOneByItself)
   {
     // The two-machine test's order (Design/Demonstrator.md): the other machine keeps running all the way.

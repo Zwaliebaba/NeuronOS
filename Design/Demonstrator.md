@@ -155,7 +155,7 @@ Then in the folder `TwoMachines`, in a PowerShell started as administrator:
    digits, **Ask it**. It shows a six-digit code.
 5. Type the code on the first machine, **Compare**. It shows a second number: type that on the second machine,
    **Go on**.
-6. On the first machine choose **A device with all my work**, **Add it …**, and confirm the signature. All of steps 3
+6. On the first machine choose **A device with all my work**, **Add it …**, and then **Add it** on the question that shows what gets signed. All of steps 3
    to 6 has to fit in five minutes. The second window closes and opens again, and it prints
    `This machine is a device of yours now.`
 7. Type `grant` in the first machine's console. It prints `> granted.` Wait ten seconds, then type `start` in the
