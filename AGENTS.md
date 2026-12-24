@@ -299,7 +299,7 @@ Apps/                   ← an app's C, compiled by ncc and never by MSVC
 
 **Build output is never committed.** Everything a build writes lands in `<Platform>\<Configuration>\` at the repository root — `x64\Debug\`, `ARM64\Release\` — with intermediates in each project's own `<Platform>\` folder. `.vs/`, `*.user`, editor state and run logs are not committed either.
 
-**`Design/`** holds `Vision.md`, the design documents that follow it, `Status.md`, which says how much of them is built, and `ADR/`.
+**`Design/`** holds `Vision.md`, the design documents that follow it, `Status.md`, which says how much of them is built, `Manual.md`, for whoever runs NeuronCore, with its steps in `Demonstrator.md`, and `ADR/`. A change that lets a person do something new, or changes how, updates the manual. `README.md` at the root only leads to these.
 
 ---
 
