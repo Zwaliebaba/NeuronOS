@@ -78,7 +78,8 @@ void DeviceAdding::Compare() noexcept
                {
                case Encoding::CodeVerdict::Matches:
                  m_shown->admitted = typed->admitted;
-                 SetStep(typed->admitted ? PairingStep::Matches : PairingStep::Ended);
+                 // A pairing before this one may have ended between the signature and the second number.
+                 SetStep(!typed->admitted ? PairingStep::Ended : typed->admitted->device ? PairingStep::Added : PairingStep::Matches);
                  return;
                case Encoding::CodeVerdict::Mismatch:
                  m_host.sayWrong("That code doesn’t match. Look again at the new machine. If it is typed right, something else asked in "

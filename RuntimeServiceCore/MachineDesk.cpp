@@ -298,6 +298,10 @@ void MachineDesk::StopJoining() noexcept
 void MachineDesk::TakeJoinState(const Encoding::JoinState& _state) noexcept
 {
   using Encoding::JoinStage;
+  if (!m_shown)
+  {
+    return;
+  }
   const bool isOver = _state.stage == JoinStage::NotAsked || _state.stage == JoinStage::Ended;
   if (isOver && !m_shown->joining)
   {

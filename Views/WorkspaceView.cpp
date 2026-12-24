@@ -902,6 +902,16 @@ std::int32_t WorkspaceView::DrawAddNode(ListMaker& _maker, const ShownWorkspace&
   std::int32_t y = MARGIN + _maker.Paragraph("Add a storage node", MARGIN, MARGIN, _width, TITLE) + 8;
   const auto field = [&](Control _control, std::string_view _hint) { y = DrawField(_maker, _control, _hint, y, _width); };
   const ShownIntroduction* introduction = _workspace.introduction ? &*_workspace.introduction : nullptr;
+  if (introduction != nullptr && introduction->isWaiting)
+  {
+    y += _maker.Paragraph("The number is right. The node is added as soon as the backup that is being made now has ended.", MARGIN, y,
+                          _width, TEXT) +
+         8;
+    y += _maker.Paragraph("If this device is switched off before that, begin again at both machines.", MARGIN, y, _width, QUIET) + 8;
+    ButtonRow row(_maker, MARGIN, y, _width);
+    row.Add({.control = Control::OpenBackup}, "Back");
+    return row.Below();
+  }
   if (introduction != nullptr && introduction->standing.stage == NodeAskStage::Asking)
   {
     y += _maker.Paragraph(Filled("Asking {} …", {AddressWords(introduction->asked.address)}), MARGIN, y, _width, TEXT) + 8;

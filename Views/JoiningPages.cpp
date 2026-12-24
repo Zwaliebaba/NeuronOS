@@ -52,7 +52,7 @@ std::int32_t WorkspaceView::DrawJoining(ListMaker& _maker, const ShownMachine& _
   using Encoding::JoinStage;
   std::int32_t y = _y;
   const auto say = [&](std::string_view _words, const TextLook& _look) { y += _maker.Paragraph(_words, MARGIN, y, _width, _look) + 8; };
-  const JoinStage stage = _machine.joining ? _machine.joining->stage : JoinStage::NotAsked;
+  const Encoding::JoinState joining = _machine.joining.value_or(Encoding::JoinState{});
   const auto act = [&](Control _main, std::string_view _label, std::string_view _stop)
   {
     ButtonRow row(_maker, MARGIN, y, _width);
@@ -63,7 +63,7 @@ std::int32_t WorkspaceView::DrawJoining(ListMaker& _maker, const ShownMachine& _
     row.Add({.control = Control::StopJoining}, _stop);
     return row.Below();
   };
-  switch (stage)
+  switch (joining.stage)
   {
   case JoinStage::Asking:
     say("Asking your device …", TEXT);
@@ -71,7 +71,7 @@ std::int32_t WorkspaceView::DrawJoining(ListMaker& _maker, const ShownMachine& _
     return act(Control::StopJoining, {}, "Stop");
   case JoinStage::CodeShown:
     say("Type this code at your device:", TEXT);
-    say(DigitWords(_machine.joining->code, 6), CODE);
+    say(DigitWords(joining.code, 6), CODE);
     say("When it matches, that device shows a second number. Type it here. If the code doesn’t match, stop: something else answered in "
         "your device’s place.",
         TEXT);

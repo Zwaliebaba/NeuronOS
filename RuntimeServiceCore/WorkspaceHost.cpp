@@ -491,40 +491,53 @@ void WorkspaceHost::GoOnIntroducing() noexcept
     GoOnIntroducing();
     return false;
   };
-  if (const auto confirmation = std::exchange(m_confirmation, std::nullopt))
+  if (m_confirmation)
   {
-    AskBackup(Encoding::AskConfirmNode{.confirmation = *confirmation},
-              [this, goOnLater, isStillThis](const Encoding::OwnerAnswer& _answer, const Encoding::BackupResult* _result)
-              {
-                if (!isStillThis())
-                {
-                  return;
-                }
-                const auto* confirmed = _result != nullptr ? std::get_if<Encoding::NodeConfirmed>(_result) : nullptr;
-                if (confirmed == nullptr)
-                {
-                  SayRefused(_answer.outcome, _answer.detail);
-                  goOnLater();
-                }
-                else if (confirmed->verdict == NodeConfirmation::Added)
-                {
-                  m_introduction.reset();
-                  m_view.OpenBackup();
-                  m_view.Say("The storage node was added.", false);
-                  AskHowBackupStands();
-                }
-                else if (confirmed->verdict == NodeConfirmation::Wrong)
-                {
-                  m_view.Say("That is not the number the node shows. Look again.", true);
-                  m_isDirty = true;
-                  goOnLater();
-                }
-                else
-                {
-                  m_introduction->standing = {.stage = NodeAskStage::Ended};
-                }
-                Gather();
-              });
+    // Once a number was typed, only the same question says what became of it (Encoding/BackupDesk.h).
+    AskBackup(
+      Encoding::AskConfirmNode{.confirmation = *m_confirmation},
+      [this, goOnLater, isStillThis, asked = *m_confirmation](const Encoding::OwnerAnswer& _answer, const Encoding::BackupResult* _result)
+      {
+        if (!isStillThis())
+        {
+          return;
+        }
+        const auto* confirmed = _result != nullptr ? std::get_if<Encoding::NodeConfirmed>(_result) : nullptr;
+        if (confirmed == nullptr && _answer.outcome != PCode::Outcome::Rejected)
+        {
+          m_introduction->isWaiting = m_introduction->isWaiting || _answer.outcome == PCode::Outcome::Busy;
+          goOnLater();
+          Gather();
+          return;
+        }
+        if (m_confirmation == asked)
+        {
+          m_confirmation.reset();
+        }
+        if (confirmed == nullptr)
+        {
+          SayRefused(_answer.outcome, _answer.detail);
+          *m_introduction = {.asked = m_introduction->asked, .standing = {.stage = NodeAskStage::Ended}};
+        }
+        else if (confirmed->verdict == NodeConfirmation::Added)
+        {
+          m_introduction.reset();
+          m_view.OpenBackup();
+          m_view.Say("The storage node was added.", false);
+          AskHowBackupStands();
+        }
+        else if (confirmed->verdict == NodeConfirmation::Wrong)
+        {
+          m_view.Say("That is not the number the node shows. Look again.", true);
+          m_isDirty = true;
+          goOnLater();
+        }
+        else
+        {
+          *m_introduction = {.asked = m_introduction->asked, .standing = {.stage = NodeAskStage::Ended}};
+        }
+        Gather();
+      });
     return;
   }
   AskBackup(m_introduction->asked,

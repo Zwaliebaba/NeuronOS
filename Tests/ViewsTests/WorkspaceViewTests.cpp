@@ -388,6 +388,9 @@ public:
 
     seat.workspace.introduction = Views::ShownIntroduction{.asked = asked};
     Assert::IsTrue(TextIn(seat.Look()).contains("Asking 10.0.0.3:4300"));
+    seat.workspace.introduction->isWaiting = true;
+    Assert::IsTrue(TextIn(seat.Look()).contains("The number is right") && ButtonsIn(seat.Look(), "Stop").empty());
+    seat.workspace.introduction->isWaiting = false;
     seat.workspace.introduction->standing = {.stage = Encoding::NodeAskStage::CodeShown, .code = 1'234};
     Assert::IsTrue(TextIn(seat.Look()).contains("001 234"), L"a code has six digits, however small it is");
     seat.Press("The second number, six digits");
@@ -530,7 +533,8 @@ public:
     Assert::AreEqual(std::uint32_t{7'089}, seat.Wanted<Views::TypeJoinCodeWish>().code);
 
     seat.workspace.pairing->step = PairingStep::Matches;
-    seat.workspace.pairing->admitted = Encoding::AdmittedKeys{.signingKeys = {}, .unwrappingKeys = {}, .confirmation = 654'321};
+    seat.workspace.pairing->admitted =
+      Encoding::AdmittedKeys{.signingKeys = {}, .unwrappingKeys = {}, .confirmation = 654'321, .device = {}};
     Assert::IsTrue(TextIn(seat.Look()).contains("654 321"));
     seat.Press("Add it …");
     Assert::IsTrue(seat.Wanted<Views::AddDeviceWish>() == Views::AddDeviceWish{.role = Encoding::DeviceRole::Home, .nodePlace = {}});

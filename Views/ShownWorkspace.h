@@ -144,6 +144,7 @@ struct ShownIntroduction
 {
   Encoding::AskIntroduceNode asked;
   Encoding::NodeAsked standing{.stage = Encoding::NodeAskStage::Asking};
+  bool isWaiting = false; // the second number was right, and a backup that runs has to end first
 
   bool operator==(const ShownIntroduction&) const = default;
 };

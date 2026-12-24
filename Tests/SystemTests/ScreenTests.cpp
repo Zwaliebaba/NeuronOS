@@ -497,7 +497,7 @@ struct Desk
     Press(Side::Center, "The code, six digits");
     Type(Side::Center, NumberAt(Side::Newcomer, 6));
     Press(Side::Center, "Compare");
-    Await(Side::Center, "What is the new machine?");
+    Await(Side::Center, "Type this second number at the new machine");
   }
   void BringTheSecondNumber(const std::string& _number)
   {
@@ -860,9 +860,10 @@ public:
     desk.Await(Side::Newcomer, "It holds nothing of anyone’s");
     desk.Press(Side::Center, "Done");
 
-    // It is begun again at both. The root key signed for this machine's keys already, so that isn't done again. And the
-    // broker goes once more, with the second number on its way to it.
+    // It is begun again at both. The root key signed for this machine's keys already, so that isn't offered again. And
+    // the broker goes once more, with the second number on its way to it.
     desk.MatchTheCode();
+    Assert::IsTrue(desk.Sees(Side::Center, "It is one of your devices now") && !desk.Sees(Side::Center, "Add it …"));
     desk.Press(Side::Newcomer, "The second number, six digits");
     desk.Type(Side::Newcomer, desk.NumberAt(Side::Center, 6));
     desk.pair.WindowAt(Side::Newcomer)
@@ -883,7 +884,7 @@ public:
     }
     if (!desk.Sees(Side::Newcomer, "Your devices"))
     {
-      desk.Press(Side::Center, "Stop");
+      desk.Press(Side::Center, "Done");
       desk.MatchTheCode();
       desk.BringTheSecondNumber(desk.NumberAt(Side::Center, 6));
     }

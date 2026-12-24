@@ -160,7 +160,19 @@ window then has one page and none of the workspace: there are no tasks to show, 
 - **It lists the machines it serves**, by the numbers of their keys. A name of yours never reaches it.
 - **To stop serving one is a question and a press.** What was stored stays.
 - What the page knows is asked again after a restart. An introduction that was under way is over then.
-- Joining your devices and coming back from a backup aren't on it yet, and the page says so.
+- Coming back from a backup isn't on it yet, and the page says so.
+
+**It becomes one of your devices** by the numbers of [ADR-076](ADR-076-the-owners-door.md), typed at both screens. The
+new machine is told an address and the first number, shows its code, and takes the second number. The device compares the
+code, asks what the machine is to be, and has a root key sign. The second number and the signature may come in either
+order.
+
+- **The new machine doesn't wait for the answer to the second number.** It asks how the joining stands, because its
+  broker may start again before it answers. All services start again with the broker, so the window closes and opens
+  with what the machine is then: a device with your work, or nobody's still.
+- **A machine whose keys a root key signed for already isn't added twice.** The pairing says so, and the device then
+  only shows the second number.
+- **What can't be stopped has no button for it.** Once the second number was right, the new machine only waits.
 
 ## What it leaves
 
@@ -186,4 +198,6 @@ frame and doesn't end when it is closed gets nowhere. A press on the board at on
 other, and until it is there the first says what is not yet synced. `Tests/RuntimeServiceCoreTests/AppFrameTests.cpp`
 holds whose input is whose. In `ScreenTests` a backup is also made by pressing, first at a storage node that is off and
 then at one that is on, and the node is dropped. A node
-is added by pressing and typing at both machines, with a wrong number at each, and the backup then goes there.
+is added by pressing and typing at both machines, with a wrong number at each, and the backup then goes there. A
+machine joins by pressing and typing at both, with the second number first, with the signature first, and with its
+broker ended before and just as the second number reaches it.
