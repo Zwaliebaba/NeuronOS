@@ -79,6 +79,7 @@ enum class ServiceDetail : std::uint32_t
   NoIdentity = 242,           // this machine is no device of anyone's yet: its broker checks nothing and signs nothing (ADR-125)
   LogTooLongToJoin = 243,     // the identity's key events are more than a machine that joins by a code takes (ADR-076)
   DeviceIsSuspended = 244,    // the keys to add are a suspended device's: a lift ends a suspension, no second adding (ADR-076)
+  DeviceHasTheseKeys = 245,   // the keys to add are an accepted device's already: two devices never share keys (ADR-076)
   IntentForgotten = 248,      // the intent ends no later than one this device has forgotten, so its record may be gone (ADR-115)
   IntentNotEnded = 249,       // an intent was to be forgotten whose end the mark that came with it does not cover (ADR-115)
   RecoveryKeyNotOpened = 250, // no lock this device holds opens for that root key, kind and secret (ADR-136)

@@ -395,6 +395,32 @@ public:
     scene.RequireNoSecondAdding(device, Encoding::KeysStanding::Removed, Encoding::ServiceDetail::DeviceWasRemoved);
   }
 
+  TEST_METHOD(ReviewTheKeysOfAnAcceptedDeviceAreNotAddedTwice)
+  {
+    // Two devices with the same keys: whoever removes one of them leaves the machine in as the other.
+    Scene scene;
+    scene.Start();
+    static_cast<void>(scene.AddAndLetThePairingEnd());
+    scene.Join(scene.approver, scene.Open());
+    const Encoding::CodeTyped again = scene.Type(scene.Code());
+    const Encoding::AdmittedKeys& keys = Held(again.admitted);
+    Assert::IsTrue(keys.standing == Encoding::KeysStanding::Yours);
+    const auto prepare = [&scene](const Encoding::KeyGroup& _signing, const Encoding::KeyGroup& _unwrapping)
+    {
+      return scene.AskIdentity(Encoding::AskPrepare{.rootKey = scene.house.rootKeys[0].Name(),
+                                                    .wish = Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                                                                .nodePlace = {},
+                                                                                .isInteractive = false,
+                                                                                .signingKeys = _signing,
+                                                                                .unwrappingKeys = _unwrapping}});
+    };
+    const Outcome same = prepare(keys.signingKeys, keys.unwrappingKeys).outcome;
+    // The same machine with other unwrapping keys is that machine too.
+    const Outcome half = prepare(keys.signingKeys, Household::Wrapping(62)).outcome;
+    Assert::IsTrue(same == Outcome::Rejected, L"the keys of an accepted device were prepared again");
+    Assert::IsTrue(half == Outcome::Rejected, L"its signing keys were prepared again with other unwrapping keys");
+  }
+
   TEST_METHOD(AMachineThatIsNoDeviceMakesNewKeysWhenAsked)
   {
     // The way on for a machine whose keys no device adds again. The new keys are kept in place of the old ones, and the
