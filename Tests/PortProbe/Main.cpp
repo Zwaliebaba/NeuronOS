@@ -15,6 +15,12 @@
 //   display      open a window and show a frame in it, and report both and what the job forbids; or, if the port refuses,
 //                try Windows itself for a window and for a key, and report that
 //   reach <path> try to read and to write in the folder, and report each answer
+//   door <path>  report its process's number, take the value of a pipe's handle that was put into it, wait for somebody to
+//                open that pipe, read one message, and then try to act as whoever opened it: report whether that can be
+//                done, and whether the file at the path can be read that way (ADR-142)
+//   open <name>  try to open a pipe by its name, for reading and for both, and report each answer
+//   storage <key>  try to open its own AppContainer's registry key by the kernel's name for it, for reading and for writing,
+//                and report each answer
 //   confinement  try what a confined process must not do, and report each answer on the first channel
 //
 // It reports on its first channel and waits for that channel to close before it ends, so that what it sent is read
@@ -27,7 +33,9 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <userenv.h>
+#include <winternl.h>
 
+#include <array>
 #include <charconv>
 #include <cstdint>
 #include <system_error>
@@ -347,6 +355,135 @@ int Reach(Port& _port, std::string_view _folder)
   return AwaitClose(_port, report);
 }
 
+/// The value of the pipe's handle, which the suite sends once it has put the handle into this process, or null.
+HANDLE AwaitHandle(Port& _port)
+{
+  const std::uint64_t deadline = _port.MonotonicNanoseconds() + PROBE_WAIT_NANOSECONDS;
+  while (true)
+  {
+    const auto event = _port.Wait(deadline);
+    if (std::holds_alternative<Neuron::Platform::TimedOut>(event) || std::holds_alternative<Neuron::Platform::ChannelClosed>(event))
+      return nullptr;
+    if (const auto* message = std::get_if<Neuron::Platform::MessageArrived>(&event))
+    {
+      std::uintptr_t value = 0;
+      return Parse(Text(message->bytes), value) ? reinterpret_cast<HANDLE>(value) : nullptr;
+    }
+  }
+}
+
+/// Whether the overlapped call that was just made ends well before the probe gives up, and with how many bytes.
+bool Finish(HANDLE _pipe, OVERLAPPED& _overlapped, DWORD& _byteCount)
+{
+  const DWORD waited = WaitForSingleObject(_overlapped.hEvent, static_cast<DWORD>(PROBE_WAIT_NANOSECONDS / 1'000'000));
+  return waited == WAIT_OBJECT_0 && GetOverlappedResult(_pipe, &_overlapped, &_byteCount, FALSE) != FALSE;
+}
+
+/// The door of ADR-142, from the inside: a pipe that was made for this process, and that nobody has opened yet.
+int Door(Port& _port, std::string_view _readablePath)
+{
+  const ChannelId report = _port.StartupChannels()[0];
+  Report(_port, report, "number " + std::to_string(GetCurrentProcessId()));
+  const HANDLE pipe = AwaitHandle(_port);
+  if (pipe == nullptr)
+    return MISUSED_STATUS;
+  OVERLAPPED overlapped{};
+  overlapped.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  if (overlapped.hEvent == nullptr)
+  {
+    CloseHandle(pipe);
+    return MISUSED_STATUS;
+  }
+
+  const BOOL connected = ConnectNamedPipe(pipe, &overlapped);
+  const DWORD connectError = connected != FALSE ? ERROR_SUCCESS : GetLastError();
+  Report(_port, report, "wait " + (connectError == ERROR_IO_PENDING ? std::string("pending") : Outcome(false, connectError)));
+  DWORD byteCount = 0;
+  if (connectError == ERROR_IO_PENDING && Finish(pipe, overlapped, byteCount))
+  {
+    Report(_port, report, "opened");
+    // A server can act as its client only once it has read something that the client sent.
+    std::array<char, 64> message{};
+    ResetEvent(overlapped.hEvent);
+    const BOOL read = ReadFile(pipe, message.data(), static_cast<DWORD>(message.size()), nullptr, &overlapped);
+    if ((read != FALSE || GetLastError() == ERROR_IO_PENDING) && Finish(pipe, overlapped, byteCount))
+      Report(_port, report, "read " + std::string(message.data(), byteCount));
+
+    const std::wstring path = Wide(_readablePath);
+    const BOOL acts = ImpersonateNamedPipeClient(pipe);
+    const DWORD actsError = GetLastError();
+    HANDLE file = INVALID_HANDLE_VALUE;
+    DWORD fileError = ERROR_ACCESS_DENIED;
+    if (acts != FALSE)
+    {
+      file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+      fileError = GetLastError();
+      // A probe that could not stop acting as somebody else must not go on.
+      if (RevertToSelf() == FALSE)
+        return MISUSED_STATUS;
+    }
+    Report(_port, report, "act " + Outcome(acts != FALSE, actsError));
+    Report(_port, report, "file " + (file != INVALID_HANDLE_VALUE ? std::string("allowed") : "refused " + std::to_string(fileError)));
+    if (file != INVALID_HANDLE_VALUE)
+      CloseHandle(file);
+  }
+  CloseHandle(overlapped.hEvent);
+  CloseHandle(pipe);
+  Report(_port, report, "done");
+  return AwaitClose(_port, report);
+}
+
+/// Tries to open a pipe that is somebody else's, by its name.
+int OpenByName(Port& _port, std::string_view _name)
+{
+  const ChannelId report = _port.StartupChannels()[0];
+  const std::wstring name = Wide(_name);
+  const auto attempt = [&](std::string_view _what, DWORD _access)
+  {
+    const HANDLE pipe = CreateFileW(name.c_str(), _access, 0, nullptr, OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS, nullptr);
+    Report(_port, report, std::string(_what) + " " + Outcome(pipe != INVALID_HANDLE_VALUE, GetLastError()));
+    if (pipe != INVALID_HANDLE_VALUE)
+      CloseHandle(pipe);
+  };
+  attempt("reading", FILE_READ_DATA | SYNCHRONIZE);
+  attempt("both", FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE);
+  Report(_port, report, "done");
+  return AwaitClose(_port, report);
+}
+
+/// Tries a registry key by its whole path, as a program would that asks the kernel and not Windows's own functions. Those
+/// start at HKEY_CURRENT_USER, which a confined process can't open, and so never get as far as the key.
+int Storage(Port& _port, std::string_view _key)
+{
+  using OpenKey = LONG(NTAPI*)(HANDLE*, ACCESS_MASK, OBJECT_ATTRIBUTES*);
+  const ChannelId report = _port.StartupChannels()[0];
+  const auto open = Find<OpenKey>(L"ntdll.dll", "NtOpenKey");
+  if (open == nullptr)
+    return MISUSED_STATUS;
+  std::wstring path = Wide(_key);
+  UNICODE_STRING name{};
+  name.Buffer = path.data();
+  name.Length = static_cast<USHORT>(path.size() * sizeof(wchar_t));
+  name.MaximumLength = name.Length;
+  OBJECT_ATTRIBUTES attributes{};
+  attributes.Length = sizeof(attributes);
+  attributes.ObjectName = &name;
+  attributes.Attributes = OBJ_CASE_INSENSITIVE;
+  const auto attempt = [&](std::string_view _what, ACCESS_MASK _access)
+  {
+    HANDLE key = nullptr;
+    const LONG status = open(&key, _access, &attributes);
+    Report(_port, report,
+           std::string(_what) + (status >= 0 ? " allowed" : " refused " + std::to_string(static_cast<std::uint32_t>(status))));
+    if (status >= 0)
+      CloseHandle(key);
+  };
+  attempt("reading", KEY_QUERY_VALUE);
+  attempt("writing", KEY_SET_VALUE);
+  Report(_port, report, "done");
+  return AwaitClose(_port, report);
+}
+
 /// Everything a confined process must not reach, each tried once and reported as "<what> <outcome>". The lines after
 /// the first name a file the account can read, the account's profile folder, the suite's process, and the folder of
 /// the probe's own AppContainer profile.
@@ -506,6 +643,12 @@ int Run()
     return WriteStore(port, lines[1]);
   if (mode == "reach" && hasChannel && lines.size() > 1)
     return Reach(port, lines[1]);
+  if (mode == "door" && hasChannel && lines.size() > 1)
+    return Door(port, lines[1]);
+  if (mode == "open" && hasChannel && lines.size() > 1)
+    return OpenByName(port, lines[1]);
+  if (mode == "storage" && hasChannel && lines.size() > 1)
+    return Storage(port, lines[1]);
   if (mode == "confinement" && hasChannel)
     return Confinement(port, lines);
   return MISUSED_STATUS;
