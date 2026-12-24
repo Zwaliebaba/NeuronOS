@@ -405,6 +405,35 @@ void PeerSessions::SetIntroduced(const std::optional<Encoding::PeerAddress>& _ad
   }
 }
 
+void PeerSessions::SetSought(const std::optional<Encoding::PeerAddress>& _address, const Encoding::NodeNumber& _number) noexcept
+{
+  // First without the peer, so that a session with whoever answered a search before ends, and then with it again.
+  m_introduced.reset();
+  m_proofs.SetSeeking(std::nullopt);
+  TellEndpoint();
+  if (_address)
+  {
+    m_introduced = _address;
+    m_proofs.SetSeeking(_number);
+    TellEndpoint();
+  }
+}
+
+bool PeerSessions::ReachIntroduced(std::uint64_t _deadlineNanoseconds, OnReached&& _onReached) noexcept
+{
+  return m_introduced && Reach(INTRODUCED, *m_introduced, _deadlineNanoseconds, std::move(_onReached));
+}
+
+const std::optional<Encoding::KeyGroup>& PeerSessions::SoughtKeys() const noexcept
+{
+  return m_proofs.SoughtKeys();
+}
+
+bool PeerSessions::WasAnotherSought() const noexcept
+{
+  return m_proofs.WasAnotherSought();
+}
+
 const std::optional<Crypto::Hash256>& PeerSessions::IntroducedKeys() const noexcept
 {
   return m_proofs.IntroducedKeys();

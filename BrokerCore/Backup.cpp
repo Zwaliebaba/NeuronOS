@@ -190,7 +190,8 @@ void Backup::Keep(Encoding::BackupBook&& _book, std::function<void(bool)>&& _onK
 
 Encoding::BackupState Backup::State() const noexcept
 {
-  Encoding::BackupState state{.nodes = m_book.nodes,
+  Encoding::BackupState state{.identity = m_parts.identity.log.Identity(),
+                              .nodes = m_book.nodes,
                               .standing = Encoding::BackupStanding::Done,
                               .trouble = m_hasFailed ? m_trouble : BackupTrouble::None,
                               .doneGeneration = m_book.doneGeneration,

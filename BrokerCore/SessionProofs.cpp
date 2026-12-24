@@ -278,6 +278,24 @@ SessionProofs::NodeRefusal SessionProofs::IntroductionRefusal() const noexcept
   return m_nodeRefusal;
 }
 
+void SessionProofs::SetSeeking(const std::optional<Encoding::NodeNumber>& _number) noexcept
+{
+  m_seeking = m_self.identity == nullptr ? _number : std::nullopt;
+  m_soughtKeys.reset(); // each search holds on to its own answerer
+  m_soughtName = {};
+  m_wasAnotherSought = false;
+}
+
+const std::optional<Encoding::KeyGroup>& SessionProofs::SoughtKeys() const noexcept
+{
+  return m_soughtKeys;
+}
+
+bool SessionProofs::WasAnotherSought() const noexcept
+{
+  return m_wasAnotherSought;
+}
+
 std::optional<Session::PeerName> SessionProofs::AnswererOf(const Session::PeerName& _dialled, const Crypto::SessionPublicKey& _sessionKey,
                                                            std::span<const std::uint8_t> _proof) noexcept
 {
@@ -289,7 +307,7 @@ std::optional<Session::PeerName> SessionProofs::AnswererOf(const Session::PeerNa
   }
   const auto proof = Encoding::ReadSessionProof(_proof);
   const auto machineKeys = proof ? Encoding::NameOf(proof->machineKeys) : std::unexpected(Encoding::EncodingFault::Truncated);
-  if (!m_isIntroducing || _dialled.name != Crypto::Hash256{} || !machineKeys)
+  if ((!m_isIntroducing && !m_seeking) || _dialled.name != Crypto::Hash256{} || !machineKeys)
   {
     return std::nullopt;
   }
@@ -298,6 +316,21 @@ std::optional<Session::PeerName> SessionProofs::AnswererOf(const Session::PeerNa
   if (!ShowsKey(*proof, *machineKeys, _sessionKey, certificate))
   {
     return std::nullopt;
+  }
+  if (m_seeking)
+  {
+    // A machine without an identity that looks for the person's node. The number on the person's paper is of the
+    // node's keys, so whoever holds other keys is somebody else at that address, and no session with it begins:
+    // it is sent nothing (ADR-131). A storage node has no working key, and one that shows one is none.
+    if (certificate || Encoding::NodeNumberOf(*machineKeys) != *m_seeking || *machineKeys == m_self.machine->Name() ||
+        (m_soughtKeys && m_soughtName != *machineKeys))
+    {
+      m_wasAnotherSought = true;
+      return std::nullopt;
+    }
+    m_soughtKeys = proof->machineKeys;
+    m_soughtName = *machineKeys;
+    return Session::PeerName{.kind = Session::PeerKind::Introduced, .name = {}};
   }
   // The code that the person compares is of the keys that answered first. Anyone who answers later with other keys, at
   // the same address, is not the machine the person sat at, and the asking is over (ADR-131).
@@ -470,6 +503,11 @@ bool SessionProofs::StillStands(const Session::PeerName& _peer, std::span<const 
   case Session::PeerKind::Introduced:
     // For as long as this device asks, and only the one that answered first. A device of yours it never was, and if the
     // log has come to name its keys since, it is none now.
+    // At a machine that looks for a node: for as long as it looks, and only the one whose keys gave the number.
+    if (m_seeking)
+    {
+      return _peer.name == Crypto::Hash256{} && m_soughtKeys && m_soughtName == *machineKeys;
+    }
     return m_isIntroducing && _peer.name == Crypto::Hash256{} && m_introducedKeys == *machineKeys && !IsOfTheLog(*machineKeys);
   case Session::PeerKind::Pairing:
     // For as long as the pairing lasts. Whoever ends it says so here, and then every such session ends.

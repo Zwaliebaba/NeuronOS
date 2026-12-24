@@ -66,6 +66,10 @@ enum class HashKind : std::uint32_t
   IntroductionCommitment = 50,
   IntroductionCode = 51,
   IntroductionConfirmation = 52,
+  // What a person writes down for the day every device is lost, and what shows a node that a machine was given it.
+  IdentityNumber = 53, // over the name of an identity
+  NodeNumber = 54,     // over the name of a storage node's keys
+  RecoveryProof = 55,  // over the identity number, the name of the node's keys and the name of the asking machine's
   // What passes between a device and a machine that is not yours (ADR-092), and a task's limit to regions (ADR-093).
   OutsideQuestion = 59,
   OutsideStatement = 60,
