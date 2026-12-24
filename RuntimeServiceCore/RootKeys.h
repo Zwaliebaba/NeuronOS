@@ -25,7 +25,8 @@ namespace Neuron::RuntimeServiceCore
 enum class SignedKind : std::uint8_t
 {
   KeyEvent = 1,
-  Approval = 2
+  Approval = 2,
+  BackupPermit = 3 // that a machine without an identity may read a storage node (Encoding/BackupMessages.h)
 };
 
 struct RootKeyProgress
@@ -53,7 +54,8 @@ public:
 
   virtual ~RootKeys() = default;
 
-  /// The root keys it may sign with, by the names of their groups. It can't say which of them is plugged in.
+  /// The root keys it may sign with, by the names of their groups. It can't say which of them is plugged in. At a machine
+  /// that comes back from a backup nobody knows them until the storage nodes were found, and then they are the nodes' word.
   [[nodiscard]] virtual std::vector<Crypto::Hash256> Keys() const noexcept = 0;
   /// Keys in software, which whoever runs this program could use without the person.
   [[nodiscard]] virtual bool IsStandIn() const noexcept = 0;
@@ -63,7 +65,7 @@ public:
 
   /// Makes a root key on a security key that holds none of yours. Nothing of yours knows the new one yet.
   virtual void Make(OnMade _onProgress) noexcept = 0;
-  /// Signs a prepared event or a drafted approval. The whole record goes in and not its name, so that whoever signs can
+  /// Signs a prepared event, a drafted approval or a permission that was handed out. The whole record goes in and not its name, so that whoever signs can
   /// hold it against what was prepared.
   virtual void Sign(const Crypto::Hash256& _rootKey, SignedKind _kind, std::span<const std::uint8_t> _record,
                     OnSigned _onProgress) noexcept = 0;

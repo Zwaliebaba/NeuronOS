@@ -23,6 +23,7 @@
 #include "RuntimeServiceCore/AppFrame.h"
 #include "RuntimeServiceCore/AppShelf.h"
 #include "RuntimeServiceCore/CallBook.h"
+#include "RuntimeServiceCore/ComingBack.h"
 #include "RuntimeServiceCore/DeviceAdding.h"
 #include "RuntimeServiceCore/MachineDesk.h"
 #include "RuntimeServiceCore/ObjectReader.h"
@@ -239,6 +240,14 @@ private:
   void PrepareEvent(const Encoding::KeyEventWish& _wish, Then _onDone = {}) noexcept;
   void AskAboutEvent(const Crypto::Hash256& _rootKey, const std::vector<std::uint8_t>& _event, const Encoding::WhatRestsOn* _resting,
                      Then _onDone) noexcept;
+  /// Asks for the root key's word that this machine may read the storage nodes, and hands it to the broker.
+  void LetRead() noexcept;
+  /// Has the permissions signed one after another. `_signed` are those that are.
+  void SignPermits(const Crypto::Hash256& _rootKey, std::vector<Encoding::NodeShowPermit> _signed) noexcept;
+  /// The same for the event that makes it a device.
+  void BecomeDevice() noexcept;
+  /// Keeps in the workspace that the person typed the numbers of these back.
+  void KeepWrittenDown(const std::vector<Crypto::Hash256>& _things) noexcept;
   /// Asks whether the key that was made takes the place of this one.
   void ReplaceRootKey(const Crypto::Hash256& _replaced) noexcept;
   /// `_notBy` is a root key that is about to go, so it is not asked for this.
@@ -269,6 +278,7 @@ private:
   CallBook m_calls;
   RootKeyDesk m_keys;
   MachineDesk m_machine;
+  ComingBack m_comingBack;
   DeviceAdding m_adding;
   PackageDesk m_packages;
   AppShelf m_shelf;

@@ -8,6 +8,7 @@
     <ClCompile Include="Names.cpp" />
     <ClCompile Include="PlacementChoices.cpp" />
     <ClCompile Include="Tasks.cpp" />
+    <ClCompile Include="WrittenDown.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
@@ -17,5 +18,6 @@
     <ClInclude Include="Names.h" />
     <ClInclude Include="PlacementChoices.h" />
     <ClInclude Include="Tasks.h" />
+    <ClInclude Include="WrittenDown.h" />
   </ItemGroup>
 </Project>

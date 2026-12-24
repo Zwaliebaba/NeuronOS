@@ -160,6 +160,7 @@ struct ShownNode
 /// The backup that this device makes for itself (ADR-083).
 struct ShownBackup
 {
+  Crypto::Hash256 identity{}; // the name of yours, which its number is made from (ADR-131)
   std::vector<ShownNode> nodes;
   Encoding::BackupStanding standing = Encoding::BackupStanding::NoNode;
   Encoding::BackupTrouble trouble = Encoding::BackupTrouble::None;
@@ -187,6 +188,7 @@ struct ShownServed
   Crypto::Hash256 identity{}; // whose backup it is, by that machine's word
   Encoding::MachineRight right = Encoding::MachineRight::Store;
   std::uint64_t roomBytes = 0;
+  std::optional<std::uint64_t> usedBytes; // zero where it never stored anything, nothing where that is not known
 
   bool operator==(const ShownServed&) const = default;
 };
@@ -233,12 +235,24 @@ struct ShownPairing
   bool operator==(const ShownPairing&) const = default;
 };
 
+/// A machine that is becoming a device of an identity whose devices are all lost (ADR-083).
+struct ShownComingBack
+{
+  Encoding::RecoveryStage stage = Encoding::RecoveryStage::None;
+  Encoding::BackupTrouble trouble = Encoding::BackupTrouble::None;
+  bool hasCheckpoint = false; // a node was named that knows which backup was the latest
+
+  bool operator==(const ShownComingBack&) const = default;
+};
+
 /// A machine that is no device of anyone's (ADR-125).
 struct ShownMachine
 {
   std::vector<ShownServed> served;
   std::optional<ShownServing> serving;
   std::optional<Encoding::JoinState> joining; // since a person asked for it here
+  std::optional<ShownComingBack> comingBack;  // the same
+  std::optional<Crypto::Hash256> node;        // the name of its own keys, where it stores for others
 
   bool operator==(const ShownMachine&) const = default;
 };
@@ -298,6 +312,7 @@ struct ShownWorkspace
   std::vector<ShownState> identityStates;
   std::vector<ShownState> states;    // of the workspace itself
   std::optional<ShownBackup> backup; // nothing until it was asked, and where this device keeps none
+  std::vector<Crypto::Hash256> writtenDown; // the identity and the storage nodes whose numbers you typed back once
   std::optional<ShownIntroduction> introduction;
   std::optional<Encoding::RecoveryState> restore;        // where this device came back from a backup (ADR-083)
   std::optional<Encoding::RecoveryKeyState> recoveryKey; // at a home device (ADR-136)
@@ -311,6 +326,8 @@ struct ShownWorkspace
   bool operator==(const ShownWorkspace&) const = default;
 };
 
+/// Whether you typed back everything that you need to come back from this device's backup.
+[[nodiscard]] bool IsWrittenDown(const ShownWorkspace& _workspace) noexcept;
 /// While a decision is renewed there are two in force for the same host. A person sees one, which is the later one.
 void AddHosting(ShownObject& _outObject, const ShownHosting& _hosting) noexcept;
 [[nodiscard]] const ShownTask* FindTask(const ShownWorkspace& _workspace, const Crypto::Hash256& _task) noexcept;

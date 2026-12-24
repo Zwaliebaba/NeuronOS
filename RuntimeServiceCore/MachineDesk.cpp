@@ -72,12 +72,16 @@ void MachineDesk::AskServed() noexcept
                  return;
                }
                m_shown->served.clear();
-               for (const Encoding::ServedMachine& machine : listed->served.machines)
+               m_shown->node = Encoding::NameOf(listed->nodeKeys).value_or(Crypto::Hash256{});
+               for (std::size_t index = 0; index != listed->served.machines.size(); ++index)
                {
+                 const Encoding::ServedMachine& machine = listed->served.machines[index];
                  m_shown->served.push_back({.machine = Encoding::NameOf(machine.keys).value_or(Crypto::Hash256{}),
                                             .identity = machine.holding,
                                             .right = machine.right,
-                                            .roomBytes = machine.roomBytes});
+                                            .roomBytes = machine.roomBytes,
+                                            .usedBytes = index < listed->usedBytes.size() ? std::optional(listed->usedBytes[index])
+                                                                                          : std::nullopt});
                }
                m_host.onChanged();
              });
