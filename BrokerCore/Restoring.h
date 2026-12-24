@@ -79,6 +79,11 @@ public:
   void Turn() noexcept;
   [[nodiscard]] std::uint64_t NextWakeNanoseconds() const noexcept;
 
+  /// Whether this device came back from a backup, however long ago.
+  [[nodiscard]] bool HasComeBack() const noexcept
+  {
+    return m_note.has_value();
+  }
   /// Whether the backup is still being read or judged: then every device's sync is answered here or not at all.
   [[nodiscard]] bool IsReading() const noexcept;
   /// Whether a backup answered the store in this device's place since this process started. A round with such a device
@@ -88,6 +93,10 @@ public:
   [[nodiscard]] std::vector<Encoding::KnownMachine> Nodes() const noexcept;
   /// A message of this device's store for a device, answered from that device's backup. Unreachable where there is none.
   void Carry(const Crypto::Hash256& _device, std::span<const std::uint8_t> _message, OnCarried&& _onCarried) noexcept;
+
+  /// The recovery key's locks as the lost devices backed them up, once there is a verdict: only those that a proven
+  /// manifest names, each device's apart (ADR-137). They stay for as long as the device keeps the note.
+  [[nodiscard]] std::span<const Encoding::RestoredLocks> Locks() const noexcept;
 
   [[nodiscard]] static bool IsAskedHere(const Encoding::BackupRequest& _request) noexcept;
   void Serve(const Encoding::BackupRequest& _request, OnAnswer&& _onAnswer) noexcept;
@@ -130,6 +139,7 @@ private:
     std::map<Crypto::Hash256, Crypto::Hash256> credentialRecords;
     std::vector<CredentialList> lists;
     std::vector<ChainTable> chains;
+    std::vector<std::vector<std::uint8_t>> lockRecords; // the records of locks the manifest names, in its order
     bool isFrontierHeld = false;
     bool isProven = false;
     bool isComplete = false;
@@ -148,10 +158,15 @@ private:
   void LoadCandidate(const Crypto::Hash256& _device) noexcept;
   void LoadList(const Crypto::Hash256& _device, std::uint64_t _loadNumber, std::size_t _list) noexcept;
   void LoadStretch(const Crypto::Hash256& _device, std::uint64_t _loadNumber, std::size_t _chain, std::size_t _stretch) noexcept;
+  void LoadLocks(const Crypto::Hash256& _device, std::uint64_t _loadNumber, std::size_t _record) noexcept;
+  [[nodiscard]] bool AddLocks() noexcept;
+  void ProveSources() noexcept;
+  void ProveOn() noexcept;
   void Drop(Source& _source, bool _isMissing) noexcept;
   void LoadAgainLater(Source& _source) noexcept;
   [[nodiscard]] Source* FindLoad(const Crypto::Hash256& _device, std::uint64_t _loadNumber) noexcept;
-  [[nodiscard]] std::uint64_t CutOf(const Crypto::Hash256& _device) const noexcept;
+  /// The lowest cut that stands for the device, or the highest number if none. Without suspensions: of removals only.
+  [[nodiscard]] std::uint64_t CutOf(const Crypto::Hash256& _device, bool _isWithSuspensions = true) const noexcept;
 
   void Answer(Source& _source, const Sync::ListRecords& _asked, OnCarried&& _onCarried) noexcept;
   void Answer(Source& _source, const Sync::FetchRecords& _asked, OnCarried&& _onCarried) noexcept;

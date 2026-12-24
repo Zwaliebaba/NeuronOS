@@ -37,6 +37,11 @@ namespace Neuron::BrokerCore
 inline constexpr std::size_t KNOWN_EPOCHS_MAX = 1024;
 /// How many of an object's epochs are tried before a new one is started: those that came last.
 inline constexpr std::size_t EPOCH_CANDIDATES_MAX = 8;
+/// A look through the store for epochs this device has no key of takes one epoch in this time, and no more: it runs
+/// beside the person's own work (ADR-137).
+inline constexpr std::uint64_t EPOCH_LOOK_STEP_NANOSECONDS = 20'000'000ULL;
+/// How old a count of the epochs that are left may be when the person asks for it before a new look begins.
+inline constexpr std::uint64_t EPOCH_LOOK_AGAIN_NANOSECONDS = 10'000'000'000ULL;
 /// How long another device is waited for when the runtime gave no time.
 inline constexpr std::uint64_t KEY_ASK_NANOSECONDS = 30'000'000'000ULL;
 
@@ -51,6 +56,24 @@ public:
   /// Without an epoch: one to write under, started now if there is none. With one: its key, to read with.
   void Serve(Ipc::IncomingCallId _call, const Encoding::FindEpoch& _question, std::uint64_t _deadlineNanoseconds) noexcept;
   void Serve(Ipc::IncomingCallId _call, const Encoding::FindKeepingKey& _question) noexcept;
+
+  /// What the last whole look through the store found (ADR-137): the epochs of which this device has neither a wrap nor
+  /// a grant, after it wrapped for itself what the open recovery key let it.
+  struct Left
+  {
+    bool isCounted = false; // a look came to its end since this start
+    bool isLooking = false; // one is under way, and the count is of the one before
+    std::uint64_t count = 0;
+    std::vector<Encoding::EpochWithoutGrant> first; // the first of them, at most Encoding::EPOCHS_LEFT_SHOWN_MAX
+  };
+  /// Begins a look through every epoch the store holds, on a home device: at a start, to count what is left, and after
+  /// the recovery key opened, to wrap each for this device. One that is under way is given up and begun anew at once.
+  void LookForEpochsLeft() noexcept;
+  /// What the last look found. Asking begins another one where the last is older than EPOCH_LOOK_AGAIN_NANOSECONDS, on
+  /// a device that came back or that looked before: what a restore or a sync brought since is counted too.
+  [[nodiscard]] Left EpochsLeft() noexcept;
+  void Turn() noexcept;
+  [[nodiscard]] std::uint64_t NextWakeNanoseconds() const noexcept;
 
   /// Another device asks for the key of an epoch, wrapped for itself.
   void Receive(const Crypto::Hash256& _from, const Encoding::PeerKeyAsk& _asked, OnAnswer&& _onAnswer) noexcept;
@@ -119,7 +142,27 @@ private:
     Crypto::Hash256 decision{};
   };
 
+  /// A look through the store's epochs, one part of the list at a time and one epoch at a step.
+  struct Look
+  {
+    bool isRunning = false;
+    bool isAsking = false;     // the store, or a commit, is waited for
+    bool isSecondLook = false; // the epoch that is read next was granted to this device a moment ago
+    bool isLastPart = false;
+    Crypto::Hash256 after{};
+    std::vector<Encoding::EpochWithoutGrant> part;
+    std::size_t next = 0;
+    std::optional<Encoding::EpochWithoutGrant> granting; // whose grant to this device is being committed
+    std::uint64_t stepAtNanoseconds = 0;
+    std::uint64_t count = 0;
+    std::vector<Encoding::EpochWithoutGrant> first;
+  };
+
   template <class Result, class Request, class Fn> void AskStore(const Request& _request, Fn&& _goOn) noexcept;
+
+  void LookAtNext() noexcept;
+  void LookAt(const Encoding::EpochWithoutGrant& _epoch, const Encoding::EpochRead& _read, bool _isSecondLook) noexcept;
+  void NoteLeft(const Encoding::EpochWithoutGrant& _epoch) noexcept;
 
   void Open(const std::shared_ptr<Opening>& _opening) noexcept;
   void Take(const std::shared_ptr<Opening>& _opening, const Encoding::EpochRead& _read) noexcept;
@@ -153,7 +196,11 @@ private:
   std::map<Crypto::Hash256, Known> m_known;                         // by the epoch's name
   std::map<Crypto::Hash256, Crypto::Hash256> m_writing;             // the epoch each object was last written under here
   std::set<std::pair<Crypto::Hash256, Crypto::Hash256>> m_granting; // an epoch and a device: a grant is being committed
-  std::set<Crypto::Hash256> m_ungranted; // epochs of m_known that the recovery key opened and this device has no grant for
+  Look m_look;
+  Left m_left;
+  std::uint64_t m_lookNumber = 0;          // counts the looks, so that an answer for one that was given up finds nothing
+  std::uint64_t m_lookedAtNanoseconds = 0; // when the last look ended
+  std::set<Crypto::Hash256> m_ungranted;   // epochs of m_known that the recovery key opened and this device has no grant for
 };
 
 } // namespace Neuron::BrokerCore

@@ -19,6 +19,7 @@
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/RecoveryKeyLocks.h"
+#include "Encoding/RecoveryNote.h"
 #include "Encoding/RuntimeBrokerCalls.h"
 #include "Encoding/StoreRecord.h"
 #include "Ipc/ChannelLink.h"
@@ -250,7 +251,13 @@ public:
 
     // The app's content was encrypted for the two devices that are lost, and for the recovery key. Its private half
     // came back locked: the new device opens nothing with it until the person gives the secret of a root key.
-    Assert::IsTrue(homes.KeptAt(At::Newcomer, Encoding::KEPT_RECOVERY_KEY_LOCKS).has_value(), L"the locked recovery key did not come back");
+    // The locks came with the center's backup, named by its manifest, and are kept with the verdict (ADR-137). None
+    // is the new device's own before it opened.
+    const auto noteBytes = homes.KeptAt(At::Newcomer, Encoding::KEPT_RECOVERY_NOTE);
+    const auto note = noteBytes ? Encoding::ReadRecoveryNote(*noteBytes) : std::unexpected(Encoding::EncodingFault::Truncated);
+    Assert::IsTrue(note && !note->locks.empty(), L"the locked recovery key did not come back with a backup");
+    Assert::IsFalse(homes.KeptAt(At::Newcomer, Encoding::KEPT_RECOVERY_KEY_LOCKS).has_value(),
+                    L"a lock that never opened is the device's own");
     const Encoding::FindEpoch find{.object = Fixture().names.app, .epoch = Fixture().names.appEpoch};
     if (homes.AskAsRuntime(At::Newcomer, find).outcome == PCode::Outcome::Done)
     {
@@ -261,6 +268,23 @@ public:
       const Hash256 secret = FixtureCore::FixtureSecret(FIXTURE_SEED, _purpose);
       return Bytes(secret.begin(), secret.end());
     };
+    // The device counted at its start what it has no key of (ADR-137): the app's epoch is among it, and is named.
+    // Asked until it says so: what the restore brought after the device's start is counted at the next look.
+    const auto counted = [&homes](std::string_view _what, const auto& _isSo)
+    {
+      Encoding::RecoveryKeyState shown = homes.Done<Encoding::RecoveryKeyState>(At::Newcomer, Encoding::AskRecoveryKeyState{});
+      for (int attempt = 0; attempt < 600 && !(shown.areEpochsCounted && !shown.isLookingAtEpochs && _isSo(shown)); ++attempt)
+      {
+        homes.Wait(SECOND / 2);
+        shown = homes.Done<Encoding::RecoveryKeyState>(At::Newcomer, Encoding::AskRecoveryKeyState{});
+      }
+      if (!(shown.areEpochsCounted && !shown.isLookingAtEpochs && _isSo(shown)))
+      {
+        homes.Fail(std::format("{}: {} epochs are counted as left", _what, shown.epochsLeftCount));
+      }
+    };
+    counted("the app's epoch is not named among what the device has no key of", [](const Encoding::RecoveryKeyState& _shown)
+            { return std::ranges::contains(_shown.epochsLeft, Fixture().names.appEpoch, &Encoding::EpochLeft::epoch); });
     Encoding::AskUnlockRecoveryKey unlock{
       .rootKey = *rootKey, .kind = Encoding::LockSecretKind::StandIn, .secret = secretOf(FixtureCore::LOCK_SECRET_OF_ROOT_KEY_TWO)};
     if (homes.Ask(At::Newcomer, unlock).outcome == PCode::Outcome::Done)
@@ -272,6 +296,7 @@ public:
     {
       homes.Fail("the recovery key did not open");
     }
+    Assert::IsTrue(homes.KeptAt(At::Newcomer, Encoding::KEPT_RECOVERY_KEY_LOCKS).has_value(), L"the lock that opened was not kept");
     const Encoding::RuntimeToBrokerAnswer found = homes.AskAsRuntime(At::Newcomer, find);
     const auto* epoch =
       found.outcome == PCode::Outcome::Done && found.results ? std::get_if<Encoding::EpochFound>(&*found.results) : nullptr;
@@ -283,6 +308,9 @@ public:
     const Hash256 appKey = FixtureCore::FixtureSecret(FIXTURE_SEED, "app epoch key");
     Assert::IsTrue(std::ranges::equal(epoch->key, appKey), L"the epoch opened with another key");
 
+    // And every other epoch that was wrapped for the lost devices alone, which nobody asked for: none is left.
+    counted("the open recovery key did not wrap every epoch for the device",
+            [](const Encoding::RecoveryKeyState& _shown) { return _shown.epochsLeftCount == 0; });
     // The device wrapped the key for itself. Shut again, the recovery key is not needed for this epoch any more.
     static_cast<void>(homes.Done<Encoding::RecoveryKeyState>(At::Newcomer, Encoding::AskForgetRecoveryKey{}));
     homes.Stop(At::Newcomer);

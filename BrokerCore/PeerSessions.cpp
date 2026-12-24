@@ -162,7 +162,7 @@ void PeerSessions::TellEndpoint() noexcept
   // The proofs say which of the machines are peers now: one whose keys the log names is a device or nobody.
   const std::vector<Crypto::Hash256> machines = m_proofs.Machines();
   std::vector<Session::PeerName> peers;
-  peers.reserve(m_devices.size() + machines.size() + m_lifted.size() + 1);
+  peers.reserve(m_devices.size() + machines.size() + m_lifted.size() + 2);
   for (const Crypto::Hash256& device : m_devices)
   {
     peers.push_back({.kind = Session::PeerKind::Device, .name = device});
@@ -178,6 +178,10 @@ void PeerSessions::TellEndpoint() noexcept
   if (m_approver)
   {
     peers.push_back(APPROVER);
+  }
+  if (m_introduced)
+  {
+    peers.push_back(INTRODUCED);
   }
   m_endpoint.SetPeers(peers);
   std::erase_if(m_there, [&peers](const Session::PeerName& _peer) { return std::ranges::find(peers, _peer) == peers.end(); });
@@ -345,6 +349,36 @@ const std::optional<Crypto::Hash256>& PeerSessions::ApproverKeys() const noexcep
 bool PeerSessions::AskApprover(std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds, OnEnded&& _onEnded) noexcept
 {
   return m_approver && Ask(APPROVER, *m_approver, std::move(_request), _deadlineNanoseconds, std::move(_onEnded));
+}
+
+void PeerSessions::SetIntroduced(const std::optional<Encoding::PeerAddress>& _address) noexcept
+{
+  // First without the peer, so that a session with whoever answered an asking before ends, and then with it again.
+  m_introduced.reset();
+  m_proofs.SetIntroducing(false);
+  TellEndpoint();
+  if (_address)
+  {
+    m_introduced = _address;
+    m_proofs.SetIntroducing(true);
+    TellEndpoint();
+  }
+}
+
+const std::optional<Crypto::Hash256>& PeerSessions::IntroducedKeys() const noexcept
+{
+  return m_proofs.IntroducedKeys();
+}
+
+SessionProofs::NodeRefusal PeerSessions::IntroductionRefusal() const noexcept
+{
+  return m_proofs.IntroductionRefusal();
+}
+
+bool PeerSessions::AskIntroduced(std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds, OnEnded&& _onEnded) noexcept
+{
+  // Also while the device is quiet: quiet is about the devices of the identity, and this is none of them.
+  return m_introduced && Ask(INTRODUCED, *m_introduced, std::move(_request), _deadlineNanoseconds, std::move(_onEnded));
 }
 
 void PeerSessions::Answer(const Session::Exchange& _exchange, std::vector<std::uint8_t>&& _answer,

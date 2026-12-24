@@ -221,6 +221,69 @@ void SessionProofs::SetReadingOpen(bool _isOpen) noexcept
   m_isReadingOpen = _isOpen && m_self.identity == nullptr;
 }
 
+void SessionProofs::SetIntroducing(bool _isIntroducing) noexcept
+{
+  m_isIntroducing = _isIntroducing && m_self.identity != nullptr;
+  m_introducedKeys.reset(); // each asking holds on to its own answerer
+  m_nodeRefusal = NodeRefusal::None;
+}
+
+const std::optional<Crypto::Hash256>& SessionProofs::IntroducedKeys() const noexcept
+{
+  return m_introducedKeys;
+}
+
+SessionProofs::NodeRefusal SessionProofs::IntroductionRefusal() const noexcept
+{
+  return m_nodeRefusal;
+}
+
+std::optional<Session::PeerName> SessionProofs::AnswererOf(const Session::PeerName& _dialled, const Crypto::SessionPublicKey& _sessionKey,
+                                                           std::span<const std::uint8_t> _proof) noexcept
+{
+  if (_dialled.kind != Session::PeerKind::Introduced)
+  {
+    // Whoever answers a dial for a device, a node in the book or a lifted device is judged as ever, and can't come
+    // out as the introduced peer: that this device is asking somebody to store for it changes nothing for them.
+    return OwnerOf(Session::HandshakeRole::Starter, _sessionKey, _proof);
+  }
+  const auto proof = Encoding::ReadSessionProof(_proof);
+  const auto machineKeys = proof ? Encoding::NameOf(proof->machineKeys) : std::unexpected(Encoding::EncodingFault::Truncated);
+  if (!m_isIntroducing || _dialled.name != Crypto::Hash256{} || !machineKeys)
+  {
+    return std::nullopt;
+  }
+  // It has to hold the keys it shows, whatever comes of it: nothing is said of keys that anybody could have copied.
+  std::optional<Encoding::WorkingKeyCertificate> certificate;
+  if (!ShowsKey(*proof, *machineKeys, _sessionKey, certificate))
+  {
+    return std::nullopt;
+  }
+  // The code that the person compares is of the keys that answered first. Anyone who answers later with other keys, at
+  // the same address, is not the machine the person sat at, and the asking is over (ADR-131).
+  if (m_introducedKeys && *m_introducedKeys != *machineKeys)
+  {
+    m_nodeRefusal = NodeRefusal::Another;
+    return std::nullopt;
+  }
+  // One of your own devices at that address is no storage node. It is in the book of none, and its session as a device
+  // is another dial's.
+  if (IsOfTheLog(*machineKeys))
+  {
+    m_nodeRefusal = NodeRefusal::OfTheLog;
+    return std::nullopt;
+  }
+  // Keys of an algorithm the log does not accept would go into the book, and every later session with them would fail.
+  const KeyLog& log = m_self.identity->log;
+  if (!log.AreAlgorithmsAccepted(proof->machineKeys) || (certificate && !log.AreAlgorithmsAccepted(certificate->workingKeys)))
+  {
+    m_nodeRefusal = NodeRefusal::Algorithms;
+    return std::nullopt;
+  }
+  m_introducedKeys = *machineKeys;
+  return Session::PeerName{.kind = Session::PeerKind::Introduced, .name = {}};
+}
+
 std::optional<Session::PeerName> SessionProofs::OwnerOf(Session::HandshakeRole _role, const Crypto::SessionPublicKey& _sessionKey,
                                                         std::span<const std::uint8_t> _proof) noexcept
 {
@@ -342,6 +405,10 @@ bool SessionProofs::StillStands(const Session::PeerName& _peer, std::span<const 
     // For as long as the node lets strangers show a permission. Whether this one's permission still counts is asked
     // with every request it makes.
     return m_isReadingOpen && *machineKeys == _peer.name && !m_machines.contains(*machineKeys);
+  case Session::PeerKind::Introduced:
+    // For as long as this device asks, and only the one that answered first. A device of yours it never was, and if the
+    // log has come to name its keys since, it is none now.
+    return m_isIntroducing && _peer.name == Crypto::Hash256{} && m_introducedKeys == *machineKeys && !IsOfTheLog(*machineKeys);
   case Session::PeerKind::Pairing:
     // For as long as the pairing lasts. Whoever ends it says so here, and then every such session ends.
     return m_isJoining ? _peer.name == Crypto::Hash256{} && m_approverKeys == *machineKeys : m_isPairingOpen && *machineKeys == _peer.name;

@@ -145,10 +145,10 @@ public:
   /// With a window for the person who sits there.
   void LaunchWithScreen(Side _side)
   {
-    Of(_side).launcher =
-      m_simulation.Launch(Of(_side).machine, "Launcher",
-                          _side == Side::Center ? "--installation home --address 10.0.0.1:4100 --peer 10.0.0.2:4200 --screen on"
-                                                : "--installation home --address 10.0.0.2:4200 --peer 10.0.0.1:4100 --screen on");
+    constexpr std::array<std::string_view, 3> ARGUMENTS{"--installation home --address 10.0.0.1:4100 --peer 10.0.0.2:4200 --screen on",
+                                                        "--installation home --address 10.0.0.2:4200 --peer 10.0.0.1:4100 --screen on",
+                                                        "--installation home --address 10.0.0.3:4300 --screen on"};
+    Of(_side).launcher = m_simulation.Launch(Of(_side).machine, "Launcher", ARGUMENTS[static_cast<std::size_t>(_side)]);
   }
   /// What is in that window, or nothing when there is none or nothing in it yet.
   [[nodiscard]] const ScreenCore::ShownPicture* PictureAt(Side _side)

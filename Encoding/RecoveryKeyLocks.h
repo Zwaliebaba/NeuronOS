@@ -69,6 +69,33 @@ struct RecoveryKeyLocks
   bool operator==(const RecoveryKeyLocks&) const = default;
 };
 
+/// The broker's kept value of this name: the locks as this identity's other home devices hold them (ADR-137).
+inline constexpr Crypto::Hash256 KEPT_TOLD_LOCKS{12};
+inline constexpr std::uint16_t TOLD_LOCKS_VERSION = 1;
+/// The home devices whose locks one device keeps (AGENTS.md R16).
+inline constexpr std::size_t TOLD_LOCKS_DEVICES_MAX = 32;
+inline constexpr std::size_t TOLD_LOCKS_BYTES_MAX = TOLD_LOCKS_DEVICES_MAX * (RECOVERY_KEY_LOCKS_BYTES_MAX + 64) + 64;
+
+/// The record of locks one home device told another it holds. It is that device's word and nobody else's: it stays
+/// under its name, and takes the place of nothing but what the same device told before.
+struct TellersLocks
+{
+  Crypto::Hash256 device{};
+  std::vector<std::uint8_t> record; // a RecoveryKeyLocks record
+
+  bool operator==(const TellersLocks&) const = default;
+};
+
+struct ToldLocks
+{
+  std::vector<TellersLocks> tellers; // in ascending order of the devices, none twice
+
+  bool operator==(const ToldLocks&) const = default;
+};
+
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteToldLocks(const ToldLocks& _told) noexcept;
+[[nodiscard]] std::expected<ToldLocks, EncodingFault> ReadToldLocks(std::span<const std::uint8_t> _bytes) noexcept;
+
 /// The order the locks of a record are in.
 [[nodiscard]] bool IsLockBefore(const RecoveryKeyLock& _one, const RecoveryKeyLock& _other) noexcept;
 
