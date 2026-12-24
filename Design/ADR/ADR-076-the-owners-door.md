@@ -149,8 +149,8 @@ has these keys*): of two accepted devices with the same keys, removing one would
 suspension would end without the lift that says which of the device's work counts, and a removal would be undone for
 whoever holds a copy of the keys. A suspension ends by a lift. The machine of a removed device comes back with new
 keys: at a machine that is no device and serves nobody, `AskNewKeys` makes them, keeps them in place of the old ones
-and ends the broker, which starts again as another machine. It is refused while a join, a recovery or an introduction
-is under way there. The refusal is at the door only: the rules still let an event count that adds such keys, if a root
+and ends the broker, which starts again as another machine. It is refused while a recovery or an introduction is under way there, and once
+the second number of a join was right; a join that has not come that far ends with it. The refusal is at the door only: the rules still let an event count that adds such keys, if a root
 key signs one made elsewhere, or if two were prepared before either was submitted. And a device that dropped the removed device's adding event as spent no longer knows its
 keys.
 

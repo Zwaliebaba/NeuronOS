@@ -71,7 +71,8 @@ struct AskJoinState
 
 /// On a machine that is no device and serves nobody: make new keys for this machine and keep them in place of the old
 /// ones. It is the way on for a machine whose keys are a suspended or a removed device's, which no device adds again.
-/// Its broker starts again once they are kept, and to whoever was told the old keys this is another machine.
+/// Its broker starts again once they are kept, and to whoever was told the old keys this is another machine. An asking
+/// to join whose second number was not right yet ends with it.
 struct AskNewKeys
 {
   bool operator==(const AskNewKeys&) const = default;

@@ -429,10 +429,9 @@ public:
     scene.Start();
     // A device's keys are named by its log. It makes none here.
     Assert::IsTrue(scene.Ask(scene.approver, Encoding::AskNewKeys{}).outcome == Outcome::Rejected);
-    // And not while the old keys are shown to a device that was asked to add them.
+    // An asking whose second number was not brought yet ends with the wish: nobody waits out its five minutes.
     scene.Join(scene.approver, scene.Open());
-    Assert::IsTrue(scene.Ask(scene.joiner, Encoding::AskNewKeys{}).outcome == Outcome::Busy);
-    static_cast<void>(scene.machine.RunUntil([] { return false; }, BrokerCore::PAIRING_NANOSECONDS + SECOND));
+    static_cast<void>(scene.Code());
 
     const Bytes before = scene.JoinerStore().brokerValues.at(Encoding::KEPT_MACHINE_KEYS);
     static_cast<void>(scene.Done<Encoding::NewKeysMade>(scene.joiner, Encoding::AskNewKeys{}));
@@ -443,6 +442,17 @@ public:
                    L"the broker goes on with the old keys");
     Assert::IsTrue(scene.machine.At(scene.joiner).exitStatus == BrokerCore::EXIT_RENEWED);
     Assert::IsFalse(scene.JoinerStore().brokerValues.contains(Encoding::KEPT_DEVICE_KEYS));
+  }
+
+  TEST_METHOD(NoNewKeysOnceTheSecondNumberWasRight)
+  {
+    // From then on a root key may be signing for the keys the machine has.
+    Scene scene;
+    scene.Start();
+    scene.Join(scene.approver, scene.Open());
+    const Encoding::CodeTyped typed = scene.Type(scene.Code());
+    Assert::IsTrue(scene.Confirm(Held(typed.admitted).confirmation));
+    Assert::IsTrue(scene.Ask(scene.joiner, Encoding::AskNewKeys{}).outcome == Outcome::Busy);
   }
 
   TEST_METHOD(SomebodyInTheMiddleFailsTo)

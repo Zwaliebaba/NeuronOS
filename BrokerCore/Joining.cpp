@@ -124,9 +124,12 @@ void Joining::AskToJoin(std::span<const std::uint8_t> _request, NodeHost::OnAnsw
   const bool isForNewKeys = asked && std::holds_alternative<Encoding::AskNewKeys>(*asked);
   if (request && request->desk == Encoding::OwnerDesk::Pairing && !isState)
   {
-    // New keys make this another machine to everybody, so they are made only while it is nothing to anybody: no asking
-    // under way that showed the old ones, and, below, nobody served under them.
-    if (recovering.IsUnderWay() || introduction.IsOpen() || !node.IsSettled() || isRenewingKeys || (isForNewKeys && joiner.IsUnderWay()))
+    // New keys make this another machine to everybody, so they are made only while it is nothing to anybody: nobody
+    // signs for the old ones, and, below, nobody is served under them. An asking whose second number was not right
+    // yet ends with the wish: nothing of it was signed for, and the person would otherwise wait out its five minutes.
+    // Once the number was right a root key may be signing. It is asked last, because it ends the asking.
+    const bool isBusy = recovering.IsUnderWay() || introduction.IsOpen() || !node.IsSettled() || isRenewingKeys;
+    if (isBusy || (isForNewKeys && !joiner.EndUndecided()))
     {
       _onAnswer({.outcome = PCode::Outcome::Busy, .detail = 0, .body = {}});
       return;
