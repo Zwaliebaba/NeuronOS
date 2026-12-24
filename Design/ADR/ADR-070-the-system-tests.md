@@ -59,10 +59,10 @@ second writer of the same steps, so CI runs it without a keyboard, and it exempt
 
 ## What it does not show
 
-- **Sync from the center to the edge.** Only the edge writes to the merge object, so reconciling is
-  shown from the edge to the center. The edge is a node, and a node's fetch of changes is refused by
-  the center's broker once an object it does not host has a write. Partial hosting is package P43, with
-  ADR-118 and ADR-119, which adds the other direction here.
+- **Sync from the center to the edge between real installations.** In the demonstrator's steps only the
+  edge writes to the merge object, so reconciling is shown from the edge to the center. The other
+  direction, which partial hosting made possible ([ADR-118](ADR-118-what-a-node-is-sent-by-sync.md)),
+  is tested on the simulated platform (`AWriteOfEachMachineReachesTheOther`).
 - **The end of an instance's process.** The caller's own process is not among those that are ended.
 - **Two launchers that start at one moment.** Each port writes entries for its AppContainers into
   the access list of the same executables: it reads the list, adds an entry and writes it back. Two

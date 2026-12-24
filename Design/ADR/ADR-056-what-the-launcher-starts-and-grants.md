@@ -1,6 +1,8 @@
 # ADR-056 — What the launcher starts, grants and stops
 
 **Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-22.
+[ADR-106](ADR-106-the-screens-process.md) has since added a sixth service, the screen, which the launcher starts only
+with `--screen on`.
 
 ## Context
 
@@ -63,10 +65,11 @@ gets no peer address and the broker does, because the gate sends where the broke
 
 ### Stopping
 
-Ctrl+C stops an installation, and so does closing the console's window. The launcher asks the services one after another,
-`StopService`, in the reverse of the order they were started, and asks the next when the last has ended. So a service can
-still use those before it: the runtime can write to the object store until its own end, and the object store stops when
-nobody can ask it anything.
+Ctrl+C stops an installation, and so does closing the console's window, or the screen's
+([ADR-106](ADR-106-the-screens-process.md)). The launcher asks the services one after another, `StopService`, in the
+reverse of the order they were started, and asks the next when the last has ended. So a service can still use those
+before it: the runtime can write to the object store until its own end, and the object store stops when nobody can ask
+it anything.
 
 A service answers with an empty record, does what must be done and ends with status 0. All together have 4 seconds,
 because Windows ends a program 5 seconds after its console's window is closed. Whoever has not ended by then ends with
@@ -81,8 +84,8 @@ can't use what is stored ([ADR-057](ADR-057-what-is-started-again.md)).
 ### The command line
 
 `Launcher --installation "C:\NeuronCore\home" --address 192.0.2.1:4100 --peer [2001:db8::1]:4200`. The peer may be left
-out. A value in double quotes runs to the next one, and nothing in it has another meaning. Host names are refused: the
-launcher would have to ask a resolver, and it reads nothing from a network.
+out, and so may `--screen on`. A value in double quotes runs to the next one, and nothing in it has another meaning.
+Host names are refused: the launcher would have to ask a resolver, and it reads nothing from a network.
 
 ## How it is tested
 

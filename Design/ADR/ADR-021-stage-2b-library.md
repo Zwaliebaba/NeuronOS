@@ -1,6 +1,8 @@
 # ADR-021 — Stage 2b's library: printing and reading floating numbers, and exact mathematics
 
-**Status:** accepted by the owner, 2026-12-20, as written.
+**Status:** accepted by the owner, 2026-12-20, as written. [ADR-024](ADR-024-stage-3b-library.md) has since added what
+it leaves to stage 3: `errno`, a `math_errhandling` of `MATH_ERRNO`, `exp` and the rest of the mathematics, and `sqrt`
+as a function.
 
 ## Context
 

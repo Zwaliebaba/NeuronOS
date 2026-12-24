@@ -146,6 +146,7 @@
     <ClCompile Include="DeviceKeysTests.cpp" />
     <ClCompile Include="ChunkTests.cpp" />
     <ClCompile Include="DatagramTests.cpp" />
+    <ClCompile Include="EffectTests.cpp" />
     <ClCompile Include="EpochRecordTests.cpp" />
     <ClCompile Include="EveryRecordTests.cpp" />
     <ClCompile Include="EveryServiceCallTests.cpp" />
@@ -154,6 +155,7 @@
     <ClCompile Include="PeerMessagesTests.cpp" />
     <ClCompile Include="LauncherRecordsTests.cpp" />
     <ClCompile Include="PieceAssemblyTests.cpp" />
+    <ClCompile Include="RecoveryKeyLocksTests.cpp" />
     <ClCompile Include="RuntimeBrokerCallsTests.cpp" />
     <ClCompile Include="RuntimeInstanceCallsTests.cpp" />
     <ClCompile Include="RuntimePlacementCallsTests.cpp" />

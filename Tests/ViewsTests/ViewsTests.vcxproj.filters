@@ -3,6 +3,7 @@
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="ListMakerTests.cpp" />
+    <ClCompile Include="NameWordsTests.cpp" />
     <ClCompile Include="QuestionViewTests.cpp" />
     <ClCompile Include="WorkspaceViewTests.cpp" />
   </ItemGroup>

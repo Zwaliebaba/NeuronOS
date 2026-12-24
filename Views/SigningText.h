@@ -3,9 +3,12 @@
 // What a question of NeuronCore's says (ADR-107). Where something is to be signed, every word comes from the bytes that
 // get signed, and not from whoever asked for it: a record that this build can't say in full is not asked about.
 //
-// A name you gave stands beside the thing's own number, never in its place: names are yours to change on any device.
+// A name stands beside the thing's own number and what it is, never in their place: names can be changed on any device.
+// It is written whole, so that no two different names look the same (Views/NameWords.h), and where another thing of the
+// same kind has a name that looks like it, the question says so (ADR-133).
 #pragma once
 
+#include "Encoding/BackupDesk.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/TaskRequests.h"
 #include "Views/ShownWorkspace.h"
@@ -23,6 +26,7 @@ struct QuestionLine
 {
   std::string label;
   std::string text;
+  bool isWarning = false;
 
   bool operator==(const QuestionLine&) const = default;
 };
@@ -47,6 +51,7 @@ struct QuestionText
 /// What takes a press and no root key, because it only takes something away.
 [[nodiscard]] QuestionText TextOfSuspension(const Encoding::AskSuspend& _request, const ShownWorkspace& _workspace) noexcept;
 [[nodiscard]] QuestionText TextOfStop(const Encoding::StopHosting& _request, const ShownWorkspace& _workspace) noexcept;
+[[nodiscard]] QuestionText TextOfForgetting(const Encoding::AskForgetNode& _request, const ShownWorkspace& _workspace) noexcept;
 [[nodiscard]] QuestionText TextOfMarking(const Encoding::MarkSensitive& _request, const ShownWorkspace& _workspace) noexcept;
 
 } // namespace Neuron::Views

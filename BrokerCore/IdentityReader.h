@@ -13,6 +13,7 @@
 #include "Crypto/Hash256.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Credentials.h"
+#include "Encoding/DeviceAddresses.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/KnownMachines.h"
 #include "Encoding/RecoveryNote.h"
@@ -48,6 +49,8 @@ public:
   [[nodiscard]] const Encoding::KnownMachines& Machines() const noexcept;
   /// Where the device came back from a backup: the note of it (Encoding/RecoveryNote.h). Once.
   [[nodiscard]] std::optional<Encoding::RecoveryNote> TakeRecoveryNote() noexcept;
+  /// Where the devices were when the store last kept it (ADR-140). Hints, so one that can't be read is none.
+  [[nodiscard]] const Encoding::DeviceAddresses& Addresses() const noexcept;
   /// Whether reading ended because the store holds no device keys: this machine is no device of anyone's yet.
   [[nodiscard]] bool HasNoDeviceKeys() const noexcept;
   /// Where it has none: the machine's own keys, if the store holds them. Once.
@@ -57,6 +60,7 @@ private:
   void ReadMachines() noexcept;
   void ReadWithheld() noexcept;
   void ReadRecoveryNote() noexcept;
+  void ReadAddresses() noexcept;
   void ReadKeys() noexcept;
   void ReadMachineKeys() noexcept;
   void ReadFloor() noexcept;
@@ -78,6 +82,7 @@ private:
   std::optional<Encoding::DeviceKeys> m_keys;
   Encoding::KnownMachines m_machines;
   std::optional<Encoding::RecoveryNote> m_recoveryNote;
+  Encoding::DeviceAddresses m_addresses;
   Crypto::Hash256 m_withheldBy{};
   std::vector<Crypto::Hash256> m_withheld; // devices that this one was told are suspended when it joined
   std::optional<Encoding::MachineKeys> m_machineKeys;

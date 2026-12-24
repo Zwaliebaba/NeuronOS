@@ -1,0 +1,143 @@
+# The manual
+
+**As of:** 2026-12-24, for what is on `main`. This is for whoever runs NeuronCore, not for whoever builds it. It says
+what you can do today and where the steps are. The steps themselves are in [Demonstrator.md](Demonstrator.md), and only
+there. A change that lets you do something new, or changes how, updates this page.
+
+## Before you start
+
+**Use test data only.** Today everything you can run is a test installation:
+
+- **Its keys are public.** They are made from a fixed number in this repository. Anyone who can reach the installation
+  over the network can act as you, and the encryption protects nothing.
+- **No independent expert has reviewed the cryptography.** Until one has, no real secret belongs in it, whatever else is
+  finished.
+- **A run starts from nothing.** The scripts delete what the run before left. Keep nothing in an installation that you
+  want back.
+- **Run it on a private network only**, between machines of your own. Never open it to the internet.
+
+You can't yet set up an installation of your own, with keys of your own. The scripts make every installation.
+
+## What you can do today
+
+| You want to | How | What has been run |
+|---|---|---|
+| See two installations work on one PC, with the network cut and back | [On one PC](#on-one-pc) | In CI, without a keyboard |
+| Do the same between two PCs, x64 or ARM64 | [On two PCs](#on-two-pcs) | In CI, both halves on one machine. Never between two |
+| Back up, lose every device, and come back | [Backup and recovery](#backup-and-recovery) | The same |
+| Look at the workspace in a window | [The screen](#the-screen) | In CI on a simulated display. Nobody has sat at a real one |
+
+## Words you will meet
+
+- **Installation**: NeuronCore on one machine, in a folder of its own. One PC can hold several.
+- **Center and edge**: the two installations of the test. The center is a home device, which keeps all your work and is
+  the one you sit at. The edge is a node, which keeps a part of it.
+- **Storage node**: a machine that keeps your backup and can't read it.
+- **Synced**: your other devices have the change too. **Writes owed** counts the ones they don't have yet.
+- **Root key**: the key that decides which devices are yours. Later it is a security key you touch. Today it is a public
+  key in software.
+
+## Get it ready
+
+You need an x64 PC with Windows, Visual Studio 2026 and Python 3, and an administrator's rights on it.
+[What you need](Demonstrator.md#what-you-need) has the details, and [Build](Demonstrator.md#build) the commands. Build
+the whole solution, in Debug. There is no installer and nothing to download ready-made.
+
+After fetching a newer version, build again. For two PCs, make the package again too and replace it on both.
+
+## On one PC
+
+Follow [Run](Demonstrator.md#run). One command starts two installations and is itself the network between them, which
+starts cut. The edge records an amount while it can't reach the center. You type `restore`, and the center gets that
+amount once. Type `stop` to end.
+
+This is the one to start with: it needs no second machine, and it shows whether your build works.
+
+## On two PCs
+
+Follow [On two machines](Demonstrator.md#on-two-machines). You make a package on the first PC, copy it to the second,
+and start one half on each.
+
+- **The first PC is x64. The second may be x64 or ARM64**, such as a Snapdragon laptop. An ARM64 PC needs the package
+  that `--arm64` makes: the x64 programs do not start there. The second PC needs Python and nothing else.
+- **`--address` is always the machine you are typing on, and `--peer` the other one.** The commands on the two PCs are
+  each other's mirror. The addresses in the steps are examples: `ipconfig` prints yours.
+- **`--peer` is where to look first, and no more.** Each device keeps where it last saw your other devices and tells
+  them where it saw the rest, so a device that has met the others once finds them again without it, and three devices
+  find each other when only one of them was given an address. Nothing finds a machine on your network by itself.
+- **Start the center first**, and the edge once the center says so.
+- **A long silence is normal.** Windows can take a minute or more over the firewall rules, and longer on ARM64. The
+  script says afterwards how long it took.
+
+## Backup and recovery
+
+Do the steps for two PCs first, to the end. Then follow [Backup and recovery](Demonstrator.md#backup-and-recovery).
+The second PC plays two storage nodes, and the first backs up to them. The step `recover` then **deletes the center and
+the edge in the package on the first PC**. That is the loss it simulates, and it touches nothing else of yours.
+
+It shows that your changes come back. It does not show that you can open everything:
+[What recovery does not do](Demonstrator.md#what-recovery-does-not-do).
+
+## The screen
+
+The screen is a window with your tasks, the names you gave and your devices. It is off unless you ask for it, and no
+script asks for it yet. **These steps were read from the code, and nobody has followed them.**
+
+1. Do [On one PC](#on-one-pc) once and type `stop`. The two installations stay behind.
+2. In PowerShell, in the repository's folder, start the center again by itself, with a window:
+
+   ```powershell
+   x64\Debug\Launcher.exe --installation "$env:LOCALAPPDATA\NeuronCoreDemonstrator\Center" --address 127.0.0.1:4100 --screen on | Out-Host
+   ```
+
+The center runs alone here, so whatever waits for the edge stays *not yet synced*. The next run of
+`RunDemonstrator.py` deletes what you did.
+
+| In the window | You can |
+|---|---|
+| **Your tasks**, on the left | Type what you want to get done and press *Add*. Open a task to change its goal, mark it finished or sensitive, name what belongs to it, or say which device runs it. A new task is sensitive |
+| **Names** | See every name you gave. A name you gave to two things while your devices were apart is shown with both, until you choose |
+| **Your devices** | See and name your devices, and suspend another one |
+
+- **What takes a root key can't be approved yet**: removing a device, ending a suspension, and marking a task not
+  sensitive. So **a device you suspend stays suspended, and a task you mark sensitive stays sensitive**, until you
+  start again from step 1.
+- **When NeuronCore itself asks you something, the band along the top of the window turns amber** and says *NeuronCore
+  asks you*, with an amber edge around the whole window. An app can imitate the question, but not the band or the edge.
+  You can't answer yes until you had the time to read it, and on a long question the yes is on the last page.
+- **Closing the window stops the whole installation**, sync and backup included, until you start it again.
+
+## When something goes wrong
+
+The scripts say in words what is missing and what to do about it. Read the last lines first.
+
+| What you see | What to do |
+|---|---|
+| `python` or `msbuild` is not found | [What you need](Demonstrator.md#what-you-need) and [Build](Demonstrator.md#build) |
+| `these are not built yet in ...` | Build the whole solution again, in Debug |
+| `this needs an administrator once`, or `this changes the Windows firewall, which takes an administrator` | Start PowerShell with *Run as administrator* |
+| `these programs are built for x64, and this PC is ARM64` | Unpack `TwoMachines-arm64.zip` there instead |
+| `Windows calls this network public` | If it is your own network, set it to private in Windows' settings, as the message says |
+| `... is not an address of this machine, or another program uses the port` | Check that `--address` is the address of the PC you are typing on |
+| `caller: gave up waiting for a change` | You typed `restore` after more than two minutes. Start both again |
+| The edge stays at `writes owed: 1` after `restore` | [When nothing arrives](Demonstrator.md#when-nothing-arrives) |
+| You closed a window instead of typing `stop` | On two PCs, run `python RunInstallation.py clean` as administrator. On one PC, see [Clean up](Demonstrator.md#clean-up) |
+
+To report a problem, copy everything both sides printed, from the command you typed to the end, and say which commit you
+built: `git rev-parse HEAD`.
+
+## Remove it
+
+Type `stop` everywhere first. Then remove what [Clean up](Demonstrator.md#clean-up) names, and on two PCs the
+`TwoMachines` folders and zip files. The firewall rules are gone once each part has stopped. Windows keeps a small
+profile for each confined program, and nothing removes those yet.
+
+## What you can't do yet
+
+- Set up an installation with keys of your own, or add a device or a storage node, without the test tools.
+- Use a security key, or the chip in your PC, for your keys.
+- Bring in an app, or open one other than those the test tools put in.
+- Bring in files from Windows, such as photos, or take files out.
+- Run it on anything but Windows.
+
+[Status.md](Status.md) says how much of each is there, and [BuildPlan.md](BuildPlan.md) what comes when.

@@ -106,7 +106,7 @@ ask for has a ceiling too, in ADR-121.
 - **The picture's description comes from the app, and nothing proves that it is true.** An app can call its button *Cancel*
   and draw *Pay* on it. It could do the same with a platform's own controls. What an app must never do, pass for
   NeuronCore's own request for approval, is not solved by this format. It is solved by where NeuronCore draws its own
-  requests, which is P37's.
+  requests ([ADR-107](ADR-107-how-neuroncore-asks-you.md)).
 - **There is no command for a picture**, such as a photo. A list can't hold pixels, so a picture would be named by its hash
   and decoded by NeuronCore, and a decoder is a large piece of untrusted input. It takes a new version.
 - **There are no gradients, no shadows and no group that fades as a whole.**
@@ -122,7 +122,7 @@ ask for has a ceiling too, in ADR-121.
 
 ## What is left open
 
-- **How a list gets from an app to the library**: the C header a view is written with, the interface it calls, and how a view
-  asks how large a text will be, belong to P37.
+- **How a list gets from an app to the library**: the C header a view is written with and the interface it calls are in
+  ADR-107. How a view asks how large a text will be is still open.
 - **The other side of accessibility**: handing the outline to the platform's screen reader. It is one more thing the port
   would have to offer, and it goes through the platform contract.

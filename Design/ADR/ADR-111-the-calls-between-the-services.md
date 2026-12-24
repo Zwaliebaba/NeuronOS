@@ -142,10 +142,10 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 
 | Call | Request | Results |
 |---|---|---|
-| 1 Find hosts | object, name | hosts |
+| 1 Find hosts | object, name | hosts; the sensitivity of the object's task: 1 unknown, 2 not sensitive, 3 sensitive ([ADR-088](ADR-088-the-label-of-an-instance-and-the-effects-journal.md)) |
 | 2 Find capabilities | holder, principal | view, eight bytes; a list of granted |
 | 3 Check a capability | holder, principal; capability | view; granted |
-| 4 Send a call | caller, principal; receiver, name; capability; interface, name; operation; purpose and evidence as in a call; passed capabilities; values; kept values, with a first send only | work owed, flag; a list of granted; values |
+| 4 Send a call | caller, principal; receiver, name; capability; interface, name; operation; purpose and evidence as in a call; passed capabilities; values; kept values, with a first send only; optionally the task the caller was started in, name, never zero (ADR-088) | work owed, flag; a list of granted; values |
 | 5 Commit a version | object, name; what it follows, names; optionally a delegation; optionally an intent; object type and content version, four bytes each; chunks as in a manifest; optionally a served intent; kept values | optionally the change's link; refusal |
 | 6 Judge changes | a list of changes | view; for each: 1 admitted, 2 held, 3 refused, 4 not yet |
 | 7 Await a device | device, name | none |
@@ -190,7 +190,18 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 
 | Call | Request | Results |
 |---|---|---|
-| 1 Rank hosts | object, name; hosts, at least one | a list of: device, name, and why: 1 this device, 2 reachable, 3 not reachable |
+| 1 Rank hosts | object, name; needs; a list of candidates, at least one; optionally weights; optionally the energy state of this device; optionally the chosen machine, name | a list of: device, name, why, and penalties; a list of left out: device, name, and constraints, at least one; weights |
+
+What these say is in [ADR-094](ADR-094-how-placement-chooses-and-says-why.md). A *fact* is a byte: 1 unknown, 2 no, 3 yes.
+
+- *Needs*: sensitive, fact; limited to regions, fact; regions, a list of bytes in ascending order, there exactly when
+  limited is yes; hardware, a list of kinds, one byte each in ascending order: 1 GPU; memory, eight bytes.
+- *Candidate*: host; hardware, as in needs; optionally memory, eight bytes; optionally region, bytes; optionally latency
+  and optionally cost, eight bytes each; optionally energy: 1 mains, 2 battery, 3 battery low; and four facts: reaches the
+  objects, is cleared, has the capabilities, holds the data.
+- *Weights* and *penalties*: data, latency, cost, energy, two bytes each, at most 1000.
+- *Why*: 1 nothing after it, 2 chosen, 3 reachable, 4 data, 5 latency, 6 cost, 7 energy, 8 this device, 9 hosting order.
+- *Constraints*, in ascending order: 1 sensitivity, 2 region, 3 reach, 4 clearance, 5 hardware, 6 capabilities.
 
 **Runtime to screen**, and back ([ADR-106](ADR-106-the-screens-process.md))
 
@@ -203,17 +214,20 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 
 | Call | Request | Results |
 |---|---|---|
-| 1 Commit entries | a list of: 1 a change and its manifest, and optionally the head an heir follows (ADR-077), 2 a key event, 3 credentials, 4 a signature record, all as bytes; 5 the device and an entry of its chain; 6 a served intent; 7 a kept value of 1 the broker's or 2 the runtime's; 8 a name to forget; 9 a drop of key events, alone in its commit: the names that have to be here first, and the names to drop, each at most 1,024 in ascending order | refusal |
+| 1 Commit entries | a list of: 1 a change and its manifest, and optionally the head an heir follows (ADR-077), 2 a key event, 3 credentials, 4 a signature record, all as bytes; 5 the device and an entry of its chain; 6 a served intent; 7 a kept value of 1 the broker's or 2 the runtime's; 8 a name to forget; 9 a drop of key events, alone in its commit: the names that have to be here first, and the names to drop, each at most 1,024 in ascending order; 10 an epoch's record or a key grant ([ADR-072](ADR-072-who-starts-a-key-epoch-and-who-is-given-its-key.md)) | refusal |
 | 2 Read key events | how many to pass over | a list of: event and signatures, bytes; last, flag |
 | 3 Read credentials | where to start, eight bytes | credentials, bytes; where to go on, eight bytes; last, flag |
 | 4 Read a chain | device, name; the number to start after | a stretch; signature records; last, flag |
 | 5, 6 Kept values | as the runtime's 7 and 8 | the same |
 | 7 Serve sync | device, name; message, bytes; the sync scope | the objects it carries changes or items of, names; the objects it carries the creation of and nothing else, names; message, bytes |
 | 8 Read a creation | object, name | the change that created it, bytes |
+| 9, 10, 11 Keep a key grant, list an object's epochs, read an epoch | as in ADR-072 and `Encoding/BrokerStoreCalls.h` | the same |
 | 12 Read writes | object, name; how many to pass over | a list of changes, bytes, in the order the store took them; how many it holds, eight bytes; last, flag ([ADR-077](ADR-077-who-decides-after-a-removal.md)) |
-| 13 Read how far a chain is held | device, name; a number | the last link at or below the number up to which the item of every link is held |
+| 13 Read how far a chain is held | device, name; a number | the last link at or below the number up to which every change is held ([ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md)) |
 | 14 State where an order ends | object, name; a write of it or the object, name | nothing. The store gives this as the object's one head to whoever reads it, and keeps no record of it ([ADR-077](ADR-077-who-decides-after-a-removal.md)) |
 | 15 State the heirs | optionally this device, name ([ADR-117](ADR-117-what-a-cache-device-keeps.md)); every removed device that has an heir: device, name; heir, name; start, 8 bytes, the last number on the removed device's chain whose writes count | nothing. It takes the place of what was stated before, and the store keeps no record of it. In an object that one device decides or writes, only the writes of the line from that device to its last heir move the heads ([ADR-077](ADR-077-who-decides-after-a-removal.md)) |
+| 16 Serve as a node | in [ADR-082](ADR-082-the-storage-node-and-who-may-use-it.md) | the same |
+| 17 Read for a backup | in [ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md) | the same |
 
 **Store to broker**
 
@@ -243,12 +257,13 @@ Neither has results.
 ## The programs a runtime starts
 
 `Encoding/StartedPrograms.h` is a record and not a call: a value the store keeps for the runtime, under the name of 31 zero
-bytes and a 1. The runtime starts each program in it once when it starts. The fixture tool writes it, so it is defined where
-both can read it, and it is stored, so it has a version of its own.
+bytes and a 1. The runtime starts each program in it once when it starts, but a view, which it starts when its app is
+opened ([ADR-107](ADR-107-how-neuroncore-asks-you.md)). The fixture tool writes it, so it is defined where both can read
+it, and it is stored, so it has a version of its own.
 
 **Started programs**: a list of at most 16, each: component, name; the app it is of, name; holder, principal;
 arguments, at most 4,096 bytes; imports, a list of at most 64 in the component's order, each 1 the console; 2 an active
-object: capability, and interface, name; or 3 a watched object, name.
+object: capability, and interface, name; 3 a watched object, name; or 4 the frame of a view.
 
 ## What is worth a second look
 
@@ -266,11 +281,12 @@ object: capability, and interface, name; or 3 a watched object, name.
 
 ## How it was tested
 
-- **Against a second writer.** `Build/ServiceCallSamples.py` shares no code with `Encoding/` and writes 132 samples, at least
-  one of every call and every answer. `EncodingTests` builds the same values in C++ and gets the same bytes, both ways.
+- **Against a second writer.** `Build/ServiceCallSamples.py` shares no code with `Encoding/` and writes samples, at
+  least one of every call and every answer. `EncodingTests` builds the same values in C++ and gets the same bytes, both
+  ways.
 - **On every sample**: every shorter length, a byte too many, another version, a call number outside the list, and three
   changes of every byte. The rules a call has beyond that are broken one at a time.
-- **`Fuzz/ServiceCallsFuzz` runs all 22 readers**, chosen by an input's first byte, from the same samples.
+- **`Fuzz/ServiceCallsFuzz` runs all the readers**, chosen by an input's first byte, from the same samples.
 - **In the container**: the suite under g++ 13.3 with AddressSanitizer and UndefinedBehaviorSanitizer, and the target under
   clang 18's libFuzzer with both: 7.6 million inputs in 46 seconds, clean. Three rules were taken out one at a time, and a
   test failed for each.

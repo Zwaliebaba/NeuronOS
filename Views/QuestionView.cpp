@@ -27,6 +27,7 @@ constexpr std::int32_t BUTTONS_UNITS = BUTTON_UNITS + 24;
 constexpr TextLook TITLE{.sizeUnits = 22, .weight = 700, .color = Palette::INK};
 constexpr TextLook LABEL{.sizeUnits = 14, .weight = 400, .color = Palette::QUIET};
 constexpr TextLook TEXT{.sizeUnits = 14, .weight = 700, .color = Palette::INK};
+constexpr TextLook WARNING{.sizeUnits = 14, .weight = 700, .color = Palette::DANGER};
 constexpr TextLook NOTE{.sizeUnits = 14, .weight = 400, .color = Palette::DANGER};
 constexpr std::string_view DECLINE_LABEL = "Not now";
 
@@ -138,7 +139,7 @@ std::optional<Encoding::RequestPicture> QuestionView::Draw(std::uint64_t _pictur
   {
     const QuestionLine& said = m_text.lines[line];
     static_cast<void>(maker.Paragraph(said.label, MARGIN, y, LABEL_UNITS - 12, LABEL));
-    static_cast<void>(maker.Paragraph(said.text, MARGIN + LABEL_UNITS, y, inside - LABEL_UNITS, TEXT));
+    static_cast<void>(maker.Paragraph(said.text, MARGIN + LABEL_UNITS, y, inside - LABEL_UNITS, said.isWarning ? WARNING : TEXT));
     y += HeightOf(said);
   }
   if (page.hasNote)

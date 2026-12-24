@@ -2,6 +2,8 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
+    <ClCompile Include="ConstraintsTests.cpp" />
+    <ClCompile Include="DescribedMachinesTests.cpp" />
     <ClCompile Include="HostRankingTests.cpp" />
     <ClCompile Include="PlacementServiceTests.cpp" />
   </ItemGroup>

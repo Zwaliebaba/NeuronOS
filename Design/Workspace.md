@@ -186,7 +186,9 @@ a key the approval waits, and a click does not replace it
 there. It does not prove that the screen showed you what you approved.
 
 An approval is recorded in the task's effects journal, so it is checked where effects are
-sent, and withdrawing it there stops every new effect. Approving on a device that can't reach the
+sent, and withdrawing it there stops every new effect. How it is recorded, and what is enforced of an
+amount, is in [ADR-088](ADR/ADR-088-the-label-of-an-instance-and-the-effects-journal.md) and
+[ADR-089](ADR/ADR-089-export-decisions-approvals-of-effects-and-amounts.md) (not yet reviewed). Approving on a device that can't reach the
 journal shows the effect as *waiting for approval* ([Failure.md](Failure.md#outcomes)) until it can.
 
 ### Agents built on AI models
@@ -209,8 +211,9 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 - **Input, and the screen reader's side.** NeuronCore draws everything itself, on a surface the port
   provides, and uses none of a platform's controls (owner decision, 2026-12-22). A view hands over a list
   of what to draw, in which each thing says what it is
-  ([ADR-120](ADR/ADR-120-what-a-view-hands-over-to-be-drawn.md)). Still open: the surface, the keys and the
-  pointer in the platform contract, and telling a platform's screen reader what is there ([Platform.md](Platform.md#deferred)). A view can't reach the
+  ([ADR-120](ADR/ADR-120-what-a-view-hands-over-to-be-drawn.md)). The surface, the keys and the pointer are in
+  the platform contract ([ADR-122](ADR/ADR-122-a-window-keys-and-the-pointer.md)). Still open: text that is composed,
+  touch, and telling a platform's screen reader what is there ([Platform.md](Platform.md#deferred)). A view can't reach the
   platform's files, clipboard or devices in the first design
   ([Platform.md](Platform.md#sealed-from-the-platform)).
 - **The view–work split in code.** One component exporting both parts, or two components. The first view is a component
@@ -221,6 +224,7 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   they become enforced.
 - **Offline quotas.** Whether an agent may be given a separate, expiring share of budget it can use
   while the journal is unreachable.
-- **The approval experience**: how approvals are asked for, reviewed and withdrawn.
+- **The approval experience**: how the approvals you gave are reviewed and withdrawn. How NeuronCore asks for one is
+  [ADR-107](ADR/ADR-107-how-neuroncore-asks-you.md).
 - **Hosting models.** Where AI models run, and how a local model is offered to agents.
 - **Shared tasks.** Tasks shared with other people, once there are other people.

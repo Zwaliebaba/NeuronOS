@@ -6,6 +6,7 @@
 #include "Encoding/BackupMessages.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/KnownMachines.h"
+#include "Encoding/RecoveryKeyLocks.h"
 #include "Encoding/RecoveryNote.h"
 #include "Encoding/ServiceAnswer.h"
 #include "Platform/Program.h"
@@ -13,6 +14,7 @@
 #include <algorithm>
 #include <expected>
 #include <set>
+#include <tuple>
 #include <utility>
 #include <variant>
 
@@ -164,6 +166,11 @@ bool Recovering::HasEnded() const noexcept
   return m_hasEnded;
 }
 
+bool Recovering::IsUnderWay() const noexcept
+{
+  return m_hasEnded || (m_attempt && m_attempt->stage != RecoveryStage::Failed);
+}
+
 Encoding::RecoveryState Recovering::State() const noexcept
 {
   Encoding::RecoveryState state;
@@ -175,6 +182,7 @@ Encoding::RecoveryState Recovering::State() const noexcept
     {
       state.addDevice = m_attempt->addDevice;
     }
+    state.areLocksCut = m_attempt->areLocksCut;
   }
   return state;
 }
@@ -321,7 +329,7 @@ void Recovering::ReadLogOf(std::size_t _node) noexcept
       }
     }
     attempt.eventsOf.clear();
-    Prepare();
+    ReadLocks();
     return;
   }
   m_attempt->readers[_node]->ReadLog(PAIRING_LOG_EVENTS_MAX, PAIRING_LOG_BYTES_MAX,
@@ -346,6 +354,120 @@ void Recovering::ReadLogOf(std::size_t _node) noexcept
                                      });
 }
 
+void Recovering::ReadLocks() noexcept
+{
+  if (!m_attempt)
+  {
+    return;
+  }
+  // The recovery key's private half, locked, as the backup node holds it (ADR-136). A node that holds none, or does not
+  // say, leaves the machine without: it comes back all the same, and opens nothing that was encrypted for lost devices.
+  // One more is asked for than is read, so that a list that was cut is known to be (the review's finding 30).
+  m_attempt->readers[0]->List(Encoding::NodeItemKind::RecoveryKeyLocks, RECOVERY_LOCK_ITEMS_MAX + 1,
+                              [this](std::optional<std::vector<Crypto::Hash256>>&& _names)
+                              {
+                                if (!m_attempt || m_attempt->stage != RecoveryStage::Reading)
+                                {
+                                  return;
+                                }
+                                // A list that does not come is locks that may have been left out, like one cut short.
+                                m_attempt->areLocksCut = !_names.has_value();
+                                std::vector<Crypto::Hash256> names = std::move(_names).value_or(std::vector<Crypto::Hash256>{});
+                                if (names.size() > RECOVERY_LOCK_ITEMS_MAX)
+                                {
+                                  names.resize(RECOVERY_LOCK_ITEMS_MAX);
+                                  m_attempt->areLocksCut = true;
+                                }
+                                ReadLocksOf(std::move(names), 0);
+                              });
+}
+
+void Recovering::ReadLocksOf(std::vector<Crypto::Hash256>&& _names, std::size_t _next) noexcept
+{
+  if (!m_attempt)
+  {
+    return;
+  }
+  if (_next == _names.size())
+  {
+    Prepare();
+    return;
+  }
+  const Encoding::NodeItemName item{.kind = Encoding::NodeItemKind::RecoveryKeyLocks, .name = _names[_next]};
+  m_attempt->readers[0]->ReadItem(
+    item,
+    [this, names = std::move(_names), _next](NodeReader::Read _read, std::vector<std::uint8_t>&& _bytes) mutable
+    {
+      if (!m_attempt || m_attempt->stage != RecoveryStage::Reading)
+      {
+        return;
+      }
+      auto locks =
+        _read == NodeReader::Read::Whole
+          ? Encoding::ReadRecoveryKeyLocks(_bytes)
+          : std::expected<Encoding::RecoveryKeyLocks, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
+      if (!locks)
+      {
+        m_attempt->areLocksCut = true; // listed, and not given or not a record: what it held is not known
+      }
+      else if (locks->identity == m_attempt->identity)
+      {
+        m_attempt->locks.push_back(std::move(*locks));
+      }
+      ReadLocksOf(std::move(names), _next + 1);
+    });
+}
+
+void Recovering::ChooseLocks(const KeyLog& _log) noexcept
+{
+  // Of the recovery key the log names now, from every copy the node gave. Nobody signed them, and nothing here can tell
+  // a lock that opens from one that does not: the secret does, when the person unlocks (BrokerCore/RecoveryKey.h). So
+  // two that differ in the sealed bytes alone are both kept, and when there are more than can be kept, those of the
+  // root keys that stand go first and the person is told that some were left out.
+  if (!m_attempt)
+  {
+    return;
+  }
+  Attempt& attempt = *m_attempt;
+  const Encoding::KeyGroup* recovery = _log.RecoveryKey();
+  const auto name = recovery != nullptr ? Encoding::NameOf(*recovery) : std::unexpected(Encoding::EncodingFault::Truncated);
+  attempt.locksToKeep = {.identity = attempt.identity, .recoveryKey = name.value_or(Crypto::Hash256{}), .locks = {}};
+  if (!name)
+  {
+    return;
+  }
+  std::vector<Encoding::RecoveryKeyLock>& kept = attempt.locksToKeep.locks;
+  for (const Encoding::RecoveryKeyLocks& locks : attempt.locks)
+  {
+    if (locks.recoveryKey == *name)
+    {
+      kept.insert(kept.end(), locks.locks.begin(), locks.locks.end());
+    }
+  }
+  std::ranges::sort(kept, Encoding::IsLockBefore);
+  const auto twice = std::ranges::unique(kept);
+  kept.erase(twice.begin(), twice.end());
+  const Rules::JudgedLog& judged = _log.Judged();
+  std::ranges::stable_partition(kept, [&judged](const Encoding::RecoveryKeyLock& _lock)
+                                { return std::ranges::find(judged.rootKeys, _lock.rootKey) != judged.rootKeys.end(); });
+  if (kept.size() > Encoding::RECOVERY_KEY_LOCKS_MAX)
+  {
+    kept.resize(Encoding::RECOVERY_KEY_LOCKS_MAX);
+    attempt.areLocksCut = true;
+  }
+  std::ranges::sort(kept, Encoding::IsLockBefore);
+}
+
+std::optional<std::vector<std::uint8_t>> Recovering::LocksToKeep() const noexcept
+{
+  if (!m_attempt || m_attempt->locksToKeep.locks.empty())
+  {
+    return std::nullopt;
+  }
+  auto bytes = Encoding::WriteRecoveryKeyLocks(m_attempt->locksToKeep);
+  return bytes ? std::optional(std::move(*bytes)) : std::nullopt;
+}
+
 void Recovering::Prepare() noexcept
 {
   if (!m_attempt)
@@ -361,6 +483,7 @@ void Recovering::Prepare() noexcept
                                  "named, or the root key that was named is none of its root keys.");
     return;
   }
+  ChooseLocks(*settled.log);
   // Its lists come from the log as this machine will keep it, so it rests on nothing that is left out.
   const Encoding::KeyEvent event = settled.log->WithLists({.restsOn = {},
                                                            .hadSeen = {},
@@ -404,6 +527,7 @@ void Recovering::Recover(const Encoding::AskRecover& _asked, OnAnswer&& _onAnswe
     return;
   }
   Encoding::RecoveryNote note{.backup = attempt.readers[0]->Node(), .checkpoint = std::nullopt};
+  note.areLocksCut = attempt.areLocksCut;
   if (attempt.readers.size() == 2)
   {
     note.checkpoint = attempt.readers[1]->Node();
@@ -422,6 +546,10 @@ void Recovering::Recover(const Encoding::AskRecover& _asked, OnAnswer&& _onAnswe
                     .alsoKept = {}};
   adoption.events.push_back(_asked.addDevice);
   adoption.alsoKept.push_back({.name = Encoding::KEPT_RECOVERY_NOTE, .bytes = std::move(*noted)});
+  if (auto locks = LocksToKeep())
+  {
+    adoption.alsoKept.push_back({.name = Encoding::KEPT_RECOVERY_KEY_LOCKS, .bytes = std::move(*locks)});
+  }
   attempt.events.clear();
   attempt.stage = RecoveryStage::Adopting;
   _onAnswer(Done(State()));

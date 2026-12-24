@@ -1,6 +1,7 @@
 # The build plan
 
-**As of:** 2026-12-22, written against commit `50aa0f1`. This document says in what order the rest
+**As of:** 2026-12-24, with `main` at `d7cb4cf`. It was first written on 2026-12-22 against commit
+`50aa0f1`, and packages were added since. This document says in what order the rest
 of the design is built, what can be built at the same time, and what finishes each piece. It decides
 nothing about what NeuronCore is: where it and a design document differ, the design document is
 right. The owner asked on 2026-12-22 for the whole design to be built without pausing, with each
@@ -24,7 +25,24 @@ The work passes three milestones:
 |---|---|---|
 | **M1** | The demonstrator's four steps ([ActiveObjects.md](ActiveObjects.md#the-demonstrator)) between two installations on one machine, in CI | P01 to P19, and P39 |
 | **M2** | The same on two machines, with real encryption, a real session and a device that can be suspended, removed and recovered from | P20 to P22, P24 to P26, P48, P55, and the first step of P46 |
-| **M3** | The rest: the switch, tasks, agents, effects, untrusted compute, a screen, hardware keys, installing | P23, P27 to P38, P41, P42, P47, P49 to P54, P56, P57, and the rest of P46 |
+| **M3** | The rest: the switch, tasks, agents, effects, untrusted compute, a screen, hardware keys, installing | P23, P27 to P38, P41, P42, P47, P49 to P54, P56 to P59, and the rest of P46 |
+
+## Where it stands
+
+**M1 was reached on 2026-12-22.** Everything M2 needs is on `main`, and it waits for
+the owner's run on two machines. A row in the tables below says what was so when its package was planned, so *today* there
+is that day. This table is what counts:
+
+| State on 2026-12-24 | Packages |
+|---|---|
+| On `main`, whole | P01 to P22, P25, P27, P32 to P35, P39, P40, P42 to P45, P48, P51, P55, P59 |
+| On `main` in part | P24, without pinning from the runtime. P26, not yet run by the owner on two machines. P36, its signature format alone. P37, its first part. P41, without the runtime's half, so nothing is forgotten yet. P46, without joining between whole installations. P57, its decision (ADR-142) and a test of the door it rests on |
+| In an open pull request | P28, with the first step of P31. The backup page of P50. P56, with the rest of P46 |
+| Built, and waiting for its place | P23, P53 |
+| Begun | P36, on hardware. P49, of which only the counting of days is built. The decision of P58 (ADR-131) |
+| Not begun | P29, P30, P31's second step, P38, P47, P52, P54 |
+
+[Status.md](Status.md) says what is built, part by part.
 
 ## The shape every package builds to
 
@@ -67,7 +85,7 @@ its ADR and on what does not touch the missing piece. **Everything in "done" is 
 bar:** AGENTS.md §7, green CI, an ADR for each decision, a fuzz target for each new parser, and the
 package's row in [Status.md](Status.md).
 
-### Running already
+### Started before this plan
 
 | Package | Model | ADRs | What waits for it |
 |---|---|---|---|
@@ -79,7 +97,7 @@ package's row in [Status.md](Status.md).
 
 Number 041 was set aside for this plan and went to the decision on approvals: a plan is not an engineering decision.
 
-### Wave 1: can start now
+### Wave 1: the foundations
 
 | # | Package | Owns | Needs | Model | Done when |
 |---|---|---|---|---|---|
@@ -170,7 +188,7 @@ These mostly own directories of their own, and run side by side where "Needs" al
 | **P45** | The display and input row of the platform contract: a surface that takes pixels, keys, text and pointer, on Windows and in the simulated platform, and which confined process holds the window | P40, which changes the same files | Opus 5.6 | Both ports pass the same tests, a program without the row can't open a window or read a key, and no app's process holds one |
 | **P38** | Installing and updating, with a floor below which nothing rolls back; reaching a device across NAT, with relays. Also a tool that makes and keeps a publisher's key, and withdrawing an app's version | P21; the owner's release key | Opus 5.6 | An update that is cut off leaves a working installation, an older release is refused, and a relay carries traffic it can't read. **M3** |
 | **P47** | Large content from an app: an interface that reads and writes it in parts. P24 can cut, seal and sync it, and no app can make any, since a value is at most 512 KiB. Files of the platform stay out, as [Platform.md](Platform.md#sealed-from-the-platform) says | P24, P28, P31 | Opus 5.6 | An app writes 64 MiB and changes ten bytes in the middle, and only a few chunks are sent. A cut of the power leaves the old version or the new one |
-| **P50** | A machine's first start, and backup, on the screen: joining by a code, naming storage nodes, how old the backup is, and coming back from it. Until then only tests and the fixture tool ask the broker for these | P25, P37, P46, P56 | Opus 5.6 | By pressing and typing, an empty machine joins, and another comes back after every device is lost. Stale, incomplete and unknown backups each say what going on would accept. An app can't imitate any of these questions. M2 doesn't need it |
+| **P50** | A machine's first start, and backup, on the screen: joining by a code, naming storage nodes, how old the backup is, and coming back from it. Until then only tests and the fixture tool ask the broker for these. It decides how a person brings a node's keys to a device and a device's to a node, which P58 builds | P25, P37, P46, P56, P58 | Opus 5.6 | By pressing and typing, an empty machine joins, and another comes back after every device is lost. Stale, incomplete and unknown backups each say what going on would accept. An app can't imitate any of these questions. M2 doesn't need it |
 | **P51** | Names that look alike when you approve something. A Cyrillic *а* and a Latin *a* are drawn the same by every font, and a letter that the font lacks is an empty box | P37, P44 | Opus 5.6 | In a question, two different names never look the same, whether by letters of two alphabets, missing letters, invisible characters or being cut short. A name in another alphabet that is like no other is not marked. M2 doesn't need it, and it is in before the first real approval |
 | **P52** | Documents and the workspace stop growing for ever. After M2, and first as a design. A merge object is all of its operations, and every signed change stays in an index in memory. First what loses nothing: fewer changes, signatures that a later one covers, an index that isn't all in memory. Condensing itself only if that is not enough | P41, P48, M2 | **Fable 5.2** | The cost of an edit is measured. If edits are condensed, a stolen device's edits can still be taken out up to a limit that the owner chose, a device that was away loses nothing, and all devices show the same value, on every order up to a bound. Reviewed for security before it is built |
 | **P53** | Locks of the recovery key that the backup proves. Nobody signs them today, so a stolen device can put enough forged ones on the storage node that the real one is never read after a total loss, and a node can leave them out unseen. The signed backup manifest names them, every home device holds them, and an unlock wraps every epoch for the device and lists what is left. Before the first real identity. M2 doesn't wait for it: its backups hold test data and are made anew | P25, P48 | **Fable 5.2** | The security review's own test with forged locks passes, and locks that a manifest names and a node doesn't give end as *incomplete*. The manifest has room for the locks of more than one recovery key, so that P54 changes no format. Reviewed for security |
@@ -178,15 +196,16 @@ These mostly own directories of their own, and run side by side where "Needs" al
 | **P55** | NeuronCore runs on ARM64: a small CI job on an ARM64 Windows runner, and a package that carries ARM64 programs to the second machine. The owner's second machine is one, and the confined services don't start there under x64 emulation. It changes what [ADR-016](ADR/ADR-016-arm64-is-built-not-run.md) said about CI. `Asan` and fuzzing stay on x64 | P26 | Opus 5.6 | The suites pass on ARM64, among them encodings held to the same bytes as on x64, the interpreter's not-a-number and conversions, and the timing tests on the optimized `Crypto`. Every atomic and every piece of shared memory was read for the order it relies on, and the reading is written down. The two-machine test runs in CI on the ARM64 runner alone, and then between the owner's x64 and ARM64 machines. Confinement is the same as on x64 |
 | **P56** | Each device knows where the others are. Today an installation is started with one address and uses it for all of them, so three devices don't all reach each other, and a machine that joined by a code finds nobody unless it was started with the right address. It first finds out why a log with many devices that never run slows a simulation down, and whether that can be used against you. Finding machines by themselves, NAT and relays stay with P38 | P46 | **Fable 5.2** | Three installations each reach the two others, also after a restart with no address given. An address is a hint and gives no right, and only accepted devices are told one. Devices that are away cost next to nothing, and a false address from a stolen device costs a bounded number of packets. Reviewed for security. M2 doesn't need it |
 | **P57** | Bringing in, publishing and approving an app. The library is there ([ADR-096](ADR/ADR-096-publishing-an-app.md)), and only the fixture tool uses it, so today nobody can put an app of their own into a running installation. It first decides how a package gets in, since NeuronCore is sealed from Windows's files (D16). It also changes [ADR-097](ADR/ADR-097-starting-an-app.md): the manifest says what each component imports and exports, and only an instance takes a component apart, never the runtime, which holds the content keys | P28, P32, P37 | Opus 5.6 | By pressing and typing, a package made by our compiler is handed in, approved on one device and runs on two. Nothing of it runs before that. A component that breaks the reader has an instance and nothing more. A package by another publisher, or by none, never becomes a version of an app you have. The question names the publisher, says when one looks like another you know, and shows what the app asks for that its last version did not. A damaged package or a flood of them costs a bounded amount. Reviewed for security. M2 doesn't need it |
+| **P58** | A storage node and a device are introduced by an address and short numbers, as in pairing, and after a fire a node is found by its address and one recovery number that you wrote down. Today both sides take the other's whole public keys, which nobody types | P53, P56 | Fable 5.2 | Between whole installations, a node and a device that know nothing of each other are introduced, and a machine in the middle gets nowhere. An empty machine comes back from an address, a recovery number and a root key's signature. A false node is refused. Reviewed for security. M2 doesn't need it |
+| **P59** | Three things the decision records promise and the code lacks, found on 2026-12-24: a test that holds the numbers in `Apps/Nc/Nc.h` to those in `PCode` ([ADR-001](ADR/ADR-001-the-first-projects.md)), a fuzz target for the printer of P-code ([ADR-005](ADR/ADR-005-the-text-form-as-the-assembler-reads-it.md)), and one shared build target for the apps ([ADR-027](ADR/ADR-027-building-an-app.md)) | — | Opus 5.6, in "Install and publish apps", with a pull request that comes anyway | A number that is changed, added or left out on either side fails the build or a test. Any bytes end in text or in a fault, and what is printed from a component that verifies assembles to the same bytes. The five apps import one file, and their components are byte for byte what they were |
 
 ## Who runs beside whom
 
 - **What takes longest is one chain:** P02, then P11, then P14, then P19. P15 comes before P19 too. A day lost there is a day
   lost at M1. P02 merges its change and intent records first, and its rarer ones after.
-- **CI is the brake, not the number of threads.** Each pull request runs three Windows jobs, and the
-  slowest, `Asan`, took 26 minutes on the last run on `main`. Push when a piece is whole.
-- **P33, P34 and P35 can start as soon as their "Needs" are in**, long before M1. They fill a gap when
-  a wave waits.
+- **CI is the brake, not the number of threads.** Each pull request that touches code runs seven Windows
+  jobs, about five at a time. The slowest, `Debug|x64`, took 72 minutes on 2026-12-24, and the slowest
+  part of `Asan` 58. A change to Markdown alone runs none. Push when a piece is whole.
 
 **ADR numbers.** Each package has numbers of its own, so that parallel pull requests don't collide. A
 number that is not used stays unused.
@@ -198,7 +217,7 @@ number that is not used stays unused.
 | P03 | 044 | P09 | 051 |
 | P04 | 045 | P10 | 052 |
 | P05 | 046 | P11 | 054, 055 |
-| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111, P40 has 112 and 113, P41 has 114 and 115, P42 has 116, P24 has 117 as well, P37 has 128 as well, P43 has 118 and 119, P44 has 120 and 121, P45 has 122 and 123, P46 has 124 and 125, P47 has 126 and 127, P48 has 129, P49 has 130, P50 has 131, P44 has 132 as well, P51 has 133, P52 has 134 and 135, P25 has 136 as well, P53 has 137, P54 has 138, P55 has 139, P56 has 140. P57 has 142. 141 is for building `Crypto` optimized in the test configurations. The plan's own 041 is on approvals |
+| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111, P40 has 112 and 113, P41 has 114 and 115, P42 has 116, P24 has 117 as well, P37 has 128 as well, P43 has 118 and 119, P44 has 120 and 121, P45 has 122 and 123, P46 has 124 and 125, P47 has 126 and 127, P48 has 129, P49 has 130, P50 has 131, shared with P58, P44 has 132 as well, P51 has 133, P52 has 134 and 135, P25 has 136 as well, P53 has 137, P54 has 138, P55 has 139, P56 has 140. P57 has 142. 141 is for building `Crypto` optimized in the test configurations. The plan's own 041 is on approvals |
 
 **Merging, for every thread**
 
@@ -235,22 +254,23 @@ the owner can overturn.
 | **D14** | When is a way to condense documents designed? | It competes with M2 for the same code and the same review | **Answered 2026-12-23:** after M2 (P52). Until then documents grow, which does no harm to test data |
 | **D15** | What does the second machine of the two-machine test run on? | The owner's is an ARM64 PC, and nothing had run on that processor | **Answered 2026-12-23:** ARM64 programs, built and tested in CI too (P55). It changes the decision of 2026-12-20 that CI doesn't build ARM64 |
 | **D16** | May an app's package come in from Windows, one for each press of yours? | NeuronCore is [sealed from the platform](Platform.md#sealed-from-the-platform), and this is the first way in | **Answered 2026-12-24:** yes, one app each time you press a button. A small Windows program sends one app file, NeuronCore opens no file of Windows's itself, and nothing runs before you approve it. Anything wider, such as your own files, is a new question |
+| **D17** | What happens when the window is closed? | It decides whether your devices go on working unseen | **Answered 2026-12-24:** everything stops, as it was built |
 
 ## What only the owner can provide
 
 | # | What | For |
 |---|---|---|
-| **H1** | Two Windows machines on one network, and an administrator on them | P26, and M2 |
-| **H2** | A machine with a TPM, and two FIDO2 security keys with PINs | P36 |
+| **H1** | Two Windows machines on one network, and an administrator on them. The owner has both, an x64 and an ARM64 PC | P26, and M2 |
+| **H2** | A machine with a TPM, and two FIDO2 security keys with PINs. The owner has the machine and not yet the keys | P36 |
 | **H3** | A release key, kept by the owner, and a code-signing certificate if Windows is to trust the installer | P38 |
-| **H4** | An independent expert to review the cryptography, whom the owner arranges | Any real secret |
+| **H4** | An independent expert to review the cryptography, whom the owner arranges. Set aside by the owner on 2026-12-24 until real use comes near. Until then there is only test data | Any real secret |
 | **H5** | An ARM64 machine. The owner has one: it is the second machine of the two-machine test | P55, and any claim that NeuronCore runs there |
 
 ## The weak points
 
 - **No one here can run Windows but CI.** Confinement, IPC and UDP are seen working only on the
   runner, which is Windows Server 2025. The floor, Windows 11 and Server 2022, is not tested.
-- **M2 now rests on a processor that nothing has run on** (D15). ARM64 orders memory more weakly than
+- **M2 rests on ARM64 too** (D15), where CI runs the suites that can differ since 2026-12-24. ARM64 orders memory more weakly than
   x64, so shared memory and atomics that are right on x64 only by luck fail there, rarely and without
   a build error. No sanitizer runs there. A green CI run shows little about such a fault.
 - **The rules and the services can drift apart.** The harness proves the rules, and a service that

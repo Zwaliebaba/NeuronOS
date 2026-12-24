@@ -32,6 +32,7 @@ KIND_APP_MANIFEST = 23
 KIND_MACHINE_SESSION = 42
 KIND_BACKUP_PERMIT = 46
 KIND_APPROVAL, KIND_WITHDRAWAL = 28, 29
+KIND_INTERFACE, KIND_EXPORT_DECISION, KIND_EFFECT_APPROVAL, KIND_JOURNAL_ENTRY, KIND_SPENDING_TOTAL = 8, 38, 39, 40, 41
 
 # Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
 RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Change", "Manifest", "CallRecord",
@@ -43,11 +44,13 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "OwnerRequest", "OwnerAnswer", "IdentityRequest", "IdentityResult", "OwnerInbox", "OwnerOutbox",
            "Approval", "ApprovalWithdrawal", "TaskRequest", "TaskAnswer",
            "DeviceScreen",
-           "MachineSessionCertificate", "MachineKeys", "KnownMachines", "WithheldDevices",
+           "MachineSessionCertificate", "MachineKeys", "KnownMachines", "WithheldDevices", "DeviceAddresses",
            "PairingRequest", "PairingResult",
            "NodeRequest", "NodeAnswer", "BackupPermit", "NodeStoreCall", "NodeStoreAnswer", "NodeRecord",
            "ServedMachines", "BackupRequest", "BackupResult",
-           "BackupRecord", "BackupHead", "BackupQuestion", "BackupAnswer", "BackupBook", "RecoveryNote"]
+           "BackupRecord", "BackupHead", "BackupQuestion", "BackupAnswer", "BackupBook", "RecoveryNote",
+           "RecoveryKeyLocks",
+           "EffectOrder", "ExportDecision", "ExportPermit", "EffectApproval", "JournalEntry", "SpendingTotal", "JournalStart"]
 
 
 def u8(value):
@@ -76,6 +79,7 @@ def name(fill):
 
 
 ZEROS = bytes(32)
+REJECTED = 10  # PCode/Outcome.h
 VERSION = u16(1)
 START = 1_800_000_000_000_000_000  # nanoseconds since 1970, in 2027
 HOUR = 3_600_000_000_000
@@ -238,11 +242,17 @@ def approvals():
   """What a root key approved, and what takes it back, from ADR-086."""
   head = VERSION + name(0x93) + group_name(ROOT_ONE) + SIGNER + POSITION + u64(START)
   after = listed([name(0x95), name(0x96)])
-  return {"AllowHosting": head + listed([]) + u8(1) + allow_hosting(), "MarkNotSensitive": head + after + u8(2)}
+  return {"AllowHosting": head + listed([]) + u8(1) + allow_hosting(), "MarkNotSensitive": head + after + u8(2),
+          "AllowSpending": head + listed([]) + u8(3) + allow_spending()}
 
 
 def allow_hosting():
   return name(0x92) + listed([name(0x91), name(0x94)]) + u64(START + HOUR)
+
+
+def allow_spending():
+  agent = u8(2) + name(0x98)
+  return agent + u8(4) + name(0x99) + u64(5_000_000) + u64(START + HOUR)
 
 
 def withdrawals():
@@ -334,6 +344,10 @@ def broker_records():
       key=lambda machine: group_name(machine[:-18])))),
     ("NoMachineKnown", "KnownMachines", VERSION + listed([])),
     ("DevicesWithheld", "WithheldDevices", VERSION + name(0x20) + listed([name(0x21), name(0x22)])),
+    ("AddressesOfDevices", "DeviceAddresses", VERSION + listed([
+      name(0x21) + listed([bytes(10) + b"\xff\xff\x0a\x00\x00\x02" + u16(4100)]) + listed([]),
+      name(0x22) + listed([]) + listed([name(0x21) + bytes(15) + u8(1) + u16(4200), name(0x22) + bytes(15) + u8(2) + u16(4201)])])),
+    ("NoAddressKnown", "DeviceAddresses", VERSION + listed([])),
     ("PeerFirstSend", "PeerRequest", VERSION + u8(1) + chain + sized(b"\x01\x02") + sized(b"\x03") + sized(b"\x04\x05\x06")),
     ("PeerRead", "PeerRequest", VERSION + u8(1) + u8(0) + sized(b"\x01\x02") + sized(b"\x03") + sized(b"\x04\x05\x06")),
     ("PeerStoreMessage", "PeerRequest", VERSION + u8(2) + u64(5_000_000_000) + sized(b"\x07\x08")),
@@ -354,6 +368,8 @@ def broker_records():
     ("PeerKeyRefused", "PeerAnswer", VERSION + u8(3) + u8(10) + u32(206) + sized(b"")),
     ("PeerBackup", "PeerRequest", VERSION + u8(8) + sized(b"\x61\x62")),
     ("PeerBackupAnswer", "PeerAnswer", VERSION + u8(8) + sized(b"\x63")),
+    ("PeerAddresses", "PeerRequest", VERSION + u8(9) + listed([name(0x21) + bytes(10) + b"\xff\xff\x0a\x00\x00\x02" + u16(4100)])),
+    ("PeerAddressesTaken", "PeerAnswer", VERSION + u8(9)),
   ]
 
 
@@ -428,6 +444,47 @@ def app_manifests():
   own = VERSION + optional(None) + u64(3) + listed(components) + listed(links)
   foreign = VERSION + optional(group_name(PAIR)) + u64(1) + listed([listed([u32(1) + name(0x85)])]) + listed([])
   return own, foreign
+
+
+def effects():
+  """What leaves your devices and what is kept of it, from ADR-088 and ADR-089: (sample, record, kind of its name, bytes)."""
+  instance, device = u8(2) + name(0x98), u8(1) + name(0x11)
+  send_data, booking, payment = u8(1), u8(2), u8(4)
+  regions = listed([u32(1), u32(0x0102)])
+
+  # Who asks, the kind, the destination and its interface, the operation, the most it may spend, the decision, the
+  # approval, and the fields by their numbers.
+  data_order = VERSION + instance + send_data + name(0xD1) + name(0x71) + u32(3) + u64(0) + name(0xD2) + optional(None) \
+    + listed([u32(0) + sized(b"\x01\x02\x03")])
+  booking_order = VERSION + device + booking + name(0xD1) + name(0x71) + u32(4) + u64(250_000) + name(0xD2) \
+    + optional(name(0xD3)) + listed([u32(1) + sized(b""), u32(2) + sized(b"\x04\x05")])
+
+  decision = VERSION + name(0x93) + name(0x11) + LIFETIME + name(0xD1) + regions + name(0x71) \
+    + listed([u32(3) + u32(0), u32(3) + u32(2), u32(4) + u32(1)])
+  permit = VERSION + name(0xD4) + u64(START + HOUR) + regions
+  approval = VERSION + name(0x93) + name(0x11) + LIFETIME + instance + payment + name(0xD1)
+
+  # The task, the intent, the call's fingerprint, then what was decided and reserved, and how far it has come. A journal
+  # entry of data has no approval: its name is zeros.
+  taken = VERSION + name(0x93) + name(0x72) + name(0x78) + instance
+  times = u64(START + HOUR) + u64(START + 1)
+  dispatching = taken + send_data + name(0xD1) + name(0xD2) + ZEROS + u64(0) + times + u8(1)
+  ended = taken + booking + name(0xD1) + name(0xD2) + name(0xD3) + u64(500_000) + times + u8(2) \
+    + u8(REJECTED) + u32(256) + u64(200_000) + u64(START + 2) + sized(b"\x06\x07")
+
+  total = VERSION + u64(500_000) + u64(200_000) + u64(3)
+  start = VERSION + u64(START) + u8(1)
+  return [
+    ("EffectOrderData", "EffectOrder", None, data_order),
+    ("EffectOrderBooking", "EffectOrder", None, booking_order),
+    ("ExportDecision", "ExportDecision", KIND_EXPORT_DECISION, decision),
+    ("ExportPermit", "ExportPermit", None, permit),
+    ("EffectApproval", "EffectApproval", KIND_EFFECT_APPROVAL, approval),
+    ("JournalDispatching", "JournalEntry", None, dispatching),
+    ("JournalEnded", "JournalEntry", None, ended),
+    ("SpendingTotal", "SpendingTotal", None, total),
+    ("JournalStart", "JournalStart", None, start),
+  ]
 
 
 def backup_permits():
@@ -589,7 +646,7 @@ def backup_records(certificate):
   found.append(("AskBackupState", "BackupRequest", VERSION + u8(6)))
   found.append(("AskBackUpNow", "BackupRequest", VERSION + u8(7)))
   found.append(("NodesChanged", "BackupResult", VERSION + u8(3)))
-  found.append(("BackupStateShown", "BackupResult", VERSION + u8(4) + nodes + u8(3) + u8(1) + u64(2) + u64(START)))
+  found.append(("BackupStateShown", "BackupResult", VERSION + u8(4) + nodes + u8(3) + u8(1) + u64(2) + u64(START) + u32(2)))
   found.append(("BackupBegun", "BackupResult", VERSION + u8(5)))
   found += [(sample, record, VERSION + data) for sample, record, data in recovery_records(address)]
   return found
@@ -604,7 +661,8 @@ def recovery_records(address):
   # A device and the generation and time of its backup, which is proven: in ascending order of the devices' names.
   devices = listed([name(0x11) + u64(2) + u64(START) + u8(1), name(0x13) + u64(1) + u64(START) + u8(0)])
   # Awaiting the signature, with no trouble, the backup not yet judged and the device to be read-only.
-  state = u8(4) + u8(1) + u8(1) + u8(1) + sized(event) + devices + listed([name(0x13)]) + listed([name(0x13)])
+  state = (u8(4) + u8(1) + u8(1) + u8(1) + sized(event) + devices + listed([name(0x13)]) + listed([name(0x13)])
+           + u8(0))
   return [
     ("AskBeginRecovery", "BackupRequest", u8(8) + name(0x61) + group_name(ROOT_ONE) + backup_node + optional(checkpoint_node)),
     ("AskReadBackup", "BackupRequest", u8(9) + listed([shown])),
@@ -614,7 +672,27 @@ def recovery_records(address):
     ("RecoveryBegun", "BackupResult", u8(6) + listed([sized(permit)])),
     ("RecoveryStateShown", "BackupResult", u8(7) + state),
     # Each node with its permission, the verdict NotYet, and read-only.
-    ("NoteOfARecovery", "RecoveryNote", backup_node + shown + optional(checkpoint_node + shown) + u8(1) + u8(1)),
+    ("NoteOfARecovery", "RecoveryNote", backup_node + shown + optional(checkpoint_node + shown) + u8(1) + u8(1) + u8(0)),
+  ] + recovery_key_records()
+
+
+def recovery_key_records():
+  """The private half of the recovery key, locked once for each root key, and what the person asks about it (ADR-136)."""
+  sealed = sized(bytes(range(48)))
+  # A root key, the kind of its secret (1 a security key's after its PIN, 2 a stand-in), and the salt of the lock.
+  first, second = group_name(ROOT_ONE) , group_name(ROOT_TWO)
+  low, high = sorted([first, second])
+  secret = sized(bytes([0x5E]) * 32)
+  return [
+    ("LocksOfTwoRootKeys", "RecoveryKeyLocks",
+     name(0x61) + name(0x62) + listed([low + u8(1) + name(0x31) + sealed, high + u8(2) + name(0x32) + sealed])),
+    ("NoLocks", "RecoveryKeyLocks", name(0x61) + name(0x62) + listed([])),
+    ("AskRecoveryKeyState", "BackupRequest", u8(13)),
+    ("AskUnlockRecoveryKey", "BackupRequest", u8(14) + first + u8(1) + secret),
+    ("AskLockRecoveryKey", "BackupRequest", u8(15) + first + u8(2) + name(0x33) + secret),
+    ("AskForgetRecoveryKey", "BackupRequest", u8(16)),
+    ("RecoveryKeyStateShown", "BackupResult",
+     u8(8) + u8(1) + listed([low + u8(1) + name(0x31) + u8(1), high + u8(2) + name(0x32) + u8(0)])),
   ]
 
 
@@ -688,6 +766,7 @@ def samples():
   found += [(sample, "BackupPermit", KIND_BACKUP_PERMIT, data) for sample, data in backup_permits().items()]
   found += [(sample, record, None, data) for sample, record, data in node_records()]
   found += [(sample, record, None, data) for sample, record, data in backup_records(certificate)]
+  found += effects()
   return found
 
 
@@ -707,7 +786,7 @@ def follow_chain(device, items):
 
 def named_values():
   """Names that are not the hash of a whole record: a key group's, a derived intent's, a request's fingerprint, a chain's
-  links, and what a wrap is bound to."""
+  links, what a wrap is bound to, and the names the effects journal keeps things under."""
   request = VERSION + name(0x71) + u32(3) + u8(1) + name(0x74) + listed([name(0x73)]) + sized(b"\x05\x00\x00\x00")
   return {
     "PairName": group_name(PAIR),
@@ -717,6 +796,10 @@ def named_values():
     "ThirdLink": follow_chain(name(0x11), [name(0xB1), name(0xB2), name(0xB3)]),
     "EpochContext": hash_of(KIND_WRAP_CONTEXT, u32(KIND_EPOCH) + epoch_head()),
     "GrantContext": hash_of(KIND_WRAP_CONTEXT, u32(KIND_KEY_GRANT) + grant_head()),
+    "EffectsInterface": hash_of(KIND_INTERFACE, b"NeuronCore effects journal 1"),
+    "JournalEntryName": hash_of(KIND_JOURNAL_ENTRY, name(0x93) + name(0x72)),
+    "JournalStartName": hash_of(KIND_JOURNAL_ENTRY, name(0x93) + ZEROS),
+    "SpendingTotalName": hash_of(KIND_SPENDING_TOTAL, name(0x93) + name(0xD3)),
   }
 
 

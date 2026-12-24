@@ -19,7 +19,8 @@ A round is one store taking from one other what it lacks. It asks one question a
 
 1. It reads the list of key events, fetches those it lacks, and shows them to the identity broker. Then the same for
    credentials.
-2. It states its chains and is answered stretches.
+2. It asks the broker what the two devices share ([ADR-118](ADR-118-what-a-node-is-sent-by-sync.md)), states its chains
+   and is answered stretches.
 3. For each stretch it asks the broker how far the signatures reach, then fetches the changes it lacks, then their
    manifests, chunks and components, and commits.
 4. It states its chains again, for as long as that brings something or lets it walk further along a chain.
@@ -94,8 +95,8 @@ to leave that alone, and still bring an event back when it counts again.
 | Another store's statement shows that it may hold more | that device, at once. After a round that was asked for like this and kept nothing, a quarter of a second later, then twice as long each time, up to a minute |
 | Nothing happened | each device once a minute |
 
-The devices are those a key event in the store has added, at most 64, and at most four rounds run at once. The store
-does not know which device it is itself, and the broker refuses to carry to it.
+The devices are those a key event in the store has added and none has removed, at most 64, and at most four rounds run
+at once. Sync does not leave its own device out: the broker refuses to carry to it.
 
 - **A question that was sent and not answered in 30 seconds is asked again**, up to three times. Then the round ends
   and the device is tried after 1, 2, 4, 8 and then every 15 seconds.

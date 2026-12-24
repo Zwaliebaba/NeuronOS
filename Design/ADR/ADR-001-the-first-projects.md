@@ -4,7 +4,8 @@
 project is `CoreLibrary`, not `Library`, and the test suites live in `Tests/`. Amended again by
 [ADR-010](ADR-010-one-writer-of-a-component.md), which adds `ComponentWriter` and its suite, and
 by [ADR-011](ADR-011-development-tools-live-in-tools.md), which puts `ComponentWriter`, `Assembler`
-and `Pasm` in `Tools/`.
+and `Pasm` in `Tools/`. These are the first projects: later records add many, and [AGENTS.md
+§2](../../AGENTS.md#2-repository-shape) has them all.
 
 ## Context
 
@@ -52,19 +53,21 @@ top level, inside `Tools/` for a development tool
   therefore allowed `Assembler` as well, and `ComponentWriter` for the same reason
   ([ADR-010](ADR-010-one-writer-of-a-component.md)). These are test-project edges and not library
   ones.
-- **`Pasm` is the only project here that may use the part of the standard library that reaches
-  the platform** (AGENTS.md R13), beside the test suites. `Pasm` has no suite of its own: what
-  it does beyond calling `Assembler` is reading and writing a file.
+- **`Pasm`, like every tool's front that came after it, may use the part of the standard library
+  that reaches the platform** (AGENTS.md R13), as the test suites may, and nothing else here does.
+  `Pasm` has no suite of its own: what it does beyond calling `Assembler` is reading and writing a
+  file.
 - **`Build/CheckProjectFiles.py` holds this table** as its project registry and its allowed
   dependencies, and fails the build when an include or a project reference steps outside it.
 
 ## What this forecloses
 
-- **A header for apps can't include `PCode`.** That header is C, and `PCode` is C++. When the
-  header for apps is written, the outcomes and details it names are written a second time, and a
-  test compares the two. How is settled then.
-- **The runtime as a service is a later project**, not this one. `Runtime` is the core that touches
-  no platform; the process that hosts it, confined, comes with the port and gets its own name.
+- **A header for apps can't include `PCode`.** That header is C, and `PCode` is C++. So the outcomes
+  and details are written a second time, in `Apps/Nc/Nc.h`. `NccCoreTests` reads both headers
+  and fails when a number is changed, added or left out on one side only.
+- **The runtime as a service is a later project** ([ADR-058](ADR-058-the-instance-program.md),
+  [ADR-060](ADR-060-the-runtime-service.md)), not this one. `Runtime` is the core that touches no
+  platform; the process that hosts it, confined, comes with the port and gets its own name.
 - **Adding a project is an edit in four places**: its directory, `NeuronCore.slnx`,
   `.clang-tidy`'s `HeaderFilterRegex`, and the checker's registry. The checker compares the last
   three.

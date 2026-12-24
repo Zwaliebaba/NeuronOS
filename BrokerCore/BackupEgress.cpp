@@ -1,6 +1,7 @@
 // BrokerCore/BackupEgress.cpp
 #include "pch.h"
 #include "BrokerCore/BackupEgress.h"
+#include "Encoding/RecoveryKeyLocks.h"
 #include "Encoding/BackupRecords.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/StoreRecord.h"
@@ -41,6 +42,8 @@ namespace
     return Encoding::ReadChange(_wholeItem).has_value();
   case Encoding::NodeItemKind::Head:
     return Encoding::ReadBackupHead(_wholeItem).has_value();
+  case Encoding::NodeItemKind::RecoveryKeyLocks:
+    return Encoding::ReadRecoveryKeyLocks(_wholeItem).has_value();
   }
   return false;
 }

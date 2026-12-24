@@ -103,7 +103,7 @@ takes 5 ms, and 16 ms at twice the resolution.
 
 - **The same picture from four builds**: a list with every command in it, at five resolutions, has the fingerprints that are
   in `Tests/DrawingTests/PainterTests.cpp` from g++ 13 with AddressSanitizer and at `-O3`, from clang 18, from MinGW's g++
-  run under Wine, and from g++ for ARM64 run under QEMU. MSVC has not built it yet: CI will be the first.
+  run under Wine, and from g++ for ARM64 run under QEMU. MSVC had not built it then; CI has since.
 - **Against a second writer** of the list, `Build/DrawingSamples.py`, and one test for each rule that a list can break.
 - **Fuzzed by `Fuzz/DrawingFuzz`**, which checks that a list is written back as it was read, that nothing is drawn outside the
   clip, that a picture drawn in three parts is the one drawn whole, that lines follow each other with nothing lost, and

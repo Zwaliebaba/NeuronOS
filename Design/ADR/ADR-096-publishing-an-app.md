@@ -66,9 +66,9 @@ builds of each and 1024 links. The number is for people to read. Nothing is deci
 
 **The version's content is the publication and the builds.** The first chunk is the publication: the
 manifest, the publisher's keys and signature where there is one, and the size of each build. The
-builds follow in the manifest's order, in pieces of 1 MiB, each build at most 15 MiB. A device that
-has the version has everything it needs to start the app, and a component needs no place in the store
-of its own.
+builds follow in the manifest's order, in pieces of 1 MiB, each build at most 15 MiB. A device that has
+the version and the key it is sealed under ([ADR-073](ADR-073-what-the-runtime-service-seals.md)) has
+everything it needs to start the app, and a component needs no place in the store of its own.
 
 **To countersign is to publish somebody else's app.** The manifest names the publisher, and the
 publication holds the publisher's signature over the manifest's hash, by every key of the group. Your

@@ -22,8 +22,10 @@
 #include "Encoding/Change.h"
 #include "Encoding/Chunk.h"
 #include "Encoding/Credentials.h"
+#include "Encoding/DeviceAddresses.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/Datagram.h"
+#include "Encoding/Effect.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/DeviceScreen.h"
 #include "Encoding/EpochRecord.h"
@@ -38,6 +40,7 @@
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
+#include "Encoding/RecoveryKeyLocks.h"
 #include "Encoding/RecoveryNote.h"
 #include "Encoding/ServedMachines.h"
 #include "Encoding/SessionCertificate.h"
@@ -108,7 +111,7 @@ void CheckSecurityKeySignature(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 63> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+constexpr std::array<Check, 72> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
                                        CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
                                        CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
                                        CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
@@ -154,6 +157,7 @@ constexpr std::array<Check, 63> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadMachineKeys, Encoding::WriteMachineKeys>,
                                        CheckRecord<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>,
                                        CheckRecord<Encoding::ReadWithheldDevices, Encoding::WriteWithheldDevices>,
+                                       CheckRecord<Encoding::ReadDeviceAddresses, Encoding::WriteDeviceAddresses>,
                                        CheckRecord<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>,
                                        CheckRecord<Encoding::ReadPairingResult, Encoding::WritePairingResult>,
                                        CheckRecord<Encoding::ReadNodeRequest, Encoding::WriteNodeRequest>,
@@ -170,7 +174,15 @@ constexpr std::array<Check, 63> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadBackupQuestion, Encoding::WriteBackupQuestion>,
                                        CheckRecord<Encoding::ReadBackupAnswer, Encoding::WriteBackupAnswer>,
                                        CheckRecord<Encoding::ReadBackupBook, Encoding::WriteBackupBook>,
-                                       CheckRecord<Encoding::ReadRecoveryNote, Encoding::WriteRecoveryNote>};
+                                       CheckRecord<Encoding::ReadRecoveryNote, Encoding::WriteRecoveryNote>,
+                                       CheckRecord<Encoding::ReadRecoveryKeyLocks, Encoding::WriteRecoveryKeyLocks>,
+                                       CheckRecord<Encoding::ReadEffectOrder, Encoding::WriteEffectOrder>,
+                                       CheckRecord<Encoding::ReadExportDecision, Encoding::WriteExportDecision>,
+                                       CheckRecord<Encoding::ReadExportPermit, Encoding::WriteExportPermit>,
+                                       CheckRecord<Encoding::ReadEffectApproval, Encoding::WriteEffectApproval>,
+                                       CheckRecord<Encoding::ReadJournalEntry, Encoding::WriteJournalEntry>,
+                                       CheckRecord<Encoding::ReadSpendingTotal, Encoding::WriteSpendingTotal>,
+                                       CheckRecord<Encoding::ReadJournalStart, Encoding::WriteJournalStart>};
 
 } // namespace
 } // namespace Neuron::EncodingFuzz

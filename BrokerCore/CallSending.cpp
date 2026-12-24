@@ -1,12 +1,16 @@
 // BrokerCore/CallSending.cpp
 #include "pch.h"
 #include "BrokerCore/CallSending.h"
+#include "BrokerCore/Outside.h"
+#include "BrokerCore/Restoring.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Credentials.h"
 #include "Encoding/SigningChain.h"
+#include "Rules/DecidedOrder.h"
 
+#include <algorithm>
 #include <utility>
 #include <variant>
 
@@ -40,6 +44,16 @@ std::optional<std::expected<void, std::uint32_t>> CallSending::Judge(const Encod
   {
     return refuseFor(signer.error());
   }
+  // What the callee is decides who serves the call: the object of a task is served by no runtime.
+  const Encoding::CreateObject* created = m_parts.identity.creations.Find(_asked.capability.object);
+  if (created == nullptr && !_isLast && !m_parts.identity.creations.IsAbsent(_asked.capability.object))
+  {
+    return std::nullopt;
+  }
+  if (created != nullptr && IsTaskObject(*created))
+  {
+    return JudgeTaskCall(_asked, *created, _isLast);
+  }
   const auto granted = identity.authority.FindGrant(_asked.caller, identity.Self(), _asked.capability);
   if (!granted)
   {
@@ -72,7 +86,221 @@ std::optional<std::expected<void, std::uint32_t>> CallSending::Judge(const Encod
              ? std::nullopt
              : std::optional(refuse(DetailOf(Encoding::ServiceDetail::EgressRefused)));
   }
+  return JudgeLabel(_asked, _isLast);
+}
+
+std::optional<std::expected<void, std::uint32_t>> CallSending::JudgeLabel(const Encoding::SendCall& _asked, bool _isLast) noexcept
+{
+  // An instance is handed objects of one task only, and is as sensitive as that task (AGENTS.md R23). Which task that
+  // is, the broker reads from the creation of the object the instance runs as, so no app and no runtime lowers it. Of
+  // a program that runs as no object the runtime says the task, and that is not checked: ADR-088 states what a runtime
+  // that was taken over could do with it. Every object the call names is held against the task.
+  Creations& creations = m_parts.identity.creations;
+  std::optional<Crypto::Hash256> label = _asked.task;
+  std::vector<Crypto::Hash256> named{_asked.capability.object};
+  if (_asked.caller.kind == Encoding::PrincipalKind::ActiveObject)
+  {
+    const Encoding::CreateObject* caller = creations.Find(_asked.caller.name);
+    if (caller == nullptr)
+    {
+      return _isLast ? std::optional(std::expected<void, std::uint32_t>(std::unexpected(DetailOf(Refusal::CreationMissing))))
+                     : std::nullopt;
+    }
+    if (label && caller->owningTask != label)
+    {
+      return std::expected<void, std::uint32_t>(std::unexpected(DetailOf(Encoding::ServiceDetail::TaskMismatch)));
+    }
+    label = caller->owningTask;
+  }
+  if (!label)
+  {
+    return std::expected<void, std::uint32_t>{}; // the device's own call, or an object's that is in no task
+  }
+  for (const Encoding::RemoteCapability& handle : _asked.passedHandles)
+  {
+    named.push_back(handle.object);
+  }
+  bool isMissing = false;
+  bool isUnknown = false;
+  for (const Crypto::Hash256& object : named)
+  {
+    const Encoding::CreateObject* creation = creations.Find(object);
+    if (creation == nullptr)
+    {
+      // An object of another device's that this one's store never had can't be held against anything here.
+      (creations.IsAbsent(object) || _isLast ? isUnknown : isMissing) = true;
+    }
+    else if (creation->owningTask != label)
+    {
+      return std::expected<void, std::uint32_t>(std::unexpected(DetailOf(Encoding::ServiceDetail::TaskMismatch)));
+    }
+  }
+  if (isMissing)
+  {
+    return std::nullopt;
+  }
+  if (isUnknown)
+  {
+    // Nothing of a sensitive task goes to an object of which this device can't say what task it is of. Of a task that
+    // is not sensitive it may: what such an object does with it is that object's task's to answer for.
+    const auto sensitive = m_parts.identity.authority.IsSensitive(*label);
+    if (!sensitive && sensitive.error() == Refusal::CreationMissing && !_isLast)
+    {
+      return std::nullopt;
+    }
+    if (!sensitive || *sensitive)
+    {
+      return std::expected<void, std::uint32_t>(std::unexpected(DetailOf(Encoding::ServiceDetail::TaskMismatch)));
+    }
+  }
   return std::expected<void, std::uint32_t>{};
+}
+
+std::optional<std::expected<void, std::uint32_t>> CallSending::JudgeTaskCall(const Encoding::SendCall& _asked,
+                                                                             const Encoding::CreateObject& _task, bool _isLast) noexcept
+{
+  LocalIdentity& identity = m_parts.identity;
+  const auto refuse = [](std::uint32_t _detail) { return std::optional(std::expected<void, std::uint32_t>(std::unexpected(_detail))); };
+  const auto refuseFor = [&refuse, _isLast](Refusal _refusal)
+  { return _refusal == Refusal::CreationMissing && !_isLast ? std::nullopt : refuse(DetailOf(_refusal)); };
+  const Crypto::Hash256& task = _asked.capability.object;
+  const Crypto::Hash256& self = identity.Self();
+  const std::uint32_t badValue = DetailOf(PCode::Detail::BadValue);
+
+  // A device that came back from a backup only reads until the backup is judged: nothing of it leaves, and it decides
+  // nothing (BrokerCore/Restoring.h).
+  if (m_parts.restoring != nullptr && m_parts.restoring->IsReading())
+  {
+    return refuse(DetailOf(Encoding::ServiceDetail::EgressRefused));
+  }
+  // What leaves is judged by the task it is of, and whoever asks is of that task, which is checked below.
+  if (_asked.task && _asked.task != task)
+  {
+    return refuse(DetailOf(Encoding::ServiceDetail::TaskMismatch));
+  }
+  if (_asked.interfaceHash != Encoding::EffectsInterface() || !_asked.passedHandles.empty() || _asked.capability.delegation)
+  {
+    return refuse(badValue);
+  }
+  // Only the device that decides the task serves it, and while nobody decides it nothing leaves.
+  const Crypto::Hash256* decider = DeciderOf(_task);
+  bool isFrozen = false;
+  if (decider == nullptr || Rules::DecidingDevice(identity.log.Judged(), *decider, isFrozen) != _asked.receiver || isFrozen)
+  {
+    return refuse(DetailOf(Encoding::ServiceDetail::NotDecidedHere));
+  }
+  const Encoding::Principal own{.kind = Encoding::PrincipalKind::Device, .name = self};
+  if (_asked.operation != Encoding::EFFECT_OPERATION && _asked.operation != Encoding::EXPORT_OPERATION)
+  {
+    // Decisions are yours to make, at the device that decides, and no instance makes one. The broker can't tell your
+    // click from a runtime that was taken over (ADR-089).
+    const bool isRead = _asked.operation == Encoding::TOTAL_OPERATION;
+    return _asked.caller == own && (isRead || _asked.receiver == self) ? std::optional(std::expected<void, std::uint32_t>{})
+                                                                       : refuse(DetailOf(PCode::Detail::CapabilityInvalid));
+  }
+  const auto order = Encoding::ReadEffectOrder(_asked.values);
+  if (!order)
+  {
+    return refuse(badValue);
+  }
+  // Data is read out and changes nothing where it goes. Everything else is a write, under an intent.
+  const bool isData = order->kind == Encoding::EffectKind::SendData;
+  if (isData != std::holds_alternative<Encoding::ReadPurpose>(_asked.purpose) ||
+      (!isData && _asked.operation != Encoding::EFFECT_OPERATION))
+  {
+    return refuse(badValue);
+  }
+  if (order->caller != _asked.caller)
+  {
+    return refuse(DetailOf(PCode::Detail::CapabilityInvalid));
+  }
+  if (_asked.caller.kind == Encoding::PrincipalKind::ActiveObject)
+  {
+    const Encoding::CreateObject* caller = identity.creations.Find(_asked.caller.name);
+    if (caller == nullptr)
+    {
+      return refuseFor(Refusal::CreationMissing);
+    }
+    if (caller->owningTask != task)
+    {
+      return refuse(DetailOf(Encoding::ServiceDetail::TaskMismatch));
+    }
+    if (const auto hosting = identity.authority.FindHosting(_asked.caller.name, self); !hosting)
+    {
+      return refuseFor(hosting.error());
+    }
+  }
+  else if (_asked.caller != own)
+  {
+    return refuse(DetailOf(PCode::Detail::CapabilityInvalid));
+  }
+  // Nothing of a sensitive task leaves. The device that decides checks it again, with what it knows.
+  const auto sensitive = identity.authority.IsSensitive(task);
+  if (!sensitive)
+  {
+    return refuseFor(sensitive.error());
+  }
+  return *sensitive ? refuse(DetailOf(Encoding::ServiceDetail::EgressRefused)) : std::optional(std::expected<void, std::uint32_t>{});
+}
+
+void CallSending::SendData(const std::shared_ptr<Sending>& _sending, std::span<const std::uint8_t> _permit) noexcept
+{
+  if (!_sending->data)
+  {
+    End(*_sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::DecisionNeeded));
+    return;
+  }
+  const Encoding::EffectOrder& order = *_sending->data;
+  const auto permit = Encoding::ReadExportPermit(_permit);
+  const std::uint64_t now = m_parts.identity.clock.NowNanoseconds();
+  if (!permit || permit->decision != order.decision || permit->goodUntilNanoseconds <= now)
+  {
+    End(*_sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::DecisionNeeded));
+    return;
+  }
+  Outside* outside = m_parts.outside;
+  const auto region = outside != nullptr ? outside->RegionOf(order.destination) : std::nullopt;
+  if (!region)
+  {
+    End(*_sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::NoWayOut));
+    return;
+  }
+  if (!std::ranges::binary_search(permit->regions, *region))
+  {
+    End(*_sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::DecisionNeeded));
+    return;
+  }
+  // A suspension may have come in while the other device was asked.
+  if (const auto judged = Judge(_sending->asked, true); !judged || !*judged)
+  {
+    End(*_sending, PCode::Outcome::Rejected, judged ? judged->error() : DetailOf(Refusal::CreationMissing));
+    return;
+  }
+  // The one place where data leaves (BrokerCore/Outside.h).
+  outside->Send(
+    {.destination = order.destination,
+     .intent = std::nullopt,
+     .interfaceHash = order.interfaceHash,
+     .operation = order.operation,
+     .fields = order.fields,
+     .costMicrocentsMax = 0,
+     .deadlineNanoseconds = _sending->deadlineNanoseconds},
+    [this, _sending, isAnswered = std::make_shared<bool>(false)](OutsideAnswer&& _answer)
+    {
+      if (std::exchange(*isAnswered, true))
+      {
+        return;
+      }
+      if (PCode::EffectOf(_answer.outcome) != PCode::Effect::Done)
+      {
+        // Nothing was changed anywhere, so whatever became of it, it may be sent again.
+        End(*_sending, _answer.outcome == PCode::Outcome::NeedsChecking ? PCode::Outcome::TimedOut : _answer.outcome, _answer.detail);
+        return;
+      }
+      Say(*_sending, {.outcome = _answer.outcome,
+                      .detail = _answer.detail,
+                      .results = Encoding::CallAnswered{.isWorkOwed = false, .handles = {}, .values = std::move(_answer.receipt)}});
+    });
 }
 
 void CallSending::Serve(Ipc::IncomingCallId _call, Encoding::SendCall&& _sending, std::uint64_t _deadlineNanoseconds) noexcept
@@ -97,6 +325,7 @@ void CallSending::Serve(Ipc::IncomingCallId _call, Encoding::SendCall&& _sending
       }
       if (*judged)
       {
+        TurnIntoQuestion(*sending);
         Dispatch(sending);
       }
       else
@@ -105,6 +334,33 @@ void CallSending::Serve(Ipc::IncomingCallId _call, Encoding::SendCall&& _sending
       }
       return CheckStep::Done;
     });
+}
+
+void CallSending::TurnIntoQuestion(Sending& _sending) noexcept
+{
+  Encoding::SendCall& asked = _sending.asked;
+  const Encoding::CreateObject* callee = m_parts.identity.creations.Find(asked.capability.object);
+  if (callee == nullptr || !IsTaskObject(*callee) || asked.operation != Encoding::EFFECT_OPERATION)
+  {
+    return;
+  }
+  auto order = Encoding::ReadEffectOrder(asked.values);
+  if (!order || order->kind != Encoding::EffectKind::SendData)
+  {
+    return;
+  }
+  // The device that decides is asked whether these fields may leave, and is sent none of what they hold.
+  Encoding::EffectOrder question = *order;
+  for (Encoding::OrderField& field : question.fields)
+  {
+    field.bytes.clear();
+  }
+  if (auto values = Encoding::WriteEffectOrder(question))
+  {
+    asked.operation = Encoding::EXPORT_OPERATION;
+    asked.values = std::move(*values);
+    _sending.data = std::move(*order);
+  }
 }
 
 void CallSending::Dispatch(const std::shared_ptr<Sending>& _sending) noexcept
@@ -143,7 +399,8 @@ void CallSending::Dispatch(const std::shared_ptr<Sending>& _sending) noexcept
                                               });
   if (!isAsked)
   {
-    End(*_sending, PCode::Outcome::Busy);
+    // Away, and not tried again yet (ADR-140), or no room for one more request.
+    End(*_sending, m_parts.sessions.IsAway(_sending->asked.receiver) ? PCode::Outcome::Unreachable : PCode::Outcome::Busy);
   }
 }
 
@@ -275,7 +532,7 @@ void CallSending::Send(const std::shared_ptr<Sending>& _sending) noexcept
   if (!isAsked)
   {
     // A number that was given stays given. The runtime sends the intent again as a retry, or lets it go.
-    End(*_sending, PCode::Outcome::Busy);
+    End(*_sending, m_parts.sessions.IsAway(_sending->asked.receiver) ? PCode::Outcome::Unreachable : PCode::Outcome::Busy);
   }
 }
 
@@ -291,6 +548,11 @@ void CallSending::Finish(const std::shared_ptr<Sending>& _sending, const Encodin
   if (PCode::EffectOf(answer->outcome) != PCode::Effect::Done)
   {
     End(*_sending, answer->outcome, answer->detail);
+    return;
+  }
+  if (_sending->data)
+  {
+    SendData(_sending, answer->values);
     return;
   }
   if (!_answer.credentials.empty())

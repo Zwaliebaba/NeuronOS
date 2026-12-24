@@ -40,7 +40,8 @@ struct Meeting
 
   [[nodiscard]] std::optional<Agreed> TakeReply(const Bytes& _reply) const
   {
-    return starter->TakeReply(_reply, ANSWERER_ID, DeviceName(1));
+    std::optional<Session::PeerName> another;
+    return starter->TakeReply(_reply, ANSWERER_ID, DeviceName(1), another);
   }
 
   PlainIdentity starterIdentity{0};
@@ -114,14 +115,18 @@ public:
   TEST_METHOD(AReplyFromAnotherDeviceGetsNoFinish)
   {
     const Meeting meeting;
-    Assert::IsFalse(meeting.starter->TakeReply(meeting.answerer->Message(), ANSWERER_ID, DeviceName(2)).has_value());
+    std::optional<Session::PeerName> another;
+    Assert::IsFalse(meeting.starter->TakeReply(meeting.answerer->Message(), ANSWERER_ID, DeviceName(2), another).has_value());
+    Assert::IsTrue(another == DeviceName(1), L"the starter is not told who answered instead");
     Assert::IsTrue(meeting.TakeReply(meeting.answerer->Message()).has_value());
   }
 
   TEST_METHOD(TheConnectionsIdsAreAuthenticated)
   {
     const Meeting meeting;
-    Assert::IsFalse(meeting.starter->TakeReply(meeting.answerer->Message(), ANSWERER_ID + 1, DeviceName(1)).has_value());
+    std::optional<Session::PeerName> another;
+    Assert::IsFalse(meeting.starter->TakeReply(meeting.answerer->Message(), ANSWERER_ID + 1, DeviceName(1), another).has_value());
+    Assert::IsFalse(another.has_value());
 
     // A hello whose ID was changed on the way: the reply says to whom the answerer thinks it speaks.
     PlainIdentity identity(1);

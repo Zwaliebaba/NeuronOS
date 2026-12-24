@@ -15,7 +15,9 @@
 #include "Encoding/Change.h"
 #include "Encoding/Chunk.h"
 #include "Encoding/Credentials.h"
+#include "Encoding/DeviceAddresses.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/Effect.h"
 #include "Encoding/KnownMachines.h"
 #include "Encoding/EpochRecord.h"
 #include "Encoding/HostingDecision.h"
@@ -28,6 +30,7 @@
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
+#include "Encoding/RecoveryKeyLocks.h"
 #include "Encoding/RecoveryNote.h"
 #include "Encoding/ServedMachines.h"
 #include "Encoding/SessionCertificate.h"
@@ -95,6 +98,9 @@ constexpr RoundTrip STORED = ReadAndWrite<Encoding::ReadStoreRecord, Encoding::W
 constexpr RoundTrip PEER_REQUEST = ReadAndWrite<Encoding::ReadPeerRequest, Encoding::WritePeerRequest>;
 constexpr RoundTrip PEER_ANSWER = ReadAndWrite<Encoding::ReadPeerAnswer, Encoding::WritePeerAnswer>;
 
+constexpr RoundTrip EFFECT_ORDER = ReadAndWrite<Encoding::ReadEffectOrder, Encoding::WriteEffectOrder>;
+constexpr RoundTrip JOURNAL_ENTRY = ReadAndWrite<Encoding::ReadJournalEntry, Encoding::WriteJournalEntry>;
+
 constexpr RoundTrip OWNER_ANSWER = ReadAndWrite<Encoding::ReadOwnerAnswer, Encoding::WriteOwnerAnswer>;
 constexpr RoundTrip IDENTITY_REQUEST = ReadAndWrite<Encoding::ReadIdentityRequest, Encoding::WriteIdentityRequest>;
 constexpr RoundTrip IDENTITY_RESULT = ReadAndWrite<Encoding::ReadIdentityResult, Encoding::WriteIdentityResult>;
@@ -113,6 +119,7 @@ constexpr RoundTrip BACKUP_QUESTION = ReadAndWrite<Encoding::ReadBackupQuestion,
 constexpr RoundTrip BACKUP_ANSWER = ReadAndWrite<Encoding::ReadBackupAnswer, Encoding::WriteBackupAnswer>;
 constexpr RoundTrip BACKUP_BOOK = ReadAndWrite<Encoding::ReadBackupBook, Encoding::WriteBackupBook>;
 constexpr RoundTrip RECOVERY_NOTE = ReadAndWrite<Encoding::ReadRecoveryNote, Encoding::WriteRecoveryNote>;
+constexpr RoundTrip RECOVERY_KEY_LOCKS = ReadAndWrite<Encoding::ReadRecoveryKeyLocks, Encoding::WriteRecoveryKeyLocks>;
 
 constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_INCEPTION, KEY_EVENT},
@@ -168,6 +175,8 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_MACHINES_KNOWN, ReadAndWrite<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>},
   Sample{SAMPLE_NO_MACHINE_KNOWN, ReadAndWrite<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>},
   Sample{SAMPLE_DEVICES_WITHHELD, ReadAndWrite<Encoding::ReadWithheldDevices, Encoding::WriteWithheldDevices>},
+  Sample{SAMPLE_ADDRESSES_OF_DEVICES, ReadAndWrite<Encoding::ReadDeviceAddresses, Encoding::WriteDeviceAddresses>},
+  Sample{SAMPLE_NO_ADDRESS_KNOWN, ReadAndWrite<Encoding::ReadDeviceAddresses, Encoding::WriteDeviceAddresses>},
   Sample{SAMPLE_OWNER_ASKS_IDENTITY, ReadAndWrite<Encoding::ReadOwnerRequest, Encoding::WriteOwnerRequest>},
   Sample{SAMPLE_OWNER_ASKS_PAIRING, ReadAndWrite<Encoding::ReadOwnerRequest, Encoding::WriteOwnerRequest>},
   Sample{SAMPLE_OPEN_PAIRING, ReadAndWrite<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>},
@@ -227,6 +236,8 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_FOREIGN_PUBLICATION, PUBLICATION},
   Sample{SAMPLE_PEER_BACKUP, PEER_REQUEST},
   Sample{SAMPLE_PEER_BACKUP_ANSWER, PEER_ANSWER},
+  Sample{SAMPLE_PEER_ADDRESSES, PEER_REQUEST},
+  Sample{SAMPLE_PEER_ADDRESSES_TAKEN, PEER_ANSWER},
   Sample{SAMPLE_BACKUP_PERMIT, BACKUP_PERMIT},
   Sample{SAMPLE_BACKUP_PERMIT_WITH_FALLBACK, BACKUP_PERMIT},
   Sample{SAMPLE_ASK_NODE_HAVE, NODE_REQUEST},
@@ -294,9 +305,17 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_RECOVERY_BEGUN, BACKUP_RESULT},
   Sample{SAMPLE_RECOVERY_STATE_SHOWN, BACKUP_RESULT},
   Sample{SAMPLE_NOTE_OF_A_RECOVERY, RECOVERY_NOTE},
+  Sample{SAMPLE_LOCKS_OF_TWO_ROOT_KEYS, RECOVERY_KEY_LOCKS},
+  Sample{SAMPLE_NO_LOCKS, RECOVERY_KEY_LOCKS},
+  Sample{SAMPLE_ASK_RECOVERY_KEY_STATE, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_UNLOCK_RECOVERY_KEY, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_LOCK_RECOVERY_KEY, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_FORGET_RECOVERY_KEY, BACKUP_REQUEST},
+  Sample{SAMPLE_RECOVERY_KEY_STATE_SHOWN, BACKUP_RESULT},
   Sample{SAMPLE_HOSTING_ON_A_NODE, ReadAndWrite<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>},
   Sample{SAMPLE_ALLOW_HOSTING, APPROVAL},
   Sample{SAMPLE_MARK_NOT_SENSITIVE, APPROVAL},
+  Sample{SAMPLE_ALLOW_SPENDING, APPROVAL},
   Sample{SAMPLE_TASK_IS_SENSITIVE, ReadAndWrite<Encoding::ReadApprovalWithdrawal, Encoding::WriteApprovalWithdrawal>},
   Sample{SAMPLE_OBJECT_IS_STOPPED, ReadAndWrite<Encoding::ReadApprovalWithdrawal, Encoding::WriteApprovalWithdrawal>},
   Sample{SAMPLE_DRAFT_HOSTING, TASK_REQUEST},
@@ -310,6 +329,15 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_OBJECT_HOSTED, TASK_ANSWER},
   Sample{SAMPLE_HOSTING_STOPPED, TASK_ANSWER},
   Sample{SAMPLE_TASK_MARKED_SENSITIVE, TASK_ANSWER},
+  Sample{SAMPLE_EFFECT_ORDER_DATA, EFFECT_ORDER},
+  Sample{SAMPLE_EFFECT_ORDER_BOOKING, EFFECT_ORDER},
+  Sample{SAMPLE_EXPORT_DECISION, ReadAndWrite<Encoding::ReadExportDecision, Encoding::WriteExportDecision>},
+  Sample{SAMPLE_EXPORT_PERMIT, ReadAndWrite<Encoding::ReadExportPermit, Encoding::WriteExportPermit>},
+  Sample{SAMPLE_EFFECT_APPROVAL, ReadAndWrite<Encoding::ReadEffectApproval, Encoding::WriteEffectApproval>},
+  Sample{SAMPLE_JOURNAL_DISPATCHING, JOURNAL_ENTRY},
+  Sample{SAMPLE_JOURNAL_ENDED, JOURNAL_ENTRY},
+  Sample{SAMPLE_SPENDING_TOTAL, ReadAndWrite<Encoding::ReadSpendingTotal, Encoding::WriteSpendingTotal>},
+  Sample{SAMPLE_JOURNAL_START, ReadAndWrite<Encoding::ReadJournalStart, Encoding::WriteJournalStart>},
 };
 
 } // namespace

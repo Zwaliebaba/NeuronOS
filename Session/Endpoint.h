@@ -100,6 +100,11 @@ public:
   void Dismiss(const PeerName& _peer) noexcept;
   /// Whether a connection with that peer is there.
   [[nodiscard]] bool HasConnection(const PeerName& _peer) const noexcept;
+  /// Where the connection with that peer goes now, which is where its handshake came from or where the connection
+  /// followed it since (ADR-075). None without a connection. It says where the peer was found, and nothing else.
+  [[nodiscard]] std::optional<Encoding::PeerAddress> AddressOf(const PeerName& _peer) const noexcept;
+  /// Which connection new requests to that peer go to. Another number is another session.
+  [[nodiscard]] std::optional<Encoding::ConnectionId> ConnectionOf(const PeerName& _peer) const noexcept;
 
   /// Sends a request to a peer, which is tried at the address unless a connection to it is there already. One
   /// RequestEnded follows, at the deadline at the latest.
@@ -143,6 +148,7 @@ private:
     std::uint64_t helloNanoseconds = 0; // when the first hello was sent
     std::uint64_t nextSendNanoseconds = 0;
     std::uint32_t sendCount = 0; // of what is being sent now, the knock or the hello
+    bool isAnotherTold = false;  // that another machine answered it was said already
   };
 
   /// The answerer's side of one, from the hello to the finish.

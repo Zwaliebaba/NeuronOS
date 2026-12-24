@@ -308,15 +308,23 @@ std::optional<std::vector<std::uint8_t>> World::Serve(RuntimeServiceCore::Neighb
     const auto request = Encoding::ReadRuntimeToPlacement(_record);
     if (const auto* rank = request ? std::get_if<Encoding::RankHosts>(&*request) : nullptr)
     {
+      askedNeeds.push_back(rank->needs);
       Encoding::HostsRanked ranked;
-      for (const Encoding::HostCandidate& host : rank->hosts)
+      for (const Encoding::PlacementCandidate& candidate : rank->hosts)
       {
-        ranked.hosts.push_back({.device = host.device,
-                                .reason = host.isThisDevice  ? Encoding::PlacementReason::ThisDevice
-                                          : host.isReachable ? Encoding::PlacementReason::Reachable
-                                                             : Encoding::PlacementReason::NotReachable});
+        ranked.hosts.push_back({.device = candidate.host.device, .reason = Encoding::PlacementReason::HostingOrder, .penalties = {}});
       }
-      answer = {.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(ranked)};
+      if (placementRulesAllOut)
+      {
+        ranked = {};
+        for (const Encoding::PlacementCandidate& candidate : rank->hosts)
+        {
+          ranked.leftOut.push_back({.device = candidate.host.device, .constraints = {Encoding::PlacementConstraint::Hardware}});
+        }
+      }
+      answer.outcome = placementRulesAllOut ? PCode::Outcome::Rejected : PCode::Outcome::Done;
+      answer.detail = placementRulesAllOut ? static_cast<std::uint32_t>(Encoding::ServiceDetail::NoMachineFits) : 0;
+      answer.results = std::move(ranked);
     }
     return Encoding::WriteRuntimeToPlacementAnswer(answer).value_or(std::vector<std::uint8_t>{});
   }
@@ -455,6 +463,7 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
                                           .nodePlace = std::nullopt,
                                           .isThisDevice = !isLedger,
                                           .isReachable = !isLedger || isLinkUp}}};
+    found.sensitivity = sensitivity;
     if (hosts->object == TALLY)
     {
       // The merge object is hosted on both machines (Design/ActiveObjects.md, "The demonstrator").

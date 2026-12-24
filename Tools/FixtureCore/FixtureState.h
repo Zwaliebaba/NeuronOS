@@ -73,6 +73,7 @@ struct FixtureNames
   Crypto::Hash256 callerToken{}; // the edge device's, to invoke the merge object
   Crypto::Hash256 objectToken{}; // the merge object's, to invoke the central object
   std::optional<Crypto::Hash256> callerComponent;
+  Crypto::Hash256 appEpoch{}; // the epoch the app's one version is written in: wrapped for both machines and the recovery key
 };
 
 /// The records of each installation's object store, in the order they are appended.

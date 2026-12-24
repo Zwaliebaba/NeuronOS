@@ -17,4 +17,16 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeTime(_archive, _allowed.expiresAtNanoseconds);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AllowSpending>& _allowed) noexcept
+{
+  Describe(_archive, _allowed.who);
+  _archive.U8(_allowed.kind);
+  // 2 to 4 are a booking, a message and a payment (Encoding/Effect.h).
+  _archive.Require(_allowed.kind >= 2 && _allowed.kind <= 4, EncodingFault::UnknownNumber);
+  DescribeName(_archive, _allowed.destination);
+  _archive.U64(_allowed.costMicrocentsMax);
+  _archive.Require(_allowed.costMicrocentsMax != 0, EncodingFault::Contradiction);
+  DescribeTime(_archive, _allowed.expiresAtNanoseconds);
+}
+
 } // namespace Neuron::Encoding

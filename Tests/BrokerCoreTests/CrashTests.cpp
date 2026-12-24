@@ -86,7 +86,8 @@ struct TwoBrokers
                                        .evidence = Encoding::EvidencePolicy::Yours,
                                        .passedHandles = {},
                                        .values = {intent},
-                                       .kept = {{.name = Filled(intent), .bytes = {intent}}}},
+                                       .kept = {{.name = Filled(intent), .bytes = {intent}}},
+                                       .task = {}},
          .timeLeftNanoseconds = 20 * SECOND});
       asked.push_back(
         {.request = Encoding::CommitVersion{.object = house.starter,
@@ -240,7 +241,8 @@ public:
                                    .evidence = Encoding::EvidencePolicy::Yours,
                                    .passedHandles = {},
                                    .values = {1},
-                                   .kept = {}});
+                                   .kept = {},
+                                   .task = {}});
       Assert::IsTrue(answer.outcome == Outcome::Done, L"no session after a day");
       if (day == 0)
       {

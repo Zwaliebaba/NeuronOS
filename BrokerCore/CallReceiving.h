@@ -2,9 +2,10 @@
 //
 // A call that arrived from one of your devices, this one included (ADR-050; Design/Components.md, "What a call carries").
 // Its signature is checked before the call is read, everything it claims is checked before the runtime sees it, and what
-// comes back is checked before it leaves.
+// comes back is checked before it leaves. A call to the object of a task is served here, by the task's effects journal.
 #pragma once
 
+#include "BrokerCore/EffectsJournal.h"
 #include "BrokerCore/ServingParts.h"
 #include "Crypto/Hash256.h"
 #include "Encoding/AnswerRecord.h"
@@ -51,10 +52,13 @@ private:
                                                                           const Encoding::PeerCall& _arrived) noexcept;
   [[nodiscard]] std::expected<void, Refusal> Judge(Received& _received) const noexcept;
   void Serve(const std::shared_ptr<Received>& _received) noexcept;
+  /// A call to the object of a task, which no runtime serves: it goes to the task's effects journal (ADR-088).
+  void ServeTask(const std::shared_ptr<Received>& _received) noexcept;
   void Finish(const std::shared_ptr<Received>& _received, Encoding::BrokerToRuntimeAnswer&& _answer) noexcept;
   static void Refuse(const OnAnswer& _onAnswer, const Refused& _refused) noexcept;
 
   ServingParts& m_parts;
+  EffectsJournal m_journal;
 };
 
 } // namespace Neuron::BrokerCore

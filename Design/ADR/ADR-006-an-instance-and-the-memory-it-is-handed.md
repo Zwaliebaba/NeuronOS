@@ -12,7 +12,7 @@ components; what that changed here is marked.
 size its component declares, frame slots set aside at the start, and the functions the runtime
 calls. It does not say who provides the memory, what a machine's ceilings are held against, or
 what the program that embeds the runtime calls to make an instance run. `Runtime::Instance` had to
-answer all three, and the port, confinement and IPC that will sit on top of it are not built.
+answer all three, and the port, confinement and IPC that sit on top of it were not built then.
 
 ## Decision
 
@@ -20,10 +20,10 @@ answer all three, and the port, confinement and IPC that will sit on top of it a
   component declares, every byte zero, kept by the caller for as long as the instance lives. The
   runtime allocates none of it and writes the memory image at its start. AGENTS.md R16 already
   says an instance's memory reaches its process from the port as one region; this is the same
-  edge, with a test's `std::vector` standing where the port's pages will. A region of any other
-  size is refused, and the runtime does not check that the bytes are zero: that is the caller's
-  side of the contract, and checking it would touch every page of a memory that is meant to cost
-  only what the instance uses.
+  edge, with a test's `std::vector` standing where the port's pages do in the instance's program
+  ([ADR-058](ADR-058-the-instance-program.md)). A region of any other size is refused, and the
+  runtime does not check that the bytes are zero: that is the caller's side of the contract, and
+  checking it would touch every page of a memory that is meant to cost only what the instance uses.
 - **The frame slots are the runtime's, and are held against a ceiling the caller states.**
   `InstanceLimits::frameSlotCountMax` is the machine's ceiling
   ([Components.md](../Components.md#the-p-code-machine), Limits). A component that declares more is

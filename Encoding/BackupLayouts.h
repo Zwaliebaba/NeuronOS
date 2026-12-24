@@ -8,6 +8,7 @@
 
 #include "Encoding/BackupBook.h"
 #include "Encoding/BackupMessages.h"
+#include "Encoding/RecoveryKeyLocks.h"
 #include "Encoding/ServedMachines.h"
 #include "Encoding/ServiceLayouts.h"
 #include "Encoding/SharedLayouts.h"
@@ -20,9 +21,14 @@
 namespace Neuron::Encoding
 {
 
+template <> struct LastNumber<LockSecretKind>
+{
+  static constexpr LockSecretKind VALUE = LockSecretKind::StandIn;
+};
+
 template <> struct LastNumber<NodeItemKind>
 {
-  static constexpr NodeItemKind VALUE = NodeItemKind::Change;
+  static constexpr NodeItemKind VALUE = NodeItemKind::RecoveryKeyLocks;
 };
 
 template <> struct LastNumber<RecordVerdict>

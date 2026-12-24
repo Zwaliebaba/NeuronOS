@@ -315,6 +315,55 @@ public:
         static_cast<void>(seat.Look());
       }
   }
+
+  TEST_METHOD(TheBackupIsShownWithItsNodesAndWhatFailed)
+  {
+    Seat seat;
+    seat.Press("Your devices");
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Its backup").empty(), L"it is not known yet");
+    seat.workspace.backup = Views::ShownBackup{};
+    Assert::AreEqual(std::size_t{1}, ButtonsIn(seat.Look(), "Its backup").size(), L"on this device alone");
+    seat.Press("Its backup");
+    Assert::IsTrue(TextIn(seat.Look()).contains("No backup was ever made"));
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Back up now").empty(), L"there is nowhere for it to go");
+
+    Encoding::PeerAddress address{.ipv6 = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 10, 0, 0, 3}, .portNumber = 4300};
+    seat.workspace.backup->nodes = {{.node = Named(50), .role = Encoding::NodeRole::Backup, .address = address}};
+    seat.workspace.backup->standing = Encoding::BackupStanding::Done;
+    seat.workspace.backup->doneAtNanoseconds = 1'800'000'000'000'000'000;
+    std::string text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains("Last backup 2027-01-15 08:00 UTC"));
+    Assert::IsTrue(text.contains("At 10.0.0.3:4300"));
+    Assert::IsTrue(text.contains("No node keeps which backup was the latest"));
+    Assert::IsFalse(text.contains("The last backup failed"));
+    seat.Press("Back up now");
+    static_cast<void>(seat.Wanted<Views::BackUpNowWish>());
+    seat.Press("Stop using it …");
+    Assert::IsTrue(seat.Wanted<Views::ForgetNodeWish>().node == Named(50));
+
+    // What failed is said, and what there is from before stays.
+    seat.workspace.backup->standing = Encoding::BackupStanding::Failed;
+    std::vector<std::string> said;
+    for (std::uint8_t trouble = 2; trouble <= static_cast<std::uint8_t>(Encoding::BackupTrouble::Changing); ++trouble)
+    {
+      seat.workspace.backup->trouble = static_cast<Encoding::BackupTrouble>(trouble);
+      text = TextIn(seat.Look());
+      Assert::IsTrue(text.contains("The last backup failed") && text.contains("Last backup 2027-01-15"));
+      const std::string words(Views::TroubleWords(seat.workspace.backup->trouble));
+      Assert::IsTrue(!words.empty() && text.contains(words) && !std::ranges::contains(said, words));
+      said.push_back(words);
+    }
+    seat.workspace.backup->standing = Encoding::BackupStanding::Running;
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Back up now").empty(), L"one is on its way");
+  }
+
+  TEST_METHOD(AnAddressIsWrittenAsItIsTyped)
+  {
+    Encoding::PeerAddress address{.ipv6 = {0x20, 0x01, 0x0D, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10, 0x04}, .portNumber = 4400};
+    Assert::AreEqual(std::string("[2001:db8:0:0:0:0:0:1004]:4400"), Views::AddressWords(address));
+    address.ipv6 = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 192, 168, 0, 10};
+    Assert::AreEqual(std::string("192.168.0.10:4400"), Views::AddressWords(address));
+  }
 };
 
 } // namespace Neuron::ViewsTests

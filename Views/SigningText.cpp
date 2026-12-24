@@ -5,9 +5,11 @@
 #include "Encoding/Approval.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
+#include "Views/NameWords.h"
 
 #include <algorithm>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 namespace Neuron::Views
@@ -15,38 +17,203 @@ namespace Neuron::Views
 namespace
 {
 
-[[nodiscard]] std::string WithNumber(std::string_view _words, const Crypto::Hash256& _name) noexcept
+/// What goes on one page at most, so that a long name can be read whole, page after page.
+constexpr std::size_t LINE_LETTER_COUNT_MAX = 250;
+constexpr std::size_t WARNING_COUNT_MAX = 3;
+
+/// A thing that a question is about, or another one of its kind.
+struct Known
 {
-  return Filled("{}\n{}", {_words, LongWords(_name)});
+  Crypto::Hash256 thing{};
+  std::vector<std::string> names; // as they were given
+};
+
+/// How the things of one kind are spoken of.
+struct KindOfThing
+{
+  std::string_view one;     // "device"
+  std::string_view nameIs;  // "is called"
+  std::string_view unnamed; // "No name"
+};
+constexpr KindOfThing DEVICES{.one = "device", .nameIs = "is called", .unnamed = "A device without a name"};
+constexpr KindOfThing TASKS{.one = "task", .nameIs = "says", .unnamed = "A task without a goal"};
+constexpr KindOfThing OBJECTS{.one = "object", .nameIs = "is called", .unnamed = "An object without a name"};
+
+[[nodiscard]] std::string Quoted(std::string_view _name) noexcept
+{
+  return Filled("“{}”", {Unmistakable(_name)});
 }
 
-[[nodiscard]] std::string DeviceInFull(const ShownWorkspace& _workspace, const Crypto::Hash256& _device) noexcept
+/// Enough of a name to know which one is meant, where the thing's number stands beside it.
+[[nodiscard]] std::string QuotedStart(std::string_view _name) noexcept
 {
-  std::string words = DeviceWords(_workspace, _device);
-  if (const ShownDevice* device = FindDevice(_workspace, _device); device != nullptr && device->isThisDevice)
+  std::string_view start = _name.substr(0, PageOf(_name, 60));
+  if (start.size() == _name.size())
   {
-    words += " (this device)";
+    return Quoted(_name);
   }
-  return WithNumber(words, _device);
+  if (start.ends_with(' '))
+  {
+    start.remove_suffix(1);
+  }
+  return Quoted(start) + " and more";
 }
 
-[[nodiscard]] std::string TaskInFull(const ShownWorkspace& _workspace, const Crypto::Hash256& _task) noexcept
+void AddWarning(QuestionText& _text, std::string _words) noexcept
 {
-  const ShownTask* task = FindTask(_workspace, _task);
-  return WithNumber(task != nullptr ? Filled("“{}”", {TaskWords(*task)}) : "A task that is not in your workspace", _task);
+  _text.lines.push_back({.label = "Look twice", .text = std::move(_words), .isWarning = true});
 }
 
-[[nodiscard]] std::string ObjectInFull(const ShownWorkspace& _workspace, const Crypto::Hash256& _object) noexcept
+/// Says a thing with all its names, what it is and its number, and then which others have a name that looks like one of
+/// its own. `_others` may hold the thing itself, which is passed over.
+void AddThing(QuestionText& _text, std::string_view _label, const Known& _thing, std::string_view _what, const KindOfThing& _kind,
+              const std::vector<Known>& _others) noexcept
 {
+  std::string words;
+  for (const std::string& name : _thing.names)
+  {
+    words += Filled("{}{}", {words.empty() ? "" : ", ", Quoted(name)});
+  }
+  if (words.empty())
+  {
+    words = _kind.unnamed;
+  }
+  std::string_view left = words;
+  std::string_view label = _label;
+  for (std::size_t page = PageOf(left, LINE_LETTER_COUNT_MAX); page < left.size(); page = PageOf(left, LINE_LETTER_COUNT_MAX))
+  {
+    _text.lines.push_back({.label = std::string(label), .text = std::string(left.substr(0, page))});
+    left.remove_prefix(page);
+    label = "It goes on";
+  }
+  _text.lines.push_back({.label = std::string(label), .text = Filled("{}\n{}\n{}", {left, _what, LongWords(_thing.thing)})});
+
+  if (std::ranges::any_of(_thing.names, MixesAlphabets))
+  {
+    AddWarning(_text, "A word in this name has letters of two alphabets.");
+  }
+  std::size_t alikeCount = 0;
+  for (const Known& other : _others)
+  {
+    if (other.thing == _thing.thing)
+    {
+      continue;
+    }
+    const auto isLike = [&_thing](const std::string& _name)
+    {
+      const std::string trace = TraceOf(_name);
+      return std::ranges::any_of(_thing.names,
+                                 [&](const std::string& _own) { return _own == _name || (!trace.empty() && TraceOf(_own) == trace); });
+    };
+    const auto alike = std::ranges::find_if(other.names, isLike);
+    if (alike == other.names.end())
+    {
+      continue;
+    }
+    if (++alikeCount > WARNING_COUNT_MAX)
+    {
+      continue;
+    }
+    const bool isSame = std::ranges::contains(_thing.names, *alike);
+    AddWarning(_text, Filled(isSame ? "Another {} of yours {} the same: {}, {}" : "This is not the {} of yours that {} {}, {}",
+                             {_kind.one, _kind.nameIs, QuotedStart(*alike), ShortWords(other.thing)}));
+  }
+  if (alikeCount > WARNING_COUNT_MAX)
+  {
+    AddWarning(_text, Filled("{} more have a name that looks like it.", {std::to_string(alikeCount - WARNING_COUNT_MAX)}));
+  }
+}
+
+/// The things that names lead to: the devices, or everything else.
+[[nodiscard]] std::vector<Known> NamedThings(const ShownWorkspace& _workspace, bool _areDevices) noexcept
+{
+  std::vector<Known> things;
+  for (const ShownName& name : _workspace.names)
+  {
+    for (const Crypto::Hash256& target : name.targets)
+    {
+      if ((FindDevice(_workspace, target) != nullptr) != _areDevices)
+      {
+        continue;
+      }
+      const auto found = std::ranges::find(things, target, &Known::thing);
+      Known& thing = found != things.end() ? *found : things.emplace_back(Known{.thing = target, .names = {}});
+      thing.names.push_back(name.name);
+    }
+  }
+  return things;
+}
+
+[[nodiscard]] Known KnownAs(const ShownWorkspace& _workspace, const Crypto::Hash256& _thing) noexcept
+{
+  Known known{.thing = _thing, .names = {}};
+  for (const ShownName& name : _workspace.names)
+  {
+    if (std::ranges::contains(name.targets, _thing))
+    {
+      known.names.push_back(name.name);
+    }
+  }
+  return known;
+}
+
+[[nodiscard]] std::string_view RoleWords(Encoding::DeviceRole _role) noexcept
+{
+  switch (_role)
+  {
+  case Encoding::DeviceRole::Cache:
+    return "Device that keeps a part of your work";
+  case Encoding::DeviceRole::Node:
+    return "Node";
+  case Encoding::DeviceRole::Home:
+    break;
+  }
+  return "Device that keeps all your work";
+}
+
+void AddDevice(QuestionText& _text, std::string_view _label, const Crypto::Hash256& _device, const ShownWorkspace& _workspace) noexcept
+{
+  const ShownDevice* device = FindDevice(_workspace, _device);
+  const std::string what = device == nullptr ? std::string("Not one of the devices you know")
+                                             : Filled("{}{}{}", {RoleWords(device->role), device->isThisDevice ? ", this one" : "",
+                                                                 device->isRemoved     ? ", removed"
+                                                                 : device->isSuspended ? ", suspended"
+                                                                                       : ""});
+  AddThing(_text, _label, KnownAs(_workspace, _device), what, DEVICES, NamedThings(_workspace, true));
+}
+
+void AddTask(QuestionText& _text, const Crypto::Hash256& _task, const ShownWorkspace& _workspace) noexcept
+{
+  Known known{.thing = _task, .names = {}};
+  std::vector<Known> others;
+  for (const ShownTask& task : _workspace.tasks)
+  {
+    others.push_back({.thing = task.task, .names = task.goals});
+    if (task.task == _task)
+    {
+      known.names = task.goals;
+    }
+  }
+  const std::string_view what = FindTask(_workspace, _task) == nullptr ? "New: not in your workspace"
+                                : known.names.size() > 1               ? "Task, with goals that your devices wrote apart"
+                                                                       : "Task in your workspace";
+  AddThing(_text, "Task", known, what, TASKS, others);
+}
+
+void AddObject(QuestionText& _text, std::string_view _label, const Crypto::Hash256& _object, const ShownWorkspace& _workspace) noexcept
+{
+  // What it is and where it belongs. Nothing here knows since when: a change carries no time that can be believed.
+  std::string what = "New: in no task of yours";
   for (const ShownTask& task : _workspace.tasks)
   {
     if (const auto found = std::ranges::find(task.objects, _object, &ShownObject::object); found != task.objects.end())
     {
-      return WithNumber(ObjectWords(_workspace, *found), _object);
+      what = Filled("{} in {}", {KindWords(*found), task.goals.empty() ? Filled("a task without a goal, {}", {ShortWords(task.task)})
+                                                                       : QuotedStart(task.goals.front())});
+      break;
     }
   }
-  std::string names = NamesOf(_workspace, _object);
-  return WithNumber(names.empty() ? "An object that is not in your workspace" : std::move(names), _object);
+  AddThing(_text, _label, KnownAs(_workspace, _object), what, OBJECTS, NamedThings(_workspace, false));
 }
 
 [[nodiscard]] QuestionLine KeyLine(const Crypto::Hash256& _rootKey) noexcept
@@ -110,19 +277,24 @@ AcceptedWords(const std::variant<Encoding::AcceptNothing, Encoding::AcceptEveryt
   if (const auto* lift = std::get_if<Encoding::LiftSuspension>(&_event.body))
   {
     _text.title = "End the suspension of a device?";
-    _text.lines = {{.label = "Device", .text = DeviceInFull(_workspace, lift->device)},
-                   {.label = "Work it did meanwhile", .text = AcceptedWords(lift->accepted)}};
+    AddDevice(_text, "Device", lift->device, _workspace);
+    _text.lines.push_back({.label = "Work it did meanwhile", .text = AcceptedWords(lift->accepted)});
     _text.approveLabel = "End the suspension";
     return true;
   }
   if (const auto* remove = std::get_if<Encoding::RemoveDevice>(&_event.body))
   {
     _text.title = "Remove a device for good?";
-    _text.lines = {{.label = "Device", .text = DeviceInFull(_workspace, remove->device)},
-                   {.label = "What it signed counts", .text = Filled("Up to {}", {LinkWords(remove->cut)})},
-                   {.label = "What it decided",
-                    .text = remove->heir ? Filled("Is decided from now on by {}", {DeviceInFull(_workspace, remove->heir->device)})
-                                         : std::string("Is frozen until you name a device that takes over")}};
+    AddDevice(_text, "Device", remove->device, _workspace);
+    _text.lines.push_back({.label = "What it signed counts", .text = Filled("Up to {}", {LinkWords(remove->cut)})});
+    if (remove->heir)
+    {
+      AddDevice(_text, "What it decided is decided from now on by", remove->heir->device, _workspace);
+    }
+    else
+    {
+      _text.lines.push_back({.label = "What it decided", .text = "Is frozen until you name a device that takes over"});
+    }
     if (!remove->keeps.empty())
     {
       _text.lines.push_back({.label = "Suspensions it gave", .text = Filled("{} of them stay", {std::to_string(remove->keeps.size())})});
@@ -133,9 +305,9 @@ AcceptedWords(const std::variant<Encoding::AcceptNothing, Encoding::AcceptEveryt
   if (const auto* named = std::get_if<Encoding::NameHeir>(&_event.body))
   {
     _text.title = "Let a device take over from a removed one?";
-    _text.lines = {{.label = "Removed device", .text = DeviceInFull(_workspace, named->removedDevice)},
-                   {.label = "Taken over by", .text = DeviceInFull(_workspace, named->heir.device)},
-                   {.label = "From", .text = LinkWords(named->heir.start)}};
+    AddDevice(_text, "Removed device", named->removedDevice, _workspace);
+    AddDevice(_text, "Taken over by", named->heir.device, _workspace);
+    _text.lines.push_back({.label = "From", .text = LinkWords(named->heir.start)});
     _text.approveLabel = "Let it take over";
     return true;
   }
@@ -157,8 +329,8 @@ AcceptedWords(const std::variant<Encoding::AcceptNothing, Encoding::AcceptEveryt
   if (const auto* accept = std::get_if<Encoding::AcceptHeldWork>(&_event.body))
   {
     _text.title = "Accept work that was held for review?";
-    _text.lines = {{.label = "Device", .text = DeviceInFull(_workspace, accept->device)},
-                   {.label = "Its work counts", .text = Filled("Up to {}", {LinkWords(accept->last)})}};
+    AddDevice(_text, "Device", accept->device, _workspace);
+    _text.lines.push_back({.label = "Its work counts", .text = Filled("Up to {}", {LinkWords(accept->last)})});
     _text.approveLabel = "Accept it";
     return true;
   }
@@ -194,14 +366,14 @@ std::optional<QuestionText> TextOfApproval(std::span<const std::uint8_t> _approv
   }
   QuestionText text;
   text.isSigned = true;
-  text.lines.push_back({.label = "Task", .text = TaskInFull(_workspace, approval->task)});
+  AddTask(text, approval->task, _workspace);
   if (const auto* allow = std::get_if<Encoding::AllowHosting>(&approval->body))
   {
     text.title = "Let a node work on a sensitive task?";
-    text.lines.push_back({.label = "Node", .text = DeviceInFull(_workspace, allow->host)});
+    AddDevice(text, "Node", allow->host, _workspace);
     for (const Crypto::Hash256& object : allow->objects)
     {
-      text.lines.push_back({.label = "It may run and read", .text = ObjectInFull(_workspace, object)});
+      AddObject(text, "It may run and read", object, _workspace);
     }
     text.lines.push_back({.label = "Until", .text = TimeWords(allow->expiresAtNanoseconds)});
     text.approveLabel = "Allow it";
@@ -224,35 +396,53 @@ std::optional<QuestionText> TextOfApproval(std::span<const std::uint8_t> _approv
 
 QuestionText TextOfSuspension(const Encoding::AskSuspend& _request, const ShownWorkspace& _workspace) noexcept
 {
-  return {.title = "Suspend a device?",
-          .lines = {{.label = "Device", .text = DeviceInFull(_workspace, _request.device)},
-                    {.label = "This means",
-                     .text = "Your other devices stop syncing with it, and what it does from now on is held for review. Only a root "
-                             "key ends a suspension."}},
-          .approveLabel = "Suspend it",
-          .isSigned = false};
+  QuestionText text{.title = "Suspend a device?", .lines = {}, .approveLabel = "Suspend it", .isSigned = false};
+  AddDevice(text, "Device", _request.device, _workspace);
+  text.lines.push_back({.label = "This means",
+                        .text = "Your other devices stop syncing with it, and what it does from now on is held for review. Only a root "
+                                "key ends a suspension."});
+  return text;
 }
 
 QuestionText TextOfStop(const Encoding::StopHosting& _request, const ShownWorkspace& _workspace) noexcept
 {
-  return {.title = "Stop a device from running an object?",
-          .lines = {{.label = "Object", .text = ObjectInFull(_workspace, _request.object)},
-                    {.label = "Device", .text = DeviceInFull(_workspace, _request.host)},
-                    {.label = "This means",
-                     .text = "If you approved it together with other objects, the device stops running those too. To let it run them "
-                             "again takes a new approval."}},
-          .approveLabel = "Stop it",
-          .isSigned = false};
+  QuestionText text{.title = "Stop a device from running an object?", .lines = {}, .approveLabel = "Stop it", .isSigned = false};
+  AddObject(text, "Object", _request.object, _workspace);
+  AddDevice(text, "Device", _request.host, _workspace);
+  text.lines.push_back({.label = "This means",
+                        .text = "If you approved it together with other objects, the device stops running those too. To let it run them "
+                                "again takes a new approval."});
+  return text;
+}
+
+QuestionText TextOfForgetting(const Encoding::AskForgetNode& _request, const ShownWorkspace& _workspace) noexcept
+{
+  QuestionText text{.title = "Stop using a storage node?", .lines = {}, .approveLabel = "Stop using it", .isSigned = false};
+  const std::vector<ShownNode> nodes = _workspace.backup ? _workspace.backup->nodes : std::vector<ShownNode>{};
+  const auto node = std::ranges::find(nodes, _request.node, &ShownNode::node);
+  text.lines.push_back({.label = "Storage node", .text = LongWords(_request.node)});
+  if (node == nodes.end())
+  {
+    text.lines.push_back({.label = "Look twice", .text = "This device no longer has it on its list.", .isWarning = true});
+    return text;
+  }
+  text.lines.push_back({.label = "At", .text = AddressWords(node->address)});
+  text.lines.push_back({.label = "This means",
+                        .text = node->role == Encoding::NodeRole::Backup
+                                  ? "This device makes no backup until you give it another node. If you lose your devices, what "
+                                    "you do from now on is lost with them."
+                                  : "After a loss it can’t be told whether the backup you come back from is the latest one."});
+  text.lines.push_back({.label = "What it holds", .text = "Stays there, encrypted. Whoever runs the node can erase it, and you can’t."});
+  return text;
 }
 
 QuestionText TextOfMarking(const Encoding::MarkSensitive& _request, const ShownWorkspace& _workspace) noexcept
 {
-  return {.title = "Mark a task as sensitive?",
-          .lines = {{.label = "Task", .text = TaskInFull(_workspace, _request.task)},
-                    {.label = "This means",
-                     .text = "Nodes stop working on it unless you approve each one. What a node has read already, it has read."}},
-          .approveLabel = "Mark it sensitive",
-          .isSigned = false};
+  QuestionText text{.title = "Mark a task as sensitive?", .lines = {}, .approveLabel = "Mark it sensitive", .isSigned = false};
+  AddTask(text, _request.task, _workspace);
+  text.lines.push_back(
+    {.label = "This means", .text = "Nodes stop working on it unless you approve each one. What a node has read already, it has read."});
+  return text;
 }
 
 } // namespace Neuron::Views

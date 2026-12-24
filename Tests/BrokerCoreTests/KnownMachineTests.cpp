@@ -279,7 +279,9 @@ public:
   {
     using BrokerCore::IsTaken;
     using BrokerCore::Standing;
-    const std::vector<Encoding::PeerRequest> ofDevices{Encoding::PeerCall{}, Encoding::PeerSync{}, Encoding::PeerKeyAsk{}};
+    // Where the others were seen is the last (ADR-140): between accepted devices, and nobody else.
+    const std::vector<Encoding::PeerRequest> ofDevices{Encoding::PeerCall{}, Encoding::PeerSync{}, Encoding::PeerKeyAsk{},
+                                                       Encoding::PeerAddresses{}};
     // What a machine that asks to join sends is taken in a pairing alone (Tests/BrokerCoreTests/JoinTests.cpp).
     const std::vector<Encoding::PeerRequest> ofAPairing{Encoding::PairingCommit{}, Encoding::PairingOpen{}, Encoding::PairingFetch{}};
     // Key events that a device hands another are the seventh (Tests/BrokerCoreTests/LiftTests.cpp).

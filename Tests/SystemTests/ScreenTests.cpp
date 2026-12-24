@@ -5,12 +5,22 @@
 #include "pch.h"
 #include "CppUnitTest.h"
 
+#include "BrokerCore/MachineSigner.h"
+#include "Crypto/KeyWrap.h"
+#include "Crypto/SigningKey.h"
 #include "Drawing/DrawList.h"
+#include "Encoding/BackupBook.h"
+#include "Encoding/DeviceKeys.h"
 #include "Encoding/RuntimeScreenCalls.h"
+#include "Encoding/ServedMachines.h"
+#include "Encoding/StoreRecord.h"
 #include "Platform/Input.h"
 #include "ScreenCore/ShownPicture.h"
 #include "Tests/SystemTests/SimulatedPair.h"
+#include "Tools/FixtureCore/FixtureKeys.h"
 #include "Tools/FixtureCore/OwnerBox.h"
+#include "WorkspaceCore/Entries.h"
+#include "WorkspaceCore/Machines.h"
 
 #include <algorithm>
 #include <array>
@@ -21,6 +31,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using Microsoft::VisualStudio::CppUnitTestFramework::Assert;
@@ -137,6 +148,79 @@ const FixtureCore::FixtureState& WithImpostor()
   return STATE;
 }
 
+// ── A storage node ──
+
+/// What there is, or a test that fails.
+template <class Result> [[nodiscard]] auto Held(Result _result)
+{
+  if (!_result.has_value())
+  {
+    Assert::Fail(L"there is nothing here");
+  }
+  return *std::move(_result);
+}
+
+[[nodiscard]] std::vector<std::uint8_t> KeptByTheBroker(std::vector<std::pair<Crypto::Hash256, std::vector<std::uint8_t>>> _values)
+{
+  Encoding::StoreCommit commit;
+  for (auto& [name, value] : _values)
+  {
+    commit.entries.emplace_back(
+      Encoding::KeptValueEntry{.service = Encoding::KeepingService::Broker, .name = name, .value = std::move(value)});
+  }
+  return Held(Encoding::WriteStoreRecord(commit));
+}
+
+/// The keys of the third machine. THEY ARE NO SECRET.
+[[nodiscard]] Encoding::MachineKeys NodeKeys()
+{
+  Encoding::MachineKeys keys;
+  keys.signingKeys.emplace_back(static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519),
+                                FixtureCore::FixtureSecret(1, "a storage node signs"));
+  keys.unwrappingKeys.emplace_back(Crypto::WRAP_ALGORITHM_XWING, FixtureCore::FixtureSecret(1, "a storage node unwraps"));
+  return keys;
+}
+
+/// What the center's broker keeps once its person has named the third machine for the backup. Nothing on the screen can
+/// name a node yet.
+const FixtureCore::FixtureState& WithNamedNode()
+{
+  static const FixtureCore::FixtureState STATE = []
+  {
+    FixtureCore::FixtureState state = Fixture();
+    const auto node = BrokerCore::MachineSigner::Open(NodeKeys());
+    Assert::IsTrue(node != nullptr);
+    Encoding::PeerAddress address{.ipv6 = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 10, 0, 0, 3}, .portNumber = 4300};
+    Encoding::BackupBook book;
+    book.nodes.push_back({.keys = node->Group(), .address = address, .role = Encoding::NodeRole::Backup});
+    state.centerRecords.push_back(KeptByTheBroker({{Encoding::KEPT_BACKUP_BOOK, Held(Encoding::WriteBackupBook(book))}}));
+    return state;
+  }();
+  return STATE;
+}
+
+[[nodiscard]] Encoding::KeyGroup CenterKeys()
+{
+  const Crypto::SigningKey key(FixtureCore::FixtureSecret(1, "center device key"));
+  const Crypto::PublicKeyView view = key.PublicKey();
+  Encoding::KeyGroup group;
+  group.keys.push_back({.algorithm = static_cast<std::uint32_t>(view.algorithm), .bytes = {view.bytes.begin(), view.bytes.end()}});
+  return group;
+}
+
+/// The third machine's store once whoever runs it has put the center on its list.
+[[nodiscard]] std::vector<std::vector<std::uint8_t>> ServingTheCenter()
+{
+  Encoding::ServedMachines served;
+  served.machines.push_back({.keys = CenterKeys(),
+                             .holding = Fixture().names.identity,
+                             .right = Encoding::MachineRight::Store,
+                             .roomBytes = std::uint64_t{64} << 20u,
+                             .untilNanoseconds = 0});
+  return {KeptByTheBroker({{Encoding::KEPT_MACHINE_KEYS, Held(Encoding::WriteMachineKeys(NodeKeys()))},
+                           {Encoding::KEPT_SERVED_MACHINES, Held(Encoding::WriteServedMachines(served))}})};
+}
+
 /// Windows that hold a whole task. Which of its objects comes first follows from their names, and those from the apps'
 /// code, so in a lower window it would depend on them what is seen without scrolling.
 SimulatedPlatform::SimulationSettings WithTallWindows()
@@ -192,6 +276,18 @@ struct Desk
     {
       pair.LaunchWithScreen(side);
     }
+  }
+  struct WithStorageNode
+  {
+  };
+  /// Someone at the center, whose backup goes to the third machine. That one is not started yet.
+  Desk(std::uint64_t _seed, WithStorageNode /*unused*/)
+    : keys(1),
+      pair(_seed, WithTallWindows(), WithNamedNode(), &keys)
+  {
+    pair.WriteRecords(Side::Newcomer, ServingTheCenter());
+    pair.LaunchWithScreen(Side::Center);
+    pair.Launch(Side::Edge);
   }
   explicit Desk(std::uint64_t _seed)
     : keys(1),
@@ -361,6 +457,24 @@ public:
     desk.Await(Side::Center, "Open it again");
     desk.CreateTask(Side::Edge, "Paint the fence");
     desk.Await(Side::Center, "Paint the fence");
+  }
+
+  TEST_METHOD(TheFirstWorkspaceComesWithOneDescriptionOfTheMachines)
+  {
+    Desk desk(14);
+    desk.CreateTask(Side::Center, "Book a trip to Lisbon");
+    desk.Await(Side::Edge, "Book a trip to Lisbon");
+    // Neither a second thing in the workspace nor another device makes a second one.
+    desk.CreateTask(Side::Edge, "Paint the fence");
+    desk.Await(Side::Center, "Paint the fence");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    const auto workspaces = desk.pair.ObjectsOfType(Side::Center, WorkspaceCore::WORKSPACE_OBJECT_TYPE);
+    const auto machines = desk.pair.ObjectsOfType(Side::Center, WorkspaceCore::MACHINES_OBJECT_TYPE);
+    Assert::AreEqual(std::size_t{1}, workspaces.size(), L"there is one workspace");
+    Assert::AreEqual(std::size_t{1}, machines.size(), L"and one description of the machines");
+    // The content is sealed, so what lists it is counted: two tasks, and the description.
+    Assert::AreEqual(std::size_t{3}, desk.pair.WritesOf(Side::Center, *workspaces.begin()).size(), L"the workspace lists all three");
+    Assert::IsTrue(desk.pair.ObjectsOfType(Side::Edge, WorkspaceCore::MACHINES_OBJECT_TYPE) == machines, L"the other device has the same");
   }
 
   TEST_METHOD(ANameGivenApartIsShownWithBothItsThingsUntilOneIsChosen)
@@ -549,6 +663,38 @@ public:
     Assert::IsTrue(desk.pair.HasSaid(Side::Edge, "impostor: closed"));
     Assert::IsTrue(desk.pair.HasSaid(Side::Edge, "program 1 did not run to its end"), L"it goes on after it was closed");
     Assert::IsFalse(desk.Sees(Side::Edge, "Allow it", ScreenLayer::App), L"a closed app shows something");
+  }
+
+  TEST_METHOD(TheBackupIsMadeFromTheScreenAndItsNodeIsDropped)
+  {
+    Desk desk(11, Desk::WithStorageNode{});
+    // The list on the left grows, and what is under it moves, until everything there is was read.
+    desk.Await(Side::Center, "Runs on");
+    desk.Press(Side::Center, "Your devices");
+    desk.Await(Side::Center, "No backup was ever made");
+    desk.Press(Side::Center, "Its backup");
+    // The node is off.
+    desk.Press(Side::Center, "Back up now");
+    desk.Await(Side::Center, "The last backup failed");
+    desk.Await(Side::Center, "did not answer");
+    // It is switched on, and what is on it is the first backup.
+    desk.pair.Launch(Side::Newcomer);
+    desk.pair.Simulation().RunFor(20 * SECOND);
+    desk.Press(Side::Center, "Back up now");
+    desk.Await(Side::Center, "Last backup 2027-01-15");
+    desk.AwaitGone(Side::Center, "The last backup failed");
+
+    // No is no.
+    desk.Press(Side::Center, "Stop using it …");
+    desk.Await(Side::Center, "Stop using a storage node?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Not now");
+    desk.AwaitGone(Side::Center, "Not now", ScreenLayer::Request);
+    Assert::IsTrue(desk.Sees(Side::Center, "At 10.0.0.3:4300"));
+    desk.Press(Side::Center, "Stop using it …");
+    desk.Await(Side::Center, "Stop using a storage node?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Stop using it");
+    desk.Await(Side::Center, "This device has no storage node");
+    Assert::IsFalse(desk.Sees(Side::Center, "Back up now"));
   }
 
   TEST_METHOD(TheScreenComesBackWhenItsProcessEndsAndTheRuntimeShowsItAgain)
