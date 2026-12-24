@@ -7,6 +7,7 @@
 #include "Crypto/HashKind.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/Keys.h"
+#include "Encoding/RegionName.h"
 #include "Encoding/SigningChain.h"
 
 #include <cstddef>
@@ -64,6 +65,11 @@ inline constexpr std::uint64_t HOUR_NANOSECONDS = 3'600'000'000'000u;
 [[nodiscard]] inline Encoding::ItemLink Link(std::uint64_t _number, std::uint8_t _fill)
 {
   return {.number = _number, .hash = Name(_fill)};
+}
+
+[[nodiscard]] inline Encoding::RegionName Region(std::string_view _name)
+{
+  return {_name.begin(), _name.end()};
 }
 
 [[nodiscard]] inline std::uint8_t HexDigit(char _digit)

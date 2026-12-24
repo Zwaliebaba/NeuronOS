@@ -27,6 +27,8 @@
 #include "Encoding/Manifest.h"
 #include "Encoding/NodeCalls.h"
 #include "Encoding/NodeRecord.h"
+#include "Encoding/OutsideDesk.h"
+#include "Encoding/OutsideMessages.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
@@ -37,6 +39,7 @@
 #include "Encoding/DeviceScreen.h"
 #include "Encoding/StartedPrograms.h"
 #include "Encoding/StoreRecord.h"
+#include "Encoding/TaskRegions.h"
 #include "Encoding/TaskRequests.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
@@ -356,6 +359,29 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_JOURNAL_ENDED, JOURNAL_ENTRY},
   Sample{SAMPLE_SPENDING_TOTAL, ReadAndWrite<Encoding::ReadSpendingTotal, Encoding::WriteSpendingTotal>},
   Sample{SAMPLE_JOURNAL_START, ReadAndWrite<Encoding::ReadJournalStart, Encoding::WriteJournalStart>},
+  Sample{SAMPLE_QUESTION_OF_DATA, ReadAndWrite<Encoding::ReadOutsideQuestion, Encoding::WriteOutsideQuestion>},
+  Sample{SAMPLE_QUESTION_OF_AN_EFFECT, ReadAndWrite<Encoding::ReadOutsideQuestion, Encoding::WriteOutsideQuestion>},
+  Sample{SAMPLE_QUESTION_OF_A_LOOK_UP, ReadAndWrite<Encoding::ReadOutsideQuestion, Encoding::WriteOutsideQuestion>},
+  Sample{SAMPLE_STATEMENT_OF_A_RUN, ReadAndWrite<Encoding::ReadOutsideStatement, Encoding::WriteOutsideStatement>},
+  Sample{SAMPLE_STATEMENT_OF_AN_EFFECT, ReadAndWrite<Encoding::ReadOutsideStatement, Encoding::WriteOutsideStatement>},
+  Sample{SAMPLE_RUN_TERMS, ReadAndWrite<Encoding::ReadRunTerms, Encoding::WriteRunTerms>},
+  Sample{SAMPLE_KNOW_MACHINE, ReadAndWrite<Encoding::ReadOutsideRequest, Encoding::WriteOutsideRequest>},
+  Sample{SAMPLE_FORGET_MACHINE, ReadAndWrite<Encoding::ReadOutsideRequest, Encoding::WriteOutsideRequest>},
+  Sample{SAMPLE_ASK_MACHINES, ReadAndWrite<Encoding::ReadOutsideRequest, Encoding::WriteOutsideRequest>},
+  Sample{SAMPLE_LIMIT_REGIONS, ReadAndWrite<Encoding::ReadOutsideRequest, Encoding::WriteOutsideRequest>},
+  Sample{SAMPLE_ASK_TASK_REGIONS, ReadAndWrite<Encoding::ReadOutsideRequest, Encoding::WriteOutsideRequest>},
+  Sample{SAMPLE_MACHINE_IS_KNOWN, ReadAndWrite<Encoding::ReadOutsideResult, Encoding::WriteOutsideResult>},
+  Sample{SAMPLE_MACHINE_IS_FORGOTTEN, ReadAndWrite<Encoding::ReadOutsideResult, Encoding::WriteOutsideResult>},
+  Sample{SAMPLE_MACHINES_ARE, ReadAndWrite<Encoding::ReadOutsideResult, Encoding::WriteOutsideResult>},
+  Sample{SAMPLE_TASK_REGIONS_ARE, ReadAndWrite<Encoding::ReadOutsideResult, Encoding::WriteOutsideResult>},
+  Sample{SAMPLE_TASK_GOES_NOWHERE, ReadAndWrite<Encoding::ReadOutsideResult, Encoding::WriteOutsideResult>},
+  Sample{SAMPLE_TASK_REGIONS, ReadAndWrite<Encoding::ReadTaskRegions, Encoding::WriteTaskRegions>},
+  Sample{SAMPLE_TASK_REGIONS_NO_MORE, ReadAndWrite<Encoding::ReadTaskRegions, Encoding::WriteTaskRegions>},
+  Sample{SAMPLE_MACHINES_OUTSIDE, ReadAndWrite<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>},
+  Sample{SAMPLE_OUTSIDE_DO, PEER_REQUEST},
+  Sample{SAMPLE_OUTSIDE_FIND, PEER_REQUEST},
+  Sample{SAMPLE_OUTSIDE_DONE, PEER_ANSWER},
+  Sample{SAMPLE_OUTSIDE_FOUND, PEER_ANSWER},
 };
 
 } // namespace

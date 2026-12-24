@@ -87,7 +87,11 @@ enum class ServiceDetail : std::uint32_t
   NodeHasOtherUse =
     267, // it is this device's node for the other use already: a backup and its checkpoint on one machine check nothing (ADR-131)
   DeviceWasRemoved = 268, // at a node: the log it holds of that identity names these keys as a removed device's (ADR-131)
-  ServesMachines = 269    // a machine that stores for others does not become a device until it serves nobody (ADR-131)
+  ServesMachines = 269,   // a machine that stores for others does not become a device until it serves nobody (ADR-131)
+  EvidenceFails = 274,    // the evidence of a machine that is not yours is missing, doesn't hold, or falls short of the policy (ADR-092)
+  ResultDiffers = 275,    // the component was run again here on what the result is said to rest on, and gave something else (ADR-092)
+  RegionNotAllowed = 276, // the task is limited to regions, and this is none of them (ADR-093)
+  AnsweredItself = 277 // with a result: it rests on answers that the machine gave the component itself, and nobody checked those (ADR-092)
 };
 
 /// How a call was answered. The outcome is one of the fixed ones and is about what the call asked for

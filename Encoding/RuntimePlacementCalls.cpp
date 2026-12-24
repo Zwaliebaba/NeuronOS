@@ -33,13 +33,6 @@ template <> struct LastNumber<PlacementConstraint>
   static constexpr PlacementConstraint VALUE = PlacementConstraint::Capabilities;
 };
 
-bool IsRegionName(std::span<const std::uint8_t> _name) noexcept
-{
-  return !_name.empty() && _name.size() <= REGION_NAME_BYTES_MAX &&
-         std::ranges::all_of(_name, [](std::uint8_t _byte)
-                             { return (_byte >= 'a' && _byte <= 'z') || (_byte >= '0' && _byte <= '9') || _byte == '-'; });
-}
-
 namespace
 {
 
@@ -55,12 +48,6 @@ void DescribeNumbers(Archive& _archive, Numbers& _numbers, std::size_t _minCount
                   _archive.Require(previous < static_cast<std::uint8_t>(_number), EncodingFault::NotInOrder);
                   previous = static_cast<std::uint8_t>(_number);
                 });
-}
-
-template <class Archive> void DescribeRegion(Archive& _archive, typename Archive::template Field<RegionName>& _region) noexcept
-{
-  _archive.Bytes(_region, 1, REGION_NAME_BYTES_MAX);
-  _archive.Require(IsRegionName(_region), EncodingFault::UnknownNumber);
 }
 
 template <class Archive> void DescribeUpTo(Archive& _archive, typename Archive::template Field<std::uint16_t>& _number) noexcept
@@ -105,14 +92,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   _archive.Enumerated(_needs.isSensitive);
   _archive.Enumerated(_needs.isRegionLimited);
-  RegionName previous;
-  _archive.List(_needs.regions, 0, REGIONS_MAX,
-                [&_archive, &previous](auto& _region)
-                {
-                  DescribeRegion(_archive, _region);
-                  _archive.Require(previous < _region, EncodingFault::NotInOrder);
-                  previous = _region;
-                });
+  DescribeRegions(_archive, _needs.regions, 0);
   _archive.Require(_needs.regions.empty() == (_needs.isRegionLimited != Fact::Yes), EncodingFault::Contradiction);
   DescribeNumbers(_archive, _needs.hardware, 0, HARDWARE_KINDS_MAX);
   _archive.U64(_needs.memoryBytes);

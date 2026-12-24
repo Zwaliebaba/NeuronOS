@@ -114,6 +114,10 @@ public:
     using Encoding::ChangeVerdict;
     RequireAnswer(SAMPLE_HOSTS_FOUND,
                   Done<Answer>(Encoding::HostsFound{.hosts = TwoHosts(), .sensitivity = Encoding::TaskSensitivity::Sensitive}));
+    RequireAnswer(SAMPLE_HOSTS_FOUND_IN_REGIONS,
+                  Done<Answer>(Encoding::HostsFound{.hosts = {},
+                                                    .sensitivity = Encoding::TaskSensitivity::NotSensitive,
+                                                    .limit = {.isLimited = true, .regions = {Region("eu-north"), Region("eu-west")}}}));
     RequireAnswer(SAMPLE_CAPABILITIES_FOUND,
                   Done<Answer>(Encoding::CapabilitiesFound{.view = 6, .capabilities = {Granted(), GrantedUntil()}}));
     RequireAnswer(SAMPLE_CAPABILITY_CHECKED, Done<Answer>(Encoding::CapabilityChecked{.view = 6, .granted = GrantedUntil()}));
@@ -163,7 +167,21 @@ public:
     RequireFault(EncodingFault::Contradiction, Encoding::WriteBrokerToRuntime(lookUp));
     RequireSample(SAMPLE_VIEW_CHANGED, Encoding::BrokerToRuntime{Encoding::ViewChanged{.view = 7}}, Encoding::WriteBrokerToRuntime,
                   Encoding::ReadBrokerToRuntime);
+    const Encoding::CheckResult check{
+      .component = {0x51, 0x52},
+      .interfaceHash = Name(0x71),
+      .operation = 5,
+      .values = SomeValues(),
+      .answers = {{.interfaceHash = Name(0x74), .operation = 6, .values = {1}, .outcome = Outcome::Done, .detail = 0, .results = {2}}},
+      .outcome = Outcome::Rejected,
+      .detail = 256,
+      .result = {3}};
+    RequireSample(SAMPLE_CHECK_RESULT, Encoding::BrokerToRuntime{check}, Encoding::WriteBrokerToRuntime, Encoding::ReadBrokerToRuntime);
     using Answer = Encoding::BrokerToRuntimeAnswer;
+    RequireSample(SAMPLE_RESULT_IS_SAME, Done<Answer>(Encoding::ResultChecked{.isSame = true}), Encoding::WriteBrokerToRuntimeAnswer,
+                  Encoding::ReadBrokerToRuntimeAnswer);
+    RequireSample(SAMPLE_RESULT_DIFFERS, Done<Answer>(Encoding::ResultChecked{.isSame = false}), Encoding::WriteBrokerToRuntimeAnswer,
+                  Encoding::ReadBrokerToRuntimeAnswer);
     RequireSample(SAMPLE_CALL_SERVED,
                   Done<Answer>(Encoding::CallServed{.isWorkOwed = false, .handles = {DelegatedCapability()}, .values = SomeValues()}),
                   Encoding::WriteBrokerToRuntimeAnswer, Encoding::ReadBrokerToRuntimeAnswer);

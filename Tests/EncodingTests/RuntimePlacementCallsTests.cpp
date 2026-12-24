@@ -21,11 +21,6 @@ using Encoding::HardwareKind;
 using Encoding::PlacementConstraint;
 using Encoding::PlacementReason;
 
-[[nodiscard]] Encoding::RegionName Region(std::string_view _name)
-{
-  return {_name.begin(), _name.end()};
-}
-
 /// This device, of which nothing was measured.
 [[nodiscard]] Encoding::PlacementCandidate ThisDevice()
 {

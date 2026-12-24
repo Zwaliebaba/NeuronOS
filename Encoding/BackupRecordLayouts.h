@@ -10,6 +10,7 @@
 #include "Encoding/HostingDecision.h"
 #include "Encoding/ServiceLayouts.h"
 #include "Encoding/SharedLayouts.h"
+#include "Encoding/TaskRegions.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 
@@ -23,11 +24,12 @@ namespace Neuron::Encoding
 
 /// The largest credential of any kind.
 inline constexpr std::size_t BACKED_CREDENTIAL_BYTES_MAX =
-  std::max({WORKING_KEY_CERTIFICATE_BYTES_MAX, TOKEN_BYTES_MAX, HOSTING_DECISION_BYTES_MAX});
+  std::max({WORKING_KEY_CERTIFICATE_BYTES_MAX, TOKEN_BYTES_MAX, HOSTING_DECISION_BYTES_MAX, TASK_REGIONS_BYTES_MAX});
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackedCredential>& _credential) noexcept
 {
   _archive.Enumerated(_credential.credential.kind);
+  _archive.Require(IsCredentialKind(_credential.credential.kind), EncodingFault::UnknownNumber);
   DescribeRecordBytes(_archive, _credential.credential.item, BACKED_CREDENTIAL_BYTES_MAX);
   DescribeRecordBytes(_archive, _credential.credential.signatures, SIGNATURE_RECORD_BYTES_MAX);
 }

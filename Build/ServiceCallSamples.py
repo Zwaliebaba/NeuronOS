@@ -122,7 +122,8 @@ def runtime_and_broker():
       "CreateTask": request(11, u8(2) + name(0x11) + u32(3) + NO + NO + listed([])),
     },
     ("RuntimeToBroker", True): {
-      "HostsFound": done(1, listed(HOSTS) + u8(3)),
+      "HostsFound": done(1, listed(HOSTS) + u8(3) + NO + listed([])),
+      "HostsFoundInRegions": done(1, listed([]) + u8(2) + YES + listed([sized(b"eu-north"), sized(b"eu-west")])),
       "CapabilitiesFound": done(2, u64(6) + listed([GRANTED, GRANTED_UNTIL])),
       "CapabilityChecked": done(3, u64(6) + GRANTED_UNTIL),
       "CapabilityRefused": refused(REJECTED, CAPABILITY_REVOKED),
@@ -142,10 +143,15 @@ def runtime_and_broker():
                            + VALUES),
       "ServeLookUp": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + LOOK_UP + u8(1) + name(0x78) + NO + listed([]) + VALUES),
       "ViewChanged": request(2, u64(7)),
+      "CheckResult": request(3, sized(b"\x51\x52") + name(0x71) + u32(5) + VALUES
+                             + listed([name(0x74) + u32(6) + sized(b"\x01") + u8(DONE) + u32(0) + sized(b"\x02")])
+                             + u8(REJECTED) + u32(256) + sized(b"\x03")),
     },
     ("BrokerToRuntime", True): {
       "CallServed": done(1, NO + listed([DELEGATED]) + VALUES),
       "ViewTaken": done(2),
+      "ResultIsSame": done(3, YES),
+      "ResultDiffers": done(3, NO),
     },
   }
 

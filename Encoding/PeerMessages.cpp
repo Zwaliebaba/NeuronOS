@@ -155,6 +155,28 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 
 template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<IntroductionOpened>& /*_opened*/) noexcept {}
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<OutsideDo>& _asked) noexcept
+{
+  _archive.Bytes(_asked.question, 1, OUTSIDE_QUESTION_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<OutsideFind>& _asked) noexcept
+{
+  _archive.Bytes(_asked.question, 1, OUTSIDE_QUESTION_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<OutsideDone>& _answer) noexcept
+{
+  _archive.Bytes(_answer.statement, 1, OUTSIDE_STATEMENT_BYTES_MAX);
+  _archive.Bytes(_answer.signatures, 1, SIGNATURE_RECORD_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<OutsideFound>& _answer) noexcept
+{
+  _archive.Bytes(_answer.statement, 1, OUTSIDE_STATEMENT_BYTES_MAX);
+  _archive.Bytes(_answer.signatures, 1, SIGNATURE_RECORD_BYTES_MAX);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PeerRequest>& _request) noexcept
 {
   DescribeChoice(_archive, _request);
