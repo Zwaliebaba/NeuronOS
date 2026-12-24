@@ -1,7 +1,7 @@
 # ADR-106 — The screen's process
 
 **Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-23
-(package P37).
+(package P37). One point is decided by the owner, 2026-12-24: closing the window stops the whole installation.
 
 ## Context
 
