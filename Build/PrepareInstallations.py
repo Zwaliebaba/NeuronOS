@@ -10,7 +10,7 @@ script that runs a machine's part. It is copied whole to the other machine, whic
                                                       keyboard, from two copies of the zip; takes an administrator
   python Build\\PrepareInstallations.py --arm64       also TwoMachines-arm64.zip, the same installations with ARM64
                                                       programs, for an ARM64 machine. It needs them built:
-                                                      msbuild NeuronCore.slnx "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Tools\\Fixture;Tools\\StandIn" /p:Configuration=Debug /p:Platform=ARM64
+                                                      msbuild NeuronCore.slnx "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Tools\\Fixture;Tools\\StandIn;Tools\\SigningRuntime" /p:Configuration=Debug /p:Platform=ARM64
 
 EVERY KEY IN THE PACKAGE IS PUBLIC, and a Debug build may be copied only to machines of your own, to test it.
 

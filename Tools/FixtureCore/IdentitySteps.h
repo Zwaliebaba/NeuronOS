@@ -30,7 +30,6 @@ enum class IdentityStep : std::uint8_t
 /// input the broker has not given yet: `Submit` with nothing prepared, `Check` while the broker has not done what was
 /// asked or has refused it.
 [[nodiscard]] std::expected<bool, FixtureFault> RunIdentityStep(Platform::Port& _port, IdentityStep _step, FixtureSeed _seed,
-                                                                const Crypto::Hash256& _device,
-                                                                std::uint64_t _timeoutNanoseconds) noexcept;
+                                                                const Crypto::Hash256& _device, std::uint64_t _timeoutNanoseconds) noexcept;
 
 } // namespace Neuron::FixtureCore

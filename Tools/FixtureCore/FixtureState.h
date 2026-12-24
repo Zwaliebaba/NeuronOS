@@ -101,7 +101,7 @@ struct JoinedGrantInput
   Crypto::Hash256 task{};
   Crypto::Hash256 app{};
   Crypto::Hash256 mergeObject{};
-  Crypto::Hash256 device{};        // the one that joined
+  Crypto::Hash256 device{}; // the one that joined
   std::uint64_t issuedAtNanoseconds = 0;
 };
 

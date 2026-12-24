@@ -66,8 +66,8 @@ std::expected<bool, FixtureFault> RunIdentityStep(Platform::Port& _port, Identit
     request = Encoding::AskSuspend{.device = _device};
     break;
   case IdentityStep::PrepareLift:
-    request = Encoding::AskPrepare{.rootKey = *rootKey,
-                                   .wish = Encoding::LiftWish{.device = _device, .accepted = Encoding::AcceptNothing{}}};
+    request =
+      Encoding::AskPrepare{.rootKey = *rootKey, .wish = Encoding::LiftWish{.device = _device, .accepted = Encoding::AcceptNothing{}}};
     break;
   case IdentityStep::PrepareRemove:
     request = Encoding::AskPrepare{.rootKey = *rootKey, .wish = Encoding::RemoveWish{.device = _device, .isInherited = true, .keeps = {}}};

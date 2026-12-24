@@ -76,6 +76,15 @@ std::expected<FixtureOptions, std::string_view> ReadFixtureOptions(std::string_v
     {
       return std::unexpected("a double quote is not closed, or something follows it at once");
     }
+    if (option == "--alone")
+    {
+      if (options.isAlone)
+      {
+        return std::unexpected("there is an option that is unknown, or given twice");
+      }
+      options.isAlone = true;
+      continue;
+    }
     if (option == "--both-ways")
     {
       if (options.isBothWays)
@@ -113,12 +122,16 @@ std::expected<FixtureOptions, std::string_view> ReadFixtureOptions(std::string_v
     }
     *path = value;
   }
-  if (!seed || options.centerFolder.empty() || options.edgeFolder.empty() || options.mergeComponent.empty() ||
+  if (options.isAlone && !options.edgeFolder.empty())
+  {
+    return std::unexpected("--alone makes the center alone, and takes no --edge");
+  }
+  if (!seed || options.centerFolder.empty() || (options.edgeFolder.empty() && !options.isAlone) || options.mergeComponent.empty() ||
       options.centralComponent.empty())
   {
-    return std::unexpected("--seed, --center, --edge, --merge and --central are needed");
+    return std::unexpected("--seed, --center, --edge (or --alone), --merge and --central are needed");
   }
-  if (options.centerFolder == options.edgeFolder)
+  if (!options.isAlone && options.centerFolder == options.edgeFolder)
   {
     return std::unexpected("--center and --edge are two folders");
   }
@@ -199,12 +212,22 @@ namespace
   return _text == "check" ? std::optional(IdentityStep::Check) : std::nullopt;
 }
 
+[[nodiscard]] std::optional<JoinedStep> ReadJoinedStep(std::string_view _text) noexcept
+{
+  if (_text == "grant")
+  {
+    return JoinedStep::Grant;
+  }
+  return _text == "start" ? std::optional(JoinedStep::StartCaller) : std::nullopt;
+}
+
 } // namespace
 
 bool IsStandInCommandLine(std::string_view _commandLine) noexcept
 {
   SkipSpaces(_commandLine);
-  return _commandLine.starts_with("--stand-in ") || _commandLine.starts_with("--changes ") || _commandLine.starts_with("--identity ");
+  return _commandLine.starts_with("--stand-in ") || _commandLine.starts_with("--changes ") || _commandLine.starts_with("--identity ") ||
+         _commandLine.starts_with("--joined ");
 }
 
 std::expected<StandInOptions, std::string_view> ReadStandInOptions(std::string_view _commandLine) noexcept
@@ -245,6 +268,15 @@ std::expected<StandInOptions, std::string_view> ReadStandInOptions(std::string_v
         return std::unexpected("--stand-in is given once: backup-node, checkpoint-node, center or recover");
       }
     }
+    else if (option == "--joined")
+    {
+      const bool isGiven = options.joined.has_value();
+      options.joined = ReadJoinedStep(value);
+      if (isGiven || !options.joined)
+      {
+        return std::unexpected("--joined is given once: grant or start");
+      }
+    }
     else if (option == "--identity")
     {
       const bool isGiven = options.step.has_value();
@@ -279,12 +311,17 @@ std::expected<StandInOptions, std::string_view> ReadStandInOptions(std::string_v
       *path = value;
     }
   }
-  const int asked = int{isListing} + int{options.role.has_value()} + int{options.step.has_value()};
+  const int asked = int{isListing} + int{options.role.has_value()} + int{options.step.has_value()} + int{options.joined.has_value()};
   if (asked != 1 || options.installationFolder.empty())
   {
-    return std::unexpected("one of --changes, --stand-in and --identity is given, with its folder");
+    return std::unexpected("one of --changes, --stand-in, --identity and --joined is given, with its folder");
   }
-  if (!isListing && (!seed || !issuedAt || *issuedAt == 0 || options.mergeComponent.empty() || options.centralComponent.empty()))
+  if (options.joined && (options.mergeComponent.empty() || options.callerComponent.empty()))
+  {
+    return std::unexpected("--joined needs --installation, --merge and --caller");
+  }
+  if (!isListing && !options.joined &&
+      (!seed || !issuedAt || *issuedAt == 0 || options.mergeComponent.empty() || options.centralComponent.empty()))
   {
     return std::unexpected("--stand-in and --identity need --installation, --seed, --time, --merge and --central");
   }

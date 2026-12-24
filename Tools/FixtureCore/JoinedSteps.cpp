@@ -131,8 +131,7 @@ void Look(std::span<const std::uint8_t> _record, Held& _held) noexcept
 } // namespace
 
 std::expected<bool, FixtureFault> RunJoinedStep(Platform::Port& _port, JoinedStep _step, std::span<const std::uint8_t> _mergeComponent,
-                                                std::span<const std::uint8_t> _callerComponent,
-                                                std::uint64_t _timeoutNanoseconds) noexcept
+                                                std::span<const std::uint8_t> _callerComponent, std::uint64_t _timeoutNanoseconds) noexcept
 {
   const auto held = ReadHeld(_port, _timeoutNanoseconds);
   if (!held)
@@ -150,10 +149,10 @@ std::expected<bool, FixtureFault> RunJoinedStep(Platform::Port& _port, JoinedSte
   if (_step == JoinedStep::Grant)
   {
     const auto object = MergeObject(*held);
-    const auto newest = std::find_if(held->added.rbegin(), held->added.rend(),
-                                     [&keys](const Crypto::Hash256& _device) { return _device != keys.device; });
-    if (!object || !object->second.owningTask || newest == held->added.rend() ||
-        keys.workingKeys.empty() || keys.workingKeys.front().Bytes().size() != sizeof(Crypto::Hash256) || clock <= 0)
+    const auto newest =
+      std::find_if(held->added.rbegin(), held->added.rend(), [&keys](const Crypto::Hash256& _device) { return _device != keys.device; });
+    if (!object || !object->second.owningTask || newest == held->added.rend() || keys.workingKeys.empty() ||
+        keys.workingKeys.front().Bytes().size() != sizeof(Crypto::Hash256) || clock <= 0)
     {
       return false;
     }
@@ -187,8 +186,8 @@ std::expected<bool, FixtureFault> RunJoinedStep(Platform::Port& _port, JoinedSte
     {
       return false;
     }
-    auto start = StartCallerAtJoinedDevice(_mergeComponent, _callerComponent, object->second.binding->app, object->first, keys.device,
-                                           token->first);
+    auto start =
+      StartCallerAtJoinedDevice(_mergeComponent, _callerComponent, object->second.binding->app, object->first, keys.device, token->first);
     if (!start)
     {
       return std::unexpected(start.error());

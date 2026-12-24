@@ -308,10 +308,10 @@ public:
     {
       home.pair.Fail("after the lift the two did not come to hold the same");
     }
-    Microsoft::VisualStudio::CppUnitTestFramework::Logger::WriteMessage(std::format("writes at the center: {} merge, {} central\n",
-                                     home.pair.WritesOf(Side::Center, home.names.mergeObject).size(),
-                                     home.pair.WritesOf(Side::Center, home.names.centralObject).size())
-                           .c_str());
+    Microsoft::VisualStudio::CppUnitTestFramework::Logger::WriteMessage(
+      std::format("writes at the center: {} merge, {} central\n", home.pair.WritesOf(Side::Center, home.names.mergeObject).size(),
+                  home.pair.WritesOf(Side::Center, home.names.centralObject).size())
+        .c_str());
   }
 
   TEST_METHOD(TheStolenBag)
