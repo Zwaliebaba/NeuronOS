@@ -100,8 +100,14 @@ the epoch's key for this device, either in the record or in a grant.
 `RuntimeServiceCore/TaskPinning` states the tasks and follows them. It is told which ones there are, and it is the same on
 every device, since a home device answers the same question.
 
-- **Nothing is stated before the workspace was read**, however long that takes. An empty list is stated only when it was read
-  and no task is unfinished.
+- **Nothing is stated before the workspace was read**, however long that takes, and an empty list never is.
+- **The workspace itself comes first, as if it were a task.** Without it no task is found, and with it there is something to
+  state when every task is finished, so that old content still gives way.
+- **After it come the unfinished tasks in the order in which the screen lists them**, by their words. Nothing on a device says when
+  a task was last worked on, and this order a person can at least see: what stands last is the first that does not fit.
+- **A task's objects are** itself, its body, what the body owns and refers to, what may run for it, and its apps.
+- **It is not shown as ready while its body can't be read here to the end.** The store knows only of the objects that were
+  named to it, and such a body may name more.
 - **What is stated is stated again only when it differs**, and after five seconds if the store refused it.
 - **A task that needs more than 16,384 objects is left out whole**, and so is what comes after 1,024 tasks or 262,144 objects
   together. Stated in part, it would be called ready with something missing.
@@ -115,11 +121,14 @@ every device, since a home device answers the same question.
 
 ## What this leaves open
 
-- **Nobody tells `TaskPinning` of the tasks yet.** They are in `WorkspaceCore`
-  ([ADR-087](ADR-087-the-workspace-as-merge-objects.md)). Until the runtime reads them for this, a cache device's
-  store takes no chunk but those that are read, and drops nothing.
+- **A device without a screen pins nothing yet.** The runtime reads the workspace once a screen was there (ADR-107).
+- **A wrap in an epoch's own record counts though nobody opened it.** Whoever began the epoch, a device that may write the object,
+  can put junk there and make a task look ready. The broker would have to name the epochs that it opened.
+- **A task whose key is missing says only that it is not ready.** The store names the missing keys, and the screen does not
+  say so.
+- **At most 4,096 objects are read for the screen**, and what is not read names no further objects.
 - **Synced says more than it did.** That a change reached a phone says that the phone knows of it, and not that its content is
-  there. *Not yet synced* is therefore shown over home devices, which the runtime does.
+  there. *Not yet synced* therefore goes by home devices, on the screen and for an app that watches an object.
 - **A version that is held for review.** Of an object that one device decides, the store needs the heads it knows. If the
   broker does not admit the newest, the version before it is what is shown, and this does not check that one.
 - **A home device that was suspended once does not count again after a lift**, for what gives way. That errs on the side of
@@ -152,3 +161,6 @@ On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer, on the si
   second writer.
 - `Tests/RuntimeServiceCoreTests/TaskPinningTests.cpp`: nothing is stated before there is something to state, the order, a
   store that refuses, a task that is too large, a state that could not be read, and how often a key is asked for.
+- `Tests/SystemTests/ScreenTests.cpp`: a task made on a home device becomes ready on a cache device. The link is cut and the
+  cache device is switched off and on: the task opens, and is ready again. One made meanwhile comes when the link is back. A finished
+  one is ready no more.

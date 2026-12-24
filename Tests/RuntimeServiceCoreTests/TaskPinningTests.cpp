@@ -185,12 +185,12 @@ public:
 
     bench.pinning.OnTasks({{.task = SECOND, .objects = {OBJECT, SECOND}}, {.task = FIRST, .objects = {FIRST}}});
     Assert::IsTrue(bench.Waiting<Encoding::StatePinned>().empty(), L"the same was stated again");
-    // The first is finished, and the last one too: now the list is empty because it was read and is.
+    // One is finished.
     bench.pinning.OnTasks({{.task = FIRST, .objects = {FIRST}}});
     Assert::AreEqual(std::size_t{1}, bench.TakeStated().tasks.size());
     Assert::IsTrue(std::ranges::contains(bench.changed, SECOND));
     bench.pinning.OnTasks({});
-    Assert::IsTrue(bench.TakeStated().tasks.empty());
+    Assert::IsTrue(bench.Waiting<Encoding::StatePinned>().empty(), L"an empty list lets everything go");
   }
 
   TEST_METHOD(WhatChangesWhileItIsStatedIsStatedAfterwards)

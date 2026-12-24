@@ -348,10 +348,11 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                                              .isInteractive = true,
                                                              .signingKeys = centerKey.group,
                                                              .unwrappingKeys = centerUnwrapping.group}});
+  const Encoding::DeviceRole ownedRole = _input.isEdgeCache ? Encoding::DeviceRole::Cache : Encoding::DeviceRole::Home;
   names.edgeDevice =
     addEvent({.restsOn = {names.identity},
               .hadSeen = {names.centerDevice},
-              .body = Encoding::AddDevice{.role = _input.isEdgeHome ? Encoding::DeviceRole::Home : Encoding::DeviceRole::Node,
+              .body = Encoding::AddDevice{.role = _input.isEdgeHome ? ownedRole : Encoding::DeviceRole::Node,
                                           .nodePlace = _input.isEdgeHome ? std::nullopt : std::optional(Encoding::NodePlace::OnPremises),
                                           .isInteractive = _input.isEdgeHome,
                                           .signingKeys = edgeKey.group,

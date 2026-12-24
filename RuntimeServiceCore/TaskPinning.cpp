@@ -37,6 +37,10 @@ TaskPinning::TaskPinning(CallBook& _calls, std::function<void(const Crypto::Hash
 
 void TaskPinning::OnTasks(const std::vector<TaskToPin>& _tasks) noexcept
 {
+  if (_tasks.empty())
+  {
+    return; // it would let everything go
+  }
   Encoding::StatePinned wanted{.tasks = {}, .pinnedBytesMax = PINNED_CONTENT_BYTES_MAX, .recentBytesMax = RECENT_CONTENT_BYTES_MAX};
   std::size_t objectCount = 0;
   for (const TaskToPin& task : _tasks)
@@ -71,7 +75,7 @@ void TaskPinning::State() noexcept
                        return;
                      }
                      m_stateAtNanoseconds = 0;
-                     m_stated = std::move(stated);
+                     const std::optional<Encoding::StatePinned> before = std::exchange(m_stated, std::move(stated));
                      std::map<Crypto::Hash256, Followed> tasks;
                      for (const Encoding::PinnedTask& task : m_stated->tasks)
                      {
@@ -85,7 +89,13 @@ void TaskPinning::State() noexcept
                      }
                      for (const Encoding::PinnedTask& task : m_stated->tasks)
                      {
-                       Read(task.task);
+                       // One that is ready and needs what it needed is asked about when the store says that it changed.
+                       const Encoding::OfflineStateRead* read = StateOf(task.task);
+                       if (read == nullptr || read->state != Encoding::OfflineState::Ready || !before ||
+                           !std::ranges::contains(before->tasks, task))
+                       {
+                         Read(task.task);
+                       }
                      }
                      FindMissingKeys();
                      State(); // what is wanted may be another by now

@@ -332,6 +332,18 @@ public:
     return m_simulation.StoreRecords(Of(_side).machine, INSTALLATION, Encoding::OBJECT_STORE_NAME);
   }
 
+  /// Whether a machine's store may lack content that others have (ADR-117).
+  [[nodiscard]] bool IsCacheStore(Side _side) const
+  {
+    return std::ranges::any_of(StoreRecordsOf(_side),
+                               [](const std::vector<std::uint8_t>& _bytes)
+                               {
+                                 const auto record = Encoding::ReadStoreRecord(_bytes);
+                                 const auto* commit = record ? std::get_if<Encoding::StoreCommit>(&*record) : nullptr;
+                                 return commit != nullptr && std::holds_alternative<Encoding::CacheStoreEntry>(commit->entries.front());
+                               });
+  }
+
   /// How many writes the center has made to the ledger.
   [[nodiscard]] std::size_t PostCount() const
   {

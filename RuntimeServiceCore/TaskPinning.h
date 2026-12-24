@@ -55,8 +55,9 @@ public:
   /// The calls outlive this. `_onChange` hears of each task that is known to stand another way.
   TaskPinning(CallBook& _calls, std::function<void(const Crypto::Hash256&)> _onChange) noexcept;
 
-  /// Every task that is not finished, the one that matters most first, each once. Said only once the workspace was read,
-  /// and again whenever it may have changed.
+  /// The workspace itself, as if it were a task, and then every task that is not finished, the one that matters most first,
+  /// each once. Said only once the workspace was read, and again whenever it may have changed. An empty list changes
+  /// nothing: it says that there is no workspace here.
   void OnTasks(const std::vector<TaskToPin>& _tasks) noexcept;
 
   /// The store said that a task became ready, or is ready no longer.
