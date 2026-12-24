@@ -95,8 +95,9 @@ ends.
 
 **It reads one record from the broker, always of one size.** That is one message of its channel, 2,118 bytes, and its
 answer is one message of 1,391 (`Encoding/SecurityKeyRecords.h`). There is no call around them, so this process has no
-reader of calls, and nothing is allocated for either, so a secret stands only in bytes that are wiped. There are three
-asks:
+reader of calls. The answer may hold a secret: both ends wipe their bytes, and the port wipes its copies of every
+message, once it is written, lost or handled. **What Windows keeps in the pipe's own buffer is out of our reach**, here
+and for `Chip`'s agreed secret. There are three asks:
 
 | Ask | The broker gives | It gives back |
 |---|---|---|

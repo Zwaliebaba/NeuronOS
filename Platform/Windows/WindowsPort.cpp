@@ -1647,7 +1647,7 @@ std::optional<Event> WindowsPort::OnReadCompleted(ChannelEnd& _end, DWORD _trans
     if (_end.role == EndRole::StartupFromLauncher)
     {
       auto event = OnHandedIn(std::span<const std::uint8_t>(_end.received.data(), _end.receivedBytes));
-      _end.receivedBytes = 0;
+      ForgetReceived(_end);
       PostRead(_end);
       return event;
     }
@@ -1932,15 +1932,19 @@ std::expected<void, PortFault> WindowsPort::ReadStartup() noexcept
   return {};
 }
 
+void WindowsPort::ForgetReceived(ChannelEnd& _end) noexcept
+{
+  // After a large message the end goes back to holding what an ordinary one needs.
+  if (_end.received.size() != CHANNEL_READ_BYTES)
+    _end.received = WipedBytes(CHANNEL_READ_BYTES);
+  else
+    SecureZeroMemory(_end.received.data(), _end.receivedBytes);
+  _end.receivedBytes = 0;
+}
+
 void WindowsPort::PostRead(ChannelEnd& _end) noexcept
 {
   _end.readStarted = true;
-  if (_end.receivedBytes == 0 && _end.received.size() != CHANNEL_READ_BYTES)
-  {
-    // A large message has been delivered: the end goes back to holding what an ordinary one needs.
-    _end.received.resize(CHANNEL_READ_BYTES);
-    _end.received.shrink_to_fit();
-  }
   static_cast<OVERLAPPED&>(_end.read) = OVERLAPPED{};
   _end.reading = true;
   const auto roomBytes = static_cast<DWORD>(_end.received.size() - _end.receivedBytes);
@@ -1960,7 +1964,7 @@ void WindowsPort::PostRead(ChannelEnd& _end) noexcept
 
 void WindowsPort::PostWrite(ChannelEnd& _end) noexcept
 {
-  const std::vector<std::uint8_t>& message = _end.outgoing.front();
+  const WipedBytes& message = _end.outgoing.front();
   static_cast<OVERLAPPED&>(_end.write) = OVERLAPPED{};
   _end.writing = true;
   if (Associate(_end) && (WriteFile(_end.pipe, message.data(), static_cast<DWORD>(message.size()), nullptr, &_end.write) != FALSE ||
@@ -1982,7 +1986,7 @@ void WindowsPort::ResumeDelivered() noexcept
   if (found == m_channels.end())
     return;
   ChannelEnd& end = *found->second;
-  end.receivedBytes = 0;
+  ForgetReceived(end);
   if (!end.peerGone)
   {
     PostRead(end);

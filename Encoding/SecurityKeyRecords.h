@@ -4,8 +4,9 @@
 // process, and each is one message of a channel, with no call around it.
 //
 // The process isn't confined, so what it reads is as plain as it can be: every field has its place and its room, whatever
-// is in it, and what is not used is zero. Nothing is allocated for either record, and none goes through a vector, because
-// an answer may hold a secret (AGENTS.md R15): its message is written into bytes that the caller wipes.
+// is in it, and what is not used is zero. Nothing is allocated for either record here, because an answer may hold a secret
+// (AGENTS.md R15): its message is written into bytes that the caller wipes. The port copies every message it sends, and
+// wipes its copies.
 #pragma once
 
 #include "Crypto/Hash256.h"

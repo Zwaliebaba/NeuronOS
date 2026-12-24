@@ -187,6 +187,7 @@
     <ClInclude Include="Windows\WindowsStore.h" />
     <ClInclude Include="Windows\WindowsStoreFile.h" />
     <ClInclude Include="Windows\WindowsWindow.h" />
+    <ClInclude Include="Windows\WipedBytes.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

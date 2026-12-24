@@ -72,5 +72,8 @@
     <ClInclude Include="Windows\WindowsWindow.h">
       <Filter>Windows</Filter>
     </ClInclude>
+    <ClInclude Include="Windows\WipedBytes.h">
+      <Filter>Windows</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>

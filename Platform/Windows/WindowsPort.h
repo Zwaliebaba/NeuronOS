@@ -17,6 +17,7 @@
 #include "Platform/Windows/UserFunctions.h"
 #include "Platform/Windows/WindowsStore.h"
 #include "Platform/Windows/WindowsWindow.h"
+#include "Platform/Windows/WipedBytes.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -126,7 +127,8 @@ private:
   /// yet taken, of which the front one is being written. An end that was closed stays until what it was sending is
   /// sent and its operations have finished, because the platform writes into them until then. An end is tied to this
   /// process's completion port, and read from, only once this process uses it: until then it can still be handed to
-  /// another process, which ties it to its own.
+  /// another process, which ties it to its own. What it holds of a message is wiped once the message is delivered,
+  /// written or lost (ADR-146).
   struct ChannelEnd
   {
     ChannelId id{};
@@ -139,9 +141,9 @@ private:
     bool sent = false;
     bool reading = false;
     bool writing = false;
-    std::vector<std::uint8_t> received;
+    WipedBytes received;
     std::size_t receivedBytes = 0;
-    std::deque<std::vector<std::uint8_t>> outgoing;
+    std::deque<WipedBytes> outgoing;
     std::size_t outgoingBytes = 0;
     bool toldFull = false;
     bool peerGone = false;
@@ -166,6 +168,7 @@ private:
   [[nodiscard]] UdpSocket* SocketOfOperation(const OVERLAPPED& _overlapped) noexcept;
   void ResumeSockets() noexcept;
   [[nodiscard]] bool Associate(ChannelEnd& _end) noexcept;
+  static void ForgetReceived(ChannelEnd& _end) noexcept;
   [[nodiscard]] std::expected<void, PortFault> Queue(ChannelEnd& _end, std::span<const std::uint8_t> _bytes) noexcept;
   void CloseEnd(std::uint32_t _channel) noexcept;
   void StartFreshReads() noexcept;
