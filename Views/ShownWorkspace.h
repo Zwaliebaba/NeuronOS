@@ -138,6 +138,15 @@ struct ShownBackup
   bool operator==(const ShownBackup&) const = default;
 };
 
+/// A storage node that is being added here by a code (ADR-131).
+struct ShownIntroduction
+{
+  Encoding::AskIntroduceNode asked;
+  Encoding::NodeAsked standing{.stage = Encoding::NodeAskStage::Asking};
+
+  bool operator==(const ShownIntroduction&) const = default;
+};
+
 struct ShownWorkspace
 {
   bool isLoaded = false;                   // all that this device has of it was read once
@@ -149,6 +158,7 @@ struct ShownWorkspace
   std::vector<ShownState> identityStates;
   std::vector<ShownState> states;    // of the workspace itself
   std::optional<ShownBackup> backup; // nothing until it was asked, and where this device keeps none
+  std::optional<ShownIntroduction> introduction;
 
   bool operator==(const ShownWorkspace&) const = default;
 };

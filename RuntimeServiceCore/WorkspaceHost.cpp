@@ -34,6 +34,8 @@ constexpr std::uint64_t RETRY_NANOSECONDS = 5'000'000'000;
 constexpr std::uint64_t BACKUP_RUNNING_NANOSECONDS = 2'000'000'000;
 constexpr std::uint64_t BACKUP_SOON_NANOSECONDS = 500'000'000;
 constexpr std::uint64_t BACKUP_RESTING_NANOSECONDS = 60'000'000'000;
+/// How soon the storage node that is being added is asked about again.
+constexpr std::uint64_t INTRODUCING_NANOSECONDS = 1'000'000'000;
 constexpr std::uint64_t DAY_NANOSECONDS = std::uint64_t{24} * 3600 * 1'000'000'000;
 /// How long an object may run on a device by one decision, or on a node by one approval. The person sees the day.
 constexpr std::uint64_t HOSTED_NANOSECONDS = 30 * DAY_NANOSECONDS;
@@ -269,6 +271,10 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
 {
   m_calls.SetNow(_now);
   m_reader.OnTime();
+  if (m_introduceAtNanoseconds != 0 && m_introduceAtNanoseconds <= _now.monotonicNanoseconds)
+  {
+    GoOnIntroducing();
+  }
   if (m_backupAtNanoseconds != 0 && m_backupAtNanoseconds <= _now.monotonicNanoseconds)
   {
     AskHowBackupStands();
@@ -292,7 +298,7 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
 std::uint64_t WorkspaceHost::NextDeadlineNanoseconds() const noexcept
 {
   std::uint64_t next = m_reader.NextDeadlineNanoseconds();
-  for (const std::uint64_t at : {m_retryAtNanoseconds, m_backupAtNanoseconds})
+  for (const std::uint64_t at : {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds})
   {
     next = at == 0 ? next : std::min(next, at);
   }
@@ -423,6 +429,93 @@ void WorkspaceHost::AskHowBackupStands() noexcept
               {
                 m_backup = *state;
                 Gather();
+              }
+            });
+}
+
+void WorkspaceHost::GoOnIntroducing() noexcept
+{
+  using Encoding::NodeAskStage;
+  using Encoding::NodeConfirmation;
+  m_introduceAtNanoseconds = 0;
+  if (m_isIntroducing || !m_introduction)
+  {
+    return;
+  }
+  m_isIntroducing = true;
+  const auto goOnLater = [this] { m_introduceAtNanoseconds = m_calls.Now().monotonicNanoseconds + INTRODUCING_NANOSECONDS; };
+  // What is under way when another one is begun is about the one before.
+  const auto isStillThis = [this, count = m_introductionCount]
+  {
+    m_isIntroducing = false;
+    if (count == m_introductionCount)
+    {
+      return true;
+    }
+    GoOnIntroducing();
+    return false;
+  };
+  if (const auto confirmation = std::exchange(m_confirmation, std::nullopt))
+  {
+    AskBackup(Encoding::AskConfirmNode{.confirmation = *confirmation},
+              [this, goOnLater, isStillThis](const Encoding::OwnerAnswer& _answer, const Encoding::BackupResult* _result)
+              {
+                if (!isStillThis())
+                {
+                  return;
+                }
+                const auto* confirmed = _result != nullptr ? std::get_if<Encoding::NodeConfirmed>(_result) : nullptr;
+                if (confirmed == nullptr)
+                {
+                  SayRefused(_answer.outcome, _answer.detail);
+                  goOnLater();
+                }
+                else if (confirmed->verdict == NodeConfirmation::Added)
+                {
+                  m_introduction.reset();
+                  m_view.OpenBackup();
+                  m_view.Say("The storage node was added.", false);
+                  AskHowBackupStands();
+                }
+                else if (confirmed->verdict == NodeConfirmation::Wrong)
+                {
+                  m_view.Say("That is not the number the node shows. Look again.", true);
+                  m_isDirty = true;
+                  goOnLater();
+                }
+                else
+                {
+                  m_introduction->standing = {.stage = NodeAskStage::Ended};
+                }
+                Gather();
+              });
+    return;
+  }
+  AskBackup(m_introduction->asked,
+            [this, goOnLater, isStillThis](const Encoding::OwnerAnswer& _answer, const Encoding::BackupResult* _result)
+            {
+              if (!isStillThis())
+              {
+                return;
+              }
+              const auto* asked = _result != nullptr ? std::get_if<Encoding::NodeAsked>(_result) : nullptr;
+              if (asked == nullptr)
+              {
+                m_introduction.reset();
+                SayRefused(_answer.outcome, _answer.detail);
+              }
+              else
+              {
+                m_introduction->standing = *asked;
+                if (asked->stage == NodeAskStage::Asking || asked->stage == NodeAskStage::CodeShown)
+                {
+                  goOnLater();
+                }
+              }
+              Gather();
+              if (m_confirmation)
+              {
+                GoOnIntroducing();
               }
             });
 }
@@ -865,6 +958,10 @@ void WorkspaceHost::Gather() noexcept
       else if (device.isSuspended)
       {
         one.states.push_back({.kind = StateKind::Suspended});
+      }
+      if (device.isThisDevice)
+      {
+        shown.introduction = m_introduction;
       }
       if (device.isThisDevice && device.role == Encoding::DeviceRole::Home && !device.isRemoved && m_backup)
       {
@@ -1404,6 +1501,28 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   else if (std::holds_alternative<Views::BackUpNowWish>(_wish))
   {
     AskBackup(Encoding::AskBackUpNow{}, finishBackup("A backup begins now."));
+  }
+  else if (const auto* introduce = std::get_if<Views::IntroduceNodeWish>(&_wish))
+  {
+    m_introduction = Views::ShownIntroduction{.asked = introduce->asked};
+    m_confirmation.reset();
+    ++m_introductionCount;
+    GoOnIntroducing();
+    Gather();
+  }
+  else if (const auto* confirm = std::get_if<Views::ConfirmNodeWish>(&_wish))
+  {
+    m_confirmation = confirm->confirmation;
+    GoOnIntroducing();
+  }
+  else if (std::holds_alternative<Views::StopAddingWish>(_wish))
+  {
+    // The broker goes on until its five minutes are over, and puts nothing in the book without the second number.
+    m_introduction.reset();
+    m_confirmation.reset();
+    m_introduceAtNanoseconds = 0;
+    ++m_introductionCount;
+    Gather();
   }
   else if (const auto* forget = std::get_if<Views::ForgetNodeWish>(&_wish))
   {

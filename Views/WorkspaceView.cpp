@@ -2,6 +2,8 @@
 #include "pch.h"
 #include "Views/WorkspaceView.h"
 
+#include "Encoding/AddressText.h"
+#include "Encoding/ServiceAnswer.h"
 #include "Drawing/Utf8.h"
 #include "Platform/Input.h"
 #include "Views/NameWords.h"
@@ -38,6 +40,7 @@ constexpr std::int32_t NOTICE_UNITS = 40;
 
 constexpr TextLook TITLE{.sizeUnits = 24, .weight = 700, .color = Palette::INK};
 constexpr TextLook SECTION{.sizeUnits = 13, .weight = 700, .color = Palette::QUIET};
+constexpr TextLook CODE{.sizeUnits = 40, .weight = 700, .color = Palette::INK};
 constexpr TextLook BOLD{.sizeUnits = 15, .weight = 700, .color = Palette::INK};
 constexpr TextLook TEXT{.sizeUnits = 14, .weight = 400, .color = Palette::INK};
 constexpr TextLook QUIET{.sizeUnits = 13, .weight = 400, .color = Palette::QUIET};
@@ -150,7 +153,70 @@ private:
 
 [[nodiscard]] bool IsField(Control _control) noexcept
 {
-  return _control == Control::NewTaskField || _control == Control::GoalField || _control == Control::NameField;
+  return _control == Control::NewTaskField || _control == Control::GoalField || _control == Control::NameField ||
+         _control == Control::NodeAddressField || _control == Control::NodeNumberField || _control == Control::NodeConfirmationField;
+}
+
+/// What is typed into a field is done with this, so that Enter does it too.
+[[nodiscard]] Control ActOf(Control _field) noexcept
+{
+  switch (_field)
+  {
+  case Control::NewTaskField:
+    return Control::CreateTask;
+  case Control::GoalField:
+    return Control::SaveGoal;
+  case Control::NodeAddressField:
+  case Control::NodeNumberField:
+    return Control::AskNode;
+  case Control::NodeConfirmationField:
+    return Control::ConfirmNode;
+  default:
+    return Control::SaveName;
+  }
+}
+
+/// A number of so many digits, with or without the spaces it is shown with.
+[[nodiscard]] std::optional<std::uint32_t> ReadDigits(std::string_view _text, std::size_t _count) noexcept
+{
+  std::uint32_t value = 0;
+  std::size_t count = 0;
+  for (const char character : _text)
+  {
+    if (character == ' ')
+    {
+      continue;
+    }
+    if (character < '0' || character > '9' || count == _count)
+    {
+      return std::nullopt;
+    }
+    value = value * 10 + static_cast<std::uint32_t>(character - '0');
+    ++count;
+  }
+  return count == _count ? std::optional(value) : std::nullopt;
+}
+
+/// Six digits as they are read out: "012 345".
+[[nodiscard]] std::string CodeWords(std::uint32_t _code) noexcept
+{
+  std::string digits = std::to_string(_code);
+  digits.insert(0, digits.size() < 6 ? 6 - digits.size() : 0, '0');
+  digits.insert(3, 1, ' ');
+  return digits;
+}
+
+[[nodiscard]] std::string_view NodeRefusalWords(std::uint32_t _detail) noexcept
+{
+  switch (static_cast<Encoding::ServiceDetail>(_detail))
+  {
+  case Encoding::ServiceDetail::NodeKeysRefused:
+    return "What answered there is one of your own devices, or shows keys that your devices don’t accept. It can’t be your storage node.";
+  case Encoding::ServiceDetail::NodeHasOtherUse:
+    return "That node already does the other of the two. The backup and the note of which one was the latest have to be on two machines.";
+  default:
+    return "What answered there can’t be your storage node.";
+  }
 }
 
 [[nodiscard]] std::string_view RoleWords(const ShownDevice& _device) noexcept
@@ -352,7 +418,7 @@ void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace
   const std::int32_t footTop = m_room.height - foot + 8;
   _maker.Button({.control = Control::OpenNames}, "Names", 16, footTop, m_page == Page::Names ? ButtonLook::Main : ButtonLook::Plain);
   _maker.Button({.control = Control::OpenDevices}, "Your devices", 16, footTop + BUTTON_UNITS + 8,
-                m_page == Page::Devices || m_page == Page::Backup ? ButtonLook::Main : ButtonLook::Plain);
+                m_page == Page::Devices || m_page == Page::Backup || m_page == Page::AddNode ? ButtonLook::Main : ButtonLook::Plain);
   _maker.End();
 }
 
@@ -379,6 +445,9 @@ void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace
     break;
   case Page::Backup:
     content = DrawBackup(_maker, _workspace, width);
+    break;
+  case Page::AddNode:
+    content = DrawAddNode(_maker, _workspace, width);
     break;
   case Page::Task:
     if (const ShownTask* task = m_task ? FindTask(_workspace, *m_task) : nullptr)
@@ -845,14 +914,97 @@ std::int32_t WorkspaceView::DrawBackup(ListMaker& _maker, const ShownWorkspace& 
   }
   if (backup.nodes.empty())
   {
-    y += _maker.Paragraph("None. A storage node can’t be added on this screen yet.", MARGIN, y, _width, QUIET);
+    y +=
+      _maker.Paragraph("None. A storage node is a machine that keeps what you send it and can’t read it. NeuronCore runs on it, and it is "
+                       "none of your devices.",
+                       MARGIN, y, _width, QUIET);
   }
   else if (std::ranges::find(backup.nodes, Encoding::NodeRole::Checkpoint, &ShownNode::role) == backup.nodes.end())
   {
     y += _maker.Paragraph("No node keeps which backup was the latest. After a loss it can’t be told whether the one you find is it.",
                           MARGIN, y, _width, TEXT);
   }
-  return y;
+  y += 8;
+  ButtonRow add(_maker, MARGIN, y, _width);
+  add.Add({.control = Control::AddNode}, _workspace.introduction ? "Go on adding a node" : "Add a storage node");
+  return add.Below();
+}
+
+std::int32_t WorkspaceView::DrawAddNode(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept
+{
+  using Encoding::NodeAskStage;
+  using Encoding::NodeRole;
+  const std::int32_t fieldWidth = std::min(_width, 360);
+  std::int32_t y = MARGIN + _maker.Paragraph("Add a storage node", MARGIN, MARGIN, _width, TITLE) + 8;
+  const auto field = [&](Control _control, std::string_view _hint)
+  {
+    _maker.Field({.control = _control}, m_fields[{.control = _control}], _hint, Units(MARGIN, y, fieldWidth, FIELD_UNITS));
+    y += FIELD_UNITS + 8;
+  };
+  const ShownIntroduction* introduction = _workspace.introduction ? &*_workspace.introduction : nullptr;
+  if (introduction != nullptr && introduction->standing.stage == NodeAskStage::Asking)
+  {
+    y += _maker.Paragraph(Filled("Asking {} …", {AddressWords(introduction->asked.address)}), MARGIN, y, _width, TEXT) + 8;
+    ButtonRow row(_maker, MARGIN, y, _width);
+    row.Add({.control = Control::StopAdding}, "Stop");
+    return row.Below();
+  }
+  if (introduction != nullptr && introduction->standing.stage == NodeAskStage::CodeShown)
+  {
+    y += _maker.Paragraph("Type this code at the storage node:", MARGIN, y, _width, TEXT) + 8;
+    y += _maker.Paragraph(CodeWords(introduction->standing.code), MARGIN, y, _width, CODE) + 8;
+    y +=
+      _maker.Paragraph("When it matches, say there how much room this device gets. Then the node shows a second number. Type it here. If "
+                       "the code doesn’t match, stop: something else answered in the node’s place.",
+                       MARGIN, y, _width, TEXT) +
+      8;
+    field(Control::NodeConfirmationField, "The second number, six digits");
+    ButtonRow row(_maker, MARGIN, y, _width);
+    row.Add({.control = Control::ConfirmNode}, "Add it", ButtonLook::Main);
+    row.Add({.control = Control::StopAdding}, "Stop");
+    return row.Below();
+  }
+  if (introduction != nullptr)
+  {
+    y += _maker.Paragraph(
+           introduction->standing.stage == NodeAskStage::Refused
+             ? NodeRefusalWords(introduction->standing.detail)
+             : std::string_view("It was not added: nothing answered in time, something else answered, or a number was wrong too "
+                                "often. Begin again at the node, which shows a new number."),
+           MARGIN, y, _width, {.sizeUnits = 14, .weight = 700, .color = Palette::DANGER}) +
+         12;
+  }
+  y += _maker.Paragraph("What is it for?", MARGIN, y, _width, BOLD) + 4;
+  ButtonRow uses(_maker, MARGIN, y, _width);
+  uses.Add({.control = Control::UseForBackup}, "The backup", m_nodeUse == NodeRole::Backup ? ButtonLook::Main : ButtonLook::Plain);
+  uses.Add({.control = Control::UseForCheckpoint}, "Which one was the latest",
+           m_nodeUse == NodeRole::Checkpoint ? ButtonLook::Main : ButtonLook::Plain);
+  y = uses.Below();
+  y += _maker.Paragraph(m_nodeUse == NodeRole::Backup
+                          ? "It keeps everything that is on this device, encrypted."
+                          : "It keeps only which backup was the latest, so that an old one can’t pass for it. It has to be another machine "
+                            "than the one with the backup, best at somebody else’s.",
+                        MARGIN, y, _width, QUIET) +
+       8;
+  if (_workspace.backup)
+  {
+    if (const auto old = std::ranges::find(_workspace.backup->nodes, m_nodeUse, &ShownNode::role); old != _workspace.backup->nodes.end())
+    {
+      y += _maker.Paragraph(
+             Filled("It takes the place of {} at {}. What that one holds stays there.", {NodeWords(old->node), AddressWords(old->address)}),
+             MARGIN, y, _width, TEXT) +
+           8;
+    }
+  }
+  y += _maker.Paragraph("At that machine, choose to serve a device. It shows a number of eight digits, for five minutes.", MARGIN, y,
+                        _width, TEXT) +
+       8;
+  field(Control::NodeAddressField, "Its address, like 192.168.1.20:4100");
+  field(Control::NodeNumberField, "The number it shows");
+  ButtonRow row(_maker, MARGIN, y, _width);
+  row.Add({.control = Control::AskNode}, "Ask it", ButtonLook::Main);
+  row.Add({.control = Control::OpenBackup}, "Back");
+  return row.Below();
 }
 
 // ── Input ──
@@ -864,6 +1016,13 @@ TextField* WorkspaceView::FocusedField() noexcept
     return nullptr;
   }
   return &m_fields[*m_focus];
+}
+
+void WorkspaceView::OpenBackup() noexcept
+{
+  StopTyping();
+  m_page = Page::Backup;
+  m_main.at = 0;
 }
 
 void WorkspaceView::StopTyping() noexcept
@@ -1003,10 +1162,7 @@ bool WorkspaceView::TakeKey(const Encoding::KeyPressed& _key, const ShownWorkspa
       if (!_key.isRepeated && m_focus)
       {
         const Target target = *m_focus;
-        const Control act = target.control == Control::NewTaskField ? Control::CreateTask
-                            : target.control == Control::GoalField  ? Control::SaveGoal
-                                                                    : Control::SaveName;
-        Act({.control = act, .first = target.first}, _workspace);
+        Act({.control = ActOf(target.control), .first = target.first}, _workspace);
         return true;
       }
       return false;
@@ -1138,6 +1294,56 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
   case Control::BackUpNow:
     m_wish = BackUpNowWish{};
     break;
+  case Control::AddNode:
+    open(Page::AddNode);
+    Focus({.control = _workspace.introduction && _workspace.introduction->standing.stage == Encoding::NodeAskStage::CodeShown
+                        ? Control::NodeConfirmationField
+                        : Control::NodeAddressField});
+    break;
+  case Control::UseForBackup:
+    m_nodeUse = Encoding::NodeRole::Backup;
+    break;
+  case Control::UseForCheckpoint:
+    m_nodeUse = Encoding::NodeRole::Checkpoint;
+    break;
+  case Control::AskNode:
+  {
+    const auto address = Encoding::ReadAddressText(textOf({.control = Control::NodeAddressField}));
+    const auto number = ReadDigits(textOf({.control = Control::NodeNumberField}), 8);
+    if (!address)
+    {
+      Say("That is no address. One looks like 192.168.1.20:4100 or [2001:db8::4]:4100.", true);
+      Focus({.control = Control::NodeAddressField});
+    }
+    else if (!number)
+    {
+      Say("The number has eight digits.", true);
+      Focus({.control = Control::NodeNumberField});
+    }
+    else
+    {
+      m_wish = IntroduceNodeWish{.asked = {.address = *address, .number = *number, .use = m_nodeUse}};
+      m_fields.erase({.control = Control::NodeNumberField}); // it is good for one try
+      Focus({.control = Control::NodeConfirmationField});
+    }
+    break;
+  }
+  case Control::ConfirmNode:
+    if (const auto confirmation = ReadDigits(textOf({.control = Control::NodeConfirmationField}), 6))
+    {
+      m_wish = ConfirmNodeWish{.confirmation = *confirmation};
+      m_fields.erase({.control = Control::NodeConfirmationField});
+    }
+    else
+    {
+      Say("The second number has six digits.", true);
+      Focus({.control = Control::NodeConfirmationField});
+    }
+    break;
+  case Control::StopAdding:
+    m_wish = StopAddingWish{};
+    open(Page::Backup);
+    break;
   case Control::ForgetNode:
     m_wish = ForgetNodeWish{.node = _target.first};
     break;
@@ -1245,6 +1451,9 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
   case Control::NewTaskField:
   case Control::GoalField:
   case Control::NameField:
+  case Control::NodeAddressField:
+  case Control::NodeNumberField:
+  case Control::NodeConfirmationField:
   case Control::AppFrame:
   case Control::Approve:
   case Control::Decline:

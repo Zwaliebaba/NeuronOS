@@ -143,8 +143,10 @@ back up now and stop using a node.
   only while there is a screen.
 - **To stop using a node is a question and a press, without a root key.** It gives nobody anything. The question says
   what you lose by it, which differs for the backup node and the checkpoint.
-- **A node can't be named here yet**: its keys would have to be typed. How a node and a device learn each other's keys
-  is for ADR-131.
+- **A node is added by its address and short numbers** ([ADR-131](ADR-131-introducing-a-storage-node.md)). The page says
+  before it asks which node goes for it, because a device has one of each use. It says that a code that doesn't match
+  means something else answered. Whoever stops adding is done at once here, and the broker puts nothing in its book
+  without the second number. What the node's person does has no screen yet.
 
 ## What it leaves
 
@@ -169,4 +171,5 @@ by its button and by keys, and an app that hands over bytes that are no list, im
 frame and doesn't end when it is closed gets nowhere. A press on the board at one device shows on the board at the
 other, and until it is there the first says what is not yet synced. `Tests/RuntimeServiceCoreTests/AppFrameTests.cpp`
 holds whose input is whose. In `ScreenTests` a backup is also made by pressing, first at a storage node that is off and
-then at one that is on, and the node is dropped.
+then at one that is on, and the node is dropped. A node
+is added by typing its address and its numbers, with a wrong one first, and the backup then goes there.

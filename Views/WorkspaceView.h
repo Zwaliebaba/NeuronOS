@@ -98,9 +98,25 @@ struct ForgetNodeWish
   Crypto::Hash256 node{};
   bool operator==(const ForgetNodeWish&) const = default;
 };
+/// Add the storage node at that address, with the number its screen shows (ADR-131).
+struct IntroduceNodeWish
+{
+  Encoding::AskIntroduceNode asked;
+  bool operator==(const IntroduceNodeWish&) const = default;
+};
+struct ConfirmNodeWish
+{
+  std::uint32_t confirmation = 0;
+  bool operator==(const ConfirmNodeWish&) const = default;
+};
+struct StopAddingWish
+{
+  bool operator==(const StopAddingWish&) const = default;
+};
 
-using WorkspaceWish = std::variant<CreateTaskWish, SetGoalWish, FinishWish, GiveNameWish, ClearNameWish, MarkSensitiveWish, HostWish,
-                                   StopHostingWish, SuspendWish, LiftWish, RemoveWish, BackUpNowWish, ForgetNodeWish>;
+using WorkspaceWish =
+  std::variant<CreateTaskWish, SetGoalWish, FinishWish, GiveNameWish, ClearNameWish, MarkSensitiveWish, HostWish, StopHostingWish,
+               SuspendWish, LiftWish, RemoveWish, BackUpNowWish, ForgetNodeWish, IntroduceNodeWish, ConfirmNodeWish, StopAddingWish>;
 
 struct WorkspacePicture
 {
@@ -128,6 +144,9 @@ public:
   /// Closes the frame of the app that is open, as when the app ended.
   void CloseApp() noexcept;
 
+  /// Shows the backup of this device, as after a node was added.
+  void OpenBackup() noexcept;
+
   /// Opens a task, as after it was made. It may not be in the workspace yet.
   void OpenTask(const Crypto::Hash256& _task) noexcept;
 
@@ -137,7 +156,8 @@ private:
     Task,
     Names,
     Devices,
-    Backup // of this device
+    Backup, // of this device
+    AddNode
   };
   struct Scroll
   {
@@ -157,6 +177,7 @@ private:
   [[nodiscard]] std::int32_t DrawNames(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawDevices(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] static std::int32_t DrawBackup(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
+  [[nodiscard]] std::int32_t DrawAddNode(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawNaming(ListMaker& _maker, const ShownWorkspace& _workspace, const Crypto::Hash256& _target,
                                         std::int32_t _y, std::int32_t _width) noexcept;
 
@@ -184,6 +205,7 @@ private:
   std::optional<Crypto::Hash256> m_app;    // in the frame of the open task
   std::optional<Crypto::Hash256> m_naming; // what a name is being typed for
   bool m_isChangingGoal = false;
+  Encoding::NodeRole m_nodeUse = Encoding::NodeRole::Backup; // of the storage node that is being added
   std::map<Target, TextField> m_fields;
   std::optional<Target> m_focus;
   std::optional<Target> m_pointed;

@@ -58,6 +58,15 @@ enum class Control : std::uint8_t
   OpenBackup,
   BackUpNow,
   ForgetNode, // the storage node `first`
+  AddNode,    // the page for it
+  UseForBackup,
+  UseForCheckpoint,
+  NodeAddressField,
+  NodeNumberField,
+  AskNode,
+  NodeConfirmationField,
+  ConfirmNode,
+  StopAdding,
   StartGoal,
   SaveGoal,
   Cancel,

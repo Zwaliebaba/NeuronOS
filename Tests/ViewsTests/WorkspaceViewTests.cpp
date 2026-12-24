@@ -357,6 +357,55 @@ public:
     Assert::IsTrue(ButtonsIn(seat.Look(), "Back up now").empty(), L"one is on its way");
   }
 
+  TEST_METHOD(AStorageNodeIsAddedByItsAddressAndNumbers)
+  {
+    Seat seat;
+    const Encoding::PeerAddress address{.ipv6 = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 10, 0, 0, 3}, .portNumber = 4300};
+    seat.workspace.backup = Views::ShownBackup{};
+    seat.workspace.backup->nodes = {{.node = Named(50), .role = Encoding::NodeRole::Checkpoint, .address = address}};
+    seat.Press("Your devices");
+    seat.Press("Its backup");
+    seat.Press("Add a storage node");
+    Assert::IsFalse(TextIn(seat.Look()).contains("takes the place of"));
+    seat.Press("Which one was the latest");
+    Assert::IsTrue(TextIn(seat.Look()).contains("takes the place of"), L"a node of the same use goes");
+
+    // What is no address or no number is asked of nobody.
+    seat.Press("Ask it");
+    Assert::IsTrue(TextIn(seat.Look()).contains("That is no address"));
+    seat.Press("Its address, like 192.168.1.20:4100");
+    seat.Type("10.0.0.3:4300");
+    seat.Press("The number it shows");
+    seat.Type("1234567");
+    seat.Press("Ask it");
+    Assert::IsTrue(TextIn(seat.Look()).contains("The number has eight digits"));
+    Assert::IsFalse(seat.view.TakeWish().has_value());
+    seat.Type("8");
+    seat.Press("Ask it");
+    const Encoding::AskIntroduceNode asked{.address = address, .number = 12'345'678, .use = Encoding::NodeRole::Checkpoint};
+    Assert::IsTrue(seat.Wanted<Views::IntroduceNodeWish>().asked == asked);
+
+    seat.workspace.introduction = Views::ShownIntroduction{.asked = asked};
+    Assert::IsTrue(TextIn(seat.Look()).contains("Asking 10.0.0.3:4300"));
+    seat.workspace.introduction->standing = {.stage = Encoding::NodeAskStage::CodeShown, .code = 1'234};
+    Assert::IsTrue(TextIn(seat.Look()).contains("001 234"), L"a code has six digits, however small it is");
+    seat.Press("The second number, six digits");
+    seat.Type("000 042");
+    seat.Press("Add it");
+    Assert::AreEqual(std::uint32_t{42}, seat.Wanted<Views::ConfirmNodeWish>().confirmation);
+
+    for (const auto detail : {Encoding::ServiceDetail::NodeKeysRefused, Encoding::ServiceDetail::NodeHasOtherUse})
+    {
+      seat.workspace.introduction->standing = {.stage = Encoding::NodeAskStage::Refused, .detail = static_cast<std::uint32_t>(detail)};
+      Assert::IsTrue(
+        TextIn(seat.Look()).contains(detail == Encoding::ServiceDetail::NodeHasOtherUse ? "on two machines" : "one of your own"));
+      Assert::AreEqual(std::size_t{1}, ButtonsIn(seat.Look(), "Ask it").size(), L"one can begin again");
+    }
+    seat.workspace.introduction->standing = {.stage = Encoding::NodeAskStage::Asking};
+    seat.Press("Stop");
+    static_cast<void>(seat.Wanted<Views::StopAddingWish>());
+  }
+
   TEST_METHOD(AnAddressIsWrittenAsItIsTyped)
   {
     Encoding::PeerAddress address{.ipv6 = {0x20, 0x01, 0x0D, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10, 0x04}, .portNumber = 4400};
