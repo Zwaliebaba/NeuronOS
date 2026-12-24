@@ -143,13 +143,15 @@ node's address and number.
    named by those keys, so nobody can pass it on. The number itself is never sent.
 4. The node works out the number of each identity on its list, at most 16, and compares, in a time that doesn't depend
    on where they differ. If none fits it ends the connection, exactly as for a machine it doesn't serve. If one fits, it
-   answers with the name of that identity.
-5. **The machine checks the name against the number you typed**, and goes no further if it doesn't fit.
+   answers with the name of that identity and the public halves of its root keys, at most as many as a log holds.
+5. **The machine checks the name against the number you typed**, and goes no further if it doesn't fit. The root keys
+   aren't checked and needn't be: they only show which one a security key's signature fits, because the key doesn't say
+   ([ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md#signing-without-an-id)). A false one fits none.
 6. From here everything is as ADR-083 has it: a permission for exactly the keys that answered, which a root key signs, and
    then the reading.
 
-**This lets nobody in.** The one new thing a stranger can get from a node is a name, and only by showing that it knows
-120 bits. What may be read is still decided by the permission and by nothing else
+**This lets nobody in.** The one new thing a stranger can get from a node is a name with its root keys' public halves, and only
+by showing that it knows 120 bits. What may be read is still decided by the permission and by nothing else
 ([ADR-082](ADR-082-the-storage-node-and-who-may-use-it.md), "Who may read once every device is lost"). The proof is the
 only thing a node takes from such a machine before a permission, once for each connection, and it counts under the
 bounds that hold for every reader.
@@ -194,7 +196,7 @@ bounds that hold for every reader.
   for an introduction and tell whoever judges a proof which dial it answers, `TakenMessages` gets the lines for it and for the proof, and there is a sixth kind of peer.
 - The backup desk gets the requests: at a node, open an introduction and type a code with the room; at a device, ask a
   node and type the second number. A node's list says of each device whether it stored anything. `AskBeginRecovery` takes the identity number, and an address and a number for
-  each node, in place of the name of the identity and the nodes' keys. Naming a node by its keys stays, for the tools and the tests.
+  each node, in place of the name of the identity, the root key and the nodes' keys. Naming a node by its keys stays, for the tools and the tests.
 - Design/Identity.md, "Recovery from total loss", says what to write down.
 - [ADR-082](ADR-082-the-storage-node-and-who-may-use-it.md) says in one place that a root key and two addresses are
   enough to come back. They aren't, and it is corrected with this.

@@ -102,8 +102,8 @@ and for `Chip`'s agreed secret. There are three asks:
 
 | Ask | The broker gives | It gives back |
 |---|---|---|
-| **Make a credential** | The use, 32 random bytes as the name of its owner, and the IDs of those that exist under that name, at most 8 of 255 bytes | What the security key said, unread |
-| **Sign** | The hash to sign, whether the PIN is required, and the IDs of the credentials that may | The same |
+| **Make a credential** | The use, 32 random bytes as the number of its owner, new each time, and the IDs of those that exist under that name, at most 8 of 255 bytes | What the security key said, unread |
+| **Sign** | The hash to sign, whether the PIN is required, and the IDs of the credentials that may, or none ([Without an ID](#signing-without-an-id)) | The same |
 | **Give a secret** | The use, the salt, 32 fresh random bytes, and the IDs. ADR-136 and ADR-144 each say how their salt is made, under labels that differ | The secret, and the same |
 
 - **Each use has a name and a credential of its own.** A root key is one security key with three: one that signs, one
@@ -125,8 +125,9 @@ and for `Chip`'s agreed secret. There are three asks:
   secret can therefore never be one on an event, and that no longer rests on the broker. It replaces the hash that
   ADR-145 had for this. The signature shows that a key answered this ask, with the PIN. **It doesn't show that the
   secret is right**: WebAuthn signs no secret. Asked for a signature, the process never asks for a secret.
-- **What is asked for at making is fixed**: ES256, the PIN, the secret switched on (it can't be added later), not
-  discoverable, no attestation. The credentials that exist under the same name are excluded, so that one security key
+- **What is asked for at making is fixed**: ES256, the PIN, no attestation. For the two that give a secret, the secret is
+  switched on (it can't be added later) and they are not discoverable. The one that signs is discoverable and can give no
+  secret ([below](#signing-without-an-id)). The credentials that exist under the same name are excluded, so that one security key
   can't become both root keys. An ID over 255 bytes is refused then, because it could never be asked for again.
 - **It writes the client data itself**, from a fixed text and the hash.
 - **It doesn't read what the security key said.** A USB stick can say what it likes, and this is the last place to
@@ -152,11 +153,45 @@ and for `Chip`'s agreed secret. There are three asks:
 - **It cancels after two minutes, or when the broker's channel closes, waits a second for Windows's answer, and
   ends.** When it was killed without cancelling, Windows's window was gone within half a second.
 
+### Signing without an ID
+
+A security key signs only for a credential that it is shown the ID of, unless that credential is *discoverable*: then the
+key keeps it, and needs only the name. **After every device is lost, nobody has the ID.** It stands in the backup, and the
+backup is given out only on a permission that a root key signs. So the first text of this ADR, with no credential
+discoverable, had no way back at all. Two were weighed: the node hands out the IDs, or the credential that signs is
+discoverable. With the first, the last way in rests on a record that a node can lose or falsify. So:
+
+- **The credential that signs is discoverable. The two that give a secret are not.** Their IDs stand in the locks, which
+  are read once the permission is given.
+- **The key itself keeps the PIN's rule.** The credential is made with the extension `credProtect` at level 2, and making
+  fails where the key doesn't have it. Without an ID it then answers only after the PIN, and with the ID on a touch, as
+  approvals need ([ADR-041](ADR-041-a-touch-for-sensitive-approvals.md)). Level 3 would ask for the PIN at every approval.
+  The broker reads in the authenticator data that level 2 was taken, and refuses the credential otherwise.
+- **`SecurityKey` refuses an ask without an ID** unless it is for a signature and requires the PIN. The broker sends one only
+  while it comes back from a total loss, and otherwise names IDs.
+- **Which root key answered is found by trying.** A security key gives no public key with a signature, and the
+  permission names the root key that signed it. The node therefore gives the public halves of the identity's root keys
+  with the identity's name ([ADR-131](ADR-131-introducing-a-storage-node.md), step 4), and the broker takes the one that the
+  signature fits. Nothing rests on the node's word: a false public key fits no signature, and the log that is read
+  afterwards is judged as before. If none fits, the page says that this security key is not one of this identity's, before
+  anything is sent, and lets the person choose again.
+- **The ID that comes with the answer is kept** once the signature held for a root key of the judged log, and not before.
+  The owner's number that comes with it is neither kept nor passed on.
+
+**What it costs:**
+
+- **A thief with the security key and its PIN can sign on any machine.** Before, they also needed an ID, from a device or
+  a backup. Coming back needs exactly this, and the design says that a root key brings everything back.
+- **The credential takes a place on the key, and can be deleted there by itself**, with the PIN, in a program that manages
+  passkeys. Then that root key is lost. So its title says what it is and not to delete it, and the manual says it too.
+- **One that was made and never used stays on the key**, and Windows may then offer a list. The title has the day of the
+  making, which `SecurityKey` writes itself. A key that is full is an error of its own, in plain words.
+
 ### What the broker does with the answers
 
 - **It reads what the security key said**: the authenticator data, one exact form of a P-256 key, and strict DER of
   bounded length. It is no reader for CBOR in general. It copies nothing before a size is checked.
-- **It takes an answer only for a credential that it asked for**, and checks the name's hash and the flags for touch
+- **It takes an answer only for a credential that it asked for**, or without an ID for a root key that it was given, and checks the name's hash and the flags for touch
   and PIN itself.
 - **When a lock is made, it asks for the secret twice** and compares. That finds a faulty key. A hostile one gives the
   same wrong secret twice, and nothing here finds that.
@@ -246,8 +281,9 @@ Every ask to the chip has a deadline, so that a hanging driver is an error and n
 - **A lock says which credential opens it**: its ID, and its public key, against which the answer is checked. That is
   the lock of ADR-136 and the lock of kind 2 of ADR-144. The first stands in the backup, so a new machine can ask for
   it after every device is lost. Both are changed before the first real root key; the locks of today are a test's.
-- **The ID of the credential that signs goes with the root key's public key** wherever a device keeps that, and into
-  the backup. No verifier needs it, so it stays out of the key-event log (ADR-104).
+- **The ID of the credential that signs goes with the root key's public key** wherever a device keeps that, so that an
+  approval needs a touch and no PIN. No verifier needs it, so it stays out of the key-event log (ADR-104). It isn't
+  needed to come back.
 
 ## What this doesn't give
 
@@ -269,8 +305,11 @@ Every ask to the chip has a deadline, so that a hanging driver is an error and n
   in a minute and the forty-first in an hour, a start without a `Screen` and one from any process but the broker; the
   port refuses the key store to every other program, and doesn't make the profile of `Chip` anew; a probe started with
   each grant shows from the inside what it can and can't reach, as `Tests/PortProbe` does for the others; the readers
-  of DER and COSE are fuzzed.
-- On the owner's machine: the chip, confined; then both security keys, with each of the three asks.
+  of DER and COSE are fuzzed; an ask without an ID is refused unless it is to sign with the PIN.
+- On the owner's machine: the chip, confined; then both security keys, with each of the three asks. A credential made
+  with level 2 is asked without an ID on another machine, once with the PIN and once without, which has to fail. It is asked
+  with two entries on the key, and what Windows says of a full key is looked at. The two credentials that give a secret must
+  not be offered there.
 - To try, and no condition: whether `SecurityKey` still asks when Windows loads only Microsoft's libraries into it. That
   would keep out what a program of the account most easily injects.
 
@@ -286,3 +325,7 @@ the rows for the runtime and the `Screen`. It also cut down what the first text 
 `SecurityKey` and about who sees an authorization. Three of its points are the measurements that are left, on the
 owner's machine and with a real key. It read the second version too and passed it as a design, with six more points,
 which are in the text.
+
+On the same day, before the broker's code was written, this thread found that the first text had no way back after a total
+loss, and the reviewer found that the root key's name was missing too. [Signing without an ID](#signing-without-an-id) is
+the answer to both, with eight points of the reviewer's. No security key was used for it.
