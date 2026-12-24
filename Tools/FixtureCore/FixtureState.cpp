@@ -24,9 +24,10 @@
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 #include "RuntimeServiceCore/AppLinks.h"
-#include "RuntimeServiceCore/AppPublication.h"
+#include "AppPackage/AppPublication.h"
 #include "RuntimeServiceCore/ContentSeal.h"
 #include "RuntimeServiceCore/RuntimeCore.h"
+#include "Runtime/ComponentShape.h"
 #include "Tools/FixtureCore/ComponentInterface.h"
 
 #include <algorithm>
@@ -244,24 +245,24 @@ CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names,
   components.reserve(files.size());
   for (const std::span<const std::uint8_t> file : files)
   {
-    auto shape = RuntimeServiceCore::ReadComponentShape(file);
+    auto shape = Runtime::ReadComponentShape(file);
     if (!shape)
     {
       return std::unexpected(FixtureFault::ComponentRefused);
     }
     components.push_back({.file = file, .shape = std::move(*shape)});
   }
-  const std::vector<Crypto::Hash256> provided = RuntimeServiceCore::ImportableInterfaces(RuntimeServiceCore::StandardInterfaces());
+  const std::vector<PCode::InterfaceShape> known = RuntimeServiceCore::KnownInterfaces(RuntimeServiceCore::StandardInterfaces());
   std::vector<std::size_t> order;
-  Encoding::AppManifest manifest = RuntimeServiceCore::DescribeApp(1, components, provided, order);
-  std::vector<RuntimeServiceCore::ComponentShape> shapes;
+  Encoding::AppManifest manifest = RuntimeServiceCore::DescribeApp(
+    {.name = "Demonstrator", .mark = FixtureSecret(_input.seed, "the app's mark"), .version = 1}, components, known, order);
   std::vector<std::span<const std::uint8_t>> builds;
+  builds.reserve(order.size());
   for (const std::size_t place : order)
   {
-    shapes.push_back(components[place].shape);
     builds.push_back(components[place].file);
   }
-  if (RuntimeServiceCore::CheckLinks(manifest, shapes, provided) != RuntimeServiceCore::LinkFault::None)
+  if (RuntimeServiceCore::CheckLinks(manifest, known) != RuntimeServiceCore::LinkFault::None)
   {
     return std::unexpected(FixtureFault::ComponentRefused);
   }
@@ -270,7 +271,7 @@ CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names,
     // No component exports what it imports, so the importer itself is always a wrong end.
     manifest.links.front().exporter = manifest.links.front().importer;
   }
-  auto contents = RuntimeServiceCore::ComposePublication(manifest, std::nullopt, builds);
+  auto contents = AppPackage::ComposePublication(manifest, std::nullopt, builds);
   if (!contents)
   {
     return std::unexpected(FixtureFault::NotEncoded);

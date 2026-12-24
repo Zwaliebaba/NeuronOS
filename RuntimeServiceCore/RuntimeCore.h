@@ -22,7 +22,6 @@
 #include "Ipc/CallEvent.h"
 #include "Ipc/Frame.h"
 #include "RuntimeServiceCore/AppLoading.h"
-#include "RuntimeServiceCore/ComponentShape.h"
 #include "RuntimeServiceCore/ContentSeal.h"
 #include "RuntimeServiceCore/PlacementKnowledge.h"
 #include "RuntimeServiceCore/PlacementPlan.h"
@@ -78,14 +77,13 @@ struct ProvidedInterfaces
 /// The hashes of Apps/Nc's headers as ncc writes them.
 [[nodiscard]] ProvidedInterfaces StandardInterfaces() noexcept;
 
-/// Those a component may import without a link in its app's manifest.
-[[nodiscard]] std::vector<Crypto::Hash256> ImportableInterfaces(const ProvidedInterfaces& _interfaces) noexcept;
+/// What each of them is, in the role that a component has it in. An import of one needs no link in its app's manifest.
+[[nodiscard]] std::vector<PCode::InterfaceShape> KnownInterfaces(const ProvidedInterfaces& _interfaces) noexcept;
 
 /// R8: a public aggregate, so plain fields.
 struct RuntimeSettings
 {
   ProvidedInterfaces interfaces = StandardInterfaces();
-  ShapeReader readShape = ReadComponentShape;
   std::size_t waitingCallsMax = 16; // for one object; one more is *busy*
   /// The longest end of an intent this receiver accepts, counted from now.
   std::uint64_t longestEndSeconds = std::uint64_t{7} * 24 * 3600;
@@ -511,11 +509,12 @@ private:
   void ListTargets(Serving& _serving, const LoadedApp& _app) noexcept;
   void ReadNextTarget(Serving& _serving) noexcept;
   [[nodiscard]] PCode::Detail BindInstance(Serving& _serving, const LoadedApp& _app, Encoding::StartInstance& _outStart) noexcept;
-  [[nodiscard]] PCode::Detail FindExport(Serving& _serving, const ComponentShape& _entry) noexcept;
+  [[nodiscard]] PCode::Detail FindExport(Serving& _serving, const Encoding::AppComponent& _entry) noexcept;
   [[nodiscard]] std::expected<Binding, PCode::Detail> BindImport(const Serving& _serving, const LoadedApp& _app, std::uint32_t _component,
-                                                                 const InterfaceShape& _import, std::size_t& _nextGranted) const noexcept;
+                                                                 const PCode::InterfaceShape& _import,
+                                                                 std::size_t& _nextGranted) const noexcept;
   [[nodiscard]] std::expected<Binding, PCode::Detail> BindProgramImport(const Serving& _serving, const LoadedApp& _app,
-                                                                        std::uint32_t _component, const InterfaceShape& _import,
+                                                                        std::uint32_t _component, const PCode::InterfaceShape& _import,
                                                                         const Encoding::ProgramImport& _handed) const noexcept;
   [[nodiscard]] static bool LeadsTo(const Serving& _serving, const LoadedApp& _app, const Encoding::AppLink* _link,
                                     const Crypto::Hash256& _object, const Crypto::Hash256& _interfaceHash) noexcept;

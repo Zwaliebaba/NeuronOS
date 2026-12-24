@@ -24,7 +24,8 @@ enum class EncodingFault : std::uint32_t
   NotInOrder,         // a list that is a set, and is not in its one order or names something twice
   BadLink,            // a place on a signing chain whose number and hash do not fit each other
   TimeOutOfRange,     // a time that is zero or past what a port's clock can say, or an end that is not after its start
-  Contradiction       // two fields that are each allowed and can't both be true
+  Contradiction,      // two fields that are each allowed and can't both be true
+  NotPlainText        // a name to be shown that is not well-formed UTF-8, or that has a control character in it
 };
 
 } // namespace Neuron::Encoding

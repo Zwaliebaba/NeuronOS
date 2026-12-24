@@ -20,7 +20,7 @@
 #include "Encoding/RuntimePlacementCalls.h"
 #include "Encoding/RuntimeStoreCalls.h"
 #include "Encoding/Token.h"
-#include "RuntimeServiceCore/ComponentShape.h"
+#include "PCode/ComponentShape.h"
 #include "RuntimeServiceCore/RuntimeCore.h"
 
 #include <cstddef>
@@ -170,14 +170,14 @@ inline const Crypto::Hash256 LEDGER = LEDGER_CREATION.name;
 inline const Creation DECOY_CREATION = ActiveObject(6, Encoding::DecidedByOneDevice{.device = CENTRAL}, LEDGER_INTERFACE, WRONG_COMPONENT);
 inline const Crypto::Hash256 DECOY = DECOY_CREATION.name;
 
-/// Stands in for Runtime::Component::Verify.
-[[nodiscard]] inline std::optional<RuntimeServiceCore::ComponentShape> ReadTestShape(std::span<const std::uint8_t> _file) noexcept
+/// Stands in for Runtime::ReadComponentShape: what each component is, whatever a manifest says of it.
+[[nodiscard]] inline std::optional<PCode::ComponentShape> ReadTestShape(std::span<const std::uint8_t> _file) noexcept
 {
-  using RuntimeServiceCore::InterfaceShape;
+  using PCode::InterfaceShape;
   const RuntimeServiceCore::ProvidedInterfaces provided = TestInterfaces();
   const std::vector<PCode::OperationKind> writeThenRead{PCode::OperationKind::Write, PCode::OperationKind::Read};
   const std::vector<PCode::OperationKind> oneWrite{PCode::OperationKind::Write};
-  RuntimeServiceCore::ComponentShape shape{.interfaces = {}, .memoryBytes = 4096, .frameSlotCount = 64};
+  PCode::ComponentShape shape{.interfaces = {}, .memoryBytes = 4096, .frameSlotCount = 64};
   if (_file.size() == 1 && _file[0] == TALLY_COMPONENT)
   {
     shape.interfaces = {
@@ -203,7 +203,10 @@ inline const Crypto::Hash256 DECOY = DECOY_CREATION.name;
   if (_file.size() == 1 && _file[0] == VIEW_COMPONENT)
   {
     shape.interfaces = {
-      InterfaceShape{PCode::InterfaceRole::Imported, provided.view, PCode::LinkKind::Splittable, writeThenRead},
+      InterfaceShape{PCode::InterfaceRole::Imported,
+                     provided.view,
+                     PCode::LinkKind::Splittable,
+                     {PCode::OperationKind::Read, PCode::OperationKind::Read}},
       InterfaceShape{PCode::InterfaceRole::Imported, TALLY_INTERFACE, PCode::LinkKind::Splittable, writeThenRead},
       InterfaceShape{PCode::InterfaceRole::Exported, provided.program, PCode::LinkKind::Fused, oneWrite},
     };
@@ -245,6 +248,9 @@ inline const Crypto::Hash256 DECOY = DECOY_CREATION.name;
   }
   return std::nullopt;
 }
+
+/// What an instance answers to its start: it holds each component against its shape, as InstanceCore does.
+[[nodiscard]] Encoding::RuntimeToInstanceAnswer AnswerToStart(const Encoding::StartInstance& _start) noexcept;
 
 /// The files of the app this world publishes.
 [[nodiscard]] inline std::vector<std::vector<std::uint8_t>> EveryComponent()
@@ -389,6 +395,7 @@ public:
   std::set<std::uint64_t> lateSends;             // which of them are answered only after the instance's own call has timed out
   std::set<std::uint64_t> conflicts;             // which commits of a version find that the heads moved
   std::uint64_t commitCount = 0;
+  std::uint64_t createdCount = 0;     // the objects this device made
   std::set<std::uint64_t> lostWrites; // which writes of the runtime's to the store are made and never answered
   std::set<std::uint64_t> lateWrites; // and which are made only long after they ended without an answer
   std::uint64_t writeCount = 0;
@@ -435,6 +442,9 @@ public:
   Crypto::Hash256 Publish(const AppToPublish& _app, std::vector<Crypto::Hash256> _follows = {});
   Crypto::Hash256 PublishContents(const std::vector<std::vector<std::uint8_t>>& _contents, std::vector<Crypto::Hash256> _follows = {},
                                   std::uint32_t _contentVersion = Encoding::APP_CONTENT_VERSION);
+  /// The newest version of an app once more, over the heads of this one or of another.
+  void Republish(const Crypto::Hash256& _app);
+  void CopyVersion(const Crypto::Hash256& _from, const Crypto::Hash256& _to);
   /// Puts an object into the store as another device made it.
   void AddObject(const Creation& _creation, std::uint8_t _component = 0) noexcept;
   /// A version of an object that no app wrote, over its heads. Answers with the change's name.

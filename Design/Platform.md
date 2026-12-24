@@ -58,12 +58,13 @@ of them, and the other documents point here.
 | **Identity broker** | installation | The device's signing key and working key, the key that unwraps object keys, the session and its keys. No socket. | Whether a signer was a member at the log position it cites, and where its cut is. A token's chain, holder and expiry. Freshness. The egress check. It signs and seals what this device sends. |
 | **Network gate** | installation | Every socket, and one channel, to the identity broker. No key of yours and no key of a session. | Whether a datagram is well-formed as far as that can be told without a key. Whether its sender can be reached at the address it claims. How much it holds for one sender. Nothing about authority. |
 | **Object store** | installation | The byte stores. Ciphertext only, as a storage node holds. | The durability order. That a chunk matches its name and a version its manifest. The order of writes to an object this device decides. |
-| **Runtime** | installation | For each instance: its table of handles, each handle's protocol state, its sensitivity label and its queue of calls. The content key of each object an instance has open, unwrapped for it by the broker. | Verifies a component. Starts and stops instances. Refuses a call the handle does not allow. Works out the intent a call belongs to. Computes a merge object's value from the changes the broker admits. |
+| **Runtime** | installation | For each instance: its table of handles, each handle's protocol state, its sensitivity label and its queue of calls. The content key of each object an instance has open, unwrapped for it by the broker. | Holds a component against its hash, and the parts of an app against each other. Starts and stops instances. Refuses a call the handle does not allow. Works out the intent a call belongs to. Computes a merge object's value from the changes the broker admits. |
 | **Placement scheduler** | installation | The description of your machines, as this device holds it | Ranks the machines that may run a piece of work ([Execution.md](Execution.md#placement)). It decides nothing about what may leave. |
 | **Screen** | installation that a person sits at | The window, and one channel, to the runtime. No key of yours, no content key, no socket. | Nothing. It turns what is to be shown into pixels, and passes on what you type and click ([ADR-123](ADR/ADR-123-who-holds-the-window.md), [ADR-106](ADR/ADR-106-the-screens-process.md)). |
 | **Chip** *(proposed, not built)* | installation on a machine with a TPM | Two capabilities and a folder that Windows's key store asks for, and one channel, to the broker. It keeps no authorization and no secret between two asks. | That a key is in the chip and can't be copied out ([ADR-146](ADR/ADR-146-who-reaches-the-chip-and-the-security-keys.md)). |
 | **Security key** *(proposed, not built)* | one question to a security key, where a person sits | One channel, to the broker, and nothing kept. **It is not confined**, because Windows lets no confined process ask. | That the answer came by USB or NFC. It reads one record of one size, and passes on unread what the key said ([ADR-146](ADR/ADR-146-who-reaches-the-chip-and-the-security-keys.md)). |
-| **Instance** | started app or activation | One flat memory, and one channel, to the runtime | Nothing. It interprets P-code. |
+| **Instance** | started app or activation | One flat memory, and one channel, to the runtime | Verifies the component it is given and holds it against the app's manifest. It interprets P-code. |
+| **Intake** | app package that you let in | The door that one program outside came through, and one channel, to the runtime. No key, no socket, no store | Reads a stranger's package and says whether it is whole ([ADR-142](ADR/ADR-142-bringing-in-an-app.md)). The runtime believes it in nothing. |
 
 The identity broker, the object store, the runtime and the placement scheduler are the
 **services**. Which of them share a channel, what each is started with and how an installation stops are in
@@ -168,7 +169,10 @@ by keeping each process to what it was handed.
   that leaves the machine still passes the broker, which is where the egress check is made
   ([Execution.md](Execution.md#egress)). The object store's process holds the storage, as
   ciphertext, and the runtime's process holds the content key of each object an instance has open
-  ([What NeuronCore is on a machine](#what-neuroncore-is-on-a-machine)).
+  ([What NeuronCore is on a machine](#what-neuroncore-is-on-a-machine)). **On Windows there is a way around this for a
+  process that was broken into**: it can write to registry keys that Windows leaves open to every confined process, and
+  another program on that PC could send on what it finds there
+  ([ADR-025](ADR/ADR-025-the-platform-contract.md)).
 - **Only the screen's process has a window, and so sees what you type.** Every other is kept from windows and
   keys altogether ([ADR-123](ADR/ADR-123-who-holds-the-window.md)).
 - **The port does the confining**, with what its platform offers: on Windows a less privileged
@@ -234,7 +238,7 @@ before the IPC and the first port are written, because it changes what the launc
   R26).
 - **So the first design can't open a file from the platform's folders, and can't save one there**
   *(follows)*. Getting data in and out is a later design.
-- **An app's package is to have one way in** *(decided, not built)*: a door that you open for one package,
+- **An app's package has one way in** *(built, but for its question on the screen)*: a door that you open for one package,
   each time by pressing a button, which a confined process with nothing else to its name reads
   ([ADR-142](ADR/ADR-142-bringing-in-an-app.md)). NeuronCore sends nothing of yours out by it.
 - **The display, the keyboard and the pointer are the exception** *(follows)*. A view is drawn and

@@ -437,22 +437,6 @@ public:
     Assert::IsTrue(ranking.needs.memoryBytes == 0, L"every machine has that little");
   }
 
-  TEST_METHOD(AnAppWhoseManifestGivesAnotherMemoryThanItsComponentDoesNotStart)
-  {
-    World world;
-    AppToPublish app = MakeApp(EveryComponent(), 2);
-    app.manifest.components.front().builds.front().memoryBytes += 1;
-    world.Publish(app);
-    world.tallyApp = TallyApp;
-    Rig rig(world);
-    const Encoding::FirstSend first{.intent = INTENT, .endsAtNanoseconds = rig.WallNanoseconds() + 3600 * ONE_SECOND};
-    const std::uint64_t call = rig.Serve(CallFor(TALLY, TALLY_INTERFACE, RECORD, first, Bytes64(5)), 10 * ONE_SECOND);
-    rig.Run(20 * ONE_SECOND);
-    const CallerAnswer* answer = rig.AnswerOf(call);
-    Assert::IsTrue(answer != nullptr && answer->outcome == PCode::Outcome::Rejected);
-    Assert::AreEqual(static_cast<std::uint32_t>(PCode::Detail::LinkMismatch), answer->detail);
-  }
-
   TEST_METHOD(ThePlacementsOfTheOldestObjectsMakeRoom)
   {
     RuntimeServiceCore::PlacementsExplained placements;

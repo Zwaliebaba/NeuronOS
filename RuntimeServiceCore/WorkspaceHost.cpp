@@ -127,6 +127,16 @@ WorkspaceHost::WorkspaceHost(RootKeySigner* _signer) noexcept
        .onChanged = [this] { Gather(); },
        .sayWrong = [this](std::string _words) { SayWrong(std::move(_words)); },
        .sayRefused = [this](const Encoding::OwnerAnswer& _answer) { SayRefused(_answer.outcome, _answer.detail); }}),
+    m_packages(m_calls, {.mayPublish =
+                           [this]
+                         {
+                           const Encoding::KnownDevice* const device = ThisDevice();
+                           return m_hasScreen && device != nullptr && device->role == Encoding::DeviceRole::Home && device->isInteractive;
+                         },
+                         .objectsOf = [this](const Crypto::Hash256& _app) { return ObjectsOfApp(_app); },
+                         .onChanged = [this] { m_isDirty = true; },
+                         .onPublished = [this](const Crypto::Hash256& _app, const Crypto::Hash256& _task, bool _isNew)
+                         { ListApp(_app, _task, _isNew); }}),
     m_reader(m_calls, [this](const Crypto::Hash256& _object) { OnObject(_object); }),
     m_recoveryKey({.ask = [this](const Encoding::BackupRequest& _request, OnBackup _then) { AskBackup(_request, std::move(_then)); },
                    .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
@@ -188,6 +198,7 @@ void WorkspaceHost::OnScreenGone() noexcept
   m_question.reset();
   m_view.CloseApp();
   m_app.Follow(std::nullopt, {}, {}, m_lastPicture + 1);
+  m_packages.Drop(); // nor pressed on, and no door stays open where nobody sees that it is
 }
 
 void WorkspaceHost::OnScreenCall(std::uint64_t _call, std::span<const std::uint8_t> _record, const Moment& _now) noexcept
@@ -333,6 +344,7 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
   m_reader.OnTime();
   m_machine.OnTime();
   m_adding.OnTime();
+  m_packages.OnTime();
   m_recoveryKey.OnTime();
   if (m_restoreAtNanoseconds != 0 && m_restoreAtNanoseconds <= _now.monotonicNanoseconds)
   {
@@ -362,8 +374,9 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
 std::uint64_t WorkspaceHost::NextDeadlineNanoseconds() const noexcept
 {
   std::uint64_t next = m_reader.NextDeadlineNanoseconds();
-  for (const std::uint64_t at : {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds(),
-                                 m_adding.NextNanoseconds(), m_restoreAtNanoseconds, m_recoveryKey.NextNanoseconds()})
+  for (const std::uint64_t at :
+       {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds(), m_adding.NextNanoseconds(),
+        m_packages.NextNanoseconds(), m_restoreAtNanoseconds, m_recoveryKey.NextNanoseconds()})
   {
     next = at == 0 ? next : std::min(next, at);
   }
@@ -374,6 +387,102 @@ std::vector<Output> WorkspaceHost::TakeOutputs() noexcept
 {
   Show();
   return m_calls.TakeOutputs();
+}
+
+// ── Bringing in an app ──
+
+void WorkspaceHost::BringInApp(const Crypto::Hash256& _task, const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  m_packages.Open(_task);
+}
+
+void WorkspaceHost::DropPackage(const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  m_packages.Drop();
+}
+
+void WorkspaceHost::PickAppOfPackage(const std::optional<Crypto::Hash256>& _app, const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  m_packages.Pick(_app);
+}
+
+void WorkspaceHost::ApprovePackage(const Views::PackageFacts& _asked, const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  m_packages.Approve(_asked);
+}
+
+void WorkspaceHost::OfferVersion(const Crypto::Hash256& _app, const Crypto::Hash256& _change, const Crypto::Hash256& _task,
+                                 const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  m_packages.OfferStored(_app, _change, _task);
+}
+
+const Views::ShownPackage& WorkspaceHost::Package() const noexcept
+{
+  return m_packages.Shown();
+}
+
+ProcessKind WorkspaceHost::WaitsFor(std::uint64_t _process) const noexcept
+{
+  return m_packages.WaitsFor(_process);
+}
+
+void WorkspaceHost::OnProcessChannel(std::uint64_t _process, const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  m_packages.OnChannel(_process);
+}
+
+void WorkspaceHost::OnIntakeMessage(std::uint64_t _process, std::span<const std::uint8_t> _message, const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  m_packages.OnIntakeMessage(_process, _message);
+}
+
+void WorkspaceHost::OnProcessGone(std::uint64_t _process, const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  m_packages.OnGone(_process);
+}
+
+std::vector<Views::PackageObject> WorkspaceHost::ObjectsOfApp(const Crypto::Hash256& _app) const noexcept
+{
+  std::vector<Views::PackageObject> objects;
+  for (const Views::ShownTask& task : m_shown.tasks)
+  {
+    for (const Views::ShownObject& object : task.objects)
+    {
+      const ReadObjectState* const state = m_reader.StateOf(object.object);
+      if (object.ownedBy || state == nullptr || !state->creation || !state->creation->binding || state->creation->binding->app != _app)
+      {
+        continue; // one that a task only refers to is named in its own
+      }
+      objects.push_back({.object = object.object,
+                         .task = task.task,
+                         .isTaskSensitive = task.isSensitive,
+                         .mayRunOnNode = std::ranges::any_of(object.hostings, &Views::ShownHosting::isByApproval)});
+    }
+  }
+  return objects;
+}
+
+void WorkspaceHost::ListApp(const Crypto::Hash256& _app, const Crypto::Hash256& _task, bool _isNew) noexcept
+{
+  if (_isNew)
+  {
+    WriteToTask(_task,
+                [&_app](WorkspaceCore::Edit& _edit)
+                {
+                  WorkspaceCore::AddOwnedObject(_edit, _app);
+                  WorkspaceCore::AddApp(_edit, _app);
+                  return true;
+                });
+  }
 }
 
 // ── What there is ──
