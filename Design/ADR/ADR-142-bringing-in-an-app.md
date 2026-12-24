@@ -120,8 +120,11 @@ will be published:
   others. Anybody can copy a mark.
 - **What it asks for that the version before did not**, and then all of it. An interface that this build doesn't know
   is shown as its number and as unknown.
-- **That approving hands it nothing.** What it may reach is decided when an object is made for it or its view is
-  opened.
+- **What your yes hands it.** A new app gets nothing: what it may reach is decided when an object is made for it or
+  its view is opened. A new version is another matter, and the question says so: **its code runs in the objects you
+  have already made for the app, with everything they may reach.** An object keeps its own component, but the
+  components fused to it are the new version's ([ADR-097](ADR-097-starting-an-app.md)). The question names those
+  objects.
 - That no security key was touched, until P36.
 
 ### What your yes does
