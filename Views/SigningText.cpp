@@ -271,7 +271,7 @@ AcceptedWords(const std::variant<Encoding::AcceptNothing, Encoding::AcceptEveryt
     _text.lines = {{.label = "Role", .text = RoleWords(*added)},
                    {.label = "Someone sits at it", .text = added->isInteractive ? "Yes: it may give approvals and publish apps" : "No"}};
     _text.approveLabel = "Add it";
-    // Compare it with what the new device shows: nothing else says which machine this is.
+    // Which machine this is was settled by the code that was typed. The key is what the signature is for.
     return AddKeyLine(_text, "Its key", added->signingKeys);
   }
   if (const auto* lift = std::get_if<Encoding::LiftSuspension>(&_event.body))

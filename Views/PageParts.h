@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -74,6 +75,27 @@ private:
   digits.insert(0, digits.size() < _count ? _count - digits.size() : 0, '0');
   digits.insert(digits.size() / 2, 1, ' ');
   return digits;
+}
+
+/// A number of so many digits, with or without the spaces it is shown with.
+[[nodiscard]] inline std::optional<std::uint32_t> ReadDigits(std::string_view _text, std::size_t _count) noexcept
+{
+  std::uint32_t value = 0;
+  std::size_t count = 0;
+  for (const char character : _text)
+  {
+    if (character == ' ')
+    {
+      continue;
+    }
+    if (character < '0' || character > '9' || count == _count)
+    {
+      return std::nullopt;
+    }
+    value = value * 10 + static_cast<std::uint32_t>(character - '0');
+    ++count;
+  }
+  return count == _count ? std::optional(value) : std::nullopt;
 }
 
 } // namespace Neuron::Views

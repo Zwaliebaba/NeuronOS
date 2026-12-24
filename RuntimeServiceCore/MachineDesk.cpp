@@ -38,6 +38,19 @@ void MachineDesk::Begin() noexcept
   {
     m_shown.emplace();
     AskServed();
+    GoOnJoining(); // it may be under way since before this process started
+    m_host.onChanged();
+  }
+}
+
+void MachineDesk::Forget() noexcept
+{
+  if (m_shown)
+  {
+    End();
+    StopJoining();
+    m_shown.reset();
+    m_listAtNanoseconds = 0;
     m_host.onChanged();
   }
 }
@@ -49,6 +62,10 @@ void MachineDesk::AskServed() noexcept
              [this](const Encoding::OwnerAnswer& /*answer*/, const Encoding::BackupResult* _result)
              {
                const auto* listed = _result != nullptr ? std::get_if<Encoding::ServedListed>(_result) : nullptr;
+               if (!m_shown)
+               {
+                 return;
+               }
                if (listed == nullptr)
                {
                  m_listAtNanoseconds = m_host.nowNanoseconds() + RETRY_NANOSECONDS;
@@ -101,7 +118,7 @@ void MachineDesk::Open() noexcept
                {
                  m_host.sayRefused(_answer);
                }
-               else if (count == m_count)
+               else if (count == m_count && m_shown)
                {
                  m_shown->serving = Views::ShownServing{.number = open->number, .asked = {}};
                  m_endsAtNanoseconds = m_host.nowNanoseconds() + OPEN_NANOSECONDS;
@@ -132,6 +149,12 @@ void MachineDesk::Compare() noexcept
                const auto* typed = _result != nullptr ? std::get_if<Encoding::IntroductionCodeTyped>(_result) : nullptr;
                if (typed == nullptr)
                {
+                 if (_answer.outcome == PCode::Outcome::Busy) // it reads what it holds of that identity
+                 {
+                   SetStep(ServingStep::Waiting);
+                   m_atNanoseconds = m_host.nowNanoseconds() + AGAIN_NANOSECONDS;
+                   return;
+                 }
                  if (_answer.detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::DeviceWasRemoved))
                  {
                    SetStep(ServingStep::Removed);
@@ -173,6 +196,10 @@ void MachineDesk::GiveRoom(std::uint64_t _bytes) noexcept
   m_host.ask(Encoding::AskTypeIntroductionCode{.code = *m_code, .roomBytes = _bytes},
              [this, count = m_count](const Encoding::OwnerAnswer& _answer, const Encoding::BackupResult* _result)
              {
+               if (!m_shown)
+               {
+                 return;
+               }
                AskServed(); // it may be on the list whatever was answered, and whoever looks at it now
                if (!IsStill(count))
                {
@@ -221,12 +248,163 @@ void MachineDesk::StopServing(const Crypto::Hash256& _machine) noexcept
              });
 }
 
+// ── Joining ──
+
+void MachineDesk::Join(const Encoding::AskJoin& _asked) noexcept
+{
+  if (!m_shown)
+  {
+    return;
+  }
+  StopJoining();
+  m_host.askPairing(_asked,
+                    [this, count = m_joinCount](const Encoding::OwnerAnswer& _answer, const Encoding::PairingResult* _result)
+                    {
+                      if (count != m_joinCount || !m_shown)
+                      {
+                        return;
+                      }
+                      if (_result == nullptr || !std::holds_alternative<Encoding::JoinBegun>(*_result))
+                      {
+                        m_host.sayRefused(_answer);
+                        return;
+                      }
+                      TakeJoinState({.stage = Encoding::JoinStage::Asking});
+                    });
+}
+
+void MachineDesk::BringSecondNumber(std::uint32_t _number) noexcept
+{
+  if (m_shown && m_shown->joining)
+  {
+    m_second = _number;
+    GoOnJoining();
+  }
+}
+
+void MachineDesk::StopJoining() noexcept
+{
+  ++m_joinCount;
+  m_second.reset();
+  m_isSecondUnanswered = false;
+  m_joinAtNanoseconds = 0;
+  if (m_shown && m_shown->joining)
+  {
+    m_shown->joining.reset();
+    m_host.onChanged();
+  }
+}
+
+void MachineDesk::TakeJoinState(const Encoding::JoinState& _state) noexcept
+{
+  using Encoding::JoinStage;
+  const bool isOver = _state.stage == JoinStage::NotAsked || _state.stage == JoinStage::Ended;
+  if (isOver && !m_shown->joining)
+  {
+    return; // nothing was under way when this process started
+  }
+  if (_state.stage == JoinStage::CodeShown && std::exchange(m_isSecondUnanswered, false))
+  {
+    m_host.sayWrong("The number got no answer. Type it again.");
+  }
+  // A broker that ended meanwhile, and is still nobody's, knows nothing of it.
+  const Encoding::JoinState shown = isOver ? Encoding::JoinState{.stage = JoinStage::Ended} : _state;
+  m_joinAtNanoseconds = isOver ? 0 : m_host.nowNanoseconds() + AGAIN_NANOSECONDS;
+  if (isOver)
+  {
+    m_second.reset();
+  }
+  if (m_shown->joining != shown)
+  {
+    m_shown->joining = shown;
+    m_host.onChanged();
+  }
+}
+
+void MachineDesk::GoOnJoining() noexcept
+{
+  m_joinAtNanoseconds = 0;
+  if (m_isAskingJoin || !m_shown)
+  {
+    return;
+  }
+  m_isAskingJoin = true;
+  const bool isBringing = m_second && m_shown->joining && m_shown->joining->stage == Encoding::JoinStage::CodeShown;
+  const Encoding::PairingRequest request = isBringing ? Encoding::PairingRequest(Encoding::AskConfirmJoin{.confirmation = *m_second})
+                                                      : Encoding::PairingRequest(Encoding::AskJoinState{});
+  m_host.askPairing(request,
+                    [this, isBringing, brought = m_second, count = m_joinCount](const Encoding::OwnerAnswer& _answer,
+                                                                                const Encoding::PairingResult* _result)
+                    {
+                      m_isAskingJoin = false;
+                      if (!m_shown)
+                      {
+                        return;
+                      }
+                      if (count != m_joinCount)
+                      {
+                        if (m_shown->joining)
+                        {
+                          GoOnJoining();
+                        }
+                        return;
+                      }
+                      m_joinAtNanoseconds = m_host.nowNanoseconds() + AGAIN_NANOSECONDS;
+                      if (const auto* state = _result != nullptr ? std::get_if<Encoding::JoinState>(_result) : nullptr)
+                      {
+                        TakeJoinState(*state);
+                        if (m_second && state->stage == Encoding::JoinStage::CodeShown)
+                        {
+                          GoOnJoining();
+                        }
+                        return;
+                      }
+                      if (const auto* confirmed = _result != nullptr ? std::get_if<Encoding::JoinConfirmed>(_result) : nullptr)
+                      {
+                        if (m_second == brought)
+                        {
+                          m_second.reset();
+                        }
+                        if (confirmed->isRight)
+                        {
+                          TakeJoinState({.stage = Encoding::JoinStage::Confirmed});
+                        }
+                        else
+                        {
+                          m_host.sayWrong("That is not the number your device shows. Look again.");
+                        }
+                        return;
+                      }
+                      if (isBringing && _answer.outcome == PCode::Outcome::Rejected)
+                      {
+                        // Too early: the other device has not taken this machine's keys yet. It is brought again after
+                        // the next look at how it stands.
+                        return;
+                      }
+                      if (isBringing)
+                      {
+                        // Where a root key signed first, the broker ends as soon as the number is right, and answers
+                        // nothing more (ADR-125). Bringing the number again could count as a second wrong one.
+                        m_second.reset();
+                        m_isSecondUnanswered = true;
+                      }
+                      else if (_answer.outcome == PCode::Outcome::Rejected)
+                      {
+                        m_host.askWhatThisIs(); // a device refuses the question
+                      }
+                    });
+}
+
 void MachineDesk::OnTime() noexcept
 {
   const std::uint64_t now = m_host.nowNanoseconds();
   if (m_listAtNanoseconds != 0 && m_listAtNanoseconds <= now)
   {
     AskServed();
+  }
+  if (m_joinAtNanoseconds != 0 && m_joinAtNanoseconds <= now)
+  {
+    GoOnJoining();
   }
   if (m_endsAtNanoseconds != 0 && m_endsAtNanoseconds <= now)
   {
@@ -241,7 +419,7 @@ void MachineDesk::OnTime() noexcept
 std::uint64_t MachineDesk::NextNanoseconds() const noexcept
 {
   std::uint64_t next = 0;
-  for (const std::uint64_t at : {m_atNanoseconds, m_endsAtNanoseconds, m_listAtNanoseconds})
+  for (const std::uint64_t at : {m_atNanoseconds, m_endsAtNanoseconds, m_listAtNanoseconds, m_joinAtNanoseconds})
   {
     next = at == 0 ? next : next == 0 ? at : std::min(next, at);
   }

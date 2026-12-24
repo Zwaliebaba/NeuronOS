@@ -22,8 +22,9 @@
 #include "Encoding/TaskRequests.h"
 #include "RuntimeServiceCore/AppFrame.h"
 #include "RuntimeServiceCore/CallBook.h"
-#include "RuntimeServiceCore/ObjectReader.h"
+#include "RuntimeServiceCore/DeviceAdding.h"
 #include "RuntimeServiceCore/MachineDesk.h"
+#include "RuntimeServiceCore/ObjectReader.h"
 #include "RuntimeServiceCore/RootKeySigner.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
 #include "Views/QuestionView.h"
@@ -154,13 +155,16 @@ private:
   /// The answer of one of the broker's desks, or why there is none. Its body is the desk's own.
   void AskDesk(Encoding::OwnerDesk _desk, std::vector<std::uint8_t> _body,
                std::function<void(const Encoding::OwnerAnswer&)> _then) noexcept;
-  void PrepareEvent(const Encoding::KeyEventWish& _wish) noexcept;
+  void AskPairing(const Encoding::PairingRequest& _request, MachineDesk::OnPairing _then) noexcept;
+  /// Has an event put into words, asked about, signed and submitted. The last is called once it counts.
+  void PrepareEvent(const Encoding::KeyEventWish& _wish, Then _onDone = {}) noexcept;
   void Approve(const Crypto::Hash256& _task, const Encoding::ApprovalBody& _body, Then _then) noexcept;
   void HostHere(const Crypto::Hash256& _task, const Crypto::Hash256& _object, const Crypto::Hash256& _host) noexcept;
   void HostObjects(std::vector<Crypto::Hash256> _objects, const Crypto::Hash256& _host, std::uint64_t _expiresAtNanoseconds) noexcept;
   void Ask(Views::QuestionText _text, Then _onApproved) noexcept;
   /// The root key that signs here, or nothing after it was said that there is none.
   [[nodiscard]] std::optional<Crypto::Hash256> RootKeyToSignWith() noexcept;
+  void SayWrong(std::string _words) noexcept;
   void SayRefused(PCode::Outcome _outcome, std::uint32_t _detail) noexcept;
 
   // ── The screen ──
@@ -170,6 +174,7 @@ private:
   RootKeySigner* m_signer;
   CallBook m_calls;
   MachineDesk m_machine;
+  DeviceAdding m_adding;
   ObjectReader m_reader;
   Views::WorkspaceView m_view;
   AppFrame m_app;

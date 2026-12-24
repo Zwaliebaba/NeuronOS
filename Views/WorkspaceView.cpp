@@ -104,7 +104,8 @@ struct Tones
 {
   return _control == Control::NewTaskField || _control == Control::GoalField || _control == Control::NameField ||
          _control == Control::NodeAddressField || _control == Control::NodeNumberField || _control == Control::NodeConfirmationField ||
-         _control == Control::DeviceCodeField || _control == Control::RoomField;
+         _control == Control::DeviceCodeField || _control == Control::RoomField || _control == Control::JoinAddressField ||
+         _control == Control::JoinNumberField || _control == Control::SecondNumberField || _control == Control::JoinCodeField;
 }
 
 /// What is typed into a field is done with this, so that Enter does it too.
@@ -125,30 +126,16 @@ struct Tones
     return Control::TypeDeviceCode;
   case Control::RoomField:
     return Control::GiveRoom;
+  case Control::JoinAddressField:
+  case Control::JoinNumberField:
+    return Control::AskToJoin;
+  case Control::SecondNumberField:
+    return Control::BringSecondNumber;
+  case Control::JoinCodeField:
+    return Control::TypeJoinCode;
   default:
     return Control::SaveName;
   }
-}
-
-/// A number of so many digits, with or without the spaces it is shown with.
-[[nodiscard]] std::optional<std::uint32_t> ReadDigits(std::string_view _text, std::size_t _count) noexcept
-{
-  std::uint32_t value = 0;
-  std::size_t count = 0;
-  for (const char character : _text)
-  {
-    if (character == ' ')
-    {
-      continue;
-    }
-    if (character < '0' || character > '9' || count == _count)
-    {
-      return std::nullopt;
-    }
-    value = value * 10 + static_cast<std::uint32_t>(character - '0');
-    ++count;
-  }
-  return count == _count ? std::optional(value) : std::nullopt;
 }
 
 /// Whole gigabytes, as they are counted on a disk's box.
@@ -382,7 +369,9 @@ void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace
   const std::int32_t footTop = m_room.height - foot + 8;
   _maker.Button({.control = Control::OpenNames}, "Names", 16, footTop, m_page == Page::Names ? ButtonLook::Main : ButtonLook::Plain);
   _maker.Button({.control = Control::OpenDevices}, "Your devices", 16, footTop + BUTTON_UNITS + 8,
-                m_page == Page::Devices || m_page == Page::Backup || m_page == Page::AddNode ? ButtonLook::Main : ButtonLook::Plain);
+                m_page == Page::Devices || m_page == Page::Backup || m_page == Page::AddNode || m_page == Page::AddDevice
+                  ? ButtonLook::Main
+                  : ButtonLook::Plain);
   _maker.End();
 }
 
@@ -418,6 +407,9 @@ void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace
     break;
   case Page::AddNode:
     content = DrawAddNode(_maker, _workspace, width);
+    break;
+  case Page::AddDevice:
+    content = DrawAddDevice(_maker, _workspace, width);
     break;
   case Page::Task:
     if (const ShownTask* task = m_task ? FindTask(_workspace, *m_task) : nullptr)
@@ -789,6 +781,9 @@ std::int32_t WorkspaceView::DrawDevices(ListMaker& _maker, const ShownWorkspace&
     _maker.End();
     y += inner + GAP;
   }
+  ButtonRow add(_maker, MARGIN, y, _width);
+  add.Add({.control = Control::OpenPairing}, _workspace.pairing ? "Go on adding a device" : "Add a device");
+  y = add.Below();
   if (!_workspace.rootKeys.empty())
   {
     y += 8;
@@ -904,13 +899,8 @@ std::int32_t WorkspaceView::DrawAddNode(ListMaker& _maker, const ShownWorkspace&
 {
   using Encoding::NodeAskStage;
   using Encoding::NodeRole;
-  const std::int32_t fieldWidth = std::min(_width, 360);
   std::int32_t y = MARGIN + _maker.Paragraph("Add a storage node", MARGIN, MARGIN, _width, TITLE) + 8;
-  const auto field = [&](Control _control, std::string_view _hint)
-  {
-    _maker.Field({.control = _control}, m_fields[{.control = _control}], _hint, Units(MARGIN, y, fieldWidth, FIELD_UNITS));
-    y += FIELD_UNITS + 8;
-  };
+  const auto field = [&](Control _control, std::string_view _hint) { y = DrawField(_maker, _control, _hint, y, _width); };
   const ShownIntroduction* introduction = _workspace.introduction ? &*_workspace.introduction : nullptr;
   if (introduction != nullptr && introduction->standing.stage == NodeAskStage::Asking)
   {
@@ -1247,6 +1237,10 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
     m_main.at = 0;
   };
   m_words.clear();
+  if (ActOnJoining(_target.control, _workspace))
+  {
+    return;
+  }
   switch (_target.control)
   {
   case Control::OpenTask:
@@ -1462,6 +1456,22 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
   case Control::NodeConfirmationField:
   case Control::DeviceCodeField:
   case Control::RoomField:
+  case Control::OpenJoining:
+  case Control::JoinAddressField:
+  case Control::JoinNumberField:
+  case Control::AskToJoin:
+  case Control::SecondNumberField:
+  case Control::BringSecondNumber:
+  case Control::StopJoining:
+  case Control::OpenPairing:
+  case Control::JoinCodeField:
+  case Control::TypeJoinCode:
+  case Control::UseForAll:
+  case Control::UseForPart:
+  case Control::UseAsNode:
+  case Control::UseAsRentedNode:
+  case Control::AddDevice:
+  case Control::EndPairing:
   case Control::AppFrame:
   case Control::Approve:
   case Control::Decline:

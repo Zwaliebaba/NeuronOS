@@ -75,6 +75,10 @@ template <class Results, class Answer> [[nodiscard]] Results* DoneIn(std::option
     return "That is none of your devices.";
   case ServiceDetail::NoRoom:
     return "There is no room left on this device.";
+  case ServiceDetail::LogTooLongToJoin:
+    return "Too much was decided about your devices for a new machine to take over in one go.";
+  case ServiceDetail::ServesMachines:
+    return "This machine stores for others. Stop serving them first.";
   case ServiceDetail::NoWrap:
     return "One of your devices has no key that this can be encrypted for.";
   default:
@@ -96,15 +100,19 @@ template <class Results, class Answer> [[nodiscard]] Results* DoneIn(std::option
 WorkspaceHost::WorkspaceHost(RootKeySigner* _signer) noexcept
   : m_signer(_signer),
     m_machine({.ask = [this](const Encoding::BackupRequest& _request, OnBackup _then) { AskBackup(_request, std::move(_then)); },
+               .askPairing = [this](const Encoding::PairingRequest& _request, MachineDesk::OnPairing _then)
+               { AskPairing(_request, std::move(_then)); },
+               .askWhatThisIs = [this] { AskDevices(); },
                .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
                .onChanged = [this] { Gather(); },
-               .sayWrong =
-                 [this](std::string _words)
-               {
-                 m_view.Say(std::move(_words), true);
-                 m_isDirty = true;
-               },
+               .sayWrong = [this](std::string _words) { SayWrong(std::move(_words)); },
                .sayRefused = [this](const Encoding::OwnerAnswer& _answer) { SayRefused(_answer.outcome, _answer.detail); }}),
+    m_adding(
+      {.ask = [this](const Encoding::PairingRequest& _request, DeviceAdding::OnAnswer _then) { AskPairing(_request, std::move(_then)); },
+       .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
+       .onChanged = [this] { Gather(); },
+       .sayWrong = [this](std::string _words) { SayWrong(std::move(_words)); },
+       .sayRefused = [this](const Encoding::OwnerAnswer& _answer) { SayRefused(_answer.outcome, _answer.detail); }}),
     m_reader(m_calls, [this](const Crypto::Hash256& _object) { OnObject(_object); })
 {
 }
@@ -282,6 +290,7 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
   m_calls.SetNow(_now);
   m_reader.OnTime();
   m_machine.OnTime();
+  m_adding.OnTime();
   if (m_introduceAtNanoseconds != 0 && m_introduceAtNanoseconds <= _now.monotonicNanoseconds)
   {
     GoOnIntroducing();
@@ -309,7 +318,8 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
 std::uint64_t WorkspaceHost::NextDeadlineNanoseconds() const noexcept
 {
   std::uint64_t next = m_reader.NextDeadlineNanoseconds();
-  for (const std::uint64_t at : {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds()})
+  for (const std::uint64_t at :
+       {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds(), m_adding.NextNanoseconds()})
   {
     next = at == 0 ? next : std::min(next, at);
   }
@@ -370,6 +380,16 @@ void WorkspaceHost::AskBackup(const Encoding::BackupRequest& _request, OnBackup 
           });
 }
 
+void WorkspaceHost::AskPairing(const Encoding::PairingRequest& _request, MachineDesk::OnPairing _then) noexcept
+{
+  AskDesk(Encoding::OwnerDesk::Pairing, Encoding::WritePairingRequest(_request).value_or(std::vector<std::uint8_t>{}),
+          [then = std::move(_then)](const Encoding::OwnerAnswer& _answer)
+          {
+            const auto result = Encoding::ReadPairingResult(_answer.body);
+            then(_answer, _answer.outcome == PCode::Outcome::Done && result ? &*result : nullptr);
+          });
+}
+
 void WorkspaceHost::AskDevices() noexcept
 {
   if (std::exchange(m_isAskingDevices, true))
@@ -384,6 +404,7 @@ void WorkspaceHost::AskDevices() noexcept
                 m_isAskingDevices = false;
                 if (const auto* known = _result != nullptr ? std::get_if<Encoding::DevicesKnown>(_result) : nullptr)
                 {
+                  m_machine.Forget();
                   const bool isOther = m_devices != *known;
                   m_devices = *known;
                   if (isOther)
@@ -397,7 +418,7 @@ void WorkspaceHost::AskDevices() noexcept
                 }
                 else if (_answer.detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::NoIdentity))
                 {
-                  m_machine.Begin(); // for good: a broker that becomes a device starts again, and all the services with it
+                  m_machine.Begin();
                 }
                 else
                 {
@@ -831,6 +852,7 @@ void WorkspaceHost::Gather() noexcept
   Views::ShownWorkspace shown;
   shown.appsToOpen = m_appsWithViews;
   shown.machine = m_machine.Shown();
+  shown.pairing = m_adding.Shown();
   std::set<Crypto::Hash256> used = m_candidates;
   used.insert(m_foundTasks.begin(), m_foundTasks.end());
   std::map<Crypto::Hash256, ReadContent> wanted;
@@ -1052,6 +1074,12 @@ void WorkspaceHost::Gather() noexcept
 
 // ── What the person wants ──
 
+void WorkspaceHost::SayWrong(std::string _words) noexcept
+{
+  m_view.Say(std::move(_words), true);
+  m_isDirty = true;
+}
+
 void WorkspaceHost::SayRefused(PCode::Outcome _outcome, std::uint32_t _detail) noexcept
 {
   m_view.Say(RefusalWords(_outcome, _detail), true);
@@ -1249,53 +1277,58 @@ std::optional<Crypto::Hash256> WorkspaceHost::RootKeyToSignWith() noexcept
   return std::nullopt;
 }
 
-void WorkspaceHost::PrepareEvent(const Encoding::KeyEventWish& _wish) noexcept
+void WorkspaceHost::PrepareEvent(const Encoding::KeyEventWish& _wish, Then _onDone) noexcept
 {
   const auto rootKey = RootKeyToSignWith();
   if (!rootKey)
   {
     return;
   }
-  AskIdentity(Encoding::AskPrepare{.rootKey = *rootKey, .wish = _wish},
-              [this, key = *rootKey](const Encoding::OwnerAnswer& _answer, const Encoding::IdentityResult* _result)
-              {
-                const auto* prepared = _result != nullptr ? std::get_if<Encoding::EventPrepared>(_result) : nullptr;
-                if (prepared == nullptr)
-                {
-                  SayRefused(_answer.outcome, _answer.detail);
-                  return;
-                }
-                auto text = Views::TextOfKeyEvent(prepared->event, key, m_shown);
-                if (!text)
-                {
-                  SayRefused(PCode::Outcome::Rejected, 0);
-                  return;
-                }
-                Ask(*std::move(text),
-                    [this, key, event = prepared->event]
-                    {
-                      auto signatures = m_signer->Sign(key, Crypto::HashOf(Crypto::HashKind::KeyEvent, event));
-                      if (!signatures)
-                      {
-                        m_view.Say("The key did not sign it. Nothing was done.", true);
-                        return;
-                      }
-                      AskIdentity(Encoding::AskSubmit{.event = {.record = event, .signatures = *std::move(signatures)}},
-                                  [this](const Encoding::OwnerAnswer& _submitted, const Encoding::IdentityResult* _what)
-                                  {
-                                    const auto* taken = _what != nullptr ? std::get_if<Encoding::EventSubmitted>(_what) : nullptr;
-                                    if (taken == nullptr || !taken->counts)
-                                    {
-                                      SayRefused(_submitted.outcome == PCode::Outcome::Done ? PCode::Outcome::Rejected : _submitted.outcome,
-                                                 _submitted.detail);
-                                      return;
-                                    }
-                                    m_view.Say("Done. Your other devices hear of it as they sync.", false);
-                                    m_isDirty = true;
-                                    AskDevices();
-                                  });
-                    });
-              });
+  AskIdentity(
+    Encoding::AskPrepare{.rootKey = *rootKey, .wish = _wish},
+    [this, key = *rootKey, onDone = std::move(_onDone)](const Encoding::OwnerAnswer& _answer, const Encoding::IdentityResult* _result)
+    {
+      const auto* prepared = _result != nullptr ? std::get_if<Encoding::EventPrepared>(_result) : nullptr;
+      if (prepared == nullptr)
+      {
+        SayRefused(_answer.outcome, _answer.detail);
+        return;
+      }
+      auto text = Views::TextOfKeyEvent(prepared->event, key, m_shown);
+      if (!text)
+      {
+        SayRefused(PCode::Outcome::Rejected, 0);
+        return;
+      }
+      Ask(*std::move(text),
+          [this, key, onDone, event = prepared->event]
+          {
+            auto signatures = m_signer->Sign(key, Crypto::HashOf(Crypto::HashKind::KeyEvent, event));
+            if (!signatures)
+            {
+              m_view.Say("The key did not sign it. Nothing was done.", true);
+              return;
+            }
+            AskIdentity(Encoding::AskSubmit{.event = {.record = event, .signatures = *std::move(signatures)}},
+                        [this, onDone](const Encoding::OwnerAnswer& _submitted, const Encoding::IdentityResult* _what)
+                        {
+                          const auto* taken = _what != nullptr ? std::get_if<Encoding::EventSubmitted>(_what) : nullptr;
+                          if (taken == nullptr || !taken->counts)
+                          {
+                            SayRefused(_submitted.outcome == PCode::Outcome::Done ? PCode::Outcome::Rejected : _submitted.outcome,
+                                       _submitted.detail);
+                            return;
+                          }
+                          m_view.Say("Done. Your other devices hear of it as they sync.", false);
+                          m_isDirty = true;
+                          if (onDone)
+                          {
+                            onDone();
+                          }
+                          AskDevices();
+                        });
+          });
+    });
 }
 
 void WorkspaceHost::Approve(const Crypto::Hash256& _task, const Encoding::ApprovalBody& _body, Then _then) noexcept
@@ -1551,6 +1584,42 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   else if (const auto* room = std::get_if<Views::GiveRoomWish>(&_wish))
   {
     m_machine.GiveRoom(room->roomBytes);
+  }
+  else if (const auto* join = std::get_if<Views::JoinWish>(&_wish))
+  {
+    m_machine.Join(join->asked);
+  }
+  else if (const auto* second = std::get_if<Views::ConfirmJoinWish>(&_wish))
+  {
+    m_machine.BringSecondNumber(second->confirmation);
+  }
+  else if (std::holds_alternative<Views::StopJoiningWish>(_wish))
+  {
+    m_machine.StopJoining();
+  }
+  else if (std::holds_alternative<Views::OpenPairingWish>(_wish))
+  {
+    m_adding.Open();
+  }
+  else if (const auto* code = std::get_if<Views::TypeJoinCodeWish>(&_wish))
+  {
+    m_adding.TypeCode(code->code);
+  }
+  else if (const auto* add = std::get_if<Views::AddDeviceWish>(&_wish))
+  {
+    if (const Encoding::AdmittedKeys* admitted = m_adding.KeysToAdd())
+    {
+      PrepareEvent(Encoding::AddDevice{.role = add->role,
+                                       .nodePlace = add->nodePlace,
+                                       .isInteractive = add->role != Encoding::DeviceRole::Node, // the page says who sits where
+                                       .signingKeys = admitted->signingKeys,
+                                       .unwrappingKeys = admitted->unwrappingKeys},
+                   [this, confirmation = admitted->confirmation] { m_adding.OnAdded(confirmation); });
+    }
+  }
+  else if (std::holds_alternative<Views::EndPairingWish>(_wish))
+  {
+    m_adding.End();
   }
   else if (std::holds_alternative<Views::EndServingWish>(_wish))
   {

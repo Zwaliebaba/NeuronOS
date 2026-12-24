@@ -459,7 +459,8 @@ public:
 
     seat.workspace.machine = Views::ShownMachine{
       .served = {{.machine = Named(61), .identity = Named(60), .right = Encoding::MachineRight::Store, .roomBytes = 20'000'000'000}},
-      .serving = {}};
+      .serving = {},
+      .joining = {}};
     text = TextIn(seat.Look());
     Assert::IsTrue(text.contains("This machine is a storage node") && text.contains("up to 20 GB"));
     seat.Press("Stop serving it …");
@@ -467,6 +468,82 @@ public:
     const Views::QuestionText question = Views::TextOfStopServing({.machine = Named(61)}, *seat.workspace.machine);
     Assert::IsFalse(question.isSigned);
     Assert::AreEqual(Views::LongWords(Named(61)), question.lines.front().text);
+  }
+
+  TEST_METHOD(AMachineAsksToJoinByAnAddressAndTwoNumbers)
+  {
+    using Encoding::JoinStage;
+    Seat seat;
+    seat.workspace = Views::ShownWorkspace{};
+    seat.workspace.machine = Views::ShownMachine{};
+    seat.Press("Make it one of my devices");
+    seat.Type("192.168.1.20");
+    seat.Hit(Key::Enter);
+    Assert::IsFalse(seat.view.TakeWish().has_value(), L"that address has no port");
+    seat.Type(":4100");
+    seat.Press("The number it shows");
+    seat.Type("0123");
+    seat.Press("Ask it");
+    Assert::IsFalse(seat.view.TakeWish().has_value(), L"the number is not whole");
+    seat.Type("4567");
+    seat.Press("Ask it");
+    const Encoding::AskJoin asked = seat.Wanted<Views::JoinWish>().asked;
+    Assert::AreEqual(std::string("192.168.1.20:4100"), Views::AddressWords(asked.address));
+    Assert::AreEqual(std::uint32_t{1'234'567}, asked.number);
+
+    seat.workspace.machine->joining = Encoding::JoinState{.stage = JoinStage::CodeShown, .code = 7'089};
+    Assert::IsTrue(TextIn(seat.Look()).contains("007 089"));
+    seat.Type("654 321");
+    seat.Hit(Key::Enter);
+    Assert::AreEqual(std::uint32_t{654'321}, seat.Wanted<Views::ConfirmJoinWish>().confirmation);
+    // Nothing can be stopped any more, so nothing says so.
+    seat.workspace.machine->joining = Encoding::JoinState{.stage = JoinStage::Confirmed};
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Stop").empty() && TextIn(seat.Look()).contains("with a root key"));
+    // After an end it can be begun again on the same page, and left.
+    seat.workspace.machine->joining = Encoding::JoinState{.stage = JoinStage::Ended};
+    Assert::IsTrue(TextIn(seat.Look()).contains("nothing was added here"));
+    seat.Press("Back");
+    static_cast<void>(seat.Wanted<Views::StopJoiningWish>());
+    seat.workspace.machine->joining.reset();
+    Assert::IsTrue(TextIn(seat.Look()).contains("It holds nothing of anyone’s"));
+
+    // One that stores for others becomes no device.
+    seat.workspace.machine->served.push_back({.machine = Named(61), .identity = Named(60)});
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Make it one of my devices").empty());
+  }
+
+  TEST_METHOD(ADeviceAddsAMachineAsWhatThePersonSays)
+  {
+    using Views::PairingStep;
+    Seat seat;
+    seat.Press("Your devices");
+    seat.Press("Add a device");
+    static_cast<void>(seat.Wanted<Views::OpenPairingWish>());
+    seat.workspace.pairing = Views::ShownPairing{.number = 98'765'432, .admitted = {}};
+    Assert::IsTrue(TextIn(seat.Look()).contains("9876 5432"));
+    // Going back to it opens no other one: the number would be a new one.
+    seat.Press("Your devices");
+    seat.Press("Go on adding a device");
+    Assert::IsFalse(seat.view.TakeWish().has_value());
+    seat.Type("007 089");
+    seat.Press("Compare");
+    Assert::AreEqual(std::uint32_t{7'089}, seat.Wanted<Views::TypeJoinCodeWish>().code);
+
+    seat.workspace.pairing->step = PairingStep::Matches;
+    seat.workspace.pairing->admitted = Encoding::AdmittedKeys{.signingKeys = {}, .unwrappingKeys = {}, .confirmation = 654'321};
+    Assert::IsTrue(TextIn(seat.Look()).contains("654 321"));
+    seat.Press("Add it …");
+    Assert::IsTrue(seat.Wanted<Views::AddDeviceWish>() == Views::AddDeviceWish{.role = Encoding::DeviceRole::Home, .nodePlace = {}});
+    seat.Press("A rented node");
+    Assert::IsTrue(TextIn(seat.Look()).contains("never works on a sensitive task"));
+    seat.Press("Add it …");
+    Assert::IsTrue(seat.Wanted<Views::AddDeviceWish>() ==
+                   Views::AddDeviceWish{.role = Encoding::DeviceRole::Node, .nodePlace = Encoding::NodePlace::Rented});
+
+    seat.workspace.pairing->step = PairingStep::Added;
+    Assert::IsTrue(TextIn(seat.Look()).contains("654 321") && ButtonsIn(seat.Look(), "Add it …").empty(), L"it is not added twice");
+    seat.Press("Done");
+    static_cast<void>(seat.Wanted<Views::EndPairingWish>());
   }
 
   TEST_METHOD(AnAddressIsWrittenAsItIsTyped)

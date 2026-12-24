@@ -395,10 +395,15 @@ struct Desk
 
   void PressAt(Side _side, std::int32_t _x, std::int32_t _y)
   {
-    SimulatedPlatform::SimulatedWindow& window = *pair.WindowAt(_side);
-    window.Do([&](Platform::InputQueue& _queue) { _queue.PressButton(Platform::PointerButton::Primary, _x, _y); });
+    pair.WindowAt(_side)->Do([&](Platform::InputQueue& _queue) { _queue.PressButton(Platform::PointerButton::Primary, _x, _y); });
     pair.Simulation().RunFor(50 * MILLISECOND);
-    window.Do([&](Platform::InputQueue& _queue) { _queue.ReleaseButton(Platform::PointerButton::Primary, _x, _y); });
+    SimulatedPlatform::SimulatedWindow* const window = pair.WindowAt(_side); // it may have closed meanwhile
+    if (window == nullptr)
+    {
+      Fail(_side, "the window closed under a press");
+      return;
+    }
+    window->Do([&](Platform::InputQueue& _queue) { _queue.ReleaseButton(Platform::PointerButton::Primary, _x, _y); });
     pair.Simulation().RunFor(100 * MILLISECOND);
   }
   /// Presses what has exactly these words, the first of them.
@@ -468,6 +473,52 @@ struct Desk
     Type(_side, _goal);
     Press(_side, "Add");
     Await(_side, _goal);
+  }
+
+  // ── A machine that joins (ADR-076) ──
+
+  /// Up to the moment the code matched at the center: a second number is there to type, and a machine to add.
+  void MatchTheCode()
+  {
+    Await(Side::Newcomer, "This machine is no device of yours yet");
+    if (!Sees(Side::Center, "Add a device"))
+    {
+      Await(Side::Center, "Runs on");
+      Press(Side::Center, "Your devices");
+    }
+    Press(Side::Center, "Add a device");
+    Await(Side::Center, "It is good for five minutes");
+    Press(Side::Newcomer, "Make it one of my devices");
+    Type(Side::Newcomer, "10.0.0.1:4100");
+    Press(Side::Newcomer, "The number it shows");
+    Type(Side::Newcomer, NumberAt(Side::Center, 8));
+    Press(Side::Newcomer, "Ask it");
+    Await(Side::Newcomer, "Type this code at your device");
+    Press(Side::Center, "The code, six digits");
+    Type(Side::Center, NumberAt(Side::Newcomer, 6));
+    Press(Side::Center, "Compare");
+    Await(Side::Center, "What is the new machine?");
+  }
+  void BringTheSecondNumber(const std::string& _number)
+  {
+    Press(Side::Newcomer, "The second number, six digits");
+    Type(Side::Newcomer, _number);
+    Press(Side::Newcomer, "Go on");
+  }
+  void SignForTheNewMachine()
+  {
+    Press(Side::Center, "Add it …");
+    Await(Side::Center, "Add a device to your identity?", ScreenLayer::Request);
+    Answer(Side::Center, "Add it");
+    Await(Side::Center, "It is one of your devices now");
+  }
+  /// The window of the new machine opens again by itself, and what is made at either is at both.
+  void RequireOneWorkspace()
+  {
+    Await(Side::Newcomer, "Your devices");
+    Await(Side::Newcomer, "Runs on");
+    CreateTask(Side::Newcomer, "Made at the new one");
+    Await(Side::Center, "Made at the new one");
   }
 
   FixtureCore::FixtureRootKeys keys;
@@ -771,6 +822,72 @@ public:
     desk.Await(Side::Newcomer, "This machine is no device of yours yet");
     desk.Press(Side::Center, "Back up now");
     desk.Await(Side::Center, "The last backup failed");
+  }
+
+  TEST_METHOD(AMachineJoinsByPressingWhereItsNumberComesFirst)
+  {
+    Desk desk(13, Desk::WithEmptyMachine{});
+    desk.MatchTheCode();
+    const std::string second = desk.NumberAt(Side::Center, 6);
+    std::string wrong = second;
+    wrong.back() = wrong.back() == '0' ? '1' : '0';
+    desk.BringTheSecondNumber(wrong);
+    desk.Await(Side::Newcomer, "That is not the number your device shows");
+    desk.BringTheSecondNumber(second);
+    desk.Await(Side::Newcomer, "Now add this machine at your device");
+    desk.SignForTheNewMachine();
+    desk.RequireOneWorkspace();
+  }
+
+  TEST_METHOD(AMachineJoinsByPressingWhereTheRootKeySignsFirst)
+  {
+    // Its broker starts again as soon as the number is right, and may never answer that it was (ADR-125).
+    Desk desk(14, Desk::WithEmptyMachine{});
+    desk.MatchTheCode();
+    desk.SignForTheNewMachine();
+    desk.BringTheSecondNumber(desk.NumberAt(Side::Center, 6));
+    desk.RequireOneWorkspace();
+  }
+
+  TEST_METHOD(AMachineWhoseBrokerEndsWhileItJoinsShowsWhatItIsThen)
+  {
+    // All services start again with the broker, and the window opens again with what the machine is.
+    Desk desk(15, Desk::WithEmptyMachine{});
+    desk.MatchTheCode();
+    desk.SignForTheNewMachine();
+    Assert::IsTrue(desk.pair.Crash(Side::Newcomer, "Broker"));
+    desk.AwaitGone(Side::Newcomer, "Type this code at your device");
+    desk.Await(Side::Newcomer, "It holds nothing of anyone’s");
+    desk.Press(Side::Center, "Done");
+
+    // It is begun again at both. The root key signed for this machine's keys already, so that isn't done again. And the
+    // broker goes once more, with the second number on its way to it.
+    desk.MatchTheCode();
+    desk.Press(Side::Newcomer, "The second number, six digits");
+    desk.Type(Side::Newcomer, desk.NumberAt(Side::Center, 6));
+    desk.pair.WindowAt(Side::Newcomer)
+      ->Do(
+        [](Platform::InputQueue& _queue)
+        {
+          _queue.PressKey(Platform::Key::Enter);
+          _queue.ReleaseKey(Platform::Key::Enter);
+        });
+    desk.pair.Simulation().RunFor(5 * MILLISECOND);
+    Assert::IsTrue(desk.pair.Crash(Side::Newcomer, "Broker"));
+    desk.pair.Simulation().RunFor(5 * SECOND); // a window that has just opened doesn't know yet what the machine is
+    if (!desk.pair.Simulation().RunUntil(
+          [&] { return desk.Sees(Side::Newcomer, "Your devices") || desk.Sees(Side::Newcomer, "It holds nothing of anyone’s"); },
+          SEEN_NANOSECONDS_MAX))
+    {
+      desk.Fail(Side::Newcomer, "the machine does not say what it is");
+    }
+    if (!desk.Sees(Side::Newcomer, "Your devices"))
+    {
+      desk.Press(Side::Center, "Stop");
+      desk.MatchTheCode();
+      desk.BringTheSecondNumber(desk.NumberAt(Side::Center, 6));
+    }
+    desk.RequireOneWorkspace();
   }
 
   TEST_METHOD(TheScreenComesBackWhenItsProcessEndsAndTheRuntimeShowsItAgain)

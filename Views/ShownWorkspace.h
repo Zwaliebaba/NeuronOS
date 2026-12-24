@@ -7,6 +7,7 @@
 #include "Crypto/Hash256.h"
 #include "Encoding/BackupDesk.h"
 #include "Encoding/KeyEvent.h"
+#include "Encoding/PairingRequest.h"
 #include "Encoding/PeerAddress.h"
 
 #include <cstdint>
@@ -179,11 +180,31 @@ struct ShownServing
   bool operator==(const ShownServing&) const = default;
 };
 
+enum class PairingStep : std::uint8_t
+{
+  Number,  // the number is shown, and the code is to be typed
+  Waiting, // the code was typed before the new machine had sent its keys
+  Matches, // the second number is shown, and a root key has not signed yet
+  Added,   // it has
+  Ended
+};
+
+/// A machine that is being added to your devices by a code (ADR-076).
+struct ShownPairing
+{
+  PairingStep step = PairingStep::Number;
+  std::uint32_t number = 0; // eight digits
+  std::optional<Encoding::AdmittedKeys> admitted;
+
+  bool operator==(const ShownPairing&) const = default;
+};
+
 /// A machine that is no device of anyone's (ADR-125).
 struct ShownMachine
 {
   std::vector<ShownServed> served;
   std::optional<ShownServing> serving;
+  std::optional<Encoding::JoinState> joining; // since a person asked for it here
 
   bool operator==(const ShownMachine&) const = default;
 };
@@ -200,6 +221,7 @@ struct ShownWorkspace
   std::vector<ShownState> states;    // of the workspace itself
   std::optional<ShownBackup> backup; // nothing until it was asked, and where this device keeps none
   std::optional<ShownIntroduction> introduction;
+  std::optional<ShownPairing> pairing;
   std::optional<ShownMachine> machine; // then there is nothing else
 
   bool operator==(const ShownWorkspace&) const = default;

@@ -74,6 +74,22 @@ enum class Control : std::uint8_t
   GiveRoom,
   EndServing,
   StopServing, // the machine `first`
+  OpenJoining, // at such a machine: become one of your devices
+  JoinAddressField,
+  JoinNumberField,
+  AskToJoin,
+  SecondNumberField,
+  BringSecondNumber,
+  StopJoining,
+  OpenPairing, // at a device: add a machine to your devices
+  JoinCodeField,
+  TypeJoinCode,
+  UseForAll,
+  UseForPart,
+  UseAsNode,
+  UseAsRentedNode,
+  AddDevice,
+  EndPairing,
   StartGoal,
   SaveGoal,
   Cancel,

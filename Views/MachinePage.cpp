@@ -19,24 +19,31 @@ std::int32_t WorkspaceView::DrawMachine(ListMaker& _maker, const ShownMachine& _
                    _maker.Paragraph(isServing ? "This machine is a storage node" : "This machine is no device of yours yet", MARGIN, MARGIN,
                                     _width, TITLE) +
                    8;
+  if (_machine.joining || (m_isAskingToJoin && !_machine.serving && !isServing))
+  {
+    return DrawJoining(_maker, _machine, y, _width);
+  }
   if (_machine.serving)
   {
     return DrawServing(_maker, *_machine.serving, y, _width);
   }
   y += _maker.Paragraph(isServing
                           ? "It keeps the backups of the machines below. All of it is encrypted, and this machine can’t read it."
-                          : "It holds nothing of anyone’s. It can become a storage node: a machine that keeps a backup for a device, and "
-                            "can’t read it. It belongs to none of your devices then, and shows none of your work.",
+                          : "It holds nothing of anyone’s. It can become one of your devices, with your work on it. Or it can become a "
+                            "storage node: a machine that keeps a backup for a device, and can’t read it. It is none of your devices "
+                            "then, and shows none of your work.",
                         MARGIN, y, _width, TEXT) +
        12;
   ButtonRow row(_maker, MARGIN, y, _width);
-  row.Add({.control = Control::OpenServing}, isServing ? "Serve another device" : "Serve a device",
-          isServing ? ButtonLook::Plain : ButtonLook::Main);
+  if (!isServing)
+  {
+    row.Add({.control = Control::OpenJoining}, "Make it one of my devices", ButtonLook::Main);
+  }
+  row.Add({.control = Control::OpenServing}, isServing ? "Serve another device" : "Serve a device");
   y = row.Below() + 4;
   if (!isServing)
   {
-    y += _maker.Paragraph("Adding it to your devices, and coming back from a backup on it, can’t be done on this screen yet.", MARGIN, y,
-                          _width, QUIET);
+    y += _maker.Paragraph("Coming back from a backup can’t be done on this screen yet.", MARGIN, y, _width, QUIET);
     return y;
   }
   _maker.Line("MACHINES IT SERVES", MARGIN, y + 8, _width, SECTION);
@@ -75,8 +82,7 @@ std::int32_t WorkspaceView::DrawServing(ListMaker& _maker, const ShownServing& _
   const auto say = [&](std::string_view _words, const TextLook& _look) { y += _maker.Paragraph(_words, MARGIN, y, _width, _look) + 8; };
   const auto type = [&](Control _field, std::string_view _hint, Control _act, std::string_view _label)
   {
-    _maker.Field({.control = _field}, m_fields[{.control = _field}], _hint, Units(MARGIN, y, std::min(_width, 360), FIELD_UNITS));
-    y += FIELD_UNITS + 8;
+    y = DrawField(_maker, _field, _hint, y, _width);
     ButtonRow row(_maker, MARGIN, y, _width);
     row.Add({.control = _act}, _label, ButtonLook::Main);
     row.Add({.control = Control::EndServing}, "Stop");
