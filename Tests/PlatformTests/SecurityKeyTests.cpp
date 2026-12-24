@@ -9,15 +9,11 @@
 #include "Platform/Port.h"
 #include "Platform/SecurityKey.h"
 
-#include <windows.h>
-
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <filesystem>
 #include <format>
-#include <fstream>
-#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
@@ -132,50 +128,6 @@ std::string Reports(Platform::Port& _port, const Probe& _probe)
       Assert::Fail(std::format(L"a probe ended with status {:#x}", ended->exitStatus).c_str());
     Assert::IsFalse(std::holds_alternative<Platform::TimedOut>(event), L"the probe did not answer");
   }
-}
-
-/// What the probe writes that launches the one that asks, without carriage returns, and what it ends with.
-std::string Launch(std::uint32_t& _outStatus)
-{
-  HMODULE suite = nullptr;
-  std::array<wchar_t, 1024> module{};
-  Assert::IsTrue(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                    reinterpret_cast<LPCWSTR>(&OpenLauncher), &suite) != FALSE);
-  const DWORD length = GetModuleFileNameW(suite, module.data(), static_cast<DWORD>(module.size()));
-  Assert::IsTrue(length > 0 && length < module.size());
-  const std::filesystem::path program = std::filesystem::path(module.data()).replace_filename(L"PortProbe.exe");
-  const auto folder = std::filesystem::temp_directory_path() / L"NeuronCoreSecurityKeyTests";
-  std::filesystem::create_directories(folder);
-  const std::filesystem::path written = folder / L"reports.txt";
-
-  SECURITY_ATTRIBUTES inherited{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
-  const HANDLE output =
-    CreateFileW(written.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherited, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-  Assert::IsTrue(output != INVALID_HANDLE_VALUE);
-  std::wstring commandLine = L"PortProbe launch\n" + folder.wstring(); // a line for each, as in start-up bytes
-  STARTUPINFOW startup{};
-  startup.cb = sizeof(startup);
-  startup.dwFlags = STARTF_USESTDHANDLES;
-  startup.hStdOutput = output;
-  startup.hStdError = output;
-  PROCESS_INFORMATION process{};
-  const BOOL started =
-    CreateProcessW(program.c_str(), commandLine.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process);
-  CloseHandle(output);
-  Assert::IsTrue(started != FALSE);
-  CloseHandle(process.hThread);
-  const DWORD waited = WaitForSingleObject(process.hProcess, static_cast<DWORD>(PROBE_WAIT_NANOSECONDS / 1'000'000));
-  DWORD status = 0;
-  GetExitCodeProcess(process.hProcess, &status);
-  if (waited != WAIT_OBJECT_0)
-    TerminateProcess(process.hProcess, 1);
-  CloseHandle(process.hProcess);
-  _outStatus = status;
-
-  std::ifstream file(written, std::ios::binary);
-  std::string reports(std::istreambuf_iterator<char>(file), {});
-  std::erase(reports, '\r');
-  return reports;
 }
 
 std::wstring Wide(std::string_view _text)
@@ -307,12 +259,13 @@ public:
   }
 
   /// Windows takes the question and shows its window, which is why there is nothing to report until it is given up.
-  /// The launcher is a process of its own here. In the test runner, Windows refuses to start a process that may make no code
-  /// (ERROR_DYNAMIC_CODE_BLOCKED), and in any other it doesn't (ADR-146).
   PROBE_TEST_METHOD(AQuestionIsAskedAtAnotherProcesssWindowAndGivenUp)
   {
-    std::uint32_t status = 0;
-    const std::string reports = Launch(status);
+    const auto port = OpenLauncher();
+    const Probe shown = Start(*port, "display", {.display = true});
+    static_cast<void>(Reports(*port, shown));
+    const Probe asker = Start(*port, "ask", {.securityKeys = true}, shown.process);
+    const std::string reports = Reports(*port, asker);
     Assert::AreEqual(std::string("container no\n"
                                  "administrator no\n"
                                  "owner itself\n"
@@ -323,7 +276,6 @@ public:
                                  "still asked\n"
                                  "ended 2\n"),
                      reports, Wide(reports).c_str());
-    Assert::AreEqual<std::uint32_t>(0u, status);
   }
 };
 

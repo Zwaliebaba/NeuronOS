@@ -55,6 +55,9 @@
   <PropertyGroup>
     <OutDir>$(SolutionDir)$(Platform)\$(Configuration)\</OutDir>
     <IntDir>$(Platform)\$(Configuration)\</IntDir>
+    <!-- An incremental link adds a section that is writable and executable, and Windows starts no such program where
+         making code is forbidden (error 1655). A program that asks a security key is started so (ADR-146). -->
+    <LinkIncremental>false</LinkIncremental>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
