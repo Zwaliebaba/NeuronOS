@@ -1,9 +1,9 @@
 # ADR-146 — Who reaches the chip and the security keys
 
 **Status:** proposed for package P36, 2026-12-24, second version. **Not yet reviewed by the owner.** An attack review
-kept the division into two processes and did not pass the first text ([What the review
-changed](#what-the-review-changed)). Nothing is built, and the code gets a review of its own. What was measured, and
-what was only read, is under [What was tried](#what-was-tried).
+did not pass the first text and passed this one as a design ([What the review changed](#what-the-review-changed)).
+Nothing is built, and the code gets a review of its own. What was measured, and what was only read, is under [What was
+tried](#what-was-tried).
 
 ## Context
 
@@ -65,13 +65,17 @@ A machine without a chip has no `Chip`. Only an installation that a person sits 
   `Chip` is never given the lock's own point, at the making of the lock neither: there the broker knows the point's
   number, and computes the secret from the lock key's public key. Blinding is how RFC 9497 hides an input from the
   server that evaluates it. **This use of it is ours, and the independent expert has to read it.** It takes
-  multiplying any point of P-256 in constant time, which `Crypto` doesn't have yet.
+  multiplying any point of P-256 in constant time, which `Crypto` doesn't have yet. The random number is from 1 to the
+  group's order less 1, new for each ask, and wiped, and its inverse too is worked out in constant time. An x that is
+  on no point of the curve is refused. The number of the lock's point is wiped as soon as the lock is made.
 - **Its profile is never made anew once a key may be in it.** Windows keeps the keys there, and a trial showed that
   they go with it. The port makes a profile anew today when it finds one that it hasn't closed. For this program it
   makes the profile, closes it, writes that through to the disk, and then notes in the installation's own folder that
-  it is done. `Chip` starts only after the note. Without the note no key was ever made, a power cut came between, and
-  the port begins again. With the note, a profile that is open or gone is an error, and never repaired unseen: the
-  lock page says that the chip's keys are lost (ADR-144), and starting over with new keys is the person's choice.
+  it is done, with the container's name. `Chip` starts only after the note. Without the note, and with no file in the
+  profile's folder, no key was ever made: a power cut came between, and the port begins again. If there is a file, the
+  note was lost, as when the installation's folder was put back from an older copy, and nothing is made anew. With the
+  note, a profile that is open or gone is an error, and never repaired unseen: the lock page says that the chip's keys
+  are lost (ADR-144), and starting over with new keys is the person's choice.
 - **The folder's rights are set once, before the note.** Afterwards they are only checked, on a handle that follows no
   link. The launcher isn't confined and `Chip` can write there, so setting them by path at each start, as the port
   does for the others, would let `Chip` leave a link and have the launcher change rights somewhere else. Nothing is
@@ -83,9 +87,11 @@ A machine without a chip has no `Chip`. Only an installation that a person sits 
 
 **It starts for one ask and ends with it.** The broker asks the launcher for one (`AskSecurityKeyProcess`, 11 bytes
 with a number, as the runtime asks for an instance), and gets the channel to it. The launcher refuses while one runs,
-while no `Screen` runs, and after the sixth in a minute or the twentieth in an hour. After an ask that was cancelled
-or ran out, which the exit status says, it waits before the next, 5 seconds at first and twice as long each time,
-until one is answered. It ends the process when the `Screen` ends.
+while no `Screen` runs, and after the sixth in a minute or the fortieth in an hour. After an ask that was cancelled or
+ran out, which the exit status says, it waits before the next, 5 seconds at first and twice as long each time, up to
+five minutes, until one is answered. An honest first setup with two security keys takes about twenty asks: six
+credentials, eight secrets for the locks, and the trial and signing at the end. It ends the process when the `Screen`
+ends.
 
 **It reads one record from the broker, always of one size.** There are three:
 
@@ -100,7 +106,9 @@ until one is answered. It ends the process when the `Screen` ends.
   name from the ask. Otherwise a broker that was taken over could wait until you remove a device, and ask for the
   recovery secret in place of the signature: the touch, the PIN and the window would be the ones you expect. Now the
   window belongs to another name. Whether Windows shows that name is to be tried. It costs up to two more touches when
-  a root key is made, and it has to be decided now, because a credential's name can't be changed.
+  a root key is made, and it has to be decided now, because a credential's name can't be changed. **Nothing in the
+  answers shows that the three are on one security key**, so only one is plugged in while they are made, and all three
+  are used once afterwards with the other key out.
 - **The three names are constants in this program**, no ask carries one, and none is a name that a web site can have.
   So no broker, taken over or not, can use this process to have a person sign in to a web site.
 - **Asked for a secret, it makes a challenge that is no hash**: a fixed text that says so, the salt and the fresh
@@ -145,9 +153,9 @@ until one is answered. It ends the process when the `Screen` ends.
 
 | Taken over | What they can do |
 |---|---|
-| **The broker** | With `Chip`: use the device's keys, as they could if it held them, delete them, and lock the chip with wrong authorizations, for everything on the machine. With `SecurityKey`: open Windows's window up to twenty times an hour, and wait for a touch that you expect. **You then sign whatever hash the broker chose.** It can't turn that touch into a secret under the same name. A PIN that is asked for where only a touch was due is a warning, and so is a window that nobody asked for: the manual has to say both |
+| **The broker** | With `Chip`: use the device's keys, as they could if it held them, delete them, and lock the chip with wrong authorizations, for everything on the machine. With `SecurityKey`: open Windows's window up to forty times an hour, and wait for a touch that you expect. **You then sign whatever hash the broker chose.** It can also ask for a secret where you expect to sign, though only under another name: **if Windows doesn't show the name, nothing tells you**. A PIN that is asked for where only a touch was due is a warning, and so is a window that nobody asked for: the manual has to say both |
 | **The runtime or the `Screen`** | Show you one thing and ask the broker for another, and your touch then carries it. The `Screen` also owns what stands around Windows's window. They can choose among what the broker offers, and never a hash of their own ([ADR-041](ADR-041-a-touch-for-sensitive-approvals.md)) |
-| **`Chip`** | Use the keys whose authorization passes through it, while the device is unlocked, and **keep those authorizations** in its folder: with the machine in hand, the device's keys work with them until it is removed, and the PIN's lock key until the PIN is changed. Not open the lock record from a copy of the disk, unless they knew the lock's point before. Say that a key is in the chip when it isn't, at its making, which nothing here would show. Not reach the network, the store or another process of NeuronCore, which is reasoned and not measured |
+| **`Chip`** | Use the keys whose authorization passes through it, while the device is unlocked, and **keep those authorizations** in its folder: with the machine in hand, the device's keys work with them until it is removed, and the PIN's lock key until the PIN is changed. Not open the lock record from a copy of the disk, unless they knew the lock's point before, or **had `Chip` already when the lock key was made**, at a change of PIN too: then the key can be one whose private number they know, and the point is on the disk. Say that a key is in the chip when it isn't, at its making, which nothing here would show. Not reach the network, the store or another process of NeuronCore, which is reasoned and not measured |
 | **`SecurityKey`** | Everything a program of this account can: read its files, use the network, open the memory of NeuronCore's other processes. **That is as bad as the launcher.** So it reads one record of one size, and what comes from outside it doesn't read |
 
 **So the launcher is no longer the one process that isn't confined.** There are two, and the second is there only while
@@ -184,7 +192,7 @@ answer when it cancelled:
 | Not confined, naming a window of a process confined as `Screen` | Works |
 | The same, in a job, giving up what is listed above but the rights | Works |
 | The same, without administrator rights and privileges, at medium integrity | **Works. This is `SecurityKey`** |
-| That one, killed while Windows's window was open | The window was gone after at most 0.4 seconds, and the next question worked |
+| That one, killed while Windows's window was open | The window was gone after at most 0.4 seconds, and the next question opened its window |
 | The same at low integrity, which would keep it from writing the account's files | The window appears, and no answer ever comes back |
 
 **Not tried:** anything on a chip, an answer from a real security key in any of these, whether Windows's window shows
@@ -243,7 +251,7 @@ Every ask to the chip has a deadline, so that a hanging driver is an error and n
 ## How it is to be checked
 
 - In CI: a wrong size, an unknown ask and a second ask each end `SecurityKey`; the launcher refuses the seventh start
-  in a minute and the twenty-first in an hour, a start without a `Screen` and one from any process but the broker; the
+  in a minute and the forty-first in an hour, a start without a `Screen` and one from any process but the broker; the
   port refuses the key store to every other program, and doesn't make the profile of `Chip` anew; a probe started with
   each grant shows from the inside what it can and can't reach, as `Tests/PortProbe` does for the others; the readers
   of DER and COSE are fuzzed.
@@ -258,5 +266,6 @@ Every ask to the chip has a deadline, so that a hanging driver is an error and n
 It kept the two processes and found seventeen points, of which these changed the design: the blinded point, a
 credential for each use, what is in the challenge of a secret, the note that a profile is done, the hourly limit, and
 the rows for the runtime and the `Screen`. It also cut down what the first text claimed about the limits on
-`SecurityKey` and about who sees an authorization. Two of its points are the measurements that are left, on the
-owner's machine and with a real key.
+`SecurityKey` and about who sees an authorization. Three of its points are the measurements that are left, on the
+owner's machine and with a real key. It read the second version too and passed it as a design, with six more points,
+which are in the text.
