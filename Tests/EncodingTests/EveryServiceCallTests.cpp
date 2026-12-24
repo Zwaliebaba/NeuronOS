@@ -14,12 +14,14 @@
 #include "Tests/EncodingTests/ServiceSamples.h"
 #include "Tests/EncodingTests/ServiceSampleValues.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -94,6 +96,27 @@ template <class Fn> void ForEverySample(const Fn& _check)
       _check(BytesOf(hex), direction.roundTrip);
     }
   }
+}
+
+/// Whether an enumeration has a name for a number, read from how the compiler writes the function's own signature: a
+/// number without a name is written as a cast. So a detail that is added later is held to the rule without a list here.
+template <auto Value> [[nodiscard]] constexpr bool IsNamed() noexcept
+{
+#ifdef _MSC_VER
+  return std::string_view{__FUNCSIG__}.contains("Detail::");
+#else
+  return std::string_view{__PRETTY_FUNCTION__}.contains("Detail::");
+#endif
+}
+
+/// How many of so many numbers, from the first on, an enumeration names.
+template <class Numbers, std::uint32_t First, std::uint32_t Count> [[nodiscard]] constexpr std::size_t NamedAmong() noexcept
+{
+  return []<std::uint32_t... Offset>(std::integer_sequence<std::uint32_t, Offset...>)
+  {
+    const std::array<bool, Count> named{IsNamed<static_cast<Numbers>(First + Offset)>()...};
+    return static_cast<std::size_t>(std::ranges::count(named, true));
+  }(std::make_integer_sequence<std::uint32_t, Count>{});
 }
 
 } // namespace
@@ -207,6 +230,21 @@ public:
     Assert::IsFalse(Encoding::AnswersRequest(answer, request));
     answer.results.reset();
     Assert::IsTrue(Encoding::AnswersRequest(answer, request));
+  }
+
+  // From 256 up a number is an interface's own, and an app or a machine that is not yours can say it (ADR-009, ADR-111).
+  TEST_METHOD(EveryServiceDetailIsInTheServicesBlock)
+  {
+    using Encoding::SERVICE_DETAIL_FIRST;
+    using Encoding::ServiceDetail;
+    using PCode::DETAIL_FIRST_OF_AN_INTERFACE;
+    constexpr std::uint32_t IN_BLOCK = DETAIL_FIRST_OF_AN_INTERFACE - SERVICE_DETAIL_FIRST;
+    static_assert(IsNamed<ServiceDetail::NotHere>() && !IsNamed<static_cast<ServiceDetail>(1)>(), "names can be told from numbers");
+    static_assert(NamedAmong<ServiceDetail, SERVICE_DETAIL_FIRST, IN_BLOCK>() > 40, "and the block holds what there is");
+
+    Assert::AreEqual<std::size_t>(1, NamedAmong<ServiceDetail, 0, SERVICE_DETAIL_FIRST>(), L"None alone is below it");
+    Assert::AreEqual<std::size_t>(0, NamedAmong<ServiceDetail, DETAIL_FIRST_OF_AN_INTERFACE, 512>(), L"and nothing is above it");
+    Assert::AreEqual<std::size_t>(0, NamedAmong<PCode::Detail, SERVICE_DETAIL_FIRST, IN_BLOCK>(), L"what an app is told is not in it");
   }
 };
 
