@@ -4,9 +4,11 @@
 #include "Crypto/SecureWipe.h"
 #include "Crypto/SecurityKeyQuestion.h"
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
 #include <memory>
-#include <string_view>
+#include <string>
 #include <variant>
 #include <vector>
 
@@ -28,17 +30,46 @@ static_assert(Platform::SECURITY_KEY_SIGNATURE_BYTES_MAX == Encoding::SECURITY_K
 static_assert(Platform::SECURITY_KEY_NUMBER_BYTES == Encoding::SECURITY_KEY_SECRET_BYTES);
 static_assert(Platform::SECURITY_KEY_NUMBER_BYTES == Crypto::HASH256_BYTES);
 
-/// What the platform may show the person of a new credential.
-std::string_view TitleOf(Crypto::SecurityKeyPurpose _purpose) noexcept
+/// The day of a wall clock's time in UTC, such as 2026-12-24. A clock before 1970 is taken as wrong, and gives its first day.
+std::string DayOf(std::int64_t _wallClockNanoseconds) noexcept
+{
+  constexpr std::int64_t DAY_NANOSECONDS = 86'400'000'000'000;
+  constexpr std::array<int, 12> MONTH_DAYS{31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  const auto isLeap = [](int _year) { return _year % 4 == 0 && (_year % 100 != 0 || _year % 400 == 0); };
+  int days = static_cast<int>(std::max<std::int64_t>(_wallClockNanoseconds, 0) / DAY_NANOSECONDS);
+  int year = 1970;
+  for (int yearDays = 365; days >= yearDays; yearDays = isLeap(year) ? 366 : 365)
+  {
+    days -= yearDays;
+    ++year;
+  }
+  int month = 1;
+  for (const int plainDays : MONTH_DAYS)
+  {
+    const int monthDays = plainDays + (month == 2 && isLeap(year) ? 1 : 0);
+    if (days < monthDays)
+    {
+      break;
+    }
+    days -= monthDays;
+    ++month;
+  }
+  const auto twoDigits = [](int _number) { return std::string(_number < 10 ? "0" : "") + std::to_string(_number); };
+  return std::to_string(year) + "-" + twoDigits(month) + "-" + twoDigits(days + 1);
+}
+
+/// What the platform may show the person of a new credential. The one that signs stays on the key, where the person may find
+/// it in a list beside others like it, and could delete it. So it says what it is and when it was made.
+std::string TitleOf(Crypto::SecurityKeyPurpose _purpose, std::int64_t _wallClockNanoseconds) noexcept
 {
   switch (_purpose)
   {
   case Crypto::SecurityKeyPurpose::Signing:
-    return "Neuron OS, for signing";
+    return "NeuronCore root key, " + DayOf(_wallClockNanoseconds) + ", do not delete";
   case Crypto::SecurityKeyPurpose::RecoverySecret:
-    return "Neuron OS, for recovery";
+    return "NeuronCore, for recovery";
   case Crypto::SecurityKeyPurpose::UnlockingSecret:
-    return "Neuron OS, for unlocking";
+    return "NeuronCore, for unlocking";
   }
   return {};
 }
@@ -57,6 +88,8 @@ Encoding::SecurityKeyOutcome OutcomeOf(Platform::SecurityKeyOutcome _outcome) no
     return Encoding::SecurityKeyOutcome::NotASecurityKey;
   case Platform::SecurityKeyOutcome::PlatformTooOld:
     return Encoding::SecurityKeyOutcome::WindowsTooOld;
+  case Platform::SecurityKeyOutcome::KeyFull:
+    return Encoding::SecurityKeyOutcome::KeyFull;
   case Platform::SecurityKeyOutcome::Refused:
     break;
   }
@@ -133,6 +166,7 @@ bool SecurityKeyProgram::Ask(const Encoding::SecurityKeyAsk& _ask) noexcept
   case SecurityKeyAskKind::MakeCredential:
     question.task = SecurityKeyTask::MakeCredential;
     question.number = _ask.subject;
+    question.isDiscoverable = _ask.purpose == Crypto::SecurityKeyPurpose::Signing;
     clientData = Crypto::MakingClientData(_ask.purpose, _ask.subject);
     break;
   case SecurityKeyAskKind::Sign:
@@ -146,7 +180,8 @@ bool SecurityKeyProgram::Ask(const Encoding::SecurityKeyAsk& _ask) noexcept
     break;
   }
   question.name = Crypto::NameOf(_ask.purpose);
-  question.title = TitleOf(_ask.purpose);
+  const std::string title = TitleOf(_ask.purpose, m_port.WallClockNanoseconds());
+  question.title = title;
   question.clientData = clientData;
   question.credentials = std::span(_ask.credentials).first(_ask.credentialCount);
   question.isPinRequired = _ask.isPinRequired;

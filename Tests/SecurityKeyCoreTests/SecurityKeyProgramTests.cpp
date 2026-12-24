@@ -13,10 +13,13 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
+#include <format>
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -194,6 +197,34 @@ public:
     Assert::IsTrue(fixture.Answer().outcome == Encoding::SecurityKeyOutcome::AlreadyHeld);
     fixture.port->CloseChannel(fixture.broker);
     Assert::IsTrue(fixture.End() == Encoding::STATUS_SECURITY_KEY_ANSWERED);
+  }
+
+  /// Only the one that signs is kept by the key, and it says what it is and when it was made.
+  TEST_METHOD(TheCredentialThatSignsStaysOnTheKey)
+  {
+    Encoding::SecurityKeyAsk ask{.kind = SecurityKeyAskKind::MakeCredential, .purpose = SecurityKeyPurpose::Signing};
+    ask.subject.fill(0x11);
+    Fixture fixture;
+    const auto signing = fixture.Ask(ask);
+    Assert::IsTrue(signing.isDiscoverable);
+    const std::chrono::sys_time<std::chrono::nanoseconds> now{std::chrono::nanoseconds(fixture.port->WallClockNanoseconds())};
+    const std::string day = std::format("{:%F}", std::chrono::floor<std::chrono::days>(now));
+    Assert::AreEqual("NeuronCore root key, " + day + ", do not delete", signing.title);
+    fixture.simulation.ReplySecurityKey(fixture.asker, {.outcome = Platform::SecurityKeyOutcome::KeyFull});
+    Assert::IsTrue(fixture.Answer().outcome == Encoding::SecurityKeyOutcome::KeyFull);
+
+    Fixture other;
+    ask.purpose = SecurityKeyPurpose::UnlockingSecret;
+    Assert::IsFalse(other.Ask(ask).isDiscoverable);
+  }
+
+  TEST_METHOD(ASignatureCanBeAskedForWithoutAnId)
+  {
+    Fixture fixture;
+    Encoding::SecurityKeyAsk ask{};
+    ask.subject.fill(0x11);
+    const auto asked = fixture.Ask(ask);
+    Assert::IsTrue(asked.task == SecurityKeyTask::Sign && asked.credentials.empty() && asked.isPinRequired);
   }
 
   TEST_METHOD(EveryOtherOutcomeIsSaidAndIsNoAnswer)

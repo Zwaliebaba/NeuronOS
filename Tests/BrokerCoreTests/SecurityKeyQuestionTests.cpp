@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <utility>
 #include <variant>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -139,6 +140,57 @@ public:
     Assert::IsTrue(IsNoAnswer(SigningQuestion(), MadeSaid()));
   }
 
+  TEST_METHOD(ANewCredentialForSigningIsKeptBehindThePin)
+  {
+    Said atLevelOne = MadeSaid();
+    atLevelOne.authenticatorData.back() = 1;
+    Assert::IsTrue(IsNoAnswer(MakingQuestion(), atLevelOne));
+    Said unprotected = MadeSaid();
+    unprotected.authenticatorData.resize(unprotected.authenticatorData.size() - 14);
+    unprotected.authenticatorData[32] = 0x45; // no extensions
+    Assert::IsTrue(IsNoAnswer(MakingQuestion(), unprotected));
+    // One that gives a secret isn't kept by the key, so it needs no such promise.
+    std::ranges::copy(Crypto::NameHashOf(SecurityKeyPurpose::RecoverySecret), unprotected.authenticatorData.begin());
+    SecurityKeyQuestion forSecrets = MakingQuestion();
+    forSecrets.purpose = SecurityKeyPurpose::RecoverySecret;
+    Assert::IsNotNull(Got<BrokerCore::CredentialMade>(JudgeAnswer(forSecrets, unprotected.Message())));
+  }
+
+  /// After a total loss: the root keys are known, and no ID.
+  TEST_METHOD(WithoutAnIdTheSignatureShowsWhichKeyItWas)
+  {
+    SecurityKeyQuestion question = SigningQuestion();
+    question.credentials.resize(12, question.credentials[0]);
+    std::swap(question.credentials[1], question.credentials[11]);
+    for (BrokerCore::SecurityKeyCredential& credential : question.credentials)
+    {
+      credential.id.clear();
+    }
+    std::array<std::uint8_t, Encoding::SECURITY_KEY_ASK_BYTES> bytes{};
+    Assert::IsTrue(BrokerCore::WriteAsk(question, bytes));
+    const auto ask = Encoding::ReadSecurityKeyAsk(bytes);
+    Assert::IsTrue(ask && ask->credentialCount == 0 && ask->isPinRequired);
+
+    const auto result = JudgeAnswer(question, SignedSaid().Message());
+    const auto* const made = Got<BrokerCore::SignedBySecurityKey>(result);
+    Assert::IsNotNull(made);
+    Assert::AreEqual<std::size_t>(11, made->credential);
+    Assert::IsTrue(made->id == SignedSaid().credential);
+    Assert::IsTrue(IsNoAnswer(question, SignedSaid(SIGNED_BY_TOUCH)));
+
+    question.isPinRequired = false;
+    Assert::IsFalse(BrokerCore::WriteAsk(question, bytes));
+    question.isPinRequired = true;
+    question.credentials[3].id = {1};
+    Assert::IsFalse(BrokerCore::WriteAsk(question, bytes));
+    question.credentials[3].id.clear();
+    question.credentials.pop_back();
+    Assert::IsTrue(IsNoAnswer(question, SignedSaid())); // a key that is none of them
+    SecurityKeyQuestion secret = SecretQuestion();
+    secret.credentials[0].id.clear();
+    Assert::IsFalse(BrokerCore::WriteAsk(secret, bytes));
+  }
+
   TEST_METHOD(WhatIsNoAnswerSaysWhy)
   {
     using Encoding::SecurityKeyOutcome;
@@ -149,6 +201,7 @@ public:
     Assert::IsTrue(fault(SigningQuestion(), SecurityKeyOutcome::AlreadyHeld) == SecurityKeyFault::NotAnAnswer);
     Assert::IsTrue(fault(SigningQuestion(), SecurityKeyOutcome::NotASecurityKey) == SecurityKeyFault::NotASecurityKey);
     Assert::IsTrue(fault(SigningQuestion(), SecurityKeyOutcome::WindowsTooOld) == SecurityKeyFault::WindowsTooOld);
+    Assert::IsTrue(fault(MakingQuestion(), SecurityKeyOutcome::KeyFull) == SecurityKeyFault::KeyFull);
     Assert::IsTrue(fault(SigningQuestion(), SecurityKeyOutcome::Refused) == SecurityKeyFault::Refused);
     Assert::IsTrue(JudgeAnswer(SigningQuestion(), {}).error() == SecurityKeyFault::NotAnAnswer);
     Assert::IsTrue(JudgeAnswer(SigningQuestion(), SaidBytes(Encoding::SECURITY_KEY_ANSWER_BYTES)).error() == SecurityKeyFault::NotAnAnswer);

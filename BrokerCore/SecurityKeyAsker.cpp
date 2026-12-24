@@ -130,6 +130,8 @@ bool SecurityKeyAsker::TakeChannel(const Platform::ChannelHandedIn& _handed) noe
     return true;
   }
   m_asked->channel = _handed.channel;
+  // The process counts from here, and it is to end the question itself: then the person sees why Windows's window goes.
+  m_asked->deadlineNanoseconds = m_port.MonotonicNanoseconds() + SECURITY_KEY_ANSWER_NANOSECONDS;
   m_asked->retryAtNanoseconds.reset();
   std::array<std::uint8_t, Encoding::SECURITY_KEY_ASK_BYTES> bytes{};
   if (!WriteAsk(m_asked->question, bytes) || !m_port.Send(_handed.channel, bytes))

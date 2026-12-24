@@ -90,6 +90,8 @@ struct Functions
 {
   if (_refusal == NTE_USER_CANCELLED || _refusal == HRESULT_FROM_WIN32(ERROR_CANCELLED) || _refusal == HRESULT_FROM_WIN32(ERROR_TIMEOUT))
     return SecurityKeyOutcome::GivenUp;
+  if (_refusal == NTE_TOKEN_KEYSET_STORAGE_FULL)
+    return SecurityKeyOutcome::KeyFull;
   return _refusal == NTE_EXISTS ? SecurityKeyOutcome::AlreadyHeld : SecurityKeyOutcome::Refused;
 }
 
@@ -116,6 +118,7 @@ struct Functions
   SecurityKeySaid said{};
   said.way = WayOf(_made.dwUsedTransport);
   said.canGiveSecrets = _made.bPrfEnabled != FALSE;
+  said.isDiscoverable = _made.bResidentKey != FALSE;
   said.authenticatorData = View(_made.pbAuthenticatorData, _made.cbAuthenticatorData);
   return said;
 }
@@ -201,9 +204,9 @@ public:
     m_words->outcome = _outcome;
   }
   /// Keeps what a key said, if it is an answer to the task, and otherwise only why it isn't.
-  void Take(SecurityKeyTask _task, const SecurityKeySaid& _said) noexcept
+  void Take(SecurityKeyTask _task, bool _isDiscoverable, const SecurityKeySaid& _said) noexcept
   {
-    m_words->outcome = JudgeSecurityKey(_task, _said);
+    m_words->outcome = JudgeSecurityKey(_task, _isDiscoverable, _said);
     if (m_words->outcome != SecurityKeyOutcome::Answered)
       return;
     m_words->credential.Take(_said.credential);
@@ -241,6 +244,7 @@ struct WindowsSecurityKey::Asking
   std::vector<std::vector<std::uint8_t>> credentials;
   std::vector<std::uint8_t> number;
   bool isPinRequired = true;
+  bool isDiscoverable = false;
   DWORD windowOwner = 0;
   ULONG_PTR completionKey = 0;
   KeptWords words;
@@ -317,11 +321,18 @@ void WindowsSecurityKey::Asking::Make(const Functions& _functions, HWND _window,
                                                .pwszCredentialType = WEBAUTHN_CREDENTIAL_TYPE_PUBLIC_KEY,
                                                .lAlg = WEBAUTHN_COSE_ALGORITHM_ECDSA_P256_WITH_SHA256};
   const WEBAUTHN_COSE_CREDENTIAL_PARAMETERS algorithms{.cCredentialParameters = 1, .pCredentialParameters = &algorithm};
+  // Whoever finds the key gets nothing from it with a touch alone, unless they know the credential's ID (ADR-146).
+  WEBAUTHN_CRED_PROTECT_EXTENSION_IN protection{.dwCredProtect = WEBAUTHN_USER_VERIFICATION_OPTIONAL_WITH_CREDENTIAL_ID_LIST,
+                                                .bRequireCredProtect = TRUE};
+  WEBAUTHN_EXTENSION extension{
+    .pwszExtensionIdentifier = WEBAUTHN_EXTENSIONS_IDENTIFIER_CRED_PROTECT, .cbExtension = sizeof(protection), .pvExtension = &protection};
+  const WEBAUTHN_EXTENSIONS extensions{.cExtensions = 1, .pExtensions = &extension};
   WEBAUTHN_AUTHENTICATOR_MAKE_CREDENTIAL_OPTIONS options{};
   options.dwVersion = WEBAUTHN_AUTHENTICATOR_MAKE_CREDENTIAL_OPTIONS_VERSION_6;
   options.dwTimeoutMilliseconds = ASK_MILLISECONDS;
   options.dwAuthenticatorAttachment = WEBAUTHN_AUTHENTICATOR_ATTACHMENT_CROSS_PLATFORM;
-  options.bRequireResidentKey = FALSE;
+  options.Extensions = isDiscoverable ? extensions : WEBAUTHN_EXTENSIONS{};
+  options.bRequireResidentKey = isDiscoverable ? TRUE : FALSE;
   options.dwUserVerificationRequirement = WEBAUTHN_USER_VERIFICATION_REQUIREMENT_REQUIRED;
   options.dwAttestationConveyancePreference = WEBAUTHN_ATTESTATION_CONVEYANCE_PREFERENCE_NONE;
   options.pCancellationId = &cancellation;
@@ -329,14 +340,14 @@ void WindowsSecurityKey::Asking::Make(const Functions& _functions, HWND _window,
   options.dwEnterpriseAttestation = WEBAUTHN_ENTERPRISE_ATTESTATION_NONE;
   options.dwLargeBlobSupport = WEBAUTHN_LARGE_BLOB_SUPPORT_NONE;
   options.bPreferResidentKey = FALSE;
-  options.bEnablePrf = TRUE;
+  options.bEnablePrf = isDiscoverable ? FALSE : TRUE;
 
   PWEBAUTHN_CREDENTIAL_ATTESTATION made = nullptr;
   const HRESULT result = _functions.makeCredential(_window, &service, &owner, &algorithms, &_data, &options, &made);
   if (FAILED(result) || made == nullptr)
     words.Take(OutcomeOf(result));
   else
-    words.Take(task, WhatIsSaid(*made));
+    words.Take(task, isDiscoverable, WhatIsSaid(*made));
   if (made != nullptr)
     _functions.freeAttestation(made);
 }
@@ -359,7 +370,7 @@ void WindowsSecurityKey::Asking::Sign(const Functions& _functions, HWND _window,
   // The salt goes to the key as it is. Without this Windows would hash it once more, as a browser does (ADR-145).
   options.dwFlags = hasSecret ? WEBAUTHN_AUTHENTICATOR_HMAC_SECRET_VALUES_FLAG : 0;
   options.pCancellationId = &cancellation;
-  options.pAllowCredentialList = &_list;
+  options.pAllowCredentialList = _list.cCredentials == 0 ? nullptr : &_list; // without one, the key looks for its own
   options.dwCredLargeBlobOperation = WEBAUTHN_CRED_LARGE_BLOB_OPERATION_NONE;
   options.pHmacSecretSaltValues = hasSecret ? &salts : nullptr;
 
@@ -368,7 +379,7 @@ void WindowsSecurityKey::Asking::Sign(const Functions& _functions, HWND _window,
   if (FAILED(result) || answer == nullptr)
     words.Take(OutcomeOf(result));
   else
-    words.Take(task, WhatIsSaid(*answer));
+    words.Take(task, isDiscoverable, WhatIsSaid(*answer));
   if (answer == nullptr)
     return;
   if (answer->dwVersion >= WEBAUTHN_ASSERTION_VERSION_3 && answer->pHmacSecret != nullptr)
@@ -397,6 +408,7 @@ WindowsSecurityKey::Ask(const SecurityKeyQuestion& _question, DWORD _windowOwner
     asking->credentials.emplace_back(id.begin(), id.end());
   asking->number.assign(_question.number.begin(), _question.number.end());
   asking->isPinRequired = _question.isPinRequired;
+  asking->isDiscoverable = _question.isDiscoverable;
   asking->windowOwner = _windowOwner;
   asking->completionPort = _completionPort;
   asking->completionKey = _completionKey;

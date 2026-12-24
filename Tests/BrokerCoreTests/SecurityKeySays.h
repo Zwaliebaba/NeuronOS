@@ -174,7 +174,7 @@ inline Said MadeSaid()
 {
   Said said;
   AppendTo(said.authenticatorData, Crypto::NameHashOf(Crypto::SecurityKeyPurpose::Signing));
-  AppendTo(said.authenticatorData, std::array<std::uint8_t, 5>{0x45, 0, 0, 0, 0});
+  AppendTo(said.authenticatorData, std::array<std::uint8_t, 5>{0xC5, 0, 0, 0, 0});
   AppendTo(said.authenticatorData, SaidBytes(16, 0x11)); // the model
   const BrokerCore::SecurityKeyCredential credential = SaidCredential(Crypto::SecurityKeyPurpose::Signing);
   AppendTo(said.authenticatorData, std::array<std::uint8_t, 2>{0, static_cast<std::uint8_t>(credential.id.size())});
@@ -184,6 +184,8 @@ inline Said MadeSaid()
   AppendTo(said.authenticatorData, SAID_X);
   AppendTo(said.authenticatorData, std::array<std::uint8_t, 3>{0x22, 0x58, 0x20});
   AppendTo(said.authenticatorData, SAID_Y);
+  // {"credProtect": 2}
+  AppendTo(said.authenticatorData, std::array<std::uint8_t, 14>{0xA1, 0x6B, 'c', 'r', 'e', 'd', 'P', 'r', 'o', 't', 'e', 'c', 't', 2});
   return said;
 }
 

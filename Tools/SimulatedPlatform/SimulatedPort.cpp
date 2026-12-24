@@ -521,7 +521,8 @@ std::expected<void, Platform::PortFault> SimulatedPort::AskSecurityKey(const Pla
                          .clientData = {_question.clientData.begin(), _question.clientData.end()},
                          .credentials = {},
                          .number = {_question.number.begin(), _question.number.end()},
-                         .isPinRequired = _question.isPinRequired};
+                         .isPinRequired = _question.isPinRequired,
+                         .isDiscoverable = _question.isDiscoverable};
   for (const std::span<const std::uint8_t> id : _question.credentials)
     asked.credentials.emplace_back(id.begin(), id.end());
   m_securityKey = std::move(asked);

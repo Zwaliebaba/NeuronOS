@@ -60,7 +60,7 @@ Platform::SecurityKeySaid Made()
 template <typename Fn> SecurityKeyOutcome Judge(SecurityKeyTask _task, Platform::SecurityKeySaid _said, Fn _change)
 {
   _change(_said);
-  return Platform::JudgeSecurityKey(_task, _said);
+  return Platform::JudgeSecurityKey(_task, false, _said);
 }
 
 /// A test that needs the probe, which Asan does not build. There it is marked as ignored, so that vstest counts it as skipped and not
@@ -142,8 +142,14 @@ TEST_CLASS(SecurityKeyTests)
 public:
   TEST_METHOD(AWholeAnswerIsTaken)
   {
-    Assert::IsTrue(Platform::JudgeSecurityKey(SecurityKeyTask::GiveSecret, Signed()) == SecurityKeyOutcome::Answered);
-    Assert::IsTrue(Platform::JudgeSecurityKey(SecurityKeyTask::MakeCredential, Made()) == SecurityKeyOutcome::Answered);
+    Assert::IsTrue(Platform::JudgeSecurityKey(SecurityKeyTask::GiveSecret, false, Signed()) == SecurityKeyOutcome::Answered);
+    Assert::IsTrue(Platform::JudgeSecurityKey(SecurityKeyTask::MakeCredential, false, Made()) == SecurityKeyOutcome::Answered);
+    // One that the key was to keep, and doesn't, is refused, and one that it keeps need give no secrets.
+    Said kept = Made();
+    Assert::IsTrue(Platform::JudgeSecurityKey(SecurityKeyTask::MakeCredential, true, kept) == SecurityKeyOutcome::Refused);
+    kept.isDiscoverable = true;
+    kept.canGiveSecrets = false;
+    Assert::IsTrue(Platform::JudgeSecurityKey(SecurityKeyTask::MakeCredential, true, kept) == SecurityKeyOutcome::Answered);
     Assert::IsTrue(Judge(SecurityKeyTask::Sign, Signed(), [](Said& _said) { _said.secret = {}; }) == SecurityKeyOutcome::Answered);
   }
 
@@ -210,6 +216,11 @@ public:
     using Question = Platform::SecurityKeyQuestion;
     Assert::IsTrue(isRefused(sign, [&](Question& _question) { _question.credentials = named; }));
     Assert::IsTrue(isRefused(sign, [&](Question& _question) { _question.credentials = {}; }));
+    Question unnamed = sign;
+    unnamed.credentials = {};
+    unnamed.isPinRequired = true;
+    Assert::IsTrue(Platform::IsSecurityKeyQuestion(unnamed));
+    Assert::IsTrue(isRefused(sign, [&](Question& _question) { _question.isDiscoverable = true; }));
     Assert::IsTrue(isRefused(sign, [&](Question& _question) { _question.number = number; }));
     Assert::IsTrue(isRefused(sign, [&](Question& _question) { _question.name = ""; }));
     Assert::IsTrue(isRefused(sign, [&](Question& _question) { _question.name = "two\nlines"; }));
@@ -222,10 +233,13 @@ public:
     secret.isPinRequired = true;
     Assert::IsTrue(Platform::IsSecurityKeyQuestion(secret));
     Assert::IsTrue(isRefused(secret, [&](Question& _question) { _question.isPinRequired = false; }));
+    Assert::IsTrue(isRefused(secret, [&](Question& _question) { _question.credentials = {}; }));
     Assert::IsTrue(isRefused(secret, [&](Question& _question) { _question.number = std::span(number).first(31); }));
     Question make = secret;
     make.task = SecurityKeyTask::MakeCredential;
     make.credentials = {};
+    Assert::IsTrue(Platform::IsSecurityKeyQuestion(make));
+    make.isDiscoverable = true;
     Assert::IsTrue(Platform::IsSecurityKeyQuestion(make));
   }
 

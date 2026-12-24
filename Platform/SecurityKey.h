@@ -27,10 +27,11 @@ inline constexpr std::size_t SECURITY_KEY_NUMBER_BYTES = 32;
 
 enum class SecurityKeyTask : std::uint8_t
 {
-  /// Makes a credential that can sign with ECDSA on P-256 and give secrets, for `number` as its owner. A key that holds
-  /// one of the credentials named makes none. The PIN is always asked for.
+  /// Makes a credential that can sign with ECDSA on P-256, for `number` as its owner. It is discoverable, or it can give
+  /// secrets. A key that holds one of the credentials named makes none. The PIN is always asked for.
   MakeCredential = 1,
-  /// Signs with one of the credentials named.
+  /// Signs with one of the credentials named, or, if none is named and the PIN is required, with a discoverable one of the
+  /// name's that the person chooses.
   Sign = 2,
   /// Signs, and gives the secret of one of the credentials named for `number` as the salt, which reaches the key as it is
   /// here. The PIN is always asked for.
@@ -46,7 +47,10 @@ struct SecurityKeyQuestion
   std::span<const std::uint8_t> clientData;
   std::span<const std::span<const std::uint8_t>> credentials;
   std::span<const std::uint8_t> number; // SECURITY_KEY_NUMBER_BYTES, or none to sign
-  bool isPinRequired = true;            // false only to sign
+  bool isPinRequired = true;            // false only to sign, with a credential that is named
+  /// Of a new credential: the key itself keeps it, so that it signs without being named. Then the key wants the PIN, and
+  /// one that can't promise that makes none.
+  bool isDiscoverable = false;
 };
 
 /// Whether this is one a port may ask: every size within its bound, and nothing given that the task has no use for.
@@ -65,7 +69,9 @@ enum class SecurityKeyOutcome : std::uint8_t
   /// The platform's functions are too old for this, or not there.
   PlatformTooOld = 5,
   /// The platform or the key refused, or what came isn't what a security key says.
-  Refused = 6
+  Refused = 6,
+  /// The key has no room for another discoverable credential.
+  KeyFull = 7
 };
 
 /// The way an answer came to the platform.
@@ -82,7 +88,8 @@ enum class SecurityKeyWay : std::uint8_t
 struct SecurityKeySaid
 {
   SecurityKeyWay way = SecurityKeyWay::Unsaid;
-  bool canGiveSecrets = false; // of a new credential
+  bool canGiveSecrets = false; // of a new credential, as is the next
+  bool isDiscoverable = false;
   std::span<const std::uint8_t> credential{};
   std::span<const std::uint8_t> authenticatorData{};
   std::span<const std::uint8_t> signature{};
@@ -90,7 +97,7 @@ struct SecurityKeySaid
 };
 
 /// Whether a security key itself answered the task, with all that it takes and nothing more, each within its size:
-/// Answered, NotASecurityKey or Refused.
-[[nodiscard]] SecurityKeyOutcome JudgeSecurityKey(SecurityKeyTask _task, const SecurityKeySaid& _said) noexcept;
+/// Answered, NotASecurityKey or Refused. `_isDiscoverable` is the question's.
+[[nodiscard]] SecurityKeyOutcome JudgeSecurityKey(SecurityKeyTask _task, bool _isDiscoverable, const SecurityKeySaid& _said) noexcept;
 
 } // namespace Neuron::Platform

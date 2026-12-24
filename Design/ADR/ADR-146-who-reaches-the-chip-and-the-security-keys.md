@@ -150,7 +150,7 @@ and for `Chip`'s agreed secret. There are three asks:
   over, before Windows frees it. What Windows itself copied on the way is out of our reach.
 - **Its end says whether a key answered**: 0 if one did or said that it holds a credential already, and anything else if
   not. That is all the launcher learns.
-- **It cancels after two minutes, or when the broker's channel closes, waits a second for Windows's answer, and
+- **It cancels two minutes after its start, or when the broker's channel closes, waits a second for Windows's answer, and
   ends.** When it was killed without cancelling, Windows's window was gone within half a second.
 
 ### Signing without an ID
@@ -170,11 +170,13 @@ discoverable. With the first, the last way in rests on a record that a node can 
 - **`SecurityKey` refuses an ask without an ID** unless it is for a signature and requires the PIN. The broker sends one only
   while it comes back from a total loss, and otherwise names IDs.
 - **Which root key answered is found by trying.** A security key gives no public key with a signature, and the
-  permission names the root key that signed it. The node therefore gives the public halves of the identity's root keys
-  with the identity's name ([ADR-131](ADR-131-introducing-a-storage-node.md), step 4), and the broker takes the one that the
+  signature beside the permission names the root key it was made with. The node therefore gives the public halves of the
+  identity's root keys, those that stand as it judges its log, with the identity's name ([ADR-131](ADR-131-introducing-a-storage-node.md), step 4), and the broker takes the one that the
   signature fits. Nothing rests on the node's word: a false public key fits no signature, and the log that is read
-  afterwards is judged as before. If none fits, the page says that this security key is not one of this identity's, before
-  anything is sent, and lets the person choose again.
+  afterwards is judged as before. With two nodes, what both gave is tried. If none fits, the page says that this security
+  key is not one of this identity's root keys now, before anything is sent, and lets the person choose again. So it says of
+  one that was removed, and of one that replaced another after the last backup: the node would refuse their permission
+  by the same log.
 - **The ID that comes with the answer is kept** once the signature held for a root key of the judged log, and not before.
   The owner's number that comes with it is neither kept nor passed on.
 

@@ -152,6 +152,10 @@ public:
     SecurityKeyAsk ask = SignAsk();
     ask.credentialCount = 0;
     RequireRefused(ask);
+    ask.isPinRequired = true; // whichever the key keeps
+    ask.credentials = {};
+    Assert::IsTrue(Encoding::ReadSecurityKeyAsk(Written(ask)).has_value());
+    ask = SignAsk();
     ask.credentialCount = Encoding::SECURITY_KEY_CREDENTIALS_MAX + 1;
     RequireRefused(ask);
     ask = SignAsk();
@@ -257,7 +261,7 @@ public:
     const Bytes secret(32, 0xB3);
     for (const SecurityKeyOutcome outcome :
          {SecurityKeyOutcome::GivenUp, SecurityKeyOutcome::AlreadyHeld, SecurityKeyOutcome::NotASecurityKey,
-          SecurityKeyOutcome::WindowsTooOld, SecurityKeyOutcome::Refused})
+          SecurityKeyOutcome::WindowsTooOld, SecurityKeyOutcome::Refused, SecurityKeyOutcome::KeyFull})
     {
       Assert::IsTrue(Encoding::ReadSecurityKeyAnswer(Written(SecurityKeyAnswer{.outcome = outcome})).has_value());
       RequireRefused(SecurityKeyAnswer{.outcome = outcome, .authenticatorData = data});
@@ -266,7 +270,7 @@ public:
     const SecurityKeyAnswer made{.outcome = SecurityKeyOutcome::Answered, .authenticatorData = data};
     Assert::IsTrue(Encoding::ReadSecurityKeyAnswer(Written(made)).has_value());
     RequireRefused(SecurityKeyAnswer{.outcome = SecurityKeyOutcome{0}});
-    RequireRefused(SecurityKeyAnswer{.outcome = SecurityKeyOutcome{7}});
+    RequireRefused(SecurityKeyAnswer{.outcome = SecurityKeyOutcome{8}});
     RequireRefused(SecurityKeyAnswer{.outcome = SecurityKeyOutcome::Answered});
     RequireRefused(SecurityKeyAnswer{.outcome = SecurityKeyOutcome::Answered, .credential = FIRST_ID, .authenticatorData = data});
     RequireRefused(SecurityKeyAnswer{.outcome = SecurityKeyOutcome::Answered, .authenticatorData = data, .signatureInDer = der});

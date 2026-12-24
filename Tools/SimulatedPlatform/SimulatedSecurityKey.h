@@ -25,6 +25,7 @@ struct AskedSecurityKey
   std::vector<std::vector<std::uint8_t>> credentials;
   std::vector<std::uint8_t> number;
   bool isPinRequired = true;
+  bool isDiscoverable = false;
   bool isGivenUp = false; // the process asked to end it
 };
 

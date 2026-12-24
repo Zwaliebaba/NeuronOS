@@ -33,7 +33,7 @@ enum class SecurityKeyAskKind : std::uint8_t
   /// Make a credential for the purpose. The subject is 32 random bytes, the name of its owner. The credentials named are
   /// those that exist under the purpose's name, and a key that holds one makes no second.
   MakeCredential = 1,
-  /// Sign. The subject is the hash.
+  /// Sign. The subject is the hash. With no credential named, and only with the PIN, whichever the key keeps signs.
   Sign = 2,
   /// Give a secret. The subject is the salt.
   GiveSecret = 3
@@ -58,7 +58,7 @@ struct SecurityKeyAsk
   Crypto::Hash256 subject{};
   /// For a secret alone, and otherwise zero.
   std::array<std::uint8_t, Crypto::SECRET_FRESH_BYTES> fresh{};
-  /// The first `credentialCount` of these: at least one, unless a credential is made.
+  /// The first `credentialCount` of these: at least one to give a secret, and to sign without the PIN.
   std::array<std::span<const std::uint8_t>, SECURITY_KEY_CREDENTIALS_MAX> credentials{};
   std::size_t credentialCount = 0;
 };
@@ -94,7 +94,9 @@ enum class SecurityKeyOutcome : std::uint8_t
   /// This Windows can't do what was asked (ADR-145).
   WindowsTooOld = 5,
   /// Windows or the key refused, or what came is larger than anything a security key says.
-  Refused = 6
+  Refused = 6,
+  /// The key has no room for another credential that it keeps itself.
+  KeyFull = 7
 };
 
 /// ECDSA-Sig-Value of two numbers of 32 bytes, with the zero of each sign.

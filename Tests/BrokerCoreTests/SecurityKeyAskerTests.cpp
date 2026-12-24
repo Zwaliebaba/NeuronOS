@@ -316,6 +316,20 @@ public:
     Assert::IsTrue(scene.processes[0].isClosed);
   }
 
+  /// What the launcher's "not yet" took is not taken from the person.
+  TEST_METHOD(TheTwoMinutesBeginWithTheProcess)
+  {
+    Scene scene;
+    scene.answers.assign(30, LauncherAnswer::TooSoon);
+    Assert::IsTrue(scene.Ask(SigningQuestion()));
+    scene.RunFor(10 * SECOND);
+    Assert::AreEqual<std::size_t>(1, scene.processes.size());
+    scene.RunFor(BrokerCore::SECURITY_KEY_ANSWER_NANOSECONDS - (5 * SECOND));
+    Assert::IsTrue(scene.results.empty());
+    scene.RunFor(5 * SECOND);
+    Assert::IsTrue(EndedWith(scene, 0, SecurityKeyFault::GivenUp));
+  }
+
   TEST_METHOD(AfterGivingUpTheOtherKeyCanBeAskedAtOnce)
   {
     Scene scene;

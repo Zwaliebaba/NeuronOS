@@ -20,7 +20,7 @@
 namespace Neuron::BrokerCore
 {
 
-/// From the question until it is over without an answer. The process gives up by itself a little earlier.
+/// From the process's start until the question is over without an answer. The process gives up by itself a little earlier.
 inline constexpr std::uint64_t SECURITY_KEY_ANSWER_NANOSECONDS = 125'000'000'000;
 /// How long the launcher is asked again when it says that it is too soon, or that a process is still there. It covers the
 /// wait after one question that wasn't answered: someone who gave up may well want to use their other key.

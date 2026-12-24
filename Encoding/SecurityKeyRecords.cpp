@@ -104,7 +104,7 @@ bool IsAllowed(const SecurityKeyAsk& _ask) noexcept
   case SecurityKeyAskKind::MakeCredential:
     return _ask.isPinRequired && !isFreshThere;
   case SecurityKeyAskKind::Sign:
-    return _ask.purpose == SecurityKeyPurpose::Signing && !isFreshThere && !named.empty();
+    return _ask.purpose == SecurityKeyPurpose::Signing && !isFreshThere && (_ask.isPinRequired || !named.empty());
   case SecurityKeyAskKind::GiveSecret:
     return _ask.purpose != SecurityKeyPurpose::Signing && _ask.isPinRequired && isFreshThere && !named.empty();
   }
@@ -114,7 +114,7 @@ bool IsAllowed(const SecurityKeyAsk& _ask) noexcept
 bool IsAllowed(const SecurityKeyAnswer& _answer) noexcept
 {
   const auto number = static_cast<std::uint8_t>(_answer.outcome);
-  if (number < static_cast<std::uint8_t>(SecurityKeyOutcome::Answered) || number > static_cast<std::uint8_t>(SecurityKeyOutcome::Refused))
+  if (number < static_cast<std::uint8_t>(SecurityKeyOutcome::Answered) || number > static_cast<std::uint8_t>(SecurityKeyOutcome::KeyFull))
   {
     return false;
   }

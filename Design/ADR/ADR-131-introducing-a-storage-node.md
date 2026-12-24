@@ -143,7 +143,8 @@ node's address and number.
    named by those keys, so nobody can pass it on. The number itself is never sent.
 4. The node works out the number of each identity on its list, at most 16, and compares, in a time that doesn't depend
    on where they differ. If none fits it ends the connection, exactly as for a machine it doesn't serve. If one fits, it
-   answers with the name of that identity and the public halves of its root keys, at most as many as a log holds.
+   answers with the name of that identity and the public halves of the root keys that stand as it
+   judges its log, 8 at most.
 5. **The machine checks the name against the number you typed**, and goes no further if it doesn't fit. The root keys
    aren't checked and needn't be: they only show which one a security key's signature fits, because the key doesn't say
    ([ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md#signing-without-an-id)). A false one fits none.
