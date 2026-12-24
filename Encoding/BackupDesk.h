@@ -206,6 +206,11 @@ struct AskIntroduceNode
 
 /// At the device: the second number, which the node shows once the device is on its list. Only the right one puts the
 /// node in the device's book.
+///
+/// A right number stays right. When the book can't be written then, because a backup runs, the answer is busy, and the
+/// device writes the book by itself when it can. To learn that it did, ask this again with the same number: it answers
+/// added, once. Don't ask with AskIntroduceNode after the number was typed: the same values there begin a new asking,
+/// and what waited to be told is gone.
 struct AskConfirmNode
 {
   std::uint32_t confirmation = 0; // six digits

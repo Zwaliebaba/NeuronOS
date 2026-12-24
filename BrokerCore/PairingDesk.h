@@ -75,8 +75,8 @@ private:
   void Fetch(Open& _pairing, const Crypto::Hash256& _joiner, const Encoding::PairingFetch& _fetch, OnReceived&& _onReceived) noexcept;
   [[nodiscard]] Encoding::PairingResult TypeCode(Open& _pairing, std::uint32_t _code) noexcept;
   [[nodiscard]] Encoding::PairingResult OpenOne() noexcept;
-  /// Whether an event that counts adds a device with exactly the keys that were admitted, and that device is yours.
-  [[nodiscard]] bool IsAdded(const PairingOpening& _opening) const noexcept;
+  /// The device that an event that counts adds with exactly the keys that were admitted, where that device is yours.
+  [[nodiscard]] std::optional<Crypto::Hash256> AddedAs(const PairingOpening& _opening) const noexcept;
   [[nodiscard]] std::optional<Crypto::Hash256> Identity() const noexcept;
   /// Whether this device may approve a pairing as the log stands now: yours, not suspended, and somebody sits at it.
   [[nodiscard]] bool MayApprove() const noexcept;

@@ -180,6 +180,7 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_JOIN_AT, ReadAndWrite<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>},
   Sample{SAMPLE_PAIRING_IS_OPEN, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
   Sample{SAMPLE_CODE_MATCHES, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
+  Sample{SAMPLE_CODE_MATCHES_A_DEVICE, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
   Sample{SAMPLE_CODE_MISMATCH, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
   Sample{SAMPLE_JOIN_BEGUN, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
   Sample{SAMPLE_CONFIRM_JOIN, ReadAndWrite<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>},
