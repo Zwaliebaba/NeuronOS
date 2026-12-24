@@ -260,8 +260,8 @@ can't open any of it, sign anything that counts, suspend a device or approve any
   bounds of its own, so such a device pushes out nobody. Without this the news would not arrive, because nobody makes
   a session with a device that is known to be suspended (ADR-074, ADR-124). On an unlocked device in a thief's hands
   the news is worth most, because the device locks. A thief who holds the device sees it too and learns that you
-  noticed. That is the price, as it was for telling a lifted device of its lift (D9). **Both halves are one question
-  to the owner, proposed here and not yet answered.**
+  noticed. That is the price, as it was for telling a lifted device of its lift (D9). The owner chose to
+  tell it *(2026-12-24)*.
 - **A device that was lifted while it was locked waits.** Its standing key rests on a working key from before the
   lift, so it gets no session, as ADR-074 has it. The lift reaches it at its own screen, or after you unlock it, when
   it comes as `Lifted` (ADR-124) and is certified anew.
