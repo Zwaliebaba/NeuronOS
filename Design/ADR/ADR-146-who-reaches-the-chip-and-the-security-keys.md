@@ -111,6 +111,10 @@ ends.
   are used once afterwards with the other key out.
 - **The three names are constants in this program**, no ask carries one, and none is a name that a web site can have.
   So no broker, taken over or not, can use this process to have a person sign in to a web site.
+  They are `signing.neuroncore.invalid`, `recovery.neuroncore.invalid` and `unlocking.neuroncore.invalid`
+  (`Crypto/SecurityKeyQuestion.h`): RFC 6761 keeps `invalid` from ever being a name on the network, and Windows opened
+  its window for such a name in the trials. A credential is bound to its name, so they never change after the first real
+  key. The broker writes each text itself to check an answer, so the text isn't sent between the two.
 - **Asked for a secret, it makes a challenge that is no hash**: a fixed text that says so, the salt and the fresh
   bytes. It is longer than a hash, and the check of ADR-104 takes no other length. A signature that comes with a
   secret can therefore never be one on an event, and that no longer rests on the broker. It replaces the hash that
