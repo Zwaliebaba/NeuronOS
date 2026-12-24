@@ -71,8 +71,29 @@ Keeping the keys is a third of the gain by itself and little beside an optimized
 tenth of what it did. It is kept because it costs nothing and because Fuzz, and whoever turns the optimization off to
 debug, still have the slow library.
 
-These are g++'s figures, not MSVC's. *The times of the Windows jobs before and after are added here from the pull
-request's own run, before it is merged.*
+These are g++'s figures, not MSVC's.
+
+**With MSVC the gain is smaller.** On CI's `windows-2025-vs2026` runners, 2026-12-24, the step that runs the suites,
+with both changes (run 51475507021) and on main just before them (run 51471242452). Runners differed in speed by up
+to 1.8 times, so the Build step of the same job is given beside each as a measure of the machine:
+
+| Job | Before: suites (build) | After: suites (build) |
+|---|---|---|
+| Debug\|x64 | cancelled unfinished after 110 min (9.8 min) | 61 min (8.9 min) |
+| Asan\|x64, `BrokerCoreTests` alone | 31 min (6.1 min) | 38 min (10.8 min) |
+| Asan\|x64, the rest | 53 min (10.8 min) | 42 min (10.9 min) |
+| Asan\|x64, the slow suites | 44 min (8.1 min) | 30 min (5.9 min) |
+
+So the Debug suites take a little over half the time they took. Under AddressSanitizer the suites other than the
+slow ones gain a quarter, and `BrokerCoreTests` took longer on a machine that also built 1.8 times slower: scaled by
+the build it is about 1.4 times faster, and unscaled it shows no gain. The slow suites are the compiler's and the
+runtime's, and the change is not expected to reach them. An earlier run of the same change, before the Asan jobs
+were split in three, gave 36 minutes for the Debug suites against 77 on main.
+
+Why MSVC gains less than g++ is not known. The job logs can't be read from where this was written. A guess, not
+checked: with `_DEBUG` the standard library checks every index into an array or a span, those checks stay inside
+`Crypto`'s loops when it is optimized, and the sanitizer instruments each access as well. The step of decision 4 ran
+and passed, in 5.7 minutes, so there the compiler was given `/Od` and no optimization.
 
 ## What this forecloses, and what is lost
 
