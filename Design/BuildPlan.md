@@ -1,6 +1,7 @@
 # The build plan
 
-**As of:** 2026-12-22, written against commit `50aa0f1`. This document says in what order the rest
+**As of:** 2026-12-24, with `main` at `81a5d71`. It was first written on 2026-12-22 against commit
+`50aa0f1`, and packages were added since. This document says in what order the rest
 of the design is built, what can be built at the same time, and what finishes each piece. It decides
 nothing about what NeuronCore is: where it and a design document differ, the design document is
 right. The owner asked on 2026-12-22 for the whole design to be built without pausing, with each
@@ -25,6 +26,23 @@ The work passes three milestones:
 | **M1** | The demonstrator's four steps ([ActiveObjects.md](ActiveObjects.md#the-demonstrator)) between two installations on one machine, in CI | P01 to P19, and P39 |
 | **M2** | The same on two machines, with real encryption, a real session and a device that can be suspended, removed and recovered from | P20 to P22, P24 to P26, P48, P55, and the first step of P46 |
 | **M3** | The rest: the switch, tasks, agents, effects, untrusted compute, a screen, hardware keys, installing | P23, P27 to P38, P41, P42, P47, P49 to P54, P56 to P58, and the rest of P46 |
+
+## Where it stands
+
+**M1 was reached on 2026-12-22.** M2 waits for the owner's run on two machines and for the pull requests
+that it needs. A row in the tables below says what was so when its package was planned, so *today* there
+is that day. This table is what counts:
+
+| State on 2026-12-24 | Packages |
+|---|---|
+| On `main`, whole | P01 to P22, P27, P32 to P35, P39, P40, P42 to P45, P48, P51, P55 |
+| On `main` in part | P24, without pinning from the runtime. P25, without the recovery key. P26, not yet run by the owner on two machines. P36, its signature format alone. P37, its first part. P41, without the runtime's half, so nothing is forgotten yet. P46, without joining between whole installations |
+| In an open pull request | The recovery key of P25. P28, with the first step of P31. The backup page of P50. The decision of P57 (ADR-142) |
+| Built, and waiting for its place | P23, P53, P56, and the rest of P46 |
+| Begun | P36, on hardware. P49, of which only the counting of days is built. The decision of P58 (ADR-131) |
+| Not begun | P29, P30, P31's second step, P38, P47, P52, P54 |
+
+[Status.md](Status.md) says what is built, part by part.
 
 ## The shape every package builds to
 
@@ -67,7 +85,7 @@ its ADR and on what does not touch the missing piece. **Everything in "done" is 
 bar:** AGENTS.md §7, green CI, an ADR for each decision, a fuzz target for each new parser, and the
 package's row in [Status.md](Status.md).
 
-### Running already
+### Started before this plan
 
 | Package | Model | ADRs | What waits for it |
 |---|---|---|---|
@@ -79,7 +97,7 @@ package's row in [Status.md](Status.md).
 
 Number 041 was set aside for this plan and went to the decision on approvals: a plan is not an engineering decision.
 
-### Wave 1: can start now
+### Wave 1: the foundations
 
 | # | Package | Owns | Needs | Model | Done when |
 |---|---|---|---|---|---|
@@ -184,10 +202,9 @@ These mostly own directories of their own, and run side by side where "Needs" al
 
 - **What takes longest is one chain:** P02, then P11, then P14, then P19. P15 comes before P19 too. A day lost there is a day
   lost at M1. P02 merges its change and intent records first, and its rarer ones after.
-- **CI is the brake, not the number of threads.** Each pull request runs three Windows jobs, and the
-  slowest, `Asan`, took 26 minutes on the last run on `main`. Push when a piece is whole.
-- **P33, P34 and P35 can start as soon as their "Needs" are in**, long before M1. They fill a gap when
-  a wave waits.
+- **CI is the brake, not the number of threads.** Each pull request that touches code runs seven Windows
+  jobs, about five at a time. The slowest, `Debug|x64`, took 72 minutes on 2026-12-24, and the slowest
+  part of `Asan` 58. A change to Markdown alone runs none. Push when a piece is whole.
 
 **ADR numbers.** Each package has numbers of its own, so that parallel pull requests don't collide. A
 number that is not used stays unused.
@@ -236,22 +253,23 @@ the owner can overturn.
 | **D14** | When is a way to condense documents designed? | It competes with M2 for the same code and the same review | **Answered 2026-12-23:** after M2 (P52). Until then documents grow, which does no harm to test data |
 | **D15** | What does the second machine of the two-machine test run on? | The owner's is an ARM64 PC, and nothing had run on that processor | **Answered 2026-12-23:** ARM64 programs, built and tested in CI too (P55). It changes the decision of 2026-12-20 that CI doesn't build ARM64 |
 | **D16** | May an app's package come in from Windows, one for each press of yours? | NeuronCore is [sealed from the platform](Platform.md#sealed-from-the-platform), and this is the first way in | **Answered 2026-12-24:** yes, one app each time you press a button. A small Windows program sends one app file, NeuronCore opens no file of Windows's itself, and nothing runs before you approve it. Anything wider, such as your own files, is a new question |
+| **D17** | What happens when the window is closed? | It decides whether your devices go on working unseen | **Answered 2026-12-24:** everything stops, as it was built |
 
 ## What only the owner can provide
 
 | # | What | For |
 |---|---|---|
-| **H1** | Two Windows machines on one network, and an administrator on them | P26, and M2 |
-| **H2** | A machine with a TPM, and two FIDO2 security keys with PINs | P36 |
+| **H1** | Two Windows machines on one network, and an administrator on them. The owner has both, an x64 and an ARM64 PC | P26, and M2 |
+| **H2** | A machine with a TPM, and two FIDO2 security keys with PINs. The owner has the machine and not yet the keys | P36 |
 | **H3** | A release key, kept by the owner, and a code-signing certificate if Windows is to trust the installer | P38 |
-| **H4** | An independent expert to review the cryptography, whom the owner arranges | Any real secret |
+| **H4** | An independent expert to review the cryptography, whom the owner arranges. Set aside by the owner on 2026-12-24 until real use comes near. Until then there is only test data | Any real secret |
 | **H5** | An ARM64 machine. The owner has one: it is the second machine of the two-machine test | P55, and any claim that NeuronCore runs there |
 
 ## The weak points
 
 - **No one here can run Windows but CI.** Confinement, IPC and UDP are seen working only on the
   runner, which is Windows Server 2025. The floor, Windows 11 and Server 2022, is not tested.
-- **M2 now rests on a processor that nothing has run on** (D15). ARM64 orders memory more weakly than
+- **M2 rests on ARM64 too** (D15), where CI runs the suites that can differ since 2026-12-24. ARM64 orders memory more weakly than
   x64, so shared memory and atomics that are right on x64 only by luck fail there, rarely and without
   a build error. No sanitizer runs there. A green CI run shows little about such a fault.
 - **The rules and the services can drift apart.** The harness proves the rules, and a service that
