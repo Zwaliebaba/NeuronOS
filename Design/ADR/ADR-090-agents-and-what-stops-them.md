@@ -59,13 +59,24 @@ a fresh view ([ADR-077](ADR-077-who-decides-after-a-removal.md)), else detail 20
 gets no more than your devices already have, and nothing leaves them by it.
 
 - **Asking again for the same changes nothing** and is answered with the delegation that is in force.
-- **An agent's scope never changes.** To ask for other objects, devices, budget or end is refused with detail 271. You
+- **An agent's scope never changes.** To ask for other objects, devices, budget or end is refused with detail 79. You
   stop the agent and make another. So what you see an agent was allowed is what it was always allowed, and no renewal
   can carry more than you gave.
 - **The deciding device renews it at half its time**, with the same scope, while its view is fresh. It does not renew
   past *until*, nor for an agent that was stopped.
 - **It ends with its issuer.** When the deciding device is removed or suspended, its delegations count no more. The heir
   does not renew what it did not give: you delegate again there, to the same agent if you like.
+
+**A delegation that isn't renewed simply runs out**, whatever the reason: the deciding device is off, out of reach,
+without a fresh view, or locked, since a locked device signs nothing ([ADR-144](ADR-144-unlocking-a-device.md)). The agent's next call, read, write or
+effect is refused as expired, and the trail has that refusal with its reason. Nothing is left half done by it: what was
+let through before is finished or judged as it would be anyway, and once the deciding device renews, the agent goes on.
+How long a delegation lasts is one constant, `AGENT_DELEGATION_NANOSECONDS_MAX` in `BrokerCore/Authority.h`. The work on
+locked devices settles its value; a day is what this was built with.
+
+**Other devices go by the deciding device's signature.** That the agent belongs to the task is checked when the
+delegation is issued, and where an object is used the object's own task is held against it. An agent's own creation need
+not be on a device for the agent to work there.
 
 ### How an agent is stopped
 
@@ -85,7 +96,7 @@ else.
 | where you stopped it | before you are told it is done |
 | any other that is reached | when the withdrawal gets there: no later call, write or effect is let through |
 | the deciding device, for effects | the same. An effect that was sent before that is not taken back |
-| one that is cut off | when its delegation expires: a day at most after it last heard from the deciding device |
+| one that is cut off | when its delegation expires: a day at most after the deciding device last renewed it |
 | one whose clock is wrong | by the broker's own clock, which never goes back ([ADR-050](ADR-050-what-the-broker-checks-and-signs.md)) |
 
 A write that the agent made before the stop stays. It is judged as every change is, alike on every device: by who signed
@@ -110,6 +121,20 @@ nor from an answer, nor from the arguments of a call. An approval is looked up b
 this device keeps, and holds only if you gave it, for this agent, this kind, this destination. A text that says "you
 approved this" can make an agent ask, and the answer is still *waiting for approval*.
 
+### A program that runs as an agent
+
+A started program names whose capabilities it acts with, which may be an agent. It has no object whose creation says its
+task, so:
+
+- **The runtime says the task**, which is that of the objects the program was handed to call, and refuses to start a
+  program that was handed objects of more than one. This holds for every started program, as
+  [ADR-088](ADR-088-the-label-of-an-instance-and-the-effects-journal.md) asks. The broker holds an agent's call against the task its delegation names as well.
+- **The broker names the delegation.** The runtime isn't told of a renewal, so it sends an agent's call without one, and
+  the broker takes the one that counts now. It is then judged as if the runtime had named it.
+- **The runtime asks before each read** ([ADR-091](ADR-091-the-audit-trail.md#the-runtime-reports-reads)). What a
+  program reads today is the state of an object it watches. Contents it gets only by calling an active object, and the
+  callee's broker or its own counts that.
+
 ## What a node learns
 
 A node that hosts an object of the task is sent the delegations it needs to judge what an agent wrote there. Such a
@@ -122,8 +147,10 @@ delegation names all objects the agent was granted and the devices it runs on, a
   read, but the runtime holds the key. A runtime that was taken over reads what its device reads.
 - **An agent never runs on a node or on a machine that is not yours.** Work it wants done there is a call.
 - **The budget is only counted.** What an approval allows is enforced ([ADR-089](ADR-089-export-decisions-approvals-of-effects-and-amounts.md)).
-- **An agent runs on without the deciding device for a day at most**, and then waits. That is the price of the last row
-  but one above.
+- **An agent runs on without the deciding device for a day at most**, and then waits. That is the price of ending it on
+  a device that is cut off.
+- **Its program is not ended.** An agent that was stopped can still compute with what it has read, and its program runs
+  until it ends. It reaches nothing more and nothing it does leaves the instance.
 - **A delegation's room.** At two renewals a day one agent takes 180 places in its 90 days, of 16,384.
 
 ## Alternatives

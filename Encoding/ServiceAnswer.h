@@ -46,6 +46,9 @@ inline constexpr std::size_t SERVICE_LIST_MAX = 1024;
 enum class ServiceDetail : std::uint32_t
 {
   None = 0,
+  AgentStopped = 78,          // somebody stopped the agent, which is for good (ADR-090)
+  AgentHasOtherScope = 79,    // the agent was given something else to do, and its scope never changes: make another agent
+  TrailNotKept = 80,          // the audit trail could not note that an agent is at work, so the agent did nothing (ADR-091)
   NotHere = 192,              // the answerer holds nothing by that name
   ChunkMissing = 193,         // a manifest names a chunk that is not stored
   ManifestMissing = 194,      // a change names a manifest that neither came with it nor is stored
@@ -81,10 +84,7 @@ enum class ServiceDetail : std::uint32_t
   IntentForgotten = 248,      // the intent ends no later than one this device has forgotten, so its record may be gone (ADR-115)
   IntentNotEnded = 249,       // an intent was to be forgotten whose end the mark that came with it does not cover (ADR-115)
   RecoveryKeyNotOpened = 250, // no lock this device holds opens for that root key, kind and secret (ADR-136)
-  RecoveryKeyShut = 251,      // the recovery key's private half is not open here, and what was asked needs it open
-  AgentStopped = 270,         // somebody stopped the agent, which is for good (ADR-090)
-  AgentHasOtherScope = 271,   // the agent was given something else to do, and its scope never changes: make another agent
-  TrailNotKept = 272          // the audit trail could not note that an agent is at work, so the agent did nothing (ADR-091)
+  RecoveryKeyShut = 251       // the recovery key's private half is not open here, and what was asked needs it open
 };
 
 /// How a call was answered. The outcome is one of the fixed ones and is about what the call asked for

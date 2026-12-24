@@ -446,6 +446,17 @@ public:
     Encoding::SendCall posing = shop.Call(shop.tool);
     posing.caller = AgentPrincipal(team.other.agent);
     Workshop::Refuses(shop.machine->Ask(0, posing), invalid);
+    // The runtime isn't told of a renewal, so it may leave the delegation to the broker, and gets no more by that.
+    const auto unnamed = [&shop](const Hash256& _object, const Hash256& _agent)
+    {
+      Encoding::SendCall call = shop.Call(_object);
+      call.caller = AgentPrincipal(_agent);
+      call.capability.delegation.reset();
+      return shop.machine->Ask(0, call);
+    };
+    Assert::IsTrue(unnamed(shop.tool, team.own.agent).outcome == PCode::Outcome::Done);
+    Workshop::Refuses(unnamed(team.own.page, team.own.agent), invalid);
+    Assert::IsTrue(unnamed(shop.tool, team.other.agent).outcome == PCode::Outcome::Rejected);
 
     shop.Stop();
     const std::uint32_t revoked = DetailOf(PCode::Detail::CapabilityRevoked);
@@ -453,6 +464,7 @@ public:
     Assert::IsFalse(shop.machine->At(0).viewsTold.empty(), L"the runtime was not told");
     Workshop::Refuses(shop.Write(team.own.page), revoked);
     Workshop::Refuses(shop.machine->Ask(0, shop.Call(shop.tool)), revoked);
+    Workshop::Refuses(unnamed(shop.tool, team.own.agent), revoked);
     Assert::IsFalse(shop.machine->At(0).store.isBroken || shop.machine->around.isBroken);
   }
 

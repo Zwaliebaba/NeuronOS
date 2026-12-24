@@ -59,6 +59,7 @@ World::World(Fresh) noexcept
   AddObject(FRONT_CREATION, FRONT_COMPONENT);
   AddObject(LEDGER_CREATION, LEDGER_COMPONENT);
   AddObject(DECOY_CREATION, WRONG_COMPONENT);
+  AddObject(FOREIGN_CREATION, TALLY_COMPONENT);
 }
 
 void World::Restart() noexcept
@@ -66,11 +67,11 @@ void World::Restart() noexcept
   instances.clear();
 }
 
-void World::StartCaller(std::vector<Encoding::ProgramImport> _imports) noexcept
+void World::StartCaller(std::vector<Encoding::ProgramImport> _imports, const Encoding::Principal& _holder) noexcept
 {
   Encoding::StartedProgram program{.component = ComponentName(CALLER_COMPONENT),
                                    .app = APP,
-                                   .holder = {.kind = Encoding::PrincipalKind::Device, .name = EDGE},
+                                   .holder = _holder,
                                    .arguments = {'c', 0},
                                    .imports = std::move(_imports)};
   programIntent = RuntimeServiceCore::ProgramIntent(program, 1);
@@ -99,6 +100,7 @@ std::optional<Encoding::ServeCall> World::TakeLocalCall(const Encoding::SendCall
     kept[value.name] = value.bytes;
   }
   ++localSendCount;
+  localSends.push_back(_send);
   Encoding::ServeCall call;
   call.callerDevice = EDGE;
   call.caller = _send.caller;
@@ -534,6 +536,19 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
     else
     {
       done(Encoding::EpochFound{.epoch = EPOCH, .writer = EDGE, .key = EPOCH_KEY});
+    }
+  }
+  else if (const auto* read = std::get_if<Encoding::ReadAsAgent>(&_request))
+  {
+    agentReads.push_back(*read);
+    if (agentReads.size() <= agentReadsMax)
+    {
+      done(Encoding::ReadAllowed{});
+    }
+    else
+    {
+      answer =
+        Answer{.outcome = PCode::Outcome::Rejected, .detail = static_cast<std::uint32_t>(PCode::Detail::CapabilityRevoked), .results = {}};
     }
   }
   else if (std::holds_alternative<Encoding::FindKeepingKey>(_request))

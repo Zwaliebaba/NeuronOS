@@ -16,9 +16,9 @@ sync, so another device can't read them.
 
 ### One log for each device, written by its broker
 
-**The audit log is an object of type 16, single writer, of no task.** The identity broker creates it at an agent's first
-use on that device, and writes it itself: it seals the content under an epoch of the object, has the store keep the
-chunk, and signs the change.
+**The audit log is an object of type 16, single writer, of no task.** The identity broker creates it when its first
+batch is written, so a device where no agent ever worked has none. The broker writes it itself: it seals the content
+under an epoch of the object, has the store keep the chunk, and signs the change.
 
 - **Nobody else writes one.** The broker refuses the runtime a creation or a version of that type, and a change that
   cites a delegation counts nowhere on such an object. An agent has no path to it: it can't be granted an object of
@@ -38,13 +38,15 @@ rows in memory and adds one to a row's count for each use:
 | Of a row | |
 |---|---|
 | agent, task | |
-| kind | read, write, call sent, call served, effect asked for |
-| object, interface, operation | what was used. All zeros for an object the agent was not granted |
+| kind | read, write, call sent, call served, effect asked for, data sent |
+| object | what was used, or where data went. All zeros for an object the agent was not granted |
+| operation | of a call to the object's own interface, up to 4095. Left out of any other |
 | detail | zero when it was let through, and else why it was refused |
 | count, first, last | |
 
 An agent chooses which object it asks for, so the name of one it was not granted would be 32 bytes of its own choice in
-a log it must not write to. Such a use is counted as refused and not named.
+a log it must not write to. Such a use is counted as refused and not named. For the same reason an interface that is
+not the object's, and an operation with a large number, are not written down.
 
 **No content is recorded**, no argument and no answer. The log says which objects were used and how often.
 
@@ -55,18 +57,25 @@ was done outside your devices can be read on each of them, and not only where th
 ### When it is written, and what a power cut loses
 
 **A batch is written ten minutes after its first use, or when it is full** (512 rows, and no more than 64 for one agent;
-beyond that an agent's uses are only counted), when an agent is stopped here, and when you ask to see the trail. While
+beyond that an agent's uses are only counted) and the last one is a minute old, when an agent is stopped here, and when
+you ask to see the trail: the owner's door has a request for that. If it can't be written it is tried again each minute.
+While
 no agent works, nothing is written. A device with an agent that works all day writes about 144 versions, however many
 calls it made.
 
 **Before the first use of a batch is let through, the broker has a mark kept: *a batch is open since then*.** The use
-waits for it, once in ten minutes, and is refused with detail 272 if it can't be kept. The batch and the end of the mark
-are one commit. So after a power cut the broker finds a mark without its batch, and its next batch says: from then until
+waits for it, once in ten minutes, and is refused with detail 80 if it can't be kept. The batch and the end of the mark
+are one commit. A use that is under way when a batch is written keeps the next mark open. So after a power cut the broker finds a mark without its batch, and its next batch says: from then until
 now something may have happened that is not here. **What is lost is at most one batch, and never the knowledge that it
 was lost.**
 
-Effects lose nothing by it. The journal holds them before anything is sent, and the row that says how one ended is
-written again from the journal if it was not kept.
+Of an effect the trail can lose the row, and never that it was: the journal is written before anything is sent, by a
+write of the task's object that carries the intent and reaches every device that holds the task. The row is not written
+again from the journal. Such an effect is shown as *not confirmed*, and what became of it stands in the journal on the
+deciding device.
+
+**A node writes no log.** An agent never runs on one, and an object of no task can't be kept there. A call that a node
+served is in the log of the device the agent called from.
 
 ### Reading it
 

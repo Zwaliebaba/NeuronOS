@@ -59,13 +59,45 @@ void RuntimeCore::RefreshWatch(Serving& _serving) noexcept
   }
   _serving.isWatchReading = true;
   _serving.isWatchStale = false;
-  AskFor(_serving, Neighbor::Store, Encoding::WriteRuntimeToStore(Encoding::ReadObject{.object = watch->object}), What::WatchObject);
+  if (_serving.program && _serving.program->holder.kind == Encoding::PrincipalKind::Agent)
+  {
+    // What an agent reads is counted before it learns anything, and one that was stopped learns nothing more (ADR-091).
+    AskFor(_serving, Neighbor::Broker,
+           Encoding::WriteRuntimeToBroker(Encoding::ReadAsAgent{.agent = _serving.program->holder.name, .object = watch->object}),
+           What::WatchAllowed);
+    return;
+  }
+  ReadWatched(_serving, *watch);
+}
+
+void RuntimeCore::ReadWatched(Serving& _serving, const WatchBinding& _watch) noexcept
+{
+  AskFor(_serving, Neighbor::Store, Encoding::WriteRuntimeToStore(Encoding::ReadObject{.object = _watch.object}), What::WatchObject);
 }
 
 void RuntimeCore::OnWatchAnswer(Serving& _serving, What _what, std::span<const std::uint8_t> _record) noexcept
 {
   switch (_what)
   {
+  case What::WatchAllowed:
+  {
+    const auto answer = Encoding::ReadRuntimeToBrokerAnswer(_record);
+    const WatchBinding* const watch = _serving.callOut ? std::get_if<WatchBinding>(&_serving.handles[_serving.callOut->binding]) : nullptr;
+    if (watch == nullptr)
+    {
+      _serving.isWatchReading = false;
+      return;
+    }
+    if (DoneResultsOf<Encoding::ReadAllowed>(answer) == std::nullopt)
+    {
+      _serving.isWatchReading = false;
+      AnswerCallOut(_serving, answer && PCode::EffectOf(answer->outcome) == PCode::Effect::None ? answer->outcome : PCode::Outcome::Busy,
+                    answer ? DetailForApp(answer->detail) : 0);
+      return;
+    }
+    ReadWatched(_serving, *watch);
+    return;
+  }
   case What::WatchObject:
   {
     const auto read = DoneResultsOf<Encoding::ObjectRead>(Encoding::ReadRuntimeToStoreAnswer(_record));

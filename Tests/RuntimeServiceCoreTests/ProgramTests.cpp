@@ -103,6 +103,16 @@ struct Seen
   return Status(1);
 }
 
+/// What the caller is handed, for the object it calls.
+[[nodiscard]] std::vector<Encoding::ProgramImport> CallerImports(const Crypto::Hash256& _object)
+{
+  return {Encoding::WatchImport{.object = _object},
+          Encoding::ActiveObjectImport{
+            .capability = {.object = _object, .delegation = Encoding::Delegation{.token = NameOf(9, 2), .hostingDecision = std::nullopt}},
+            .interfaceHash = TALLY_INTERFACE},
+          Encoding::ConsoleImport{}};
+}
+
 /// A world whose installation starts the caller, and what the caller saw.
 struct Started
 {
@@ -289,6 +299,54 @@ public:
     Assert::IsTrue(started.world.console[0].starts_with("program 1 did not run to its end"));
     Assert::IsTrue(started.world.instances.empty(), L"its instance is ended");
     Assert::AreEqual(std::int64_t{0}, started.world.ledger.total);
+  }
+
+  TEST_METHOD(AnAgentsProgramSaysWhoItIsAndAsksBeforeEachRead)
+  {
+    Started started(true);
+    const Encoding::Principal agent{.kind = Encoding::PrincipalKind::Agent, .name = NameOf(31, 1)};
+    started.world.StartCaller(CallerImports(TALLY), agent);
+    Rig rig(started.world);
+    rig.Run(60 * ONE_SECOND);
+    Assert::AreEqual(std::size_t{1}, CountOf(started.world, "program 1 ended with status 0"));
+    const std::vector<Encoding::SendCall>& sends = started.world.localSends;
+    Assert::AreEqual(std::size_t{1}, sends.size());
+    Assert::IsTrue(sends[0].caller == agent && sends[0].task == TASK);
+    // What the record was made with has been renewed since, so the broker names what counts now.
+    Assert::IsFalse(sends[0].capability.delegation.has_value());
+    Assert::IsFalse(started.seen.empty());
+    Assert::IsTrue(started.world.agentReads.size() >= started.seen.size(), L"it was shown what nobody counted");
+    Assert::IsTrue(started.world.agentReads[0] == Encoding::ReadAsAgent{.agent = agent.name, .object = TALLY});
+  }
+
+  TEST_METHOD(AnAgentThatWasStoppedIsShownNothing)
+  {
+    Started started(true);
+    started.world.agentReadsMax = 0;
+    started.world.StartCaller(CallerImports(TALLY), {.kind = Encoding::PrincipalKind::Agent, .name = NameOf(31, 1)});
+    Rig rig(started.world);
+    rig.Run(60 * ONE_SECOND);
+    Assert::AreEqual(std::size_t{1}, started.world.agentReads.size());
+    Assert::IsTrue(started.seen.empty(), L"it saw the object's state");
+    Assert::AreEqual(std::size_t{1}, CountOf(started.world, "program 1 ended with status 1"));
+  }
+
+  TEST_METHOD(AProgramSaysItsTaskAndIsHandedObjectsOfOne)
+  {
+    Started started(true);
+    Rig rig(started.world);
+    rig.Run(60 * ONE_SECOND);
+    Assert::IsTrue(!started.world.localSends.empty() && started.world.localSends[0].task == TASK);
+    Assert::IsTrue(started.world.localSends[0].capability.delegation.has_value(), L"and only an agent's delegation is left out");
+
+    Started mixed(true);
+    std::vector<Encoding::ProgramImport> imports = CallerImports(TALLY);
+    imports.push_back(CallerImports(FOREIGN)[1]);
+    mixed.world.StartCaller(std::move(imports));
+    Rig other(mixed.world);
+    other.Run(60 * ONE_SECOND);
+    Assert::IsTrue(mixed.world.started.empty(), L"it was started with objects of two tasks");
+    Assert::AreEqual(std::size_t{1}, CountOf(mixed.world, "a program was handed objects of more than one task, and is not started"));
   }
 
   TEST_METHOD(ARecordThatCanNotBeReadStartsNothing)

@@ -382,7 +382,13 @@ void CallSending::CheckAndDispatch(const std::shared_ptr<Sending>& _sending) noe
   m_parts.checks.Run(
     [this, sending = _sending](bool _isLast)
     {
-      const auto judged = Judge(sending->asked, _isLast);
+      const auto named = NameDelegation(sending->asked);
+      if (!named && named.error() == Refusal::CreationMissing && !_isLast)
+      {
+        return CheckStep::NeedsCreations;
+      }
+      const auto judged =
+        named ? Judge(sending->asked, _isLast) : std::optional(std::expected<void, std::uint32_t>(std::unexpected(DetailOf(named.error()))));
       if (!judged)
       {
         return CheckStep::NeedsCreations;
@@ -406,6 +412,33 @@ void CallSending::CheckAndDispatch(const std::shared_ptr<Sending>& _sending) noe
       }
       return CheckStep::Done;
     });
+}
+
+std::expected<void, Refusal> CallSending::NameDelegation(Encoding::SendCall& _asked) const noexcept
+{
+  const LocalIdentity& identity = m_parts.identity;
+  if (_asked.caller.kind != Encoding::PrincipalKind::Agent || _asked.capability.delegation)
+  {
+    return {};
+  }
+  const Encoding::CreateObject* callee = m_parts.identity.creations.Find(_asked.capability.object);
+  if (callee == nullptr && !m_parts.identity.creations.IsAbsent(_asked.capability.object))
+  {
+    return std::unexpected(Refusal::CreationMissing);
+  }
+  if (callee != nullptr && IsTaskObject(*callee))
+  {
+    return {}; // the task's own operations take none
+  }
+  // A delegation is renewed while the agent runs, and the runtime isn't told which one counts now. Naming it gives the
+  // agent nothing: what it says is judged next, as if the runtime had named it.
+  const auto delegation = identity.authority.FindAgentDelegation(_asked.caller.name, identity.Self());
+  if (!delegation)
+  {
+    return std::unexpected(delegation.error());
+  }
+  _asked.capability.delegation = Encoding::Delegation{.token = *delegation, .hostingDecision = {}};
+  return {};
 }
 
 void CallSending::TurnIntoQuestion(Sending& _sending) noexcept
