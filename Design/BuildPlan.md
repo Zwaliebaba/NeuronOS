@@ -25,7 +25,7 @@ The work passes three milestones:
 |---|---|---|
 | **M1** | The demonstrator's four steps ([ActiveObjects.md](ActiveObjects.md#the-demonstrator)) between two installations on one machine, in CI | P01 to P19, and P39 |
 | **M2** | The same on two machines, with real encryption, a real session and a device that can be suspended, removed and recovered from | P20 to P22, P24 to P26, P48, P55, and the first step of P46 |
-| **M3** | The rest: the switch, tasks, agents, effects, untrusted compute, a screen, hardware keys, installing | P23, P27 to P38, P41, P42, P47, P49 to P54, P56 to P58, and the rest of P46 |
+| **M3** | The rest: the switch, tasks, agents, effects, untrusted compute, a screen, hardware keys, installing | P23, P27 to P38, P41, P42, P47, P49 to P54, P56 to P59, and the rest of P46 |
 
 ## Where it stands
 
@@ -40,7 +40,7 @@ is that day. This table is what counts:
 | In an open pull request | The recovery key of P25. P28, with the first step of P31. The backup page of P50. The decision of P57 (ADR-142) |
 | Built, and waiting for its place | P23, P53, P56, and the rest of P46 |
 | Begun | P36, on hardware. P49, of which only the counting of days is built. The decision of P58 (ADR-131) |
-| Not begun | P29, P30, P31's second step, P38, P47, P52, P54 |
+| Not begun | P29, P30, P31's second step, P38, P47, P52, P54, P59 |
 
 [Status.md](Status.md) says what is built, part by part.
 
@@ -197,6 +197,7 @@ These mostly own directories of their own, and run side by side where "Needs" al
 | **P56** | Each device knows where the others are. Today an installation is started with one address and uses it for all of them, so three devices don't all reach each other, and a machine that joined by a code finds nobody unless it was started with the right address. It first finds out why a log with many devices that never run slows a simulation down, and whether that can be used against you. Finding machines by themselves, NAT and relays stay with P38 | P46 | **Fable 5.2** | Three installations each reach the two others, also after a restart with no address given. An address is a hint and gives no right, and only accepted devices are told one. Devices that are away cost next to nothing, and a false address from a stolen device costs a bounded number of packets. Reviewed for security. M2 doesn't need it |
 | **P57** | Bringing in, publishing and approving an app. The library is there ([ADR-096](ADR/ADR-096-publishing-an-app.md)), and only the fixture tool uses it, so today nobody can put an app of their own into a running installation. It first decides how a package gets in, since NeuronCore is sealed from Windows's files (D16). It also changes [ADR-097](ADR/ADR-097-starting-an-app.md): the manifest says what each component imports and exports, and only an instance takes a component apart, never the runtime, which holds the content keys | P28, P32, P37 | Opus 5.6 | By pressing and typing, a package made by our compiler is handed in, approved on one device and runs on two. Nothing of it runs before that. A component that breaks the reader has an instance and nothing more. A package by another publisher, or by none, never becomes a version of an app you have. The question names the publisher, says when one looks like another you know, and shows what the app asks for that its last version did not. A damaged package or a flood of them costs a bounded amount. Reviewed for security. M2 doesn't need it |
 | **P58** | A storage node and a device are introduced by an address and short numbers, as in pairing, and after a fire a node is found by its address and one recovery number that you wrote down. Today both sides take the other's whole public keys, which nobody types | P53, P56 | Fable 5.2 | Between whole installations, a node and a device that know nothing of each other are introduced, and a machine in the middle gets nowhere. An empty machine comes back from an address, a recovery number and a root key's signature. A false node is refused. Reviewed for security. M2 doesn't need it |
+| **P59** | Three things the decision records promise and the code lacks, found on 2026-12-24: a test that holds the numbers in `Apps/Nc/Nc.h` to those in `PCode` ([ADR-001](ADR/ADR-001-the-first-projects.md)), a fuzz target for the printer of P-code ([ADR-005](ADR/ADR-005-the-text-form-as-the-assembler-reads-it.md)), and one shared build target for the apps ([ADR-027](ADR/ADR-027-building-an-app.md)) | — | Opus 5.6, in "Install and publish apps", with a pull request that comes anyway | A number that is changed, added or left out on either side fails the build or a test. Any bytes end in text or in a fault, and what is printed from a component that verifies assembles to the same bytes. The five apps import one file, and their components are byte for byte what they were |
 
 ## Who runs beside whom
 
