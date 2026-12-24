@@ -260,6 +260,8 @@ private:
   std::map<Crypto::Hash256, Views::ShownPlacement> m_placements; // of the objects on the screen
   /// What the person chose for the view of an app, by the task and the app. It is kept until the runtime ends (ADR-128).
   std::map<std::pair<Crypto::Hash256, Crypto::Hash256>, ViewChoices> m_viewChoices;
+  /// The task, the app and the interface of each object that is being made for a view, until one is there.
+  std::set<std::tuple<Crypto::Hash256, Crypto::Hash256, Crypto::Hash256>> m_madeForViews;
   Views::ShownWorkspace m_shown;
   Views::Room m_room;
 

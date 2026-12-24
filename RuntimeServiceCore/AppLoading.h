@@ -57,8 +57,10 @@ public:
 
   /// Which component is to run, by the manifest of the version that counts. None where that has none.
   using ChooseComponent = std::function<std::optional<std::uint32_t>(const Encoding::AppManifest&)>;
-  /// Loads what `_choose` says, of the newest version alone: where that has no such component, no version before it is taken.
-  AppLoading(const Crypto::Hash256& _app, ChooseComponent _choose, std::vector<PCode::InterfaceShape> _known, EpochKeys& _keys) noexcept;
+  /// Loads what `_choose` says, of the version `_change` alone. Where another counts here by now it answers *busy*, since
+  /// what was looked at before is no longer what would run.
+  AppLoading(const Crypto::Hash256& _app, const Crypto::Hash256& _change, ChooseComponent _choose,
+             std::vector<PCode::InterfaceShape> _known, EpochKeys& _keys) noexcept;
 
   /// The next question. Nothing while one is open, and nothing once it ended.
   [[nodiscard]] std::optional<AppAsk> Next() noexcept;
@@ -87,6 +89,7 @@ private:
 
   Crypto::Hash256 m_component{};
   ChooseComponent m_choose;
+  Crypto::Hash256 m_change{}; // the version it chooses in
   std::vector<PCode::InterfaceShape> m_known;
   LoadUntil m_until;
 

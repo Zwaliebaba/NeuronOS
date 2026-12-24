@@ -591,6 +591,10 @@ public:
     Assert::AreEqual(BrokerCore::DetailOf(PCode::Detail::BadValue), refused(active));
     active.binding->app = Filled(9);
     Assert::AreEqual(BrokerCore::DetailOf(ServiceDetail::NotHere), refused(active));
+    // What an app runs on belongs to a task, and to no other object that one device decides.
+    active = {
+      .mode = Encoding::MergeMode{}, .objectType = Encoding::COUNTER_OBJECT_TYPE, .owningTask = scene.house.otherTask, .binding = binding};
+    Assert::AreEqual(BrokerCore::DetailOf(PCode::Detail::BadValue), refused(active));
 
     Scene node(EDGE);
     node.Start();

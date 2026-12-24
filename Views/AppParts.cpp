@@ -25,6 +25,12 @@ constexpr TextLook BAD{.sizeUnits = 14, .weight = 700, .color = Palette::DANGER}
                     : std::string("Nobody but you signed it");
 }
 
+[[nodiscard]] std::string AppWords(const ShownWorkspace& _workspace, const Crypto::Hash256& _app) noexcept
+{
+  const std::string names = NamesOf(_workspace, _app);
+  return names.empty() ? Filled("App {}", {ShortWords(_app)}) : names;
+}
+
 /// Whether nothing is wrong with how it ended.
 [[nodiscard]] bool IsQuietEnd(PackageEnd _end) noexcept
 {
@@ -160,8 +166,7 @@ std::int32_t WorkspaceView::DrawApps(ListMaker& _maker, const ShownWorkspace& _w
   y += 24;
   for (const Crypto::Hash256& app : _task.apps)
   {
-    const std::string names = NamesOf(_workspace, app);
-    const std::string words = names.empty() ? Filled("App {}", {ShortWords(app)}) : names;
+    const std::string words = AppWords(_workspace, app);
     const ShownView* const view = FindView(_task, app);
     if (view != nullptr && CanBeOpened(*view))
     {
@@ -182,6 +187,12 @@ std::int32_t WorkspaceView::DrawApps(ListMaker& _maker, const ShownWorkspace& _w
     }
     if (const ShownApp* known = FindApp(_workspace, app))
     {
+      if (known->isByStranger)
+      {
+        y += _maker.Paragraph("The version of it that counts now is not known to be by the maker of this app. So it is not opened.", MARGIN,
+                              y, _width, BAD) +
+             8;
+      }
       y = DrawVersions(_maker, _workspace, *known, y, _width);
     }
   }
@@ -206,6 +217,10 @@ std::int32_t WorkspaceView::DrawNeeds(ListMaker& _maker, const ShownWorkspace& _
       if (!need.isOwn)
       {
         say(Filled("To open it, it needs another app’s object, and this task has none of that kind:\n{}", {LongWords(need.shape.hash)}));
+      }
+      else if (need.isBeingMade)
+      {
+        say("The object that it needs is being made …");
       }
       else if (!need.canBeMade)
       {
@@ -232,11 +247,12 @@ std::int32_t WorkspaceView::DrawNeeds(ListMaker& _maker, const ShownWorkspace& _
                    : Filled("It asks for another app’s object. It can {}. Choose which:",
                             {isWriting ? "read and change things there" : "only read there"}));
     ButtonRow picks(_maker, MARGIN, y, _width);
-    for (const Crypto::Hash256& object : need.fitting)
+    for (const auto& [object, app] : need.fitting)
     {
       const auto shown = std::ranges::find(_task.objects, object, &ShownObject::object);
+      const std::string words = shown != _task.objects.end() ? ObjectWords(_workspace, *shown) : Filled("Object {}", {ShortWords(object)});
       picks.Add({.control = Control::PickForView, .first = object, .second = _view.app},
-                shown != _task.objects.end() ? ObjectWords(_workspace, *shown) : Filled("Object {}", {ShortWords(object)}),
+                need.isOwn ? words : Filled("{}, of {}", {words, AppWords(_workspace, app)}),
                 need.object == object ? ButtonLook::Main : ButtonLook::Plain);
     }
     y = picks.Below() + 4;

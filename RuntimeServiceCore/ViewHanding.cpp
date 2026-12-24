@@ -44,9 +44,10 @@ struct AskedOutside
                         const Crypto::Hash256& _app) noexcept
 {
   return _object.binding.exportedInterface == _asked.shape->hash &&
-         (!_asked.exporter ||
-          (_object.binding.app == _app && std::ranges::contains(_manifest.components[*_asked.exporter].builds, _object.binding.component,
-                                                                &Encoding::ComponentBuild::component)));
+         (_asked.exporter
+            ? _object.binding.app == _app && std::ranges::contains(_manifest.components[*_asked.exporter].builds, _object.binding.component,
+                                                                   &Encoding::ComponentBuild::component)
+            : _object.binding.app != _app);
 }
 
 } // namespace

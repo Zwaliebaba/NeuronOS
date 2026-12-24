@@ -149,7 +149,9 @@ struct ViewToOpen
 {
   Crypto::Hash256 app{};
   Crypto::Hash256 task{};
-  Crypto::Hash256 device{}; // this one, as which it calls
+  Crypto::Hash256 version{}; // the change that published what was looked at. No other version is run
+  Crypto::Hash256 device{};  // this one, as which it calls
+  bool isNode = false;       // it calls by the tokens it holds
   std::vector<ViewObject> objects;
   ViewChoices chosen;
   std::int32_t widthSteps = 0; // of its frame

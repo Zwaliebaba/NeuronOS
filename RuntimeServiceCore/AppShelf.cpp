@@ -21,7 +21,7 @@ constexpr std::uint64_t UNREAD_NANOSECONDS = 60'000'000'000;
 
 [[nodiscard]] Views::ShownApp ShownOf(const SurveyedApp& _app, std::span<const PCode::InterfaceShape> _known) noexcept
 {
-  Views::ShownApp shown{.app = _app.app, .versions = {}};
+  Views::ShownApp shown{.app = _app.app, .versions = {}, .isByStranger = false};
   std::map<Crypto::Hash256, std::size_t> askingCounts; // of the newest versions
   std::size_t newestCount = 0;
   for (const SurveyedVersion& version : _app.versions)
@@ -58,6 +58,18 @@ constexpr std::uint64_t UNREAD_NANOSECONDS = 60'000'000'000;
 
 } // namespace
 
+std::optional<RunningVersion> RunningVersionOf(const SurveyedApp& _app) noexcept
+{
+  // Those that are not followed stand in line with all others, and the last of them is before the ones that are.
+  const bool isOne = std::ranges::count(_app.versions, true, &SurveyedVersion::isFollowed) == 1;
+  const auto running = std::ranges::find_last(_app.versions, isOne, &SurveyedVersion::isFollowed);
+  if (running.empty() || !_app.origin || _app.origin != OriginOf(running.front().manifest))
+  {
+    return std::nullopt;
+  }
+  return RunningVersion{.change = running.front().change, .manifest = running.front().manifest};
+}
+
 AppShelf::AppShelf(CallBook& _calls, std::function<void()> _onChanged) noexcept
   : m_calls(_calls),
     m_onChanged(std::move(_onChanged)),
@@ -71,10 +83,10 @@ const std::vector<Views::ShownApp>& AppShelf::Shown() const noexcept
   return m_shown;
 }
 
-const Encoding::AppManifest* AppShelf::ManifestOf(const Crypto::Hash256& _app) const noexcept
+const RunningVersion* AppShelf::RunningOf(const Crypto::Hash256& _app) const noexcept
 {
-  const auto found = m_manifests.find(_app);
-  return found != m_manifests.end() ? &found->second : nullptr;
+  const auto found = m_running.find(_app);
+  return found != m_running.end() ? &found->second : nullptr;
 }
 
 void AppShelf::Begin() noexcept
@@ -162,21 +174,22 @@ void AppShelf::Take(const SurveyedApps& _found) noexcept
 {
   std::vector<Views::ShownApp> shown;
   shown.reserve(_found.apps.size());
-  std::map<Crypto::Hash256, Encoding::AppManifest> manifests;
+  std::map<Crypto::Hash256, RunningVersion> runningOnes;
   for (const SurveyedApp& app : _found.apps)
   {
     shown.push_back(ShownOf(app, m_known));
-    // Those that are not followed stand in line with all others, and the last of them is before the ones that are.
-    const bool isOne = std::ranges::count(app.versions, true, &SurveyedVersion::isFollowed) == 1;
-    const auto running = std::ranges::find_last(app.versions, isOne, &SurveyedVersion::isFollowed);
-    if (!running.empty())
+    if (std::optional<RunningVersion> running = RunningVersionOf(app))
     {
-      manifests.emplace(app.app, running.front().manifest);
+      runningOnes.emplace(app.app, *std::move(running));
+    }
+    else
+    {
+      shown.back().isByStranger = !app.versions.empty();
     }
   }
-  if (shown != m_shown || manifests != m_manifests)
+  if (shown != m_shown || runningOnes != m_running)
   {
-    m_manifests = std::move(manifests);
+    m_running = std::move(runningOnes);
     m_shown = std::move(shown);
     m_onChanged();
   }

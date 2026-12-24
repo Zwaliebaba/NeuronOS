@@ -72,7 +72,8 @@ Views::ShownWorkspace WithApps()
                                    .version = 3,
                                    .isNewest = true,
                                    .isByMaker = true,
-                                   .imports = {}}}}};
+                                   .imports = {}}},
+                     .isByStranger = false}};
   return workspace;
 }
 
