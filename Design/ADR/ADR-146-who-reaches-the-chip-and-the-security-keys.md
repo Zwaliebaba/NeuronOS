@@ -167,8 +167,11 @@ discoverable. With the first, the last way in rests on a record that a node can 
   fails where the key doesn't have it. Without an ID it then answers only after the PIN, and with the ID on a touch, as
   approvals need ([ADR-041](ADR-041-a-touch-for-sensitive-approvals.md)). Level 3 would ask for the PIN at every approval.
   The broker reads in the authenticator data that level 2 was taken, and refuses the credential otherwise.
-- **`SecurityKey` refuses an ask without an ID** unless it is for a signature and requires the PIN. The broker sends one only
-  while it comes back from a total loss, and otherwise names IDs.
+- **`SecurityKey` refuses an ask without an ID** unless it is for a signature and requires the PIN. The broker sends one
+  whenever it doesn't know the ID: while it comes back from a total loss, for the other root key afterwards, and at a home
+  device that was added later. Where it knows which root key it wants, it takes that one's signature alone.
+- **Before it makes a root key, it knows the IDs of all that stand**, so that no security key becomes two root keys. One
+  that it doesn't know it asks for in this way first, or the page says that it can't tell. It never leaves one out unsaid.
 - **Which root key answered is found by trying.** A security key gives no public key with a signature, and the
   signature beside the permission names the root key it was made with. The node therefore gives the public halves of the
   identity's root keys, those that stand as it judges its log, with the identity's name ([ADR-131](ADR-131-introducing-a-storage-node.md), step 4), and the broker takes the one that the
@@ -186,7 +189,8 @@ discoverable. With the first, the last way in rests on a record that a node can 
   a backup. Coming back needs exactly this, and the design says that a root key brings everything back.
 - **The credential takes a place on the key, and can be deleted there by itself**, with the PIN, in a program that manages
   passkeys. Then that root key is lost. So its title says what it is and not to delete it, and the manual says it too.
-- **One that was made and never used stays on the key**, and Windows may then offer a list. The title has the day of the
+- **One that was made and never used stays on the key**, and so does one that was refused after its making. The page then says
+  that an entry of today may be deleted. And Windows may then offer a list. The title has the day of the
   making, which `SecurityKey` writes itself. A key that is full is an error of its own, in plain words.
 
 ### What the broker does with the answers
@@ -283,9 +287,9 @@ Every ask to the chip has a deadline, so that a hanging driver is an error and n
 - **A lock says which credential opens it**: its ID, and its public key, against which the answer is checked. That is
   the lock of ADR-136 and the lock of kind 2 of ADR-144. The first stands in the backup, so a new machine can ask for
   it after every device is lost. Both are changed before the first real root key; the locks of today are a test's.
-- **The ID of the credential that signs goes with the root key's public key** wherever a device keeps that, so that an
-  approval needs a touch and no PIN. No verifier needs it, so it stays out of the key-event log (ADR-104). It isn't
-  needed to come back.
+- **The ID of the credential that signs goes with the root key's public key** wherever a device keeps that, and into
+  the backup. An approval then needs a touch and no PIN, and a new root key can't be made on the old one's security key.
+  It is no secret. No verifier needs it, so it stays out of the key-event log (ADR-104), and it isn't needed to come back.
 
 ## What this doesn't give
 
@@ -310,7 +314,7 @@ Every ask to the chip has a deadline, so that a hanging driver is an error and n
   of DER and COSE are fuzzed; an ask without an ID is refused unless it is to sign with the PIN.
 - On the owner's machine: the chip, confined; then both security keys, with each of the three asks. A credential made
   with level 2 is asked without an ID on another machine, once with the PIN and once without, which has to fail. It is asked
-  with two entries on the key, and what Windows says of a full key is looked at. The two credentials that give a secret must
+  with two entries on the key, and what Windows says of a full key is looked at, and whether a real key adds an extension to its answer that nobody asked for. The two credentials that give a secret must
   not be offered there.
 - To try, and no condition: whether `SecurityKey` still asks when Windows loads only Microsoft's libraries into it. That
   would keep out what a program of the account most easily injects.
