@@ -63,8 +63,8 @@ top level, inside `Tools/` for a development tool
 ## What this forecloses
 
 - **A header for apps can't include `PCode`.** That header is C, and `PCode` is C++. So the outcomes
-  and details are written a second time, in `Apps/Nc/Nc.h`. A test that compares the two was meant
-  to come with it, and there is none yet.
+  and details are written a second time, in `Apps/Nc/Nc.h`. `NccCoreTests` reads both headers
+  and fails when a number is changed, added or left out on one side only.
 - **The runtime as a service is a later project** ([ADR-058](ADR-058-the-instance-program.md),
   [ADR-060](ADR-060-the-runtime-service.md)), not this one. `Runtime` is the core that touches no
   platform; the process that hosts it, confined, comes with the port and gets its own name.

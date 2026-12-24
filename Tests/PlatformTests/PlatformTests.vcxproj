@@ -138,6 +138,7 @@
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="ChannelTests.cpp" />
+    <ClCompile Include="DoorTests.cpp" />
     <ClCompile Include="InputQueueTests.cpp" />
     <ClCompile Include="PortTests.cpp" />
     <ClCompile Include="ProcessTests.cpp" />
