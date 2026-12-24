@@ -44,6 +44,9 @@ struct QuestionText
 /// A key event that a root key is to sign. Nothing when the bytes are none, or of a kind that is not asked for here.
 [[nodiscard]] std::optional<QuestionText> TextOfKeyEvent(std::span<const std::uint8_t> _event, const Crypto::Hash256& _rootKey,
                                                          const ShownWorkspace& _workspace) noexcept;
+/// Opening the recovery key with that root key, and locking it for one. Neither signs anything, and both take the key.
+[[nodiscard]] QuestionText TextOfOpeningRecoveryKey(const Crypto::Hash256& _rootKey) noexcept;
+[[nodiscard]] QuestionText TextOfLockingRecoveryKey(const Crypto::Hash256& _rootKey, const ShownWorkspace& _workspace) noexcept;
 /// An approval that a root key is to sign.
 [[nodiscard]] std::optional<QuestionText> TextOfApproval(std::span<const std::uint8_t> _approval,
                                                          const ShownWorkspace& _workspace) noexcept;

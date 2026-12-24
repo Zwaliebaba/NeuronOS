@@ -145,6 +145,8 @@ struct ShownIntroduction
   Encoding::AskIntroduceNode asked;
   Encoding::NodeAsked standing{.stage = Encoding::NodeAskStage::Asking};
   bool isWaiting = false; // the second number was right, and a backup that runs has to end first
+  /// On the list when it began: one of them there now is no sign that it was added. None where the list was not known.
+  std::optional<std::vector<Crypto::Hash256>> nodesBefore;
 
   bool operator==(const ShownIntroduction&) const = default;
 };
@@ -224,14 +226,19 @@ struct ShownWorkspace
   std::vector<ShownState> states;    // of the workspace itself
   std::optional<ShownBackup> backup; // nothing until it was asked, and where this device keeps none
   std::optional<ShownIntroduction> introduction;
-  std::optional<Encoding::RecoveryState> restore; // where this device came back from a backup (ADR-083)
+  std::optional<Encoding::RecoveryState> restore;        // where this device came back from a backup (ADR-083)
+  std::optional<Encoding::RecoveryKeyState> recoveryKey; // at a home device (ADR-136)
   std::optional<ShownPairing> pairing;
   std::optional<ShownMachine> machine; // then there is nothing else
 
   bool operator==(const ShownWorkspace&) const = default;
 };
 
+/// While a decision is renewed there are two in force for the same host. A person sees one, which is the later one.
+void AddHosting(ShownObject& _outObject, const ShownHosting& _hosting) noexcept;
 [[nodiscard]] const ShownTask* FindTask(const ShownWorkspace& _workspace, const Crypto::Hash256& _task) noexcept;
+/// How many of the root keys that count have no lock of the recovery key that this device knows of.
+[[nodiscard]] std::size_t RootKeysWithoutLock(const ShownWorkspace& _workspace) noexcept;
 [[nodiscard]] const ShownDevice* FindDevice(const ShownWorkspace& _workspace, const Crypto::Hash256& _device) noexcept;
 
 // ── In words ──

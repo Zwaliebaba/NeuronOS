@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <format>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -307,6 +308,7 @@ public:
     person.Open();
     person.Await(PackageStep::Open);
     Assert::IsTrue(person.pair.HandIn(Side::Center, package) == AppPackage::HAND_IN_REFUSED, L"the real Intake sees it");
+    person.Await(PackageStep::Shut); // the runtime hears of it from Intake, and not before HandIn does
     Assert::IsTrue(person.Shown().end == PackageEnd::WrongComponent);
 
     person.pair.Simulation().AddProgram("Intake",

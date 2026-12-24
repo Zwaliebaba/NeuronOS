@@ -2493,6 +2493,7 @@ void RuntimeCore::SendRemote(Serving& _serving) noexcept
   Encoding::SendCall send;
   send.caller = _serving.program ? _serving.program->holder
                                  : Encoding::Principal{.kind = Encoding::PrincipalKind::ActiveObject, .name = _serving.object};
+  send.task = _serving.programTask; // of an active object the broker reads it from the creation
   send.receiver = receiver;
   send.capability = remote.capability;
   send.interfaceHash = remote.interfaceHash;

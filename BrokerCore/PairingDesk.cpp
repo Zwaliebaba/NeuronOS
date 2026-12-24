@@ -317,14 +317,16 @@ std::optional<KeysOwner> OwnerOfKeys(const KeyLog& _log, const Encoding::KeyGrou
     {
       says = hasOne ? Encoding::KeysStanding::Suspended : says;
     }
-    else if (hasBoth)
+    else if (added->signingKeys == _signingKeys)
     {
       says = Encoding::KeysStanding::Yours;
     }
-    // Yours is 2, suspended 3, removed 4: the lowest wins, and of two that stand alike the first.
-    if (says != Encoding::KeysStanding::New && (!owner || says < owner->standing))
+    // Yours is 2, suspended 3, removed 4: the lowest wins, and of two that stand alike the one with both groups, then
+    // the first.
+    const bool isBetter = !owner || says < owner->standing || (says == owner->standing && hasBoth && !owner->hasBoth);
+    if (says != Encoding::KeysStanding::New && isBetter)
     {
-      owner = KeysOwner{.device = event.id, .standing = says};
+      owner = KeysOwner{.device = event.id, .standing = says, .hasBoth = hasBoth};
     }
   }
   return owner;
@@ -333,7 +335,9 @@ std::optional<KeysOwner> OwnerOfKeys(const KeyLog& _log, const Encoding::KeyGrou
 std::optional<Crypto::Hash256> PairingDesk::AddedAs(const PairingOpening& _opening) const noexcept
 {
   const std::optional<KeysOwner> owner = OwnerOfKeys(m_parts.identity.log, _opening.signingKeys, _opening.unwrappingKeys);
-  return owner && owner->standing == Encoding::KeysStanding::Yours ? std::optional<Crypto::Hash256>(owner->device) : std::nullopt;
+  // The log goes to the machine only where it is that device to the last key.
+  const bool isAdded = owner && owner->standing == Encoding::KeysStanding::Yours && owner->hasBoth;
+  return isAdded ? std::optional<Crypto::Hash256>(owner->device) : std::nullopt;
 }
 
 bool PairingDesk::MayApprove() const noexcept

@@ -155,6 +155,7 @@
     <ClCompile Include="MachinePage.cpp" />
     <ClCompile Include="NameWords.cpp" />
     <ClCompile Include="QuestionView.cpp" />
+    <ClCompile Include="RecoveryKeyPage.cpp" />
     <ClCompile Include="ShownWorkspace.cpp" />
     <ClCompile Include="SigningText.cpp" />
     <ClCompile Include="WorkspaceView.cpp" />

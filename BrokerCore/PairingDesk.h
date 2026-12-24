@@ -36,12 +36,15 @@ struct KeysOwner
 {
   Crypto::Hash256 device{};
   Encoding::KeysStanding standing = Encoding::KeysStanding::New;
+  /// Both groups of keys are that device's. With the signing keys alone it is the same machine, and no honest one:
+  /// the two are drawn together.
+  bool hasBoth = false;
 };
 
-/// What a log says of a machine's keys before anybody signs for them. An accepted device with exactly these keys comes
-/// first: a root key signed for them already. Then a suspended device, then a removed one, and for those one group of
-/// keys is enough, because a machine that comes back with its signing keys and other unwrapping keys is still that
-/// machine. Nothing when no device has them, or when the event that added it was dropped as spent (ADR-033).
+/// What a log says of a machine's keys before anybody signs for them. An accepted device with these signing keys comes
+/// first: a root key signed for them already. Then a suspended device, then a removed one, and for those either group of
+/// keys is enough. A machine that comes back with its signing keys and other unwrapping keys is still that machine.
+/// Nothing when no device has them, or when the event that added it was dropped as spent (ADR-033).
 [[nodiscard]] std::optional<KeysOwner> OwnerOfKeys(const KeyLog& _log, const Encoding::KeyGroup& _signingKeys,
                                                    const Encoding::KeyGroup& _unwrappingKeys) noexcept;
 

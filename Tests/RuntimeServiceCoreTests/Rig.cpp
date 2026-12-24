@@ -82,6 +82,12 @@ void Rig::TellFromStore(const Encoding::StoreToRuntime& _told)
                                   .record = Encoding::WriteStoreToRuntime(_told).value_or(std::vector<std::uint8_t>{})});
 }
 
+void Rig::OpenView(const Crypto::Hash256& _app, const Crypto::Hash256& _task)
+{
+  m_core->OpenView(_app, _task, 600 * 64, 340 * 64, Moment());
+  Drain();
+}
+
 const CallerAnswer* Rig::AnswerOf(std::uint64_t _call) const
 {
   const auto found = m_answers.find(_call);

@@ -469,7 +469,7 @@ bool RuntimeProgram::CarryOutViews() noexcept
   {
     if (const auto* open = std::get_if<OpenViewCommand>(&command))
     {
-      m_core.OpenView(open->app, open->widthSteps, open->heightSteps, Now());
+      m_core.OpenView(open->app, open->task, open->widthSteps, open->heightSteps, Now());
     }
     else if (auto* event = std::get_if<ViewEvent>(&command))
     {

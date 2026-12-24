@@ -27,6 +27,7 @@
 #include "RuntimeServiceCore/ObjectReader.h"
 #include "RuntimeServiceCore/PackageDesk.h"
 #include "RuntimeServiceCore/PlacementKnowledge.h"
+#include "RuntimeServiceCore/RecoveryKeyDesk.h"
 #include "RuntimeServiceCore/RootKeySigner.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
 #include "Views/QuestionView.h"
@@ -216,6 +217,8 @@ private:
   void Ask(Views::QuestionText _text, Then _onApproved) noexcept;
   /// The root key that signs here, or nothing after it was said that there is none.
   [[nodiscard]] std::optional<Crypto::Hash256> RootKeyToSignWith() noexcept;
+  /// Says so where it can’t be used here.
+  [[nodiscard]] bool HasRootKey(const Crypto::Hash256& _rootKey) noexcept;
   void SayWrong(std::string _words) noexcept;
   void SayRefused(PCode::Outcome _outcome, std::uint32_t _detail) noexcept;
 
@@ -272,6 +275,7 @@ private:
   std::optional<Encoding::RecoveryState> m_restore;
   bool m_isAskingRestore = false;
   std::uint64_t m_restoreAtNanoseconds = 0;
+  RecoveryKeyDesk m_recoveryKey;
   std::optional<Views::ShownIntroduction> m_introduction;
   std::optional<std::uint32_t> m_confirmation; // typed, and not yet asked about
   std::uint32_t m_introductionCount = 0;       // so that an answer about an earlier one is not taken for this one's

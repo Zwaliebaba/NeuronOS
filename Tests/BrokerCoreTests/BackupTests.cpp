@@ -810,14 +810,7 @@ public:
     scene.ComeBack();
     scene.TakeBack();
     Assert::IsTrue(scene.Verdict().isReadOnly);
-    std::uint64_t steps = 0;
-    static_cast<void>(scene.machine.RunUntil(
-      [&steps]
-      {
-        ++steps;
-        return false;
-      },
-      60 * SECOND));
+    const std::uint64_t steps = scene.machine.StepsWhileWaiting(60 * SECOND);
     Assert::IsTrue(steps < STEPS_A_MINUTE_MAX, L"a broker that only reads has turns without end");
   }
 
@@ -834,14 +827,7 @@ public:
     scene.TakeBack();
     static_cast<void>(scene.Done<Encoding::NodesChanged>(NEWCOMER, Encoding::AskNameNode{scene.Named(BACKUP_NODE, NodeRole::Backup)}));
     Assert::IsTrue(scene.Verdict().isReadOnly);
-    std::uint64_t steps = 0;
-    static_cast<void>(scene.machine.RunUntil(
-      [&steps]
-      {
-        ++steps;
-        return false;
-      },
-      60 * SECOND));
+    const std::uint64_t steps = scene.machine.StepsWhileWaiting(60 * SECOND);
     Assert::IsTrue(steps < STEPS_A_MINUTE_MAX, std::format(L"a broker that only reads has turns without end: {}", steps).c_str());
   }
 
