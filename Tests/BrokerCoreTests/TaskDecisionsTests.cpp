@@ -409,6 +409,9 @@ public:
     const Encoding::WhatRestsOn before = restsOn(one);
     Assert::IsTrue(before.approvalCount == 2 && std::ranges::contains(before.approvals, marked, &Encoding::RestingApproval::approval));
     Assert::AreEqual(1u, before.hostingCount);
+    const auto known = [&] { return office.Done<Encoding::TasksKnown>(Encoding::AskTasks{.tasks = {task}}); };
+    const std::vector<Encoding::KnownHosting> hostedBefore = known().hostings;
+    Assert::IsFalse(known().tasks.at(0).isSensitive);
 
     // The first key is replaced. The same list now waits for another approval, but for the money, of which some may be spent.
     office.talk.heard = {
@@ -418,6 +421,11 @@ public:
     Assert::IsTrue(after.approvalCount == 1 &&
                    after.approvals.at(0) == Encoding::RestingApproval{.approval = marked, .task = task, .body = MarkNotSensitive{}});
     Assert::IsTrue(after.hostings == before.hostings);
+    // And what the list said is what really stopped, no less and no more.
+    std::vector<Encoding::KnownHosting> stopped = hostedBefore;
+    std::erase_if(stopped, [still = known().hostings](const Encoding::KnownHosting& _one)
+                  { return std::ranges::contains(still, _one.decision, &Encoding::KnownHosting::decision); });
+    Assert::IsTrue(stopped == before.hostings && known().tasks.at(0).isSensitive);
     // The other key gives it again.
     static_cast<void>(office.Approve(MarkNotSensitive{}, 2));
     Assert::AreEqual(0u, restsOn(std::nullopt).approvalCount);
