@@ -1,8 +1,10 @@
 # ADR-142 — Bringing in an app
 
-**Status:** not yet reviewed by the owner, and nothing of it is built. Taken while carrying out the build plan the
-owner asked for, 2026-12-24 (package P57). What is said here of Windows was read in Microsoft's documentation and in
-our port, and has not been tried. An attack review of the first draft changed much of it, which is at the end.
+**Status:** the owner decided on 2026-12-24 that an app may come in at all, and that it comes in one at a time, each
+time you press a button (D16 in the [build plan](../BuildPlan.md)). The rest is not yet reviewed by the owner, and
+nothing of it is built. Taken while carrying out the build plan the owner asked for (package P57). What is said here of
+Windows was read in Microsoft's documentation and in our port, and has not been tried. An attack review of the first
+draft changed much of it, which is at the end.
 
 ## Context
 
