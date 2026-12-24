@@ -161,6 +161,11 @@ record once the machine is a device.
   opened from the record. This settles one half of *Working keys* in
   [Identity.md](../Identity.md#deferred): unlocking is no reason for a new one.
 
+**The chip's keys can be lost while the lock record is still there**: the chip was cleared, the main board was
+changed, or Windows's key store dropped them, which a repair of the broker's confinement may do (P36 decides how the
+broker reaches the store, and it is not settled). The lock page then says that this device's keys are gone, and does
+not call it a wrong PIN. Nothing brings them back: the device is removed and added again.
+
 Unlocking is one ask at a desk of its own (desk 8, by the owner's door of ADR-076): the kind and what was typed, or
 what the security key gave. The broker asks the chip once, opens the record, and wipes the PIN. It keeps the chip
 keys' authorization and the opened secrets in memory until the device locks. A wrong PIN is answered as such (detail
