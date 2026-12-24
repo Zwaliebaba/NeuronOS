@@ -167,6 +167,7 @@
     <ClCompile Include="Credentials.cpp" />
     <ClCompile Include="DeviceAddresses.cpp" />
     <ClCompile Include="DeviceKeys.cpp" />
+    <ClCompile Include="DeviceLock.cpp" />
     <ClCompile Include="Datagram.cpp" />
     <ClCompile Include="EpochKey.cpp" />
     <ClCompile Include="EpochRecord.cpp" />
@@ -226,6 +227,7 @@
     <ClInclude Include="Credentials.h" />
     <ClInclude Include="DeviceAddresses.h" />
     <ClInclude Include="DeviceKeys.h" />
+    <ClInclude Include="DeviceLock.h" />
     <ClInclude Include="Datagram.h" />
     <ClInclude Include="EncodingFault.h" />
     <ClInclude Include="EpochKey.h" />

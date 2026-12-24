@@ -25,6 +25,7 @@
 #include "Encoding/Credentials.h"
 #include "Encoding/DeviceAddresses.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/DeviceLock.h"
 #include "Encoding/Datagram.h"
 #include "Encoding/Effect.h"
 #include "Encoding/EncodingFault.h"
@@ -251,7 +252,8 @@ constexpr std::array<Check, 73> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadSpendingTotal, Encoding::WriteSpendingTotal>,
                                        CheckRecord<Encoding::ReadJournalStart, Encoding::WriteJournalStart>,
 
-                                       CheckRecord<Encoding::ReadToldLocks, Encoding::WriteToldLocks>};
+                                       CheckRecord<Encoding::ReadToldLocks, Encoding::WriteToldLocks>,
+                                       CheckRecord<Encoding::ReadDeviceLockRecord, Encoding::WriteDeviceLockRecord>};
 
 } // namespace
 } // namespace Neuron::EncodingFuzz

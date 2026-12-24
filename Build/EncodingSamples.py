@@ -50,7 +50,8 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "ServedMachines", "BackupRequest", "BackupResult",
            "BackupRecord", "BackupHead", "BackupQuestion", "BackupAnswer", "BackupBook", "RecoveryNote",
            "RecoveryKeyLocks",
-           "EffectOrder", "ExportDecision", "ExportPermit", "EffectApproval", "JournalEntry", "SpendingTotal", "JournalStart", "ToldLocks"]
+           "EffectOrder", "ExportDecision", "ExportPermit", "EffectApproval", "JournalEntry", "SpendingTotal", "JournalStart", "ToldLocks",
+           "DeviceLockRecord"]
 
 
 def u8(value):
@@ -336,6 +337,17 @@ def broker_records():
   chain = u8(1) + link_place(8, 0x61)
   return [
     ("KeysOfDevice", "DeviceKeys", keys + listed([secret(1, 0xC3, 32), secret(2, 0xC4, 128)]) + listed([secret(257, 0xC5, 32)])),
+    # A machine's secrets under a lock (ADR-144): whose they are, the machine's signing keys, what a locked broker reads
+    # of the device, the ways in (3 by itself, 4 a stand-in, each with a salt, what it says and the sealed record key), and
+    # the sealed keys. The sealed bytes here are no cipher's: the layout is what these samples hold.
+    ("LockedKeysOfDevice", "DeviceLockRecord",
+     u16(3) + u8(2) + name(0xD0) + name(0xC1) + name(0x11) + name(0x12)
+     + listed([u8(3) + name(0x31) + sized(b"") + sized(bytes(range(64))),
+               u8(4) + name(0x30) + sized(b"\x01\x02\x03") + sized(bytes(range(64, 128)))])
+     + sized(bytes(range(48)))),
+    ("LockedKeysOfMachine", "DeviceLockRecord",
+     u16(3) + u8(1) + name(0xD0) + bytes(96) + listed([u8(4) + name(0x30) + sized(b"") + sized(bytes(range(64)))])
+     + sized(bytes(range(33)))),
     ("Floor", "TimeFloor", VERSION + u64(START + HOUR) + u64(START)),
     ("KeysOfMachine", "MachineKeys", VERSION + u8(1) + listed([secret(1, 0xC6, 32)]) + listed([secret(257, 0xC7, 32)])),
     ("MachinesKnown", "KnownMachines", VERSION + listed(sorted(

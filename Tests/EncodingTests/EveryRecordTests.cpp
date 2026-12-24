@@ -17,6 +17,7 @@
 #include "Encoding/Credentials.h"
 #include "Encoding/DeviceAddresses.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/DeviceLock.h"
 #include "Encoding/Effect.h"
 #include "Encoding/KnownMachines.h"
 #include "Encoding/EpochRecord.h"
@@ -168,6 +169,8 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_NUMBER_IN_USE, ReadAndWrite<Encoding::ReadLauncherAnswer, Encoding::WriteLauncherAnswer>},
   Sample{SAMPLE_STOP_SERVICE, SERVICE_CALL},
   Sample{SAMPLE_KEYS_OF_DEVICE, ReadAndWrite<Encoding::ReadDeviceKeys, Encoding::WriteDeviceKeys>},
+  Sample{SAMPLE_LOCKED_KEYS_OF_DEVICE, ReadAndWrite<Encoding::ReadDeviceLockRecord, Encoding::WriteDeviceLockRecord>},
+  Sample{SAMPLE_LOCKED_KEYS_OF_MACHINE, ReadAndWrite<Encoding::ReadDeviceLockRecord, Encoding::WriteDeviceLockRecord>},
   Sample{SAMPLE_FLOOR, ReadAndWrite<Encoding::ReadTimeFloor, Encoding::WriteTimeFloor>},
   Sample{SAMPLE_MACHINE_SESSION_CERTIFICATE,
          ReadAndWrite<Encoding::ReadMachineSessionCertificate, Encoding::WriteMachineSessionCertificate>},
