@@ -29,6 +29,7 @@ namespace Neuron::BrokerCore
 
 /// R8: a public aggregate, so plain fields. The broker owns all of it, and it outlives every part that serves calls.
 class EpochKeys;
+class Outside;
 
 /// R8: a public aggregate, so plain fields. The broker owns all of it, and it outlives every part that serves calls.
 class RecoveryKey;
@@ -48,6 +49,7 @@ struct ServingParts
   Restoring* restoring = nullptr;               // set once it is made: a device that came back from a backup
   RecoveryKey* recoveryKey = nullptr;           // set once it is made: the recovery key's private half, when it is open
   EpochKeys* epochs = nullptr;                  // set once it is made, which takes the parts
+  Outside* outside = nullptr;                   // the way to machines that are not yours (BrokerCore/Outside.h)
   KeyLog::SpentEvents droppingKeyEvents{};      // what the commit under way has the store drop
   std::optional<Encoding::StateHeirs> stated{}; // what the store was told last (StateHeirs)
   bool isRenewingKey = false;                   // a new working key is being made and kept (BrokerCore/KeyRenewal.h)

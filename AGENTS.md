@@ -229,8 +229,9 @@ Tests/
 │                         PlatformTests that both ports are held to; FixtureCoreTests what reads a fixture, which is Rules,
 │                         ObjectStoreCore, SimulatedPlatform and Assembler (ADR-066);
 │                         WorkspaceCoreTests ObjectStoreCore, SimulatedPlatform and the header of
-│                         ObjectStoreCoreTests with stores that sync (ADR-087); ViewsTests ScreenCore, which has the letters
-│                         the views guess the width of (ADR-107)
+│                         ObjectStoreCoreTests with stores that sync (ADR-087); PlacementCoreTests WorkspaceCore
+│                         and Merge (ADR-095); ViewsTests ScreenCore, which has the letters the views guess the
+│                         width of (ADR-107)
 ├── SystemTests         ← references every service's library, the tools' FixtureCore, SimulatedPlatform and NccCore, and
 │                         what they need: two whole installations, simulated and real (ADR-070)
 ├── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)

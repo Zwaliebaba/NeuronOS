@@ -56,8 +56,9 @@ inline constexpr std::uint32_t EXIT_RENEWED = 3;     // it has a new working key
 class Broker final : public Platform::Program
 {
 public:
-  /// The port outlives the broker.
-  explicit Broker(Platform::Port& _port) noexcept;
+  /// The port outlives the broker, and so does the way to machines that are not yours, where one is given
+  /// (BrokerCore/Outside.h). Without one nothing is sent to any.
+  explicit Broker(Platform::Port& _port, Outside* _outside = nullptr) noexcept;
   ~Broker() override;
 
   [[nodiscard]] Platform::NextTurn Start() noexcept override;
@@ -68,7 +69,8 @@ private:
   struct Service
   {
     Service(Platform::Port& _port, Neighbor& _store, Neighbor& _runtime, Neighbor& _gate, std::unique_ptr<LocalIdentity>&& _identity,
-            const std::optional<Encoding::PeerAddress>& _peerAddress) noexcept;
+            const std::optional<Encoding::PeerAddress>& _peerAddress, const Encoding::DeviceAddresses& _addresses,
+            Outside* _outside) noexcept;
 
     void OnRequest(Session::RequestArrived&& _request) noexcept;
 
@@ -110,10 +112,12 @@ private:
   void TakeStoreCall(Ipc::CallArrived&& _call) noexcept;
   void Maintain() noexcept;
   void KeepFloor() noexcept;
+  void KeepAddresses() noexcept;
   [[nodiscard]] std::uint64_t NextWakeNanoseconds() noexcept;
   void Say(std::string_view _line) noexcept;
 
   Platform::Port& m_port;
+  Outside* m_outside;
   std::optional<Encoding::PeerAddress> m_peerAddress;
   std::unique_ptr<Neighbor> m_launcher;
   std::unique_ptr<Neighbor> m_gate;
@@ -127,6 +131,8 @@ private:
   std::optional<std::uint64_t> m_nextExpiryNanoseconds; // on the wall clock
   std::uint64_t m_expiryOfView = 0;                     // the view it was looked up for
   std::uint64_t m_nextFloorNanoseconds = 0;
+  std::uint64_t m_nextAddressesNanoseconds = 0;
+  bool m_isKeepingAddresses = false;
   std::optional<std::uint32_t> m_exitStatus;
 };
 

@@ -366,7 +366,10 @@ private:
 public:
   // What a test turns.
   bool isLinkUp = true;
-  std::uint64_t sendCount = 0;                   // of the calls the broker was asked to send, over all runs
+  bool placementRulesAllOut = false;                                          // it answers that no host may be given the work
+  Encoding::TaskSensitivity sensitivity = Encoding::TaskSensitivity::Unknown; // what the broker says of every task
+  std::vector<Encoding::WorkNeeds> askedNeeds;                                // of every ranking asked for, in order
+  std::uint64_t sendCount = 0;                                                // of the calls the broker was asked to send, over all runs
   std::set<std::uint64_t> lostReplies;           // which of them arrive and are served, while their answer never comes back
   std::set<std::uint64_t> downSends;             // which of them find no way to the other machine
   std::map<std::uint64_t, AppReply> sendAnswers; // which of them get this answer and do nothing

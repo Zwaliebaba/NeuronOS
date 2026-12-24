@@ -47,9 +47,9 @@ public:
   [[nodiscard]] const std::vector<std::uint8_t>& Message() const noexcept;
 
   /// Reads the reply, and writes the finish if it is from the peer that was asked for. The finish names this machine, so
-  /// it is written for nobody else.
+  /// it is written for nobody else. Where another peer showed that the reply is its own, `_outAnother` names it.
   [[nodiscard]] std::optional<Agreed> TakeReply(std::span<const std::uint8_t> _reply, Encoding::ConnectionId _answererId,
-                                                const PeerName& _askedFor) noexcept;
+                                                const PeerName& _askedFor, std::optional<PeerName>& _outAnother) noexcept;
   /// Reads the finish. One that is not authentic changes nothing. One that is, and shows nothing, ends the handshake.
   [[nodiscard]] std::optional<Agreed> TakeFinish(std::span<const std::uint8_t> _finish) noexcept;
   /// Whether no message can bring anything any more.

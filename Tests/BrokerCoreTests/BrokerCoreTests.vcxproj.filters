@@ -2,11 +2,14 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
+    <ClCompile Include="AddressBookTests.cpp" />
     <ClCompile Include="ApprovalOrderHarnessTests.cpp" />
     <ClCompile Include="ApprovalTests.cpp" />
     <ClCompile Include="ApproverSignatureTests.cpp" />
     <ClCompile Include="AuthorityTests.cpp" />
     <ClCompile Include="CrashTests.cpp" />
+    <ClCompile Include="DeviceAddressTests.cpp" />
+    <ClCompile Include="EffectsTests.cpp" />
     <ClCompile Include="EpochTests.cpp" />
     <ClCompile Include="HeirTests.cpp" />
     <ClCompile Include="JoinTests.cpp" />

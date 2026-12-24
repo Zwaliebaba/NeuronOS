@@ -2,8 +2,10 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
+    <ClCompile Include="MachinesTests.cpp" />
     <ClCompile Include="MergeDocumentTests.cpp" />
     <ClCompile Include="NamesTests.cpp" />
+    <ClCompile Include="PlacementChoicesTests.cpp" />
     <ClCompile Include="TasksTests.cpp" />
     <ClCompile Include="TwoDevicesTests.cpp" />
   </ItemGroup>

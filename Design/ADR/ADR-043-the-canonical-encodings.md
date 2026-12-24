@@ -91,6 +91,8 @@ A public key has at most 4,096 bytes and a signature 65,536. Whole records have 
 | Hosting decision | 16 KiB | Signature record | 2 MiB |
 | Change | 32 KiB | Log position, in any that has one | 256 events |
 | Approval, withdrawal | 16 KiB each | Device screen | 256 KiB |
+| Export decision, approval of an effect | 16 KiB each | Effect order | 768 KiB, 256 fields |
+| Journal entry | 1 MiB, a receipt of 128 KiB | | |
 
 ## The records
 
@@ -140,6 +142,32 @@ names in ascending order; optionally the approval it rests on, name; optionally 
 0 to 128 names in ascending order; and 1 letting a node host: the host,
 name, the objects, 1 to 64 names in ascending order, and expires, time; or 2 marking the task not sensitive, which holds
 nothing more.
+
+**Approval**, third kind ([ADR-089](ADR-089-export-decisions-approvals-of-effects-and-amounts.md)): 3 letting money be
+spent: who, principal; the kind of effect, one byte; the destination, name; the amount in microcents, eight bytes, never
+zero; and expires, time.
+
+**Effect order**, the values of a call to a task's object
+([ADR-088](ADR-088-the-label-of-an-instance-and-the-effects-journal.md)): caller, principal; kind, one byte: 1 sending
+data, 2 a booking, 3 a message, 4 a payment; destination and its interface, names; operation, four bytes; the most it
+may cost in microcents, eight bytes; the export decision, name; optionally the approval, name, which is there exactly
+when the kind is not 1; and the fields, 0 to 256 in ascending order of their numbers, each a number of four bytes and
+its bytes. Sending data costs nothing.
+
+**Export decision** (hash kind 38): task and deciding device, names; issued and expires, times, the first before the
+second; destination, name; regions, 1 to 64 numbers of four bytes in ascending order, never zero; the interface, name;
+and the fields, 0 to 1,024 pairs of operation and field in ascending order. **Export permit**: the decision, name; good
+until, time; the regions.
+
+**Approval of an effect** (hash kind 39): task and deciding device, names; issued and expires, times; who, principal;
+kind, never 1; destination, name.
+
+**Journal entry**, kept by the deciding device under hash kind 40 of the task and the intent: task, intent and
+fingerprint, names; caller, principal; kind; destination, decision and approval, names; reserved, eight bytes; the
+intent's end and when it was dispatched, times; step, 1 dispatching or 2 ended; and of an ended one the outcome, its
+detail, what was spent, never more than reserved, when it ended, and the receipt. **Spending total** (kept under hash
+kind 41): reserved, spent and the count of effects, eight bytes each. **Journal start**: when the device first served
+the journal, time; whether the gap was accepted, flag.
 
 **Withdrawal** (hash kind 29): signer; salt, 32 random bytes; 1 the task is sensitive: the task, name; or 2 an object is
 stopped: the object and the host, names; and replaces, 0 to 32 names in ascending order. It bears no time

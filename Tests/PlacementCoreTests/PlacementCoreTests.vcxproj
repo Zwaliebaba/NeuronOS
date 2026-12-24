@@ -137,6 +137,8 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="ConstraintsTests.cpp" />
+    <ClCompile Include="DescribedMachinesTests.cpp" />
     <ClCompile Include="HostRankingTests.cpp" />
     <ClCompile Include="PlacementServiceTests.cpp" />
   </ItemGroup>
@@ -147,6 +149,12 @@
   <ItemGroup>
     <ProjectReference Include="..\..\PlacementCore\PlacementCore.vcxproj">
       <Project>{7003C48D-1D65-4A54-8900-E63611F342AC}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\WorkspaceCore\WorkspaceCore.vcxproj">
+      <Project>{263F0479-1A6A-48C7-8542-031B38E355F9}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Merge\Merge.vcxproj">
+      <Project>{4FBACDF0-1A72-4E5A-B9BB-96243E75B9F7}</Project>
     </ProjectReference>
     <ProjectReference Include="..\..\Tools\SimulatedPlatform\SimulatedPlatform.vcxproj">
       <Project>{E7F03851-BA50-41A2-B6D9-1135CCF8B98F}</Project>

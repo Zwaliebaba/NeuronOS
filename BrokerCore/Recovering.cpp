@@ -166,6 +166,11 @@ bool Recovering::HasEnded() const noexcept
   return m_hasEnded;
 }
 
+bool Recovering::IsUnderWay() const noexcept
+{
+  return m_hasEnded || (m_attempt && m_attempt->stage != RecoveryStage::Failed);
+}
+
 Encoding::RecoveryState Recovering::State() const noexcept
 {
   Encoding::RecoveryState state;

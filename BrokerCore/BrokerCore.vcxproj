@@ -152,6 +152,7 @@
     </ClCompile>
     <ClCompile Include="ApprovalRules.cpp" />
     <ClCompile Include="Authority.cpp" />
+    <ClCompile Include="AddressBook.cpp" />
     <ClCompile Include="Adopting.cpp" />
     <ClCompile Include="Backup.cpp" />
     <ClCompile Include="BackupEgress.cpp" />
@@ -159,6 +160,7 @@
     <ClCompile Include="Broker.cpp" />
     <ClCompile Include="CallReceiving.cpp" />
     <ClCompile Include="CallSending.cpp" />
+    <ClCompile Include="EffectsJournal.cpp" />
     <ClCompile Include="ChainBook.cpp" />
     <ClCompile Include="CheckRunner.cpp" />
     <ClCompile Include="Committer.cpp" />
@@ -214,6 +216,7 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="ApprovalRules.h" />
     <ClInclude Include="Authority.h" />
+    <ClInclude Include="AddressBook.h" />
     <ClInclude Include="Adopting.h" />
     <ClInclude Include="Backup.h" />
     <ClInclude Include="BackupEgress.h" />
@@ -221,6 +224,8 @@
     <ClInclude Include="Broker.h" />
     <ClInclude Include="CallReceiving.h" />
     <ClInclude Include="CallSending.h" />
+    <ClInclude Include="Outside.h" />
+    <ClInclude Include="EffectsJournal.h" />
     <ClInclude Include="ChainBook.h" />
     <ClInclude Include="CheckRunner.h" />
     <ClInclude Include="Committer.h" />

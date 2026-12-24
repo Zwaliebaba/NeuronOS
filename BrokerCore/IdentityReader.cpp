@@ -146,8 +146,30 @@ void IdentityReader::ReadRecoveryNote() noexcept
                                    }
                                    m_recoveryNote = std::move(*note);
                                  }
+                                 ReadAddresses();
+                               });
+}
+
+void IdentityReader::ReadAddresses() noexcept
+{
+  Ask<Encoding::KeptValueRead>(Encoding::ReadKeptValue{Encoding::KEPT_DEVICE_ADDRESSES},
+                               [this](Encoding::KeptValueRead&& _read)
+                               {
+                                 if (_read.bytes)
+                                 {
+                                   // An address is a hint. Without them the devices are found as on a first start.
+                                   if (auto addresses = Encoding::ReadDeviceAddresses(*_read.bytes))
+                                   {
+                                     m_addresses = std::move(*addresses);
+                                   }
+                                 }
                                  ReadKeys();
                                });
+}
+
+const Encoding::DeviceAddresses& IdentityReader::Addresses() const noexcept
+{
+  return m_addresses;
 }
 
 std::optional<Encoding::RecoveryNote> IdentityReader::TakeRecoveryNote() noexcept

@@ -1,0 +1,120 @@
+# ADR-094 — How placement chooses a machine, and says why
+
+**Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-23
+(package P31). It replaces the ranking of [ADR-064](ADR-064-the-placement-stub.md). What that ADR says about the process
+itself still holds.
+
+## Context
+
+[Execution.md](../Execution.md#placement) asks for six hard constraints, then a ranking by latency, cost and energy with
+weights you set, "run where the data is" as the default, and an explanation. It does not say what happens when a
+constraint can't be judged, how the three are weighed against each other, or what an explanation holds.
+
+## Decision
+
+### What is asked and answered
+
+The runtime names the machines, and with each what the key-event log says of it (role and place), what was measured
+([ADR-095](ADR-095-the-description-of-your-machines.md)), and four facts: it reaches the objects, it is cleared for
+them, the capabilities are valid there, and it holds the data already. **A fact is *unknown*, *no* or *yes*.** The
+scheduler asks nobody and keeps nothing, as before.
+
+The answer puts every machine that was given in one of two lists, once: ranked, or left out. No other machine is named.
+
+### The constraints
+
+Each is one function in `PlacementCore/Constraints.h`. **What is unknown fails.**
+
+| | Passes when |
+|---|---|
+| 1 Sensitivity | the work is known not to be sensitive, or the machine is a home or cache device or a node on your premises |
+| 2 Region | the work is known not to be limited to regions, or the machine's region is known and is one of them |
+| 3 Reach | it is known that the machine reaches the objects |
+| 4 Clearance | a home or cache device always; a node if it is known that all the objects were placed on it |
+| 5 Hardware | every kind of hardware the work requires is known to be there, and as much memory |
+| 6 Capabilities | it is known that they are valid there |
+
+**No machine is excused, this device included.** Work limited to a region does not run on a laptop whose region nobody
+wrote down.
+
+**A machine of another kind passes neither 1 for sensitive work nor 4.** Untrusted compute comes as a candidate with P30,
+which adds its rows here.
+
+**Where no machine is left the answer is *rejected*, detail 238**, with the list of what ruled out which. The runtime does
+not fall back on the hosting set's order then. It does so only where the scheduler can't be asked at all. A call ends as
+*rejected* with nothing sent. A kept intent waits and is tried later, because a description or a decision can change.
+
+### The ranking
+
+In this order, and each only where the one before leaves two machines alike:
+
+1. The machine you chose.
+2. Reachable when last heard of. What was heard may be old, so the others are tried late and not left out.
+3. The lowest sum of four penalties, each times its weight.
+4. This device.
+5. The order they were given in, which is the hosting set's and the same on every device.
+
+A penalty runs from 0 to 1000:
+
+| | 0 | 500 | 1000 |
+|---|---|---|---|
+| Data | it is there | | it is not, or unknown |
+| Latency | this device | 50 ms there and back | unknown, or endless |
+| Cost | free | 10 cents an hour | unknown, or endless |
+| Energy | mains | battery | battery low, or unknown |
+
+Latency and cost follow `1000 × amount / (amount + middling)`, rounded down. **How two machines stand to each other
+therefore never depends on a third**, which scaling by the worst candidate would have made it do. Everything is a whole
+number, so the same question has the same answer on every device.
+
+**The default weights are data 6, latency 1, cost 1, energy 1.** Data weighs more than the other three together. They
+decide only between machines that both hold the data, or that both don't. When the device that asks is on battery,
+energy weighs 3, and data still outweighs the rest. The weights and the two middling values are guesses that nobody has
+measured. They are constants in one header.
+
+### The explanation
+
+Numbers, for whoever shows them to put into words:
+
+- **For each machine left out**, every constraint it failed, not only the first.
+- **For each ranked machine, why it stands above the next one**: you chose it; it was reachable; data, latency, cost or
+  energy, whichever made the largest weighed difference; it is this device; it was given first. The first machine's
+  reason is why it won.
+- **The four penalties of each, and the weights that were used.** "Ran on server: the data lives there, and the phone is
+  on battery" is the server's 0 for data and the phone's 500 for energy.
+
+### Your choice
+
+**Choosing a machine moves the ranking and no constraint.** The chosen machine comes first if it was offered and passes.
+If it fails, it is in the list of those left out, with the reasons. If it was not offered, nothing happens. Where your
+choices are kept is in [ADR-095](ADR-095-the-description-of-your-machines.md).
+
+## What this forecloses
+
+- **Placement protects nothing**, as before. A runtime that lies about a fact gets the machine it wants. The broker's
+  checks of hosting and egress are what holds.
+- **An unknown is as bad as the worst when ranking.** A machine nobody described stands behind a described one.
+- **Work limited to regions runs nowhere until your machines' regions are written down.** A node holds no description
+  (ADR-095), so a call that a node makes to such work finds no machine at all.
+
+## What is not there yet
+
+- **The runtime asks about the hosts of an active object only**, and what it can say is little. The description, your
+  choice and your weights are in objects it does not read yet, and it can say that the data is here but not that it is
+  on another machine. Whether the task is sensitive comes from the broker with the hosts it finds
+  ([ADR-088](ADR-088-the-label-of-an-instance-and-the-effects-journal.md)). In practice the order today is this device,
+  the reachable ones, the rest.
+- **No component can say what hardware it needs**, and no task can limit its regions. The constraints are there and
+  nothing sets them.
+- **The explanation reaches the runtime and goes no further.** No screen shows it (P37).
+
+## What was checked
+
+On Linux with g++ 13 under AddressSanitizer and UndefinedBehaviorSanitizer, through the stand-in test framework.
+
+- `PlacementCoreTests`: each constraint by itself, with every value of what it asks, unknown included; each reason;
+  all 720 orders of six machines give one ranking; a chosen machine that fails, and one that was never offered; the
+  service refusing with the list.
+- `EncodingTests`: the call and its answer against the second writer, and each rule of the format broken once.
+- `RuntimeServiceCoreTests`: where nothing fits, a call is rejected with nothing sent, and a kept intent waits and is
+  sent once something fits. The scheduler there is a stand-in.

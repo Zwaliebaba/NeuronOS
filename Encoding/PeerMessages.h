@@ -14,6 +14,7 @@
 #include "Encoding/Credentials.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/Keys.h"
+#include "Encoding/PeerAddress.h"
 #include "Encoding/ServiceParts.h"
 #include "Encoding/SigningChain.h"
 #include "PCode/Outcome.h"
@@ -132,7 +133,29 @@ struct PeerBackup
   bool operator==(const PeerBackup&) const = default;
 };
 
-using PeerRequest = std::variant<PeerCall, PeerSync, PeerKeyAsk, PairingCommit, PairingOpen, PairingFetch, PeerKeyEvents, PeerBackup>;
+/// How many addresses one message passes on.
+inline constexpr std::size_t PEER_ADDRESSES_MAX = 64;
+
+struct AddressOfDevice
+{
+  Crypto::Hash256 device{};
+  PeerAddress address;
+
+  bool operator==(const AddressOfDevice&) const = default;
+};
+
+/// Where a device found your other devices, and where it is itself (ADR-140): for each, the address at which a session
+/// of its own proved that device to be. Each is a hint for the device that is told, and gives nobody anything. Only a
+/// device of yours that is accepted is told, and only such a device is heard.
+struct PeerAddresses
+{
+  std::vector<AddressOfDevice> addresses; // in ascending order of the devices, each once, at most PEER_ADDRESSES_MAX
+
+  bool operator==(const PeerAddresses&) const = default;
+};
+
+using PeerRequest =
+  std::variant<PeerCall, PeerSync, PeerKeyAsk, PairingCommit, PairingOpen, PairingFetch, PeerKeyEvents, PeerBackup, PeerAddresses>;
 
 struct PeerCallAnswer
 {
@@ -200,9 +223,15 @@ struct PeerBackupAnswer
   bool operator==(const PeerBackupAnswer&) const = default;
 };
 
+/// The addresses were looked at. It does not say which were kept.
+struct PeerAddressesTaken
+{
+  bool operator==(const PeerAddressesTaken&) const = default;
+};
+
 /// In the order of the requests: an answer of another kind is no answer.
 using PeerAnswer = std::variant<PeerCallAnswer, PeerSyncAnswer, PeerKeyAnswer, PairingChallenge, PairingOpened, PairingLog,
-                                PeerKeyEventsTaken, PeerBackupAnswer>;
+                                PeerKeyEventsTaken, PeerBackupAnswer, PeerAddressesTaken>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WritePeerRequest(const PeerRequest& _request) noexcept;
 [[nodiscard]] std::expected<PeerRequest, EncodingFault> ReadPeerRequest(std::span<const std::uint8_t> _bytes) noexcept;

@@ -17,6 +17,9 @@ constexpr std::size_t SENDS_WAITING_MAX = 64;
 constexpr std::uint32_t SENT_ANSWER_BYTES_MAX = 256;
 /// A datagram that has waited this long is of no use any more: the session has given it up for lost.
 constexpr std::uint64_t SEND_NANOSECONDS = 1'000'000'000;
+/// How often at most one device is passed on where the others are, and how long it has to say that it took them.
+constexpr std::uint64_t TELL_ADDRESSES_NANOSECONDS = 60'000'000'000;
+constexpr std::uint64_t TELL_ANSWER_NANOSECONDS = 30'000'000'000;
 
 } // namespace
 
@@ -37,15 +40,105 @@ PeerSessions::PeerSessions(Platform::Port& _port, Neighbor& _gate, const Session
     m_randomness(_port),
     m_proofs(_port, _self),
     m_endpoint(_self.Name(), m_proofs, m_randomness),
-    m_peerAddress(_peerAddress),
     m_onRequest(std::move(_onRequest))
 {
+  m_book.SetHint(_peerAddress);
 }
 
 void PeerSessions::SetPeers(std::span<const Crypto::Hash256> _devices) noexcept
 {
   m_devices.assign(_devices.begin(), _devices.end());
+  m_book.KeepHintOwnerAmong(m_devices);
+  m_book.KeepHeardFrom(m_devices);
+  std::erase_if(m_told, [this](const auto& _told) { return std::ranges::find(m_devices, _told.first) == m_devices.end(); });
+  std::erase_if(m_dialling, [this](const auto& _dial) { return std::ranges::find(m_devices, _dial.first) == m_devices.end(); });
   TellEndpoint();
+}
+
+void PeerSessions::LoadAddresses(const Encoding::DeviceAddresses& _kept) noexcept
+{
+  m_book.Load(_kept);
+}
+
+void PeerSessions::KeepAddressesOf(std::span<const Crypto::Hash256> _devices) noexcept
+{
+  m_book.Retain([&_devices](const Crypto::Hash256& _device) { return std::ranges::find(_devices, _device) != _devices.end(); });
+}
+
+void PeerSessions::HearAddresses(const Crypto::Hash256& _teller, std::span<const Encoding::AddressOfDevice> _addresses) noexcept
+{
+  // Only of devices this one may dial, and only from one of them. Whoever asks was judged by the caller.
+  if (std::ranges::find(m_devices, _teller) == m_devices.end())
+  {
+    return;
+  }
+  for (const Encoding::AddressOfDevice& told : _addresses.first(std::min(_addresses.size(), Encoding::PEER_ADDRESSES_MAX)))
+  {
+    if (std::ranges::find(m_devices, told.device) != m_devices.end())
+    {
+      m_book.NoteHeard(_teller, told.device, told.address);
+    }
+  }
+}
+
+std::optional<Encoding::DeviceAddresses> PeerSessions::TakeAddressesToKeep() noexcept
+{
+  return m_book.TakeChanged();
+}
+
+bool PeerSessions::HasAddressesToKeep() const noexcept
+{
+  return m_book.IsChanged();
+}
+
+void PeerSessions::KeepAddressesAgain() noexcept
+{
+  m_book.MarkChanged();
+}
+
+std::optional<Encoding::PeerAddress> PeerSessions::AddressFor(const Crypto::Hash256& _device) noexcept
+{
+  const Session::PeerName peer{.kind = Session::PeerKind::Device, .name = _device};
+  if (const auto address = m_endpoint.AddressOf(peer))
+  {
+    return address;
+  }
+  if (const auto dial = m_dialling.find(_device); dial != m_dialling.end())
+  {
+    return dial->second;
+  }
+  const auto address = m_book.Dial(_device, m_port.MonotonicNanoseconds());
+  if (address)
+  {
+    m_dialling[_device] = *address;
+  }
+  return address;
+}
+
+void PeerSessions::NoteDevice(const Session::PeerName& _peer, bool _isThere) noexcept
+{
+  if (_peer.kind != Session::PeerKind::Device)
+  {
+    return;
+  }
+  const bool wasDialled = m_dialling.contains(_peer.name);
+  const auto address = m_endpoint.AddressOf(_peer);
+  if (_isThere && address)
+  {
+    m_dialling.erase(_peer.name);
+    m_book.NoteSeen(_peer.name, *address);
+    if (wasDialled)
+    {
+      m_book.GiveBack(); // the try was for a device that is there, and the allowance is for those that are not
+    }
+    return;
+  }
+  // A request that ended badly on a connection says nothing about where the device is: the next one tries.
+  if (!_isThere && wasDialled && !address)
+  {
+    m_dialling.erase(_peer.name);
+    m_book.NoteFailed(_peer.name, m_port.MonotonicNanoseconds());
+  }
 }
 
 void PeerSessions::SetMachines(std::span<const Encoding::KnownMachine> _machines) noexcept
@@ -93,7 +186,7 @@ void PeerSessions::TellEndpoint() noexcept
 
 bool PeerSessions::HasAddress() const noexcept
 {
-  return m_peerAddress.has_value();
+  return m_book.HasAny();
 }
 
 void PeerSessions::SetQuiet(bool _isQuiet) noexcept
@@ -104,15 +197,41 @@ void PeerSessions::SetQuiet(bool _isQuiet) noexcept
 bool PeerSessions::Ask(const Crypto::Hash256& _device, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
                        OnEnded&& _onEnded) noexcept
 {
-  return !m_isQuiet && m_peerAddress &&
-         Ask({.kind = Session::PeerKind::Device, .name = _device}, *m_peerAddress, std::move(_request), _deadlineNanoseconds,
-             std::move(_onEnded));
+  if (m_isQuiet)
+  {
+    return false;
+  }
+  const bool wasDialled = m_dialling.contains(_device);
+  const auto address = AddressFor(_device);
+  const bool isAsked = address && Ask({.kind = Session::PeerKind::Device, .name = _device}, *address, std::move(_request),
+                                      _deadlineNanoseconds, std::move(_onEnded));
+  if (!isAsked && !wasDialled)
+  {
+    m_dialling.erase(_device); // the session had no room for it, so no try is under way
+  }
+  return isAsked;
 }
 
 bool PeerSessions::Reach(const Crypto::Hash256& _device, std::uint64_t _deadlineNanoseconds, OnReached&& _onReached) noexcept
 {
-  return !m_isQuiet && m_peerAddress &&
-         Reach({.kind = Session::PeerKind::Device, .name = _device}, *m_peerAddress, _deadlineNanoseconds, std::move(_onReached));
+  if (m_isQuiet)
+  {
+    return false;
+  }
+  const bool wasDialled = m_dialling.contains(_device);
+  const auto address = AddressFor(_device);
+  const bool isAsked =
+    address && Reach({.kind = Session::PeerKind::Device, .name = _device}, *address, _deadlineNanoseconds, std::move(_onReached));
+  if (!isAsked && !wasDialled)
+  {
+    m_dialling.erase(_device); // the session had no room for it, so no try is under way
+  }
+  return isAsked;
+}
+
+bool PeerSessions::IsAway(const Crypto::Hash256& _device) const noexcept
+{
+  return !m_endpoint.HasConnection({.kind = Session::PeerKind::Device, .name = _device}) && !m_dialling.contains(_device);
 }
 
 bool PeerSessions::AskMachine(const Crypto::Hash256& _machine, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
@@ -203,8 +322,11 @@ void PeerSessions::SetLifted(std::span<const Crypto::Hash256> _devices) noexcept
 bool PeerSessions::AskLifted(const Crypto::Hash256& _device, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
                              OnEnded&& _onEnded) noexcept
 {
-  return !m_isQuiet && m_peerAddress && std::ranges::find(m_lifted, _device) != m_lifted.end() &&
-         Ask({.kind = Session::PeerKind::Lifted, .name = _device}, *m_peerAddress, std::move(_request), _deadlineNanoseconds,
+  // Where the device was last, or where somebody of yours may be. How often is the asker's to bound
+  // (BrokerCore/LiftCarrier.h).
+  const auto address = m_book.First(_device);
+  return !m_isQuiet && address && std::ranges::find(m_lifted, _device) != m_lifted.end() &&
+         Ask({.kind = Session::PeerKind::Lifted, .name = _device}, *address, std::move(_request), _deadlineNanoseconds,
              std::move(_onEnded));
 }
 
@@ -264,12 +386,79 @@ void PeerSessions::Turn() noexcept
   {
     Tell(std::move(event));
   }
+  TellAddresses();
+}
+
+void PeerSessions::TellAddresses() noexcept
+{
+  const std::uint64_t now = m_port.MonotonicNanoseconds();
+  m_nextTellNanoseconds = UINT64_MAX;
+  if (m_isQuiet)
+  {
+    return;
+  }
+  for (const Crypto::Hash256& device : m_devices)
+  {
+    const Session::PeerName peer{.kind = Session::PeerKind::Device, .name = device};
+    Told& told = m_told[device]; // R16: one for each device that is yours
+    // Only over a connection that is there: nobody is dialled to be told, and no stranger is told.
+    const auto connection = m_endpoint.ConnectionOf(peer);
+    if (connection && told.connection != connection)
+    {
+      told.connection = connection; // it may have started again, and hold nothing of what it was told
+      told.seenNumber.reset();
+    }
+    if (told.isUnderWay || told.seenNumber == m_book.SeenNumber() || !connection)
+    {
+      continue;
+    }
+    if (told.atNanoseconds != 0 && now < told.atNanoseconds + TELL_ADDRESSES_NANOSECONDS)
+    {
+      m_nextTellNanoseconds = std::min(m_nextTellNanoseconds, told.atNanoseconds + TELL_ADDRESSES_NANOSECONDS);
+      continue;
+    }
+    // Where this device saw the others itself, and never what it was only told. Not where it saw the one it tells.
+    Encoding::PeerAddresses addresses{.addresses = m_book.Seen()};
+    std::erase_if(addresses.addresses, [&](const Encoding::AddressOfDevice& _seen)
+                  { return _seen.device == device || std::ranges::find(m_devices, _seen.device) == m_devices.end(); });
+    const std::uint64_t number = m_book.SeenNumber();
+    if (addresses.addresses.empty())
+    {
+      told.seenNumber = number;
+      continue;
+    }
+    auto request = Encoding::WritePeerRequest(Encoding::PeerRequest{std::move(addresses)});
+    const auto address = m_endpoint.AddressOf(peer);
+    if (!request || !address)
+    {
+      continue;
+    }
+    told.atNanoseconds = now;
+    told.isUnderWay = Ask(peer, *address, std::move(*request), now + TELL_ANSWER_NANOSECONDS,
+                          [this, device, number](Session::RequestOutcome _outcome, std::vector<std::uint8_t>&&)
+                          {
+                            const auto entry = m_told.find(device);
+                            if (entry == m_told.end())
+                            {
+                              return;
+                            }
+                            entry->second.isUnderWay = false;
+                            // Whether it took them shows in nothing but this. Not told is tried again, no sooner
+                            // than the next time is due.
+                            if (_outcome == Session::RequestOutcome::Answered)
+                            {
+                              entry->second.seenNumber = number;
+                            }
+                            m_isDue = true;
+                          });
+  }
 }
 
 void PeerSessions::Tell(Session::SessionEvent&& _event) noexcept
 {
   const auto note = [this](const Session::PeerName& _device, bool _isThere)
   {
+    NoteDevice(_device, _isThere);
     if (_isThere)
     {
       m_there.insert(_device);
@@ -302,6 +491,16 @@ void PeerSessions::Tell(Session::SessionEvent&& _event) noexcept
       reaching.mapped().onReached(reached->isReached);
     }
   }
+  else if (const auto* another = std::get_if<Session::AnotherAnswered>(&_event))
+  {
+    // A device of yours showed that it is where another was looked for. That is as good as a session with it: the
+    // address is its own from here on, and no longer anybody else's.
+    if (another->asked.kind == Session::PeerKind::Device && another->shown.kind == Session::PeerKind::Device &&
+        std::ranges::find(m_devices, another->shown.name) != m_devices.end())
+    {
+      m_book.NoteSeen(another->shown.name, another->address);
+    }
+  }
 }
 
 void PeerSessions::SendDatagrams() noexcept
@@ -329,7 +528,7 @@ void PeerSessions::SendDatagrams() noexcept
 
 std::uint64_t PeerSessions::NextWakeNanoseconds() const noexcept
 {
-  return m_isDue ? 0 : m_endpoint.NextWakeNanoseconds();
+  return m_isDue ? 0 : std::min(m_endpoint.NextWakeNanoseconds(), m_nextTellNanoseconds);
 }
 
 } // namespace Neuron::BrokerCore

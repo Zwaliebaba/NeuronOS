@@ -62,6 +62,9 @@ and start one half on each.
   that `--arm64` makes: the x64 programs do not start there. The second PC needs Python and nothing else.
 - **`--address` is always the machine you are typing on, and `--peer` the other one.** The commands on the two PCs are
   each other's mirror. The addresses in the steps are examples: `ipconfig` prints yours.
+- **`--peer` is where to look first, and no more.** Each device keeps where it last saw your other devices and tells
+  them where it saw the rest, so a device that has met the others once finds them again without it, and three devices
+  find each other when only one of them was given an address. Nothing finds a machine on your network by itself.
 - **Start the center first**, and the edge once the center says so.
 - **A long silence is normal.** Windows can take a minute or more over the firewall rules, and longer on ARM64. The
   script says afterwards how long it took.
