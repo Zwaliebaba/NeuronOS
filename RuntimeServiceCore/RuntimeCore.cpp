@@ -120,8 +120,7 @@ void AppendU64(std::vector<std::uint8_t>& _bytes, std::uint64_t _value) noexcept
 /// A detail an app may see: NeuronCore's own and an interface's, and none of those the services keep to themselves.
 [[nodiscard]] std::uint32_t DetailForApp(std::uint32_t _detail) noexcept
 {
-  return _detail >= static_cast<std::uint32_t>(Encoding::ServiceDetail::NotHere) && _detail < PCode::DETAIL_FIRST_OF_AN_INTERFACE ? 0
-                                                                                                                                  : _detail;
+  return _detail >= Encoding::SERVICE_DETAIL_FIRST && _detail < PCode::DETAIL_FIRST_OF_AN_INTERFACE ? 0 : _detail;
 }
 
 [[nodiscard]] std::uint32_t DetailNumber(PCode::Detail _detail) noexcept
