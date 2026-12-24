@@ -214,8 +214,10 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   checks that it can write nothing there. The profile's key in the registry is closed in the same
   way *(2026-12-24)*. The probe had tried it only through `GetAppContainerRegistryLocation`, which is
   refused. Asked for by its path, the key opened for reading and writing on the CI runner, so until
-  then a program that was broken into could leave something there for its next start. Removing profiles
-  belongs with installing, which is deferred. The hash names the container; it is not a
+  then a program that was broken into could leave something there for its next start. A profile whose
+  key the port has not closed yet is therefore deleted and made anew, which happens once for those
+  from before. Where Windows keeps the key is not documented, so a start fails when it is not found.
+  Removing profiles belongs with installing, which is deferred. The hash names the container; it is not a
   defence, and two installations whose hashes collide would share their programs' SIDs.
 - **The job** kills its process when the launcher's handle closes, ends it on an unhandled
   exception rather than reporting it, and allows one active process. **The process** starts

@@ -19,8 +19,8 @@
 //                open that pipe, read one message, and then try to act as whoever opened it: report whether that can be
 //                done, and whether the file at the path can be read that way (ADR-142)
 //   open <name>  try to open a pipe by its name, for reading and for both, and report each answer
-//   storage <key>  try to open its own AppContainer's registry key by the kernel's name for it, for reading and for writing,
-//                and report each answer
+//   storage <key>  try to open its own AppContainer's registry key by the kernel's name for it, to read, to write, to
+//                make a key in it, to change who may, and for whatever it may, and report each answer
 //   confinement  try what a confined process must not do, and report each answer on the first channel
 //
 // It reports on its first channel and waits for that channel to close before it ends, so that what it sent is read
@@ -483,6 +483,9 @@ int Storage(Port& _port, std::string_view _key)
   };
   attempt("reading", KEY_QUERY_VALUE);
   attempt("writing", KEY_SET_VALUE);
+  attempt("making", KEY_CREATE_SUB_KEY);
+  attempt("changing", WRITE_DAC);
+  attempt("anything", MAXIMUM_ALLOWED);
   Report(_port, report, "done");
   return AwaitClose(_port, report);
 }

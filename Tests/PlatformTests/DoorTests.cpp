@@ -10,6 +10,7 @@
 #include "Platform/Port.h"
 
 #include <windows.h>
+#include <aclapi.h>
 #include <sddl.h>
 
 #include <array>
@@ -339,22 +340,72 @@ public:
   /// by its path, the key opened for reading and writing until the port closed it (ADR-025).
   DOOR_TEST_METHOD(AConfinedProcessCanNotOpenItsContainersKeyByItsPath)
   {
-    const std::wstring inside =
-      std::format(L"Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Storage\\{}", ProbeContainer());
-    const std::wstring key = std::format(L"\\Registry\\User\\{}_Classes\\{}", AccountSid(), inside);
+    const std::wstring key = std::format(L"\\Registry\\User\\{}_Classes\\{}", AccountSid(), KeyInClasses());
     Probe probe("storage\n" + Utf8(std::filesystem::path(key)));
     // STATUS_ACCESS_DENIED.
     const std::string denied = "refused " + std::to_string(0xC000'0022u);
-    Assert::AreEqual(denied, probe.Hear("reading"));
-    Assert::AreEqual(denied, probe.Hear("writing"));
+    for (const std::string_view what : {"reading", "writing", "making", "changing", "anything"})
+      Assert::AreEqual(denied, probe.Hear(what));
     // The key is there, or the refusals would say nothing.
-    HKEY opened = nullptr;
-    const LSTATUS there = RegOpenKeyExW(HKEY_CURRENT_USER, (L"Software\\Classes\\" + inside).c_str(), 0, KEY_READ, &opened);
-    Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, there);
-    RegCloseKey(opened);
+    Assert::IsTrue(IsKeyThere(ProbeKey()));
+  }
+
+  /// A profile from before the port closed the keys may hold what a program left there, under a list of its own.
+  DOOR_TEST_METHOD(AProfileIsKeptOnceItsKeyIsClosedAndMadeAnewBeforeThat)
+  {
+    const std::wstring left = ProbeKey() + L"\\Left";
+    StartOnce();
+    HKEY made = nullptr;
+    Assert::AreEqual<LSTATUS>(ERROR_SUCCESS,
+                              RegCreateKeyExW(HKEY_CURRENT_USER, left.c_str(), 0, nullptr, 0, KEY_READ, nullptr, &made, nullptr));
+    RegCloseKey(made);
+    StartOnce();
+    Assert::IsTrue(IsKeyThere(left), L"a profile whose key is closed is kept");
+
+    // As Windows makes it: with what the keys above it hand down.
+    std::wstring named = L"CURRENT_USER\\" + ProbeKey();
+    PACL dacl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    Assert::AreEqual<DWORD>(ERROR_SUCCESS, GetNamedSecurityInfoW(named.c_str(), SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION, nullptr,
+                                                                 nullptr, &dacl, nullptr, &descriptor));
+    const DWORD opened = SetNamedSecurityInfoW(
+      named.data(), SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, dacl, nullptr);
+    LocalFree(descriptor);
+    Assert::AreEqual<DWORD>(ERROR_SUCCESS, opened);
+    StartOnce();
+    Assert::IsTrue(IsKeyThere(ProbeKey()));
+    Assert::IsFalse(IsKeyThere(left), L"a profile whose key is not closed is made anew");
+
+    Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, RegDeleteTreeW(HKEY_CURRENT_USER, ProbeKey().c_str()));
+    StartOnce();
+    Assert::IsTrue(IsKeyThere(ProbeKey()), L"a profile whose key is gone is made anew");
   }
 
 private:
+  static void StartOnce()
+  {
+    Probe probe("echo");
+    static_cast<void>(probe.Hear("echo"));
+  }
+
+  /// The key of the probe's container, from the account's classes, and from the account's own part of the registry.
+  static std::wstring KeyInClasses()
+  {
+    return std::format(L"Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Storage\\{}", ProbeContainer());
+  }
+  static std::wstring ProbeKey()
+  {
+    return L"Software\\Classes\\" + KeyInClasses();
+  }
+  static bool IsKeyThere(const std::wstring& _key)
+  {
+    HKEY opened = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, _key.c_str(), 0, KEY_READ, &opened) != ERROR_SUCCESS)
+      return false;
+    RegCloseKey(opened);
+    return true;
+  }
+
   template <typename Become> static void ExpectRefused(const std::wstring& _name, Become _become)
   {
     for (const DWORD access : {static_cast<DWORD>(FILE_READ_DATA | SYNCHRONIZE), static_cast<DWORD>(FILE_WRITE_DATA | SYNCHRONIZE),

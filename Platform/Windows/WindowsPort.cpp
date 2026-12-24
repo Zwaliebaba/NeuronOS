@@ -474,6 +474,7 @@ class ProfileFunctions
 {
 public:
   using Create = decltype(&CreateAppContainerProfile);
+  using Remove = decltype(&DeleteAppContainerProfile);
   using Derive = decltype(&DeriveAppContainerSidFromAppContainerName);
   using Folder = decltype(&GetAppContainerFolderPath);
   using Free = decltype(&CoTaskMemFree);
@@ -485,6 +486,7 @@ public:
     if (m_userenv == nullptr || m_combase == nullptr)
       return;
     create = reinterpret_cast<Create>(GetProcAddress(m_userenv, "CreateAppContainerProfile"));
+    remove = reinterpret_cast<Remove>(GetProcAddress(m_userenv, "DeleteAppContainerProfile"));
     derive = reinterpret_cast<Derive>(GetProcAddress(m_userenv, "DeriveAppContainerSidFromAppContainerName"));
     folder = reinterpret_cast<Folder>(GetProcAddress(m_userenv, "GetAppContainerFolderPath"));
     free = reinterpret_cast<Free>(GetProcAddress(m_combase, "CoTaskMemFree"));
@@ -503,10 +505,11 @@ public:
 
   [[nodiscard]] bool Found() const noexcept
   {
-    return create != nullptr && derive != nullptr && folder != nullptr && free != nullptr;
+    return create != nullptr && remove != nullptr && derive != nullptr && folder != nullptr && free != nullptr;
   }
 
   Create create = nullptr;
+  Remove remove = nullptr;
   Derive derive = nullptr;
   Folder folder = nullptr;
   Free free = nullptr;
@@ -547,18 +550,42 @@ bool CloseProfileFolder(const ProfileFunctions& _functions, PSID _container) noe
   return true;
 }
 
+/// The profile's key in the registry, as the functions for security name it.
+std::wstring ProfileKey(const std::wstring& _containerName)
+{
+  return std::wstring(PROFILE_KEYS) + _containerName;
+}
+
+/// Whether CloseProfileKey closed the key of this profile before: its list is protected and has the one entry. The key of a
+/// profile that was just made is not closed, nor is one from before the port closed them, and one that is not there is not
+/// either.
+bool IsProfileKeyClosed(const std::wstring& _containerName) noexcept
+{
+  PACL dacl = nullptr;
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (GetNamedSecurityInfoW(ProfileKey(_containerName).c_str(), SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl,
+                            nullptr, &descriptor) != ERROR_SUCCESS)
+    return false;
+  SECURITY_DESCRIPTOR_CONTROL control = 0;
+  DWORD revision = 0;
+  const bool isClosed = GetSecurityDescriptorControl(descriptor, &control, &revision) != FALSE && (control & SE_DACL_PROTECTED) != 0 &&
+                        dacl != nullptr && dacl->AceCount == 1;
+  LocalFree(descriptor);
+  return isClosed;
+}
+
 /// Takes the AppContainer's access away from its profile's registry key as well, which Windows also grants it, for the same
 /// reason. GetAppContainerRegistryLocation is refused inside these processes, but the key opens by its path to whoever asks
-/// the kernel for it (ADR-025). Without a key there is nothing to take away.
+/// the kernel for it (ADR-025). Where Windows keeps the key is not documented, so one that is not found may lie open
+/// somewhere else, and that is a failure.
 bool CloseProfileKey(const std::wstring& _containerName) noexcept
 {
   OwnerOnlySecurity security;
   if (!security.Build(KEY_ALL_ACCESS, CONTAINER_INHERIT_ACE))
     return false;
-  std::wstring key = std::wstring(PROFILE_KEYS) + _containerName;
-  const DWORD set = SetNamedSecurityInfoW(key.data(), SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                                          nullptr, nullptr, security.Dacl(), nullptr);
-  return set == ERROR_SUCCESS || set == ERROR_FILE_NOT_FOUND;
+  return SetNamedSecurityInfoW(ProfileKey(_containerName).data(), SE_REGISTRY_KEY,
+                               DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, security.Dacl(),
+                               nullptr) == ERROR_SUCCESS;
 }
 
 /// The capabilities a process granted the network holds (ADR-037): to talk UDP to the internet and to a private
@@ -1138,10 +1165,22 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   if (!profiles.Found())
     return std::unexpected(PortFault::Failed);
   // Windows starts a process in an AppContainer only once the AppContainer has a profile, which is made the first time
-  // and found by its name after that.
+  // and found by its name after that. One whose key the port has not closed was open to what ran in it, which may have left
+  // a key with a list of its own there: it is deleted and made anew, once, as is one whose key is gone.
   HRESULT made = profiles.create(containerName.c_str(), containerName.c_str(), L"NeuronCore", nullptr, 0, container.Out());
   if (made == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
-    made = profiles.derive(containerName.c_str(), container.Out());
+  {
+    if (IsProfileKeyClosed(containerName))
+    {
+      made = profiles.derive(containerName.c_str(), container.Out());
+    }
+    else
+    {
+      // Whether it is gone shows in whether it can be made.
+      static_cast<void>(profiles.remove(containerName.c_str()));
+      made = profiles.create(containerName.c_str(), containerName.c_str(), L"NeuronCore", nullptr, 0, container.Out());
+    }
+  }
   if (FAILED(made))
     return std::unexpected(PortFault::Failed);
   if (!CloseProfileFolder(profiles, container.Get()) || !CloseProfileKey(containerName) || !GrantProgram(path, container.Get()))
