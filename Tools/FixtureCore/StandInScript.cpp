@@ -147,9 +147,14 @@ std::expected<StandInScript, FixtureFault> MakeStandInScript(const StandInInput&
     }
     else
     {
-      const Crypto::Hash256 rootKey =
-        Encoding::NameOf(SigningGroup(FixtureSecret(_input.seed, "root key one"))).value_or(Crypto::Hash256{});
-      ask(Encoding::AskBeginRecovery{.identity = _input.identity, .rootKey = rootKey, .backup = backup, .checkpoint = checkpoint});
+      // What the person would have written down, worked out here from the fixture's keys.
+      const auto sought = [](const Encoding::NamedNode& _node)
+      {
+        return Encoding::SoughtNode{.address = _node.address,
+                                    .number = Encoding::NodeNumberOf(Encoding::NameOf(_node.keys).value_or(Crypto::Hash256{}))};
+      };
+      ask(Encoding::AskBeginRecovery{
+        .identity = Encoding::IdentityNumberOf(_input.identity), .backup = sought(backup), .checkpoint = sought(checkpoint)});
     }
   }
   if (!isWritten)

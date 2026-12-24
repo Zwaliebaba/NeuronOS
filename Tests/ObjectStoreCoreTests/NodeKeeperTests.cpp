@@ -317,6 +317,17 @@ public:
     Assert::IsTrue(node.Has(Center(), NameOf(NodeItemKind::Chunk, first)));
     Assert::AreEqual(ObjectStoreCore::NODE_ITEM_ENTRY_BYTES + 6000 + ObjectStoreCore::NODE_SENT_ENTRY_BYTES,
                      node.Keeper().Index().UsedBytes(Holding(), Center()));
+    // The node's person is told the same, of each machine that was asked about, and nothing of one that never sent.
+    std::vector<Crypto::Hash256> senders{Laptop(), Center(), Crypto::HashOf(Crypto::HashKind::Chunk, Bytes{7})};
+    std::ranges::sort(senders);
+    const auto used = std::get<Encoding::NodeUsedAnswer>(node.Ask(Encoding::NodeStoreUsed{.holding = Holding(), .senders = senders}));
+    Assert::IsTrue(used.status == NodeStatus::Done);
+    Assert::AreEqual(senders.size(), used.usedBytes.size());
+    for (std::size_t index = 0; index != senders.size(); ++index)
+    {
+      Assert::AreEqual(node.Keeper().Index().UsedBytes(Holding(), senders[index]), used.usedBytes[index]);
+      Assert::AreEqual(senders[index] == Laptop() || senders[index] == Center(), used.usedBytes[index] != 0);
+    }
   }
 
   TEST_METHOD(APieceOutOfPlaceIsRefusedAndAFirstPieceBeginsAgain)

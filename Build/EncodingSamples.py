@@ -545,6 +545,8 @@ def node_records():
     ("AskNodeLogPut", u8(5) + listed([event])),
     ("AskNodeLogRead", u8(6) + u8(1) + name(0x64)),
     ("AskNodeShowPermit", u8(7) + sized(permit) + sized(signature_record(hash_of(KIND_BACKUP_PERMIT, permit)))),
+    # That the machine was given the number of an identity the node stores for (ADR-131).
+    ("AskNodeShowProof", u8(8) + name(0x65)),
   ]
   answered = [
     ("NodeHaveAnswered", u8(1) + have_answer),
@@ -554,6 +556,8 @@ def node_records():
     ("NodeLogPutAnswered", u8(5) + u8(1) + listed([u8(1), u8(4)])),
     ("NodeLogReadAnswered", u8(6) + log_read_answer),
     ("NodePermitAnswered", u8(7) + u8(8) + u64(START)),
+    # The name of the identity, and the root keys that stand in the node's log of it.
+    ("NodeProofAnswered", u8(8) + name(0x55) + listed([ROOT_ONE, PAIR])),
   ]
   calls_of_store = [
     ("NodeStoreHave", u8(1) + holding + sender + asked),
@@ -562,6 +566,8 @@ def node_records():
     ("NodeStoreList", u8(4) + holding + names_after),
     ("NodeStoreKeepLog", u8(5) + holding + listed([event]) + listed([u8(2)]) + listed([name(0x42), name(0x43)])),
     ("NodeStoreReadLog", u8(6) + holding + u8(1) + name(0x64)),
+    # How much two machines have used of the holding's room, in ascending order of their names.
+    ("NodeStoreUsed", u8(7) + holding + listed([name(0xA8), name(0xA9)])),
   ]
   store_answered = [
     ("NodeStoreHaveAnswered", u8(1) + have_answer),
@@ -570,6 +576,7 @@ def node_records():
     ("NodeStoreListAnswered", u8(4) + list_answer),
     ("NodeStoreLogKept", u8(5) + u8(1)),
     ("NodeStoreLogReadAnswered", u8(6) + log_read_answer),
+    ("NodeStoreUsedAnswered", u8(7) + u8(1) + listed([u64(3), u64(0)])),
   ]
   kept = [
     ("NodeKeptPiece", u8(1) + holding + put),
@@ -593,7 +600,8 @@ def node_records():
   found.append(("AskStopServing", "BackupRequest", VERSION + u8(2) + name(0x61)))
   found.append(("AskServed", "BackupRequest", VERSION + u8(3)))
   found.append(("ServingChanged", "BackupResult", VERSION + u8(1)))
-  found.append(("ServedListed", "BackupResult", VERSION + u8(2) + PAIR + listed([keys + rest for keys, rest in served])))
+  found.append(("ServedListed", "BackupResult", VERSION + u8(2) + PAIR + listed([keys + rest for keys, rest in served])
+                + listed([u64(3), u64(0)])))
   return found
 
 
@@ -662,7 +670,7 @@ def backup_records(certificate):
   found.append(("AskBackupState", "BackupRequest", VERSION + u8(6)))
   found.append(("AskBackUpNow", "BackupRequest", VERSION + u8(7)))
   found.append(("NodesChanged", "BackupResult", VERSION + u8(3)))
-  found.append(("BackupStateShown", "BackupResult", VERSION + u8(4) + nodes + u8(3) + u8(1) + u64(2) + u64(START) + u32(2)))
+  found.append(("BackupStateShown", "BackupResult", VERSION + u8(4) + name(0x67) + nodes + u8(3) + u8(1) + u64(2) + u64(START) + u32(2)))
   found.append(("BackupBegun", "BackupResult", VERSION + u8(5)))
   found += [(sample, record, VERSION + data) for sample, record, data in recovery_records(address)]
   return found
@@ -679,16 +687,24 @@ def recovery_records(address):
   devices = listed([name(0x11) + u64(2) + u64(START) + u8(1) + u32(1), name(0x13) + u64(1) + u64(START) + u8(0) + u32(0)])
   # Awaiting the signature, with no trouble, the backup not yet judged and the device to be read-only.
   state = (u8(4) + u8(1) + u8(1) + u8(1) + sized(event) + devices + listed([name(0x13)]) + listed([name(0x13)])
-           + u32(0) + u8(0))
+           + u32(0) + u8(0) + optional(None))
+  # The search for the nodes failed at the checkpoint, which was not reached.
+  failed = (u8(8) + u8(2) + u8(1) + u8(0) + sized(b"") + listed([]) + listed([]) + listed([]) + u32(0) + u8(0)
+            + optional(u8(2)))
   locks = VERSION + recovery_key_records()[0][2]
   return [
-    ("AskBeginRecovery", "BackupRequest", u8(8) + name(0x61) + group_name(ROOT_ONE) + backup_node + optional(checkpoint_node)),
+    # The identity number, 15 bytes, then each node as it was written down: its address and its number, 12 bytes whose
+    # last bit is zero (ADR-131).
+    ("AskBeginRecovery", "BackupRequest",
+     u8(8) + bytes([0x61] * 15) + address + bytes([0x62] * 12) + optional(address + bytes([0x64] * 12))),
     ("AskReadBackup", "BackupRequest", u8(9) + listed([shown])),
     ("AskRecoveryState", "BackupRequest", u8(10)),
     ("AskRecover", "BackupRequest", u8(11) + signed_record(event, signature_record(hash_of(KIND_KEY_EVENT, event)))),
     ("AskContinueFromBackup", "BackupRequest", u8(12)),
-    ("RecoveryBegun", "BackupResult", u8(6) + listed([sized(permit)])),
+    ("RecoveryBegun", "BackupResult", u8(6) + listed([sized(permit)]) + listed([ROOT_ONE])),
+    ("RecoveryBegunFinding", "BackupResult", u8(6) + listed([]) + listed([])),
     ("RecoveryStateShown", "BackupResult", u8(7) + state),
+    ("RecoveryStateFailedAtANode", "BackupResult", u8(7) + failed),
     # Each node with its permission, the verdict NotYet, and read-only.
     ("NoteOfARecovery", "RecoveryNote",
      backup_node + shown + optional(checkpoint_node + shown) + u8(1) + u8(1) + listed([]) + u8(0)),
@@ -728,6 +744,7 @@ def recovery_key_records():
     ("AskTypeIntroductionCodeWithRoom", "BackupRequest", u8(18) + u32(123_456) + optional(u64(1 << 30))),
     ("AskIntroduceNode", "BackupRequest", u8(19) + bytes(10) + b"\xff\xff\x0a\x00\x00\x07" + u16(4100) + u32(87_654_321) + u8(2)),
     ("AskConfirmNode", "BackupRequest", u8(20) + u32(654_321)),
+    ("AskStopRecovery", "BackupRequest", u8(21)),
     ("IntroductionIsOpen", "BackupResult", u8(9) + u32(87_654_321)),
     ("IntroductionCodeMatched", "BackupResult",
      u8(10) + u8(1) + optional(PAIR + name(0x61) + u8(1) + listed([name(0x41), name(0x42)]) + u8(3)) + optional(None)),

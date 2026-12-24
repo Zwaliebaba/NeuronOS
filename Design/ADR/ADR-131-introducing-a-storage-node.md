@@ -241,10 +241,83 @@ P50 ([ADR-107](ADR-107-how-neuroncore-asks-you.md)).
   show *no log*. A machine that has not read whom it serves neither joins nor comes back, and takes no machine onto its
   list by whole keys while it joins or comes back (attack review of the code, findings 11 to 17).
 
-**Not built with it:**
+**Left out of the first half, and built with the second:** a node's list saying of each device whether it ever
+stored anything, one answer for a machine that serves somebody and is asked to join or to come back, and the numbers
+you write down.
 
-- **A node's list does not yet say of each device whether it ever stored anything.** That takes a question to the
-  node's store, and comes with the second half.
-- **A machine that serves anybody refuses to come back from a backup with the detail it had**, 208, and to join with
-  the new one, 77. The second half, which changes how a recovery begins, makes them one.
-- The numbers you write down, and the proof a node gives for them.
+### The second half: the numbers you write down
+
+*Not yet reviewed by the owner.* Built by the thread of the backup, between simulated brokers and between whole
+simulated installations with their real stores. Built by g++ on Linux only. No screen asks for it yet, and it was never
+run on two machines.
+
+- `Encoding/RecoveryNumbers.h` makes and reads the numbers. The identity number is the first 120 bits of a hash of kind
+  53 over the identity's name. A node number is the first 95 bits of a hash of kind 54 over **the name of the node's
+  keys**, which is the hash every session already knows a machine by. The proof is a hash of kind 55 over the identity
+  number, the name of the node's keys and the name of the asking machine's keys.
+- **The five bits that catch a slip.** Each sign is five bits, a number in the field of 32 elements. The check sign is
+  chosen so that the signs, each multiplied by a different power of one fixed element, add up to nothing. **Any one
+  wrong sign is caught, and so is any two neighbors written in the wrong order**, the check sign among them. Two wrong
+  signs pass once in 32. It is no protection against anybody: it is against the pen.
+- **Reading is forgiving, writing is not.** Capitals, spaces and hyphens don't matter, I and L are read as 1 and O as 0.
+  A U, a sign too many or too few, or a wrong check sign is refused, and nothing says which sign it was.
+- **The proof travels as a request to a node, not as a request of its own.** It is `NodeShowProof` beside the request
+  that shows a permission, inside the same envelope every reader's request is in. So the peer request number that was
+  set aside for it, 14, stays unused, the list of what a machine without a session's standing may send has no new
+  line, and the bounds for a reader hold for it with nothing added. A proof that fits nothing ends the connection, so
+  each try costs whoever tries a new session.
+- **The node answers with the name of the identity and the public halves of its root keys**, at most 8. The second was
+  asked for by the security keys' package: a security key signs only when it is told which of its keys is meant, and a
+  machine that lost everything knows none. They are public, they go to nobody who did not show the 120 bits, and
+  **nothing is believed because of them**: the asking machine hands them on unjudged, and a permission signed by a key
+  that is no root key of the identity is one no node takes. The node reads the holding's log before it answers, so a
+  node that was just started answers after that.
+- **The node works out the proof for every entry of its list**, at most 64, and compares each in constant time. The ADR
+  above says 16, which was the bound of an earlier list.
+- **How a recovery begins has changed.** `AskBeginRecovery` holds the identity number, the backup node's address and
+  number, and the checkpoint's if you have it. **It names no root key any more.** It answers at once. The same request
+  again says how far it is: a new stage, *finding the nodes*, and then the permissions to sign with the root keys the
+  nodes named. Which root key signed is read from the signature that comes back.
+- **What it ends with**, each without a name being given: *not your node* when the keys that answer at an address give
+  another number, when a node names an identity that does not give the number you typed, or when the two nodes name
+  two identities; *unreachable* when nobody answers within 20 seconds; *refused* when a node ends the connection on the
+  proof, which is what a node does that does not hold your identity, and what a false node can't be told from.
+  **A wrong identity number and a node that is not yours look the same from the node's side**, on purpose.
+- **A checkpoint you name must answer.** If its paper is there and the machine is not, the search fails, and you begin
+  again without it. Leaving it out is what the design calls coming back with an *unknown* backup. The machine does not
+  drop a node you named by itself: that would let whoever holds the line decide that the checkpoint is not asked.
+- **The state says which of the two nodes a search failed at** (`RecoveryState.troubleAt`; the security review's point
+  30). The way on from a checkpoint that does not answer is to leave it out, and that is exactly what somebody who
+  blocks the checkpoint wants. So the page must say at that moment what it means: nobody then notices when the backup
+  is an old one.
+- **A node that lies can leave your real root key out of its answer**, and then the wrong security key is asked (point
+  31). Nothing is lost by it: no node takes the permission. The page must say that the node may be at fault, not the key.
+- Both nodes must have different addresses and different numbers.
+- **A machine that serves anybody refuses to come back**, with detail 77, the same as for a join.
+- **A recovery that was begun can be stopped**, by `AskStopRecovery`, at any time before the machine keeps what makes
+  it a device. Until then nothing is kept, so stopping forgets everything: the nodes found, the permissions, what was
+  read. Without it a machine that began to come back and found no root key at hand would do nothing else until its
+  broker started again. Asked for by the screen's pages.
+- **The state of a device's backup names the identity** (`BackupState.identity`), so that its screen can show the
+  identity number beside the nodes'.
+- **A node's list says how much of its room each machine has used.** `AskServed` asks the node's store once for each
+  holding. A machine with nothing used never stored anything, which is how an introduction that was not finished on the
+  device's side is noticed. When the store can't say, the list is shown without it.
+- **Stored formats and requests changed in place**, at version 1, since nothing real is stored: the recovery's requests,
+  the list a node shows, the node's store calls. Installations made for tests are made anew.
+
+**Tested** (`Tests/EncodingTests/RecoveryNumbersTests.cpp`, `Tests/BrokerCoreTests/ComingBackTests.cpp`,
+`NodeServingTests.cpp`, `Tests/SystemTests/RecoveryTests.cpp`): a wrong identity number, somebody else at the address, a
+false node that names another identity, a node that holds another identity under the right keys, two nodes with two
+identities, a proof made for another node or by another machine, and that a proof lets nobody read. With the check of
+the identity's name or of the node number taken out of the product, four of those tests fail.
+
+**Not built, and open:**
+
+- **No page shows the numbers, asks you to compare them, or to type them back.** `Encoding/RecoveryNumbers.h` has what a
+  page needs. Until then only the test tools know the numbers.
+- **A node number changes when the node is installed anew**, and nothing tells you.
+- **The node gives the root keys of the log it holds.** A node that holds an old log names root keys you have replaced
+  since. The asking machine can't know, and the node takes the permission by its own log, so it works, and the reading
+  then judges as before.
+- The two lengths, the hashes' inputs and the check are for the independent expert, as the first half's.

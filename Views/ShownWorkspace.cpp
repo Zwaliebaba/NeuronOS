@@ -295,6 +295,8 @@ std::string_view TroubleWords(Encoding::BackupTrouble _trouble) noexcept
     return "This device could not read its own store.";
   case BackupTrouble::Changing:
     return "Something was written while the backup was made.";
+  case BackupTrouble::NotYourNode:
+    return "What answers at a storage node’s address is not your node, or does not hold your identity.";
   }
   return "It is not known why.";
 }
