@@ -58,7 +58,8 @@ chunk of it that another object names too. When an object was used is in memory 
 which the versions came. **Until the runtime has stated what is pinned, nothing gives way**, so a start never drops
 something for want of being told.
 
-Dropped chunks are gone from the index at once. **The disk gets its room back when P41 writes the store anew**, so a budget
+Dropped chunks are gone from the index at once. **The disk gets its room back when the store is written anew** ([ADR-114](ADR-114-the-store-is-written-anew.md)), which
+happens when half of at least 64 MiB is of no use, so a budget
 limits what is kept and not yet what the file takes.
 
 ### Pinning, and its budget

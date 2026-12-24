@@ -51,11 +51,25 @@ NODE_PORTS = (200, 300)
 SEED = 1
 PORT_DEFAULT = 4100
 BOTH_WRITES = "caller: read: done, the tally is 2"  # one write of each machine, as the edge reads them
+SLOW_POWERSHELL_SECONDS = 5
 BACKUP_SECONDS_MAX = 600
 RECOVERY_SECONDS_MAX = 900
 RULE_GROUP = "NeuronCore two-machine test"
 # ALL RESTRICTED APPLICATION PACKAGES: every less privileged AppContainer, which every process of an installation is.
 RESTRICTED_PACKAGES_SID = "*S-1-15-2-2"
+
+
+def check_processor(programs):
+  """Fails on a PC whose processor the programs were not built for. An ARM64 PC starts x64 programs under emulation, and
+  the launcher starts, but the confined services then end with status 3221225495 (0xC0000017) before their first line."""
+  built, here = demonstrator.program_machine(programs / "Launcher.exe"), demonstrator.native_machine()
+  if built != here:
+    built_name, here_name = (demonstrator.MACHINE_NAMES.get(value, f"machine {value:#x}") for value in (built, here))
+    why, instead = "", f"Use an {built_name} PC for this part"
+    if here_name == "ARM64":
+      why = " NeuronCore's confined services do not start under emulation."
+      instead = "Unpack TwoMachines-arm64.zip here instead, which PrepareInstallations.py --arm64 makes"
+    raise Failure(f"these programs are built for {built_name}, and this PC is {here_name}.{why} {instead}")
 
 
 def read_endpoint(text):
@@ -90,8 +104,13 @@ def written(endpoint):
 
 def powershell(command):
   """Runs one command of PowerShell's. Every value put in it here is an address, a number, or a quoted path."""
-  return subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; " + command],
-                        capture_output=True, text=True, errors="replace", check=False)
+  started = time.monotonic()
+  result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; " + command],
+                          capture_output=True, text=True, errors="replace", check=False)
+  seconds = time.monotonic() - started
+  if seconds > SLOW_POWERSHELL_SECONDS:
+    note(f"Windows took {seconds:.0f} seconds over its network settings")  # so that a long silence has a reason
+  return result
 
 
 def quote(text):
@@ -321,6 +340,7 @@ def run(role, own, peer, nodes, is_unattended):
   missing = [name for name in demonstrator.PROGRAMS if name != "Fixture.exe" and not (programs / name).exists()]
   if missing:
     raise Failure(f"not in {programs}: {', '.join(missing)}. Copy the whole package")
+  check_processor(programs)
   halves = []
   for name, offset in INSTALLATIONS[role]:
     address = (own[0], own[1] + offset)

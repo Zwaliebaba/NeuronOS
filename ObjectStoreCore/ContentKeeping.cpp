@@ -74,7 +74,8 @@ void ContentKeeping::NoteShown() noexcept
 
 bool ContentKeeping::IsStale() const noexcept
 {
-  return m_isStated && (m_isDirty || m_lookedReceipt != m_storage.Receipt() || m_awaitsDurable);
+  return m_isStated &&
+         (m_isDirty || m_lookedReceipt != m_storage.Receipt() || m_awaitsDurable || m_rewriteCount != m_storage.RewriteCount());
 }
 
 std::uint64_t ContentKeeping::NextLookNanoseconds() const noexcept
@@ -220,6 +221,12 @@ std::uint64_t ContentKeeping::BytesOf(const StoredItem& _item) const noexcept
 void ContentKeeping::Look() noexcept
 {
   const StoreIndex& index = m_storage.Index();
+  if (m_rewriteCount != m_storage.RewriteCount())
+  {
+    // Every item is in a store that was written and not read (ADR-114). What a record said of whom a key is for stays true.
+    m_rewriteCount = m_storage.RewriteCount();
+    m_readBack.clear();
+  }
   m_isDirty = false;
   m_awaitsDurable = false;
   m_lookedReceipt = m_storage.Receipt();
@@ -274,7 +281,7 @@ void ContentKeeping::Look() noexcept
         }
         else if (!WasReadBack(item, *held))
         {
-          const bool isDurable = m_storage.IsDurable(LastRecordOf(*held));
+          const bool isDurable = m_storage.IsRecordDurable(LastRecordOf(*held));
           m_awaitsDurable = m_awaitsDurable || !isDurable;
           if (isDurable)
           {
