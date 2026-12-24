@@ -72,9 +72,6 @@ std::expected<std::optional<std::vector<std::uint8_t>>, StoreFault> IndexRecords
     case Section::Forgotten:
       isDone = FillForgotten();
       break;
-    case Section::DayCount:
-      isDone = FillDayCount();
-      break;
     case Section::Done:
       break;
     }
@@ -308,18 +305,6 @@ bool IndexRecords::FillForgotten() noexcept
   }
   m_place = 1;
   Add(Encoding::ForgetIntentsEntry{.forgottenThroughSeconds = m_index.ForgottenThroughSeconds(), .intents = {}, .values = {}}, 0);
-  return false;
-}
-
-bool IndexRecords::FillDayCount() noexcept
-{
-  // The entry goes alone.
-  if (!m_index.DayCountKept() || m_place != 0)
-  {
-    return true;
-  }
-  m_place = 1;
-  Add(*m_index.DayCountKept(), 0);
   return false;
 }
 

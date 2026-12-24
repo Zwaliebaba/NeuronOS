@@ -284,7 +284,6 @@ struct StatesSeen
 
 /// How many calls there are for each of the work's when values that are forgotten again stand between them.
 constexpr std::size_t CALLS_FOR_ONE = 3;
-constexpr std::uint64_t REST_NANOSECONDS = 60'000'000'000;
 
 /// The work with a value set and forgotten after each of its calls, so that most of the store is soon of no use.
 [[nodiscard]] Script WithWaste(const Script& _work)
@@ -314,12 +313,8 @@ constexpr std::uint64_t REST_NANOSECONDS = 60'000'000'000;
   bool isOver = false;
   for (std::size_t step = 0; step < _stepCount && !isOver; ++step)
   {
-    // After the last answer the store may still be written anew. Once a step is more than a minute after the one before it is not: what is left
-    // is the hour after which the store keeps its count of days (ADR-130).
-    const std::uint64_t before = machine.Simulation().NowNanoseconds();
-    const bool isMore = machine.Simulation().Step();
-    const bool isAtRest = !isMore || machine.Simulation().NowNanoseconds() - before > REST_NANOSECONDS;
-    isOver = isAtRest && machine.Told().AnsweredCount() == script.size();
+    // After the last answer the store may still be written anew.
+    isOver = !machine.Simulation().Step() && machine.Told().AnsweredCount() == script.size();
   }
   const std::size_t answeredCount = machine.Told().AnsweredCount();
   RequireAllDone(machine.Told());

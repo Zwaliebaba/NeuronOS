@@ -286,7 +286,7 @@ def task_records():
 def store_records():
   """What the object store appends (ADR-054): a piece of an item, a commit with each kind of entry that
   goes with others, a drop, which goes alone, and the entries of a store that is written anew (ADR-114) and of
-  forgetting intents (ADR-115), which go alone as well, and the store's count of days (ADR-130)."""
+  forgetting intents (ADR-115), which go alone as well."""
   write = changes()["Write"]
   signatures = signature_record(hash_of(KIND_CHANGE, write))
   caller = u8(3) + name(0x92)
@@ -309,7 +309,6 @@ def store_records():
     "CommitOfKeptSignatures": VERSION + u8(2) + listed([u8(13) + listed([name(0x44), name(0x45)])]),
     "CommitOfForgottenIntents":
       VERSION + u8(2) + listed([u8(14) + u64(START // 1_000_000_000) + listed([name(0x72), name(0x73)]) + listed([name(0x77)])]),
-    "CommitOfADayCount": VERSION + u8(2) + listed([u8(15) + u64(41) + u64(3 * HOUR) + u64(START) + u64(START + HOUR)]),
   }
 
 

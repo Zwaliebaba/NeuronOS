@@ -5,15 +5,13 @@
 // only says how long the device was away, within a bound. Every way of being wrong counts too few days, never too many.
 #pragma once
 
-#include "Encoding/StoreRecord.h"
-
 #include <cstdint>
 #include <optional>
 
 namespace Neuron::ObjectStoreCore
 {
 
-inline constexpr std::uint64_t DAY_NANOSECONDS = Encoding::DAY_PART_NANOSECONDS_END;
+inline constexpr std::uint64_t DAY_NANOSECONDS = std::uint64_t{24} * 60 * 60 * 1'000'000'000;
 
 /// How days are counted, in numbers. Chosen, not measured.
 struct DayCountRule
@@ -51,9 +49,6 @@ public:
 
   [[nodiscard]] std::uint64_t Days() const noexcept;
 
-  /// When the state will next be due, on the steady clock, if nothing but time passes.
-  [[nodiscard]] std::uint64_t NextDueNanoseconds() const noexcept;
-
   /// The state to make durable, when it has moved enough since the last one that was: a day more, or the rule's time.
   [[nodiscard]] std::optional<DayCountState> StateToKeep() const noexcept;
   void OnKept(const DayCountState& _state) noexcept;
@@ -62,6 +57,7 @@ private:
   DayCountRule m_rule;
   DayCountState m_state;
   DayCountState m_kept;
+  bool m_isEverKept = false;
   std::uint64_t m_steadyNanoseconds = 0; // when time was last counted
 };
 

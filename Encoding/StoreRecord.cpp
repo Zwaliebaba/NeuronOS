@@ -123,15 +123,6 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeNames(_archive, _entry.values, 0, FORGOTTEN_NAMES_MAX);
 }
 
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<DayCountEntry>& _entry) noexcept
-{
-  _archive.U64(_entry.dayCount);
-  _archive.U64(_entry.partNanoseconds);
-  _archive.Require(_entry.partNanoseconds < DAY_PART_NANOSECONDS_END, EncodingFault::Contradiction);
-  _archive.U64(_entry.wallAtDayNanoseconds);
-  _archive.U64(_entry.wallHighestNanoseconds);
-}
-
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StoreCommit>& _commit) noexcept
 {
   _archive.List(_commit.entries, 1, STORE_ENTRIES_MAX, [&_archive](auto& _entry) { DescribeChoice(_archive, _entry); });
@@ -142,7 +133,6 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   RequireAlone<CopyWholeEntry>(_archive, _commit.entries);
   RequireAlone<ChainSignaturesKeptEntry>(_archive, _commit.entries);
   RequireAlone<ForgetIntentsEntry>(_archive, _commit.entries);
-  RequireAlone<DayCountEntry>(_archive, _commit.entries);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StoreRecord>& _record) noexcept

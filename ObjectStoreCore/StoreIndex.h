@@ -222,9 +222,9 @@ struct ForgottenIntents
   std::vector<Crypto::Hash256> values;  // of the runtime's, each here
 };
 
-using CommitPart = std::variant<NewChange, NewKeyEvent, HeldCredential, NewSignatures, Encoding::ChainLinkEntry, Encoding::ServedIntent,
-                                Encoding::KeptValueEntry, DroppedKeyEvents, CacheStarted, DroppedChunks, KeptChainSignatures,
-                                ForgottenIntents, Encoding::DayCountEntry>;
+using CommitPart =
+  std::variant<NewChange, NewKeyEvent, HeldCredential, NewSignatures, Encoding::ChainLinkEntry, Encoding::ServedIntent,
+               Encoding::KeptValueEntry, DroppedKeyEvents, CacheStarted, DroppedChunks, KeptChainSignatures, ForgottenIntents>;
 
 /// A commit that fits with what is here (ObjectStoreCore/CommitJudge.h), without what is held already. Taking it can't
 /// fail, as long as nothing else was taken in between.
@@ -353,8 +353,6 @@ public:
 
   /// The latest end of any intent that this device has forgotten (ADR-115). It never goes down.
   [[nodiscard]] std::uint64_t ForgottenThroughSeconds() const noexcept;
-  /// The days this store has counted as they were last kept, if ever (ADR-130).
-  [[nodiscard]] const std::optional<Encoding::DayCountEntry>& DayCountKept() const noexcept;
 
   // What whoever writes the store anew goes through (ObjectStoreCore/IndexRecords.h).
   [[nodiscard]] const std::map<Crypto::Hash256, HeldChange>& Changes() const noexcept;
@@ -392,7 +390,6 @@ private:
   void TakePart(DroppedChunks& _part) noexcept;
   void TakePart(KeptChainSignatures& _part) noexcept;
   void TakePart(ForgottenIntents& _part) noexcept;
-  void TakePart(Encoding::DayCountEntry& _part) noexcept;
   void MarkChunksOf(const HeldChange& _change) noexcept;
 
   /// Moves an object's heads by a write to it, if the write counts.
@@ -445,7 +442,6 @@ private:
   std::uint64_t m_itemBytes = 0;
   bool m_isCacheStore = false;
   std::uint64_t m_forgottenThroughSeconds = 0;
-  std::optional<Encoding::DayCountEntry> m_dayCount;
   std::uint64_t m_generation = 0;
   bool m_isHalfCopied = false;
   std::uint32_t m_marking = 0; // the mark that a change that is taken gives its chunks, or 0

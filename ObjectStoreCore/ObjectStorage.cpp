@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <array>
 #include <iterator>
-#include <limits>
 #include <utility>
 
 namespace Neuron::ObjectStoreCore
@@ -15,60 +14,12 @@ namespace Neuron::ObjectStoreCore
 
 static_assert(Encoding::STORE_RECORD_SIZE_MAX == Platform::STORE_RECORD_BYTES_MAX);
 
-ObjectStorage::ObjectStorage(Platform::Port& _port, std::uint64_t _heldBytesMax, const RewriteRule& _rule,
-                             const DayCountRule& _days) noexcept
+ObjectStorage::ObjectStorage(Platform::Port& _port, std::uint64_t _heldBytesMax, const RewriteRule& _rule) noexcept
   : m_port(_port),
     m_heldBytesMax(_heldBytesMax),
     m_rule(_rule),
-    m_index(_heldBytesMax),
-    m_daysRule(_days)
+    m_index(_heldBytesMax)
 {
-}
-
-void ObjectStorage::CountDays(std::uint64_t _steadyNanoseconds, std::int64_t _wallNanoseconds) noexcept
-{
-  if (m_failure || !m_isOpen)
-  {
-    return;
-  }
-  if (!m_days)
-  {
-    std::optional<DayCountState> kept;
-    if (const auto& entry = m_index.DayCountKept())
-    {
-      kept = DayCountState{.dayCount = entry->dayCount,
-                           .partNanoseconds = entry->partNanoseconds,
-                           .wallAtDayNanoseconds = entry->wallAtDayNanoseconds,
-                           .wallHighestNanoseconds = entry->wallHighestNanoseconds};
-    }
-    m_days.emplace(m_daysRule, kept, _steadyNanoseconds, _wallNanoseconds);
-  }
-  DayCount& days = *m_days;
-  days.Advance(_steadyNanoseconds, _wallNanoseconds);
-  const auto state = days.StateToKeep();
-  if (!state || IsQuiet())
-  {
-    return;
-  }
-  const Encoding::StoreCommit commit{.entries = {Encoding::DayCountEntry{.dayCount = state->dayCount,
-                                                                         .partNanoseconds = state->partNanoseconds,
-                                                                         .wallAtDayNanoseconds = state->wallAtDayNanoseconds,
-                                                                         .wallHighestNanoseconds = state->wallHighestNanoseconds}}};
-  if (Commit(commit, {}, CommitOrigin::Own))
-  {
-    days.OnKept(*state);
-  }
-}
-
-std::uint64_t ObjectStorage::Days() const noexcept
-{
-  return m_days ? m_days->Days() : 0;
-}
-
-std::uint64_t ObjectStorage::DaysWakeNanoseconds() const noexcept
-{
-  // While nothing is taken, what ends that wakes the store.
-  return m_days && !IsQuiet() && !m_failure ? m_days->NextDueNanoseconds() : std::numeric_limits<std::uint64_t>::max();
 }
 
 ObjectStorage::~ObjectStorage() = default;

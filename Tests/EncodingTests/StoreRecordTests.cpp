@@ -167,15 +167,10 @@ public:
     RequireSample(SAMPLE_COMMIT_OF_A_COPY_WHOLE, alone(whole), Encoding::WriteStoreRecord, Encoding::ReadStoreRecord);
     RequireSample(SAMPLE_COMMIT_OF_KEPT_SIGNATURES, alone(kept), Encoding::WriteStoreRecord, Encoding::ReadStoreRecord);
     RequireSample(SAMPLE_COMMIT_OF_FORGOTTEN_INTENTS, alone(forget), Encoding::WriteStoreRecord, Encoding::ReadStoreRecord);
-    const Encoding::DayCountEntry days{.dayCount = 41,
-                                       .partNanoseconds = 3 * HOUR_NANOSECONDS,
-                                       .wallAtDayNanoseconds = START_NANOSECONDS,
-                                       .wallHighestNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS};
-    RequireSample(SAMPLE_COMMIT_OF_A_DAY_COUNT, alone(days), Encoding::WriteStoreRecord, Encoding::ReadStoreRecord);
 
     // Each goes alone: none of them is part of what somebody commits.
     const Encoding::KeptValueEntry value{.service = Encoding::KeepingService::Broker, .name = Name(0x76), .value = {}};
-    for (const Encoding::StoreEntry& entry : std::vector<Encoding::StoreEntry>{begun, whole, kept, forget, days})
+    for (const Encoding::StoreEntry& entry : std::vector<Encoding::StoreEntry>{begun, whole, kept, forget})
     {
       RequireRefused(EncodingFault::Contradiction, Encoding::StoreCommit{.entries = {value, entry}});
       RequireRefused(EncodingFault::Contradiction, Encoding::StoreCommit{.entries = {entry, entry}});
@@ -192,12 +187,6 @@ public:
     RequireRefused(EncodingFault::NotInOrder,
                    Encoding::StoreCommit{.entries = {Encoding::ForgetIntentsEntry{
                                            .forgottenThroughSeconds = 1, .intents = {Name(0x73), Name(0x73)}, .values = {}}}});
-    // What is counted of a day is less than a day.
-    RequireRefused(
-      EncodingFault::Contradiction,
-      Encoding::StoreCommit{
-        .entries = {Encoding::DayCountEntry{
-          .dayCount = 1, .partNanoseconds = Encoding::DAY_PART_NANOSECONDS_END, .wallAtDayNanoseconds = 0, .wallHighestNanoseconds = 0}}});
     // A mark may come with nothing to forget.
     const auto markAlone =
       Encoding::WriteStoreRecord(alone(Encoding::ForgetIntentsEntry{.forgottenThroughSeconds = 7, .intents = {}, .values = {}}));
