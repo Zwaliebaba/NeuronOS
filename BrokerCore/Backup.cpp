@@ -94,6 +94,11 @@ Crypto::Hash256 Backup::NameOfNode(const Encoding::NamedNode& _node) noexcept
   return Encoding::NameOf(_node.keys).value_or(Crypto::Hash256{});
 }
 
+const std::vector<Encoding::NamedNode>& Backup::Nodes() const noexcept
+{
+  return m_book.nodes;
+}
+
 const Encoding::NamedNode* Backup::FindNode(Encoding::NodeRole _role) const noexcept
 {
   const auto node = std::ranges::find(m_book.nodes, _role, &Encoding::NamedNode::role);
@@ -222,7 +227,8 @@ void Backup::Serve(std::span<const std::uint8_t> _body, OnAnswer&& _onAnswer) no
     return;
   }
   if (std::holds_alternative<Encoding::AskServeMachine>(*request) || std::holds_alternative<Encoding::AskStopServing>(*request) ||
-      std::holds_alternative<Encoding::AskServed>(*request))
+      std::holds_alternative<Encoding::AskServed>(*request) || std::holds_alternative<Encoding::AskOpenIntroduction>(*request) ||
+      std::holds_alternative<Encoding::AskTypeIntroductionCode>(*request))
   {
     // A device of an identity is no storage node, and serves no machine.
     _onAnswer(Refused(static_cast<std::uint32_t>(Encoding::ServiceDetail::NobodySitsHere)));
@@ -287,6 +293,12 @@ void Backup::Serve(std::span<const std::uint8_t> _body, OnAnswer&& _onAnswer) no
       return;
     }
   }
+  else
+  {
+    // Nothing else changes the book: a request that some other part answers, and that came here, changes nothing.
+    _onAnswer(Refused(static_cast<std::uint32_t>(PCode::Detail::BadValue)));
+    return;
+  }
   Keep(std::move(book),
        [this, onAnswer = std::move(_onAnswer)](bool _isKept)
        {
@@ -313,7 +325,8 @@ void Backup::Turn() noexcept
 
 std::uint64_t Backup::NextWakeNanoseconds() const noexcept
 {
-  return m_run || m_isKeeping ? Platform::WAIT_FOREVER : m_nextRunNanoseconds;
+  // Not while the device only reads: Turn then begins nothing, and a time that has passed would come again at once.
+  return !m_isRead || m_run || m_isKeeping || m_parts.identity.isReadOnly ? Platform::WAIT_FOREVER : m_nextRunNanoseconds;
 }
 
 bool Backup::IsRun(std::uint64_t _number) const noexcept

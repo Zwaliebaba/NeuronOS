@@ -112,6 +112,8 @@ struct HostCandidate
   std::optional<NodePlace> nodePlace; // of a node, and of nothing else
   bool isThisDevice = false;
   bool isReachable = false; // when the broker last heard; a plan may go by it, and no outcome may
+  /// There and back, as this device's session with it measures it now. None without a session, and for this device.
+  std::optional<std::uint64_t> latencyMicroseconds = std::nullopt;
 
   bool operator==(const HostCandidate&) const = default;
 };

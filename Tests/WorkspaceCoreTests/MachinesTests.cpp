@@ -122,12 +122,14 @@ public:
   TEST_METHOD(OnlyALatencyThatMovedFarIsWrittenAgain)
   {
     Assert::IsTrue(WorkspaceCore::IsLatencyWorthWriting(std::nullopt, 0));
-    Assert::IsFalse(WorkspaceCore::IsLatencyWorthWriting(1000, 1000));
-    Assert::IsFalse(WorkspaceCore::IsLatencyWorthWriting(1000, 1999));
-    Assert::IsTrue(WorkspaceCore::IsLatencyWorthWriting(1000, 2000));
-    Assert::IsFalse(WorkspaceCore::IsLatencyWorthWriting(1000, 501));
-    Assert::IsTrue(WorkspaceCore::IsLatencyWorthWriting(1000, 500));
-    Assert::IsFalse(WorkspaceCore::IsLatencyWorthWriting(0, 0));
+    Assert::IsFalse(WorkspaceCore::IsLatencyWorthWriting(10'000, 10'000));
+    Assert::IsFalse(WorkspaceCore::IsLatencyWorthWriting(10'000, 19'999));
+    Assert::IsTrue(WorkspaceCore::IsLatencyWorthWriting(10'000, 20'000));
+    Assert::IsFalse(WorkspaceCore::IsLatencyWorthWriting(10'000, 5001));
+    Assert::IsTrue(WorkspaceCore::IsLatencyWorthWriting(10'000, 5000));
+    Assert::IsFalse(WorkspaceCore::IsLatencyWorthWriting(100, 2000), L"machines beside each other are all alike");
+    Assert::IsTrue(WorkspaceCore::IsLatencyWorthWriting(100, 4000));
+    Assert::IsTrue(WorkspaceCore::IsLatencyWorthWriting(4000, 0));
   }
 };
 

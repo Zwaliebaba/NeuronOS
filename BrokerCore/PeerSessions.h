@@ -54,6 +54,8 @@ private:
 
 /// How a machine that asks to join names the device it asks: it can't know who that is (Session/PeerName.h).
 inline constexpr Session::PeerName APPROVER{.kind = Session::PeerKind::Pairing, .name = {}};
+/// How a device names the machine it asks to store for it, which it can't name either (ADR-131).
+inline constexpr Session::PeerName INTRODUCED{.kind = Session::PeerKind::Introduced, .name = {}};
 
 class PeerSessions
 {
@@ -130,6 +132,16 @@ public:
   [[nodiscard]] const std::optional<Crypto::Hash256>& ApproverKeys() const noexcept;
   /// Asks that device. False when there is none, and then nothing follows.
   [[nodiscard]] bool AskApprover(std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds, OnEnded&& _onEnded) noexcept;
+  /// At a device: the address of the machine it asks to store for it, or none when it asks nobody (ADR-131). Only the
+  /// dial to that address takes whoever answers, and as a peer of a kind of its own. Every other dial is as it was.
+  /// Setting it, either way, ends the session of an asking before and forgets who answered it.
+  void SetIntroduced(const std::optional<Encoding::PeerAddress>& _address) noexcept;
+  /// The name of the keys of whoever answered that dial first, or none before the first answer.
+  [[nodiscard]] const std::optional<Crypto::Hash256>& IntroducedKeys() const noexcept;
+  /// Why an answer to that dial was not taken, if one was not.
+  [[nodiscard]] SessionProofs::NodeRefusal IntroductionRefusal() const noexcept;
+  /// Asks that machine. False when there is none, and then nothing follows.
+  [[nodiscard]] bool AskIntroduced(std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds, OnEnded&& _onEnded) noexcept;
   void Answer(const Session::Exchange& _exchange, std::vector<std::uint8_t>&& _answer, std::uint64_t _deadlineNanoseconds) noexcept;
   /// Ends the connection something came over that its kind of peer may not ask. It is told nothing.
   void End(const Session::Exchange& _exchange) noexcept;
@@ -142,6 +154,10 @@ public:
   /// Lets the session do what is due, tells what ended, and hands the gate what is to be sent.
   void Turn() noexcept;
   [[nodiscard]] std::uint64_t NextWakeNanoseconds() const noexcept;
+
+  /// How long a round trip to a device of yours takes, evened out, while there is a session with it. Placement goes by
+  /// it, so nobody else has one: how long a stranger's answers take is theirs to choose.
+  [[nodiscard]] std::optional<std::uint64_t> SmoothedRoundTripNanoseconds(const Crypto::Hash256& _device) const noexcept;
 
 private:
   struct Asked
@@ -188,6 +204,7 @@ private:
   std::uint64_t m_nextTellNanoseconds = UINT64_MAX;
   bool m_isQuiet = false;
   std::optional<Encoding::PeerAddress> m_approver;
+  std::optional<Encoding::PeerAddress> m_introduced;
   std::vector<Crypto::Hash256> m_lifted;
   OnRequest m_onRequest;
   std::map<Session::RequestId, Asked> m_asked;

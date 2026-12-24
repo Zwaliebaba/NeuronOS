@@ -40,6 +40,8 @@ bytes.
   our own, the identity, the recovery key, the root key and the salt. So a node can't have the key asked for a secret
   that some other use of the same credential rests on. This is fixed now because every lock made otherwise would
   have to be made again.
+- **Since [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md), proposed**, the secret comes from a credential of
+  its own on the root security key, not from the one that signs. A lock will also hold that credential's ID and public key.
 - A lock of kind **stand-in (2)** is made under bytes a test or the fixture tool made up. **A broker makes or opens a
   stand-in lock only where its own device keys lie open in the store**, which is so for fixture keys and for nothing
   else. A lock says its kind, the kind is bound into the lock, and a secret is tried only against locks of the kind

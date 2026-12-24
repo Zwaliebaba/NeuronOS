@@ -25,8 +25,10 @@ enum class Standing : std::uint8_t
   Node = 3     // it has keys, no identity, and a list of machines it stores for (ADR-082)
 };
 
-/// Whether a session of that kind may ask this, of a machine of that standing.
-[[nodiscard]] constexpr bool IsTaken(Standing _standing, Session::PeerKind _kind, const Encoding::PeerRequest& _request) noexcept
+/// Whether a session of that kind may ask this, of a machine of that standing. `_isIntroductionOpen` is whether the
+/// person at a machine without an identity has an introduction open now (ADR-131): unless it is said, none is.
+[[nodiscard]] constexpr bool IsTaken(Standing _standing, Session::PeerKind _kind, const Encoding::PeerRequest& _request,
+                                     bool _isIntroductionOpen = false) noexcept
 {
   // What your devices ask each other: a call, a round of sync, a key, key events that a root key signed, where the
   // others were seen (ADR-140), and the recovery key's locks (ADR-137). The key events are what a device sends another
@@ -43,6 +45,15 @@ enum class Standing : std::uint8_t
                             std::holds_alternative<Encoding::PairingFetch>(_request);
   // What is asked of a storage node. Which machine may ask which of it is the node's to decide (BrokerCore/NodeServing.h).
   const bool isOfABackup = std::holds_alternative<Encoding::PeerBackup>(_request);
+  // What a device says to a machine it asks to store for it (ADR-131). They are messages of their own, so that one of a
+  // join is refused here before anything is worked out, and the other way round.
+  const bool isOfAnIntroduction =
+    std::holds_alternative<Encoding::IntroductionCommit>(_request) || std::holds_alternative<Encoding::IntroductionOpen>(_request);
+  // Who may send them where there is no identity: a stranger, which is a reader there whatever else it is, and a
+  // machine on the list, which is the one device that has to begin again when its second number never arrived. Either
+  // only while the person has an introduction open.
+  const bool isIntroducing =
+    _isIntroductionOpen && isOfAnIntroduction && (_kind == Session::PeerKind::Machine || _kind == Session::PeerKind::Reader);
   switch (_standing)
   {
   case Standing::Device:
@@ -51,20 +62,23 @@ enum class Standing : std::uint8_t
     case Session::PeerKind::Device:
       return isBetweenDevices;
     case Session::PeerKind::Pairing:
-      return isOfAPairing;           // and there is such a session only while the person has a pairing open
-    case Session::PeerKind::Machine: // a storage node is asked and asks nothing; an outside system's messages are added with it
-    case Session::PeerKind::Reader:  // there is no such session at a device
-    case Session::PeerKind::Lifted:  // it is told of its lift, and nothing is taken from it: a thief has no door to offer anything
+      return isOfAPairing;              // and there is such a session only while the person has a pairing open
+    case Session::PeerKind::Machine:    // a storage node is asked and asks nothing; an outside system's messages are added with it
+    case Session::PeerKind::Reader:     // there is no such session at a device
+    case Session::PeerKind::Lifted:     // it is told of its lift, and nothing is taken from it: a thief has no door to offer anything
+    case Session::PeerKind::Introduced: // it is asked to store for this device and answers: it asks nothing of it
       return false;
     }
     return false;
   case Standing::Node:
     // The machines on its list, and a machine on no list that has a permission to show. Nothing else, from nobody else.
-    return (_kind == Session::PeerKind::Machine || _kind == Session::PeerKind::Reader) && isOfABackup;
+    // While an introduction is open, the messages of one too.
+    return ((_kind == Session::PeerKind::Machine || _kind == Session::PeerKind::Reader) && isOfABackup) || isIntroducing;
   case Standing::Joining:
     // A machine without an identity can check nothing that a device signs, and holds nothing to give. In a pairing it
-    // is the one that asks.
-    return false;
+    // is the one that asks. It becomes a storage node by an introduction, and takes the messages of one while its person
+    // has one open, and nothing else.
+    return isIntroducing;
   }
   return false;
 }

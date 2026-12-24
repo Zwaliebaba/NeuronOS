@@ -87,6 +87,7 @@ private:
   };
 
   [[nodiscard]] bool Begin(const Encoding::AskJoin& _join) noexcept;
+  [[nodiscard]] Encoding::JoinState State() noexcept;
   [[nodiscard]] std::optional<Encoding::PairingResult> Confirm(const Encoding::AskConfirmJoin& _confirm) noexcept;
   void Send() noexcept;
   void OnEnded(std::uint64_t _attempt, Session::RequestOutcome _outcome, std::vector<std::uint8_t>&& _answer) noexcept;
@@ -102,6 +103,7 @@ private:
   std::optional<Attempt> m_attempt;
   std::uint64_t m_attemptNumber = 0; // so that what an earlier attempt asked is not taken for this one's
   bool m_hasEnded = false;
+  bool m_hasGivenUp = false; // the last asking ended and added nothing, and none was begun since
 };
 
 } // namespace Neuron::BrokerCore

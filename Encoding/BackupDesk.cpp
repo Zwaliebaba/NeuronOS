@@ -253,6 +253,97 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                    EncodingFault::Contradiction);
 }
 
+template <> struct LastNumber<IntroductionVerdict>
+{
+  static constexpr IntroductionVerdict VALUE = IntroductionVerdict::Ended;
+};
+
+template <> struct LastNumber<HoldingWord>
+{
+  static constexpr HoldingWord VALUE = HoldingWord::DoesNotName;
+};
+
+template <> struct LastNumber<NodeAskStage>
+{
+  static constexpr NodeAskStage VALUE = NodeAskStage::Ended;
+};
+
+template <> struct LastNumber<NodeConfirmation>
+{
+  static constexpr NodeConfirmation VALUE = NodeConfirmation::Ended;
+};
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskOpenIntroduction>& /*_asked*/) noexcept {}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskTypeIntroductionCode>& _asked) noexcept
+{
+  _archive.U32(_asked.code);
+  _archive.Require(_asked.code < INTRODUCTION_CODE_END, EncodingFault::UnknownNumber);
+  _archive.Optional(_asked.roomBytes, [&_archive](auto& _room) { _archive.U64(_room); });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskIntroduceNode>& _asked) noexcept
+{
+  for (auto& octet : _asked.address.ipv6)
+  {
+    _archive.U8(octet);
+  }
+  _archive.U16(_asked.address.portNumber);
+  _archive.Require(_asked.address.portNumber != 0, EncodingFault::Contradiction);
+  _archive.U32(_asked.number);
+  _archive.Require(_asked.number < INTRODUCTION_NUMBER_END, EncodingFault::UnknownNumber);
+  _archive.Enumerated(_asked.use);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskConfirmNode>& _asked) noexcept
+{
+  _archive.U32(_asked.confirmation);
+  _archive.Require(_asked.confirmation < INTRODUCTION_CODE_END, EncodingFault::UnknownNumber);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<IntroductionIsOpen>& _open) noexcept
+{
+  _archive.U32(_open.number);
+  _archive.Require(_open.number < INTRODUCTION_NUMBER_END, EncodingFault::UnknownNumber);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<IntroductionCodeTyped>& _typed) noexcept
+{
+  _archive.Enumerated(_typed.verdict);
+  _archive.Optional(_typed.asked,
+                    [&_archive](auto& _device)
+                    {
+                      Describe(_archive, _device.keys);
+                      DescribeName(_archive, _device.identity);
+                      _archive.Enumerated(_device.use);
+                      DescribeNames(_archive, _device.sameIdentity, 0, SERVED_MACHINES_MAX);
+                      _archive.Enumerated(_device.logSays);
+                    });
+  _archive.Optional(_typed.confirmation,
+                    [&_archive](auto& _number)
+                    {
+                      _archive.U32(_number);
+                      _archive.Require(_number < INTRODUCTION_CODE_END, EncodingFault::UnknownNumber);
+                    });
+  _archive.Require((_typed.verdict == IntroductionVerdict::Matches) == _typed.asked.has_value(), EncodingFault::Contradiction);
+  _archive.Require(_typed.asked.has_value() || !_typed.confirmation, EncodingFault::Contradiction);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NodeAsked>& _asked) noexcept
+{
+  _archive.Enumerated(_asked.stage);
+  _archive.U32(_asked.code);
+  _archive.U32(_asked.detail);
+  _archive.Require(_asked.code < INTRODUCTION_CODE_END, EncodingFault::UnknownNumber);
+  _archive.Require(_asked.stage == NodeAskStage::CodeShown || _asked.code == 0, EncodingFault::Contradiction);
+  _archive.Require((_asked.stage == NodeAskStage::Refused) == (_asked.detail != 0), EncodingFault::Contradiction);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NodeConfirmed>& _confirmed) noexcept
+{
+  _archive.Enumerated(_confirmed.verdict);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackupRequest>& _request) noexcept
 {
   DescribeChoice(_archive, _request);

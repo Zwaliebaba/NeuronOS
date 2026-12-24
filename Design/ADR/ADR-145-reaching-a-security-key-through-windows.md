@@ -31,8 +31,9 @@ P36 holds to that as follows.
 - **The recovery secret is asked for with the PIN required**, and used only if the answer's signature holds and says that
   the PIN was checked. A security key has another secret that it gives without the PIN, and that one is never used.
 - **A secret never comes with an event's signature.** A security key gives its secret for a key that exists only as
-  part of a signature. So the request for a secret has a challenge of its own, a hash of a kind that no rule accepts
-  for an event or an approval. Once checked, that signature is thrown away.
+  part of a signature. So the request for a secret has a challenge of its own, that no rule accepts for an event or an
+  approval: a fixed text, by [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md). Once checked, that
+  signature is thrown away.
 - **What the key is given is our own hash** of the identity, the recovery key, the root key and the salt (ADR-136).
   Windows would hash it once more, as the web does, unless it is told not to. P36 fixes one of the two, since a lock
   made one way doesn't open the other way.
@@ -59,12 +60,9 @@ P36 holds to that as follows.
   here it can't. It never sees the PIN, which is good. But Windows's window says nothing of the event being signed, so
   the screen has to show that before it.
 - **"The PIN" may be a fingerprint** on a key that has a reader (ADR-104).
-- **A confined process can't ask.** Tried as the broker and as the `Screen` process are confined, each question was
-  refused. With all five capabilities that were tried, Windows's answer was `ERROR_NOT_SUPPORTED_IN_APPCONTAINER`, so
-  another capability would hardly help. A process that isn't confined has to ask, and today only the launcher is one
-  ([Platform.md](../Platform.md)). Whether the launcher asks, or a small process that does nothing else, is decided
-  with P36's code, in an ADR of its own. Such a process needs no window of its own: it could name the window of
-  another process. That was not tried with the window of a confined one.
+- **A confined process can't ask**, whatever capability it is given.
+  [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md) proposes a process for it that isn't confined, and
+  has what was tried.
 
 ## Which Windows can
 
