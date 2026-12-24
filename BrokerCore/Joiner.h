@@ -62,6 +62,9 @@ public:
   [[nodiscard]] bool HasEnded() const noexcept;
   /// A join was begun and has not ended or run out. Nothing else that makes this machine a device may begin meanwhile.
   [[nodiscard]] bool IsUnderWay() const noexcept;
+  /// Ends an asking whose second number was not right yet, for a machine that is to get new keys. False where the
+  /// number was right or the store was asked already: from then on a root key may be signing for the keys it has.
+  [[nodiscard]] bool EndUndecided() noexcept;
 
 private:
   enum class Stage : std::uint8_t
