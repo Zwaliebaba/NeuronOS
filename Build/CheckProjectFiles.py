@@ -113,6 +113,7 @@ PROJECTS = {
   "Rules": "Rules",
   "SimulatedPlatform": "Tools/SimulatedPlatform",
   "ComponentWriter": "Tools/ComponentWriter",
+  "OutsideMock": "Tools/OutsideMock",
   "Assembler": "Tools/Assembler",
   "Pasm": "Tools/Pasm",
   "NccCore": "Tools/NccCore",
@@ -215,6 +216,7 @@ ALLOWED_DEPENDENCIES = {
   # The one writer of a component file, for the assembler and for the compiler (ADR-010). Runtime never meets it.
   "ComponentWriter": {"PCode", "Crypto", "CoreLibrary"},
   "Assembler": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  "OutsideMock": {"Runtime", "Encoding", "PCode", "Crypto", "CoreLibrary"},
   "Pasm": {"Assembler", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   # The compiler's core writes a component through the same writer as the assembler, and never meets the assembler.
   "NccCore": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
@@ -302,7 +304,8 @@ ALLOWED_DEPENDENCIES = {
   # The broker reads what object stores say to each other in one case: a device that came back from a backup answers
   # its own store's sync for a lost device from what a storage node holds (ADR-083). Otherwise it carries it unread.
   "BrokerCore": {"Rules", "Session", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "BrokerCoreTests": {"BrokerCore", "SimulatedPlatform", "Rules", "Session", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  # The mock machine runs the components that a test has assembled (ADR-093).
+  "BrokerCoreTests": {"BrokerCore", "OutsideMock", "Runtime", "Assembler", "ComponentWriter", "SimulatedPlatform", "Rules", "Session", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStoreCore": {"Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStoreCoreTests": {"ObjectStoreCore", "SimulatedPlatform", "Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "RuntimeServiceCore": {"Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},

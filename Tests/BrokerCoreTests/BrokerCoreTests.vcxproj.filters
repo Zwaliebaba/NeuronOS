@@ -21,6 +21,7 @@
     <ClCompile Include="BackupTests.cpp" />
     <ClCompile Include="NodeHostTests.cpp" />
     <ClCompile Include="NodeServingTests.cpp" />
+    <ClCompile Include="OutsideTests.cpp" />
     <ClCompile Include="OwnerDoorTests.cpp" />
     <ClCompile Include="PairingTests.cpp" />
     <ClCompile Include="ReviewTests.cpp" />
@@ -38,6 +39,7 @@
     <ClInclude Include="HouseholdIdentity.h" />
     <ClInclude Include="Machine.h" />
     <ClInclude Include="NodeStoreStandIn.h" />
+    <ClInclude Include="Abroad.h" />
     <ClInclude Include="StoreStandIn.h" />
     <ClInclude Include="pch.h" />
   </ItemGroup>

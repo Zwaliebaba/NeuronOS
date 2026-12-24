@@ -20,8 +20,11 @@ namespace
 using Encoding::ServiceDetail;
 using PCode::Outcome;
 
-/// The details below this are NeuronCore's own (PCode/Outcome.h), and no machine puts them in its mouth.
-constexpr std::uint32_t OWN_DETAILS_END = 256;
+/// A detail as the machine said it, or none where it is one of NeuronCore's own: no machine puts those in its mouth.
+[[nodiscard]] std::uint32_t DetailSaid(std::uint32_t _detail) noexcept
+{
+  return _detail >= PCode::DETAIL_FIRST_OF_AN_INTERFACE ? _detail : 0;
+}
 
 /// What a machine may say became of an order. Everything else is NeuronCore's to say, and leaves what happened unknown.
 [[nodiscard]] Outcome OutcomeOf(Outcome _stated) noexcept
@@ -233,7 +236,7 @@ void OutsideMachines::Send(OutsideSend&& _send, OnAnswer&& _onAnswer) noexcept
           }
           const Outcome outcome = OutcomeOf(_statement->outcome);
           (*onAnswer)({.outcome = outcome,
-                       .detail = outcome == _statement->outcome && _statement->detail >= OWN_DETAILS_END ? _statement->detail : 0,
+                       .detail = outcome == _statement->outcome ? DetailSaid(_statement->detail) : 0,
                        .spentMicrocents = isEffect ? _statement->spentMicrocents : 0,
                        .receipt = std::move(_statement->result),
                        .evidence = OutsideEvidence{.component = _statement->component, .answers = std::move(_statement->answers)}});
@@ -266,7 +269,7 @@ void OutsideMachines::Find(OutsideFind&& _find, OnAnswer&& _onAnswer) noexcept
           if (_statement && _statement->outcome == Outcome::Done)
           {
             (*onAnswer)({.outcome = Outcome::Done,
-                         .detail = _statement->detail >= OWN_DETAILS_END ? _statement->detail : 0,
+                         .detail = DetailSaid(_statement->detail),
                          .spentMicrocents = _statement->spentMicrocents,
                          .receipt = std::move(_statement->result),
                          .evidence = OutsideEvidence{}});
