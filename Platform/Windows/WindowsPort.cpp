@@ -93,6 +93,9 @@ constexpr std::wstring_view CONTAINER_NAME_PREFIX = L"NeuronCore.";
 constexpr std::wstring_view PROFILE_KEYS =
   L"CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Storage\\";
 constexpr std::wstring_view PROGRAM_SUFFIX = L".exe";
+// What every process of a program that has places holds, followed by the program's name: the program's executable admits
+// this one capability, and nothing else does (ADR-142).
+constexpr std::wstring_view PROGRAM_CAPABILITY_PREFIX = L"neuronCore";
 // What a process ended by StopProcess exits with.
 constexpr UINT STOP_EXIT_STATUS = 1;
 // A program's own access to its executable: what loading and running it needs, and nothing more.
@@ -388,9 +391,9 @@ std::optional<std::wstring> ProgramDirectory()
   return path;
 }
 
-/// Gives the AppContainer read and execute on a program's executable, unless an entry already does. The program
-/// cannot load its own image without it, and no other AppContainer gains anything (ADR-025).
-bool GrantProgram(std::wstring& _path, PSID _container) noexcept
+/// Gives an AppContainer, or every process with a capability, read and execute on a program's executable, unless an entry
+/// already does. The program cannot load its own image without it, and nobody else gains anything (ADR-025).
+bool GrantProgram(std::wstring& _path, PSID _holder) noexcept
 {
   PACL dacl = nullptr;
   PSECURITY_DESCRIPTOR descriptor = nullptr;
@@ -404,7 +407,7 @@ bool GrantProgram(std::wstring& _path, PSID _container) noexcept
     if (GetAce(dacl, index, &entry) == FALSE || static_cast<const ACE_HEADER*>(entry)->AceType != ACCESS_ALLOWED_ACE_TYPE)
       continue;
     auto* const allowed = static_cast<ACCESS_ALLOWED_ACE*>(entry);
-    granted = EqualSid(&allowed->SidStart, _container) != FALSE && (allowed->Mask & PROGRAM_ACCESS) == PROGRAM_ACCESS;
+    granted = EqualSid(&allowed->SidStart, _holder) != FALSE && (allowed->Mask & PROGRAM_ACCESS) == PROGRAM_ACCESS;
   }
   bool written = granted;
   if (!granted)
@@ -415,7 +418,7 @@ bool GrantProgram(std::wstring& _path, PSID _container) noexcept
     access.grfInheritance = NO_INHERITANCE;
     access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
     access.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
-    access.Trustee.ptstrName = static_cast<LPWSTR>(_container);
+    access.Trustee.ptstrName = static_cast<LPWSTR>(_holder);
     PACL updated = nullptr;
     if (SetEntriesInAclW(1, &access, dacl, &updated) == ERROR_SUCCESS)
     {
@@ -588,65 +591,83 @@ bool CloseProfileKey(const std::wstring& _containerName) noexcept
                                nullptr) == ERROR_SUCCESS;
 }
 
-/// The capabilities a process granted the network holds (ADR-037): to talk UDP to the internet and to a private
-/// network, and to read what the registry gives every less privileged AppContainer with that capability, without which
-/// the platform's socket library does not start.
-class NetworkCapabilities
+/// The capabilities a process holds: none, unless it was granted the network or has a place (ADR-037, ADR-142).
+class Capabilities
 {
 public:
-  NetworkCapabilities() noexcept = default;
-  NetworkCapabilities(const NetworkCapabilities&) = delete;
-  NetworkCapabilities& operator=(const NetworkCapabilities&) = delete;
-  NetworkCapabilities(NetworkCapabilities&&) = delete;
-  NetworkCapabilities& operator=(NetworkCapabilities&&) = delete;
-  ~NetworkCapabilities()
+  Capabilities() noexcept = default;
+  Capabilities(const Capabilities&) = delete;
+  Capabilities& operator=(const Capabilities&) = delete;
+  Capabilities(Capabilities&&) = delete;
+  Capabilities& operator=(Capabilities&&) = delete;
+  ~Capabilities()
   {
-    for (DWORD index = 0; index < m_groupCount; ++index)
-      LocalFree(m_groups[index]);
-    for (DWORD index = 0; index < m_namedCount; ++index)
-      LocalFree(m_named[index]);
-    LocalFree(static_cast<void*>(m_groups));
-    LocalFree(static_cast<void*>(m_named));
+    for (const Derived& derived : m_derived)
+    {
+      for (DWORD index = 0; index < derived.groupCount; ++index)
+        LocalFree(derived.groups[index]);
+      for (DWORD index = 0; index < derived.namedCount; ++index)
+        LocalFree(derived.named[index]);
+      LocalFree(static_cast<void*>(derived.groups));
+      LocalFree(static_cast<void*>(derived.named));
+    }
   }
 
-  [[nodiscard]] bool Build() noexcept
+  /// To talk UDP to the internet and to a private network, and to read what the registry gives every less privileged
+  /// AppContainer with that capability, without which the platform's socket library does not start.
+  [[nodiscard]] bool AddNetwork() noexcept
   {
-    // Found when a launcher needs it, as the profile functions are.
-    const HMODULE kernelBase = GetModuleHandleW(L"kernelbase.dll");
-    if (kernelBase == nullptr)
-      return false;
-    const auto derive =
-      reinterpret_cast<decltype(&DeriveCapabilitySidsFromName)>(GetProcAddress(kernelBase, "DeriveCapabilitySidsFromName"));
-    if (derive == nullptr || derive(L"registryRead", &m_groups, &m_groupCount, &m_named, &m_namedCount) == FALSE || m_namedCount == 0)
-      return false;
-
     DWORD internetBytes = static_cast<DWORD>(m_internet.size());
     DWORD privateBytes = static_cast<DWORD>(m_private.size());
     if (CreateWellKnownSid(WinCapabilityInternetClientServerSid, nullptr, m_internet.data(), &internetBytes) == FALSE ||
         CreateWellKnownSid(WinCapabilityPrivateNetworkClientServerSid, nullptr, m_private.data(), &privateBytes) == FALSE)
       return false;
-    m_capabilities = {SID_AND_ATTRIBUTES{m_internet.data(), SE_GROUP_ENABLED}, SID_AND_ATTRIBUTES{m_private.data(), SE_GROUP_ENABLED},
-                      SID_AND_ATTRIBUTES{m_named[0], SE_GROUP_ENABLED}};
-    return true;
+    m_held.push_back({m_internet.data(), SE_GROUP_ENABLED});
+    m_held.push_back({m_private.data(), SE_GROUP_ENABLED});
+    return AddNamed(L"registryRead") != nullptr;
+  }
+
+  /// The capability's SID, which lives as long as this does, or null.
+  [[nodiscard]] PSID AddNamed(const std::wstring& _name) noexcept
+  {
+    // Found when a launcher needs it, as the profile functions are.
+    const HMODULE kernelBase = GetModuleHandleW(L"kernelbase.dll");
+    if (kernelBase == nullptr)
+      return nullptr;
+    const auto derive =
+      reinterpret_cast<decltype(&DeriveCapabilitySidsFromName)>(GetProcAddress(kernelBase, "DeriveCapabilitySidsFromName"));
+    Derived derived{};
+    if (derive == nullptr || derive(_name.c_str(), &derived.groups, &derived.groupCount, &derived.named, &derived.namedCount) == FALSE)
+      return nullptr;
+    m_derived.push_back(derived);
+    if (derived.namedCount == 0)
+      return nullptr;
+    m_held.push_back({derived.named[0], SE_GROUP_ENABLED});
+    return derived.named[0];
   }
 
   [[nodiscard]] SID_AND_ATTRIBUTES* Data() noexcept
   {
-    return m_capabilities.data();
+    return m_held.empty() ? nullptr : m_held.data();
   }
   [[nodiscard]] DWORD Count() const noexcept
   {
-    return static_cast<DWORD>(m_capabilities.size());
+    return static_cast<DWORD>(m_held.size());
   }
 
 private:
+  struct Derived
+  {
+    PSID* groups = nullptr;
+    PSID* named = nullptr;
+    DWORD groupCount = 0;
+    DWORD namedCount = 0;
+  };
+
   std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> m_internet{};
   std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> m_private{};
-  PSID* m_groups = nullptr;
-  PSID* m_named = nullptr;
-  DWORD m_groupCount = 0;
-  DWORD m_namedCount = 0;
-  std::array<SID_AND_ATTRIBUTES, 3> m_capabilities{};
+  std::vector<Derived> m_derived;
+  std::vector<SID_AND_ATTRIBUTES> m_held;
 };
 
 /// The two ends of a new pipe: the first made it, and the second opened it at once. Neither is inheritable, and
@@ -1132,7 +1153,13 @@ std::expected<void, PortFault> WindowsPort::OpenInstallation(std::span<const std
 std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart& _start) noexcept
 {
   if (!m_installationOpen || !IsName(_start.program, PROGRAM_NAME_BYTES_MAX) || _start.channels.size() > STARTUP_CHANNEL_COUNT_MAX ||
-      _start.startupBytes.size() > STARTUP_BYTES_MAX)
+      _start.startupBytes.size() > STARTUP_BYTES_MAX || _start.place > PROCESS_PLACE_MAX)
+    return std::unexpected(PortFault::Invalid);
+  // A record is kept until the end of its process has been told, and Windows says that a process has ended only once
+  // everything it held is closed.
+  if (_start.place != 0 &&
+      std::ranges::any_of(m_processes, [&_start](const auto& _process)
+                          { return _process.second->place == _start.place && _process.second->program == _start.program; }))
     return std::unexpected(PortFault::Invalid);
   if (m_lastProcess == std::numeric_limits<std::uint32_t>::max() || m_lastChannel == std::numeric_limits<std::uint32_t>::max())
     return std::unexpected(PortFault::Exhausted);
@@ -1158,8 +1185,11 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
     return std::unexpected(PortFault::Invalid);
 
-  // The program's AppContainer: its own for each program of each installation (ADR-025).
-  const std::wstring containerName = std::wstring(CONTAINER_NAME_PREFIX) + Hex(m_installationTag, 16) + L"." + program;
+  // The process's AppContainer: one for each program of each installation, and one more for each place (ADR-025, ADR-142).
+  // Windows takes a name of 64 characters, and the longest program in the last place has as many.
+  std::wstring containerName = std::wstring(CONTAINER_NAME_PREFIX) + Hex(m_installationTag, 16) + L"." + program;
+  if (_start.place != 0)
+    containerName += L"." + std::to_wstring(_start.place);
   UniqueSid container;
   const ProfileFunctions profiles;
   if (!profiles.Found())
@@ -1183,7 +1213,13 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   }
   if (FAILED(made))
     return std::unexpected(PortFault::Failed);
-  if (!CloseProfileFolder(profiles, container.Get()) || !CloseProfileKey(containerName) || !GrantProgram(path, container.Get()))
+  // The executable's list has one entry for all places of a program: an entry for each would fill the list, which Windows
+  // holds to 64 KiB, after a few installations.
+  Capabilities held;
+  if (_start.grants.network && !held.AddNetwork())
+    return std::unexpected(PortFault::Failed);
+  const PSID reader = _start.place == 0 ? container.Get() : held.AddNamed(std::wstring(PROGRAM_CAPABILITY_PREFIX) + program);
+  if (reader == nullptr || !CloseProfileFolder(profiles, container.Get()) || !CloseProfileKey(containerName) || !GrantProgram(path, reader))
     return std::unexpected(PortFault::Failed);
 
   // The installation's stores are reached by a program started with the storage grant, and by no other.
@@ -1280,15 +1316,8 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   const UINT systemLength = GetSystemDirectoryW(systemDirectory.data(), static_cast<UINT>(systemDirectory.size()));
 
   // Confinement: a less privileged AppContainer, its job, no child process of its own, and only the handles listed.
-  // It holds no capability unless it was granted the network.
-  SECURITY_CAPABILITIES capabilities{container.Get(), nullptr, 0, 0};
-  NetworkCapabilities network;
-  const bool networkBuilt = !_start.grants.network || network.Build();
-  if (_start.grants.network && networkBuilt)
-  {
-    capabilities.Capabilities = network.Data();
-    capabilities.CapabilityCount = network.Count();
-  }
+  // A place's one capability opens the program's executable and nothing else.
+  SECURITY_CAPABILITIES capabilities{container.Get(), held.Data(), held.Count(), 0};
   DWORD lessPrivileged = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
   DWORD childPolicy = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
   // Without the display, none of what windows, keys and the pointer are made of in Windows's kernel. With it, no code of
@@ -1300,7 +1329,7 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   OwnerOnlySecurity processSecurity;
   OwnerOnlySecurity threadSecurity;
   const bool prepared =
-    networkBuilt && inheritedAll && systemLength > 0 && systemLength < systemDirectory.size() &&
+    inheritedAll && systemLength > 0 && systemLength < systemDirectory.size() &&
     processAttributes.Set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities, sizeof(capabilities)) &&
     processAttributes.Set(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &lessPrivileged, sizeof(lessPrivileged)) &&
     processAttributes.Set(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &childPolicy, sizeof(childPolicy)) &&
@@ -1339,6 +1368,8 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   process->completionPort = m_completionPort;
   process->process = created.hProcess;
   process->job = job;
+  process->program = _start.program;
+  process->place = _start.place;
   if (Queue(*startup, record).has_value() &&
       RegisterWaitForSingleObject(&process->wait, created.hProcess, &WindowsPort::ProcessEndedCallback, process.get(), INFINITE,
                                   WT_EXECUTEONLYONCE) != FALSE &&

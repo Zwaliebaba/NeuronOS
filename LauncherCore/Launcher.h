@@ -18,6 +18,7 @@
 #include "Platform/Identifiers.h"
 #include "Platform/Port.h"
 #include "Platform/PortFault.h"
+#include "Platform/ProcessStart.h"
 #include "Platform/Program.h"
 
 #include <array>
@@ -45,6 +46,7 @@ inline constexpr std::uint32_t EXIT_STORE_REFUSED = 4;   // the object store can
 
 /// Instances that run at once, those that are ending or not yet reported included (AGENTS.md R16).
 inline constexpr std::size_t INSTANCE_COUNT_MAX = 256;
+static_assert(INSTANCE_COUNT_MAX <= Platform::PROCESS_PLACE_MAX, "each instance that runs has a place of its own (ADR-142)");
 
 /// How long all services together have to stop. Windows gives a console program five seconds once its window is closed.
 inline constexpr std::uint64_t STOP_NANOSECONDS = 4'000'000'000;
@@ -81,6 +83,7 @@ private:
   struct Instance
   {
     std::optional<std::uint64_t> number;
+    std::uint32_t place = 0; // which no other instance is in until this one has ended (ADR-142)
   };
 
   enum class Phase : std::uint8_t
@@ -117,6 +120,8 @@ private:
   void OnRuntimeCall(std::size_t _index, const Ipc::CallArrived& _arrived) noexcept;
   [[nodiscard]] Encoding::LauncherAnswer Carry(const Encoding::LaunchInstance& _start) noexcept;
   [[nodiscard]] Encoding::LauncherAnswer Carry(const Encoding::EndInstance& _stop) noexcept;
+  /// The lowest place no instance is in. There is one as long as fewer than INSTANCE_COUNT_MAX of them run.
+  [[nodiscard]] std::uint32_t FreePlace() const noexcept;
   void ReportEndedInstances() noexcept;
 
   // ── Stopping ──

@@ -188,6 +188,31 @@ public:
     RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchInstance{1000}));
   }
 
+  /// The port refuses a place that is taken, so a launcher that gave one twice would fail to start the instance.
+  TEST_METHOD(EachInstanceHasAPlaceOfItsOwnAndTheLowestIsGivenAgain)
+  {
+    SimulatedInstallation installation;
+    HandRuntime runtime(installation);
+    const auto places = [&installation]
+    {
+      std::vector<std::uint32_t> found;
+      for (const auto process : installation.Simulation().Running(installation.Machine(), "Instance"))
+      {
+        found.push_back(installation.Simulation().PlaceOf(process));
+      }
+      return found;
+    };
+    for (const std::uint64_t number : {1, 2, 3})
+    {
+      RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchInstance{number}));
+    }
+    Assert::IsTrue(places() == std::vector<std::uint32_t>{1, 2, 3});
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::EndInstance{2}));
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchInstance{4}));
+    RequireAnswer(LauncherAnswer::Done, runtime.Ask(Encoding::LaunchInstance{5}));
+    Assert::IsTrue(places() == std::vector<std::uint32_t>{1, 3, 2, 4});
+  }
+
   TEST_METHOD(ReportsWaitForARuntimeThatIsBehindAndNoneIsLost)
   {
     SimulatedInstallation installation;

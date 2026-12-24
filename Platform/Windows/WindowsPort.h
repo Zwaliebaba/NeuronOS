@@ -157,6 +157,8 @@ private:
     HANDLE job = nullptr;
     HANDLE wait = nullptr;
     std::uint32_t startupEnd = 0; // the launcher's end of the start-up pipe, while channels may still be handed in
+    std::string program;
+    std::uint32_t place = 0;
   };
 
   [[nodiscard]] std::expected<void, PortFault> ReadStartup() noexcept;

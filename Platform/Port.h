@@ -170,7 +170,8 @@ public:
 
   /// Starts a process confined to what the start states, handing it its channels. ProcessEnded says when it ends,
   /// however it ends. A process this one started also ends when this one does. Each channel handed is an end that
-  /// has not been sent on, nor waited on since it was made, as for HandChannel; an unknown program is Invalid.
+  /// has not been sent on, nor waited on since it was made, as for HandChannel; an unknown program is Invalid,
+  /// and so is a place that is none or that another process of the program is still in.
   [[nodiscard]] virtual std::expected<ProcessId, PortFault> StartProcess(const ProcessStart& _start) noexcept = 0;
 
   /// Ends a process this one started, at once and without asking it. ProcessEnded follows.

@@ -125,9 +125,12 @@ goes on knowing nothing of apps, and its request keeps its shape.
   written for this decision found that on the CI runner, and the port closes the key too since then
   ([ADR-025](ADR-025-the-platform-contract.md)). Without that, `Intake`, which uses one container for one stranger
   after another, would have had a place to leave something.
-- The instance's executable has to admit each container. That is one entry on the file for each place used, and the
-  list ends at some 1,300, which is five installations with every place used. A capability of our own that every
-  instance of an installation holds, and that only this file admits, may make it one entry. That is to be tried.
+- The instance's executable has to admit each container. One entry on the file for each place would fill the list, which
+  ends at some 1,300, after five installations with every place used. So a process in a place holds one capability of our
+  own, named after its program, and the program's executable admits that. It is one entry for all places of all
+  installations, and it opens nothing else.
+- **The port knows places, and not what they are for**: a start may say one of 256, and is refused while another process
+  of that program is in it. The launcher picks it. A program that is started without one has its one container, as before.
 
 **What an instance that was broken into can then do**: compute, and use its one channel, on which the runtime takes it
 for taken over. **Two that were both broken into may still find each other**, because whoever makes a named object

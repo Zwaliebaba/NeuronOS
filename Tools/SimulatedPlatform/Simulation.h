@@ -125,6 +125,9 @@ public:
   /// The status a process ended with, or nothing while it runs.
   [[nodiscard]] std::optional<std::uint32_t> ExitStatus(ProcessNumber _process) const noexcept;
 
+  /// The place a process was started in, or 0 (Platform/ProcessStart.h).
+  [[nodiscard]] std::uint32_t PlaceOf(ProcessNumber _process) const noexcept;
+
   // ── What goes wrong ──
 
   /// Ends a process at once, as a fault in it does, and with it every process it started. Between turns only: a program

@@ -157,6 +157,7 @@ private:
   ProcessNumber m_number;
   MachineNumber m_machine;
   std::string m_programName;
+  std::uint32_t m_place = 0;
   std::uint64_t m_monotonicStartNanoseconds = 0;
   SeededNumbers m_random;
 

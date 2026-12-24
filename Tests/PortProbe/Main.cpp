@@ -21,6 +21,9 @@
 //   open <name>  try to open a pipe by its name, for reading and for both, and report each answer
 //   storage <key>  try to open its own AppContainer's registry key by the kernel's name for it, to read, to write, to
 //                make a key in it, to change who may, and for whatever it may, and report each answer
+//   named <name> [<path>...]  make an object by this name and one by the name with ".shared" after it that everybody may
+//                open, say for each whether it was there already, where its container keeps its names, and whether the
+//                object at each path can be opened
 //   confinement  try what a confined process must not do, and report each answer on the first channel
 //
 // It reports on its first channel and waits for that channel to close before it ends, so that what it sent is read
@@ -490,6 +493,73 @@ int Storage(Port& _port, std::string_view _key)
   return AwaitClose(_port, report);
 }
 
+/// A path of the kernel's own, which holds no other characters.
+std::string Ascii(std::wstring_view _text)
+{
+  std::string text;
+  for (const wchar_t unit : _text)
+    text.push_back(static_cast<char>(unit));
+  return text;
+}
+
+/// Makes two named objects, one with the access list Windows gives it and one that everybody may open, says where this
+/// process's names are kept, and tries whatever paths it was given to somebody else's.
+int Named(Port& _port, const std::vector<std::string_view>& _lines)
+{
+  using OpenMutant = LONG(NTAPI*)(HANDLE*, ACCESS_MASK, OBJECT_ATTRIBUTES*);
+  const ChannelId report = _port.StartupChannels()[0];
+  const auto open = Find<OpenMutant>(L"ntdll.dll", "NtOpenMutant");
+  const auto locate = Find<decltype(&GetAppContainerNamedObjectPath)>(L"kernelbase.dll", "GetAppContainerNamedObjectPath");
+  if (open == nullptr || locate == nullptr)
+    return MISUSED_STATUS;
+
+  SECURITY_DESCRIPTOR everybody{};
+  if (InitializeSecurityDescriptor(&everybody, SECURITY_DESCRIPTOR_REVISION) == FALSE ||
+      SetSecurityDescriptorDacl(&everybody, TRUE, nullptr, FALSE) == FALSE)
+    return MISUSED_STATUS;
+  SECURITY_ATTRIBUTES shared{sizeof(SECURITY_ATTRIBUTES), &everybody, FALSE};
+  // Held until this process ends, which is what lets go of them.
+  const auto make = [&](std::string_view _what, const std::wstring& _name, SECURITY_ATTRIBUTES* _security)
+  {
+    const HANDLE mutex = CreateMutexW(_security, FALSE, _name.c_str());
+    const DWORD error = GetLastError();
+    Report(_port, report,
+           std::string(_what) +
+             (mutex == nullptr ? " refused " + std::to_string(error) : (error == ERROR_ALREADY_EXISTS ? " found" : " made")));
+  };
+  const std::wstring name = Wide(_lines[1]);
+  make("own", name, nullptr);
+  make("shared", name + L".shared", &shared);
+
+  std::array<wchar_t, MAX_PATH> space{};
+  ULONG length = 0;
+  if (locate(nullptr, nullptr, static_cast<ULONG>(space.size()), space.data(), &length) == FALSE)
+    Report(_port, report, "space refused " + std::to_string(GetLastError()));
+  else
+    Report(_port, report, "space " + Ascii(space.data()));
+
+  for (std::size_t line = 2; line < _lines.size(); ++line)
+  {
+    std::wstring path = Wide(_lines[line]);
+    UNICODE_STRING text{};
+    text.Buffer = path.data();
+    text.Length = static_cast<USHORT>(path.size() * sizeof(wchar_t));
+    text.MaximumLength = text.Length;
+    OBJECT_ATTRIBUTES attributes{};
+    attributes.Length = sizeof(attributes);
+    attributes.ObjectName = &text;
+    attributes.Attributes = OBJ_CASE_INSENSITIVE;
+    HANDLE other = nullptr;
+    const LONG status = open(&other, SYNCHRONIZE, &attributes);
+    Report(_port, report,
+           status >= 0 ? std::string("other allowed") : "other refused " + std::to_string(static_cast<std::uint32_t>(status)));
+    if (status >= 0)
+      CloseHandle(other);
+  }
+  Report(_port, report, "done");
+  return AwaitClose(_port, report);
+}
+
 /// Everything a confined process must not reach, each tried once and reported as "<what> <outcome>". The lines after
 /// the first name a file the account can read, the account's profile folder, the suite's process, and the folder of
 /// the probe's own AppContainer profile.
@@ -655,6 +725,8 @@ int Run()
     return OpenByName(port, lines[1]);
   if (mode == "storage" && hasChannel && lines.size() > 1)
     return Storage(port, lines[1]);
+  if (mode == "named" && hasChannel && lines.size() > 1)
+    return Named(port, lines);
   if (mode == "confinement" && hasChannel)
     return Confinement(port, lines);
   return MISUSED_STATUS;

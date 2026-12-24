@@ -104,7 +104,7 @@ Platform::ChannelPair CreatePair(Platform::Port& _port)
 }
 
 Platform::ProcessId StartProbe(Platform::Port& _port, std::string_view _startup, std::span<const Platform::ChannelId> _channels,
-                               bool _receivesChannels = false, bool _network = false)
+                               bool _receivesChannels = false, bool _network = false, std::uint32_t _place = 0)
 {
   Platform::ProcessStart start{};
   start.program = PROBE;
@@ -112,6 +112,7 @@ Platform::ProcessId StartProbe(Platform::Port& _port, std::string_view _startup,
   start.startupBytes = Bytes(_startup);
   start.grants.receivesChannels = _receivesChannels;
   start.grants.network = _network;
+  start.place = _place;
   const auto started = _port.StartProcess(start);
   if (!started)
     Assert::Fail(std::format(L"StartProcess failed with fault {}", static_cast<std::uint32_t>(started.error())).c_str());
@@ -380,6 +381,121 @@ public:
                      (L"what the probe was answered: " + name + L" " + std::wstring(outcomes[what].begin(), outcomes[what].end())).c_str());
     }
   }
+
+  /// What two processes in one container find of each other, without which the two tests after this one would say nothing.
+  PROBE_TEST_METHOD(ProcessesInOneContainerShareTheirNames)
+  {
+    auto port = OpenLauncher();
+    const NamedProbe first(*port, 0);
+    first.Expect("made");
+    const NamedProbe second(*port, 0);
+    second.Expect("found");
+  }
+
+  PROBE_TEST_METHOD(ProcessesInTwoPlacesShareNothing)
+  {
+    auto port = OpenLauncher();
+    const NamedProbe first(*port, 1);
+    first.Expect("made");
+    const std::string names = first.Names();
+    const NamedProbe second(*port, 2, {names, names + ".shared"});
+    second.Expect("made");
+    Assert::AreNotEqual(names, second.Names());
+    Assert::AreEqual("refused " + std::to_string(0xC000'0022u), second.Others().front(), L"what one that isn't broken holds");
+    // Two that help each other: whoever makes an object says who may open it. ADR-142 promises nothing here, so what
+    // Windows answers is written down and not asserted.
+    Logger::WriteMessage(("an object that everybody may open, from another place: " + second.Others().back() + "\n").c_str());
+  }
+
+  PROBE_TEST_METHOD(APlaceIsUsedAgainAndNothingIsLeftInIt)
+  {
+    auto port = OpenLauncher();
+    std::string names;
+    for (int round = 0; round < 3; ++round)
+    {
+      NamedProbe probe(*port, Platform::PROCESS_PLACE_MAX);
+      probe.Expect("made");
+      Assert::IsTrue(round == 0 || probe.Names() == names, L"a place keeps its container");
+      names = probe.Names();
+      // One that is taken is given to nobody, and not only while the launcher keeps count.
+      Platform::ProcessStart start{};
+      start.program = PROBE;
+      start.place = Platform::PROCESS_PLACE_MAX;
+      Assert::AreEqual(static_cast<std::uint32_t>(Platform::PortFault::Invalid),
+                       static_cast<std::uint32_t>(port->StartProcess(start).error()));
+      probe.Stop();
+    }
+    Platform::ProcessStart beyond{};
+    beyond.program = PROBE;
+    beyond.place = Platform::PROCESS_PLACE_MAX + 1;
+    Assert::AreEqual(static_cast<std::uint32_t>(Platform::PortFault::Invalid),
+                     static_cast<std::uint32_t>(port->StartProcess(beyond).error()));
+  }
+
+private:
+  /// A probe in a place that made its two objects and tried what it was given, and stays until it is stopped.
+  class NamedProbe
+  {
+  public:
+    NamedProbe(Platform::Port& _port, std::uint32_t _place, const std::vector<std::string>& _others = {})
+      : m_port(_port)
+    {
+      std::string startup = "named\nPortProbeName";
+      for (const std::string& other : _others)
+        startup += "\n" + other;
+      const auto pair = CreatePair(m_port);
+      const std::array handed{pair.second};
+      m_process = StartProbe(m_port, startup, handed, false, false, _place);
+      Heard heard;
+      WaitUntil(m_port, heard,
+                [&]
+                {
+                  m_reports = heard.messages[pair.first];
+                  return (!m_reports.empty() && m_reports.back() == "done") || heard.ended.contains(m_process);
+                });
+      for (const std::string& report : m_reports)
+        Logger::WriteMessage(("PortProbe: " + report + "\n").c_str());
+      Assert::IsFalse(heard.ended.contains(m_process), L"the probe ended");
+    }
+
+    void Expect(std::string_view _outcome) const
+    {
+      Assert::AreEqual(std::string(_outcome), After("own").front());
+      Assert::AreEqual(std::string(_outcome), After("shared").front());
+    }
+    /// The path of the object it made, as any process may ask the kernel for it.
+    [[nodiscard]] std::string Names() const
+    {
+      DWORD session = 0;
+      Assert::IsTrue(ProcessIdToSessionId(GetCurrentProcessId(), &session) != FALSE);
+      return std::format("\\Sessions\\{}\\{}\\PortProbeName", session, After("space").front());
+    }
+    [[nodiscard]] std::vector<std::string> Others() const
+    {
+      return After("other");
+    }
+    void Stop()
+    {
+      m_port.StopProcess(m_process);
+      Heard heard;
+      WaitUntil(m_port, heard, [&] { return heard.ended.contains(m_process); });
+    }
+
+  private:
+    [[nodiscard]] std::vector<std::string> After(std::string_view _what) const
+    {
+      std::vector<std::string> found;
+      for (const std::string& report : m_reports)
+        if (report.starts_with(std::string(_what) + " "))
+          found.push_back(report.substr(_what.size() + 1));
+      Assert::IsFalse(found.empty(), std::wstring(_what.begin(), _what.end()).c_str());
+      return found;
+    }
+
+    Platform::Port& m_port;
+    Platform::ProcessId m_process{};
+    std::vector<std::string> m_reports;
+  };
 };
 
 } // namespace Neuron::PlatformTests

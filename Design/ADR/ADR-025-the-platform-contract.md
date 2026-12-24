@@ -134,8 +134,9 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   file, no socket and no name for anything. They could still signal each other through named
   objects in their shared namespace. Apps are trusted for now
   ([Identity.md](../Identity.md#trust-and-threats)), so that is accepted and written down here. A
-  profile for each instance is the answer if it ever is not. *(That is decided in
-  [ADR-142](ADR-142-bringing-in-an-app.md), for when a stranger's app can come in, and not built.)*
+  profile for each instance is the answer if it ever is not. *(Changed by
+  [ADR-142](ADR-142-bringing-in-an-app.md), before a stranger's app can come in: each instance that runs has a profile of
+  its own, from 256 that are used again.)*
 - **How a process learns its start.** The launcher passes each process a start-up record through
   an inherited pipe that is private to the port. The record holds the handles of its channels, the
   port's own fields (for the object store, the store directory, which comes with the storage row)

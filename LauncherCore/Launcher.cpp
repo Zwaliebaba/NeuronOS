@@ -556,14 +556,16 @@ Encoding::LauncherAnswer Launcher::Carry(const Encoding::LaunchInstance& _start)
   {
     return LauncherAnswer::NotStarted;
   }
-  const auto process =
-    m_port.StartProcess({.program = m_plan.instanceProgram, .channels = {&pair->first, 1}, .startupBytes = {}, .grants = {}});
+  const std::uint32_t place = FreePlace();
+  const auto process = m_port.StartProcess(
+    {.program = m_plan.instanceProgram, .channels = {&pair->first, 1}, .startupBytes = {}, .grants = {}, .place = place});
   if (!process)
   {
     CloseAll({pair->first, pair->second});
     return LauncherAnswer::NotStarted;
   }
   Instance& instance = m_instances[*process];
+  instance.place = place;
   if (!m_port.HandChannel(pair->second, *runtime, _start.instance))
   {
     m_port.CloseChannel(pair->second);
@@ -583,6 +585,16 @@ Encoding::LauncherAnswer Launcher::Carry(const Encoding::EndInstance& _stop) noe
   }
   m_port.StopProcess(found->first);
   return Encoding::LauncherAnswer::Done;
+}
+
+std::uint32_t Launcher::FreePlace() const noexcept
+{
+  std::array<bool, INSTANCE_COUNT_MAX> isTaken{};
+  for (const auto& [process, instance] : m_instances)
+  {
+    isTaken[instance.place - 1] = true;
+  }
+  return static_cast<std::uint32_t>(std::ranges::find(isTaken, false) - isTaken.begin()) + 1;
 }
 
 void Launcher::ReportEndedInstances() noexcept
