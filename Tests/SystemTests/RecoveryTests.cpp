@@ -18,6 +18,7 @@
 #include "Encoding/Keys.h"
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/OwnerRequest.h"
+#include "Encoding/RecoveryKeyLocks.h"
 #include "Encoding/RuntimeBrokerCalls.h"
 #include "Encoding/StoreRecord.h"
 #include "Ipc/ChannelLink.h"
@@ -865,6 +866,51 @@ public:
     {
       homes.Fail(std::format("the heir's write after change {} of the center was refused: outcome {}, detail {}", lastWriteNumber,
                              static_cast<unsigned>(written.outcome), written.detail));
+    }
+
+    // The app's content was encrypted for the two devices that are lost, and for the recovery key. Its private half
+    // came back locked: the new device opens nothing with it until the person gives the secret of a root key.
+    Assert::IsTrue(homes.KeptAt(At::Newcomer, Encoding::KEPT_RECOVERY_KEY_LOCKS).has_value(), L"the locked recovery key did not come back");
+    const Encoding::FindEpoch find{.object = Fixture().names.app, .epoch = Fixture().names.appEpoch};
+    if (homes.AskAsRuntime(At::Newcomer, find).outcome == PCode::Outcome::Done)
+    {
+      homes.Fail("the new device opened what was encrypted for the lost devices without the recovery key");
+    }
+    const auto secretOf = [](std::string_view _purpose)
+    {
+      const Hash256 secret = FixtureCore::FixtureSecret(FIXTURE_SEED, _purpose);
+      return Bytes(secret.begin(), secret.end());
+    };
+    Encoding::AskUnlockRecoveryKey unlock{
+      .rootKey = *rootKey, .kind = Encoding::LockSecretKind::StandIn, .secret = secretOf(FixtureCore::LOCK_SECRET_OF_ROOT_KEY_TWO)};
+    if (homes.Ask(At::Newcomer, unlock).outcome == PCode::Outcome::Done)
+    {
+      homes.Fail("the secret of the other root key opened the lock");
+    }
+    unlock.secret = secretOf(FixtureCore::LOCK_SECRET_OF_ROOT_KEY_ONE);
+    if (!homes.Done<Encoding::RecoveryKeyState>(At::Newcomer, unlock).isOpen)
+    {
+      homes.Fail("the recovery key did not open");
+    }
+    const Encoding::RuntimeToBrokerAnswer found = homes.AskAsRuntime(At::Newcomer, find);
+    const auto* epoch =
+      found.outcome == PCode::Outcome::Done && found.results ? std::get_if<Encoding::EpochFound>(&*found.results) : nullptr;
+    if (epoch == nullptr)
+    {
+      homes.Fail(std::format("the recovery key did not open the app's epoch: outcome {}, detail {}", static_cast<unsigned>(found.outcome),
+                             found.detail));
+    }
+    const Hash256 appKey = FixtureCore::FixtureSecret(FIXTURE_SEED, "app epoch key");
+    Assert::IsTrue(std::ranges::equal(epoch->key, appKey), L"the epoch opened with another key");
+
+    // The device wrapped the key for itself. Shut again, the recovery key is not needed for this epoch any more.
+    static_cast<void>(homes.Done<Encoding::RecoveryKeyState>(At::Newcomer, Encoding::AskForgetRecoveryKey{}));
+    homes.Stop(At::Newcomer);
+    homes.Launch(At::Newcomer);
+    Assert::IsFalse(homes.Done<Encoding::RecoveryKeyState>(At::Newcomer, Encoding::AskRecoveryKeyState{}).isOpen);
+    if (homes.AskAsRuntime(At::Newcomer, find).outcome != PCode::Outcome::Done)
+    {
+      homes.Fail("the epoch did not open with the device's own key after a start");
     }
   }
 

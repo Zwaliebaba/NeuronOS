@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Build/UnoptimizedCrypto.props
+
+  Crypto is built optimized in Debug and Asan (ADR-141). This turns that off for one build, so that CI can run CryptoTests
+  under AddressSanitizer on the code as it was written as well:
+
+    msbuild NeuronCore.slnx /t:Tests\CryptoTests /p:Configuration=Asan /p:Platform=x64
+            /p:ForceImportAfterCppTargets=<the full path of this file>
+
+  Microsoft.Cpp.targets imports the file that property names after everything a project says, so what is set here
+  wins. No project imports it, and nothing else uses it.
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <Optimization>Disabled</Optimization>
+    </ClCompile>
+  </ItemDefinitionGroup>
+</Project>

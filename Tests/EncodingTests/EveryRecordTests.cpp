@@ -29,6 +29,7 @@
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
+#include "Encoding/RecoveryKeyLocks.h"
 #include "Encoding/RecoveryNote.h"
 #include "Encoding/ServedMachines.h"
 #include "Encoding/SessionCertificate.h"
@@ -117,6 +118,7 @@ constexpr RoundTrip BACKUP_QUESTION = ReadAndWrite<Encoding::ReadBackupQuestion,
 constexpr RoundTrip BACKUP_ANSWER = ReadAndWrite<Encoding::ReadBackupAnswer, Encoding::WriteBackupAnswer>;
 constexpr RoundTrip BACKUP_BOOK = ReadAndWrite<Encoding::ReadBackupBook, Encoding::WriteBackupBook>;
 constexpr RoundTrip RECOVERY_NOTE = ReadAndWrite<Encoding::ReadRecoveryNote, Encoding::WriteRecoveryNote>;
+constexpr RoundTrip RECOVERY_KEY_LOCKS = ReadAndWrite<Encoding::ReadRecoveryKeyLocks, Encoding::WriteRecoveryKeyLocks>;
 
 constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_INCEPTION, KEY_EVENT},
@@ -220,6 +222,10 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_ITEM_PIECE, STORED},
   Sample{SAMPLE_COMMIT_OF_EACH_KIND, STORED},
   Sample{SAMPLE_COMMIT_OF_A_DROP, STORED},
+  Sample{SAMPLE_COMMIT_OF_A_COPY_BEGUN, STORED},
+  Sample{SAMPLE_COMMIT_OF_A_COPY_WHOLE, STORED},
+  Sample{SAMPLE_COMMIT_OF_KEPT_SIGNATURES, STORED},
+  Sample{SAMPLE_COMMIT_OF_FORGOTTEN_INTENTS, STORED},
   Sample{SAMPLE_OWN_APP, APP},
   Sample{SAMPLE_FOREIGN_APP, APP},
   Sample{SAMPLE_OWN_PUBLICATION, PUBLICATION},
@@ -293,6 +299,13 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_RECOVERY_BEGUN, BACKUP_RESULT},
   Sample{SAMPLE_RECOVERY_STATE_SHOWN, BACKUP_RESULT},
   Sample{SAMPLE_NOTE_OF_A_RECOVERY, RECOVERY_NOTE},
+  Sample{SAMPLE_LOCKS_OF_TWO_ROOT_KEYS, RECOVERY_KEY_LOCKS},
+  Sample{SAMPLE_NO_LOCKS, RECOVERY_KEY_LOCKS},
+  Sample{SAMPLE_ASK_RECOVERY_KEY_STATE, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_UNLOCK_RECOVERY_KEY, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_LOCK_RECOVERY_KEY, BACKUP_REQUEST},
+  Sample{SAMPLE_ASK_FORGET_RECOVERY_KEY, BACKUP_REQUEST},
+  Sample{SAMPLE_RECOVERY_KEY_STATE_SHOWN, BACKUP_RESULT},
   Sample{SAMPLE_HOSTING_ON_A_NODE, ReadAndWrite<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>},
   Sample{SAMPLE_ALLOW_HOSTING, APPROVAL},
   Sample{SAMPLE_MARK_NOT_SENSITIVE, APPROVAL},

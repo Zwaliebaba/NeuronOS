@@ -14,6 +14,7 @@
 #pragma once
 
 #include "BrokerCore/Backup.h"
+#include "BrokerCore/RecoveryKey.h"
 #include "BrokerCore/Restoring.h"
 #include "BrokerCore/CallReceiving.h"
 #include "BrokerCore/CallSending.h"
@@ -90,6 +91,7 @@ private:
     PairingDesk pairing;
     Backup backup;
     Restoring restoring;
+    RecoveryKey recoveryKey;
     LiftCarrier lifts;
     TaskDecisions tasks;
   };

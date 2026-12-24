@@ -22,6 +22,7 @@
     <ClCompile Include="PairingTests.cpp" />
     <ClCompile Include="ReviewTests.cpp" />
     <ClCompile Include="ReceivedCallTests.cpp" />
+    <ClCompile Include="RecoveryKeyTests.cpp" />
     <ClCompile Include="ServiceTests.cpp" />
     <ClCompile Include="SessionProofsTests.cpp" />
     <ClCompile Include="SyncScopeTests.cpp" />

@@ -39,6 +39,7 @@
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
+#include "Encoding/RecoveryKeyLocks.h"
 #include "Encoding/RecoveryNote.h"
 #include "Encoding/ServedMachines.h"
 #include "Encoding/SessionCertificate.h"
@@ -109,7 +110,7 @@ void CheckSecurityKeySignature(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 70> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
+constexpr std::array<Check, 71> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
                                        CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
                                        CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
                                        CheckRecord<Encoding::ReadHostingDecision, Encoding::WriteHostingDecision>,
@@ -172,6 +173,7 @@ constexpr std::array<Check, 70> CHECKS{CheckRecord<Encoding::ReadKeyEvent, Encod
                                        CheckRecord<Encoding::ReadBackupAnswer, Encoding::WriteBackupAnswer>,
                                        CheckRecord<Encoding::ReadBackupBook, Encoding::WriteBackupBook>,
                                        CheckRecord<Encoding::ReadRecoveryNote, Encoding::WriteRecoveryNote>,
+                                       CheckRecord<Encoding::ReadRecoveryKeyLocks, Encoding::WriteRecoveryKeyLocks>,
                                        CheckRecord<Encoding::ReadEffectOrder, Encoding::WriteEffectOrder>,
                                        CheckRecord<Encoding::ReadExportDecision, Encoding::WriteExportDecision>,
                                        CheckRecord<Encoding::ReadExportPermit, Encoding::WriteExportPermit>,

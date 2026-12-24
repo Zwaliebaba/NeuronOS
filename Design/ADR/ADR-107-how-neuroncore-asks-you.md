@@ -33,7 +33,8 @@ and few people do.
 
 **Every word comes from the bytes that get signed**, read back by the same reader every device uses, and none from whoever
 asked. A record that this build can't say in full is not asked about. **A name of yours stands beside the thing's own
-number, never in its place**: a name is a word that any device of yours can change.
+number, never in its place**: a name is a word that any device of yours can change. How a name is written, so that
+no two look the same, is in [ADR-133](ADR-133-names-that-look-alike.md).
 
 What takes a press and no signature is worded from the request that is then sent.
 

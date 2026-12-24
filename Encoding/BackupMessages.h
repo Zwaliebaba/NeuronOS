@@ -53,7 +53,9 @@ enum class NodeItemKind : std::uint8_t
   KeyGrant = 5,
   Record = 6, // a record of a backup (Encoding/BackupRecords.h): what a device signed, with its signatures
   Head = 7,   // the head of a device's chain of backup manifests, which is what a restore begins with
-  Change = 8  // a change, under the name it has everywhere (Encoding/Change.h)
+  Change = 8, // a change, under the name it has everywhere (Encoding/Change.h)
+  /// The private half of the recovery key, locked (Encoding/RecoveryKeyLocks.h). Only the backup node is sent it.
+  RecoveryKeyLocks = 9
 };
 
 [[nodiscard]] Crypto::HashKind HashKindOf(NodeItemKind _kind) noexcept;

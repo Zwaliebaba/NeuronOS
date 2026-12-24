@@ -58,9 +58,10 @@ enum class HashKind : std::uint32_t
   JournalEntry = 40,
   SpendingTotal = 41,
   MachineSessionCertificate = 42,
-  BackupPermit = 46, // what lets a machine that is no device read a backup (ADR-082)
-  BackupRecord = 47, // something a device signed, as a backup holds it
-  BackupHead = 48    // the head of a device's chain of backup manifests
+  BackupPermit = 46,    // what lets a machine that is no device read a backup (ADR-082)
+  BackupRecord = 47,    // something a device signed, as a backup holds it
+  BackupHead = 48,      // the head of a device's chain of backup manifests
+  RecoveryKeyLocks = 49 // the locked private half of the recovery key, as a storage node names it (ADR-136)
 };
 
 /// The hash of `_bytes` as a thing of kind `_kind`: BLAKE2b with a 32-byte result (ADR-003) over the kind's four

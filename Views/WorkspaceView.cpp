@@ -4,6 +4,7 @@
 
 #include "Drawing/Utf8.h"
 #include "Platform/Input.h"
+#include "Views/NameWords.h"
 #include "WorkspaceCore/Names.h"
 #include "WorkspaceCore/Tasks.h"
 
@@ -422,7 +423,8 @@ std::int32_t WorkspaceView::DrawNaming(ListMaker& _maker, const ShownWorkspace& 
   {
     if (std::ranges::contains(name.targets, _target))
     {
-      old.Add({.control = Control::ClearName, .first = _target, .number = NumberOfText(name.name)}, Filled("Drop “{}”", {name.name}));
+      old.Add({.control = Control::ClearName, .first = _target, .number = NumberOfText(name.name)},
+              Filled("Drop “{}”", {Readable(name.name)}));
     }
   }
   y = old.Below();
@@ -462,9 +464,9 @@ std::int32_t WorkspaceView::DrawTask(ListMaker& _maker, const ShownWorkspace& _w
       const auto line = static_cast<std::int32_t>(index) / count;
       _maker.Begin({.control = Control::Card, .first = _task.task, .number = index + 1},
                    Units(MARGIN + column * (cardWidth + GAP), y + line * (cardHeight + GAP), cardWidth, cardHeight),
-                   Plain(Drawing::Role::Group, _task.goals[index]));
+                   Plain(Drawing::Role::Group, Readable(_task.goals[index])));
       _maker.Fill(Units(0, 0, cardWidth, cardHeight), 10, Palette::CARD);
-      static_cast<void>(_maker.Paragraph(_task.goals[index], CARD_PADDING, CARD_PADDING, cardWidth - 2 * CARD_PADDING, BOLD));
+      static_cast<void>(_maker.Paragraph(Readable(_task.goals[index]), CARD_PADDING, CARD_PADDING, cardWidth - 2 * CARD_PADDING, BOLD));
       _maker.Button({.control = Control::KeepGoal, .first = _task.task, .number = NumberOfText(_task.goals[index])}, "Keep this one",
                     CARD_PADDING, cardHeight - CARD_PADDING - BUTTON_UNITS, ButtonLook::Plain);
       _maker.End();
@@ -650,7 +652,7 @@ std::int32_t WorkspaceView::DrawNames(ListMaker& _maker, const ShownWorkspace& _
   {
     if (name.targets.size() == 1)
     {
-      _maker.Line(Filled("“{}”", {name.name}), MARGIN, y, _width / 3 - 8, BOLD);
+      _maker.Line(Filled("“{}”", {Readable(name.name)}), MARGIN, y, _width / 3 - 8, BOLD);
       _maker.Line(wordsOf(name.targets.front()), MARGIN + _width / 3, y + 1, _width - _width / 3, TEXT);
       y += 30;
       continue;
@@ -658,7 +660,7 @@ std::int32_t WorkspaceView::DrawNames(ListMaker& _maker, const ShownWorkspace& _
     // One name for several things, given apart. Side by side, and nothing is chosen for you.
     y += 4;
     y += _maker.Paragraph(Filled("“{}” leads to {} things. It was given on devices that were apart. Which one do you mean?",
-                                 {name.name, std::to_string(name.targets.size())}),
+                                 {Readable(name.name), std::to_string(name.targets.size())}),
                           MARGIN, y, _width, BOLD) +
          8;
     const auto count = static_cast<std::int32_t>(std::min<std::size_t>(name.targets.size(), 3));
