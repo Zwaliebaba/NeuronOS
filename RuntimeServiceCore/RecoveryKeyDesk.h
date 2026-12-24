@@ -30,6 +30,7 @@ public:
     std::function<void(const Encoding::BackupRequest&, OnAnswer)> ask;
     std::function<std::uint64_t()> nowNanoseconds;
     std::function<void()> onChanged;
+    std::function<void()> onKeysFound;          // the broker can open more than before
     std::function<void(std::string, bool)> say; // and whether it is bad
     std::function<void(const Encoding::OwnerAnswer&)> sayRefused;
   };

@@ -1211,6 +1211,15 @@ public:
       said.insert(TextIn(seat.Look()));
     }
     Assert::AreEqual(std::size_t{6}, said.size());
+    // Leaving the second node out is what somebody who blocks it wants, so that is said right there and only there.
+    for (const auto at : {std::optional(Encoding::NodeRole::Backup), std::optional(Encoding::NodeRole::Checkpoint)})
+    {
+      machine.comingBack = Views::ShownComingBack{
+        .stage = RecoveryStage::Failed, .trouble = BackupTrouble::Unreachable, .troubleAt = at, .hasCheckpoint = true};
+      Assert::AreEqual(at == Encoding::NodeRole::Checkpoint, TextIn(seat.Look()).contains("nobody notices when the backup is an old one"));
+      said.insert(TextIn(seat.Look()));
+    }
+    Assert::AreEqual(std::size_t{8}, said.size());
     seat.Press("Look for them");
     Assert::IsTrue(seat.Wanted<Views::ComeBackWish>().asked.backup == first);
 

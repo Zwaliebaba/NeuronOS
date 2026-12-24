@@ -164,6 +164,7 @@ WorkspaceHost::WorkspaceHost(RootKeys* _rootKeys) noexcept
     m_recoveryKey({.ask = [this](const Encoding::BackupRequest& _request, OnBackup _then) { AskBackup(_request, std::move(_then)); },
                    .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
                    .onChanged = [this] { Gather(); },
+                   .onKeysFound = [this] { m_reader.OnKeysFound(); },
                    .say =
                      [this](std::string _words, bool _isBad)
                    {
@@ -2280,8 +2281,13 @@ void WorkspaceHost::AskAboutEvent(const Crypto::Hash256& _rootKey, const std::ve
 
 void WorkspaceHost::LetRead() noexcept
 {
-  if (m_comingBack.Permits().empty())
+  if (m_comingBack.Permits().empty() || !m_keys.IsReady())
   {
+    return;
+  }
+  if (UsableRootKeys().empty())
+  {
+    SayWrong("The storage node names no root key that can be asked here. The node may be at fault, and not your key.");
     return;
   }
   const auto rootKey = RootKeyToSignWith();

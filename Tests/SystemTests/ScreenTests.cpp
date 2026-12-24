@@ -1315,7 +1315,7 @@ public:
     desk.Press(Side::Center, "Its number");
     desk.Type(Side::Center, node.front());
     desk.Press(Side::Center, "Look for them");
-    desk.Await(Side::Center, "it keeps nothing for an identity with the number you typed");
+    desk.Await(Side::Center, "but it keeps nothing for an identity");
     desk.Press(Side::Center, "Back");
     desk.Press(Side::Center, "Come back from a backup");
     desk.Type(Side::Center, identity.front());

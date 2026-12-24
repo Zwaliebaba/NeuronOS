@@ -240,7 +240,8 @@ struct ShownComingBack
 {
   Encoding::RecoveryStage stage = Encoding::RecoveryStage::None;
   Encoding::BackupTrouble trouble = Encoding::BackupTrouble::None;
-  bool hasCheckpoint = false; // a node was named that knows which backup was the latest
+  std::optional<Encoding::NodeRole> troubleAt; // the node that was looked for when it failed
+  bool hasCheckpoint = false;                  // a node was named that knows which backup was the latest
 
   bool operator==(const ShownComingBack&) const = default;
 };

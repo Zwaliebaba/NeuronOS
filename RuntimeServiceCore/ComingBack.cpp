@@ -206,8 +206,10 @@ void ComingBack::Take(const Encoding::RecoveryState& _state) noexcept
     m_permits.clear();
   }
   m_addDevice = _state.stage == RecoveryStage::AwaitingSignature ? _state.addDevice : std::vector<std::uint8_t>{};
-  const Views::ShownComingBack shown{
-    .stage = isOver ? RecoveryStage::Failed : _state.stage, .trouble = _state.trouble, .hasCheckpoint = m_asked.checkpoint.has_value()};
+  const Views::ShownComingBack shown{.stage = isOver ? RecoveryStage::Failed : _state.stage,
+                                     .trouble = _state.trouble,
+                                     .troubleAt = _state.troubleAt,
+                                     .hasCheckpoint = m_asked.checkpoint.has_value()};
   if (m_shown != shown)
   {
     m_shown = shown;

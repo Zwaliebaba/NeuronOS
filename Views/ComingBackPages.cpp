@@ -36,22 +36,38 @@ constexpr std::string_view NO_IDENTITY_NUMBER =
 [[nodiscard]] std::string_view EndWords(const ShownComingBack& _comingBack) noexcept
 {
   using Encoding::BackupTrouble;
+  const bool isAtCheckpoint = _comingBack.troubleAt == Encoding::NodeRole::Checkpoint;
   switch (_comingBack.trouble)
   {
   case BackupTrouble::Unreachable:
-    return _comingBack.hasCheckpoint
-             ? "A storage node did not answer, or did not take the permission. Is it on, and is its address right? If the second node is "
-               "gone for good, leave its two fields empty. Then nobody can say whether the backup is the latest."
-             : "The storage node did not answer, or did not take the permission. Is it on, and is its address right?";
+    if (isAtCheckpoint)
+    {
+      return "The node that knows which backup was the latest did not answer. Is it on, and is its address right?";
+    }
+    if (_comingBack.troubleAt)
+    {
+      return "The node with the backup did not answer. Is it on, and is its address right?";
+    }
+    // It was found, so what failed is the reading. The node named the root keys that were offered to sign with.
+    return "The node with the backup was found, and then gave nothing. It is gone, or it doesn’t take the signature. That need not be your "
+           "security key’s fault: the node itself says which root keys it knows, and one that lies leaves yours out. Look at this "
+           "machine’s "
+           "clock too, and at your other storage node.";
   case BackupTrouble::NotYourNode:
-    return "What answered there is not the node that you wrote down, and it was sent nothing of yours. Either the address or the number is "
-           "of another one, or somebody else answers in its place.";
+    return isAtCheckpoint
+             ? "What answered at the address of the node that knows which backup was the latest is not the one you wrote down. "
+               "Either the address or the number is of another one, or somebody else answers in its place."
+             : "What answered at the address of the node with the backup is not the one you wrote down. Either the address or the "
+               "number is of another one, or somebody else answers in its place.";
   case BackupTrouble::Refused:
-    return "A node with the right number answered, but it keeps nothing for an identity with the number you typed. Look at the identity "
-           "number again.";
+    return isAtCheckpoint
+             ? "The node that knows which backup was the latest keeps nothing for an identity with the number you typed. The other one "
+               "does."
+             : "The node with the backup answered, but it keeps nothing for an identity with the number you typed. Look at the identity "
+               "number again.";
   case BackupTrouble::Damaged:
     return "What the node holds is not the record of your identity, or the security key that signed is none of its root keys. Nothing was "
-           "added.";
+           "added. The node may be at fault, and not the key.";
   case BackupTrouble::StoreFailed:
     return "This machine could not keep what it needs to become your device. Is there room on its disk?";
   case BackupTrouble::None:
@@ -227,6 +243,13 @@ std::int32_t WorkspaceView::DrawComingBack(ListMaker& _maker, const ShownMachine
     return y;
   case RecoveryStage::Failed:
     say(EndWords(comingBack), BAD);
+    if (comingBack.troubleAt == Encoding::NodeRole::Checkpoint)
+    {
+      say("You can go on without it by leaving its two fields empty. But then nobody notices when the backup is an old one, and whoever "
+          "keeps "
+          "this machine from reaching that node may want just that. Do it only if you know why it doesn’t answer.",
+          TEXT);
+    }
     break;
   case RecoveryStage::None:
     break;

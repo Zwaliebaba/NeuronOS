@@ -67,6 +67,8 @@ public:
   void OnObjectChanged(const Crypto::Hash256& _object) noexcept;
   /// The broker sees your identity another way, so any verdict may be another.
   void OnViewChanged() noexcept;
+  /// The broker can open more than before, as after the recovery key was opened: what had no key is asked for again.
+  void OnKeysFound() noexcept;
 
   /// Makes the edit over what is known then, and says what became of it. Done also where it changed nothing.
   using OnWritten = std::function<void(PCode::Outcome, std::uint32_t)>;
@@ -87,6 +89,7 @@ private:
     std::size_t readChunks = 0;
     Encoding::ChangeVerdict verdict = Encoding::ChangeVerdict::NotYet;
     bool isUnreadable = false;
+    bool hasNoKey = false;  // it is that because this device had no key of its epoch
     bool isMissing = false; // until something else is heard of the object
   };
   struct PendingWrite
