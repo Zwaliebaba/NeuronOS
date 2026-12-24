@@ -1,6 +1,6 @@
 # The build plan
 
-**As of:** 2026-12-24, with `main` at `81a5d71`. It was first written on 2026-12-22 against commit
+**As of:** 2026-12-24, with `main` at `d7cb4cf`. It was first written on 2026-12-22 against commit
 `50aa0f1`, and packages were added since. This document says in what order the rest
 of the design is built, what can be built at the same time, and what finishes each piece. It decides
 nothing about what NeuronCore is: where it and a design document differ, the design document is
@@ -29,18 +29,18 @@ The work passes three milestones:
 
 ## Where it stands
 
-**M1 was reached on 2026-12-22.** M2 waits for the owner's run on two machines and for the pull requests
-that it needs. A row in the tables below says what was so when its package was planned, so *today* there
+**M1 was reached on 2026-12-22.** Everything M2 needs is on `main`, and it waits for
+the owner's run on two machines. A row in the tables below says what was so when its package was planned, so *today* there
 is that day. This table is what counts:
 
 | State on 2026-12-24 | Packages |
 |---|---|
-| On `main`, whole | P01 to P22, P27, P32 to P35, P39, P40, P42 to P45, P48, P51, P55 |
-| On `main` in part | P24, without pinning from the runtime. P25, without the recovery key. P26, not yet run by the owner on two machines. P36, its signature format alone. P37, its first part. P41, without the runtime's half, so nothing is forgotten yet. P46, without joining between whole installations |
-| In an open pull request | The recovery key of P25. P28, with the first step of P31. The backup page of P50. The decision of P57 (ADR-142) |
-| Built, and waiting for its place | P23, P53, P56, and the rest of P46 |
+| On `main`, whole | P01 to P22, P25, P27, P32 to P35, P39, P40, P42 to P45, P48, P51, P55, P59 |
+| On `main` in part | P24, without pinning from the runtime. P26, not yet run by the owner on two machines. P36, its signature format alone. P37, its first part. P41, without the runtime's half, so nothing is forgotten yet. P46, without joining between whole installations. P57, its decision (ADR-142) and a test of the door it rests on |
+| In an open pull request | P28, with the first step of P31. The backup page of P50. P56, with the rest of P46 |
+| Built, and waiting for its place | P23, P53 |
 | Begun | P36, on hardware. P49, of which only the counting of days is built. The decision of P58 (ADR-131) |
-| Not begun | P29, P30, P31's second step, P38, P47, P52, P54, P59 |
+| Not begun | P29, P30, P31's second step, P38, P47, P52, P54 |
 
 [Status.md](Status.md) says what is built, part by part.
 
