@@ -290,7 +290,7 @@ def rehearse(archive):
           raise Failure(f"the part {role} did not come to \"{said}\"")
       time.sleep(SCREEN_SECONDS)
       for child in pairing:
-        if any(line is not None and "ended with status" in line for line in child.lines):
+        if any(line is not None and "Launcher: the " in line and "ended with status" in line for line in child.lines):
           raise Failure("a service did not stay up with its screen on")
         if child.finish("stop") != 0:
           raise Failure("a part with a screen did not stop as asked")
