@@ -141,7 +141,9 @@ On Linux with g++ 13, on simulated machines (`Tests/BrokerCoreTests/EffectsTests
 
 ## Limits
 
-- **The journal is serial.** A destination that is slow holds up every other effect of that task on that device.
+- **The journal is serial for each task.** A destination that is slow holds up every other effect of that task on that
+  device. It holds up nothing else since P30: not another task, and not what a person decides, approves, ends or asks
+  about this one. At most 48 of the 64 places for requests are for effects, so that ending a decision finds one.
 - **Entries are never forgotten.** The journal grows with every intent; forgetting is P41's.
 - **What an effect was is only on the deciding device.** Other devices see that an intent was taken, not its order.
   The audit trail is P29's.

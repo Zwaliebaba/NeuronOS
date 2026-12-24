@@ -37,7 +37,7 @@ the hash of all its bytes, so the inputs are in it.
 | That the component ran and gave this result | only under *Yours*, by running it again | the result is right |
 
 If one of the first four fails, there is no evidence. The answer to a question that only sent data is then *not
-trusted* with detail 274. The answer to an effect is *needs checking* with that detail, because the effect may have
+trusted* with detail 82. The answer to an effect is *needs checking* with that detail, because the effect may have
 happened: a bad signature undoes no booking.
 
 ### The three policies
@@ -53,8 +53,8 @@ in the sending device's broker, before anything of the result reaches the runtim
 
 **The policy that a call has when nobody chose one is *Yours*.** The result is refused whether a check failed or could
 not be made: a device that has no room to run the component again doesn't return the result unchecked. Both are *not
-trusted*. The detail is 275 where the check gave something else, or the component can give no result that can be
-checked, and 274 where no check could be made, which may go better later.
+trusted*. The detail is 83 where the check gave something else, or the component can give no result that can be
+checked, and 82 where no check could be made, which may go better later.
 
 **A policy that no answer could meet is refused before anything is sent**: *Attested* always, and *Yours* for a
 destination that runs no component. Otherwise the data would have left for nothing.
@@ -90,7 +90,7 @@ The runtime starts an instance for it, as confined as any app's, and says whethe
 **A recorded answer is the machine's word, and running again can't test it.** A machine that may answer a component's
 question about the time can choose the time that gives the result it wants. So the caller says beforehand which
 interfaces the machine may answer, and has listed none unless it says so. A record with an answer for any other
-interface is refused before anything runs. **A result that rests on such an answer comes back with detail 277**, under
+interface is refused before anything runs. **A result that rests on such an answer comes back with detail 85**, under
 *Yours* too, so that a caller can tell it from one that rests on the inputs alone.
 
 ### A result is a proposal
@@ -120,5 +120,5 @@ See the end of [ADR-093](ADR-093-machines-that-are-not-yours.md#what-was-tested)
 - **Handing the runtime the result with a mark "not checked yet".** Then a mistake in the runtime returns what
   AGENTS.md R22 says is never returned. The broker holds the result back until the check is done.
 - **Refusing every component that calls out.** It is stricter, and leaves the recorded answers of Execution.md
-  without a use. The list of interfaces and detail 277 keep the choice with the caller, and visible.
+  without a use. The list of interfaces and detail 85 keep the choice with the caller, and visible.
 - **Two machines that must agree.** They may belong to one owner. It can be added as a policy of its own.

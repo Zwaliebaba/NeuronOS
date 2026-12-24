@@ -43,7 +43,8 @@ enum class KeyPresence : std::uint8_t
 [[nodiscard]] SignatureVerdict CheckApproverSignature(const Encoding::KeyGroup& _rootKey, const Crypto::Hash256& _approval,
                                                       const Encoding::GroupSignature& _signature) noexcept;
 
-/// An approval ends when the root key that gave it is removed. While the identity is contested no root key speaks for you, and none of its approvals counts until that is settled.
+/// An approval ends when the root key that gave it is removed. While the identity is contested no root key speaks for
+/// you, and none of its approvals counts until that is settled.
 [[nodiscard]] bool IsApproverInForce(const Rules::JudgedLog& _log, const Crypto::Hash256& _rootKey) noexcept;
 
 } // namespace Neuron::BrokerCore

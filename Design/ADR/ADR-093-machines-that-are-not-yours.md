@@ -66,7 +66,7 @@ whoever may write the task could widen it.
 leave: a permit names only regions that decision and limit both allow. The sending device, at the moment of sending,
 by what it knows itself. And placement, which gets the regions with the work and rules out every machine that is not
 known to be in one of them. **The first two are the protection, and placement is a plan**
-([ADR-094](ADR-094-how-placement-chooses-and-says-why.md)). The detail is 276.
+([ADR-094](ADR-094-how-placement-chooses-and-says-why.md)). The detail is 84.
 
 The limit is about what leaves your devices. Your own devices, and a node that hosts for the task, go on syncing it.
 
@@ -91,6 +91,10 @@ These are [ADR-116](ADR-116-looking-an-outcome-up.md)'s three answers:
 
 **An intent that is repeated is looked up too**, when its entry ended with an unknown outcome. It isn't sent again.
 If the machine can't say, the caller gets the outcome that was kept.
+
+**An intent that is sent again after a crash may have been carried out the first time.** So when the second sending comes
+back with an outcome that says nothing happened, *unreachable* or *busy* for instance, that isn't believed. The outcome is
+looked up, and where that settles nothing it is *needs checking* and the reservation stays.
 
 **A lookup sends the intent's name, its end and the interface**, and no field of any object. It is still refused for a
 task that is sensitive now, as everything to the outside is.
@@ -127,21 +131,23 @@ region or its answer. It opens no socket. The tests put it behind a session on s
 On Linux (g++, optimized), on the simulated platform, with the mock behind a real session. The numbers are those of the
 change that brought this in.
 
-- **`Tests/BrokerCoreTests/OutsideTests`, 20 tests.** Each policy with answers that meet it and answers that don't. The mock
+- **`Tests/BrokerCoreTests/OutsideTests`, 25 tests.** Each policy with answers that meet it and answers that don't. The mock
   lies in every way it has: signature, question, component, region, result, an answer nobody asked for, an answer from
   an interface that was not allowed, an outcome it may not say, more spent than was reserved. It fails in each way
   Failure.md names. Outcomes are looked up with each of the three promises. An effect happens once across retries.
-  Limits to regions arrive in any order, and only the deciding device may give one. A machine that dials in, and another
-  machine at the address, get nothing.
-- **A sensitive task's bytes never reach a mock.** One of these tests takes random steps from six seeds, 40 steps each: it
-  sends, causes effects, looks up, marks tasks sensitive and back, limits regions and lets the mock fail. It searches
-  everything the mock was ever sent for the bytes of a sensitive task, and it checks that enough was sent for the search
-  to mean something.
+  A limit and its lifting count the same in either order, and only the deciding device may give one. A task is marked
+  sensitive at each of 60 moments of a sending: what had not left by then never does. A machine that is away or busy
+  after a crash turns no booking into one that never happened, and a silent one holds up no withdrawal. Four of these
+  tests come from the security review. A machine that dials in, and another machine at the address, get nothing.
+- **A sensitive task's bytes never reach a mock.** One of these tests takes random steps from six seeds, 80 steps each: it
+  sends, causes effects, looks up, limits the task that may send, marks it sensitive, releases it again and lets the
+  mock fail. It searches everything the mock was ever sent for the bytes of a sensitive task, and it checks that enough
+  was sent for the search to mean something.
 - **`Tests/RuntimeServiceCoreTests/ResultCheckTests`, 7 tests**, with the real interpreter. A check turns to no service
   but the launcher and its own instance. A changed result, a call that is not the recorded one, an answer too many, a
   component that runs on past its time, and a fifth check at once are each refused.
-- **`Tests/PlacementCoreTests`**: a machine that is not yours, or not known to be, is ruled out for work that is not known to be
-  free to leave.
+- **`Tests/PlacementCoreTests`**: a machine that is not yours, or not known to be, is ruled out for work that is not known
+  to be free to leave.
 - **Not tested:** two real installations, UDP between them, or Windows beyond CI's run of the same suites. The broker's tests
   and the runtime's check meet only through the message between them: the broker's tests answer it with the
   interpreter in the test's own process.

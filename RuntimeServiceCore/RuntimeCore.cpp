@@ -2085,6 +2085,9 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
   case What::KeptAwait:
   case What::KeptResolve:
   case What::ReadPrograms:
+  case What::CheckLaunch: // HandleCheck
+  case What::CheckStart:
+  case What::CheckEnter:
     return;
   case What::WatchObject:
   case What::WatchHosts:

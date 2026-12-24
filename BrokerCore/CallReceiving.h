@@ -52,11 +52,11 @@ private:
                                                                           const Encoding::PeerCall& _arrived) noexcept;
   [[nodiscard]] std::expected<void, Refusal> Judge(Received& _received) const noexcept;
   void Serve(const std::shared_ptr<Received>& _received) noexcept;
-  /// A call to the object of a task, which no runtime serves: it goes to the task's effects journal (ADR-088).
   /// Whether a call to the object of a task may be served as far as who calls goes. One that asks for something to leave
   /// your devices is privileged: a device that has heard too little of the others lately takes none, and says so before
   /// it says anything about the intent (Design/Identity.md, "When a suspension bites").
   [[nodiscard]] bool IsTaskCallAccepted(const Encoding::CallRecord& _call) const noexcept;
+  /// A call to the object of a task, which no runtime serves: it goes to the task's effects journal (ADR-088).
   void ServeTask(const std::shared_ptr<Received>& _received) noexcept;
   void Finish(const std::shared_ptr<Received>& _received, Encoding::BrokerToRuntimeAnswer&& _answer) noexcept;
   static void Refuse(const OnAnswer& _onAnswer, const Refused& _refused) noexcept;

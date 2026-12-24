@@ -356,6 +356,11 @@ void CallSending::TakeResult(const std::shared_ptr<Sending>& _sending, OutsideAn
 void CallSending::CheckResult(const std::shared_ptr<Sending>& _sending, OutsideAnswer&& _answer) noexcept
 {
   const auto refuse = [this, _sending](Encoding::ServiceDetail _detail) { End(*_sending, PCode::Outcome::NotTrusted, DetailOf(_detail)); };
+  if (!_sending->data)
+  {
+    refuse(Encoding::ServiceDetail::EvidenceFails);
+    return;
+  }
   const std::vector<Encoding::OrderField>& fields = _sending->data->fields;
   const auto terms = fields.size() == Encoding::RUN_FIELD_COUNT
                        ? Encoding::ReadRunTerms(fields[Encoding::RUN_TERMS_FIELD].bytes)

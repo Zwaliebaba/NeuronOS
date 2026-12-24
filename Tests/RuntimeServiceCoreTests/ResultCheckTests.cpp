@@ -259,6 +259,7 @@ private:
           {.target = Runtime::ImportTarget::Provided, .index = given.providedIndex, .interfaceIndex = 0, .tag = given.handle});
       }
       std::vector<Runtime::ProvidedInterface> provided;
+      provided.reserve(start->provided.size());
       for (const Encoding::InstanceProvision& provision : start->provided)
       {
         provided.push_back({.hash = provision.interfaceHash, .messageBytesMax = provision.messageBytesMax});
@@ -456,6 +457,7 @@ public:
   {
     Checker checker;
     std::vector<std::uint64_t> calls;
+    calls.reserve(6);
     for (std::uint64_t number = 0; number < 6; ++number)
     {
       calls.push_back(checker.Ask(checker.Adding(number, 1, number + 1)));
@@ -487,7 +489,11 @@ public:
                                                                      .results = Bytes64(first ^ number)});
                                                   return OutsideMock::ConfinedAnswer{.values = Bytes64(first ^ number)};
                                                 });
-      Assert::IsTrue(ran.has_value());
+      if (!ran)
+      {
+        Assert::Fail(L"the mock ran nothing");
+        return;
+      }
       CheckResult asked{.component = checker.component,
                         .interfaceHash = checker.job,
                         .operation = OutsideMock::ASK,

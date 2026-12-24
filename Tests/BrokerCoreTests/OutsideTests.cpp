@@ -585,10 +585,189 @@ public:
     Assert::AreEqual(std::size_t{1}, abroad.TimesDone(5));
   }
 
+  // ── The attack review ──
+
+  /// The booking was made and the power failed before the answer came. When it is tried again the machine is away, or too
+  /// busy to look. That says nothing about the first time, so nobody may be told that nothing happened.
+  TEST_METHOD(AnEffectThatMayHaveHappenedIsNotSaidToHaveNotHappened)
+  {
+    const Travellers travellers;
+    for (const bool isAway : {true, false})
+    {
+      Abroad abroad(travellers);
+      abroad.entry.lookUp = LookUpPromise::None;
+      abroad.Start();
+      abroad.DecideAll(abroad.Center());
+      OutsideMock::MockMachine& mock = Held(abroad.mock);
+      mock.mishap = Mishap::AnswerLost;
+      abroad.machine.At(0).runtimeAsked.emplace_back(
+        RuntimeAsked{.request = abroad.Booking(Abroad::First(5)), .timeLeftNanoseconds = 20 * SECOND});
+      Assert::IsTrue(abroad.machine.RunUntil([&abroad] { return abroad.TimesDone(5) == 1; }), L"it was not booked");
+      abroad.Restart();
+
+      Stranger& stranger = Held(abroad.machine.around.stranger);
+      if (isAway)
+      {
+        stranger.machineKey = TestKey(96);
+        stranger.isAnotherMachine = true;
+      }
+      else
+      {
+        stranger.answer = [&abroad](const Session::RequestArrived& _arrived)
+        {
+          Encoding::OutsideMachine entry = abroad.entry;
+          OutsideMock::MockMachine busy(entry, [&abroad](const Hash256& _subject) { return abroad.key.Sign(_subject); });
+          busy.mishap = Mishap::Busy;
+          return busy.Answer(_arrived.request, WALL_START);
+        };
+      }
+      const auto answer = abroad.Book(abroad.Again(5));
+      Assert::AreEqual(std::size_t{1}, abroad.TimesDone(5));
+      Assert::IsTrue(PCode::EffectOf(answer.outcome) == PCode::Effect::Unknown,
+                     (Named(isAway ? "away: outcome" : "busy: outcome", static_cast<std::size_t>(answer.outcome)) +
+                      L" says that nothing happened, and it was booked")
+                       .c_str());
+    }
+  }
+
+  /// The details of NeuronCore's services are NeuronCore's own too.
+  TEST_METHOD(AMachineCantSayWhatOnlyNeuronCoreSays)
+  {
+    const Travellers travellers;
+    Computing computing(travellers);
+    Abroad& abroad = computing.abroad;
+    abroad.policy = EvidencePolicy::Signed;
+    for (const ServiceDetail detail :
+         {ServiceDetail::EvidenceFails, ServiceDetail::ResultDiffers, ServiceDetail::RegionNotAllowed, ServiceDetail::AnsweredItself})
+    {
+      const auto answer = abroad.Run(computing.job, TELL, Numbers({PCode::MakeResultWord(Outcome::Rejected, DetailOf(detail))}));
+      Assert::AreNotEqual(DetailOf(detail), answer.detail, L"the machine said it in NeuronCore's words");
+    }
+  }
+
+  /// A machine that says nothing must not keep you from taking back what you let leave.
+  TEST_METHOD(ASilentMachineHoldsUpNoWithdrawal)
+  {
+    const Travellers travellers;
+    Abroad abroad(travellers);
+    abroad.Start();
+    abroad.DecideAll(abroad.Center());
+    Held(abroad.mock).mishap = Mishap::AnswerLost;
+    const RuntimeAsked& booking = abroad.machine.At(0).runtimeAsked.emplace_back(
+      RuntimeAsked{.request = abroad.Booking(Abroad::First(5)), .timeLeftNanoseconds = 10 * Machine::MINUTE});
+    Assert::IsTrue(abroad.machine.RunUntil([&abroad] { return abroad.TimesDone(5) == 1; }), L"it was not booked");
+    const auto ended =
+      abroad.Ask(0, abroad.Call(Encoding::END_DECISION_OPERATION, Bytes(abroad.decision.begin(), abroad.decision.end()), abroad.Center()));
+    Expect(Outcome::Done, 0, ended);
+    // Nor what else is asked of this task, or of another one.
+    const Hash256& center = abroad.house.devices[CENTER].name;
+    for (const Hash256& task : {travellers.open, travellers.secret})
+    {
+      abroad.task = task;
+      Expect(Outcome::Done, 0, abroad.Ask(0, abroad.Call(Encoding::TOTAL_OPERATION, Bytes(center.begin(), center.end()), abroad.Center())));
+    }
+    // Another effect of the task waits its turn, and finds then that the decision has ended.
+    abroad.task = travellers.open;
+    Expect(Outcome::TimedOut, 0, abroad.Book(Abroad::First(6)));
+    Assert::IsTrue(abroad.machine.RunUntil([&booking] { return booking.end.index() != 0; }, 11 * Machine::MINUTE),
+                   L"the booking did not end");
+    Expect(Outcome::Rejected, DetailOf(ServiceDetail::DecisionNeeded), abroad.Book(Abroad::First(7)));
+    Assert::AreEqual(std::size_t{0}, abroad.TimesDone(6) + abroad.TimesDone(7));
+  }
+
+  /// You mark the task sensitive while something of it is on its way out, at every moment there is. Either it had left by
+  /// then, or it never leaves: nothing is refused and sent all the same.
+  TEST_METHOD(WhatIsMarkedSensitiveOnItsWayOutHasLeftOrNeverDoes)
+  {
+    const Travellers travellers;
+    const Bytes field{0x5E, 0xC7, 0xE7, 0x01, 0x9A, 0x3C, 0xD2, 0x88};
+    std::size_t leftCount = 0;
+    std::size_t heldCount = 0;
+    for (const bool isData : {true, false})
+    {
+      for (std::size_t steps = 0; steps < 60; steps += 2)
+      {
+        Abroad abroad(travellers);
+        abroad.Start();
+        abroad.DecideAll(abroad.Center());
+        Encoding::SendCall call = abroad.Booking(Abroad::First(5));
+        Encoding::EffectOrder order = *Encoding::ReadEffectOrder(call.values);
+        order.fields = {{.number = 0, .bytes = field}};
+        if (isData)
+        {
+          order.kind = Encoding::EffectKind::SendData;
+          order.approval.reset();
+          call.purpose = Encoding::ReadPurpose{};
+        }
+        call.values = *Encoding::WriteEffectOrder(order);
+        auto& asked = abroad.machine.At(0).runtimeAsked;
+        RuntimeAsked& sending = asked.emplace_back(RuntimeAsked{.request = call, .timeLeftNanoseconds = 20 * SECOND});
+        std::size_t step = 0;
+        static_cast<void>(abroad.machine.RunUntil([&step, steps] { return ++step > steps; }));
+        abroad.MarkSensitive(travellers.open);
+        Assert::IsTrue(abroad.machine.RunUntil([&sending] { return sending.end.index() != 0; }), L"the call did not end");
+        const auto& received = Held(abroad.mock).Received();
+        const bool hasLeft =
+          std::ranges::any_of(received, [&field](const Bytes& _bytes) { return !std::ranges::search(_bytes, field).empty(); });
+        const Outcome outcome = std::get<Encoding::RuntimeToBrokerAnswer>(sending.end).outcome;
+        Assert::IsTrue(hasLeft == (outcome == Outcome::Done), Named("marked after so many steps", steps).c_str());
+        (hasLeft ? leftCount : heldCount) += 1;
+      }
+    }
+    Assert::IsTrue(leftCount != 0 && heldCount != 0, L"it was marked at one side of the sending only");
+  }
+
+  /// Another device's lift takes no limit away, whatever it names and in whatever order the records come. What a removed
+  /// device lifted is limited again.
+  TEST_METHOD(OnlyWhoDecidesNowLiftsALimit)
+  {
+    const auto limit = [](const Household& _house, std::size_t _signer, const Hash256& _task, std::vector<Encoding::RegionName> _regions,
+                          std::vector<Hash256> _replaces, std::uint8_t _salt)
+    {
+      const bool isLimited = !_regions.empty();
+      return Household::Signed(Encoding::CredentialKind::TaskRegions,
+                               *Encoding::WriteTaskRegions({.task = _task,
+                                                            .signer = _house.devices[_signer].Signer(),
+                                                            .salt = Filled(_salt),
+                                                            .isLimited = isLimited,
+                                                            .regions = std::move(_regions),
+                                                            .replaces = std::move(_replaces)}),
+                               _house.devices[_signer].workingKey);
+    };
+    for (const bool isRemoved : {false, true})
+    {
+      Travellers travellers;
+      const Credential first = limit(travellers.house, CENTER, travellers.open, {Region("eu-two")}, {}, 1);
+      const Credential byOther = limit(travellers.house, LAPTOP, travellers.open, {}, {Encoding::NameOf(first)}, 2);
+      const Credential lift = limit(travellers.house, CENTER, travellers.open, {}, {Encoding::NameOf(first)}, 3);
+      if (isRemoved)
+      {
+        travellers.house.AddRootEvent(
+          Encoding::RemoveDevice{.device = travellers.house.devices[CENTER].name, .cut = {}, .heir = {}, .keeps = {}});
+      }
+      struct Case
+      {
+        std::vector<Credential> held;
+        bool isLimited;
+      };
+      for (const Case& one : {Case{{first, byOther}, true}, Case{{byOther, first}, true}, Case{{lift, first}, isRemoved},
+                              Case{{first, lift, byOther}, isRemoved}})
+      {
+        Abroad abroad(travellers, {LAPTOP});
+        auto& held = abroad.machine.At(0).store.credentials;
+        held.insert(held.end(), one.held.begin(), one.held.end());
+        abroad.Start(false);
+        const auto told = abroad.AskDesk(Encoding::AskTaskRegions{travellers.open});
+        Assert::AreEqual(one.isLimited, std::get<Encoding::TaskRegionsAre>(*Encoding::ReadOutsideResult(told.body)).limit.isLimited);
+      }
+    }
+  }
+
   // ── A sensitive task ──
 
   /// Tries every way out with the bytes of a sensitive task, in an order and with mistakes that chance picks, while the
-  /// other task sends too. Nothing the machine ever received holds them.
+  /// other task sends too, is limited to regions, and becomes sensitive and is released again. While it is sensitive its
+  /// bytes are of the same kind. Nothing the machine ever received holds them.
   TEST_METHOD(BytesOfASensitiveTaskNeverReachSuchAMachine)
   {
     const Travellers travellers;
@@ -596,6 +775,9 @@ public:
     const std::array tasks{travellers.open, travellers.secret};
     const std::array devices{CENTER, LAPTOP};
     std::size_t sent = 0;
+    std::size_t markedCount = 0;
+    std::size_t releasedCount = 0;
+    std::size_t limitedCount = 0;
     for (std::uint64_t seed = 1; seed <= 6; ++seed)
     {
       std::mt19937_64 chance(seed);
@@ -605,8 +787,34 @@ public:
       abroad.DecideAll(abroad.Center());
       const Hash256 openDecision = abroad.decision;
       const Hash256 openApproval = abroad.approval;
-      for (std::size_t step = 0; step != 40; ++step)
+      std::size_t arrived = 0;
+      bool isOpenSensitive = false;
+      bool isOpenElsewhere = false; // whether the task is limited to a region where the machine is not
+      for (std::size_t step = 0; step != 80; ++step)
       {
+        // The laptop is told of neither: it asks the center each time, as one would that is behind.
+        if (pick(isOpenSensitive ? 3 : 10) == 0)
+        {
+          isOpenSensitive = !isOpenSensitive;
+          if (isOpenSensitive)
+          {
+            abroad.MarkSensitive(travellers.open);
+            ++markedCount;
+          }
+          else
+          {
+            abroad.MarkNotSensitive(travellers.open);
+            ++releasedCount;
+          }
+        }
+        if (pick(isOpenElsewhere ? 3 : 12) == 0)
+        {
+          isOpenElsewhere = !isOpenElsewhere;
+          abroad.task = travellers.open;
+          abroad.Limit(isOpenElsewhere ? std::vector<Encoding::RegionName>{Region("eu-two")}
+                                       : std::vector<Encoding::RegionName>{Region("eu-one"), Region("eu-two")});
+          ++limitedCount;
+        }
         const std::size_t place = pick(devices.size());
         const Principal self = DevicePrincipal(abroad.house.devices[devices[place]].name);
         const std::array callers{self, ObjectPrincipal(travellers.worker), ObjectPrincipal(travellers.secretWorker)};
@@ -614,14 +822,14 @@ public:
         const Hash256& target = tasks[pick(tasks.size())];
         const Principal caller = callers[pick(callers.size())];
         const std::optional<Hash256> label = pick(4) == 0 ? std::nullopt : std::optional(tasks[pick(tasks.size())]);
-        const bool isSecret = target == travellers.secret || caller == callers[2] || label == travellers.secret;
+        const bool isSecret = target == travellers.secret || caller == callers[2] || label == travellers.secret || isOpenSensitive;
         const Bytes values = isSecret ? marked : Bytes{1, 2, 3, 4, 5, 6, 7, 8};
         abroad.task = target;
         if (isSecret && pick(3) == 0)
         {
           // Even the decision itself is not to be had.
           Assert::IsFalse(abroad.Decide(Encoding::DECIDE_EXPORT_OPERATION, *Encoding::WriteExportDecision(abroad.Decision())).has_value() &&
-                          target == travellers.secret);
+                          (target == travellers.secret || isOpenSensitive));
         }
         Held(abroad.mock).mishap = pick(6) == 0 ? static_cast<Mishap>(pick(9)) : Mishap::None;
         const bool isData = pick(2) == 0;
@@ -642,7 +850,15 @@ public:
         call.task = label;
         const auto answer = abroad.Ask(place, call);
         sent += answer.outcome == Outcome::Done ? 1U : 0U;
-        Assert::IsFalse(isSecret && answer.outcome == Outcome::Done, Named("step", step).c_str());
+        // What an intent that was carried out earlier came to is said again, and no byte leaves for that.
+        const bool isNew = isData || std::holds_alternative<Encoding::FirstSend>(call.purpose);
+        const std::size_t before = arrived;
+        arrived = Held(abroad.mock).Received().size();
+        Assert::IsFalse(isSecret && isNew && answer.outcome == Outcome::Done && arrived != before, Named("step", step).c_str());
+        Assert::IsFalse(isOpenElsewhere && arrived != before &&
+                          std::ranges::search(Held(abroad.mock).Received().back(), Bytes{1, 2, 3, 4, 5, 6, 7, 8}).begin() !=
+                            Held(abroad.mock).Received().back().end(),
+                        Named("a field left for a region that is not allowed at step", step).c_str());
         for (const Bytes& received : Held(abroad.mock).Received())
         {
           Assert::IsTrue(std::ranges::search(received, marked).empty(), Named("bytes of a sensitive task left at step", step).c_str());
@@ -651,6 +867,7 @@ public:
       Assert::IsFalse(abroad.machine.around.isBroken);
     }
     Assert::IsTrue(sent > 10, (L"only " + std::to_wstring(sent) + L" was sent: next to nothing was sent, so nothing was tried").c_str());
+    Assert::IsTrue(markedCount > 5 && releasedCount > 5 && limitedCount > 5);
   }
 };
 

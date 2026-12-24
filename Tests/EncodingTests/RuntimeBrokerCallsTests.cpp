@@ -112,8 +112,8 @@ public:
   {
     using Answer = Encoding::RuntimeToBrokerAnswer;
     using Encoding::ChangeVerdict;
-    RequireAnswer(SAMPLE_HOSTS_FOUND,
-                  Done<Answer>(Encoding::HostsFound{.hosts = TwoHosts(), .sensitivity = Encoding::TaskSensitivity::Sensitive}));
+    RequireAnswer(SAMPLE_HOSTS_FOUND, Done<Answer>(Encoding::HostsFound{
+                                        .hosts = TwoHosts(), .sensitivity = Encoding::TaskSensitivity::Sensitive, .limit = {}}));
     RequireAnswer(SAMPLE_HOSTS_FOUND_IN_REGIONS,
                   Done<Answer>(Encoding::HostsFound{.hosts = {},
                                                     .sensitivity = Encoding::TaskSensitivity::NotSensitive,
@@ -269,7 +269,7 @@ public:
   {
     for (const std::uint8_t number : {std::uint8_t{0}, std::uint8_t{4}})
     {
-      const Encoding::HostsFound found{.hosts = {}, .sensitivity = static_cast<Encoding::TaskSensitivity>(number)};
+      const Encoding::HostsFound found{.hosts = {}, .sensitivity = static_cast<Encoding::TaskSensitivity>(number), .limit = {}};
       RequireFault(EncodingFault::UnknownNumber, Encoding::WriteRuntimeToBrokerAnswer(Done<Encoding::RuntimeToBrokerAnswer>(found)));
     }
   }
@@ -278,12 +278,12 @@ public:
   {
     std::vector<Encoding::HostCandidate> hosts = TwoHosts();
     hosts[0].nodePlace = Encoding::NodePlace::Rented;
-    RequireFault(EncodingFault::Contradiction,
-                 Encoding::WriteRuntimeToBrokerAnswer(Done<Encoding::RuntimeToBrokerAnswer>(Encoding::HostsFound{.hosts = hosts})));
+    RequireFault(EncodingFault::Contradiction, Encoding::WriteRuntimeToBrokerAnswer(
+                                                 Done<Encoding::RuntimeToBrokerAnswer>(Encoding::HostsFound{.hosts = hosts, .limit = {}})));
     hosts = TwoHosts();
     hosts[1].nodePlace.reset();
-    RequireFault(EncodingFault::Contradiction,
-                 Encoding::WriteRuntimeToBrokerAnswer(Done<Encoding::RuntimeToBrokerAnswer>(Encoding::HostsFound{.hosts = hosts})));
+    RequireFault(EncodingFault::Contradiction, Encoding::WriteRuntimeToBrokerAnswer(
+                                                 Done<Encoding::RuntimeToBrokerAnswer>(Encoding::HostsFound{.hosts = hosts, .limit = {}})));
   }
 
   TEST_METHOD(ACommittedChangeHasAPlace)

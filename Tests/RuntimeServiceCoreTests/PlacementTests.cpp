@@ -346,7 +346,8 @@ public:
     RuntimeServiceCore::EpochKeys keys;
     RuntimeServiceCore::KnownManifests manifests;
     const Encoding::HostsFound found{.hosts = {{.device = EDGE, .nodePlace = std::nullopt, .isThisDevice = true, .isReachable = true},
-                                               {.device = CENTRAL, .nodePlace = std::nullopt}}};
+                                               {.device = CENTRAL, .nodePlace = std::nullopt}},
+                                     .limit = {}};
     const auto planAfter = [&](const Encoding::RuntimeToStoreAnswer* _answer)
     {
       RuntimeServiceCore::PlacementPlan plan(TALLY, found, std::nullopt, keys, manifests);
@@ -379,8 +380,8 @@ public:
     const auto latencyFor = [&](std::optional<std::uint64_t> _written, std::optional<std::uint64_t> _measured)
     {
       const RuntimeServiceCore::PlacementPlan plan(
-        TALLY, {.hosts = {{.device = CENTRAL, .nodePlace = std::nullopt, .latencyMicroseconds = _measured}}}, std::nullopt, keys,
-        manifests);
+        TALLY, {.hosts = {{.device = CENTRAL, .nodePlace = std::nullopt, .latencyMicroseconds = _measured}}, .limit = {}}, std::nullopt,
+        keys, manifests);
       PlacementKnowledge known;
       known.measured[CENTRAL].latencyMicroseconds = _written;
       return plan.Ranking(known).hosts.front().measured.latencyMicroseconds;
@@ -401,12 +402,12 @@ public:
     RuntimeServiceCore::KnownManifests manifests;
     const std::vector<Encoding::HostCandidate> hosts{{.device = CENTRAL, .nodePlace = std::nullopt}};
     const Encoding::RankHosts free =
-      RuntimeServiceCore::PlacementPlan(TALLY, {.hosts = hosts, .sensitivity = {}, .limit = {}}, std::nullopt, keys, manifests).Ranking({});
+      RuntimeServiceCore::PlacementPlan(TALLY, {.hosts = hosts, .limit = {}}, std::nullopt, keys, manifests).Ranking({});
     Assert::IsTrue(free.needs.isRegionLimited == Fact::No && free.needs.regions.empty());
     Assert::IsTrue(free.hosts.front().isYours == Fact::Yes, L"the broker names your devices only");
     const Encoding::RankHosts limited =
-      RuntimeServiceCore::PlacementPlan(TALLY, {.hosts = hosts, .sensitivity = {}, .limit = {.isLimited = true, .regions = {region}}},
-                                        std::nullopt, keys, manifests)
+      RuntimeServiceCore::PlacementPlan(TALLY, {.hosts = hosts, .limit = {.isLimited = true, .regions = {region}}}, std::nullopt, keys,
+                                        manifests)
         .Ranking({});
     Assert::IsTrue(limited.needs.isRegionLimited == Fact::Yes && limited.needs.regions == std::vector<Encoding::RegionName>{region});
   }

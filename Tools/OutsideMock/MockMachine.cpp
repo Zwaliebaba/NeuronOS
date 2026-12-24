@@ -105,9 +105,9 @@ std::optional<std::vector<std::uint8_t>> MockMachine::Answer(std::span<const std
       return std::nullopt;
     }
   }
-  else
+  else if (const auto* looksUp = std::get_if<Encoding::OutsideLookUp>(&question->asked))
   {
-    LookUp(std::get<Encoding::OutsideLookUp>(question->asked).intent, statement);
+    LookUp(looksUp->intent, statement);
   }
   statement.machine = m_name;
   statement.question = Encoding::OutsideQuestionName(asked);
@@ -136,9 +136,16 @@ std::optional<std::vector<std::uint8_t>> MockMachine::Answer(std::span<const std
     bytes->resize(bytes->size() / 2);
     signatures = m_sign(Encoding::OutsideStatementName(*bytes));
   }
-  auto answer = Encoding::WritePeerAnswer(
-    order != nullptr ? Encoding::PeerAnswer{Encoding::OutsideDone{.statement = std::move(*bytes), .signatures = std::move(signatures)}}
-                     : Encoding::PeerAnswer{Encoding::OutsideFound{.statement = std::move(*bytes), .signatures = std::move(signatures)}});
+  Encoding::PeerAnswer said;
+  if (order != nullptr)
+  {
+    said = Encoding::OutsideDone{.statement = std::move(*bytes), .signatures = std::move(signatures)};
+  }
+  else
+  {
+    said = Encoding::OutsideFound{.statement = std::move(*bytes), .signatures = std::move(signatures)};
+  }
+  auto answer = Encoding::WritePeerAnswer(said);
   return answer ? std::optional(std::move(*answer)) : std::nullopt;
 }
 

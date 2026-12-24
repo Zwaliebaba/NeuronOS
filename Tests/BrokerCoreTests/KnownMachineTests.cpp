@@ -115,7 +115,7 @@ struct Empty
     store.brokerValues.clear();
     store.brokerValues[Encoding::KEPT_MACHINE_KEYS] = *Encoding::WriteMachineKeys(KeysOf(own));
     store.brokerValues[Encoding::KEPT_KNOWN_MACHINES] =
-      *Encoding::WriteKnownMachines({.machines = {{.keys = known.Group(), .address = AddressAt(1)}}});
+      *Encoding::WriteKnownMachines({.machines = {{.keys = known.Group(), .address = AddressAt(1)}}, .outside = {}});
     Held(machine.around.stranger).machineKey = _stranger;
     Held(machine.around.stranger).alsoPeers = {MachineNamed(own)};
   }
@@ -309,7 +309,7 @@ public:
     Machine machine(house, {CENTER}, true);
     const TestKey node(91);
     machine.At(0).store.brokerValues[Encoding::KEPT_KNOWN_MACHINES] =
-      *Encoding::WriteKnownMachines({.machines = {{.keys = node.Group(), .address = AddressAt(1)}}});
+      *Encoding::WriteKnownMachines({.machines = {{.keys = node.Group(), .address = AddressAt(1)}}, .outside = {}});
     Held(machine.around.stranger).machineKey = node;
     machine.Start();
     Assert::IsTrue(machine.ReachAsStranger(0), L"a machine known by its key made no session");

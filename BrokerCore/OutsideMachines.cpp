@@ -163,8 +163,16 @@ bool OutsideMachines::Ask(const Encoding::OutsideQuestion& _question, StatementE
   }
   _expected.question = Encoding::OutsideQuestionName(*question);
   const bool isLookUp = std::holds_alternative<Encoding::OutsideLookUp>(_question.asked);
-  auto request = Encoding::WritePeerRequest(isLookUp ? Encoding::PeerRequest{Encoding::OutsideFind{std::move(*question)}}
-                                                     : Encoding::PeerRequest{Encoding::OutsideDo{std::move(*question)}});
+  Encoding::PeerRequest asked;
+  if (isLookUp)
+  {
+    asked = Encoding::OutsideFind{.question = std::move(*question)};
+  }
+  else
+  {
+    asked = Encoding::OutsideDo{.question = std::move(*question)};
+  }
+  auto request = Encoding::WritePeerRequest(asked);
   if (!request)
   {
     return false;

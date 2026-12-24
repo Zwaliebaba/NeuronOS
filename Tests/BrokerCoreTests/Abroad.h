@@ -5,6 +5,7 @@
 
 #include "BrokerCore/ServingParts.h"
 #include "CppUnitTest.h"
+#include "Encoding/TaskRequests.h"
 #include "Encoding/Effect.h"
 #include "Encoding/KnownMachines.h"
 #include "Encoding/OutsideDesk.h"
@@ -337,8 +338,9 @@ struct Abroad
   /// How often the machine really did this one.
   [[nodiscard]] std::size_t TimesDone(std::uint8_t _intent) const
   {
-    const auto deed = mock->Deeds().find(Filled(_intent));
-    return deed == mock->Deeds().end() ? 0 : deed->second.count;
+    const auto& deeds = Held(mock).Deeds();
+    const auto deed = deeds.find(Filled(_intent));
+    return deed == deeds.end() ? 0 : deed->second.count;
   }
 
   // ── The owner's desk ──
@@ -349,6 +351,31 @@ struct Abroad
       *Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Outside, .body = *Encoding::WriteOutsideRequest(_request)});
     const auto answer = machine.Ask(_place, Encoding::OwnerAsks{request});
     return *Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer);
+  }
+  /// Asks the center, where the task is decided, about its sensitivity.
+  Encoding::TaskAnswer AskAboutTask(const Encoding::TaskRequest& _request)
+  {
+    const auto answer = machine.Ask(0, Encoding::OwnerAsks{SaidOfTask(_request)});
+    return *Encoding::ReadTaskAnswer(Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer)->body);
+  }
+  [[nodiscard]] static Bytes SaidOfTask(const Encoding::TaskRequest& _request)
+  {
+    return *Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Tasks, .body = *Encoding::WriteTaskRequest(_request)});
+  }
+  void MarkSensitive(const Hash256& _task)
+  {
+    static_cast<void>(std::get<Encoding::TaskMarkedSensitive>(AskAboutTask(Encoding::MarkSensitive{_task})));
+  }
+  /// By a root key, once more.
+  void MarkNotSensitive(const Hash256& _task)
+  {
+    const TestKey rootKey(1);
+    Bytes given = std::get<Encoding::ApprovalDrafted>(
+                    AskAboutTask(Encoding::DraftApproval{.task = _task, .rootKey = rootKey.Name(), .body = Encoding::MarkNotSensitive{}}))
+                    .approval;
+    Bytes signatures = rootKey.Sign(Crypto::HashOf(Crypto::HashKind::Approval, given));
+    static_cast<void>(std::get<Encoding::ApprovalGiven>(
+      AskAboutTask(Encoding::GiveApproval{.approval = std::move(given), .signatures = std::move(signatures)})));
   }
   void Limit(std::vector<Encoding::RegionName> _regions)
   {
