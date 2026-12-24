@@ -244,9 +244,9 @@ stopped. The same two PowerShell windows, started as administrator, in `TwoMachi
 
 ### What recovery does not do
 
-- **Content that was encrypted for the lost devices alone does not open again.** No build can make the recovery key's
-  private half yet, so a recovery brings the data back and can't open what only the lost devices could. The run above
-  checks that the changes arrived, not that they open.
+- **Content that was encrypted for the lost devices alone does not open again.** A device can unlock the recovery key
+  for that ([ADR-136](ADR/ADR-136-the-locked-recovery-key.md)), and the stand-in doesn't ask it to; a system test does.
+  The run above checks that the changes arrived, not that they open.
 - The new device can't go on in an object that a lost device decided until that device is removed with the new one as
   its heir. These steps don't do that; the system tests do ([ADR-129](ADR/ADR-129-a-link-says-what-kind-of-item-it-is.md)).
 - Coming back while the identity is contested is not built.

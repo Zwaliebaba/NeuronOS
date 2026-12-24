@@ -97,7 +97,7 @@ The center runs alone here, so whatever waits for the edge stays *not yet synced
 |---|---|
 | **Your tasks**, on the left | Type what you want to get done and press *Add*. Open a task to change its goal, mark it finished or sensitive, name what belongs to it, or say which device runs it. A new task is sensitive |
 | **Names** | See every name you gave. A name you gave to two things while your devices were apart is shown with both, until you choose |
-| **Your devices** | See and name your devices, and suspend another one |
+| **Your devices** | See and name your devices, and suspend another one. The card of the device you sit at leads to *Its backup*: how old the last one is, what failed and the storage nodes it goes to. There you can press *Back up now* or stop using a node. The center of these steps has no storage node, and one can't be added on the screen yet |
 
 - **What takes a root key can't be approved yet**: removing a device, ending a suspension, and marking a task not
   sensitive. So **a device you suspend stays suspended, and a task you mark sensitive stays sensitive**, until you
