@@ -17,6 +17,7 @@ namespace Neuron::Crypto
 namespace
 {
 
+constexpr std::string_view MAKING_CLIENT_DATA_START = R"({"type":"webauthn.create","challenge":")";
 constexpr std::string_view SECRET_TEXT = "NeuronCore asks for a secret";
 constexpr std::size_t SECRET_CHALLENGE_BYTES = SECRET_TEXT.size() + SECRET_SALT_BYTES + SECRET_FRESH_BYTES;
 static_assert(SECRET_CHALLENGE_BYTES > HASH256_BYTES);
@@ -26,10 +27,10 @@ void Append(std::vector<std::uint8_t>& _bytes, std::string_view _text)
   _bytes.insert(_bytes.end(), _text.begin(), _text.end());
 }
 
-std::vector<std::uint8_t> ClientData(SecurityKeyPurpose _purpose, std::span<const std::uint8_t> _challenge)
+std::vector<std::uint8_t> ClientData(std::string_view _start, SecurityKeyPurpose _purpose, std::span<const std::uint8_t> _challenge)
 {
   std::vector<std::uint8_t> text;
-  Append(text, CLIENT_DATA_START);
+  Append(text, _start);
   const std::size_t start = text.size();
   text.resize(start + Base64UrlCharacters(_challenge.size()));
   WriteBase64Url(_challenge, std::span(text).subspan(start));
@@ -67,9 +68,14 @@ Hash256 NameHashOf(SecurityKeyPurpose _purpose) noexcept
   return hash;
 }
 
+std::vector<std::uint8_t> MakingClientData(SecurityKeyPurpose _purpose, const Hash256& _owner)
+{
+  return ClientData(MAKING_CLIENT_DATA_START, _purpose, _owner);
+}
+
 std::vector<std::uint8_t> SigningClientData(const Hash256& _hash)
 {
-  return ClientData(SecurityKeyPurpose::Signing, _hash);
+  return ClientData(CLIENT_DATA_START, SecurityKeyPurpose::Signing, _hash);
 }
 
 std::vector<std::uint8_t> SecretClientData(SecurityKeyPurpose _purpose, std::span<const std::uint8_t, SECRET_SALT_BYTES> _salt,
@@ -80,7 +86,7 @@ std::vector<std::uint8_t> SecretClientData(SecurityKeyPurpose _purpose, std::spa
   Append(challenge, SECRET_TEXT);
   challenge.insert(challenge.end(), _salt.begin(), _salt.end());
   challenge.insert(challenge.end(), _fresh.begin(), _fresh.end());
-  return ClientData(_purpose, challenge);
+  return ClientData(CLIENT_DATA_START, _purpose, challenge);
 }
 
 bool VerifySecretAnswer(std::span<const std::uint8_t> _publicKey, SecurityKeyPurpose _purpose,

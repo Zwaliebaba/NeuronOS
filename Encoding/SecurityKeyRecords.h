@@ -69,6 +69,16 @@ struct SecurityKeyAsk
 /// The ask in `_bytes`, which its credentials are views of, or nothing for any other bytes.
 [[nodiscard]] std::optional<SecurityKeyAsk> ReadSecurityKeyAsk(std::span<const std::uint8_t> _bytes) noexcept;
 
+// ── How the process ends ──
+
+/// A security key answered, or said that it holds a credential already. The launcher lets the broker ask again at once after
+/// this, and after anything else only when it has waited (ADR-146).
+inline constexpr std::uint32_t STATUS_SECURITY_KEY_ANSWERED = 0;
+// 1 is what a process ends with that was ended.
+inline constexpr std::uint32_t STATUS_SECURITY_KEY_NOT_ANSWERED = 2;
+inline constexpr std::uint32_t STATUS_SECURITY_KEY_BAD_START = 3;
+inline constexpr std::uint32_t STATUS_SECURITY_KEY_BROKEN_CONTRACT = 4;
+
 // ── The answer ──
 
 enum class SecurityKeyOutcome : std::uint8_t

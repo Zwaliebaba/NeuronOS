@@ -140,8 +140,12 @@ and for `Chip`'s agreed secret. There are three asks:
   it and keeps it from the clipboard. It inherits its channel and nothing else. **This is against accidents and simple
   faults, and is no confinement**: it doesn't stop a program of the account from injecting a library, nor this process
   from having Windows start another one for it, through a scheduled task or COM.
-- **It guards the secret as `Chip` does**: locked in memory, left out of dumps and of Windows's error reports, wiped
-  before it ends.
+- **It guards the secret as far as Windows lets it.** What the key said is kept in memory that is locked and left out of
+  Windows's error reports, and a fault in the process is not reported at all. The record it goes into and the port's copy
+  of that are ordinary memory, for the moment it takes to send them. All three are wiped, and so is what Windows handed
+  over, before Windows frees it. What Windows itself copied on the way is out of our reach.
+- **Its end says whether a key answered**: 0 if one did or said that it holds a credential already, and anything else if
+  not. That is all the launcher learns.
 - **It cancels after two minutes, or when the broker's channel closes, waits a second for Windows's answer, and
   ends.** When it was killed without cancelling, Windows's window was gone within half a second.
 

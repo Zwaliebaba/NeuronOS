@@ -89,6 +89,9 @@ public:
     Assert::IsTrue(Crypto::SigningClientData(SALT) ==
                    BytesOfText(R"({"type":"webauthn.get","challenge":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",)"
                                R"("origin":"https://signing.neuroncore.invalid","crossOrigin":false})"));
+    Assert::IsTrue(Crypto::MakingClientData(SecurityKeyPurpose::RecoverySecret, SALT) ==
+                   BytesOfText(R"({"type":"webauthn.create","challenge":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",)"
+                               R"("origin":"https://recovery.neuroncore.invalid","crossOrigin":false})"));
     Assert::IsTrue(Crypto::SecretClientData(SecurityKeyPurpose::UnlockingSecret, SALT, FRESH) ==
                    BytesOfText(R"({"type":"webauthn.get","challenge":"TmV1cm9uQ29yZSBhc2tzIGZvciBhIHNlY3JldAABAgMEBQYHCAkKCwwNDg8QERIT)"
                                R"(FBUWFxgZGhscHR4f4OHi4-Tl5ufo6err7O3u7_Dx8vP09fb3-Pn6-_z9_v8",)"

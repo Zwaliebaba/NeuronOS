@@ -35,8 +35,9 @@ P36 holds to that as follows.
   approval: a fixed text, by [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md). Once checked, that
   signature is thrown away.
 - **What the key is given is our own hash** of the identity, the recovery key, the root key and the salt (ADR-136).
-  Windows would hash it once more, as the web does, unless it is told not to. P36 fixes one of the two, since a lock
-  made one way doesn't open the other way.
+  Windows would hash it once more, as the web does, unless it is told not to. **It is told not to**: the salt reaches the
+  key as we made it. A browser's extra hash keeps web sites apart from other programs that use the key, and a name of our
+  own does that here. A lock made one way doesn't open the other way, so this never changes after the first real lock.
 - **The secret goes into our own key derivation at once**, and the port wipes its copy and the one Windows gave it.
 - **A version of Windows that can't do this is an error that says so.** The secret needs version 4 of the functions, and
   saying which way the answer came needs version 6. *Which Windows can*, below, says who has them. There is no way back

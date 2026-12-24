@@ -154,11 +154,13 @@
     <ClCompile Include="FrameCopy.cpp" />
     <ClCompile Include="InputQueue.cpp" />
     <ClCompile Include="Port.cpp" />
+    <ClCompile Include="SecurityKey.cpp" />
     <ClCompile Include="StoreLog.cpp" />
     <ClCompile Include="Program.cpp" />
     <ClCompile Include="Windows\UdpSocket.cpp" />
     <ClCompile Include="Windows\UserFunctions.cpp" />
     <ClCompile Include="Windows\WindowsPort.cpp" />
+    <ClCompile Include="Windows\WindowsSecurityKey.cpp" />
     <ClCompile Include="Windows\WindowsStore.cpp" />
     <ClCompile Include="Windows\WindowsStoreFile.cpp" />
     <ClCompile Include="Windows\WindowsWindow.cpp" />
@@ -175,6 +177,7 @@
     <ClInclude Include="Port.h" />
     <ClInclude Include="PortFault.h" />
     <ClInclude Include="ProcessStart.h" />
+    <ClInclude Include="SecurityKey.h" />
     <ClInclude Include="StoreFile.h" />
     <ClInclude Include="StoreLog.h" />
     <ClInclude Include="Program.h" />
@@ -184,6 +187,7 @@
     <ClInclude Include="Windows\UserFunctions.h" />
     <ClInclude Include="Windows\WindowsPort.h" />
     <ClInclude Include="Windows\WindowsSdk.h" />
+    <ClInclude Include="Windows\WindowsSecurityKey.h" />
     <ClInclude Include="Windows\WindowsStore.h" />
     <ClInclude Include="Windows\WindowsStoreFile.h" />
     <ClInclude Include="Windows\WindowsWindow.h" />

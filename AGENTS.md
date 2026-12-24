@@ -203,6 +203,7 @@ Ipc                     ← references Platform, PCode, CoreLibrary: the IPC bet
 │                         Platform, PCode, Crypto, CoreLibrary, and the executable also its own library
 ├── LauncherCore, GateCore, PlacementCore
 ├── ScreenCore          ← and Drawing: the window, and all that is drawn in it (ADR-106)
+├── SecurityKeyCore     ← nothing more: the one process that asks a security key, which no AppContainer holds (ADR-146)
 ├── BrokerCore          ← and Session, Rules, Sync
 ├── ObjectStoreCore     ← and Sync, Rules
 ├── RuntimeServiceCore  ← and Runtime, Merge, Rules, Views, WorkspaceCore, Drawing

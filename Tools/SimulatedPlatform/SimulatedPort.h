@@ -16,6 +16,7 @@
 #include "Tools/SimulatedPlatform/Schedule.h"
 #include "Tools/SimulatedPlatform/SimulatedChannel.h"
 #include "Tools/SimulatedPlatform/SimulatedNetwork.h"
+#include "Tools/SimulatedPlatform/SimulatedSecurityKey.h"
 #include "Tools/SimulatedPlatform/SimulatedStore.h"
 #include "Tools/SimulatedPlatform/SimulatedWindow.h"
 
@@ -109,6 +110,9 @@ public:
   [[nodiscard]] std::expected<void, Platform::PortFault> ShowFrame(Platform::WindowId _window, const Platform::Frame& _frame,
                                                                    const Platform::PixelRectangle& _changed) noexcept override;
   void CloseWindow(Platform::WindowId _window) noexcept override;
+
+  [[nodiscard]] std::expected<void, Platform::PortFault> AskSecurityKey(const Platform::SecurityKeyQuestion& _question) noexcept override;
+  void GiveUpSecurityKey() noexcept override;
 
   [[nodiscard]] std::expected<void, Platform::PortFault> WriteLine(std::string_view _text) noexcept override;
 
@@ -210,6 +214,12 @@ private:
 
   std::shared_ptr<SimulatedWindow> m_window;
   std::uint32_t m_lastWindow = 0;
+
+  /// Ends the question with this, which the process hears of after a while.
+  void ReplySecurityKey(SecurityKeyReply _reply, DelayRange _delay) noexcept;
+
+  std::optional<AskedSecurityKey> m_securityKey;
+  bool m_isSecurityKeyReplied = false;
 
   std::deque<std::string> m_consoleLines;
   std::size_t m_consoleBytes = 0;

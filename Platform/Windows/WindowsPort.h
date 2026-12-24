@@ -15,6 +15,7 @@
 #include "Platform/ProcessStart.h"
 #include "Platform/UdpAddress.h"
 #include "Platform/Windows/UserFunctions.h"
+#include "Platform/Windows/WindowsSecurityKey.h"
 #include "Platform/Windows/WindowsStore.h"
 #include "Platform/Windows/WindowsWindow.h"
 #include "Platform/Windows/WipedBytes.h"
@@ -88,6 +89,9 @@ public:
                                                          const PixelRectangle& _changed) noexcept override;
   void CloseWindow(WindowId _window) noexcept override;
 
+  [[nodiscard]] std::expected<void, PortFault> AskSecurityKey(const SecurityKeyQuestion& _question) noexcept override;
+  void GiveUpSecurityKey() noexcept override;
+
   [[nodiscard]] std::expected<void, PortFault> WriteLine(std::string_view _text) noexcept override;
 
 private:
@@ -158,6 +162,7 @@ private:
     HANDLE process = nullptr;
     HANDLE job = nullptr;
     HANDLE wait = nullptr;
+    HANDLE askingAt = nullptr;    // held so that its number names no other process while this one looks for its window
     std::uint32_t startupEnd = 0; // the launcher's end of the start-up pipe, while channels may still be handed in
   };
 
@@ -247,6 +252,13 @@ private:
   std::unique_ptr<WindowsWindow> m_window;
   std::vector<std::unique_ptr<WindowsWindow>> m_closingWindows;
   std::uint32_t m_lastWindow = 0;
+
+  // Whether this process may ask a security key, and at the window of which process; and the question it has asked, until
+  // the Wait after the one that returned its answer.
+  bool m_asksSecurityKeys = false;
+  DWORD m_askingAt = 0;
+  std::unique_ptr<WindowsSecurityKey> m_securityKey;
+  bool m_isSecurityKeyDelivered = false;
 
   // The console's queue, shared with the writer thread and touched only under m_consoleLock. The writer takes lines
   // from the front, and posts ConsoleWritable to the completion port once a writer that was told Full has room again.

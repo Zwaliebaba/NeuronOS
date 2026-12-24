@@ -36,6 +36,10 @@ enum class SecurityKeyPurpose : std::uint8_t
 inline constexpr std::size_t SECRET_SALT_BYTES = 32;
 inline constexpr std::size_t SECRET_FRESH_BYTES = 32;
 
+/// The client data of a question for a new credential. Its type is another than a signature's, so whatever a key signs over
+/// it is never a signature on anything. `_owner` is the random name of the credential's owner.
+[[nodiscard]] std::vector<std::uint8_t> MakingClientData(SecurityKeyPurpose _purpose, const Hash256& _owner);
+
 /// The client data of a question for a signature on `_hash`: what VerifySecurityKeySignature looks for.
 [[nodiscard]] std::vector<std::uint8_t> SigningClientData(const Hash256& _hash);
 

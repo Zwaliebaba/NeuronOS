@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -32,6 +33,9 @@ struct ProcessGrants
   bool storage = false;          // may open the installation's byte stores: the object store, and nothing else
   bool receivesChannels = false; // may be handed a channel after it started: the runtime and the broker
   bool display = false;          // may open a window, and so see what is typed in it: the screen, and nothing else
+  /// May ask a security key. A platform may let no confined process do that, and Windows doesn't: this one is then confined
+  /// by nothing but what it gives up (ADR-146). It has none of the other grants, and it is SecurityKey, and nothing else.
+  bool securityKeys = false;
 };
 
 /// R8: a public aggregate, so plain fields. Every view must outlive the call it is passed to, and no longer.
@@ -41,6 +45,9 @@ struct ProcessStart
   std::span<const ChannelId> channels;        // handed over in this order and closed in the caller
   std::span<const std::uint8_t> startupBytes; // handed over as they are; the port reads none of them
   ProcessGrants grants;
+  /// For a process granted security keys, and no other: a running process this one started, at whose window the platform
+  /// shows its own when it asks the person.
+  std::optional<ProcessId> askingAt = std::nullopt;
 };
 
 } // namespace Neuron::Platform
