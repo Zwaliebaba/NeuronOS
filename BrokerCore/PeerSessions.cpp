@@ -178,6 +178,11 @@ bool PeerSessions::MayBeOutside(const Crypto::Hash256& _machineKeys) const noexc
   return m_proofs.MayBeOutside(_machineKeys);
 }
 
+bool PeerSessions::IsWrittenDownAsOutside(const Crypto::Hash256& _machineKeys) const noexcept
+{
+  return m_proofs.IsWrittenDownAsOutside(_machineKeys);
+}
+
 void PeerSessions::TellEndpoint() noexcept
 {
   // The proofs say which of the machines are peers now: one whose keys the log names is a device or nobody.

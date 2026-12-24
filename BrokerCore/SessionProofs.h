@@ -73,6 +73,7 @@ public:
   /// Those of them that are peers now, by name.
   [[nodiscard]] std::vector<Crypto::Hash256> OutsideMachines() const noexcept;
   /// Whether a machine of these keys can be one: they are none of your log's, and no storage node's.
+  [[nodiscard]] bool IsWrittenDownAsOutside(const Crypto::Hash256& _machineKeys) const noexcept;
   [[nodiscard]] bool MayBeOutside(const Crypto::Hash256& _machineKeys) const noexcept;
 
   /// Whether the person has a pairing open at this device (ADR-076). While they have, whoever dials this machine and

@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <variant>
+#include <utility>
 #include <vector>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -398,11 +399,12 @@ public:
     seat.Press("Add it");
     Assert::AreEqual(std::uint32_t{42}, seat.Wanted<Views::ConfirmNodeWish>().confirmation);
 
-    for (const auto detail : {Encoding::ServiceDetail::NodeKeysRefused, Encoding::ServiceDetail::NodeHasOtherUse})
+    for (const auto& [detail, words] : {std::pair{Encoding::ServiceDetail::NodeKeysRefused, "one of your own"},
+                                        std::pair{Encoding::ServiceDetail::NodeIsOutside, "that isn’t yours"},
+                                        std::pair{Encoding::ServiceDetail::NodeHasOtherUse, "on two machines"}})
     {
       seat.workspace.introduction->standing = {.stage = Encoding::NodeAskStage::Refused, .detail = static_cast<std::uint32_t>(detail)};
-      Assert::IsTrue(
-        TextIn(seat.Look()).contains(detail == Encoding::ServiceDetail::NodeHasOtherUse ? "on two machines" : "one of your own"));
+      Assert::IsTrue(TextIn(seat.Look()).contains(words));
       Assert::AreEqual(std::size_t{1}, ButtonsIn(seat.Look(), "Ask it").size(), L"one can begin again");
     }
     seat.workspace.introduction->standing = {.stage = Encoding::NodeAskStage::Asking};

@@ -36,8 +36,8 @@ can't tell a person's click from a runtime that was taken over (ADR-089).
 **It is a peer of a kind of its own** (7), with bounds of its own, so it can't use up what your devices or storage
 nodes need. Your device dials it. **It can't dial you**: a session it starts is refused, and a session your device
 started takes no request from it, of any kind. A key that is also a device's in your log, or a storage node's, is
-never one of these. The other way round, a machine on this list can't be introduced as a storage node until you cross
-it out. A storage node takes none of the messages for such a machine either.
+never one of these. The other way round, a machine on this list can't become a storage node, by a code or by its keys,
+until you cross it out (detail 85). A storage node takes none of the messages for such a machine either.
 
 ### The region is its word
 

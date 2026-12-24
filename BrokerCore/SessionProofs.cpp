@@ -87,6 +87,11 @@ std::vector<Crypto::Hash256> SessionProofs::OutsideMachines() const noexcept
   return names;
 }
 
+bool SessionProofs::IsWrittenDownAsOutside(const Crypto::Hash256& _machineKeys) const noexcept
+{
+  return m_outside.contains(_machineKeys);
+}
+
 bool SessionProofs::MayBeOutside(const Crypto::Hash256& _machineKeys) const noexcept
 {
   return m_self.identity != nullptr && !m_machines.contains(_machineKeys) && !IsOfTheLog(_machineKeys);
@@ -309,7 +314,7 @@ std::optional<Session::PeerName> SessionProofs::AnswererOf(const Session::PeerNa
     return std::nullopt;
   }
   // Nor is a machine that you wrote down as not yours, until you cross it out there (ADR-093).
-  if (m_outside.contains(*machineKeys))
+  if (IsWrittenDownAsOutside(*machineKeys))
   {
     m_nodeRefusal = NodeRefusal::Outside;
     return std::nullopt;

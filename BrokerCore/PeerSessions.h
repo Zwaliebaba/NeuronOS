@@ -84,6 +84,8 @@ public:
   void SetOutside(std::span<const Encoding::OutsideMachine> _machines) noexcept;
   /// Whether a machine of these keys can be one (BrokerCore/SessionProofs.h).
   [[nodiscard]] bool MayBeOutside(const Crypto::Hash256& _machineKeys) const noexcept;
+  /// Whether a person wrote it down as one, whatever else it is.
+  [[nodiscard]] bool IsWrittenDownAsOutside(const Crypto::Hash256& _machineKeys) const noexcept;
   /// While quiet, no device of the identity is asked or reached: a device that came back from a backup and only reads
   /// (ADR-083). Machines known by their keys, which the storage nodes are, are asked as ever. No machine that is not yours
   /// is.

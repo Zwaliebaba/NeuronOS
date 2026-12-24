@@ -279,6 +279,13 @@ void Backup::Serve(std::span<const std::uint8_t> _body, OnAnswer&& _onAnswer) no
       _onAnswer(Refused(static_cast<std::uint32_t>(PCode::Detail::BadValue)));
       return;
     }
+    // A backup goes out right after the naming, and a machine that is not yours would learn from it when you write and
+    // how much. The person crosses it out there first (ADR-093).
+    if (m_parts.sessions.IsWrittenDownAsOutside(*keysName))
+    {
+      _onAnswer(Refused(static_cast<std::uint32_t>(Encoding::ServiceDetail::NodeIsOutside)));
+      return;
+    }
     std::erase_if(book.nodes,
                   [&](const Encoding::NamedNode& _node) { return _node.role == name->node.role || NameOfNode(_node) == *keysName; });
     book.nodes.push_back(name->node);

@@ -582,7 +582,11 @@ public:
                                                   .lookUp = Encoding::LookUpPromise::None}}});
     scene.Start();
     const Encoding::NodeAsked asked = scene.Introduce(NODE, scene.Open());
-    Assert::IsTrue(asked.stage == NodeAskStage::Refused && asked.detail == static_cast<std::uint32_t>(ServiceDetail::NodeKeysRefused));
+    Assert::IsTrue(asked.stage == NodeAskStage::Refused && asked.detail == static_cast<std::uint32_t>(ServiceDetail::NodeIsOutside));
+    // Nor does naming it by its keys make it one.
+    const OwnerAnswer named = scene.AskDesk(
+      CENTER, Encoding::AskNameNode{.node = {.keys = scene.node.Group(), .address = AddressAt(NODE), .role = NodeRole::Backup}});
+    Assert::IsTrue(named.outcome == Outcome::Rejected && named.detail == static_cast<std::uint32_t>(ServiceDetail::NodeIsOutside));
     Assert::IsTrue(scene.Book().empty());
   }
 
