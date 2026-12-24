@@ -286,6 +286,24 @@ std::string_view TroubleWords(Encoding::BackupTrouble _trouble) noexcept
   return "It is not known why.";
 }
 
+std::optional<StateKind> RestoreStateOf(Encoding::BackupVerdict _verdict) noexcept
+{
+  switch (_verdict)
+  {
+  case Encoding::BackupVerdict::Verified:
+    return StateKind::RestoreVerified;
+  case Encoding::BackupVerdict::Stale:
+    return StateKind::RestoreStale;
+  case Encoding::BackupVerdict::Incomplete:
+    return StateKind::RestoreIncomplete;
+  case Encoding::BackupVerdict::Unknown:
+    return StateKind::RestoreUnknown;
+  case Encoding::BackupVerdict::NotYet:
+    break;
+  }
+  return std::nullopt;
+}
+
 std::string TimeWords(std::uint64_t _nanoseconds) noexcept
 {
   constexpr std::uint64_t MINUTE_NANOSECONDS = 60'000'000'000;

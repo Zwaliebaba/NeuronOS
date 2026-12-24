@@ -136,6 +136,7 @@ void WorkspaceHost::OnScreen(const Moment& _now) noexcept
     List();
   }
   AskHowBackupStands();
+  AskHowRestoreStands();
 }
 
 void WorkspaceHost::OnScreenGone() noexcept
@@ -291,6 +292,10 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
   m_reader.OnTime();
   m_machine.OnTime();
   m_adding.OnTime();
+  if (m_restoreAtNanoseconds != 0 && m_restoreAtNanoseconds <= _now.monotonicNanoseconds)
+  {
+    AskHowRestoreStands();
+  }
   if (m_introduceAtNanoseconds != 0 && m_introduceAtNanoseconds <= _now.monotonicNanoseconds)
   {
     GoOnIntroducing();
@@ -318,8 +323,8 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
 std::uint64_t WorkspaceHost::NextDeadlineNanoseconds() const noexcept
 {
   std::uint64_t next = m_reader.NextDeadlineNanoseconds();
-  for (const std::uint64_t at :
-       {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds(), m_adding.NextNanoseconds()})
+  for (const std::uint64_t at : {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds(),
+                                 m_adding.NextNanoseconds(), m_restoreAtNanoseconds})
   {
     next = at == 0 ? next : std::min(next, at);
   }
@@ -464,6 +469,38 @@ void WorkspaceHost::AskHowBackupStands() noexcept
               if (m_backup != *state)
               {
                 m_backup = *state;
+                Gather();
+              }
+            });
+}
+
+void WorkspaceHost::AskHowRestoreStands() noexcept
+{
+  m_restoreAtNanoseconds = 0;
+  if (m_machine.Shown() || std::exchange(m_isAskingRestore, true))
+  {
+    return;
+  }
+  AskBackup(Encoding::AskRecoveryState{},
+            [this](const Encoding::OwnerAnswer& _answer, const Encoding::BackupResult* _result)
+            {
+              m_isAskingRestore = false;
+              const auto* state = _result != nullptr ? std::get_if<Encoding::RecoveryState>(_result) : nullptr;
+              if (state == nullptr)
+              {
+                // A device that no person sits at, or one that is no home device, has no such desk.
+                m_restoreAtNanoseconds =
+                  _answer.outcome == PCode::Outcome::Rejected ? 0 : m_calls.Now().monotonicNanoseconds + RETRY_NANOSECONDS;
+                return;
+              }
+              if (state->isReadOnly)
+              {
+                m_restoreAtNanoseconds = m_calls.Now().monotonicNanoseconds + BACKUP_RUNNING_NANOSECONDS;
+              }
+              const auto restore = state->stage == Encoding::RecoveryStage::None ? std::nullopt : std::optional(*state);
+              if (m_restore != restore)
+              {
+                m_restore = restore;
                 Gather();
               }
             });
@@ -866,6 +903,7 @@ void WorkspaceHost::Gather() noexcept
   shown.appsToOpen = m_appsWithViews;
   shown.machine = m_machine.Shown();
   shown.pairing = m_adding.Shown();
+  shown.restore = m_restore;
   std::set<Crypto::Hash256> used = m_candidates;
   used.insert(m_foundTasks.begin(), m_foundTasks.end());
   std::map<Crypto::Hash256, ReadContent> wanted;
@@ -1014,6 +1052,10 @@ void WorkspaceHost::Gather() noexcept
       {
         shown.introduction = m_introduction;
       }
+      if (const auto restored = m_restore ? Views::RestoreStateOf(m_restore->verdict) : std::nullopt; restored && device.isThisDevice)
+      {
+        one.states.push_back({.kind = *restored});
+      }
       if (device.isThisDevice && device.role == Encoding::DeviceRole::Home && !device.isRemoved && m_backup)
       {
         one.states.push_back({.kind = StateKind::BackupAge, .timeNanoseconds = m_backup->doneAtNanoseconds});
@@ -1095,7 +1137,9 @@ void WorkspaceHost::SayWrong(std::string _words) noexcept
 
 void WorkspaceHost::SayRefused(PCode::Outcome _outcome, std::uint32_t _detail) noexcept
 {
-  m_view.Say(RefusalWords(_outcome, _detail), true);
+  const bool isReading = m_restore && m_restore->isReadOnly && _detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::ViewNotFresh);
+  m_view.Say(isReading ? "This device only reads until it is settled what came back from the backup." : RefusalWords(_outcome, _detail),
+             true);
   m_isDirty = true;
 }
 
@@ -1563,6 +1607,27 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   else if (std::holds_alternative<Views::BackUpNowWish>(_wish))
   {
     AskBackup(Encoding::AskBackUpNow{}, finishBackup("A backup begins now."));
+  }
+  else if (std::holds_alternative<Views::ContinueFromBackupWish>(_wish) && m_restore)
+  {
+    Ask(Views::TextOfContinuing(*m_restore),
+        [this]
+        {
+          AskBackup(Encoding::AskContinueFromBackup{},
+                    [this](const Encoding::OwnerAnswer& _answer, const Encoding::BackupResult* _result)
+                    {
+                      if (_result == nullptr)
+                      {
+                        SayRefused(_answer.outcome, _answer.detail);
+                      }
+                      else
+                      {
+                        m_view.Say("This device writes again.", false);
+                        m_isDirty = true;
+                      }
+                      AskHowRestoreStands();
+                    });
+        });
   }
   else if (const auto* introduce = std::get_if<Views::IntroduceNodeWish>(&_wish))
   {

@@ -174,6 +174,18 @@ order.
   only shows the second number.
 - **What can't be stopped has no button for it.** Once the second number was right, the new machine only waits.
 
+### A device that came back from a backup
+
+*Added by package P50.* While it only reads ([ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md), "Coming back"), its page is the
+first thing in the window, and a button to it stays beside the list of tasks. It says which of the four results was
+found, from when each backup is, and which device was suspended. A write that is refused meanwhile says why.
+
+- **Going on is a question and a press**, and the question says what you accept: that a later backup may exist, that a
+  part is gone, that a suspension was perhaps not yours. It needs no root key, as the broker's own rule has it.
+- What was found stays on the device's card afterwards.
+- The page then says what is left to do: remove the lost devices, and give this one a storage node of its own.
+- **Beginning to come back is not on the screen.** It waits for the numbers of ADR-131 that you write down.
+
 ## What it leaves
 
 - **The view of a device is of what that device has heard.** An approval that counts here can have been withdrawn
@@ -200,4 +212,5 @@ holds whose input is whose. In `ScreenTests` a backup is also made by pressing, 
 then at one that is on, and the node is dropped. A node
 is added by pressing and typing at both machines, with a wrong number at each, and the backup then goes there. A
 machine joins by pressing and typing at both, with the second number first, with the signature first, and with its
-broker ended before and just as the second number reaches it.
+broker ended before and just as the second number reaches it. A
+device that came back from an unknown backup refuses a new task until the person goes on, also after a power cut.

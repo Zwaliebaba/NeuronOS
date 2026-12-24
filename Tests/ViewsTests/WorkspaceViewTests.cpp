@@ -473,6 +473,46 @@ public:
     Assert::AreEqual(Views::LongWords(Named(61)), question.lines.front().text);
   }
 
+  TEST_METHOD(EachResultOfARestoreIsSaidAndOnlyThePersonGoesOn)
+  {
+    using Encoding::BackupVerdict;
+    const std::array<std::pair<BackupVerdict, std::string_view>, 5> results{{{BackupVerdict::NotYet, "is being read"},
+                                                                             {BackupVerdict::Verified, "Restored and verified"},
+                                                                             {BackupVerdict::Stale, "not the latest"},
+                                                                             {BackupVerdict::Incomplete, "Restored in part"},
+                                                                             {BackupVerdict::Unknown, "can’t be told"}}};
+    for (const auto& [verdict, words] : results)
+    {
+      Seat seat;
+      Encoding::RecoveryState restore;
+      restore.stage = Encoding::RecoveryStage::Done;
+      restore.verdict = verdict;
+      restore.isReadOnly = verdict != BackupVerdict::Verified;
+      restore.suspended = {Named(70)};
+      seat.workspace.restore = restore;
+      if (verdict == BackupVerdict::Verified)
+      {
+        seat.Press("Your devices");
+        seat.Press("What came back");
+      }
+      const std::string text = TextIn(seat.Look()); // the page comes up by itself where the device only reads
+      Assert::IsTrue(text.contains(words) && text.contains("was suspended"));
+      if (restore.isReadOnly)
+      {
+        seat.Press("Go on from it as it is …");
+        static_cast<void>(seat.Wanted<Views::ContinueFromBackupWish>());
+      }
+      else
+      {
+        Assert::IsTrue(ButtonsIn(seat.Look(), "Go on from it as it is …").empty() && text.contains("isn’t backed up yet"));
+      }
+      const Views::QuestionText question = Views::TextOfContinuing(restore);
+      Assert::AreEqual(restore.isReadOnly, question.lines.front().isWarning);
+      Assert::IsTrue(std::ranges::any_of(question.lines, [](const Views::QuestionLine& _line)
+                                         { return _line.text.contains(Views::LongWords(Named(70))); }));
+    }
+  }
+
   TEST_METHOD(AMachineAsksToJoinByAnAddressAndTwoNumbers)
   {
     using Encoding::JoinStage;

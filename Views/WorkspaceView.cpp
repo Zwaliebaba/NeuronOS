@@ -265,6 +265,11 @@ std::optional<WorkspacePicture> WorkspaceView::Draw(const ShownWorkspace& _works
   {
     m_task = _workspace.tasks.front().task;
   }
+  // Nobody can write before it is settled, so it is the first thing that is seen.
+  if (_workspace.restore && _workspace.restore->isReadOnly && !std::exchange(m_isRestoreSeen, true))
+  {
+    m_page = Page::Restore;
+  }
   // A second time where what is there now is shorter than what was scrolled to.
   for (int pass = 0;; ++pass)
   {
@@ -315,7 +320,8 @@ void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace
   _maker.Button({.control = Control::CreateTask}, ADD, 16 + inside - addWidth, 44, ButtonLook::Main);
 
   const std::int32_t top = 92;
-  const std::int32_t foot = 2 * (BUTTON_UNITS + 8) + 16;
+  const bool isReadOnly = _workspace.restore && _workspace.restore->isReadOnly;
+  const std::int32_t foot = (isReadOnly ? 3 : 2) * (BUTTON_UNITS + 8) + 16;
   const std::int32_t height = std::max(0, m_room.height - top - foot);
   m_side.top = top;
   m_side.visible = height;
@@ -372,6 +378,11 @@ void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace
                 m_page == Page::Devices || m_page == Page::Backup || m_page == Page::AddNode || m_page == Page::AddDevice
                   ? ButtonLook::Main
                   : ButtonLook::Plain);
+  if (isReadOnly)
+  {
+    _maker.Button({.control = Control::OpenRestore}, "Only reading …", 16, footTop + 2 * (BUTTON_UNITS + 8),
+                  m_page == Page::Restore ? ButtonLook::Main : ButtonLook::Danger);
+  }
   _maker.End();
 }
 
@@ -407,6 +418,9 @@ void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace
     break;
   case Page::AddNode:
     content = DrawAddNode(_maker, _workspace, width);
+    break;
+  case Page::Restore:
+    content = DrawRestore(_maker, _workspace, width);
     break;
   case Page::AddDevice:
     content = DrawAddDevice(_maker, _workspace, width);
@@ -757,6 +771,10 @@ std::int32_t WorkspaceView::DrawDevices(ListMaker& _maker, const ShownWorkspace&
     if (naming == 0)
     {
       row.Add({.control = Control::StartNaming, .first = device.device}, hasName ? "Names …" : "Give it a name");
+    }
+    if (device.isThisDevice && _workspace.restore)
+    {
+      row.Add({.control = Control::OpenRestore}, "What came back");
     }
     if (device.isThisDevice && _workspace.backup)
     {
@@ -1264,6 +1282,12 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
     break;
   case Control::OpenBackup:
     open(Page::Backup);
+    break;
+  case Control::OpenRestore:
+    open(Page::Restore);
+    break;
+  case Control::ContinueFromBackup:
+    m_wish = ContinueFromBackupWish{};
     break;
   case Control::BackUpNow:
     m_wish = BackUpNowWish{};

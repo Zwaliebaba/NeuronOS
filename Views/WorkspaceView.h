@@ -179,11 +179,17 @@ struct EndPairingWish
   bool operator==(const EndPairingWish&) const = default;
 };
 
+/// Write on this device again, whatever of the backup came back.
+struct ContinueFromBackupWish
+{
+  bool operator==(const ContinueFromBackupWish&) const = default;
+};
+
 using WorkspaceWish =
   std::variant<CreateTaskWish, SetGoalWish, FinishWish, GiveNameWish, ClearNameWish, MarkSensitiveWish, HostWish, StopHostingWish,
                SuspendWish, LiftWish, RemoveWish, BackUpNowWish, ForgetNodeWish, IntroduceNodeWish, ConfirmNodeWish, StopAddingWish,
                OpenServingWish, TypeDeviceCodeWish, GiveRoomWish, EndServingWish, StopServingWish, JoinWish, ConfirmJoinWish,
-               StopJoiningWish, OpenPairingWish, TypeJoinCodeWish, AddDeviceWish, EndPairingWish>;
+               StopJoiningWish, OpenPairingWish, TypeJoinCodeWish, AddDeviceWish, EndPairingWish, ContinueFromBackupWish>;
 
 struct WorkspacePicture
 {
@@ -226,7 +232,8 @@ private:
     Backup, // of this device
     AddNode,
     AddDevice,
-    Machine // the only one where this machine is no device
+    Restore, // of this device from a backup
+    Machine  // the only one where this machine is no device
   };
   struct Scroll
   {
@@ -251,6 +258,7 @@ private:
   [[nodiscard]] std::int32_t DrawServing(ListMaker& _maker, const ShownServing& _serving, std::int32_t _y, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawJoining(ListMaker& _maker, const ShownMachine& _machine, std::int32_t _y, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawAddDevice(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
+  [[nodiscard]] static std::int32_t DrawRestore(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   /// A field with its hint, and the first line below it.
   [[nodiscard]] std::int32_t DrawField(ListMaker& _maker, Control _control, std::string_view _hint, std::int32_t _y,
                                        std::int32_t _width) noexcept;
@@ -285,6 +293,7 @@ private:
   bool m_isChangingGoal = false;
   Encoding::NodeRole m_nodeUse = Encoding::NodeRole::Backup; // of the storage node that is being added
   Control m_newDeviceUse = Control::UseForAll;               // of the device that is being added
+  bool m_isRestoreSeen = false;                              // its page came up by itself once
   bool m_isAskingToJoin = false;                             // the page for it is open, at a machine that is no device
   std::map<Target, TextField> m_fields;
   std::optional<Target> m_focus;

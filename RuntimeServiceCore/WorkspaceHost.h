@@ -120,6 +120,8 @@ private:
   void AskAboutTasks() noexcept;
   /// How the backup of this device stands. Nobody tells it, so it is asked again while someone may be looking.
   void AskHowBackupStands() noexcept;
+  /// Whether this device came back from a backup and what was found of it, until there is nothing more to wait for.
+  void AskHowRestoreStands() noexcept;
   void AskHowBackupStandsAfter(std::uint64_t _nanoseconds) noexcept;
   /// Goes on with the storage node that is being added: brings the second number if the person typed one, and otherwise
   /// asks how it stands. One question at a time, because the broker takes the same question after an end for a new try.
@@ -209,6 +211,9 @@ private:
   std::optional<Encoding::BackupState> m_backup;
   bool m_isAskingBackup = false;
   std::uint64_t m_backupAtNanoseconds = 0; // when it is asked again; zero for not by itself
+  std::optional<Encoding::RecoveryState> m_restore;
+  bool m_isAskingRestore = false;
+  std::uint64_t m_restoreAtNanoseconds = 0;
   std::optional<Views::ShownIntroduction> m_introduction;
   std::optional<std::uint32_t> m_confirmation; // typed, and not yet asked about
   std::uint32_t m_introductionCount = 0;       // so that an answer about an earlier one is not taken for this one's

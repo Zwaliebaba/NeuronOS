@@ -10,6 +10,7 @@
 #include "Crypto/SigningKey.h"
 #include "Drawing/DrawList.h"
 #include "Encoding/BackupBook.h"
+#include "Encoding/RecoveryNote.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/RuntimeScreenCalls.h"
 #include "Encoding/ServedMachines.h"
@@ -198,6 +199,28 @@ const FixtureCore::FixtureState& WithNamedNode()
   return STATE;
 }
 
+/// What the center's broker keeps where the center came back from a backup that no checkpoint speaks for.
+const FixtureCore::FixtureState& WithARecovery()
+{
+  static const FixtureCore::FixtureState STATE = []
+  {
+    FixtureCore::FixtureState state = Fixture();
+    const auto node = BrokerCore::MachineSigner::Open(NodeKeys());
+    Assert::IsTrue(node != nullptr);
+    const Encoding::PeerAddress address{.ipv6 = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 10, 0, 0, 3}, .portNumber = 4300};
+    // Nothing reads the permission here: the node is off.
+    const Encoding::RecoveryNote note{.backup = {.node = {.keys = node->Group(), .address = address, .role = Encoding::NodeRole::Backup},
+                                                 .permit = {.permit = {1}, .signatures = {1}}},
+                                      .checkpoint = std::nullopt,
+                                      .verdict = Encoding::BackupVerdict::Unknown,
+                                      .isReadOnly = true,
+                                      .areLocksCut = false};
+    state.centerRecords.push_back(KeptByTheBroker({{Encoding::KEPT_RECOVERY_NOTE, Held(Encoding::WriteRecoveryNote(note))}}));
+    return state;
+  }();
+  return STATE;
+}
+
 [[nodiscard]] Encoding::KeyGroup CenterKeys()
 {
   const Crypto::SigningKey key(FixtureCore::FixtureSecret(1, "center device key"));
@@ -275,6 +298,16 @@ struct Desk
     {
       pair.LaunchWithScreen(side);
     }
+  }
+  struct AfterARecovery
+  {
+  };
+  /// Someone at the center, which came back from a backup and only reads. The edge is a lost device, and is not there.
+  Desk(std::uint64_t _seed, AfterARecovery /*unused*/)
+    : keys(1),
+      pair(_seed, WithTallWindows(), WithARecovery(), &keys)
+  {
+    pair.LaunchWithScreen(Side::Center);
   }
   struct WithStorageNode
   {
@@ -822,6 +855,42 @@ public:
     desk.Await(Side::Newcomer, "This machine is no device of yours yet");
     desk.Press(Side::Center, "Back up now");
     desk.Await(Side::Center, "The last backup failed");
+  }
+
+  TEST_METHOD(ADeviceThatCameBackOnlyReadsUntilThePersonGoesOn)
+  {
+    Desk desk(16, Desk::AfterARecovery{});
+    desk.Await(Side::Center, "whether it was the latest can’t be told");
+    desk.Await(Side::Center, "Names");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Center, "A new task");
+    desk.Type(Side::Center, "Too early");
+    desk.Press(Side::Center, "Add");
+    desk.Await(Side::Center, "This device only reads until it is settled");
+
+    desk.Press(Side::Center, "Only reading …");
+    desk.Press(Side::Center, "Go on from it as it is …");
+    desk.Await(Side::Center, "Go on from the backup as it is?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Not now");
+    desk.AwaitGone(Side::Center, "Not now", ScreenLayer::Request);
+    Assert::IsTrue(desk.Sees(Side::Center, "Only reading …"));
+
+    // It still only reads after a start, and the person decides it once.
+    desk.pair.CutPower(Side::Center);
+    desk.pair.LaunchWithScreen(Side::Center);
+    desk.Press(Side::Center, "Go on from it as it is …");
+    desk.Answer(Side::Center, "Go on");
+    desk.Await(Side::Center, "What to do next");
+    desk.AwaitGone(Side::Center, "Only reading …");
+    desk.CreateTask(Side::Center, "In time");
+    desk.pair.CutPower(Side::Center);
+    desk.pair.LaunchWithScreen(Side::Center);
+    desk.Await(Side::Center, "In time");
+    Assert::IsFalse(desk.Sees(Side::Center, "Only reading …"));
+
+    // What was found of the backup stays on the device.
+    desk.Press(Side::Center, "Your devices");
+    desk.Await(Side::Center, "whether it was the latest can’t be told");
   }
 
   TEST_METHOD(AMachineJoinsByPressingWhereItsNumberComesFirst)

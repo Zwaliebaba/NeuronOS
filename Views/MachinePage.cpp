@@ -76,6 +76,71 @@ std::int32_t WorkspaceView::DrawMachine(ListMaker& _maker, const ShownMachine& _
   return y;
 }
 
+std::int32_t WorkspaceView::DrawRestore(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept
+{
+  using Encoding::BackupVerdict;
+  std::int32_t y = MARGIN + _maker.Paragraph("What came back from the backup", MARGIN, MARGIN, _width, TITLE) + 8;
+  const auto say = [&](std::string_view _words, const TextLook& _look) { y += _maker.Paragraph(_words, MARGIN, y, _width, _look) + 8; };
+  if (!_workspace.restore)
+  {
+    say("This device didn’t come back from a backup.", QUIET);
+    return y;
+  }
+  const Encoding::RecoveryState& restore = *_workspace.restore;
+  const auto state = RestoreStateOf(restore.verdict);
+  say(state ? StateWords(_workspace, {.kind = *state}) : std::string("The backup is being read"), BOLD);
+  switch (restore.verdict)
+  {
+  case BackupVerdict::NotYet:
+    say(restore.trouble == Encoding::BackupTrouble::None ? "What it holds comes to this device now." : TroubleWords(restore.trouble), TEXT);
+    break;
+  case BackupVerdict::Verified:
+    say("Everything it holds is here, and no later backup was made.", TEXT);
+    break;
+  case BackupVerdict::Stale:
+    say("Everything it holds is here. But a later backup was made, and that one was not found.", TEXT);
+    break;
+  case BackupVerdict::Incomplete:
+    say("A part of it is gone or damaged. The rest is here.", TEXT);
+    break;
+  case BackupVerdict::Unknown:
+    say("Everything that was found is here. But no node could say that this backup is the latest.", TEXT);
+    break;
+  }
+  for (const Encoding::RecoveredDevice& device : restore.devices)
+  {
+    say(Filled("{}: backed up {}", {DeviceWords(_workspace, device.device), TimeWords(device.takenAtNanoseconds)}), QUIET);
+  }
+  for (const Crypto::Hash256& device : restore.suspended)
+  {
+    say(Filled("{} was suspended. What it backed up after that is left out.", {DeviceWords(_workspace, device)}), TEXT);
+  }
+  if (restore.areLocksCut)
+  {
+    say("The node held more locks of the recovery key than this device takes. The one that opens may be missing.", TEXT);
+  }
+  if (restore.isReadOnly)
+  {
+    say("Until this is settled, this device only reads: nothing you do here is written, and it speaks to no other device.", TEXT);
+    ButtonRow row(_maker, MARGIN, y, _width);
+    row.Add({.control = Control::ContinueFromBackup}, "Go on from it as it is …", ButtonLook::Danger);
+    return row.Below();
+  }
+  const bool isAlone =
+    std::ranges::none_of(_workspace.devices, [](const ShownDevice& _device) { return !_device.isThisDevice && !_device.isRemoved; });
+  say("What to do next", BOLD);
+  if (!isAlone)
+  {
+    say("Remove the devices you lost, on the page of your devices. Whoever has one can use its keys until then.", TEXT);
+  }
+  say(_workspace.backup && !_workspace.backup->nodes.empty()
+        ? "This device makes its own backup now."
+        : "This device itself isn’t backed up yet. Add a storage node on the page of its backup: also the one you came back from serves it "
+          "only once it was added.",
+      TEXT);
+  return y;
+}
+
 std::int32_t WorkspaceView::DrawServing(ListMaker& _maker, const ShownServing& _serving, std::int32_t _y, std::int32_t _width) noexcept
 {
   std::int32_t y = _y;

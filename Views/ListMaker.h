@@ -90,6 +90,8 @@ enum class Control : std::uint8_t
   UseAsRentedNode,
   AddDevice,
   EndPairing,
+  OpenRestore, // what came back from the backup
+  ContinueFromBackup,
   StartGoal,
   SaveGoal,
   Cancel,

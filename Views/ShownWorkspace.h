@@ -222,6 +222,7 @@ struct ShownWorkspace
   std::vector<ShownState> states;    // of the workspace itself
   std::optional<ShownBackup> backup; // nothing until it was asked, and where this device keeps none
   std::optional<ShownIntroduction> introduction;
+  std::optional<Encoding::RecoveryState> restore; // where this device came back from a backup (ADR-083)
   std::optional<ShownPairing> pairing;
   std::optional<ShownMachine> machine; // then there is nothing else
 
@@ -266,6 +267,9 @@ inline constexpr std::uint64_t ROOM_UNIT_BYTES = 1'000'000'000;
 [[nodiscard]] std::string StateWords(const ShownWorkspace& _workspace, const ShownState& _state) noexcept;
 
 /// The day and the minute in UTC, since no time zone is known here.
+/// What was found of the backup a device came back from. Nothing while it is still being read.
+[[nodiscard]] std::optional<StateKind> RestoreStateOf(Encoding::BackupVerdict _verdict) noexcept;
+
 [[nodiscard]] std::string TimeWords(std::uint64_t _nanoseconds) noexcept;
 
 } // namespace Neuron::Views
