@@ -152,7 +152,8 @@ Because the journal is in one place, in order:
 
 **NeuronCore writes the audit trail, not the agent.** The identity broker and the runtime see every
 capability an agent uses, and record each use in an append-only log that the agent cannot write to.
-The trail is complete for everything that passes those points, even when an agent is buggy. Uses are
+The trail is complete for everything that passes those points, even when an agent is buggy. What an agent
+read is the runtime's word, so a runtime that was taken over can leave that out. Uses are
 added up and written every ten minutes while an agent works, with a mark kept beforehand, so a power
 cut loses ten minutes at most and never the knowledge that it did ([ADR-091](ADR/ADR-091-the-audit-trail.md), not yet reviewed).
 

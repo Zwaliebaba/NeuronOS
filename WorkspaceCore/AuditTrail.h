@@ -76,7 +76,7 @@ struct TrailEntry
 
 enum class TrailState : std::uint8_t
 {
-  Complete,    // up to `until`, all that it did is here, but for what the other states say
+  Complete,    // up to `until`, all that its broker saw is here, but for what the other states say. Reads are the runtime's word
   Interrupted, // it stopped without writing. Uses in that time may be missing, for good
   Missing,     // versions of its log are not here yet, or could not be opened
   Doubled,     // two batches bear one number, or it has two logs: its store was put back from an old copy, or it was taken over

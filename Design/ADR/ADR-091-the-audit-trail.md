@@ -126,6 +126,9 @@ an agent, and gives nothing out until it is answered. That is one call on the ma
 makes a stop hold for reads at once. A runtime that was taken over could read without asking
 ([ADR-090](ADR-090-agents-and-what-stops-them.md#limits)), and then the trail does not have it.
 
+So of the kinds of use, *read* is the one that rests on the runtime's word, and the broker saw all others itself.
+*Complete* is said of those others. A screen that shows the trail says of reads that they are as the runtime reported them.
+
 ## Limits
 
 - **How sensitive.** The log names objects, tasks and destinations of every task, so it is as sensitive as the most
