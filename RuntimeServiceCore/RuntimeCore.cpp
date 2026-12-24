@@ -56,8 +56,7 @@ constexpr std::uint32_t CONTENT_VERSION = 1;
 /// A detail an app may see: NeuronCore's own and an interface's, and none of those the services keep to themselves.
 [[nodiscard]] std::uint32_t DetailForApp(std::uint32_t _detail) noexcept
 {
-  return _detail >= static_cast<std::uint32_t>(Encoding::ServiceDetail::NotHere) && _detail < PCode::DETAIL_FIRST_OF_AN_INTERFACE ? 0
-                                                                                                                                  : _detail;
+  return _detail >= Encoding::SERVICE_DETAIL_FIRST && _detail < PCode::DETAIL_FIRST_OF_AN_INTERFACE ? 0 : _detail;
 }
 
 /// What says that two writes across a splittable link ask for the same thing.

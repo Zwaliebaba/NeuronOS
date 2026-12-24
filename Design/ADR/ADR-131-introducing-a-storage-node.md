@@ -224,9 +224,9 @@ g++ on Linux only. It was never run on two machines, and no screen asks for it y
   stands, and the same request again says whether a code is there. What an asking ended with is said once.
 - **The room is a request of its own.** `AskTypeIntroductionCode` without room shows what asked. With room it puts the
   device on the list, and counts only after the code matched in an earlier request, so nobody is listed by one press.
-- A node refuses keys that the log of that holding names only as a removed device's with detail 268, a device refuses
-  the node of its other use with 267 and keys of its own log or of algorithms it doesn't accept with 266, and a machine
-  that serves anybody refuses to join with 269.
+- A node refuses keys that the log of that holding names only as a removed device's with detail 76, a device refuses
+  the node of its other use with 75 and keys of its own log or of algorithms it doesn't accept with 74, and a machine
+  that serves anybody refuses to join with 77.
 - A device answers a request that belongs to a node's side, and a node one that belongs to a device's, as it answers
   any request for a desk it does not have.
 
@@ -245,5 +245,5 @@ g++ on Linux only. It was never run on two machines, and no screen asks for it y
 - **A node's list does not yet say of each device whether it ever stored anything.** That takes a question to the
   node's store, and comes with the second half.
 - **A machine that serves anybody refuses to come back from a backup with the detail it had**, 208, and to join with
-  the new one, 269. The second half, which changes how a recovery begins, makes them one.
+  the new one, 77. The second half, which changes how a recovery begins, makes them one.
 - The numbers you write down, and the proof a node gives for them.
