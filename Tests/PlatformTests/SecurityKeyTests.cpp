@@ -152,7 +152,7 @@ std::string Launch(std::uint32_t& _outStatus)
   const HANDLE output =
     CreateFileW(written.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherited, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
   Assert::IsTrue(output != INVALID_HANDLE_VALUE);
-  std::wstring commandLine = L"PortProbe launch \"" + folder.wstring() + L"\"";
+  std::wstring commandLine = L"PortProbe launch\n" + folder.wstring(); // a line for each, as in start-up bytes
   STARTUPINFOW startup{};
   startup.cb = sizeof(startup);
   startup.dwFlags = STARTF_USESTDHANDLES;
