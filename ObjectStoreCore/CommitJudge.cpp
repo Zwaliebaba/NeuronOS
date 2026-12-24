@@ -28,6 +28,8 @@ namespace
 using Encoding::EncodingFault;
 using Verdict = std::expected<void, Refusal>;
 
+constexpr std::uint64_t NANOSECONDS_IN_A_SECOND = 1'000'000'000;
+
 [[nodiscard]] std::unexpected<Refusal> Refuse(StoreFault _fault) noexcept
 {
   return std::unexpected(Refusal{.fault = _fault, .present = {}});
@@ -212,6 +214,13 @@ public:
         refusal.present.knownIntent = *known;
         return std::unexpected(std::move(refusal));
       }
+      // One that ends no later than an intent that was forgotten may be that one, and its record is gone. Whoever serves it
+      // asks the rule first (Rules::JudgeRequest). This holds if it did not: the effect is in the same commit (ADR-115).
+      const std::uint64_t forgottenThrough = m_index.ForgottenThroughSeconds();
+      if (forgottenThrough != 0 && _entry.served.endsAtNanoseconds / NANOSECONDS_IN_A_SECOND <= forgottenThrough)
+      {
+        return Refuse(StoreFault::IntentForgotten);
+      }
     }
     m_judged.parts.emplace_back(_entry.served);
     return {};
@@ -270,6 +279,63 @@ public:
     if (!dropped.names.empty())
     {
       m_judged.parts.emplace_back(std::move(dropped));
+    }
+    return {};
+  }
+
+  /// Only where the store itself begins or ends a copy, which is not a commit that anybody makes (StoreIndex::TakeRecord).
+  [[nodiscard]] static Verdict Judge(const Encoding::CopyBegunEntry& /*_entry*/) noexcept
+  {
+    return Refuse(StoreFault::CopyOutOfPlace);
+  }
+
+  [[nodiscard]] static Verdict Judge(const Encoding::CopyWholeEntry& /*_entry*/) noexcept
+  {
+    return Refuse(StoreFault::CopyOutOfPlace);
+  }
+
+  /// Only a store that was written anew says it, of what it copied.
+  [[nodiscard]] Verdict Judge(const Encoding::ChainSignaturesKeptEntry& _entry) noexcept
+  {
+    if (m_origin == CommitOrigin::Own)
+    {
+      return Refuse(StoreFault::Unreadable);
+    }
+    if (!std::ranges::all_of(_entry.subjects, [this](const Crypto::Hash256& _subject)
+                             { return m_index.HoldsLink(_subject) && m_index.FindSignatures(_subject) != nullptr; }))
+    {
+      return Refuse(StoreFault::SubjectMissing);
+    }
+    m_judged.parts.emplace_back(KeptChainSignatures{.subjects = _entry.subjects});
+    return {};
+  }
+
+  /// The mark comes with what is forgotten under it, and covers every intent among it. What the runtime's kept values
+  /// are records of is the runtime's to know, so they are not held against it.
+  [[nodiscard]] Verdict Judge(const Encoding::ForgetIntentsEntry& _entry) noexcept
+  {
+    ForgottenIntents forgotten{.forgottenThroughSeconds = _entry.forgottenThroughSeconds, .intents = {}, .values = {}};
+    for (const Crypto::Hash256& name : _entry.intents)
+    {
+      const Encoding::ServedIntent* served = m_index.FindIntent(name);
+      if (served == nullptr)
+      {
+        continue;
+      }
+      // An end within a second counts for the whole of it.
+      const std::uint64_t whole = served->endsAtNanoseconds / NANOSECONDS_IN_A_SECOND;
+      const std::uint64_t endSeconds = whole + (served->endsAtNanoseconds % NANOSECONDS_IN_A_SECOND == 0 ? 0 : 1);
+      if (endSeconds > _entry.forgottenThroughSeconds)
+      {
+        return Refuse(StoreFault::IntentNotEnded);
+      }
+      forgotten.intents.push_back(name);
+    }
+    std::ranges::copy_if(_entry.values, std::back_inserter(forgotten.values), [this](const Crypto::Hash256& _name)
+                         { return m_index.FindKeptValue(Encoding::KeepingService::Runtime, _name) != nullptr; });
+    if (!forgotten.intents.empty() || !forgotten.values.empty() || forgotten.forgottenThroughSeconds > m_index.ForgottenThroughSeconds())
+    {
+      m_judged.parts.emplace_back(std::move(forgotten));
     }
     return {};
   }
@@ -586,7 +652,8 @@ private:
 bool IsDrop(const Encoding::StoreCommit& _commit) noexcept
 {
   return _commit.entries.size() == 1 && (std::holds_alternative<Encoding::DropKeyEventsEntry>(_commit.entries.front()) ||
-                                         std::holds_alternative<Encoding::DropChunksEntry>(_commit.entries.front()));
+                                         std::holds_alternative<Encoding::DropChunksEntry>(_commit.entries.front()) ||
+                                         std::holds_alternative<Encoding::ForgetIntentsEntry>(_commit.entries.front()));
 }
 
 std::expected<JudgedCommit, Refusal> JudgeCommit(const StoreIndex& _index, const Encoding::StoreCommit& _commit, CommitOrigin _origin,

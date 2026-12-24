@@ -147,6 +147,7 @@
     <ClCompile Include="NodeInStoreTests.cpp" />
     <ClCompile Include="NodeKeeperTests.cpp" />
     <ClCompile Include="ObjectStoreTests.cpp" />
+    <ClCompile Include="RewriteTests.cpp" />
     <ClCompile Include="StoreIndexTests.cpp" />
     <ClCompile Include="SyncConvergenceTests.cpp" />
     <ClCompile Include="SyncNodeTests.cpp" />
@@ -155,6 +156,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="StoreChoice.h" />
     <ClInclude Include="StoreClient.h" />
     <ClInclude Include="StoreFixtures.h" />
     <ClInclude Include="StoreMachine.h" />

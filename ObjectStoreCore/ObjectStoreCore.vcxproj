@@ -155,10 +155,12 @@
     <ClCompile Include="CommitJudge.cpp" />
     <ClCompile Include="ContentKeeping.cpp" />
     <ClCompile Include="ItemFetching.cpp" />
+    <ClCompile Include="IndexRecords.cpp" />
     <ClCompile Include="ItemReading.cpp" />
     <ClCompile Include="NodeIndex.cpp" />
     <ClCompile Include="NodeKeeper.cpp" />
     <ClCompile Include="ObjectStorage.cpp" />
+    <ClCompile Include="ObjectStorageRewrite.cpp" />
     <ClCompile Include="ObjectStore.cpp" />
     <ClCompile Include="StoreAnswers.cpp" />
     <ClCompile Include="StoreIndex.cpp" />
@@ -174,6 +176,7 @@
     <ClInclude Include="CommitJudge.h" />
     <ClInclude Include="ContentKeeping.h" />
     <ClInclude Include="ItemFetching.h" />
+    <ClInclude Include="IndexRecords.h" />
     <ClInclude Include="ItemReading.h" />
     <ClInclude Include="NodeIndex.h" />
     <ClInclude Include="NodeKeeper.h" />

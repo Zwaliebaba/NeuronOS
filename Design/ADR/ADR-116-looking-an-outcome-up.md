@@ -93,7 +93,9 @@ Both were there before lookups, and are fixed here.
 
 ## What P41 owes this
 
-P41 forgets served intents. For *never* to stay true:
+P41 forgets served intents. The store's half is built ([ADR-115](ADR-115-forgetting-served-intents.md)): the mark and
+what is forgotten under it are one record, and the store refuses an intent that the mark covers. The runtime's half is
+not, and the list below is still owed by it. For *never* to stay true:
 
 - **Make `forgottenThroughSeconds` durable before anything is forgotten**, and hand it to the core when it starts.
   `Rules::ForgottenThroughAfter` says how far.
