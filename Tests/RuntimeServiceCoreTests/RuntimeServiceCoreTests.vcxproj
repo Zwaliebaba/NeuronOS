@@ -140,6 +140,7 @@
     </ClCompile>
     <ClCompile Include="AppTests.cpp" />
     <ClCompile Include="BlobSealTests.cpp" />
+    <ClCompile Include="ReviewHeldTests.cpp" />
     <ClCompile Include="CrashTests.cpp" />
     <ClCompile Include="LookUpTests.cpp" />
     <ClCompile Include="PlacementTests.cpp" />

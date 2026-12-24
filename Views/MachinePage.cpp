@@ -129,6 +129,20 @@ std::int32_t WorkspaceView::DrawRestore(ListMaker& _maker, const ShownWorkspace&
   const bool isAlone =
     std::ranges::none_of(_workspace.devices, [](const ShownDevice& _device) { return !_device.isThisDevice && !_device.isRemoved; });
   say("What to do next", BOLD);
+  if (restore.verdict != BackupVerdict::NotYet && restore.lockRecordCount == 0)
+  {
+    say("No backup that was found brought a lock of the recovery key. What was encrypted for your lost devices alone doesn’t open again.",
+        {.sizeUnits = 14, .weight = 700, .color = Palette::DANGER});
+  }
+  else if (_workspace.recoveryKey)
+  {
+    say("Open the recovery key, so that this device can open what was encrypted for the lost ones. It stays open for an hour at most. What "
+        "wasn’t opened by then needs it again.",
+        TEXT);
+    ButtonRow row(_maker, MARGIN, y, _width);
+    row.Add({.control = Control::OpenRecoveryKeyPage}, "The recovery key");
+    y = row.Below();
+  }
   if (!isAlone)
   {
     say("Remove the devices you lost, on the page of your devices. Whoever has one can use its keys until then.", TEXT);

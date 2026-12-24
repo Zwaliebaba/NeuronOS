@@ -989,7 +989,10 @@ public:
     // It still only reads after a start, and the person decides it once.
     desk.pair.CutPower(Side::Center);
     desk.pair.LaunchWithScreen(Side::Center);
+    desk.Await(Side::Center, "Go on from it as it is …");
+    desk.pair.Simulation().RunFor(3 * SECOND); // the page still grows while all is read, and moves what is pressed
     desk.Press(Side::Center, "Go on from it as it is …");
+    desk.Await(Side::Center, "Go on from the backup as it is?", ScreenLayer::Request);
     desk.Answer(Side::Center, "Go on");
     desk.Await(Side::Center, "What to do next");
     desk.AwaitGone(Side::Center, "Only reading …");
@@ -1093,6 +1096,32 @@ public:
     desk.BringTheSecondNumber(desk.NumberAt(Side::Center, 6));
     desk.SignForTheNewMachine();
     desk.RequireOneWorkspace();
+  }
+
+  TEST_METHOD(TheRecoveryKeyIsOpenedAndLockedByPressing)
+  {
+    Desk desk(23, Desk::WithEmptyMachine{});
+    desk.Await(Side::Center, "Runs on");
+    desk.Press(Side::Center, "Your devices");
+    desk.Await(Side::Center, "The recovery key");
+    desk.Press(Side::Center, "The recovery key");
+    desk.Await(Side::Center, "Has a lock on this device");
+    desk.Press(Side::Center, "Open it with this key …");
+    desk.Await(Side::Center, "Open the recovery key?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Open it");
+    desk.Await(Side::Center, "It is open on this device now");
+
+    // The lock made here opens it again, with the secret of the same root key.
+    desk.Press(Side::Center, "Lock it anew …");
+    desk.Await(Side::Center, "Is replaced by the new one", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Lock it");
+    desk.Await(Side::Center, "Locked for that root key too");
+    desk.Press(Side::Center, "Close it now");
+    desk.AwaitGone(Side::Center, "It is open on this device now");
+    desk.Press(Side::Center, "Open it with this key …");
+    desk.Await(Side::Center, "Open the recovery key?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Open it");
+    desk.Await(Side::Center, "It is open on this device now");
   }
 
   TEST_METHOD(TheScreenComesBackWhenItsProcessEndsAndTheRuntimeShowsItAgain)
