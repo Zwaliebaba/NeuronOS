@@ -97,7 +97,10 @@ demonstrator's tally and records one more.
   like any program's. **Each opening is a run of its own**, with an intent of its own: it doesn't take up the writes of the
   last one, as a program that is started again does ([ADR-060](ADR-060-the-runtime-service.md)). What a view has to keep
   is in objects.
-- **One view is open at a time, in the task it belongs to.** Opening another task closes it. A view that is closed is told
+- **One view is open at a time, in the task it belongs to.** Opening another task closes it. Every call it makes states
+  that task, and the broker refuses one that names an object of another
+  ([ADR-088](ADR-088-the-label-of-an-instance-and-the-effects-journal.md)). The same app opened in another task is another
+  run of it. A view that is closed is told
   so, and is ended after 5 seconds if it goes on. From the moment it is closed nothing it shows is seen.
 - **The runtime doesn't read the list.** `Screen` does, which holds nothing worth taking
   ([ADR-106](ADR-106-the-screens-process.md)). A list that breaks a rule is left out, and the app is told.
@@ -179,6 +182,23 @@ order.
 - **What the new machine is has to be said.** Nothing is chosen beforehand, and what the last one was isn't kept: the
   first choice would be the one that may do the most.
 - **What can't be stopped has no button for it.** Once the second number was right, the new machine only waits.
+
+### The recovery key
+
+*Added by package P50.* A home device has a page for the recovery key ([ADR-136](ADR-136-the-locked-recovery-key.md),
+[ADR-137](ADR-137-locks-that-the-backup-proves.md)). For each root key that counts it says whether there is a lock, and
+warns where there is none: with that key alone, your work can't be opened after every device is lost.
+
+- **Opening it and locking it are questions**, each with the root key that is taken. The device that opens it then opens
+  what was meant for the lost ones, for an hour at most, and the page counts what it still can't open.
+- **A lock that another device brought isn't called good.** Nobody signs a lock, so whether it opens shows only here, when
+  it is opened. Where more than one stands for a root key, they are tried one after another.
+- **The secret of a lock comes from what signs with a root key** (`RootKeySigner`), which also draws the salt of a new one.
+  The desk wipes its own copy once it was sent, but nobody wipes those in the record, in the call and in the channel.
+  So this road is for stand-ins alone, and with test keys the page says that the lock protects nothing. In the product
+  nothing gives a secret yet. A security key's goes from what asks the key to the broker, never through the runtime
+  ([ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md)). Each lock that is tried then costs a PIN and a touch, so
+  the page will have to say before each further one that the last didn't open, and which device brought the next.
 
 ### A device that came back from a backup
 

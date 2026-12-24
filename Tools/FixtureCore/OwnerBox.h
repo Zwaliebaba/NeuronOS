@@ -61,9 +61,14 @@ public:
   [[nodiscard]] bool IsStandIn() const noexcept override;
   [[nodiscard]] std::optional<std::vector<std::uint8_t>> Sign(const Crypto::Hash256& _rootKey,
                                                               const Crypto::Hash256& _subject) noexcept override;
+  /// The fixture's own locks open with these, and so do those made here. Neither secret nor salt is random.
+  [[nodiscard]] std::optional<RuntimeServiceCore::LockSecret> SecretOfLock(const Crypto::Hash256& _rootKey,
+                                                                           const Crypto::Hash256& _salt) noexcept override;
+  [[nodiscard]] std::optional<RuntimeServiceCore::LockSecret> SecretForNewLock(const Crypto::Hash256& _rootKey) noexcept override;
 
 private:
   FixtureSeed m_seed;
+  std::uint32_t m_madeCount = 0;
 };
 
 /// The signature record of a fixture's root key over a name: what a key event or a backup permit is submitted with.

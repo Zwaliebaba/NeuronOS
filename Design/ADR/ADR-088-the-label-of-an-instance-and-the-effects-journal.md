@@ -35,7 +35,9 @@ sensitive, sensitive), and what is unknown for a task counts as sensitive.
 
 **What the broker can't check.** A program that the installation starts runs as no object and has no creation. For it
 the broker has only `SendCall.task`, which the runtime states. A stated task that differs from the creation's is
-*rejected*; without a creation the statement stands. The runtime does not set this field yet (P29, P37).
+*rejected*; without a creation the statement stands. The runtime states it for an app's view, which is opened in a task
+([ADR-107](ADR-107-how-neuroncore-asks-you.md)). A program that is started with the runtime is in no task, and nothing is
+stated for it.
 
 **What a taken-over runtime could do**, on the device it runs on:
 
