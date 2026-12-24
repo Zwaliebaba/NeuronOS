@@ -25,7 +25,7 @@ The work passes three milestones:
 |---|---|---|
 | **M1** | The demonstrator's four steps ([ActiveObjects.md](ActiveObjects.md#the-demonstrator)) between two installations on one machine, in CI | P01 to P19, and P39 |
 | **M2** | The same on two machines, with real encryption, a real session and a device that can be suspended, removed and recovered from | P20 to P22, P24 to P26, P46, P48, P55, P56, the joining screens of P50 and the first half of P58 (D19) |
-| **M3** | The rest: the switch, tasks, agents, effects, untrusted compute, a screen, hardware keys, installing | P23, P27 to P38, P41, P42, P47, P49, P51 to P54, P57, P59, P60, and the rest of P50 and P58 |
+| **M3** | The rest: the switch, tasks, agents, effects, untrusted compute, a screen, hardware keys, installing | P23, P27 to P38, P41, P42, P47, P49, P51 to P54, P57, P59 to P61, and the rest of P50 and P58 |
 
 ## Where it stands
 
@@ -42,6 +42,7 @@ was so when its package was planned, so *today* there is that day. This table is
 | In an open pull request | P53. The first half of P58, with its screens and those for joining (P50). |
 | Built, and waiting for its place | P23 |
 | Begun | P29. P30. P36, on hardware. P49, of which only the counting of days is built |
+| Designed, and waiting for an attack review | P61 |
 | Not begun | P38, P47, P52, P54, P60 |
 
 [Status.md](Status.md) says what is built, part by part.
@@ -201,6 +202,7 @@ These mostly own directories of their own, and run side by side where "Needs" al
 | **P58** | A storage node and a device are introduced by an address and short numbers, as in pairing, and after a fire a node is found by its address and the numbers that you wrote down (D18). Today both sides take the other's whole public keys, which nobody types | P53, P56 | Fable 5.2 | Between whole installations, a node and a device that know nothing of each other are introduced, and a machine in the middle gets nowhere. An empty machine comes back from the addresses, the numbers and a root key's signature. A false node is refused. Reviewed for security. M2 needs the first half, which introduces the nodes that its backup goes to (D19). It doesn't need the second, the numbers for after a fire: there the machine that is lost and comes back is the same one, and the test keeps the nodes' keys on it |
 | **P59** | Three things the decision records promise and the code lacks, found on 2026-12-24: a test that holds the numbers in `Apps/Nc/Nc.h` to those in `PCode` ([ADR-001](ADR/ADR-001-the-first-projects.md)), a fuzz target for the printer of P-code ([ADR-005](ADR/ADR-005-the-text-form-as-the-assembler-reads-it.md)), and one shared build target for the apps ([ADR-027](ADR/ADR-027-building-an-app.md)) | — | Opus 5.6, in "Install and publish apps", with a pull request that comes anyway | A number that is changed, added or left out on either side fails the build or a test. Any bytes end in text or in a fault, and what is printed from a component that verifies assembles to the same bytes. The five apps import one file, and their components are byte for byte what they were |
 | **P60** | Your first device: a machine that makes a new identity. Found missing on 2026-12-24: only tests and the fixture tool write an inception event, so every way in that the screen has needs an identity that is there already. It makes the device's keys, takes the two root keys, makes the fallback key and the recovery key, and says what to write down | P36, P50 | **Fable 5.2** | By pressing and typing, an empty machine becomes the first device of a new identity, with two security keys, and a second machine joins it. A power cut at any step leaves either no identity or a whole one. No secret is shown or kept that [Identity.md](Identity.md) doesn't name. Reviewed for security. M2 doesn't need it: its first identity is the fixture's |
+| **P61** | You unlock a device, not only the device itself. The design says that device keys work only while the device is unlocked ([Identity.md](Identity.md)), and nothing builds that unlock: whoever gets a stolen device running can read what is on it until it is suspended. What you know or carry unlocks the keys themselves, on the device alone and with no server, and the chip limits the guesses. While locked, a device receives and stores encrypted data, and reads nothing and runs no task (D20). The design is [ADR-144](ADR/ADR-144-unlocking-a-device.md), and no part is built before its attack review. The broker tells placement which devices are locked. What a device gave to a node must last while the device is locked for a night, so token lifetimes are settled here too | P36 | **Fable 5.2** | A copied disk, and a device that was started and not unlocked, give no content and sign no change, also after a power cut. A locked device still receives and stores what others wrote, and has it after the unlock. Wrong guesses are bounded by the chip. Other devices don't wait for a locked one to run a task, and work that a laptop placed on a node goes on through the night. Reviewed for security, and in before the first real identity. M2 doesn't need it |
 
 ## Who runs beside whom
 
@@ -220,7 +222,7 @@ number that is not used stays unused.
 | P03 | 044 | P09 | 051 |
 | P04 | 045 | P10 | 052 |
 | P05 | 046 | P11 | 054, 055 |
-| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111, P40 has 112 and 113, P41 has 114 and 115, P42 has 116, P24 has 117 as well, P37 has 128 as well, P43 has 118 and 119, P44 has 120 and 121, P45 has 122 and 123, P46 has 124 and 125, P47 has 126 and 127, P48 has 129, P49 has 130, P50 has 131, shared with P58, P44 has 132 as well, P51 has 133, P52 has 134 and 135, P25 has 136 as well, P53 has 137, P54 has 138, P55 has 139, P56 has 140. P57 has 142, P60 has 143. 141 is for building `Crypto` optimized in the test configurations. The plan's own 041 is on approvals |
+| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111, P40 has 112 and 113, P41 has 114 and 115, P42 has 116, P24 has 117 as well, P37 has 128 as well, P43 has 118 and 119, P44 has 120 and 121, P45 has 122 and 123, P46 has 124 and 125, P47 has 126 and 127, P48 has 129, P49 has 130, P50 has 131, shared with P58, P44 has 132 as well, P51 has 133, P52 has 134 and 135, P25 has 136 as well, P53 has 137, P54 has 138, P55 has 139, P56 has 140. P57 has 142, P60 has 143, P61 has 144. 141 is for building `Crypto` optimized in the test configurations. The plan's own 041 is on approvals |
 
 **Merging, for every thread**
 
@@ -260,6 +262,7 @@ the owner can overturn.
 | **D17** | What happens when the window is closed? | It decides whether your devices go on working unseen | **Answered 2026-12-24:** everything stops, as it was built |
 | **D18** | What do you write down to come back after losing every device? | It decides what the owner has to keep | **Answered 2026-12-24:** beside each node's address three numbers, 65 characters: one of 25 for the identity, and one of 20 for each of the two storage nodes. A wrong machine at an address then learns nothing |
 | **D19** | May the two-machine test copy installations from one machine to the other? | It decides what M2 waits for | **Answered 2026-12-24:** no, and this goes before anything else in the test. Typing the other machine's address is fine for now. The root keys stay the fixture's, since the product has none before P36: they stand for the security keys that a person carries |
+| **D20** | What may a device do while you haven't unlocked it? | It decides which keys lie open on a device that is on and unattended | **Answered 2026-12-24:** it receives and stores encrypted data. It doesn't read it, and runs no tasks |
 
 ## What only the owner can provide
 

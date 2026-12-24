@@ -81,7 +81,8 @@ You (person)            identifier = hash of the inception event
   reaches through its port ([Platform.md](Platform.md#the-platform-contract)): one that signs, and
   one that unwraps the object keys wrapped for the device
   ([Objects.md](Objects.md#encryption-and-keys)). Neither is ever exported, and each can only be
-  used while the device is unlocked. In the prototype software keys stand in; that tests the
+  used while the device is unlocked. What unlocks a device, and what a locked one still does, is
+  designed in [ADR-144](ADR/ADR-144-unlocking-a-device.md) and not built. In the prototype software keys stand in; that tests the
   software path only, not physical custody. The person's log delegates to the device: "this key
   acts for me". A device is one installation of NeuronCore, under one account on one machine
   ([Platform.md](Platform.md#what-neuroncore-is-on-a-machine)).
@@ -617,7 +618,8 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   [ADR-103](ADR/ADR-103-how-a-p-256-key-and-signature-are-written.md)). So is what a security
   key's signature carries ([ADR-104](ADR/ADR-104-what-a-security-key-signs.md)), which no real key
   has signed yet. Still open there: the list of algorithms the first key-event log accepts.
-- **Working keys.** How long one lives, and what a device does with the old one.
+- **Working keys.** How long one lives, and what a device does with the old one. Unlocking a device
+  is no reason for a new one ([ADR-144](ADR/ADR-144-unlocking-a-device.md)).
 - **Leaving a contested identity without the fallback key.** The switch ends a contest ([Concurrent
   identity events](#concurrent-identity-events), rule 6). Without that key a contested identity
   stays contested. Which pairs of events count as contradictory is in

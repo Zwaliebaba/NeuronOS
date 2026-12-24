@@ -72,6 +72,7 @@ Most of each design document is built by now, as far as the rows above say. This
 | An app's work on untrusted compute. Secure hardware as evidence. Real outside systems | [Execution.md](Execution.md#deferred) |
 | Agents, revokers and the audit trail. Opening the view of an app you publish | [Workspace.md](Workspace.md#agents) |
 | Bringing an app into a running installation | [ADR-142](ADR/ADR-142-bringing-in-an-app.md) |
+| Unlocking a device with a PIN, and a locked device that receives and reads nothing | [ADR-144](ADR/ADR-144-unlocking-a-device.md) |
 | Finding a machine by itself, relays and passing a NAT. Installing and updating NeuronCore | [BuildPlan.md](BuildPlan.md) (P38) |
 
 ## What the first prototype still needs
