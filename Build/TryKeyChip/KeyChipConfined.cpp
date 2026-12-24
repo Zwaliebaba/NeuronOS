@@ -211,10 +211,25 @@ bool LeaveToOwner(std::wstring _path, SE_OBJECT_TYPE _type, const wchar_t* _entr
   return isSet;
 }
 
-/// Takes the container's access to its own profile away, the folder and the registry key, as the port does (ADR-025).
-/// Windows may want to keep the container's keys there.
-bool CloseProfile(PSID _container)
+/// How much of its own profile the container may reach. The port leaves it nothing (ADR-025), and Windows may want to keep
+/// the container's keys there.
+enum class Profile
 {
+  Closed,
+  FolderOpen,
+  Open
+};
+
+const char* NameOf(Profile _profile)
+{
+  return _profile == Profile::Closed ? "profile closed" : _profile == Profile::FolderOpen ? "profile's folder open" : "profile open";
+}
+
+/// Takes the container's access to its profile away, as the port does: the registry key, and the folder.
+bool CloseProfile(PSID _container, Profile _profile)
+{
+  if (_profile == Profile::Open)
+    return true;
   LPWSTR sid = nullptr;
   PWSTR found = nullptr;
   if (ConvertSidToStringSidW(_container, &sid) == FALSE)
@@ -228,8 +243,22 @@ bool CloseProfile(PSID _container)
   const std::wstring key =
     std::wstring(L"CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Storage\\") +
     CONTAINER_NAME;
-  return LeaveToOwner(folder.substr(0, folder.find_last_of(L'\\')), SE_FILE_OBJECT, L"OICI;GA") &&
-         LeaveToOwner(folder, SE_FILE_OBJECT, L"OICI;GA") && LeaveToOwner(key, SE_REGISTRY_KEY, L"CI;KA");
+  if (!LeaveToOwner(key, SE_REGISTRY_KEY, L"CI;KA"))
+    return false;
+  return _profile == Profile::FolderOpen ||
+         (LeaveToOwner(folder.substr(0, folder.find_last_of(L'\\')), SE_FILE_OBJECT, L"OICI;GA") &&
+         LeaveToOwner(folder, SE_FILE_OBJECT, L"OICI;GA"));
+}
+
+/// Makes the profile anew. Its container keeps its name, and so its SID.
+bool MakeProfileAnew(PSID _container, Profile _profile)
+{
+  DeleteAppContainerProfile(CONTAINER_NAME);
+  PSID again = nullptr;
+  if (FAILED(CreateAppContainerProfile(CONTAINER_NAME, CONTAINER_NAME, L"NeuronCore trial", nullptr, 0, &again)))
+    return false;
+  FreeSid(again);
+  return CloseProfile(_container, _profile);
 }
 
 /// Starts this program confined, holding the named capabilities, and waits for it. Its exit status, or an error.
@@ -342,38 +371,34 @@ int Trial(const std::wstring& _kind, const wchar_t* _provider)
     {"lpacCryptoServices, registryRead and lpacCom", {L"lpacCryptoServices", L"registryRead", L"lpacCom"}},
   }};
   const CapabilitySet* enough = nullptr;
-  // First with the profile closed, as every service's is, and only if that is never enough with it open, to tell why.
-  const auto tryAll = [&](const char* _profile, int _firstNumber)
+  Profile profile = Profile::Closed;
+  int result = 1;
+  int number = 0;
+  // First as every service's profile is, then with more of it open, to tell what is missing.
+  for (const Profile tried : {Profile::Closed, Profile::FolderOpen, Profile::Open})
   {
-    int number = _firstNumber;
+    if (result == 0)
+      break;
+    profile = tried;
+    if (!MakeProfileAnew(container, profile))
+    {
+      Say(std::string("can't be prepared: ") + NameOf(profile));
+      continue;
+    }
     for (const CapabilitySet& set : sets)
     {
-      Say(std::string("confined, ") + _profile + ", with " + set.says + ":");
+      Say(std::string("confined, ") + NameOf(profile) + ", with " + set.says + ":");
       const std::wstring arguments = L"child " + _kind + L" \"" + name + L"-" + std::to_wstring(number++) + L"\" \"" + outerName + L"\"";
       if (RunConfined(path, container, set.names, arguments) == 0)
       {
         enough = &set;
-        Say(std::string("ENOUGH ") + _profile + ": " + set.says);
-        return true;
+        Say(std::string("ENOUGH, ") + NameOf(profile) + ": " + set.says);
+        result = 0;
+        break;
       }
     }
-    Say(std::string("NOT ENOUGH ") + _profile + ": no set of capabilities that was tried");
-    return false;
-  };
-  const bool isClosed = CloseProfile(container);
-  if (!isClosed)
-    Say("the profile can't be closed as the port closes it");
-  int result = isClosed && tryAll("profile closed", 0) ? 0 : 1;
-  if (result != 0)
-  {
-    // Made anew, it is open again.
-    DeleteAppContainerProfile(CONTAINER_NAME);
-    PSID again = nullptr;
-    if (SUCCEEDED(CreateAppContainerProfile(CONTAINER_NAME, CONTAINER_NAME, L"NeuronCore trial", nullptr, 0, &again)))
-    {
-      FreeSid(again);
-      static_cast<void>(tryAll("profile open", 10));
-    }
+    if (result != 0)
+      Say(std::string("NOT ENOUGH, ") + NameOf(profile) + ": no set of capabilities that was tried");
   }
   if (result == 0)
   {
@@ -386,12 +411,7 @@ int Trial(const std::wstring& _kind, const wchar_t* _provider)
     if (child(L"keep"))
     {
       Say(std::string("FOR INFORMATION: another start of the program ") + (child(L"find") ? "FINDS its key" : "DOES NOT find its key"));
-      DeleteAppContainerProfile(CONTAINER_NAME);
-      PSID again = nullptr;
-      const bool isAnew = SUCCEEDED(CreateAppContainerProfile(CONTAINER_NAME, CONTAINER_NAME, L"NeuronCore trial", nullptr, 0, &again));
-      if (isAnew)
-        FreeSid(again);
-      if (isAnew && CloseProfile(container))
+      if (MakeProfileAnew(container, profile))
       {
         const bool isFound = child(L"find");
         Say(std::string("FOR INFORMATION: a profile made anew ") + (isFound ? "KEEPS the key" : "LOSES the key"));
