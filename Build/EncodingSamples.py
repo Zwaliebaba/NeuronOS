@@ -47,7 +47,8 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "PairingRequest", "PairingResult",
            "NodeRequest", "NodeAnswer", "BackupPermit", "NodeStoreCall", "NodeStoreAnswer", "NodeRecord",
            "ServedMachines", "BackupRequest", "BackupResult",
-           "BackupRecord", "BackupHead", "BackupQuestion", "BackupAnswer", "BackupBook", "RecoveryNote"]
+           "BackupRecord", "BackupHead", "BackupQuestion", "BackupAnswer", "BackupBook", "RecoveryNote",
+           "RecoveryKeyLocks"]
 
 
 def u8(value):
@@ -588,7 +589,7 @@ def backup_records(certificate):
   found.append(("AskBackupState", "BackupRequest", VERSION + u8(6)))
   found.append(("AskBackUpNow", "BackupRequest", VERSION + u8(7)))
   found.append(("NodesChanged", "BackupResult", VERSION + u8(3)))
-  found.append(("BackupStateShown", "BackupResult", VERSION + u8(4) + nodes + u8(3) + u8(1) + u64(2) + u64(START)))
+  found.append(("BackupStateShown", "BackupResult", VERSION + u8(4) + nodes + u8(3) + u8(1) + u64(2) + u64(START) + u32(2)))
   found.append(("BackupBegun", "BackupResult", VERSION + u8(5)))
   found += [(sample, record, VERSION + data) for sample, record, data in recovery_records(address)]
   return found
@@ -603,7 +604,8 @@ def recovery_records(address):
   # A device and the generation and time of its backup, which is proven: in ascending order of the devices' names.
   devices = listed([name(0x11) + u64(2) + u64(START) + u8(1), name(0x13) + u64(1) + u64(START) + u8(0)])
   # Awaiting the signature, with no trouble, the backup not yet judged and the device to be read-only.
-  state = u8(4) + u8(1) + u8(1) + u8(1) + sized(event) + devices + listed([name(0x13)]) + listed([name(0x13)])
+  state = (u8(4) + u8(1) + u8(1) + u8(1) + sized(event) + devices + listed([name(0x13)]) + listed([name(0x13)])
+           + u8(0))
   return [
     ("AskBeginRecovery", "BackupRequest", u8(8) + name(0x61) + group_name(ROOT_ONE) + backup_node + optional(checkpoint_node)),
     ("AskReadBackup", "BackupRequest", u8(9) + listed([shown])),
@@ -613,7 +615,27 @@ def recovery_records(address):
     ("RecoveryBegun", "BackupResult", u8(6) + listed([sized(permit)])),
     ("RecoveryStateShown", "BackupResult", u8(7) + state),
     # Each node with its permission, the verdict NotYet, and read-only.
-    ("NoteOfARecovery", "RecoveryNote", backup_node + shown + optional(checkpoint_node + shown) + u8(1) + u8(1)),
+    ("NoteOfARecovery", "RecoveryNote", backup_node + shown + optional(checkpoint_node + shown) + u8(1) + u8(1) + u8(0)),
+  ] + recovery_key_records()
+
+
+def recovery_key_records():
+  """The private half of the recovery key, locked once for each root key, and what the person asks about it (ADR-136)."""
+  sealed = sized(bytes(range(48)))
+  # A root key, the kind of its secret (1 a security key's after its PIN, 2 a stand-in), and the salt of the lock.
+  first, second = group_name(ROOT_ONE) , group_name(ROOT_TWO)
+  low, high = sorted([first, second])
+  secret = sized(bytes([0x5E]) * 32)
+  return [
+    ("LocksOfTwoRootKeys", "RecoveryKeyLocks",
+     name(0x61) + name(0x62) + listed([low + u8(1) + name(0x31) + sealed, high + u8(2) + name(0x32) + sealed])),
+    ("NoLocks", "RecoveryKeyLocks", name(0x61) + name(0x62) + listed([])),
+    ("AskRecoveryKeyState", "BackupRequest", u8(13)),
+    ("AskUnlockRecoveryKey", "BackupRequest", u8(14) + first + u8(1) + secret),
+    ("AskLockRecoveryKey", "BackupRequest", u8(15) + first + u8(2) + name(0x33) + secret),
+    ("AskForgetRecoveryKey", "BackupRequest", u8(16)),
+    ("RecoveryKeyStateShown", "BackupResult",
+     u8(8) + u8(1) + listed([low + u8(1) + name(0x31) + u8(1), high + u8(2) + name(0x32) + u8(0)])),
   ]
 
 

@@ -13,6 +13,7 @@
 #include "Encoding/BackupBook.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/Keys.h"
+#include "Encoding/RecoveryKeyLocks.h"
 #include "Encoding/RecoveryNote.h"
 #include "Encoding/ServedMachines.h"
 
@@ -124,10 +125,48 @@ struct AskContinueFromBackup
   bool operator==(const AskContinueFromBackup&) const = default;
 };
 
-/// The first three are for a storage node's own desk, the next four for a home device's, the rest for a recovery.
-/// A request's kind is its place in this list, counted from 1.
+// ── The recovery key (ADR-136) ──
+
+/// Which locks this device holds of the recovery key's private half, and whether it is open here now.
+struct AskRecoveryKeyState
+{
+  bool operator==(const AskRecoveryKeyState&) const = default;
+};
+
+/// Opens the private half with the secret of one root key. It stays in this broker's memory, for at most an hour and
+/// never over a restart, and what was encrypted for devices that are gone opens through it.
+struct AskUnlockRecoveryKey
+{
+  Crypto::Hash256 rootKey{}; // NameOf the root key
+  LockSecretKind kind = LockSecretKind::SecurityKeyAfterPin;
+  std::vector<std::uint8_t> secret; // LOCK_SECRET_BYTES: what that root security key gave for the lock's salt
+
+  bool operator==(const AskUnlockRecoveryKey&) const = default;
+};
+
+/// While it is open: locks it for one more root key, as when a root key was replaced. The locks of keys that are no
+/// root keys any more are left out from then on.
+struct AskLockRecoveryKey
+{
+  Crypto::Hash256 rootKey{}; // NameOf a root key that stands
+  LockSecretKind kind = LockSecretKind::SecurityKeyAfterPin;
+  Crypto::Hash256 salt{};           // what the security key was given; from the platform's generator, for this lock alone
+  std::vector<std::uint8_t> secret; // LOCK_SECRET_BYTES: what it gave for that salt
+
+  bool operator==(const AskLockRecoveryKey&) const = default;
+};
+
+/// Wipes the open private half from this broker's memory now.
+struct AskForgetRecoveryKey
+{
+  bool operator==(const AskForgetRecoveryKey&) const = default;
+};
+
+/// The first three are for a storage node's own desk, the next four for a home device's, the next five for a recovery,
+/// the rest for the recovery key. A request's kind is its place in this list, counted from 1.
 using BackupRequest = std::variant<AskServeMachine, AskStopServing, AskServed, AskNameNode, AskForgetNode, AskBackupState, AskBackUpNow,
-                                   AskBeginRecovery, AskReadBackup, AskRecoveryState, AskRecover, AskContinueFromBackup>;
+                                   AskBeginRecovery, AskReadBackup, AskRecoveryState, AskRecover, AskContinueFromBackup,
+                                   AskRecoveryKeyState, AskUnlockRecoveryKey, AskLockRecoveryKey, AskForgetRecoveryKey>;
 
 struct ServingChanged
 {
@@ -179,6 +218,10 @@ struct BackupState
   BackupTrouble trouble = BackupTrouble::None;
   std::uint64_t doneGeneration = 0;
   std::uint64_t doneAtNanoseconds = 0; // 0 for never
+  /// How many root keys, as the log stands, have a lock of the recovery key that this device holds and sends with its
+  /// backups (ADR-136). With 0, a backup brings everything back and nothing that was encrypted for lost devices opens.
+  /// Whether a lock opens is not known here: one that came back from a node and is somebody's forgery counts too.
+  std::uint32_t lockedRootKeyCount = 0;
 
   bool operator==(const BackupState&) const = default;
 };
@@ -237,11 +280,34 @@ struct RecoveryState
   /// backed up above the suspension is not read, and the backup is not called verified while one of them has more there:
   /// a suspension is any device's word, and the person lifts it or goes on without.
   std::vector<Crypto::Hash256> suspended;
+  /// The backup node held more copies of the recovery key's locks than this machine reads or keeps (ADR-136): the lock
+  /// that opens may be among those left out. Nobody signs a lock, so anyone who may write to the node can cause this.
+  bool areLocksCut = false;
 
   bool operator==(const RecoveryState&) const = default;
 };
 
-using BackupResult = std::variant<ServingChanged, ServedListed, NodesChanged, BackupState, BackupBegun, RecoveryBegun, RecoveryState>;
+/// A lock as the screen needs it to ask the right security key for the right secret. The sealed bytes stay here.
+struct ShownLock
+{
+  Crypto::Hash256 rootKey{};
+  LockSecretKind kind = LockSecretKind::SecurityKeyAfterPin;
+  Crypto::Hash256 salt{};
+  bool isOfRootKey = false; // the key is a root key as the log stands
+
+  bool operator==(const ShownLock&) const = default;
+};
+
+struct RecoveryKeyState
+{
+  bool isOpen = false;
+  std::vector<ShownLock> locks; // in the order the device keeps them
+
+  bool operator==(const RecoveryKeyState&) const = default;
+};
+
+using BackupResult =
+  std::variant<ServingChanged, ServedListed, NodesChanged, BackupState, BackupBegun, RecoveryBegun, RecoveryState, RecoveryKeyState>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteBackupRequest(const BackupRequest& _request) noexcept;
 [[nodiscard]] std::expected<BackupRequest, EncodingFault> ReadBackupRequest(std::span<const std::uint8_t> _bytes) noexcept;

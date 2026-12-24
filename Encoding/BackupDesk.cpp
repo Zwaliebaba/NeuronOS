@@ -62,6 +62,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.U64(_state.doneGeneration);
   _archive.U64(_state.doneAtNanoseconds);
   _archive.Require((_state.doneGeneration == 0) == (_state.doneAtNanoseconds == 0), EncodingFault::Contradiction);
+  _archive.U32(_state.lockedRootKeyCount);
+  _archive.Require(_state.lockedRootKeyCount <= RECOVERY_KEY_LOCKS_MAX, EncodingFault::CountOutOfRange);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackupBook>& _book) noexcept
@@ -112,6 +114,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Flag(_note.isReadOnly);
   // Only a backup that was verified, or the person, ends the reading alone; nothing is verified before it was read.
   _archive.Require(_note.verdict != BackupVerdict::NotYet || _note.isReadOnly, EncodingFault::Contradiction);
+  _archive.Flag(_note.areLocksCut);
 }
 
 std::expected<std::vector<std::uint8_t>, EncodingFault> WriteRecoveryNote(const RecoveryNote& _note) noexcept
@@ -177,6 +180,41 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                 });
   DescribeNames(_archive, _state.toRemove, 0, RECOVERY_DEVICES_MAX);
   DescribeNames(_archive, _state.suspended, 0, RECOVERY_DEVICES_MAX);
+  _archive.Flag(_state.areLocksCut);
+}
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskRecoveryKeyState>& /*_asked*/) noexcept {}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskUnlockRecoveryKey>& _asked) noexcept
+{
+  DescribeName(_archive, _asked.rootKey);
+  _archive.Enumerated(_asked.kind);
+  _archive.Bytes(_asked.secret, LOCK_SECRET_BYTES, LOCK_SECRET_BYTES);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskLockRecoveryKey>& _asked) noexcept
+{
+  DescribeName(_archive, _asked.rootKey);
+  _archive.Enumerated(_asked.kind);
+  DescribeName(_archive, _asked.salt);
+  _archive.Bytes(_asked.secret, LOCK_SECRET_BYTES, LOCK_SECRET_BYTES);
+}
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskForgetRecoveryKey>& /*_asked*/) noexcept
+{
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<RecoveryKeyState>& _state) noexcept
+{
+  _archive.Flag(_state.isOpen);
+  _archive.List(_state.locks, 0, RECOVERY_KEY_LOCKS_MAX,
+                [&_archive](auto& _lock)
+                {
+                  DescribeName(_archive, _lock.rootKey);
+                  _archive.Enumerated(_lock.kind);
+                  DescribeName(_archive, _lock.salt);
+                  _archive.Flag(_lock.isOfRootKey);
+                });
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackupRequest>& _request) noexcept

@@ -1,6 +1,7 @@
 // BrokerCore/EpochKeys.cpp
 #include "pch.h"
 #include "BrokerCore/EpochKeys.h"
+#include "BrokerCore/RecoveryKey.h"
 
 #include "CoreLibrary/LittleEndian.h"
 #include "Crypto/HashKind.h"
@@ -180,6 +181,7 @@ const EpochKeys::Known* EpochKeys::Keep(const Crypto::Hash256& _epoch, Known&& _
   if (m_known.size() >= KNOWN_EPOCHS_MAX && !m_known.contains(_epoch))
   {
     m_known.clear();
+    m_ungranted.clear();
     m_writing.clear();
   }
   return &m_known.insert_or_assign(_epoch, std::move(_known)).first->second;
@@ -201,6 +203,21 @@ std::optional<Encoding::EpochKey> EpochKeys::OpenGrant(const Encoding::EpochReco
 
 void EpochKeys::Open(const std::shared_ptr<Opening>& _opening) noexcept
 {
+  // A key that only the recovery key opened is this device's own once it holds a grant. Until then it is known for as
+  // long as the recovery key is open: a device that only reads forgets it with the recovery key, and one that may write
+  // by now signs the grant it could not sign before (ADR-136).
+  if (m_ungranted.contains(_opening->epoch))
+  {
+    if (!m_parts.identity.isReadOnly)
+    {
+      GrantToSelf(_opening->object, _opening->epoch);
+    }
+    else if (m_parts.recoveryKey == nullptr || m_parts.recoveryKey->Opened() == nullptr)
+    {
+      m_known.erase(_opening->epoch);
+      m_ungranted.erase(_opening->epoch);
+    }
+  }
   if (const auto known = m_known.find(_opening->epoch); known != m_known.end())
   {
     if (known->second.object == _opening->object)
@@ -246,11 +263,26 @@ void EpochKeys::Take(const std::shared_ptr<Opening>& _opening, const Encoding::E
   {
     key = OpenGrant(*record, _opening->epoch, _read.grant);
   }
+  // The devices it was wrapped for may all be gone. While the person holds the recovery key's private half open here,
+  // the wrap that every epoch has for it is opened (ADR-136), and the device wraps the key for itself once it may write,
+  // so that the recovery key is needed for each epoch once.
+  bool isByRecoveryKey = false;
+  if (const Crypto::XWingPrivateKey* recovery = m_parts.recoveryKey != nullptr ? m_parts.recoveryKey->Opened() : nullptr;
+      !key && recovery != nullptr && IsXWing(record->recovery))
+  {
+    key = Encoding::OpenEpochKey(*context, record->head.keyCommitment, *recovery, record->recovery);
+    isByRecoveryKey = key.has_value();
+  }
   if (key)
   {
     const Known* known = Keep(
       _opening->epoch,
       Known{.object = _opening->object, .record = std::move(*record), .readers = {}, .areReadersKnown = false, .key = std::move(*key)});
+    if (isByRecoveryKey)
+    {
+      m_ungranted.insert(_opening->epoch);
+      GrantToSelf(_opening->object, _opening->epoch);
+    }
     _opening->onOpened(&_opening->epoch, known, {});
     return;
   }
@@ -273,6 +305,27 @@ void EpochKeys::Take(const std::shared_ptr<Opening>& _opening, const Encoding::E
   }
   std::ranges::stable_partition(_opening->peers, [this](const Crypto::Hash256& _peer) { return !m_parts.sessions.WasThere(_peer); });
   AskNextPeer(_opening);
+}
+
+void EpochKeys::GrantToSelf(const Crypto::Hash256& _object, const Crypto::Hash256& _epoch) noexcept
+{
+  const Crypto::Hash256 self = m_parts.identity.Self();
+  // A device that only reads signs nothing. It opens the epoch through the recovery key again another time.
+  if (m_parts.identity.isReadOnly || !m_granting.insert({_epoch, self}).second)
+  {
+    return;
+  }
+  auto granting = std::make_shared<Granting>(
+    Granting{.to = self, .epoch = _epoch, .object = _object, .onAnswer = [](Encoding::PeerKeyAnswer&&) {}, .grant = {}});
+  m_parts.committer.Commit([this, granting](const Encoding::ChainPlace& _place) { return BuildGrant(*granting, _place); },
+                           [this, granting](CommitEnd&& _end)
+                           {
+                             m_granting.erase({granting->epoch, granting->to});
+                             if (PCode::EffectOf(_end.outcome) == PCode::Effect::Done)
+                             {
+                               m_ungranted.erase(granting->epoch);
+                             }
+                           });
 }
 
 void EpochKeys::AskNextPeer(const std::shared_ptr<Opening>& _opening) noexcept

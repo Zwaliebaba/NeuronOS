@@ -45,6 +45,11 @@ public:
   /// The identity is the name of its inception event, and is where all trust begins.
   explicit KeyLog(const Crypto::Hash256& _identity) noexcept;
 
+  [[nodiscard]] const Crypto::Hash256& Identity() const noexcept
+  {
+    return m_identity;
+  }
+
   // Rules::JudgedLog and the events point into this object.
   KeyLog(const KeyLog&) = delete;
   KeyLog& operator=(const KeyLog&) = delete;

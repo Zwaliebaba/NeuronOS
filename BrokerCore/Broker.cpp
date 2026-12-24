@@ -67,6 +67,7 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
     pairing(parts),
     backup(parts),
     restoring(parts),
+    recoveryKey(parts),
     lifts(parts,
           [this](Encoding::SignedRecord&& _event, LiftCarrier::OnDone&& _onDone)
           {
@@ -85,6 +86,7 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
 {
   parts.epochs = &epochs;
   parts.restoring = &restoring;
+  parts.recoveryKey = &recoveryKey;
   // First of all: a store that was started knows of no heir, and would show a removed device's last write as a head.
   // It does not know either which device it is on (ADR-117).
   StateHeirs(parts);
@@ -98,6 +100,11 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
       if (request && Restoring::IsAskedHere(*request))
       {
         restoring.Serve(*request, std::move(_onAnswer));
+        return;
+      }
+      if (request && RecoveryKey::IsAskedHere(*request))
+      {
+        recoveryKey.Serve(*request, std::move(_onAnswer));
         return;
       }
       backup.Serve(_body, std::move(_onAnswer));
@@ -288,6 +295,7 @@ void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::str
   m_service = std::make_unique<Service>(m_port, *m_store, *m_runtime, *m_gate, std::move(_identity), m_peerAddress);
   // Before anything is served: whether this device came back from a backup, and so only reads.
   m_service->restoring.Start(m_reader->TakeRecoveryNote());
+  m_service->recoveryKey.Start();
   std::vector<Encoding::KnownMachine> machines = m_reader->Machines().machines;
   for (Encoding::KnownMachine& node : m_service->restoring.Nodes())
   {
@@ -455,6 +463,7 @@ Platform::NextTurn Broker::EndTurn() noexcept
     m_service->pairing.Turn();
     m_service->backup.Turn();
     m_service->restoring.Turn();
+    m_service->recoveryKey.Turn();
     m_service->lifts.Turn();
     Maintain();
     m_service->tasks.Turn();
@@ -730,10 +739,10 @@ std::uint64_t Broker::NextWakeNanoseconds() noexcept
   if (m_service)
   {
     const bool isDue = m_service->committer.IsDue() || m_service->view.IsDue();
-    next =
-      std::min({next, isDue ? 0 : next, m_service->sessions.NextWakeNanoseconds(), m_service->watch.NextWakeNanoseconds(),
-                m_service->pairing.NextWakeNanoseconds(), m_service->lifts.NextWakeNanoseconds(), m_service->backup.NextWakeNanoseconds(),
-                m_service->restoring.NextWakeNanoseconds(), m_service->tasks.NextWakeNanoseconds(), m_nextMaintenanceNanoseconds});
+    next = std::min({next, isDue ? 0 : next, m_service->sessions.NextWakeNanoseconds(), m_service->watch.NextWakeNanoseconds(),
+                     m_service->pairing.NextWakeNanoseconds(), m_service->lifts.NextWakeNanoseconds(),
+                     m_service->backup.NextWakeNanoseconds(), m_service->restoring.NextWakeNanoseconds(),
+                     m_service->recoveryKey.NextWakeNanoseconds(), m_service->tasks.NextWakeNanoseconds(), m_nextMaintenanceNanoseconds});
   }
   if (m_joining)
   {

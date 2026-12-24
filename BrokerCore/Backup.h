@@ -120,6 +120,7 @@ private:
                 const std::shared_ptr<const std::vector<std::uint8_t>>& _bytes, std::uint32_t _offsetBytes, OnDone&& _onDone) noexcept;
   void SignManifest() noexcept;
   void Publish(Encoding::BackupHead&& _head, std::vector<std::uint8_t>&& _manifest) noexcept;
+  void PublishManifest(Encoding::BackupHead&& _head, std::vector<std::uint8_t>&& _manifest) noexcept;
   void Finish(std::uint64_t _generation) noexcept;
 
   ServingParts& m_parts;
