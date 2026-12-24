@@ -2,7 +2,8 @@
 //
 // What a person does at a home device with the recovery key (ADR-136, ADR-137): which root keys have a lock of its
 // private half, opening it with one of them, and locking it for another. The private half never comes here. The secret
-// that opens a lock does, from what signs with a root key to the broker, and is wiped once it was sent.
+// that opens a lock does, from what signs with a root key to the broker. This desk wipes its own copy, and nobody wipes
+// those in the record, in the call and in the channel that it goes by. So this road is for stand-ins alone.
 #pragma once
 
 #include "Encoding/BackupDesk.h"

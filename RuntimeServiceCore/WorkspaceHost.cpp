@@ -501,14 +501,16 @@ std::vector<Views::PackageObject> WorkspaceHost::ObjectsOfApp(const Crypto::Hash
     for (const Views::ShownObject& object : task.objects)
     {
       const ReadObjectState* const state = m_reader.StateOf(object.object);
-      if (object.ownedBy || state == nullptr || !state->creation || !state->creation->binding || state->creation->binding->app != _app)
+      const bool isRead = state != nullptr && state->creation.has_value();
+      if (object.ownedBy || (isRead && (!state->creation->binding || state->creation->binding->app != _app)))
       {
         continue; // one that a task only refers to is named in its own
       }
       objects.push_back({.object = object.object,
                          .task = task.task,
                          .isTaskSensitive = task.isSensitive,
-                         .mayRunOnNode = std::ranges::any_of(object.hostings, &Views::ShownHosting::isByApproval)});
+                         .mayRunOnNode = std::ranges::any_of(object.hostings, &Views::ShownHosting::isByApproval),
+                         .isRead = isRead});
     }
   }
   return objects;
@@ -2119,10 +2121,10 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   }
   else if (const auto* introduce = std::get_if<Views::IntroduceNodeWish>(&_wish))
   {
-    m_introduction = Views::ShownIntroduction{.asked = introduce->asked, .nodesBefore = {}};
+    m_introduction = Views::ShownIntroduction{.asked = introduce->asked, .nodesBefore = std::nullopt};
     if (m_shown.backup)
     {
-      std::ranges::transform(m_shown.backup->nodes, std::back_inserter(m_introduction->nodesBefore), &Views::ShownNode::node);
+      std::ranges::transform(m_shown.backup->nodes, std::back_inserter(m_introduction->nodesBefore.emplace()), &Views::ShownNode::node);
     }
     m_confirmation.reset();
     ++m_introductionCount;

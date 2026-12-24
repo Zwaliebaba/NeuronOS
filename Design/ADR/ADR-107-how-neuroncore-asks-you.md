@@ -194,8 +194,11 @@ warns where there is none: with that key alone, your work can't be opened after 
 - **A lock that another device brought isn't called good.** Nobody signs a lock, so whether it opens shows only here, when
   it is opened. Where more than one stands for a root key, they are tried one after another.
 - **The secret of a lock comes from what signs with a root key** (`RootKeySigner`), which also draws the salt of a new one.
-  The runtime wipes its copy once it was sent. In the product nothing gives one yet (P36). With test keys the page says
-  that the lock is a stand-in and protects nothing.
+  The desk wipes its own copy once it was sent, but nobody wipes those in the record, in the call and in the channel.
+  So this road is for stand-ins alone, and with test keys the page says that the lock protects nothing. In the product
+  nothing gives a secret yet. A security key's goes from what asks the key to the broker, never through the runtime
+  ([ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md)). Each lock that is tried then costs a PIN and a touch, so
+  the page will have to say before each further one that the last didn't open, and which device brought the next.
 
 ### Bringing in an app
 
@@ -211,7 +214,12 @@ says where an app waits.
   a sentence there is no question, and so no yes. An import that leads to another app says whether it can change things
   there, and the interface's number.
 - **At most eight of the objects are named** in which a new version will run, those in sensitive tasks and those that a
-  node may run first, and then how many more there are.
+  node may run first. Of the rest it says how many there are, how many of them are in sensitive tasks and how many a
+  node may run. Objects that can't be read here are counted too, because they may be made for the app.
+- **What the question compares with is in the facts that you say yes to**: the names of the apps you have, and the
+  publishers. A publisher is known by an app of theirs, and not by a version that somebody else put beside another
+  maker's: a device that was taken over can write such a one.
+- **Where nobody signed a version, only your word ties it to the app**, and the question says that.
 - **Two versions that were published apart stand below each other**, with what one asks for and the other doesn't. One that
   is not by the app's maker says so and has no button.
 - **The version before can be published again** with a button beside the app. Why an app that was published doesn't start is

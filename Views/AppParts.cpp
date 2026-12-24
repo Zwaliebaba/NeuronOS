@@ -182,10 +182,11 @@ std::int32_t WorkspaceView::DrawVersions(ListMaker& _maker, const ShownWorkspace
   if (newestCount == 1)
   {
     const ShownAppVersion& newest = *std::ranges::find(_app.versions, true, &ShownAppVersion::isNewest);
-    _maker.Line(
-      Filled("Calls itself “{}”, version {}. {}.", {Readable(newest.name), std::to_string(newest.version), MakerWords(newest.publisher)}),
-      MARGIN, y, _width, QUIET);
-    y += 24;
+    // Each on lines of its own, and whole: a long name must not push out of sight who made it.
+    y += _maker.Paragraph(MakerWords(newest.publisher), MARGIN, y, _width, QUIET) + 4;
+    y += _maker.Paragraph(Filled("Calls itself “{}”, version {}.", {Readable(newest.name), std::to_string(newest.version)}), MARGIN, y,
+                          _width, QUIET) +
+         8;
     ButtonRow row(_maker, MARGIN, y, _width);
     // In order, so the last of the others is the one before.
     const auto before =

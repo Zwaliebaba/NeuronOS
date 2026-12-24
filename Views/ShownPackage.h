@@ -89,6 +89,15 @@ struct PackageApp
   bool operator==(const PackageApp&) const = default;
 };
 
+/// The names that the versions of an app you have call themselves by.
+struct PackageAppNames
+{
+  Crypto::Hash256 app{};
+  std::vector<std::string> names;
+
+  bool operator==(const PackageAppNames&) const = default;
+};
+
 /// An object made for the app, in which the code of the new version will run.
 struct PackageObject
 {
@@ -96,6 +105,7 @@ struct PackageObject
   Crypto::Hash256 task{};
   bool isTaskSensitive = true;
   bool mayRunOnNode = false;
+  bool isRead = true; // else nothing is known here of what it was made for, and it may be this app
 
   bool operator==(const PackageObject&) const = default;
 };
@@ -112,8 +122,10 @@ struct PackageFacts
   std::vector<Crypto::Hash256> follows; // the changes, in ascending order
   std::vector<PackageVersion> before;   // the versions they made
   bool isLowerThanYours = false;        // by the maker's count
-  bool isPublisherKnown = false;        // one that you have approved something by
+  /// A publisher is known by the versions that are by their app's maker. Any device of yours can write one that is not.
+  bool isPublisherKnown = false;
   std::vector<Encoding::AppPublisher> knownPublishers;
+  std::vector<PackageAppNames> knownApps; // all that you have, so that one with a name like another's is told from it
   /// The apps that it may be a version of. Where nobody signed it, it is one of them only when you pick that.
   std::vector<PackageApp> candidates;
   /// Those that have its mark and are by somebody else, or by nobody. It is no version of them.

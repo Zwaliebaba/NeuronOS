@@ -36,8 +36,10 @@ public:
   [[nodiscard]] virtual std::optional<std::vector<std::uint8_t>> Sign(const Crypto::Hash256& _rootKey,
                                                                       const Crypto::Hash256& _subject) noexcept = 0;
 
-  /// The secret of that root key for a lock with this salt, or nothing. A security key gives it only after its PIN, and
-  /// is never given the salt itself but a hash that also names the identity and the recovery key (ADR-136; P36).
+  // The two below are for stand-ins alone. The secret of a security key never comes through the runtime: the broker asks
+  // for it itself (ADR-146), and is told only the root key and the salt.
+
+  /// The secret of that root key for a lock with this salt, or nothing.
   [[nodiscard]] virtual std::optional<LockSecret> SecretOfLock(const Crypto::Hash256& _rootKey, const Crypto::Hash256& _salt) noexcept = 0;
   /// The same for a lock that is to be made, with a salt from the platform's generator that no lock had before.
   [[nodiscard]] virtual std::optional<LockSecret> SecretForNewLock(const Crypto::Hash256& _rootKey) noexcept = 0;

@@ -87,6 +87,7 @@ Views::PackageFacts VersionOfCalendar()
   facts.manifest.publisher = quay;
   facts.isPublisherKnown = true;
   facts.knownPublishers = {quay};
+  facts.knownApps = {{.app = Named(60), .names = {"Calendar"}}, {.app = Named(61), .names = {"Clock"}}};
   facts.app = Named(60);
   facts.follows = {Named(63)};
   facts.before = {{.change = Named(63), .number = Named(62), .name = "Calendar", .version = 3}};
@@ -364,13 +365,13 @@ public:
     const std::string said = linesOf(facts);
     for (const Crypto::Hash256& named : {facts.number, Named(60), Named(62), Named(70), Named(20), Named(71)})
       Assert::IsTrue(said.contains(Views::LongWords(named)), L"something that a yes is to is not said");
-    Assert::IsTrue(said.contains("“Calendar”") && said.contains("“Quay”") && said.contains("approved something with this key before"));
+    Assert::IsTrue(said.contains("“Calendar”") && said.contains("“Quay”") && said.contains("published something with this key before"));
     Assert::IsTrue(said.contains("Asks for what it didn’t before: To call another app’s object") &&
                    said.contains("Asks for: To write text on the console"));
     Assert::IsTrue(said.contains("Everything that the objects you made for this app may reach"));
 
     // Another value is another text, field by field.
-    std::vector<Views::PackageFacts> others(12, facts);
+    std::vector<Views::PackageFacts> others(14, facts);
     others[0].number = Named(99);
     others[1].manifest.name = "Kalender";
     others[2].manifest.version = 9;
@@ -383,6 +384,8 @@ public:
     others[9].unreadAppCount = 2;
     others[10].objects.front().mayRunOnNode = true;
     others[11].bearsMarkOf = {{.app = Named(61), .name = "Clock", .publisher = {}, .version = 1}};
+    others[12].knownApps[1].names.emplace_back("Calendar");
+    others[13].objects.push_back({.object = Named(21), .task = Named(10), .isRead = false});
     for (const Views::PackageFacts& other : others)
       Assert::AreNotEqual(said, linesOf(other));
   }
@@ -419,6 +422,43 @@ public:
     Views::PackageFacts facts = VersionOfCalendar();
     facts.imports.push_back({.shape = {.hash = Named(98), .operations = {}}, .isNeuronCores = true});
     Assert::IsFalse(Views::TextOfPackage(facts, WithApps()).has_value());
+  }
+
+  TEST_METHOD(APublisherWithoutAnAppHereIsSaidToHaveNone)
+  {
+    Views::PackageFacts facts = VersionOfCalendar();
+    facts.isPublisherKnown = false;
+    facts.manifest.publisher = Encoding::AppPublisher{.keys = Named(72), .name = "Dock"};
+    const std::string said = LinesOf(Held(Views::TextOfPackage(facts, WithApps())));
+    Assert::IsTrue(said.contains("None of the apps you have is by this publisher") && !said.contains("_publisher"));
+  }
+
+  TEST_METHOD(ASensitiveTaskPastTheEighthObjectIsNotPassedOver)
+  {
+    Views::PackageFacts facts = VersionOfCalendar();
+    facts.objects.assign(40, {.object = Named(20), .task = Named(10), .isTaskSensitive = false, .mayRunOnNode = false});
+    std::fill_n(facts.objects.begin(), 8, Views::PackageObject{.object = Named(20), .task = Named(10), .isTaskSensitive = true});
+    const std::string eight = LinesOf(Held(Views::TextOfPackage(facts, WithApps())));
+    std::fill_n(facts.objects.begin(), 30, Views::PackageObject{.object = Named(20), .task = Named(10), .isTaskSensitive = true});
+    Assert::AreNotEqual(eight, LinesOf(Held(Views::TextOfPackage(facts, WithApps()))));
+  }
+
+  TEST_METHOD(ThatAnUnsignedVersionIsOneOnlyByYourOwnWordIsSaid)
+  {
+    Views::PackageFacts facts = VersionOfCalendar();
+    facts.manifest.publisher.reset();
+    facts.candidates = {{.app = Named(60), .name = "Calendar", .publisher = {}, .version = 3}};
+    const std::string said = LinesOf(Held(Views::TextOfPackage(facts, WithApps())));
+    Assert::IsTrue(said.contains("You said"), L"it says that this is a version of that app as if anything showed it");
+  }
+
+  TEST_METHOD(ObjectsThatCanNotBeReadAreCountedAndNotNamed)
+  {
+    Views::PackageFacts facts = VersionOfCalendar();
+    facts.objects = {{.object = Named(21), .task = Named(10), .isRead = false}, {.object = Named(22), .task = Named(10), .isRead = false}};
+    const std::string said = LinesOf(Held(Views::TextOfPackage(facts, WithApps())));
+    Assert::IsTrue(said.contains("Of the objects in your tasks, 2 can’t be read here now"));
+    Assert::IsTrue(said.contains("No object that this device knows of") && !said.contains(Views::LongWords(Named(21))));
   }
 
   TEST_METHOD(TheLongestQuestionAboutAnAppCanBeRead)

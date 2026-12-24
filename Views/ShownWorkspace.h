@@ -145,8 +145,9 @@ struct ShownIntroduction
 {
   Encoding::AskIntroduceNode asked;
   Encoding::NodeAsked standing{.stage = Encoding::NodeAskStage::Asking};
-  bool isWaiting = false;                   // the second number was right, and a backup that runs has to end first
-  std::vector<Crypto::Hash256> nodesBefore; // on the list when it began: one of them there now is no sign that it was added
+  bool isWaiting = false; // the second number was right, and a backup that runs has to end first
+  /// On the list when it began: one of them there now is no sign that it was added. None where the list was not known.
+  std::optional<std::vector<Crypto::Hash256>> nodesBefore;
 
   bool operator==(const ShownIntroduction&) const = default;
 };

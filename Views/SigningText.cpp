@@ -429,12 +429,12 @@ void AddPublisher(QuestionText& _text, const Encoding::AppPublisher& _publisher,
     KnownIn(others, known.keys).names.push_back(known.name);
   }
   AddThing(_text, "Made by", {.thing = _publisher.keys, .names = {_publisher.name}},
-           _facts.isPublisherKnown ? "That is its own word. You have approved something with this key before:"
+           _facts.isPublisherKnown ? "That is its own word. One of your devices published something with this key before:"
                                    : "That is its own word. Its key:",
            PUBLISHERS, others);
   if (!_facts.isPublisherKnown)
   {
-    AddWarning(_text, "You have approved nothing by this _publisher before.");
+    AddWarning(_text, "None of the apps you have is by this publisher.");
     return;
   }
   const Known& same = KnownIn(others, _publisher.keys);
@@ -464,6 +464,10 @@ void AddPlaceOfVersion(QuestionText& _text, const PackageFacts& _facts) noexcept
       _text.lines.push_back(
         {.label = "Takes the place of",
          .text = Filled("{}, version {}\n{}", {QuotedStart(before.name), std::to_string(before.version), LongWords(before.number)})});
+    }
+    if (!_facts.manifest.publisher && !_facts.isFromStore)
+    {
+      AddWarning(_text, "You said that it is a version of this app. Nothing shows that it is by the same maker.");
     }
     if (_facts.isLowerThanYours)
     {
@@ -496,9 +500,12 @@ void AddWhatItGets(QuestionText& _text, const PackageFacts& _facts, const ShownW
                          .text = "Everything that the objects you made for this app may reach. Its code runs in them from now on, on every "
                                  "device that runs them, and in those that are made later.",
                          .isWarning = true});
-  for (std::size_t index = 0; index < std::min(_facts.objects.size(), APP_LINES_MAX); ++index)
+  // Those that could not be read stand last.
+  const auto readCount = static_cast<std::size_t>(std::ranges::count(_facts.objects, true, &PackageObject::isRead));
+  const std::size_t namedCount = std::min(readCount, APP_LINES_MAX);
+  const std::span<const PackageObject> read = std::span(_facts.objects).first(readCount);
+  for (const PackageObject& object : read.first(namedCount))
   {
-    const PackageObject& object = _facts.objects[index];
     AddObject(_text, "It runs in", object.object, _workspace);
     if (object.isTaskSensitive || object.mayRunOnNode)
     {
@@ -507,13 +514,23 @@ void AddWhatItGets(QuestionText& _text, const PackageFacts& _facts, const ShownW
                                                                       : "A node may run this object.");
     }
   }
-  if (_facts.objects.size() > APP_LINES_MAX)
+  if (const auto more = read.subspan(namedCount); !more.empty())
   {
-    _text.lines.push_back({.label = "And in", .text = Filled("{} more objects", {std::to_string(_facts.objects.size() - APP_LINES_MAX)})});
+    const auto sensitiveCount = std::ranges::count(more, true, &PackageObject::isTaskSensitive);
+    const auto nodeCount = std::ranges::count(more, true, &PackageObject::mayRunOnNode);
+    _text.lines.push_back({.label = "And in",
+                           .text = Filled("{} more objects. In sensitive tasks: {}. A node may run: {}.",
+                                          {std::to_string(more.size()), std::to_string(sensitiveCount), std::to_string(nodeCount)}),
+                           .isWarning = sensitiveCount != 0 || nodeCount != 0});
   }
-  if (_facts.objects.empty())
+  if (readCount == 0)
   {
     _text.lines.push_back({.label = "It runs in", .text = "No object that this device knows of"});
+  }
+  if (readCount != _facts.objects.size())
+  {
+    AddWarning(_text, Filled("Of the objects in your tasks, {} can’t be read here now. It runs in those of them too that were made for it.",
+                             {std::to_string(_facts.objects.size() - readCount)}));
   }
 }
 
@@ -543,19 +560,12 @@ std::optional<QuestionText> TextOfPackage(const PackageFacts& _facts, const Show
   }
 
   std::vector<Known> others;
-  for (const ShownApp& app : _workspace.apps)
+  others.reserve(_facts.knownApps.size());
+  for (const PackageAppNames& app : _facts.knownApps)
   {
-    if (app.app == _facts.app)
+    if (app.app != _facts.app)
     {
-      continue;
-    }
-    for (const ShownAppVersion& version : app.versions)
-    {
-      std::vector<std::string>& names = KnownIn(others, app.app).names;
-      if (!std::ranges::contains(names, version.name))
-      {
-        names.push_back(version.name);
-      }
+      others.push_back({.thing = app.app, .names = app.names});
     }
   }
   AddThing(text, "App", {.thing = _facts.number, .names = {_facts.manifest.name}},

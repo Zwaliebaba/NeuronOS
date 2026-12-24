@@ -386,7 +386,7 @@ public:
     const Encoding::AskIntroduceNode asked{.address = address, .number = 12'345'678, .use = Encoding::NodeRole::Checkpoint};
     Assert::IsTrue(seat.Wanted<Views::IntroduceNodeWish>().asked == asked);
 
-    seat.workspace.introduction = Views::ShownIntroduction{.asked = asked, .nodesBefore = {}};
+    seat.workspace.introduction = Views::ShownIntroduction{.asked = asked, .nodesBefore = std::vector<Crypto::Hash256>{}};
     Assert::IsTrue(TextIn(seat.Look()).contains("Asking 10.0.0.3:4300"));
     seat.workspace.introduction->isWaiting = true;
     Assert::IsTrue(TextIn(seat.Look()).contains("The number is right") && ButtonsIn(seat.Look(), "Stop").empty());
@@ -409,7 +409,7 @@ public:
     seat.workspace.introduction->standing = {.stage = Encoding::NodeAskStage::Ended};
     seat.workspace.backup = Views::ShownBackup{.nodes = {{.node = Named(90), .role = asked.use, .address = asked.address}}};
     Assert::IsTrue(TextIn(seat.Look()).contains("is on your list"));
-    seat.workspace.introduction->nodesBefore = {Named(90)};
+    seat.workspace.introduction->nodesBefore = std::vector{Named(90)};
     Assert::IsTrue(TextIn(seat.Look()).contains("It was not added"));
     seat.workspace.introduction->standing = {.stage = Encoding::NodeAskStage::Asking};
     seat.Press("Stop");
@@ -733,7 +733,7 @@ public:
     const Crypto::Hash256 app = Named(60);
     seat.workspace.tasks.front().apps = {app};
     seat.workspace.apps = {{.app = app, .versions = {version(40, false), version(41, true)}}};
-    Assert::IsTrue(TextIn(seat.Look()).contains("Calls itself “Calendar”, version 41. By “Quay”"));
+    Assert::IsTrue(TextIn(seat.Look()).contains("Calls itself “Calendar”, version 41."));
     seat.Press("Go back to version 40 …");
     const auto back = seat.Wanted<Views::OfferVersionWish>();
     Assert::IsTrue(back.app == app && back.change == Named(40));
