@@ -352,7 +352,7 @@ void EffectsJournal::Pump() noexcept
   {
     return;
   }
-  const AskedPtr asked = *next;
+  AskedPtr asked = std::move(*next);
   m_waiting.erase(next);
   m_lanes[asked->task].now = asked;
   m_parts.checks.Run(

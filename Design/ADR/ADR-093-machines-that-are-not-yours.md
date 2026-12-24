@@ -131,13 +131,13 @@ region or its answer. It opens no socket. The tests put it behind a session on s
 On Linux (g++, optimized), on the simulated platform, with the mock behind a real session. The numbers are those of the
 change that brought this in.
 
-- **`Tests/BrokerCoreTests/OutsideTests`, 25 tests.** Each policy with answers that meet it and answers that don't. The mock
+- **`Tests/BrokerCoreTests/OutsideTests`, 26 tests.** Each policy with answers that meet it and answers that don't. The mock
   lies in every way it has: signature, question, component, region, result, an answer nobody asked for, an answer from
   an interface that was not allowed, an outcome it may not say, more spent than was reserved. It fails in each way
   Failure.md names. Outcomes are looked up with each of the three promises. An effect happens once across retries.
   A limit and its lifting count the same in either order, and only the deciding device may give one. A task is marked
   sensitive at each of 60 moments of a sending: what had not left by then never does. A machine that is away or busy
-  after a crash turns no booking into one that never happened, and a silent one holds up no withdrawal. Four of these
+  after a crash turns no booking into one that never happened, and a silent one holds up no withdrawal. Five of these
   tests come from the security review. A machine that dials in, and another machine at the address, get nothing.
 - **A sensitive task's bytes never reach a mock.** One of these tests takes random steps from six seeds, 80 steps each: it
   sends, causes effects, looks up, limits the task that may send, marks it sensitive, releases it again and lets the

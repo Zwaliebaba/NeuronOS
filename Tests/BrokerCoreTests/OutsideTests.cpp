@@ -187,14 +187,14 @@ public:
     abroad.policy = EvidencePolicy::Yours;
 
     auto answer = abroad.Run(computing.job, ASK, Numbers({7}), {computing.job.model});
-    Expect(Outcome::Done, DetailOf(ServiceDetail::AnsweredItself), answer);
+    Expect(Outcome::Done, DetailOf(PCode::Detail::RestsOnItsWord), answer);
     Assert::IsTrue(ValuesOf(answer) == Numbers({7}));
     // The run that checked it was answered from the record.
     Assert::AreEqual(std::size_t{1}, abroad.machine.At(0).checked.back().answers.size());
     Assert::IsTrue(abroad.machine.At(0).checked.back().answers.front().interfaceHash == computing.job.model);
 
     abroad.policy = EvidencePolicy::Signed;
-    Expect(Outcome::Done, DetailOf(ServiceDetail::AnsweredItself), abroad.Run(computing.job, ASK, Numbers({7}), {computing.job.model}));
+    Expect(Outcome::Done, DetailOf(PCode::Detail::RestsOnItsWord), abroad.Run(computing.job, ASK, Numbers({7}), {computing.job.model}));
 
     // It was not to answer, and an honest machine says that it could not run it.
     abroad.policy = EvidencePolicy::Yours;
@@ -637,11 +637,11 @@ public:
     Computing computing(travellers);
     Abroad& abroad = computing.abroad;
     abroad.policy = EvidencePolicy::Signed;
-    for (const ServiceDetail detail :
-         {ServiceDetail::EvidenceFails, ServiceDetail::ResultDiffers, ServiceDetail::RegionNotAllowed, ServiceDetail::AnsweredItself})
+    for (const std::uint32_t detail : {DetailOf(ServiceDetail::EvidenceFails), DetailOf(ServiceDetail::ResultDiffers),
+                                       DetailOf(ServiceDetail::RegionNotAllowed), DetailOf(PCode::Detail::RestsOnItsWord)})
     {
-      const auto answer = abroad.Run(computing.job, TELL, Numbers({PCode::MakeResultWord(Outcome::Rejected, DetailOf(detail))}));
-      Assert::AreNotEqual(DetailOf(detail), answer.detail, L"the machine said it in NeuronCore's words");
+      const auto answer = abroad.Run(computing.job, TELL, Numbers({PCode::MakeResultWord(Outcome::Rejected, detail)}));
+      Assert::AreNotEqual(detail, answer.detail, L"the machine said it in NeuronCore's words");
     }
   }
 
@@ -760,6 +760,80 @@ public:
         const auto told = abroad.AskDesk(Encoding::AskTaskRegions{travellers.open});
         Assert::AreEqual(one.isLimited, std::get<Encoding::TaskRegionsAre>(*Encoding::ReadOutsideResult(told.body)).limit.isLimited);
       }
+    }
+  }
+
+  /// Many requests about one task at once, in an order and with mistakes that chance picks, and a power cut in between.
+  /// Every one is answered, nothing is done twice, and the totals say what the entries do.
+  TEST_METHOD(ReviewWhatGoesOnBesideAWaitingEffectLosesNothing)
+  {
+    const Travellers travellers;
+    for (std::uint64_t seed = 1; seed <= 12; ++seed)
+    {
+      std::mt19937_64 chance(seed);
+      const auto pick = [&chance](std::size_t _count) { return static_cast<std::size_t>(chance() % _count); };
+      Abroad abroad(travellers, {CENTER}, seed);
+      abroad.Start();
+      abroad.DecideAll(abroad.Center());
+      const Hash256& center = abroad.house.devices[CENTER].name;
+      const auto total = [&]
+      {
+        const auto said = abroad.Ask(0, abroad.Call(Encoding::TOTAL_OPERATION, Bytes(center.begin(), center.end()), abroad.Center()));
+        return *Encoding::ReadSpendingTotal(ValuesOf(said));
+      };
+      auto& asked = abroad.machine.At(0).runtimeAsked;
+      const auto ask = [&](std::size_t _kind)
+      {
+        const auto intent = static_cast<std::uint8_t>(1 + pick(8));
+        Encoding::SendCall call = abroad.Booking(_kind == 0   ? Abroad::First(intent)
+                                                 : _kind == 1 ? abroad.Again(intent)
+                                                              : abroad.LookUp(intent));
+        if (_kind == 3)
+        {
+          call = abroad.Call(Encoding::TOTAL_OPERATION, Bytes(center.begin(), center.end()), abroad.Center());
+        }
+        else if (_kind == 4)
+        {
+          Encoding::ExportDecision other = abroad.Decision();
+          other.expiresAtNanoseconds += pick(1000) + 1;
+          other.issuedAtNanoseconds += 1000;
+          call = abroad.Call(Encoding::DECIDE_EXPORT_OPERATION, *Encoding::WriteExportDecision(other), abroad.Center());
+        }
+        else if (_kind == 5)
+        {
+          call = abroad.Call(Encoding::ACCEPT_GAP_OPERATION, {}, abroad.Center());
+        }
+        asked.emplace_back(RuntimeAsked{.request = call, .timeLeftNanoseconds = (5 + pick(30)) * SECOND});
+      };
+      for (std::size_t round = 0; round != 4; ++round)
+      {
+        for (std::size_t count = 0; count != 25; ++count)
+        {
+          Held(abroad.mock).mishap = pick(3) == 0 ? static_cast<Mishap>(pick(9)) : Mishap::None;
+          ask(pick(6));
+          std::size_t steps = pick(12);
+          static_cast<void>(abroad.machine.RunUntil([&steps] { return steps-- == 0; }));
+        }
+        if (round == 1)
+        {
+          abroad.Restart();
+          continue;
+        }
+        Assert::IsTrue(abroad.machine.RunUntil(
+                         [&asked] { return std::ranges::all_of(asked, [](const RuntimeAsked& _one) { return _one.end.index() != 0; }); }),
+                       Named("a request was never answered, seed", seed).c_str());
+      }
+      // The journal still serves, and nothing was done twice.
+      Held(abroad.mock).mishap = Mishap::None;
+      Expect(Outcome::Done, 0, abroad.Book(Abroad::First(99)), Named("seed", seed));
+      Assert::AreEqual(std::uint64_t{0}, total().reservedMicrocents);
+      Assert::IsTrue(total().effectCount >= Held(abroad.mock).Deeds().size(), Named("an effect was not counted, seed", seed).c_str());
+      for (const auto& [name, deed] : Held(abroad.mock).Deeds())
+      {
+        Assert::AreEqual(std::size_t{1}, deed.count, Named("done twice, seed", seed).c_str());
+      }
+      Assert::IsFalse(abroad.machine.around.isBroken);
+      Assert::IsFalse(abroad.machine.At(0).store.isBroken);
     }
   }
 

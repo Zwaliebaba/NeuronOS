@@ -49,7 +49,6 @@ enum class ServiceDetail : std::uint32_t
   EvidenceFails = 82,    // the evidence of a machine that is not yours is missing, doesn't hold or falls short (ADR-092)
   ResultDiffers = 83,    // the component was run again here on what the result is said to rest on, and gave another (ADR-092)
   RegionNotAllowed = 84, // the task is limited to regions, and this is none of them (ADR-093)
-  AnsweredItself = 85,   // with a result: it rests on the machine's own answers to the component, which nobody checked (ADR-092)
 
   NotHere = 192,              // the answerer holds nothing by that name
   ChunkMissing = 193,         // a manifest names a chunk that is not stored

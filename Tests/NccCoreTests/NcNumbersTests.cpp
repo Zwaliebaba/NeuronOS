@@ -173,7 +173,7 @@ public:
     // What was read is what is compiled, by the first and last of each.
     Assert::AreEqual<std::size_t>(PCode::OUTCOME_LAST - PCode::OUTCOME_FIRST + 1, outcomes.size());
     Assert::AreEqual(static_cast<std::uint32_t>(PCode::Outcome::NeedsChecking), outcomes.at("NeedsChecking"));
-    Assert::AreEqual(static_cast<std::uint32_t>(PCode::Detail::RetryAllowed), details.at("RetryAllowed"));
+    Assert::AreEqual(static_cast<std::uint32_t>(PCode::Detail::RestsOnItsWord), details.at("RestsOnItsWord"));
 
     const std::string differences = Differences(EnumeratorsOf(inC, "enum NcOutcome :", "NcOutcome"), outcomes) +
                                     Differences(EnumeratorsOf(inC, "enum NcDetail :", "NcDetail"), details);

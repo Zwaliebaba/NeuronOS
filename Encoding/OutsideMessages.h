@@ -136,7 +136,7 @@ struct RunTerms
   Crypto::Hash256 interfaceHash{}; // that the component exports
   std::uint32_t operation = 0;
   /// The interfaces whose calls the machine may answer by itself. What it answers is its word: a result that rests on
-  /// it is told apart from one that rests on the values alone (ServiceDetail::AnsweredItself).
+  /// it is told apart from one that rests on the values alone (PCode::Detail::RestsOnItsWord).
   std::vector<Crypto::Hash256> answeredThere; // in ascending order, each once
 
   bool operator==(const RunTerms&) const = default;

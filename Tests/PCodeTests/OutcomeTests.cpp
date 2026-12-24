@@ -78,6 +78,7 @@ public:
     Assert::AreEqual<std::uint32_t>(17u, static_cast<std::uint32_t>(Detail::NeverHappened));
     Assert::AreEqual<std::uint32_t>(18u, static_cast<std::uint32_t>(Detail::StillUnknown));
     Assert::AreEqual<std::uint32_t>(19u, static_cast<std::uint32_t>(Detail::RetryAllowed));
+    Assert::AreEqual<std::uint32_t>(20u, static_cast<std::uint32_t>(Detail::RestsOnItsWord));
     Assert::AreEqual<std::uint32_t>(256u, PCode::DETAIL_FIRST_OF_AN_INTERFACE);
   }
 

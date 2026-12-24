@@ -416,7 +416,7 @@ void CallSending::SayResult(const Sending& _sending, OutsideAnswer&& _answer) no
   // What the machine answered itself while the component ran is its word, whichever check the result passed.
   const bool isItsWord = _answer.evidence && !_answer.evidence->answers.empty();
   Say(_sending, {.outcome = _answer.outcome,
-                 .detail = isItsWord ? DetailOf(Encoding::ServiceDetail::AnsweredItself) : _answer.detail,
+                 .detail = isItsWord ? DetailOf(PCode::Detail::RestsOnItsWord) : _answer.detail,
                  .results = Encoding::CallAnswered{.isWorkOwed = false, .handles = {}, .values = std::move(_answer.receipt)}});
 }
 
