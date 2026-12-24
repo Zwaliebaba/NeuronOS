@@ -320,6 +320,9 @@ appears in the clear. Sealing more of it under a key from the lock record is pos
    limit has to be reached another way.
 4. **A confined process reaches the chip at all.** [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md) proposes
    one beside the broker, which shows it the authorization with each ask and which ends at a lock too.
+   It also changes two ways in: for kind 1 the broker blinds the lock's point, so that this process never sees the
+   secret that opens the lock, and for kind 2 the security key has a credential of its own for unlocking, whose ID and
+   public key stand in the lock.
 
 5. **Whoever reads the disk can't set the chip's count back.** The count is reset at once with the TPM's lockout
    authorization. Microsoft's documents contradict each other on whether Windows keeps it on the disk: *Change the
