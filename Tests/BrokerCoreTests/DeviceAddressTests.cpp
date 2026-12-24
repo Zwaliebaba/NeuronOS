@@ -125,7 +125,7 @@ public:
     Assert::IsTrue(scene.machine.RunUntil([&told] { return told().has_value(); }, 5 * MINUTE),
                    L"the laptop was not told where the edge is");
     // Where the edge was seen, and not where the laptop is itself: that it knows.
-    const Encoding::PeerAddresses addresses = *told();
+    const Encoding::PeerAddresses addresses = told().value_or(Encoding::PeerAddresses{});
     Assert::AreEqual<std::size_t>(1, addresses.addresses.size());
     Assert::IsTrue(addresses.addresses.front().device == scene.house.devices[EDGE].name && addresses.addresses.front().address == edgeWas);
     // And once: nothing changed, so nothing is said again.
