@@ -279,9 +279,20 @@ bool ReportGivenUp(Port& _port, ChannelId _report)
     TOKEN_PRIVILEGES held;
     std::array<LUID_AND_ATTRIBUTES, 64> more;
   } privileges{};
+  struct
+  {
+    TOKEN_USER person;
+    std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> sid;
+  } user{};
+  struct
+  {
+    TOKEN_OWNER made;
+    std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> sid;
+  } owner{};
   const bool isAnswered = Look(token, TokenIsAppContainer, isContained) == ERROR_SUCCESS &&
                           Look(token, TokenIntegrityLevel, integrity) == ERROR_SUCCESS &&
-                          Look(token, TokenPrivileges, privileges) == ERROR_SUCCESS;
+                          Look(token, TokenPrivileges, privileges) == ERROR_SUCCESS && Look(token, TokenUser, user) == ERROR_SUCCESS &&
+                          Look(token, TokenOwner, owner) == ERROR_SUCCESS;
   CloseHandle(token);
   std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> administrators{};
   auto sidBytes = static_cast<DWORD>(administrators.size());
@@ -291,6 +302,7 @@ bool ReportGivenUp(Port& _port, ChannelId _report)
     return false;
   Report(_port, _report, isContained != 0 ? "container yes" : "container no");
   Report(_port, _report, isAdministrator != FALSE ? "administrator yes" : "administrator no");
+  Report(_port, _report, EqualSid(user.person.User.Sid, owner.made.Owner) != FALSE ? "owner itself" : "owner another");
   const PSID level = integrity.label.Label.Sid;
   std::array<char, 16> digits{};
   const auto written = std::to_chars(digits.data(), digits.data() + digits.size(),

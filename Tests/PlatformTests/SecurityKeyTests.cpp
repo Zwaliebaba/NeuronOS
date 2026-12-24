@@ -268,6 +268,7 @@ public:
     const std::string reports = Reports(*port, asker);
     Assert::AreEqual(std::string("container no\n"
                                  "administrator no\n"
+                                 "owner itself\n"
                                  "integrity 0x2000\n"
                                  "privileges 1\n" // to pass through folders, which every account has
                                  "process denied\n"

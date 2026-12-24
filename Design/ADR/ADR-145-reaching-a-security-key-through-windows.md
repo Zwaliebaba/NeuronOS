@@ -90,5 +90,10 @@ Windows without the functions are each refused, with an error of its own. That a
 that it gives the same secret twice and another one for another salt, is shown on the owner's machine
 ([BuildPlan.md](../BuildPlan.md), H2).
 
+**Before the first real lock, a real key has to show that the salt reaches it raw.** Nothing else would notice if it
+didn't, until another version of Windows or another program had to open a lock. A secret asked for raw, with
+SHA-256("WebAuthn PRF", a zero byte, *s*) for the salt, must be the one that Windows gives for *s* when it hashes. Asked
+for raw with *s* itself, it must be another.
+
 What the functions do was read in Microsoft's documentation and its published `webauthn.h` on 2026-12-24. That raw CTAP
 needs administrator rights is from Yubico's technical manual. What was run is under *Which Windows can*.

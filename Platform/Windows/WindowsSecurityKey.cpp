@@ -371,8 +371,13 @@ void WindowsSecurityKey::Asking::Sign(const Functions& _functions, HWND _window,
     words.Take(task, WhatIsSaid(*answer));
   if (answer == nullptr)
     return;
-  if (answer->dwVersion >= WEBAUTHN_ASSERTION_VERSION_3 && answer->pHmacSecret != nullptr && answer->pHmacSecret->pbFirst != nullptr)
-    SecureZeroMemory(answer->pHmacSecret->pbFirst, answer->pHmacSecret->cbFirst);
+  if (answer->dwVersion >= WEBAUTHN_ASSERTION_VERSION_3 && answer->pHmacSecret != nullptr)
+  {
+    if (answer->pHmacSecret->pbFirst != nullptr)
+      SecureZeroMemory(answer->pHmacSecret->pbFirst, answer->pHmacSecret->cbFirst);
+    if (answer->pHmacSecret->pbSecond != nullptr)
+      SecureZeroMemory(answer->pHmacSecret->pbSecond, answer->pHmacSecret->cbSecond);
+  }
   _functions.freeAssertion(answer);
 }
 

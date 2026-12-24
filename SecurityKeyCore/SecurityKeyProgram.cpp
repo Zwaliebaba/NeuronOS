@@ -5,6 +5,7 @@
 #include "Crypto/SecurityKeyQuestion.h"
 
 #include <array>
+#include <memory>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -171,16 +172,17 @@ NextTurn SecurityKeyProgram::OnAnswer(const Platform::SecurityKeyAnswered& _answ
 
 NextTurn SecurityKeyProgram::Send(const Encoding::SecurityKeyAnswer& _answer) noexcept
 {
-  std::array<std::uint8_t, Encoding::SECURITY_KEY_ANSWER_BYTES> record{};
+  // On the heap, which the platform leaves out when it reports a fault.
+  const auto record = std::make_unique<std::array<std::uint8_t, Encoding::SECURITY_KEY_ANSWER_BYTES>>();
   Encoding::SecurityKeyOutcome told = _answer.outcome;
-  if (!Encoding::WriteSecurityKeyAnswer(_answer, record))
+  if (!Encoding::WriteSecurityKeyAnswer(_answer, *record))
   {
     // More than a key can say. The outcome alone always fits.
     told = Encoding::SecurityKeyOutcome::Refused;
-    static_cast<void>(Encoding::WriteSecurityKeyAnswer({.outcome = told}, record));
+    static_cast<void>(Encoding::WriteSecurityKeyAnswer({.outcome = told}, *record));
   }
-  const bool isSent = m_broker && m_port.Send(*m_broker, record).has_value();
-  Crypto::SecureWipeObject(record);
+  const bool isSent = m_broker && m_port.Send(*m_broker, *record).has_value();
+  Crypto::SecureWipeObject(*record);
   // A key that holds a credential already was there, and touched, as much as one that answered.
   if (isSent && (told == Encoding::SecurityKeyOutcome::Answered || told == Encoding::SecurityKeyOutcome::AlreadyHeld))
   {

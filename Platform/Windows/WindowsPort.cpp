@@ -15,6 +15,7 @@
 #include <realtimeapiset.h>
 #include <sddl.h>
 #include <userenv.h>
+#include <werapi.h>
 
 #include <algorithm>
 #include <array>
@@ -853,7 +854,8 @@ public:
         OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT, &own) == FALSE)
       return false;
     SID_AND_ATTRIBUTES denied{administrators.data(), 0};
-    const BOOL made = CreateRestrictedToken(own, DISABLE_MAX_PRIVILEGE, 1, &denied, 0, nullptr, 0, nullptr, &m_token);
+    // As a LUA token it loses the other groups of administrators too, and what it makes is the person's and not theirs.
+    const BOOL made = CreateRestrictedToken(own, DISABLE_MAX_PRIVILEGE | LUA_TOKEN, 1, &denied, 0, nullptr, 0, nullptr, &m_token);
     CloseHandle(own);
     TOKEN_MANDATORY_LABEL label{{medium.data(), SE_GROUP_INTEGRITY}};
     return made != FALSE && SetTokenInformation(m_token, TokenIntegrityLevel, &label, sizeof(label) + mediumBytes) != FALSE;
@@ -2053,8 +2055,10 @@ std::expected<void, PortFault> WindowsPort::ReadStartup() noexcept
   {
     m_asksSecurityKeys = true;
     m_askingAt = GetU32(bytes, 20);
-    // This process may come to hold a secret, so nothing is reported of it if it fails.
+    // This process may come to hold a secret, so nothing is reported of an ordinary fault. A fast fail, such as an abort,
+    // is reported all the same, and then without the heap, where every copy of the secret is.
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    static_cast<void>(WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP));
   }
   if ((GetU32(bytes, 4) & STARTUP_RECEIVES_CHANNELS) != 0)
   {
