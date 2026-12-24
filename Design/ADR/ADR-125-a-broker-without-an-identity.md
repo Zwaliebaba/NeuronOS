@@ -5,7 +5,7 @@
 ## Context
 
 The identity broker read its device keys when it started and ended where the store held none
-([ADR-050](ADR-050-the-identity-broker.md)). So a machine could become a device only by a tool that wrote keys into
+([ADR-050](ADR-050-what-the-broker-checks-and-signs.md)). So a machine could become a device only by a tool that wrote keys into
 its store beforehand, and those keys were known to the tool. A device that joins by a pairing code, and a machine you
 restore your backup to, start with an empty store ([ADR-076](ADR-076-the-owners-door.md), "Pairing by code";
 Design/Objects.md, "Off-site backup").
@@ -26,10 +26,11 @@ Design/Objects.md, "Off-site backup").
   and is not read: there is nothing to check it against. So no app runs to any effect, nothing is committed for one, and
   sync has no scope.
 - **It makes sessions only with machines it was told the keys of.** It has no log, so no device of any household is a
-  peer to it. It takes no message from them either
-  ([ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md), the closed lists).
-- **The one thing it does is join**, by a pairing code (below) or, later, from a backup. Each ends with the broker
-  holding a log that adds this machine's keys, and then it keeps device keys and starts again as a device.
+  peer to it. It takes no message from them either ([ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md), the
+  closed lists), unless its person made it a storage node ([ADR-082](ADR-082-the-storage-node-and-who-may-use-it.md)).
+- **The one thing it does is join**, by a pairing code (below) or from a backup
+  ([ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md)). Each ends with the broker holding a log that adds
+  this machine's keys, and then it keeps device keys and starts again as a device.
 
 ### Joining by a code
 
@@ -37,8 +38,8 @@ Design/Objects.md, "Off-site backup").
 the machine without an identity does (`BrokerCore/Joiner`).*
 
 - **One call of the runtime is read: what the person asks** (call 10). It is answered only at the desk for pairing,
-  with two requests: join at this address with this number, and here is the second number. Every other desk and every
-  other call is refused as before.
+  with two requests: join at this address with this number, and here is the second number. The desk for backup is
+  answered as well, since ADR-082 and ADR-083. Every other desk and every other call is refused as before.
 - **Nothing of a join is kept.** It lasts five minutes and lives in memory. After a restart the machine waits to be
   asked again. Asked again while one runs, it begins anew.
 - **It asks whoever answers at the typed address**, and only that address, with its machine keys as the proof.
@@ -101,9 +102,18 @@ They are fixture-grade until key hardware seals them.
   stranger with new keys, and its old place in the log is lost with its keys. That was so before, and now it starts
   instead of ending.
 - The machine's own clock has no time floor: nothing signed has reached it.
-- **The joining was never run against the real object store.** The simulation plays the store, and was made to pair
-  each event with its own signatures and to forget a kept value, as the real one does. The first run of a whole
-  installation through a pairing needs a screen, or a tool that asks the runtime live.
+- **The joining runs between whole installations with the real object store**, simulated, since 2026-12-23
+  (`Tests/SystemTests/JoinedMachineTests`), with a stand-in for the screen. It was never run on two machines.
+- **A machine that joined keeps the address the person typed for the pairing**, as where the device that added it
+  is, and finds the others through that device ([ADR-140](ADR-140-where-your-devices-are.md)). Before that an
+  installation knew one address for all its other devices, and three did not all reach each other.
+- **One way at a time.** While a join is under way the backup desk refuses to begin a recovery, and while a recovery
+  is under way and has not failed the pairing desk refuses to join, both with *busy*. Each would keep a log and this
+  machine's keys as a device's, and the store would hold parts of both. A recovery that was begun and neither failed
+  nor finished holds the pairing desk until the installation starts again.
+- **Where a root key signed for the machine's keys before the second number is typed, the screen may get no answer to
+  that number**: the machine is a device at once, and its broker has started again. The screen has to ask what the
+  machine is, and not wait for the answer.
 - **Until it has synced with the device you sat at, the new device knows who is suspended only by name**, as that
   device told it. It
   takes none of them for a peer. It does not know of a suspension made after the log was read for it, as no device
@@ -128,3 +138,17 @@ handed over. `Tests/SystemTests/NewMachineTests`: a whole installation with an
 empty store starts with the real launcher, store, gate and runtime, stays up, stops when asked, and has the same
 keys after a restart and a power cut; beside the demonstrator's two installations it changes nothing. On Linux with g++
 and the sanitizers only: no Windows build has run it yet.
+
+`Tests/SystemTests/JoinedMachineTests`, between whole simulated installations with the real stores, gates and brokers,
+and the fixture's root key as the holder of the root key: after the demonstrator has run, a machine with an empty store
+joins the center by a code as a home device somebody sits at; before a root key has signed it holds nothing of the
+identity; then every change the center held comes to it by sync, and the certificate it signed goes to the center;
+after a restart of each, an event that a root key signs at the one reaches the other, both ways, which also shows that
+the new device's view of the log counts as fresh. With the link between the two cut after the joining, the test fails.
+With a log longer than one commit holds, the power is cut at the new machine when the first part is kept, when the
+record with its keys is first in its store, and when it has said that it is a device: each time it starts as nobody's
+machine with the keys it had, or as the device, and where it is nobody's a second pairing makes it the device without a
+second signature of the root key. One run, one seed, on Linux.
+
+The joining machine and the machine that comes back from a backup keep a log by the same code since then
+(`BrokerCore/Adopting`).

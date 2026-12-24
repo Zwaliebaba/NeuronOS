@@ -69,12 +69,17 @@ template <class Detail> [[nodiscard]] constexpr OutcomeAndDetail Say(PCode::Outc
     return Say(Outcome::Rejected, ServiceDetail::IntentKnown);
   case StoreFault::EpochMissing:
     return Say(Outcome::Rejected, ServiceDetail::EpochMissing);
+  case StoreFault::IntentForgotten:
+    return Say(Outcome::Rejected, ServiceDetail::IntentForgotten);
+  case StoreFault::IntentNotEnded:
+    return Say(Outcome::Rejected, ServiceDetail::IntentNotEnded);
   case StoreFault::Unreadable:
   case StoreFault::PieceOutOfPlace:
   case StoreFault::ManifestDiffers:
   case StoreFault::Unsigned:
   case StoreFault::RestedOn:
   case StoreFault::NoCacheStore:
+  case StoreFault::CopyOutOfPlace:
     break;
   }
   return Say(Outcome::Rejected, PCode::Detail::BadValue);

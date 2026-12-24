@@ -17,22 +17,22 @@ kinds apart, and the list was about to grow on the side that does not ship.
 ## Decision
 
 - **A development tool's project is a directory inside `Tools/`**: `Tools/ComponentWriter`,
-  `Tools/Assembler`, `Tools/Pasm`, and the compiler's core and front when they come. That
-  includes a library only such tools use, which is what `ComponentWriter` is
+  `Tools/Assembler`, `Tools/Pasm`, the compiler's core and front, and what came later. That includes
+  a library only such tools use, which is what `ComponentWriter` is
   ([ADR-010](ADR-010-one-writer-of-a-component.md)).
 - **`Tools/` is a grouping, as `Tests/` is.** It holds one directory per project and nothing else:
   no file directly in it, no directory that is not a project of the tree, and no such project at
   the top level. `Build/CheckProjectFiles.py` holds all three.
 - **What ships stays at the top level**: the library, cryptography, what P-code is, the runtime's
-  core, and later a port and the services.
+  core, the port and the services.
 - **A tool's test suite stays in `Tests/`**, where every suite is. `Tests/AssemblerTests` and
   `Tests/ComponentWriterTests` did not move.
 - **An include says the whole path**, `#include "Tools/Assembler/Assembler.h"`, since includes
   are spelled from the repository root and the root is the only include directory.
 - **Nothing else about a project changed**: its name, its namespace (`Neuron::Assembler`, not
   `Neuron::Tools::Assembler`: AGENTS.md R9 names a namespace for its project), its GUID, its
-  settings, what it may depend on, and where it is built to. In the solution the three are in a
-  folder, `/Tools/`.
+  settings, what it may depend on, and where it is built to. In the solution they are in a folder,
+  `/Tools/`.
 - **`.clang-tidy`'s `HeaderFilterRegex` names each tool by its directory**, `Tools[/\\]Assembler`,
   and not by a pattern for anything in `Tools/`. The checker holds each project against the
   filter by name, so a tool that is added and not named there is found. A header at the old

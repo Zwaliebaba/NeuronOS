@@ -33,6 +33,7 @@
 #include "Platform/Program.h"
 #include "Platform/UdpAddress.h"
 #include "Sync/SyncMessage.h"
+#include "Tests/ObjectStoreCoreTests/StoreChoice.h"
 #include "Tests/ObjectStoreCoreTests/StoreClient.h"
 #include "Tests/ObjectStoreCoreTests/StoreFixtures.h"
 #include "Tools/SimulatedPlatform/Simulation.h"
@@ -74,6 +75,9 @@ struct NetworkHabits
   /// store's own deadline ends the call.
   std::uint64_t patienceNanoseconds = 2 * SECOND;
   std::uint32_t silentPerMillion = 50'000;
+  /// What a broker says of a device that is off: at once or as of a lost message, whichever comes, unless a test needs
+  /// that each question waits for as long as the broker's patience lasts.
+  bool isAwayWaitedFor = false;
 };
 
 template <class One, class Choice> inline constexpr bool IS_ONE_OF = false;
@@ -319,7 +323,8 @@ class SyncWorld
 {
 public:
   SyncWorld(std::uint64_t _seed, std::size_t _nodeCount, const NetworkHabits& _habits = {},
-            std::uint64_t _heldBytesMax = ObjectStoreCore::HELD_BYTES_MAX, const std::set<std::size_t>& _caches = {})
+            std::uint64_t _heldBytesMax = ObjectStoreCore::HELD_BYTES_MAX, const std::set<std::size_t>& _caches = {},
+            const ObjectStoreCore::RewriteRule& _rule = {})
     : m_choices(_seed),
       m_network(_seed ^ 0x5bd1e995u),
       m_simulation(m_choices),
@@ -328,8 +333,8 @@ public:
       m_nodes(_nodeCount),
       m_isCut(_nodeCount, std::vector<bool>(_nodeCount, false))
   {
-    m_simulation.AddProgram("ObjectStore", [_heldBytesMax](Platform::Port& _port)
-                            { return std::make_unique<ObjectStoreCore::ObjectStore>(_port, _heldBytesMax); });
+    m_simulation.AddProgram("ObjectStore", [_heldBytesMax, _rule](Platform::Port& _port)
+                            { return std::make_unique<ObjectStoreCore::ObjectStore>(_port, _heldBytesMax, _rule); });
     for (std::size_t number = 0; number != _nodeCount; ++number)
     {
       Node& node = m_nodes[number];
@@ -424,6 +429,20 @@ public:
   void RunFor(std::uint64_t _nanoseconds)
   {
     static_cast<void>(m_simulation.RunUntil([this] { return BeforeStep(); }, _nanoseconds));
+  }
+
+  /// Runs for this long, and says how many steps the simulation took: how often anything on any machine had a turn.
+  [[nodiscard]] std::uint64_t StepsIn(std::uint64_t _nanoseconds)
+  {
+    std::uint64_t stepCount = 0;
+    static_cast<void>(m_simulation.RunUntil(
+      [this, &stepCount]
+      {
+        ++stepCount;
+        return BeforeStep();
+      },
+      _nanoseconds));
+    return stepCount;
   }
 
   [[nodiscard]] bool IsOn(std::size_t _node) const
@@ -672,7 +691,7 @@ public:
   {
     using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
     auto index = std::make_unique<ObjectStoreCore::StoreIndex>();
-    for (const Bytes& record : m_simulation.StoreRecords(m_nodes[_node].machine, INSTALLATION, Encoding::OBJECT_STORE_NAME))
+    for (const Bytes& record : StoreOf(m_simulation, m_nodes[_node].machine, INSTALLATION))
     {
       Assert::IsTrue(index->TakeRecord(record).has_value(), std::format(L"machine {} stored a record that does not read", _node).c_str());
     }
@@ -724,7 +743,7 @@ public:
   {
     using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
     const auto index = Index(_node);
-    const auto records = m_simulation.StoreRecords(m_nodes[_node].machine, INSTALLATION, Encoding::OBJECT_STORE_NAME);
+    const auto records = StoreOf(m_simulation, m_nodes[_node].machine, INSTALLATION);
     for (const auto& [name, object] : index->Objects())
     {
       Assert::IsTrue(index->FindChange(name) != nullptr, L"an object is held without its creation");
@@ -1408,7 +1427,7 @@ inline void RestOfInstallation::Carry(Ipc::IncomingCallId _call, Encoding::Carry
     }
   }
   SimulatedPlatform::Choices& network = m_world.Network();
-  if ((m_world.IsCut(m_nodeNumber, *to) || !m_world.IsOn(*to)) && network.Happens(500'000))
+  if ((m_world.IsCut(m_nodeNumber, *to) || !m_world.IsOn(*to)) && !m_world.Habits().isAwayWaitedFor && network.Happens(500'000))
   {
     // A broker that knows it has no way to the device says so, and has sent nothing.
     AnswerStore(_call, {.outcome = PCode::Outcome::Unreachable, .detail = 0, .results = std::nullopt});

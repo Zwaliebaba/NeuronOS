@@ -89,8 +89,18 @@ struct RemoveWish
   bool operator==(const RemoveWish&) const = default;
 };
 
+struct BackUpNowWish
+{
+  bool operator==(const BackUpNowWish&) const = default;
+};
+struct ForgetNodeWish
+{
+  Crypto::Hash256 node{};
+  bool operator==(const ForgetNodeWish&) const = default;
+};
+
 using WorkspaceWish = std::variant<CreateTaskWish, SetGoalWish, FinishWish, GiveNameWish, ClearNameWish, MarkSensitiveWish, HostWish,
-                                   StopHostingWish, SuspendWish, LiftWish, RemoveWish>;
+                                   StopHostingWish, SuspendWish, LiftWish, RemoveWish, BackUpNowWish, ForgetNodeWish>;
 
 struct WorkspacePicture
 {
@@ -126,7 +136,8 @@ private:
   {
     Task,
     Names,
-    Devices
+    Devices,
+    Backup // of this device
   };
   struct Scroll
   {
@@ -145,6 +156,7 @@ private:
                                         const ShownObject& _object, std::int32_t _y, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawNames(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawDevices(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
+  [[nodiscard]] static std::int32_t DrawBackup(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawNaming(ListMaker& _maker, const ShownWorkspace& _workspace, const Crypto::Hash256& _target,
                                         std::int32_t _y, std::int32_t _width) noexcept;
 

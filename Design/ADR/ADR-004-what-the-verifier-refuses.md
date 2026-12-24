@@ -15,7 +15,7 @@ component has one spelling and the interpreter checks nothing the verifier has a
 
 ## Decision
 
-The rules are the enumerators of `Runtime::VerifyFault`, one rule each, in the order the verifier
+The rules are the enumerators of `Runtime::VerifyFault`, one rule each, grouped much as the verifier
 applies them. Those the design states outright are not repeated here. The ones it did not state:
 
 - **A function has at least one slot** *(owner)*. Every call then takes at least one frame slot,
@@ -37,8 +37,9 @@ applies them. Those the design states outright are not repeated here. The ones i
 - **A component lists at most 65,536 interfaces.** `calli` names one in 16 bits. An entry past
   that could never be called, and the ceiling bounds every table the verifier makes from the list
   (AGENTS.md R16).
-- **`calli` and `retryi` name an interface the component imports, or one that is only named.**
-  A component that also holds handles of an interface it exports lists that interface twice.
+- **`calli`, `retryi` and `lookupi` ([ADR-116](ADR-116-looking-an-outcome-up.md)) name an interface
+  the component imports, or one that is only named.** A component that also holds handles of an
+  interface it exports lists that interface twice.
 - *(owner, 2026-12-19)* **No two operations of an interface have one name.** The reader in
   `PCode` refuses such a description, as it already refused a name that is empty or is not
   shaped like a C identifier, so the verifier and the printer refuse it alike. An app's C says
@@ -52,8 +53,8 @@ applies them. Those the design states outright are not repeated here. The ones i
   interface. Role 3 then means exactly "here because something names it".
 - **An exported function takes the slots its operation passes and returns a value.** The count is
   the handle, then one slot for a parameter of shape 1 or 2 and two for shape 3, then one slot
-  for a result of shape 1 or 2 and three for shape 3. What the runtime does with the value
-  returned is decided with calls across an interface, in the ADR that lands with them.
+  for a result of shape 1 or 2 and three for shape 3. What the runtime does with the value returned
+  is in [ADR-009](ADR-009-calls-across-an-interface.md).
 - **`ret` and `retv` are checked wherever they stand**, not only as a function's last
   instruction.
 - *(owner, 2026-12-19)* **The constants section holds each number once, in the order the code

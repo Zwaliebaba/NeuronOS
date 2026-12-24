@@ -14,8 +14,8 @@ The fifteen rules, in the order they run:
 
   Shape           Every .vcxproj: Debug and Release on x64 and ARM64 (ADR-016), Asan on x64 for the suites and every
                   library (ADR-013), Fuzz on x64 for every library; a fuzz target has Fuzz|x64 alone (ADR-022); an
-                  app has Debug and Release on x64 alone, is a Utility project, compiles nothing with MSVC and
-                  references Ncc, which builds it (ADR-027); every other project has
+                  app has Debug and Release on x64 alone, is a Utility project, compiles nothing with MSVC,
+                  references Ncc, which builds it, and imports Build/App.targets, which says how (ADR-027); every other project has
                   v145; the ConfigurationType its kind needs; stdcpp23; /permissive-;
                   /W4 /WX; /sdl; /fp:precise; no EnableEnhancedInstructionSet (no /arch switch, R17); Unicode; the
                   precompiled header pch.h, created by pch.cpp; include directories exactly $(SolutionDir), plus the
@@ -25,7 +25,8 @@ The fifteen rules, in the order they run:
                   in _DEBUG versus NDEBUG. Asan is Debug plus exactly SANITIZER_SETTINGS, and only Asan sets those.
                   A configuration on ARM64 is the same configuration on x64, setting for setting (ADR-016). Fuzz is
                   Asan plus EnableFuzzer and nothing else, only Fuzz sets EnableFuzzer, and a fuzz target's Fuzz
-                  carries FUZZER_SETTINGS (ADR-022).
+                  carries FUZZER_SETTINGS (ADR-022). Nothing but Release is optimized, except OPTIMIZED_PROJECTS in
+                  Debug and Asan, with OPTIMIZED_SETTINGS (ADR-141).
   Registration    Every .cpp, .h (and stray .c) on disk under a project directory is in its .vcxproj and its .filters
                   with byte-identical spelling, and every listed file exists. An app lists its .c and .h files as
                   None items, which ncc compiles and MSVC does not (ADR-027).
@@ -161,6 +162,7 @@ PROJECTS = {
   "DescriptionFuzz": "Fuzz/DescriptionFuzz",
   "InstanceFuzz": "Fuzz/InstanceFuzz",
   "NamesFuzz": "Fuzz/NamesFuzz",
+  "PrinterFuzz": "Fuzz/PrinterFuzz",
   "StoreFuzz": "Fuzz/StoreFuzz",
   "GateFuzz": "Fuzz/GateFuzz",
   "IpcFuzz": "Fuzz/IpcFuzz",
@@ -192,6 +194,8 @@ FUZZ_PROJECTS = {name for name, directory in PROJECTS.items() if directory.start
 APP_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(APPS_DIRECTORY + "/")}
 APP_CONFIGURATIONS = ("Debug|x64", "Release|x64")
 APP_COMPILER = "Ncc"
+# How every app is built, in one file that its project imports last, after MSBuild's own targets.
+APP_IMPORTS = ["$(VCTargetsPath)\\Microsoft.Cpp.targets", "..\\..\\Build\\App.targets"]
 SANITIZED_PROJECTS = set(PROJECTS) - APPLICATION_PROJECTS - FUZZ_PROJECTS - APP_PROJECTS
 # Every library carries Fuzz, so that the code a fuzz target reaches is instrumented for coverage (ADR-022).
 FUZZED_LIBRARIES = SANITIZED_PROJECTS - TEST_PROJECTS
@@ -239,6 +243,8 @@ ALLOWED_DEPENDENCIES = {
   "InstanceFuzz": {"Runtime", "PCode", "Crypto", "CoreLibrary"},
   # The names object's: PCode::ReadNameObject, and what it reads written back by the writer (ADR-098).
   "NamesFuzz": {"ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
+  # The printer's fuzz target: Assembler::Print on made-up bytes, and what it prints assembled again (ADR-005).
+  "PrinterFuzz": {"Assembler", "Runtime", "ComponentWriter", "PCode", "Crypto", "CoreLibrary"},
   # The store reader's fuzz target: Platform::StoreLog on made-up files. It touches no platform (ADR-035).
   "StoreFuzz": {"Platform"},
   # The fuzz target of what the network gate does with a datagram: GateCore::DatagramFilter (ADR-051).
@@ -290,7 +296,7 @@ ALLOWED_DEPENDENCIES = {
   "GateCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "GateCoreTests": {"GateCore", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "PlacementCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "PlacementCoreTests": {"PlacementCore", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "PlacementCoreTests": {"PlacementCore", "WorkspaceCore", "Merge", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ScreenCore": {"Drawing", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ScreenCoreTests": {"ScreenCore", "SimulatedPlatform", "Drawing", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # The broker reads what object stores say to each other in one case: a device that came back from a backup answers
@@ -395,6 +401,22 @@ ALLOWED_TO_DIFFER = {
   ("Link", "LinkTimeCodeGeneration"),
   ("Lib", "LinkTimeCodeGeneration"),
 }
+
+# ADR-141: one library is built optimized where every other project is not, in Debug on both processors and in Asan,
+# because the suites spend most of their time in it. It carries what MSVC asks for beside an optimization there: no /RTC,
+# and no Edit and Continue. Its Release is as every Release, and its Fuzz stays unoptimized, so that the fuzz targets
+# still run the code as it was written under the sanitizer.
+UNOPTIMIZED = "Disabled"
+OPTIMIZED_PROJECTS = {"Crypto"}
+OPTIMIZED_CONFIGURATIONS = ("Debug|x64", "Debug|ARM64", SANITIZER_CONFIGURATION)
+OPTIMIZED_SETTINGS = {
+  ("ClCompile", "Optimization"): "MaxSpeed",
+  ("ClCompile", "BasicRuntimeChecks"): "Default",
+  ("ClCompile", "DebugInformationFormat"): "ProgramDatabase",
+}
+# What that lets its Debug differ from its Release in, beside ALLOWED_TO_DIFFER, and its Fuzz from its Asan.
+OPTIMIZED_MAY_DIFFER_FROM_RELEASE = {("ClCompile", "BasicRuntimeChecks"), ("ClCompile", "DebugInformationFormat")}
+OPTIMIZED_MAY_DIFFER_IN_FUZZ = {("ClCompile", "Optimization")}
 
 RUNTIME_LIBRARY_PAIR = {"MultiThreadedDebugDLL", "MultiThreadedDLL"}
 CONFIGURATION_DEFINES = {"_DEBUG", "NDEBUG"}
@@ -527,6 +549,8 @@ class Project:
     self.definitions = {configuration: {} for configuration in ALL_CONFIGURATIONS}
     self.items = {}  # item type -> list of (include, metadata dict)
     self.references = []  # (Include, Project GUID text)
+    self.imports = []  # the files imported at the top level, in order
+    self.has_target = False  # says itself how something is built
     self.filter_items = set()
     self.findings = findings
     self.loaded = self._load()
@@ -545,6 +569,10 @@ class Project:
       condition = element.get("Condition")
       if kind == "ItemGroup" and element.get("Label") == "ProjectConfigurations":
         self.configurations = [child.get("Include") for child in element if tag(child) == "ProjectConfiguration"]
+      elif kind == "Import":
+        self.imports.append(element.get("Project", ""))
+      elif kind == "Target":
+        self.has_target = True
       elif kind == "PropertyGroup":
         for configuration in ALL_CONFIGURATIONS:
           if condition_matches(condition, configuration, self.findings, self.relative):
@@ -745,6 +773,9 @@ def check_app_shape(project, configurations, findings):
     findings.add(rule, path, "an app lists no .c file, so ncc has nothing to compile (ADR-027)")
   if [pathlib.PureWindowsPath(reference).stem for reference, _ in project.references] != [APP_COMPILER]:
     findings.add(rule, path, f"an app references {APP_COMPILER}, which builds it, and nothing else (ADR-027)")
+  if project.imports[-2:] != APP_IMPORTS or project.has_target:
+    findings.add(rule, path, f"an app's last two imports are {' and '.join(APP_IMPORTS)}, and it has no target of its own: "
+                             "every app is built in one way (ADR-027)")
   out_dir = project.property("OutDir", configurations[0])
   if not out_dir or not out_dir.startswith("$(SolutionDir)"):
     findings.add(rule, path, f"OutDir is {out_dir!r}; it must be anchored on $(SolutionDir) (§3)")
@@ -772,6 +803,7 @@ def check_alignment(project, findings):
     # An app has no ARM64 configuration to be held to its x64 one (ADR-027).
     check_platform_alignment(project, findings)
   check_fuzz_alignment(project, findings)
+  check_optimization(project, findings)
   debug, release = (project.properties[configuration] for configuration in CONFIGURATIONS)
   for name in sorted(set(debug) | set(release)):
     if debug.get(name) != release.get(name) and ("Property", name) not in ALLOWED_TO_DIFFER:
@@ -792,9 +824,35 @@ def check_alignment(project, findings):
         findings.add(rule, path, f"{item}.RuntimeLibrary must be the debug and release CRT pair, "
                                  f"not {left.get(name)!r}/{right.get(name)!r}")
         continue
+      if project.name in OPTIMIZED_PROJECTS and (item, name) in OPTIMIZED_MAY_DIFFER_FROM_RELEASE:
+        continue
       if (item, name) not in ALLOWED_TO_DIFFER:
         findings.add(rule, path,
                      f"{item}.{name} is {left.get(name)!r} in Debug and {right.get(name)!r} in Release (§3)")
+
+
+def check_optimization(project, findings):
+  """Nothing but Release is optimized, except OPTIMIZED_PROJECTS in OPTIMIZED_CONFIGURATIONS (ADR-141)."""
+  rule = "Alignment"
+  path = project.relative
+  if project.name in APP_PROJECTS:
+    # MSVC compiles nothing in an app (ADR-027).
+    return
+  for configuration in project.expected_configurations():
+    if configuration.startswith("Release|"):
+      continue
+    name = configuration.split("|")[0] if configuration.endswith("|x64") else configuration
+    if project.name in OPTIMIZED_PROJECTS and configuration in OPTIMIZED_CONFIGURATIONS:
+      for (item, setting), expected in sorted(OPTIMIZED_SETTINGS.items()):
+        value = setting_of(project, configuration, item, setting)
+        if value != expected:
+          findings.add(rule, path, f"{item}.{setting} is {value!r} in {name}, must be {expected!r}: this project is "
+                                   "built optimized there (ADR-141)")
+      continue
+    value = setting_of(project, configuration, "ClCompile", "Optimization")
+    if value != UNOPTIMIZED:
+      findings.add(rule, path, f"ClCompile.Optimization is {value!r} in {name}, must be {UNOPTIMIZED!r}: outside Release "
+                               f"only {', '.join(sorted(OPTIMIZED_PROJECTS))} is optimized, in Debug and Asan (ADR-141)")
 
 
 def check_platform_alignment(project, findings):
@@ -851,6 +909,8 @@ def check_fuzz_alignment(project, findings):
   for item in sorted(set(asan_items) | set(fuzz_items)):
     left, right = asan_items.get(item, {}), fuzz_items.get(item, {})
     for name in sorted(set(left) | set(right)):
+      if project.name in OPTIMIZED_PROJECTS and (item, name) in OPTIMIZED_MAY_DIFFER_IN_FUZZ:
+        continue
       if left.get(name) != right.get(name):
         findings.add(rule, path, f"{item}.{name} is {left.get(name)!r} in Asan and {right.get(name)!r} in Fuzz "
                                  "(ADR-022)")

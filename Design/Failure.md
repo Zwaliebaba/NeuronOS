@@ -206,6 +206,9 @@ suits every use, so the policy is chosen per use, not per machine.
 - the backup's age, and whether a restore is verified, stale, incomplete or of unknown freshness
   ([Objects.md](Objects.md#backup-manifests-and-the-checkpoint)).
 
+How the marks look, and which of them something can already say today, is in
+[ADR-107](ADR/ADR-107-how-neuroncore-asks-you.md#where-a-state-is-shown).
+
 Nothing waits in a hidden queue. A central view of everything pending across your devices is not
 part of the first design.
 
@@ -214,8 +217,7 @@ part of the first design.
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
 - **Retention.** The longest end a receiver accepts for an intent, and how a caller chooses one.
-- **Encoding.** How outcomes, details and evidence are written in an interface
-  ([Components.md](Components.md#interfaces)).
+- **Evidence.** How it is written in an interface ([Components.md](Components.md#interfaces)). Outcomes
+  and details have their form ([ADR-043](ADR/ADR-043-the-canonical-encodings.md)).
 - **Attestation policy.** Which secure hardware is accepted, with which measurements and how fresh.
-- **Appearance.** How the in-place marks look and behave.
 - **A central view** of everything pending, if in-place marks prove too easy to miss.

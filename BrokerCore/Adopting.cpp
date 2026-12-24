@@ -1,7 +1,7 @@
 // BrokerCore/Adopting.cpp
 #include "pch.h"
 #include "BrokerCore/Adopting.h"
-#include "BrokerCore/Joiner.h"
+#include "BrokerCore/Pairing.h"
 #include "BrokerCore/StoredKeyEvents.h"
 #include "Crypto/HashKind.h"
 #include "Crypto/SecureWipe.h"

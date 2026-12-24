@@ -8,11 +8,13 @@
 #include "Sync/SyncMessage.h"
 #include "Tests/ObjectStoreCoreTests/SyncWorld.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
 #include <span>
+#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -23,6 +25,10 @@ namespace Neuron::ObjectStoreCoreTests
 {
 namespace
 {
+
+/// Written anew whenever a store has grown by a tenth, whatever it holds, and a little in each turn: so every store is
+/// written anew many times while it syncs, and goes down over it wherever a test has machines go down (ADR-114).
+constexpr ObjectStoreCore::RewriteRule OFTEN{.storeBytesMin = 1, .deadPercentMin = 0, .growthPercent = 10, .turnBytesMax = 4000};
 
 void RequireSame(SyncWorld& _world, std::uint64_t _nanosecondsMax, std::uint64_t _seed)
 {
@@ -88,6 +94,53 @@ public:
     Assert::IsTrue(world.Write(0, object));
     Assert::IsTrue(world.Write(2, world.MustCreate(2)));
     RequireSame(world, 5 * MINUTE, 3);
+  }
+
+  TEST_METHOD(DevicesThatAreAwayLeaveAStoreAtRest)
+  {
+    // More devices are away than rounds run at once. The store that is left tries them, each less often, and between
+    // the tries it waits: it is not woken for a round that it can't begin.
+    SyncWorld world(5, 8);
+    world.StartAll();
+    for (std::size_t node = 1; node < 8; ++node)
+    {
+      world.SwitchOff(node);
+    }
+    const std::uint64_t stepCount = world.StepsIn(120 * SECOND);
+    Logger::WriteMessage(std::format("{} steps in 120 s beside seven devices that are away\n", stepCount).c_str());
+    Assert::IsTrue(stepCount < 20'000, L"a store beside devices that are away does not rest");
+  }
+
+  TEST_METHOD(DevicesThatNeverAnswerDoNotKeepAStoreFromTheOneThatDoes)
+  {
+    // One device writes. The others are away or never answer, so each round with them lasts until its questions run out.
+    // Whichever name the one that is there has among them, the store hears what it wrote.
+    constexpr std::size_t DEVICE_COUNT = 10;
+    std::string late;
+    std::vector<Hash256> names;
+    for (std::size_t writer = 1; writer < DEVICE_COUNT; ++writer)
+    {
+      SyncWorld world(5, DEVICE_COUNT, {.patienceNanoseconds = 29 * SECOND, .silentPerMillion = 0, .isAwayWaitedFor = true});
+      world.StartAll();
+      names.clear();
+      for (std::size_t node = 1; node < DEVICE_COUNT; ++node)
+      {
+        names.push_back(world.NodeAt(node).device);
+        if (node != writer)
+        {
+          world.SwitchOff(node);
+        }
+      }
+      std::ranges::sort(names);
+      world.RunFor(3 * MINUTE);
+      const Hash256 object = world.MustCreate(writer);
+      Assert::IsTrue(world.Write(writer, object));
+      const auto place = std::ranges::find(names, world.NodeAt(writer).device) - names.begin();
+      const bool isHeard = world.RunUntilHolds(0, object, 1, 20 * MINUTE);
+      late += std::format("place {}: {}\n", place, isHeard ? "heard" : "NOT heard in 20 minutes");
+    }
+    Logger::WriteMessage(late.c_str());
+    Assert::IsTrue(late.find("NOT") == std::string::npos, L"devices that never answer keep a store from one that does");
   }
 
   TEST_METHOD(ADeviceThatWasOffCatchesUp)
@@ -257,7 +310,18 @@ public:
 
   TEST_METHOD(StoresConvergeThroughLossRepeatsCutsAndCrashes)
   {
-    for (std::uint64_t seed = 100; seed != 112; ++seed)
+    ConvergeThroughLossRepeatsCutsAndCrashes(100, 112, {}, false);
+  }
+
+  TEST_METHOD(StoresThatAreWrittenAnewConvergeThroughLossRepeatsCutsAndCrashes)
+  {
+    ConvergeThroughLossRepeatsCutsAndCrashes(100, 104, OFTEN, true);
+  }
+
+  static void ConvergeThroughLossRepeatsCutsAndCrashes(std::uint64_t _firstSeed, std::uint64_t _lastSeed,
+                                                       const ObjectStoreCore::RewriteRule& _rule, bool _isWrittenAnew)
+  {
+    for (std::uint64_t seed = _firstSeed; seed != _lastSeed; ++seed)
     {
       SimulatedPlatform::SeededChoices plan(seed);
       SyncWorld world(seed, 4,
@@ -266,7 +330,8 @@ public:
                        .delayFirstNanoseconds = MILLISECOND,
                        .delayLastNanoseconds = 400 * MILLISECOND,
                        .patienceNanoseconds = SECOND,
-                       .silentPerMillion = 20'000});
+                       .silentPerMillion = 20'000},
+                      ObjectStoreCore::HELD_BYTES_MAX, {}, _rule);
       world.StartAll();
       std::vector<Hash256> objects;
       for (std::size_t step = 0; step != 150; ++step)
@@ -344,6 +409,14 @@ public:
         }
       }
       RequireSame(world, 20 * MINUTE, seed);
+      for (std::size_t node = 0; node != world.NodeCount(); ++node)
+      {
+        Assert::IsTrue(!_isWrittenAnew || world.Index(node)->Generation() > 2, L"a store was hardly written anew");
+      }
+      // A copy that would not hold what its store holds is given up, which is safe and frees nothing: it must not happen.
+      Assert::IsFalse(std::ranges::any_of(world.Simulation().ConsoleLines(), [](const auto& _line)
+                                          { return _line.text.find("would not have held the same") != std::string::npos; }),
+                      std::format(L"seed {}: a store could not be written from its index", seed).c_str());
     }
   }
 

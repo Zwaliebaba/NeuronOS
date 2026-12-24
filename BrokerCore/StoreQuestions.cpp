@@ -231,7 +231,10 @@ void StoreQuestions::Carry(Ipc::IncomingCallId _call, Encoding::CarrySync& _ques
   }
   else if (!m_parts.sessions.Ask(_question.device, std::move(*request), _deadlineNanoseconds, onEnded))
   {
-    Say(_call, {.outcome = PCode::Outcome::Busy, .detail = 0, .results = {}});
+    // Away, and not tried again yet (ADR-140), or no room for one more request.
+    Say(_call, {.outcome = m_parts.sessions.IsAway(_question.device) ? PCode::Outcome::Unreachable : PCode::Outcome::Busy,
+                .detail = 0,
+                .results = {}});
   }
 }
 

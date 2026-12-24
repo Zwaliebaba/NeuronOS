@@ -33,7 +33,8 @@ and few people do.
 
 **Every word comes from the bytes that get signed**, read back by the same reader every device uses, and none from whoever
 asked. A record that this build can't say in full is not asked about. **A name of yours stands beside the thing's own
-number, never in its place**: a name is a word that any device of yours can change.
+number, never in its place**: a name is a word that any device of yours can change. How a name is written, so that
+no two look the same, is in [ADR-133](ADR-133-names-that-look-alike.md).
 
 What takes a press and no signature is worded from the request that is then sent.
 
@@ -125,9 +126,25 @@ your identity. A task says in the list how many it has. There is no page that li
 | Not confirmed; waiting for approval | Object, task | A test, until the effects journal is built (P28) |
 | Ready offline; not ready offline | Object, task | A test, until pinning is built (P24) |
 | Forked; wrong clock | Device | A test. The broker's answer about devices holds neither |
-| The backup's age; what a restore is | Identity, workspace | A test, until backups are built |
+| The backup's age; that the last try failed | This device | The broker's backup desk ([ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md)) |
+| What a restore is | Identity | A test, until coming back is on the screen (P50) |
 
 What only a test says is drawn like the rest and never said wrongly: nothing in the tree claims it.
+
+### The backup of this device
+
+*Added by package P50.* The card of this device leads to a page about its backup: when the last one was made, what failed
+and what a person can do about it, and the nodes it goes to, each with its address, its number and what it keeps. You can
+back up now and stop using a node.
+
+- **Each device shows its own backup and no other's.** Nothing tells one device how another's stands. The page says so.
+- **The age stands beside a failure and not in its place.** That the last try failed says nothing about the one before.
+- **The runtime asks again**, each minute and more often while a backup is made, since the broker tells nobody. It asks
+  only while there is a screen.
+- **To stop using a node is a question and a press, without a root key.** It gives nobody anything. The question says
+  what you lose by it, which differs for the backup node and the checkpoint.
+- **A node can't be named here yet**: its keys would have to be typed. How a node and a device learn each other's keys
+  is for ADR-131.
 
 ## What it leaves
 
@@ -151,4 +168,5 @@ request of the table carried out by pressing. There too the board, compiled by n
 by its button and by keys, and an app that hands over bytes that are no list, imitates a question, draws far beyond its
 frame and doesn't end when it is closed gets nowhere. A press on the board at one device shows on the board at the
 other, and until it is there the first says what is not yet synced. `Tests/RuntimeServiceCoreTests/AppFrameTests.cpp`
-holds whose input is whose.
+holds whose input is whose. In `ScreenTests` a backup is also made by pressing, first at a storage node that is off and
+then at one that is on, and the node is dropped.

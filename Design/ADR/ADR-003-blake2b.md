@@ -20,8 +20,9 @@ is its kind followed by its bytes, and that is [ADR-008](ADR-008-a-hash-and-its-
   the front of a longer one. `Neuron::Crypto::Blake2b256` is the 32-byte one, and the design's
   "hash" of a thing is that function over the thing's kind and its bytes
   ([ADR-008](ADR-008-a-hash-and-its-kind.md)).
-- **The whole message is given at once**, as one run of bytes or as two that are hashed as if
-  they were one. Everything hashed so far is already in memory: an interface's description, a
+- **The whole message is given at once**, as one run of bytes or as two that are hashed as if they
+  were one. [ADR-038](ADR-038-encrypting-what-is-stored.md) has since added hashing in pieces,
+  `Blake2bStream`. Everything hashed so far is already in memory: an interface's description, a
   component's file.
 - **Written from the RFC**, using its names, and not from another implementation.
 - **Nothing depends on the message but the result.** There is no branch, loop bound or memory index
@@ -47,4 +48,4 @@ is its kind followed by its bytes, and that is [ADR-008](ADR-008-a-hash-and-its-
 - **BLAKE2b with a key** — a MAC — is not here. Adding it is new cryptographic code that handles a
   secret: it needs the wipe R15 asks for, and the RFC's appendix E becomes its known answer.
 - **Hashing in pieces** is not here, beyond the two parts [ADR-008](ADR-008-a-hash-and-its-kind.md)
-  added. Something too large to hold in memory needs it, and gets it with tests of its own.
+  added. It came with ADR-038.

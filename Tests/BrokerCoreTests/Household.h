@@ -32,6 +32,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <map>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -59,30 +60,40 @@ inline constexpr std::size_t LAPTOP = 2;
 inline constexpr std::size_t DEVICE_COUNT = 3;
 
 /// A key of the tests, by a number.
+///
+/// What a number's key is, is worked out once in a run of the suite and kept: the same seed is always the same key, and
+/// the same key signs the same hash with the same bytes (RFC 8032), so a test gets the bytes it would have got by
+/// working them out again. Every one of them is made by the real signer. The broker under test keeps nothing here, and
+/// checks every signature itself.
 class TestKey
 {
 public:
   explicit TestKey(std::uint8_t _number)
+    : m_number(_number)
   {
     m_seed.fill(_number);
   }
 
   [[nodiscard]] Encoding::KeyGroup Group() const
   {
-    const Crypto::SigningKey key(m_seed);
-    const Crypto::PublicKeyView view = key.PublicKey();
-    return {.keys = {{.algorithm = static_cast<std::uint32_t>(view.algorithm), .bytes = Bytes(view.bytes.begin(), view.bytes.end())}}};
+    return Made().group;
   }
   [[nodiscard]] Hash256 Name() const
   {
-    return *Encoding::NameOf(Group());
+    return Made().name;
   }
   [[nodiscard]] Bytes Sign(const Hash256& _subject) const
   {
-    const Crypto::SigningKey key(m_seed);
-    Encoding::Signature signature{.algorithm = static_cast<std::uint32_t>(key.Algorithm()), .bytes = Bytes(key.SignatureBytes())};
-    static_cast<void>(key.Sign(_subject, signature.bytes));
-    return *Encoding::WriteSignatureRecord({.subject = _subject, .groups = {{.keyGroup = Name(), .signatures = {std::move(signature)}}}});
+    Kept& made = Made();
+    const auto [place, isNew] = made.signatures.try_emplace(_subject);
+    if (isNew)
+    {
+      place->second.resize(made.key.SignatureBytes());
+      static_cast<void>(made.key.Sign(_subject, place->second));
+    }
+    Encoding::Signature signature{.algorithm = static_cast<std::uint32_t>(made.key.Algorithm()), .bytes = place->second};
+    return *Encoding::WriteSignatureRecord(
+      {.subject = _subject, .groups = {{.keyGroup = made.name, .signatures = {std::move(signature)}}}});
   }
   [[nodiscard]] Encoding::SigningSecret Secret() const
   {
@@ -90,6 +101,37 @@ public:
   }
 
 private:
+  /// What is kept of one number's key.
+  struct Kept
+  {
+    explicit Kept(const std::array<std::uint8_t, Crypto::ED25519_SEED_BYTES>& _seed)
+      : key(_seed)
+    {
+      const Crypto::PublicKeyView view = key.PublicKey();
+      group = {.keys = {{.algorithm = static_cast<std::uint32_t>(view.algorithm), .bytes = Bytes(view.bytes.begin(), view.bytes.end())}}};
+      name = *Encoding::NameOf(group);
+    }
+
+    Crypto::SigningKey key;
+    Encoding::KeyGroup group;
+    Hash256 name{};
+    /// The signature over each hash this key has signed.
+    std::map<Hash256, Bytes> signatures;
+  };
+
+  /// A suite's tests run one after another on one thread, so nothing guards this.
+  [[nodiscard]] Kept& Made() const
+  {
+    static std::array<std::unique_ptr<Kept>, 256> g_made;
+    std::unique_ptr<Kept>& made = g_made[m_number];
+    if (made == nullptr)
+    {
+      made = std::make_unique<Kept>(m_seed);
+    }
+    return *made;
+  }
+
+  std::uint8_t m_number;
   std::array<std::uint8_t, Crypto::ED25519_SEED_BYTES> m_seed{};
 };
 
@@ -396,9 +438,16 @@ public:
   static constexpr std::uint32_t WRAPPING = 257;
   [[nodiscard]] static Encoding::KeyGroup Wrapping(std::uint8_t _number)
   {
-    const Crypto::XWingPrivateKey key(UnwrappingSeed(_number));
-    const auto publicKey = key.PublicKey();
-    return {.keys = {{.algorithm = WRAPPING, .bytes = Bytes(publicKey.begin(), publicKey.end())}}};
+    // Worked out once in a run of the suite, as a TestKey is: the same seed is always the same key.
+    static std::array<std::optional<Encoding::KeyGroup>, 256> g_made;
+    std::optional<Encoding::KeyGroup>& made = g_made[_number];
+    if (!made.has_value())
+    {
+      const Crypto::XWingPrivateKey key(UnwrappingSeed(_number));
+      const auto publicKey = key.PublicKey();
+      made = Encoding::KeyGroup{.keys = {{.algorithm = WRAPPING, .bytes = Bytes(publicKey.begin(), publicKey.end())}}};
+    }
+    return *made;
   }
   [[nodiscard]] static std::uint8_t UnwrappingNumber(std::size_t _device)
   {

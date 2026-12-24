@@ -18,6 +18,11 @@
 #include "Encoding/NodeCalls.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/OwnerRequest.h"
+#include "Encoding/PairingRequest.h"
+#include "Encoding/EpochKey.h"
+#include "Encoding/EpochRecord.h"
+#include "BrokerCore/Recovering.h"
+#include "Encoding/RecoveryKeyLocks.h"
 #include "Encoding/RecoveryNote.h"
 #include "Encoding/ServedMachines.h"
 #include "Tests/BrokerCoreTests/Household.h"
@@ -26,6 +31,7 @@
 #include "Sync/SyncMessage.h"
 
 #include <algorithm>
+#include <format>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -439,6 +445,7 @@ public:
     Assert::IsTrue(state.standing == BackupStanding::Done && state.trouble == BackupTrouble::None);
     Assert::AreEqual(std::uint64_t{1}, state.doneGeneration);
     Assert::IsTrue(state.doneAtNanoseconds >= WALL_START);
+    Assert::AreEqual(std::uint32_t{0}, state.lockedRootKeyCount, L"a device without locks says that a root key can open its backup");
     Assert::AreEqual(std::size_t{2}, state.nodes.size());
 
     // The backup node has the record, the item, the key events, and a manifest that names what the store listed.
@@ -646,6 +653,44 @@ public:
     Assert::IsFalse(MayLeaveForBackup(book, backup.Name(), Encoding::NodeShowPermit{.permit = {1}, .signatures = {1}}, {}));
   }
 
+  TEST_METHOD(AMachineIsMadeADeviceOneWayAtATime)
+  {
+    // A join and a recovery would each keep a log and this machine's keys, so one refuses to begin while the other
+    // is under way (the review's remark on P46's step 4).
+    const auto askToJoin = [](Scene& _scene)
+    {
+      const auto answer =
+        _scene.machine.Ask(NEWCOMER, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest(
+                                       {.desk = Encoding::OwnerDesk::Pairing,
+                                        .body = *Encoding::WritePairingRequest(Encoding::AskJoin{.address = AddressAt(0), .number = 1})})});
+      Assert::AreEqual(static_cast<std::uint32_t>(Outcome::Done), static_cast<std::uint32_t>(answer.outcome));
+      return *Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer);
+    };
+    {
+      Scene scene(true);
+      scene.Start();
+      scene.NameBoth();
+      Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+      scene.BeginRecovery(scene.house.rootKeys[0], scene.house.identity);
+      Assert::IsTrue(askToJoin(scene).outcome == Outcome::Busy, L"a join began while a recovery was under way");
+    }
+    {
+      Scene scene(true);
+      scene.Start();
+      scene.NameBoth();
+      Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+      Assert::IsTrue(askToJoin(scene).outcome == Outcome::Done);
+      const OwnerAnswer begun =
+        scene.AskDeskOnce(NEWCOMER, Encoding::AskBeginRecovery{.identity = scene.house.identity,
+                                                               .rootKey = scene.house.rootKeys[0].Name(),
+                                                               .backup = scene.Named(BACKUP_NODE, NodeRole::Backup),
+                                                               .checkpoint = scene.Named(CHECKPOINT_NODE, NodeRole::Checkpoint)});
+      Assert::IsTrue(begun.outcome == Outcome::Busy, L"a recovery began while a join was under way");
+      // How a recovery stands is said all the same.
+      Assert::IsTrue(scene.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{}).stage == Encoding::RecoveryStage::None);
+    }
+  }
+
   TEST_METHOD(AMachineBecomesADeviceAgainFromARootKeyAndTheNodes)
   {
     Scene scene(true);
@@ -797,6 +842,144 @@ public:
     const auto judged = Encoding::ReadRecoveryNote(store.brokerValues.at(Encoding::KEPT_RECOVERY_NOTE));
     Assert::IsTrue(judged && judged->verdict == Encoding::BackupVerdict::Verified && !judged->isReadOnly);
     Assert::IsFalse(scene.machine.around.isBroken);
+  }
+
+  TEST_METHOD(TheLockedRecoveryKeyGoesWithTheBackupAndComesBack)
+  {
+    Scene scene(true);
+    // The center holds the recovery key's private half, locked under a stand-in for the first root key's secret.
+    const Hash256 recoveryKey = *Encoding::NameOf(Household::Wrapping(Household::RECOVERY_KEY));
+    std::array<std::uint8_t, Encoding::LOCK_SECRET_BYTES> secret{};
+    secret.fill(0xE1);
+    const Bytes locks = *Encoding::WriteRecoveryKeyLocks(
+      {.identity = scene.house.identity,
+       .recoveryKey = recoveryKey,
+       .locks = {Held(Encoding::LockRecoveryKey(scene.house.identity, recoveryKey, scene.house.rootKeys[0].Name(),
+                                                Encoding::LockSecretKind::StandIn, Filled(0x51), secret,
+                                                Household::UnwrappingSeed(Household::RECOVERY_KEY)))}});
+    scene.machine.At(CENTER).store.brokerValues[Encoding::KEPT_RECOVERY_KEY_LOCKS] = locks;
+    // The backup node also holds an older copy, and something under that kind that is no locks of this household.
+    Encoding::RecoveryKeyLocks other = *Encoding::ReadRecoveryKeyLocks(locks);
+    other.identity = Filled(0x7A);
+    const Bytes older = *Encoding::WriteRecoveryKeyLocks(
+      {.identity = scene.house.identity,
+       .recoveryKey = recoveryKey,
+       .locks = {Held(Encoding::LockRecoveryKey(scene.house.identity, recoveryKey, scene.house.rootKeys[1].Name(),
+                                                Encoding::LockSecretKind::StandIn, Filled(0x50), secret,
+                                                Household::UnwrappingSeed(Household::RECOVERY_KEY)))}});
+    for (const Bytes& bytes : {older, *Encoding::WriteRecoveryKeyLocks(other)})
+    {
+      const NodeItemName name{.kind = NodeItemKind::RecoveryKeyLocks,
+                              .name = Encoding::NameOfNodeItem(NodeItemKind::RecoveryKeyLocks, bytes)};
+      scene.backup.store.items[{scene.house.identity, name}].bytes = bytes;
+    }
+
+    scene.Start();
+    scene.NameBoth();
+    const Encoding::BackupState done = scene.StateAfterTheRun();
+    Assert::IsTrue(done.standing == BackupStanding::Done);
+    Assert::AreEqual(std::uint32_t{1}, done.lockedRootKeyCount, L"the backup does not say how many root keys can open it");
+    Assert::IsTrue(std::ranges::contains(scene.Kept(scene.backup, NodeItemKind::RecoveryKeyLocks), locks),
+                   L"the backup node was not sent the locked recovery key");
+    Assert::IsTrue(scene.Kept(scene.checkpoint, NodeItemKind::RecoveryKeyLocks).empty(), L"the checkpoint node was sent it");
+
+    // Every device is lost. The machine that comes back keeps the locks of its identity, from every copy.
+    scene.ComeBack();
+    StoreStandIn& store = scene.machine.At(NEWCOMER).store;
+    Assert::IsTrue(store.brokerValues.contains(Encoding::KEPT_RECOVERY_KEY_LOCKS), L"the locks did not come back");
+    const auto kept = Encoding::ReadRecoveryKeyLocks(store.brokerValues.at(Encoding::KEPT_RECOVERY_KEY_LOCKS));
+    Assert::IsTrue(kept && kept->identity == scene.house.identity && kept->recoveryKey == recoveryKey);
+    Assert::AreEqual(std::size_t{2}, kept->locks.size());
+
+    // The secret of the root key opens it there, on a device that only reads yet; and such a device makes no lock.
+    Encoding::AskUnlockRecoveryKey unlock{
+      .rootKey = scene.house.rootKeys[0].Name(), .kind = Encoding::LockSecretKind::StandIn, .secret = {secret.begin(), secret.end()}};
+    Assert::IsFalse(scene.Done<Encoding::RecoveryKeyState>(NEWCOMER, Encoding::AskRecoveryKeyState{}).isOpen);
+    unlock.secret[0] ^= 1U;
+    Assert::IsTrue(scene.AskDesk(NEWCOMER, unlock).outcome == Outcome::Rejected, L"another secret opened it");
+    unlock.secret[0] ^= 1U;
+    Assert::IsTrue(scene.Done<Encoding::RecoveryKeyState>(NEWCOMER, unlock).isOpen, L"the recovery key did not open after coming back");
+    const Encoding::AskLockRecoveryKey lock{
+      .rootKey = scene.house.rootKeys[1].Name(), .kind = Encoding::LockSecretKind::StandIn, .salt = Filled(0x52), .secret = unlock.secret};
+    Assert::IsTrue(scene.AskDesk(NEWCOMER, lock).outcome == Outcome::Rejected, L"a device that only reads made a lock");
+    // A node, which has no identity, is asked none of this.
+    Assert::IsTrue(scene.AskDesk(BACKUP_NODE, Encoding::AskRecoveryKeyState{}).outcome == Outcome::Rejected);
+
+    // An epoch that was wrapped for the lost devices and the recovery key. While this device only reads it signs no
+    // grant; once the backup is verified and it may write, it signs the one it could not sign before (finding 34).
+    Encoding::EpochKey key;
+    std::ranges::fill(key.Fill(), std::uint8_t{0x4B});
+    const Household::Chain& chain = scene.house.chains[CENTER];
+    Encoding::EpochRecord record{.head = {.object = scene.house.counter,
+                                          .signer = scene.house.devices[CENTER].Signer(),
+                                          .place = {.number = chain.end.number + 1, .previous = chain.end.hash},
+                                          .position = scene.house.position,
+                                          .hostingDecisions = {},
+                                          .keyCommitment = Crypto::CommitToEpochKey(key)},
+                                 .recovery = {},
+                                 .readers = {}};
+    std::array<std::uint8_t, Crypto::XWING_RANDOM_BYTES> random{};
+    random.fill(0x52);
+    record.recovery =
+      Held(Encoding::WrapEpochKey(Held(Encoding::WrapContextOf(record.head)), Household::Wrapping(Household::RECOVERY_KEY), key, random));
+    random.fill(0x53);
+    record.readers = {Held(Encoding::WrapEpochKey(Held(Encoding::WrapContextOf(record.head)),
+                                                  Household::Wrapping(Household::UnwrappingNumber(EDGE)), key, random))};
+    const Hash256 epoch = store.TakeEpoch(Held(Encoding::WriteEpochRecord(record)));
+    store.creations = scene.machine.At(CENTER).store.creations; // as the backup brought them back
+    const Encoding::FindEpoch find{.object = scene.house.counter, .epoch = epoch};
+    Assert::IsTrue(scene.machine.Ask(NEWCOMER, find).outcome == Outcome::Done, L"the recovery key did not open the epoch");
+    scene.Wait(SECOND);
+    Assert::IsTrue(store.grants.empty(), L"a device that only reads signed a grant");
+    scene.TakeBack();
+    Assert::IsTrue(scene.Verdict().verdict == Encoding::BackupVerdict::Verified);
+    Assert::IsTrue(scene.Done<Encoding::RecoveryKeyState>(NEWCOMER, Encoding::AskRecoveryKeyState{}).isOpen);
+    const auto later = scene.machine.Ask(NEWCOMER, find);
+    Assert::IsTrue(later.outcome == Outcome::Done, std::format(L"the recovery key did not open the epoch: outcome {}, detail {}",
+                                                               static_cast<unsigned>(later.outcome), later.detail)
+                                                     .c_str());
+    Assert::IsTrue(scene.machine.RunUntil([&store] { return !store.grants.empty(); }), L"no grant was signed once the device may write");
+  }
+
+  // ReviewForgedLocksDoNotPushOutTheRealOne, CheckForeignLocks(16, false), is the review's test that can't pass before
+  // the backup's manifest names the record of locks (ADR-136, "Open"). It is left out until then, and not weakened.
+
+  TEST_METHOD(ReviewManyForgedLocksAreSaidToThePerson)
+  {
+    // Seventeen records where sixteen are read: what the machine can still do is say that some were left out.
+    Scene scene(true);
+    const Hash256 recoveryKey = Held(Encoding::NameOf(Household::Wrapping(Household::RECOVERY_KEY)));
+    std::array<std::uint8_t, Encoding::LOCK_SECRET_BYTES> secret{};
+    secret.fill(0xE1);
+    Encoding::RecoveryKeyLock lock =
+      Held(Encoding::LockRecoveryKey(scene.house.identity, recoveryKey, scene.house.rootKeys[0].Name(), Encoding::LockSecretKind::StandIn,
+                                     Filled(0x51), secret, Household::UnwrappingSeed(Household::RECOVERY_KEY)));
+    for (std::uint8_t index = 0; index <= BrokerCore::RECOVERY_LOCK_ITEMS_MAX; ++index)
+    {
+      lock.salt[0] = index;
+      const Bytes bytes =
+        Held(Encoding::WriteRecoveryKeyLocks({.identity = scene.house.identity, .recoveryKey = recoveryKey, .locks = {lock}}));
+      const NodeItemName name{.kind = NodeItemKind::RecoveryKeyLocks,
+                              .name = Encoding::NameOfNodeItem(NodeItemKind::RecoveryKeyLocks, bytes)};
+      scene.backup.store.items[{scene.house.identity, name}].bytes = bytes;
+    }
+    scene.Start();
+    scene.NameBoth();
+    Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+    scene.BeginRecovery(scene.house.rootKeys[0], scene.house.identity);
+    const Encoding::RecoveryState read = scene.RecoveryAfterReading();
+    Assert::IsTrue(read.stage == Encoding::RecoveryStage::AwaitingSignature);
+    Assert::IsTrue(read.areLocksCut, L"locks were left out and the person was not told");
+  }
+
+  TEST_METHOD(ReviewAForgedLockWithTheSaltOfTheRealOneDoesNotReplaceIt)
+  {
+    CheckForeignLocks(1, true);
+  }
+
+  TEST_METHOD(ReviewAFewForgedLocksDoNoHarm)
+  {
+    CheckForeignLocks(3, false);
   }
 
   TEST_METHOD(NoMachineComesBackWithoutTheRootKeyOrFromAnotherLog)
@@ -1165,6 +1348,51 @@ public:
   TEST_METHOD(ReviewWithoutForgedHeadsTheOwnersBackupIsWaitedFor)
   {
     CheckForgedHeads(0);
+  }
+
+private:
+  /// Another machine that may write to the backup node puts locks there that open nothing: with a salt of their own, or with
+  /// the real lock's. They are for the right identity, recovery key and root key, which every device of the household knows.
+  static void CheckForeignLocks(std::size_t _count, bool _isOfTheSameSalt)
+  {
+    Scene scene(true);
+    const Hash256 recoveryKey = *Encoding::NameOf(Household::Wrapping(Household::RECOVERY_KEY));
+    std::array<std::uint8_t, Encoding::LOCK_SECRET_BYTES> secret{};
+    secret.fill(0xE1);
+    const Encoding::RecoveryKeyLock real =
+      Held(Encoding::LockRecoveryKey(scene.house.identity, recoveryKey, scene.house.rootKeys[0].Name(), Encoding::LockSecretKind::StandIn,
+                                     Filled(0x51), secret, Household::UnwrappingSeed(Household::RECOVERY_KEY)));
+    const auto itemOf = [&](const Encoding::RecoveryKeyLock& _lock)
+    { return *Encoding::WriteRecoveryKeyLocks({.identity = scene.house.identity, .recoveryKey = recoveryKey, .locks = {_lock}}); };
+    const Bytes locks = itemOf(real);
+    const Hash256 realName = Encoding::NameOfNodeItem(NodeItemKind::RecoveryKeyLocks, locks);
+    scene.machine.At(CENTER).store.brokerValues[Encoding::KEPT_RECOVERY_KEY_LOCKS] = locks;
+    // Whoever makes them picks those whose names come first, which takes a few tries for each.
+    std::size_t made = 0;
+    for (std::uint32_t index = 1; made != _count; ++index)
+    {
+      Encoding::RecoveryKeyLock forged = real;
+      auto& where = _isOfTheSameSalt ? forged.sealed[0] : forged.salt[0];
+      where = static_cast<std::uint8_t>(where + index);
+      (_isOfTheSameSalt ? forged.sealed[1] : forged.salt[1]) = static_cast<std::uint8_t>(index >> 8u);
+      const Bytes bytes = itemOf(forged);
+      const NodeItemName name{.kind = NodeItemKind::RecoveryKeyLocks,
+                              .name = Encoding::NameOfNodeItem(NodeItemKind::RecoveryKeyLocks, bytes)};
+      if (name.name < realName)
+      {
+        scene.backup.store.items[{scene.house.identity, name}].bytes = bytes;
+        ++made;
+      }
+    }
+    scene.Start();
+    scene.NameBoth();
+    Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+    Assert::IsTrue(std::ranges::contains(scene.Kept(scene.backup, NodeItemKind::RecoveryKeyLocks), locks));
+    scene.ComeBack();
+    const Encoding::AskUnlockRecoveryKey unlock{
+      .rootKey = scene.house.rootKeys[0].Name(), .kind = Encoding::LockSecretKind::StandIn, .secret = {secret.begin(), secret.end()}};
+    Assert::IsTrue(scene.AskDesk(NEWCOMER, unlock).outcome == Outcome::Done,
+                   L"the real lock is on the node, the right secret was given, and the recovery key does not open");
   }
 
 private:

@@ -16,6 +16,7 @@
 #pragma once
 
 #include "Crypto/Hash256.h"
+#include "Encoding/BackupDesk.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/RuntimeScreenCalls.h"
 #include "Encoding/TaskRequests.h"
@@ -85,6 +86,7 @@ private:
   using Then = std::function<void()>;
   using ThenWith = std::function<void(const Crypto::Hash256&)>;
   using OnIdentity = std::function<void(const Encoding::OwnerAnswer&, const Encoding::IdentityResult*)>;
+  using OnBackup = std::function<void(const Encoding::OwnerAnswer&, const Encoding::BackupResult*)>;
   using OnTask = std::function<void(const Encoding::OwnerAnswer&, const Encoding::TaskAnswer*)>;
 
   struct SyncFacts
@@ -114,6 +116,9 @@ private:
   void List() noexcept;
   void ListAfter(std::uint32_t _objectType, const std::optional<Crypto::Hash256>& _after) noexcept;
   void AskAboutTasks() noexcept;
+  /// How the backup of this device stands. Nobody tells it, so it is asked again while someone may be looking.
+  void AskHowBackupStands() noexcept;
+  void AskHowBackupStandsAfter(std::uint64_t _nanoseconds) noexcept;
   void AskSyncOf(const Crypto::Hash256& _object) noexcept;
   /// The same where it is shown already and something about it is new.
   void AskSyncAgain(const Crypto::Hash256& _object) noexcept;
@@ -131,6 +136,8 @@ private:
   // ── What the person wants ──
   void CarryOut(const Views::WorkspaceWish& _wish) noexcept;
   void WithWorkspace(ThenWith _then) noexcept;
+  /// The empty description of your machines, made with the first workspace so that two are rarely made apart (ADR-095).
+  void CreateMachines(const Crypto::Hash256& _workspace) noexcept;
   void Create(const Encoding::CreateObject& _creation, ThenWith _then) noexcept;
   void Write(const Crypto::Hash256& _object, WorkspaceCore::Edit _edit, Then _then) noexcept;
   void CreateTask(const std::string& _goal) noexcept;
@@ -141,6 +148,10 @@ private:
   void GiveName(const std::string& _name, const std::optional<Crypto::Hash256>& _target) noexcept;
   void AskIdentity(const Encoding::IdentityRequest& _request, OnIdentity _then) noexcept;
   void AskTask(const Encoding::TaskRequest& _request, OnTask _then) noexcept;
+  void AskBackup(const Encoding::BackupRequest& _request, OnBackup _then) noexcept;
+  /// The answer of one of the broker's desks, or why there is none. Its body is the desk's own.
+  void AskDesk(Encoding::OwnerDesk _desk, std::vector<std::uint8_t> _body,
+               std::function<void(const Encoding::OwnerAnswer&)> _then) noexcept;
   void PrepareEvent(const Encoding::KeyEventWish& _wish) noexcept;
   void Approve(const Crypto::Hash256& _task, const Encoding::ApprovalBody& _body, Then _then) noexcept;
   void HostHere(const Crypto::Hash256& _task, const Crypto::Hash256& _object, const Crypto::Hash256& _host) noexcept;
@@ -187,6 +198,9 @@ private:
   bool m_areTasksStale = false;
   std::map<Crypto::Hash256, SyncFacts> m_sync;
   std::map<Crypto::Hash256, KeptCounts> m_keptCounts; // by the object they are shown on
+  std::optional<Encoding::BackupState> m_backup;
+  bool m_isAskingBackup = false;
+  std::uint64_t m_backupAtNanoseconds = 0; // when it is asked again; zero for not by itself
   std::uint64_t m_retryAtNanoseconds = 0;
 };
 

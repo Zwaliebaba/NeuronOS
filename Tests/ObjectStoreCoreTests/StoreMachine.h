@@ -12,12 +12,14 @@
 #include "Platform/Port.h"
 #include "Platform/Program.h"
 #include "Platform/UdpAddress.h"
+#include "Tests/ObjectStoreCoreTests/StoreChoice.h"
 #include "Tests/ObjectStoreCoreTests/StoreClient.h"
 #include "Tests/ObjectStoreCoreTests/StoreFixtures.h"
 #include "Tools/SimulatedPlatform/Simulation.h"
 
 #include <cstdint>
 #include <format>
+#include <string_view>
 #include <memory>
 #include <utility>
 #include <variant>
@@ -34,15 +36,15 @@ class Machine
 {
 public:
   explicit Machine(std::uint64_t _seed, const SimulatedPlatform::SimulationSettings& _settings = {},
-                   std::uint64_t _heldBytesMax = ObjectStoreCore::HELD_BYTES_MAX)
+                   std::uint64_t _heldBytesMax = ObjectStoreCore::HELD_BYTES_MAX, const ObjectStoreCore::RewriteRule& _rule = {})
     : m_choices(_seed),
       m_simulation(m_choices, _settings)
   {
     const Platform::UdpAddress address = Platform::Ipv4Address({10, 0, 0, 1}, 0);
     m_machine = m_simulation.AddMachine({&address, 1});
     m_simulation.AddInstallation(m_machine, INSTALLATION);
-    m_simulation.AddProgram("ObjectStore", [_heldBytesMax](Platform::Port& _port)
-                            { return std::make_unique<ObjectStoreCore::ObjectStore>(_port, _heldBytesMax); });
+    m_simulation.AddProgram("ObjectStore", [_heldBytesMax, _rule](Platform::Port& _port)
+                            { return std::make_unique<ObjectStoreCore::ObjectStore>(_port, _heldBytesMax, _rule); });
     m_simulation.AddProgram("Client",
                             [this](Platform::Port& _port) { return std::make_unique<StoreClient>(_port, m_script, m_progress, m_habits); });
   }
@@ -59,14 +61,26 @@ public:
   /// Has the byte store hold this record, which the object store did not write, and switches the machine off.
   void WriteToStore(const Bytes& _record)
   {
+    WriteToStore(Encoding::OBJECT_STORE_NAME, {_record});
+  }
+
+  /// The same for these records, after those it holds, under either of the store's names (ADR-114).
+  void WriteToStore(std::string_view _name, const Records& _records)
+  {
     using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
     m_simulation.AddProgram("ByHand", {});
     Platform::Port& port = m_simulation.PortOf(m_simulation.Launch(m_machine, "ByHand", {}));
     Assert::IsTrue(port.OpenInstallation(TextBytes(INSTALLATION)).has_value());
-    const auto store = port.OpenStore(Encoding::OBJECT_STORE_NAME);
+    const auto store = port.OpenStore(_name);
     Assert::IsTrue(store.has_value());
-    Assert::IsTrue(std::holds_alternative<Platform::StoreOpened>(port.Wait(Platform::WAIT_FOREVER)));
-    Assert::IsTrue(port.Append(*store, _record).has_value() && port.Flush(*store).has_value());
+    while (!std::holds_alternative<Platform::StoreOpened>(port.Wait(Platform::WAIT_FOREVER)))
+    {
+    }
+    for (const Bytes& record : _records)
+    {
+      Assert::IsTrue(port.Append(*store, record).has_value());
+    }
+    Assert::IsTrue(port.Flush(*store).has_value());
     Assert::IsTrue(std::holds_alternative<Platform::StoreDurable>(port.Wait(Platform::WAIT_FOREVER)));
     SwitchOff();
   }
@@ -81,9 +95,20 @@ public:
     return m_simulation.RunUntil([this] { return m_progress.AnsweredCount() == m_script.size() || m_progress.storeExitStatus; }, MINUTE);
   }
 
+  /// The records under one of the store's two names.
+  [[nodiscard]] Records StoredAs(std::string_view _name) const
+  {
+    return m_simulation.StoreRecords(m_machine, INSTALLATION, _name);
+  }
+
+  /// The records of the store, as a start chooses it among its two names (Tests/ObjectStoreCoreTests/StoreChoice.h).
   [[nodiscard]] Records Stored() const
   {
-    return m_simulation.StoreRecords(m_machine, INSTALLATION, Encoding::OBJECT_STORE_NAME);
+    return StoreOf(m_simulation, m_machine, INSTALLATION);
+  }
+  [[nodiscard]] TwoStores BothStores() const
+  {
+    return TwoStoresOf(m_simulation, m_machine, INSTALLATION);
   }
 
   [[nodiscard]] const Progress& Told() const

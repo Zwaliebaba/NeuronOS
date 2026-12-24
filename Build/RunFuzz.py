@@ -22,6 +22,8 @@ changes, and nobody notices that a fuzzer has been starting from files its parse
 
   NamesFuzz       the seeds are the objects of names and source lines that ncc writes beside those components.
 
+  PrinterFuzz     the seeds are ComponentFuzz's: the printer reads the same file (ADR-005).
+
   StoreFuzz       the seeds are byte stores, framed here as ADR-025 says: whole, torn, damaged and barely begun. It
                   needs neither ncc nor Pasm.
 
@@ -883,6 +885,7 @@ SEED_MAKERS = {
   "ComponentFuzz": copy_components,
   "DescriptionFuzz": cut_descriptions,
   "NamesFuzz": copy_names,
+  "PrinterFuzz": copy_components,
   "StoreFuzz": write_stores,
   "GateFuzz": gate_scripts,
   "IpcFuzz": ipc_scripts,

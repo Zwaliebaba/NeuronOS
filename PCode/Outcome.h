@@ -4,7 +4,8 @@
 // 14 in the order of that table, and the details NeuronCore gives itself (Design/Components.md, "Writing an
 // interface"). `calli` puts an outcome in the low half of a slot and its detail in the upper half.
 //
-// The header an app includes will name the same numbers in C, and can't include this one (ADR-001).
+// Apps/Nc/Nc.h, which an app includes, names the same numbers in C and can't include this one. NccCoreTests holds the two to
+// each other by reading them as text, so every enumerator says its number (ADR-001).
 #pragma once
 
 #include <cstdint>

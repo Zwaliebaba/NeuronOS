@@ -93,9 +93,12 @@ In a Linux container only:
   digest, which the signature publishes; valgrind can't be told that R is public, so that part is
   argued and not measured.
 
-**Not shown:** anything about what MSVC makes of it in Release, or on ARM64. **Nobody but the author
-has reviewed this code** (R15). There is no fuzz target, for ADR-030's reason: every length is fixed
-and checked first. The suite is slow in Debug: about 20 seconds a signature.
+**Not shown:** that signing takes constant time in what MSVC makes of it
+([ADR-101](ADR-101-secrets-and-the-optimized-build.md)). The known answers pass there in Release, on
+x64 and on ARM64 ([ADR-139](ADR-139-arm64-is-built-and-run.md)). **Nobody but the author has reviewed
+this code** (R15). There is no fuzz target, for ADR-030's reason: every length is fixed and checked
+first. The suite was slow in Debug, about 20 seconds a signature, until
+[ADR-141](ADR-141-crypto-is-optimized-in-debug-and-asan.md) had `Crypto` optimized there.
 
 ## What this forecloses
 

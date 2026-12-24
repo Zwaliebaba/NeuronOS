@@ -2,7 +2,8 @@
 
 **Status:** first design, agreed with the owner; last changed 2026-12-20. It covers the scope set
 in [Vision.md](Vision.md#scope-of-the-first-design), and the other design documents build on it.
-The contract for the first stage, and how Windows provides it, is ADR-025 (2026-12-20).
+The contract for the first stage, and how Windows provides it, is ADR-025 (2026-12-20). How much of
+it is built is in [Status.md](Status.md).
 
 Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
 above them. They are written down so that they can be challenged.
@@ -219,8 +220,9 @@ before the IPC and the first port are written, because it changes what the launc
   address. It is made from the port's randomness when the gate starts and is never stored. It is
   not a key of yours and proves nothing about you.
 - **The first stage has the gate as a process from the start** *(follows)*. That stage's session
-  has no encryption ([ActiveObjects.md](ActiveObjects.md#what-the-first-stage-is-made-of)), so
-  there the gate sees what it carries, and the stub says so.
+  was to have no encryption ([ActiveObjects.md](ActiveObjects.md#what-the-first-stage-is-made-of)).
+  It has had it since [ADR-074](ADR/ADR-074-who-is-at-each-end-of-a-session.md), so the gate can't
+  read what it carries there either.
 
 ## Sealed from the platform
 
@@ -229,6 +231,9 @@ before the IPC and the first port are written, because it changes what the launc
   R26).
 - **So the first design can't open a file from the platform's folders, and can't save one there**
   *(follows)*. Getting data in and out is a later design.
+- **An app's package is to have one way in** *(decided, not built)*: a door that you open for one package,
+  each time by pressing a button, which a confined process with nothing else to its name reads
+  ([ADR-142](ADR/ADR-142-bringing-in-an-app.md)). NeuronCore sends nothing of yours out by it.
 - **The display, the keyboard and the pointer are the exception** *(follows)*. A view is drawn and
   takes input, or nothing could be used. What is on the screen can be captured by other programs of
   the platform, which is not defended against.
@@ -271,9 +276,9 @@ defended against from outside.
   own headers are included.
 - **On Windows, the oldest it supports is Windows 11 and Windows Server 2022** *(owner's
   decision; ADR-025)*.
-- **It is built for x86_64 and arm64, and run on x86_64** *(owner's decision; ADR-016)*. No code
-  is expected to depend on the processor; if some must, that is an ADR. Until the suites run on
-  arm64, nothing here is known to work there.
+- **It is built and run on x86_64 and arm64** *(owner's decision; ADR-016,
+  [ADR-139](ADR/ADR-139-arm64-is-built-and-run.md))*. No code is expected to depend on the processor;
+  if some must, that is an ADR. ADR-139 says what is not shown on arm64.
 
 ## The prototype
 
@@ -307,7 +312,8 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   ([Identity.md](Identity.md#principals)). A phone's key hardware gives that. A TPM under Windows
   does not by itself: a key with no secret of its own can be used by whoever starts the machine,
   from any system they start it with, unless the disk is encrypted by the platform or the key is
-  tied to a secret from sign-in that the TPM itself guards against guessing.
+  tied to a secret from sign-in that the TPM itself guards against guessing. The design for that is
+  [ADR-144](ADR/ADR-144-unlocking-a-device.md): a PIN of NeuronCore's own, which the TPM guards.
 - **Installing and updating**: how NeuronCore gets onto a machine, how a release is signed and
   checked, a floor below which nothing rolls back, and what the platform's own signing rules demand.
 - **Accessibility, and text that is composed**, as Japanese and Chinese are written. NeuronCore

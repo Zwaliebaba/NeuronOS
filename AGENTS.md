@@ -4,7 +4,7 @@ Operating instructions for every agent (and human) writing code in this reposito
 
 This repository is **NeuronCore**, a greenfield computing layer written in C++23, and a hobby project with one developer. It is internet-native, and it is not an operating system: a runtime, an object store and an identity broker run as ordinary, confined processes on the operating system a machine already has — the **platform** — above one narrow interface that is implemented once per platform. **For now it runs on Windows only**, and it is built with MSVC through MSBuild, from a Visual Studio solution. Apps are P-code: C compiled by a compiler that is written here. This file is about **how code is written here** — naming, layout, build settings and the standing rules of the codebase. What the system *is* belongs in [`Design/Vision.md`](Design/Vision.md) and the design documents that follow it.
 
-**The tree is young.** It holds the solution, the first projects ([§2](#2-repository-shape)) and the checkers, and little code yet. Nothing below is a target to migrate towards; it describes the code as it must be written from the first line. There is no legacy here and nothing is grandfathered, so a whole-tree run of any checker comes back clean, by conformance.
+**The tree is young.** It holds the tools, the services and their tests ([§2](#2-repository-shape)); how much of the design they carry out is in [`Design/Status.md`](Design/Status.md). Nothing below is a target to migrate towards; it describes the code as it must be written from the first line. There is no legacy here and nothing is grandfathered, so a whole-tree run of any checker comes back clean, by conformance.
 
 **Where these rules come from.** The naming, formatting and build rules are those of two sibling C++ repositories: `Nomad-Commander`, which is greenfield like this one and is the closer model, and `Outpost.Warzone`, where the formatter and linter settings were measured against roughly 223,000 lines. Engine code is meant to read the same in all three. Those trees are Windows games. **None of their design, decisions or plan came across.** A decision taken there binds nothing here.
 
@@ -177,7 +177,7 @@ A tag and its typedef are one name (`typedef struct NcResult NcResult;`), every 
 
 ## 2. Repository shape
 
-These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)), the platform contract with the first rows of its Windows port ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)), and the first app, which ncc builds ([ADR-027](Design/ADR/ADR-027-building-an-app.md)), and the services with the libraries under them, not all of them written yet ([ADR-042](Design/ADR/ADR-042-the-libraries-under-the-services.md), [ADR-064](Design/ADR/ADR-064-the-placement-stub.md)), and the rules for authority and commitment with their harness ([ADR-032](Design/ADR/ADR-032-the-rules-for-authority-and-commitment.md)), and a simulated platform to test services on ([ADR-045](Design/ADR/ADR-045-a-simulated-platform.md)), and the library that draws what a view hands over ([ADR-120](Design/ADR/ADR-120-what-a-view-hands-over-to-be-drawn.md)).
+These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)), the platform contract with the first rows of its Windows port ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)), and the first app, which ncc builds ([ADR-027](Design/ADR/ADR-027-building-an-app.md)), and the services with the libraries under them ([ADR-042](Design/ADR/ADR-042-the-libraries-under-the-services.md), [ADR-064](Design/ADR/ADR-064-the-placement-stub.md)), and the rules for authority and commitment with their harness ([ADR-032](Design/ADR/ADR-032-the-rules-for-authority-and-commitment.md)), and a simulated platform to test services on ([ADR-045](Design/ADR/ADR-045-a-simulated-platform.md)), and the library that draws what a view hands over ([ADR-120](Design/ADR/ADR-120-what-a-view-hands-over-to-be-drawn.md)).
 
 ```
 CoreLibrary             ← routines that know no layer
@@ -203,7 +203,7 @@ Ipc                     ← references Platform, PCode, CoreLibrary: the IPC bet
 │                         Platform, PCode, Crypto, CoreLibrary, and the executable also its own library
 ├── LauncherCore, GateCore, PlacementCore
 ├── ScreenCore          ← and Drawing: the window, and all that is drawn in it (ADR-106)
-├── BrokerCore          ← and Session, Rules
+├── BrokerCore          ← and Session, Rules, Sync
 ├── ObjectStoreCore     ← and Sync, Rules
 ├── RuntimeServiceCore  ← and Runtime, Merge, Rules, Views, WorkspaceCore, Drawing
 └── InstanceCore        ← and Runtime: the program each instance runs in
@@ -211,7 +211,8 @@ Ipc                     ← references Platform, PCode, CoreLibrary: the IPC bet
 Tools/                  ← development tools and what only they and the tests use, which never ship
 ├── SimulatedPlatform   ← references Platform, CoreLibrary: the platform contract simulated in one process (ADR-045)
 ├── FixtureCore         ← references RuntimeServiceCore and what it needs: test fixtures' core, which publishes an app
-│   └── Fixture         ← its front, an executable
+│   ├── Fixture         ← its front, an executable
+│   └── StandIn         ← a test program that takes the runtime's place in the two-machine test (Design/Demonstrator.md)
 ├── ComponentWriter     ← references PCode, Crypto, CoreLibrary: parts in, a component's bytes out
 │   ├── Assembler       ← references ComponentWriter, PCode, Crypto, CoreLibrary: the assembler's core
 │   │   └── Pasm        ← the assembler's front, an executable
@@ -228,8 +229,9 @@ Tests/
 │                         PlatformTests that both ports are held to; FixtureCoreTests what reads a fixture, which is Rules,
 │                         ObjectStoreCore, SimulatedPlatform and Assembler (ADR-066);
 │                         WorkspaceCoreTests ObjectStoreCore, SimulatedPlatform and the header of
-│                         ObjectStoreCoreTests with stores that sync (ADR-087); ViewsTests ScreenCore, which has the letters
-│                         the views guess the width of (ADR-107)
+│                         ObjectStoreCoreTests with stores that sync (ADR-087); PlacementCoreTests WorkspaceCore
+│                         and Merge (ADR-095); ViewsTests ScreenCore, which has the letters the views guess the
+│                         width of (ADR-107)
 ├── SystemTests         ← references every service's library, the tools' FixtureCore, SimulatedPlatform and NccCore, and
 │                         what they need: two whole installations, simulated and real (ADR-070)
 ├── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)
@@ -246,6 +248,7 @@ Fuzz/
 ├── IpcFuzz             ← references Ipc, Platform, PCode, CoreLibrary: on one end of the IPC (ADR-044)
 ├── NamesFuzz           ← references ComponentWriter, PCode, Crypto, CoreLibrary: on the reader of names and source
 │                         lines, and back (ADR-098)
+├── PrinterFuzz         ← references Assembler, Runtime and what they need: on the printer of P-code, and back (ADR-005)
 ├── EncodingFuzz        ← references Encoding, PCode, Crypto, CoreLibrary: on every reader of a canonical encoding (ADR-043)
 ├── RuntimeRecordsFuzz  ← references RuntimeServiceCore, Encoding, PCode, Crypto, CoreLibrary: on the readers of what the
 │                         runtime's service has the store keep (ADR-060)
@@ -281,7 +284,7 @@ Apps/                   ← an app's C, compiled by ncc and never by MSVC
 
 **The edges run one way, and a layer never reaches sideways.** Apps reach services through interfaces, which are C headers ([`Design/Components.md`](Design/Components.md#interfaces)), and services reach the platform through the platform contract. A service never links another service's code: services talk over IPC. Nothing outside a port includes a platform's header or calls a platform's function. The platform contract is a set of headers of its own with no platform type in them, and it is the one thing both sides include. An edge that only exists "for now" is still an edge, and it is the one that will be impossible to remove later.
 
-**One solution, one project per component.** `NeuronCore.slnx` at the repository root is the solution, and its platforms are `x64` and `ARM64` ([ADR-016](Design/ADR/ADR-016-arm64-is-built-not-run.md)). A library is a static-library project, a service, a tool or a fuzz target is an executable project, a test suite is a native unit-test project, and an app is a Utility project in which MSVC compiles nothing. Each project is a directory that holds its own `.vcxproj` and `.vcxproj.filters`: at the top level, inside `Tools/` if it is a development tool, inside `Tests/` if it is a test suite, inside `Fuzz/` if it is a fuzz target, or inside `Apps/` if it is an app.
+**One solution, one project per component.** `NeuronCore.slnx` at the repository root is the solution, and its platforms are `x64` and `ARM64` ([ADR-016](Design/ADR/ADR-016-arm64-is-built-not-run.md), [ADR-139](Design/ADR/ADR-139-arm64-is-built-and-run.md)). A library is a static-library project, a service, a tool or a fuzz target is an executable project, a test suite is a native unit-test project, and an app is a Utility project in which MSVC compiles nothing. Each project is a directory that holds its own `.vcxproj` and `.vcxproj.filters`: at the top level, inside `Tools/` if it is a development tool, inside `Tests/` if it is a test suite, inside `Fuzz/` if it is a fuzz target, or inside `Apps/` if it is an app.
 
 **Project directories are flat, with one sanctioned subdirectory.** C++ source — headers and `.cpp` files alike — lives directly in its project's folder. **There is no `src/`, no `include/`**, and no other split of a project by file kind. This is not taste: `.clang-tidy`'s `HeaderFilterRegex` matches headers at exactly the depths described here, so **a header anywhere else is silently unchecked**, with no findings, no warning, and nobody noticing for months. The exception is platform-specific code:
 
@@ -299,13 +302,13 @@ Apps/                   ← an app's C, compiled by ncc and never by MSVC
 
 **Build output is never committed.** Everything a build writes lands in `<Platform>\<Configuration>\` at the repository root — `x64\Debug\`, `ARM64\Release\` — with intermediates in each project's own `<Platform>\` folder. `.vs/`, `*.user`, editor state and run logs are not committed either.
 
-**`Design/`** holds `Vision.md`, the design documents that follow it, `Status.md`, which says how much of them is built, and `ADR/`.
+**`Design/`** holds `Vision.md`, the design documents that follow it, `Status.md`, which says how much of them is built, `Manual.md`, for whoever runs NeuronCore, with its steps in `Demonstrator.md`, and `ADR/`. A change that lets a person do something new, or changes how, updates the manual. `README.md` at the root only leads to these.
 
 ---
 
 ## 3. Build and verify
 
-**Windows is the only platform for now, and x64 and ARM64 are its processors** ([ADR-016](Design/ADR/ADR-016-arm64-is-built-not-run.md)). Every project builds for both. x64 is run and ARM64 is only built: nothing has run on ARM64, so nothing may claim it works there. There are no Win32, x86, ARM or ARM64EC configurations in any `.vcxproj` or in the `.slnx`; do not add them. Code outside a port still does not know which platform it is on, because the design expects a second port ([`Design/Platform.md`](Design/Platform.md#deferred)): it assumes a 64-bit, little-endian machine and asserts that with `static_assert` in exactly one place, and it does not assume a 4 KiB page or that `long` is 32 bits. Use the fixed-width types.
+**Windows is the only platform for now, and x64 and ARM64 are its processors** ([ADR-016](Design/ADR/ADR-016-arm64-is-built-not-run.md), [ADR-139](Design/ADR/ADR-139-arm64-is-built-and-run.md)). Every project builds for both, and CI runs both. CI runs fewer suites on ARM64, no `Asan` or `Fuzz`, and not the step tests behind the constant-time results, so claim for ARM64 only what ran there. There are no Win32, x86, ARM or ARM64EC configurations in any `.vcxproj` or in the `.slnx`; do not add them. Code outside a port still does not know which platform it is on, because the design expects a second port ([`Design/Platform.md`](Design/Platform.md#deferred)): it assumes a 64-bit, little-endian machine and asserts that with `static_assert` in exactly one place, and it does not assume a 4 KiB page or that `long` is 32 bits. Use the fixed-width types.
 
 **NeuronCore is built with MSVC, through MSBuild, and opens in Visual Studio.** Visual Studio 2026, toolset `v145`, MSVC Build Tools 14.52 or later, and the Windows SDK. There is no CMake, no second compiler and no build script: the solution is the build. A developer opens `NeuronCore.slnx`, builds, debugs and runs the tests from the IDE, and CI runs the same solution through `msbuild`. clang-format and clang-tidy are checkers and build nothing (§6).
 
@@ -323,13 +326,13 @@ Apps/                   ← an app's C, compiled by ncc and never by MSVC
 
 If a build error tempts you to change the toolset, lower the language standard, turn off `/permissive-` or silence a warning, **stop and report instead.**
 
-**Debug and Release are aligned by rule, not by luck.** Every setting that is not *about* optimization reads identically in both. The two differ in exactly four things: `Optimization`, `_DEBUG` against `NDEBUG`, `FunctionLevelLinking` with `IntrinsicFunctions`, and the linker's folding and LTCG switches. The `.vcxproj` text spells those four through a few more MSBuild properties — `UseDebugLibraries`, `RuntimeLibrary` as the debug or release CRT, `LinkIncremental`, `WholeProgramOptimization`, `EnableCOMDATFolding`, `OptimizeReferences` — and that list, as a named constant in the checker, is the whole of what may differ. Both have debug information. `Build/CheckProjectFiles.py` fails the build when anything else drifts apart, and adding a configuration is a decision (an ADR). **A configuration on ARM64 is the same configuration on x64**, setting for setting, and the checker compares the two as well.
+**Debug and Release are aligned by rule, not by luck.** Every setting that is not *about* optimization reads identically in both. The two differ in exactly four things: `Optimization`, `_DEBUG` against `NDEBUG`, `FunctionLevelLinking` with `IntrinsicFunctions`, and the linker's folding and LTCG switches. The `.vcxproj` text spells those four through a few more MSBuild properties — `UseDebugLibraries`, `RuntimeLibrary` as the debug or release CRT, `LinkIncremental`, `WholeProgramOptimization`, `EnableCOMDATFolding`, `OptimizeReferences` — and that list, as a named constant in the checker, is the whole of what may differ. Both have debug information. `Build/CheckProjectFiles.py` fails the build when anything else drifts apart, and adding a configuration is a decision (an ADR). **One library is the exception: `Crypto` is built optimized in Debug as well** ([ADR-141](Design/ADR/ADR-141-crypto-is-optimized-in-debug-and-asan.md), not yet reviewed by the owner), because the suites spend most of their time in its arithmetic. Its Debug sets `Optimization` to `MaxSpeed` and, as MSVC asks beside that, has no `/RTC` and no Edit and Continue; it keeps `_DEBUG` and the debug runtime. No other project may do the same without an ADR, and the checker names the one that does. **A configuration on ARM64 is the same configuration on x64**, setting for setting, and the checker compares the two as well.
 
 That check matters more than it looks, because **CI builds Release for `Crypto` and `CryptoTests` alone** (§6). For everything else, Release is compiled by whoever needs it, and a Release that quietly lost an include directory or sat on an older language standard would not be discovered until then. The static check stands in for that. It does not stand in for *running* Release: undefined behavior that only the optimizer exposes is the commonest Release-only bug there is, and MSVC has no sanitizer that finds it. If you change something that could plausibly break only under optimization — the interpreter, an encoding, arithmetic at the edges — build and test Release yourself and say so. For cryptography CI does.
 
-**There is a third configuration, `Asan`, and it is Debug under AddressSanitizer** ([ADR-013](Design/ADR/ADR-013-the-suites-under-addresssanitizer.md)). Each library and each test suite has it on x64, and an application does not; there is none on ARM64. It differs from Debug in exactly what the sanitizer needs — `EnableASAN`, no incremental linking, no `/RTC`, and debug information without Edit and Continue — and that list is a named constant in the checker too. Debug and Release never turn the sanitizer on.
+**There is a third configuration, `Asan`, and it is Debug under AddressSanitizer** ([ADR-013](Design/ADR/ADR-013-the-suites-under-addresssanitizer.md)). Each library and each test suite has it on x64, and an application does not; there is none on ARM64. It differs from Debug in exactly what the sanitizer needs — `EnableASAN`, no incremental linking, no `/RTC`, and debug information without Edit and Continue — and that list is a named constant in the checker too. Debug and Release never turn the sanitizer on. `Crypto` is optimized in `Asan` as in Debug (ADR-141), and an optimizer can take away an access the sanitizer would have reported, so CI also builds it unoptimized once, through `Build/UnoptimizedCrypto.props`, and runs `CryptoTests` on that.
 
-**A fourth, `Fuzz`, is `Asan` with libFuzzer** ([ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)). It differs from `Asan` in `EnableFuzzer` alone, and it is x64 only. Each library has it, so that a fuzz target sees coverage in the code it exercises, and a fuzz target has it and nothing else; the suites and the applications are not built in it.
+**A fourth, `Fuzz`, is `Asan` with libFuzzer** ([ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)). It differs from `Asan` in `EnableFuzzer` alone — and for `Crypto` in staying unoptimized (ADR-141) — and it is x64 only. Each library has it, so that a fuzz target sees coverage in the code it exercises, and a fuzz target has it and nothing else; the suites and the applications are not built in it.
 
 **Build through the solution, never a `.vcxproj` directly.** Output paths and the include directory are anchored on `$(SolutionDir)`, and MSBuild defines `SolutionDir` only for a solution build. `msbuild Broker\Broker.vcxproj` resolves every one of those paths against the *project* folder instead. **It does not fail — that is the problem.** Output lands in the wrong place, and the next solution build links against whichever copy is staler. To build one project, use `/t:<Project>` on the solution.
 
@@ -343,7 +346,7 @@ msbuild NeuronCore.slnx /t:Runtime /p:Configuration=Debug /p:Platform=x64 /m /no
 # Release, before you claim anything about it.
 msbuild NeuronCore.slnx /p:Configuration=Release /p:Platform=x64 /m /v:minimal /nologo
 
-# ARM64, cross-compiled from x64 with MSVC's ARM64 tools (ADR-016). It is not run on an x64 machine.
+# ARM64. On an x64 machine this cross-compiles with MSVC's ARM64 tools, and what it makes runs on an ARM64 one (ADR-139).
 msbuild NeuronCore.slnx /p:Configuration=Debug /p:Platform=ARM64 /m /v:minimal /nologo
 
 # The libraries and the suites under AddressSanitizer, one project at a time (ADR-013).
@@ -485,24 +488,25 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 **The tooling is part of the tree.** `NeuronCore.slnx`, `Build/CheckFormat.py`, `Build/CheckProjectFiles.py` and `Build/RunClangTidy.py` are what §1, §2 and §3 lean on. The three scripts were ported from the sibling repository `Nomad-Commander`, which has the same toolchain, and adapted to the rules here (owner decision, 2026-12-19). A rule added to this file that a script could check is added to the script in the same change; until then it is review's job.
 
-**What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) has six jobs:
+**What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) has seven jobs:
 
 | Job | Steps |
 |---|---|
-| **Windows**, **Debug\|x64** | `CheckProjectFiles.py` → build the solution → each app's component is there (ADR-027) → `vstest.console.exe` over every test suite |
+| **Windows**, **Debug\|x64** | `CheckProjectFiles.py` → build the solution → each app's component is there (ADR-027) → `vstest.console.exe` over every test suite → the demonstrator → the two-machine package for ARM64, and the rehearsal of the two-machine test |
+| **Windows**, **Debug\|ARM64** | build the solution on an ARM64 runner → the ARM64 ncc makes each app's component byte for byte as the x64 ncc does → the suites whose result can differ by processor → the demonstrator → the two-machine rehearsal → build `CryptoTests` in `Release` and run it (ADR-139) |
 | **Windows**, **clang-tidy** | `RunClangTidy.py` over the whole tree; it builds nothing |
-| **Windows**, **Asan\|x64**, run as three jobs | build the solution in `Asan`, one project at a time → `vstest.console.exe` over each test suite in turn: the suites named in `SLOW_SUITES` in one job, those in `BROKER_SUITES` in a second, every other suite in the third |
+| **Windows**, **Asan\|x64**, run as three jobs | build the solution in `Asan`, one project at a time → `vstest.console.exe` over each test suite in turn: the suites named in `SLOW_SUITES` in one job, those in `BROKER_SUITES` in a second, every other suite in the third, which then builds `Crypto` unoptimized and runs `CryptoTests` once more (ADR-141) |
 | **Windows**, **Fuzz\|x64** | build ncc and Pasm → build the solution in `Fuzz` → `RunFuzz.py`: each fuzz target for 60 s from seeds ncc and Pasm make (ADR-022) → build `CryptoTests` in `Release` and run it ([ADR-101](Design/ADR/ADR-101-secrets-and-the-optimized-build.md)) |
 | **Linux**, clang-format | `CheckFormat.py`, on the pinned clang-format |
 | **Linux**, Reference | `RunReferenceTests.py`, on the pinned clang: the compiler tests on the reference compiler (ADR-015) |
 
 **A change that touches only Markdown runs no job** ([`build.yml`](.github/workflows/build.yml)'s `paths-ignore`): no check reads a document. A check that comes to read one removes that line in the same change.
 
-**CI does not build Release** (owner decision, 2026-12-19) **but for `Crypto` and `CryptoTests`** (owner decision, 2026-12-22), **and does not build ARM64** (owner decision, 2026-12-20; [ADR-016](Design/ADR/ADR-016-arm64-is-built-not-run.md)). The Windows build is the slow half of the pipeline, and a second configuration roughly doubles it for a tree where the two differ only in optimization. What stands in for each is the static alignment check in `CheckProjectFiles.py` (§3) and a build by whoever makes a claim about Release or ARM64.
+**CI does not build Release** (owner decision, 2026-12-19) **but for `Crypto` and `CryptoTests`** (owner decision, 2026-12-22). **It builds and runs ARM64** (owner decision, 2026-12-23; [ADR-139](Design/ADR/ADR-139-arm64-is-built-and-run.md)), in Debug, and Release for `CryptoTests`. The Windows build is the slow half of the pipeline, and a second configuration roughly doubles it for a tree where the two differ only in optimization. What stands in for Release is the static alignment check in `CheckProjectFiles.py` (§3) and a build by whoever makes a claim about it.
 
 The Windows job runs on the Visual Studio 2026 image, named outright as `windows-2025-vs2026` and not as `windows-latest`, which moves. That fixes the Visual Studio release and not the update: MSVC still moves with the weekly image, and the job prints what it got. The two checkers are pinned, because each changes its answers between releases: `CLANG_TIDY_VERSION` and `LLVM_VERSION` in the workflow are the numbers, and a developer installs the same ones.
 
-**Every step that has something to run blocks, and a step whose input does not exist yet is skipped, not faked.** The solution and the three scripts exist, so none of today's steps is guarded. A step added before its input exists — the first system test — is guarded on the file it needs and starts gating the moment that file lands. Such a guard is the only concession: nothing is `continue-on-error`, and a script that exists and fails still fails the build. Remove a guard once its input is permanently there, not before, and never add one to get past a red build.
+**Every step that has something to run blocks, and a step whose input does not exist yet is skipped, not faked.** None of today's steps is guarded. A step added before its input exists is guarded on the file it needs and starts gating the moment that file lands. Such a guard is the only concession: nothing is `continue-on-error`, and a script that exists and fails still fails the build. Remove a guard once its input is permanently there, not before, and never add one to get past a red build.
 
 **CI is the only build an agent in a Linux container gets** (§3). Push, and read the Windows job before you claim anything about the code.
 
@@ -517,7 +521,7 @@ The Windows job runs on the Visual Studio 2026 image, named outright as `windows
 - [ ] Includes are spelled from the root, nothing reaches across a layer (§2), and nothing outside a port includes a platform's header or uses the part of the standard library that reaches the platform (R12, R13).
 - [ ] New, removed or moved files are in the `.vcxproj` **and** the `.filters` of every project involved. A new project is in the `.slnx` **and** `.clang-tidy`'s `HeaderFilterRegex`, or the change adds none.
 - [ ] No project's `LanguageStandard`, `ConformanceMode`, `WarningLevel`, `TreatWarningAsError` or floating-point setting was changed, and no warning was silenced.
-- [ ] Debug and Release still differ in exactly four things, each configuration on ARM64 matches it on x64, `Asan` differs from Debug only in what the sanitizer needs, and `Fuzz` from `Asan` only in `EnableFuzzer`.
+- [ ] Debug and Release still differ in exactly four things, each configuration on ARM64 matches it on x64, `Asan` differs from Debug only in what the sanitizer needs, and `Fuzz` from `Asan` only in `EnableFuzzer`. Nothing but `Crypto` is optimized outside Release (ADR-141).
 - [ ] No third-party code and no package (R14). Cryptography meets R15, including the known-answer tests.
 - [ ] A size that came from outside is checked against a ceiling before anything is allocated for it (R16).
 - [ ] Anything that may cross the network travels in the NeuronCore protocol over UDP (R24), takes a deadline and reports the kind of failure (R20); a remote write belongs to a durable intent, and an untrusted-compute call names the evidence it requires (R22); nothing leaves the owner's devices except through the egress check (R23), and no interface offered to an app names anything on the platform (R26). Nothing in the runtime relies on what the compiler would or would not emit (R27). Replicated logic is deterministic (R21), and what it admits is judged from the log alone (R25). Every hash is taken with its kind, and no format fixes the size or the algorithm of a key or a signature (R28).

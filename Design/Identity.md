@@ -1,7 +1,7 @@
 # Identity, capabilities and trust
 
-**Status:** first design, agreed with the owner; last changed 2026-12-22, when the owner accepted
-the two sections that were still drafts. It covers the scope set in
+**Status:** first design, agreed with the owner; last changed 2026-12-23, when the owner decided
+what a touch of a security key is needed for. It covers the scope set in
 [Vision.md](Vision.md#scope-of-the-first-design): a research prototype for one person across their
 own devices. Anything that only matters once other people are involved is listed under *Deferred*
 rather than designed here.
@@ -81,7 +81,8 @@ You (person)            identifier = hash of the inception event
   reaches through its port ([Platform.md](Platform.md#the-platform-contract)): one that signs, and
   one that unwraps the object keys wrapped for the device
   ([Objects.md](Objects.md#encryption-and-keys)). Neither is ever exported, and each can only be
-  used while the device is unlocked. In the prototype software keys stand in; that tests the
+  used while the device is unlocked. What unlocks a device, and what a locked one still does, is
+  designed in [ADR-144](ADR/ADR-144-unlocking-a-device.md) and not built. In the prototype software keys stand in; that tests the
   software path only, not physical custody. The person's log delegates to the device: "this key
   acts for me". A device is one installation of NeuronCore, under one account on one machine
   ([Platform.md](Platform.md#what-neuroncore-is-on-a-machine)).
@@ -131,11 +132,12 @@ on. Everything else takes a root key.
 - **Every device chains what it signs.** Each item that leaves a lasting trace — a key event, a
   change, the first send of an intent — carries a number, counting upwards by one, and the hash of
   the **link** numbered one below it. A link is a hash over the device, the number, the link before
-  it and the item's own hash ([ADR-043](ADR/ADR-043-the-canonical-encodings.md)). The identity
-  broker makes the number durable before the item leaves the device. Each device keeps every other device's **signing chain** as far as it holds it
-  without a gap: a number and two hashes per item, synced with your key-event log to every device,
-  including one that does not hold the objects. Calls are not chained: a device that knows of a
-  suspension refuses the suspended device's calls outright.
+  it, the item's kind and the item's own hash ([ADR-043](ADR/ADR-043-the-canonical-encodings.md),
+  [ADR-129](ADR/ADR-129-a-link-says-what-kind-of-item-it-is.md)). The identity broker makes the
+  number durable before the item leaves the device. Each device keeps every other device's **signing
+  chain** as far as it holds it without a gap: a number, a kind and two hashes per item, synced with
+  your key-event log to every device, including one that does not hold the objects. Calls are not
+  chained: a device that knows of a suspension refuses the suspended device's calls outright.
 - **A chain can be checked without its items** *(follows)*. A device that passes a chain on may be
   the thief's. From the items' hashes alone a receiver works out each link, up to the one that was
   signed or that a cut names. Were the signature over the item's own hash, only a holder of the
@@ -363,11 +365,11 @@ its own rules, and **every device that holds the same events derives the same re
    whatever either root key has signed. One device has at most 64 suspensions in force. What is
    void for good can be dropped, and every device that drops it ends with the same events.
 
-These rules are written as C functions that keep no state: who counts, what is void, who is a
-member, where a cut and an heir's start are, what is admitted and what is held are each computed
-from a log and a store, with no clock and no I/O. A harness runs those same functions against
-every ordering of adds, suspensions, lifts and removals across partitioned devices, up to a stated
-bound. That is the next design step ([Vision.md](Vision.md#open-topics)).
+These rules are written as functions that keep no state (`Rules`,
+[ADR-032](ADR/ADR-032-the-rules-for-authority-and-commitment.md)): who counts, what is void, who is
+a member, where a cut and an heir's start are, what is admitted and what is held are each computed
+from a log and a store, with no clock and no I/O. A harness runs those same functions against every
+ordering of adds, suspensions, lifts and removals across partitioned devices, up to a stated bound.
 
 ## The fallback key
 
@@ -603,8 +605,6 @@ The first design does **not** defend against:
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **The rules as code, and the harness that runs them** against every ordering, with its checked
-  counterexamples. This is the next design step.
 - **Algorithms.** The signature schemes, the hash and the key-wrapping scheme. These are ADRs, and
   the code is written in-house to AGENTS.md R15. The choice is not free: a security key and a TPM
   each sign only with the schemes, and over the formats, that they were built for. What every
@@ -616,10 +616,12 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   [ADR-103](ADR/ADR-103-how-a-p-256-key-and-signature-are-written.md)). So is what a security
   key's signature carries ([ADR-104](ADR/ADR-104-what-a-security-key-signs.md)), which no real key
   has signed yet. Still open there: the list of algorithms the first key-event log accepts.
-- **Working keys.** How long one lives, and what a device does with the old one.
-- **Leaving a contested identity.** What you do when your two root keys have conflicted, and
-  exactly which pairs of events count as contradictory; two removals of one device do not. Until
-  this is designed, a contested identity stays contested.
+- **Working keys.** How long one lives, and what a device does with the old one. Unlocking a device
+  is no reason for a new one ([ADR-144](ADR/ADR-144-unlocking-a-device.md)).
+- **Leaving a contested identity without the fallback key.** The switch ends a contest ([Concurrent
+  identity events](#concurrent-identity-events), rule 6). Without that key a contested identity
+  stays contested. Which pairs of events count as contradictory is in
+  [ADR-032](ADR/ADR-032-the-rules-for-authority-and-commitment.md).
 - **Security-key profile.** Which authenticators are supported, through which interface a root key is
   asked to sign (WebAuthn or raw CTAP; the format is the same,
   [ADR-104](ADR/ADR-104-what-a-security-key-signs.md)), which name its keys are made for, and how the recovery secret is derived (the CTAP
@@ -631,14 +633,16 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   everything. And a security key has no display: it signs the event that the device it is plugged
   into shows you, which rests on that device's platform being honest
   ([Platform.md](Platform.md#what-is-trusted)).
-- **Finding your devices, and the session between them** — see *Networking* in
-  [Vision.md](Vision.md#open-topics).
-- **Machines that are not in your key-event log.** How untrusted compute, a storage node and a mock
-  are told who you are, and how each checks a capability of yours
-  ([Vision.md](Vision.md#open-topics)).
-- **Time and lifetimes.** Token lifetimes, renewal intervals, the freshness period, how often a
-  device makes its clock's reading durable, how clocks are kept trustworthy, and a freshness rule
-  that holds against two devices vouching for each other.
+- **Finding your devices** — see *Networking* in [Vision.md](Vision.md#open-topics). The session between
+  them is [ADR-052](ADR/ADR-052-datagrams-and-the-session.md) and
+  [ADR-074](ADR/ADR-074-who-is-at-each-end-of-a-session.md).
+- **Machines that are not in your key-event log.** How untrusted compute and a mock are told who you
+  are, and how each checks a capability of yours ([Vision.md](Vision.md#open-topics)). For a storage
+  node that is [ADR-082](ADR/ADR-082-the-storage-node-and-who-may-use-it.md).
+- **Time and lifetimes.** Token lifetimes and renewal intervals, how clocks are kept trustworthy,
+  and a freshness rule that holds against two devices vouching for each other. The freshness period
+  is one day, and a device makes its clock's reading durable at most a minute behind
+  ([ADR-050](ADR/ADR-050-what-the-broker-checks-and-signs.md)).
 - **Undoing a thief's changes.** Changes a stolen device made and your devices had already merged,
   before it was suspended, can be undone from history. Whether recovery offers to roll back
   everything a device did after a chosen moment is deferred.

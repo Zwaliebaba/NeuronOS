@@ -9,8 +9,13 @@
 // A session is also made with a machine that is no device of yours and that you know by its key (ADR-124). Such a
 // machine is named by its keys and never by a device, it is found at the address that was kept with its key, and what
 // it may ask is another list than a device's (BrokerCore/TakenMessages.h).
+//
+// Where a device of yours is, is kept in a book of its own (BrokerCore/AddressBook.h, ADR-140). A request to a device
+// that is there joins its connection. One to a device that is not there begins a try only when the book lets it, so a
+// device that is away costs next to nothing, whoever asks for it and however often.
 #pragma once
 
+#include "BrokerCore/AddressBook.h"
 #include "BrokerCore/LocalIdentity.h"
 #include "BrokerCore/Neighbor.h"
 #include "BrokerCore/SessionProofs.h"
@@ -58,8 +63,8 @@ public:
   using OnReached = std::function<void(bool)>;
   using OnRequest = std::function<void(Session::RequestArrived&&)>;
 
-  /// The first stage knows one address for your devices, the other installation's. The port, the gate and what `_self`
-  /// points to outlive this.
+  /// `_peerAddress` is the address the installation was started with, if any: somebody of yours may be there, and
+  /// the session that is made there says who. The port, the gate and what `_self` points to outlive this.
   PeerSessions(Platform::Port& _port, Neighbor& _gate, const SessionSelf& _self, const std::optional<Encoding::PeerAddress>& _peerAddress,
                OnRequest&& _onRequest) noexcept;
 
@@ -77,13 +82,28 @@ public:
   /// (ADR-083). Machines known by their keys, which the storage nodes are, are asked as ever.
   void SetQuiet(bool _isQuiet) noexcept;
 
-  /// Whether there is any way to a device.
+  /// Whether there is any way to any device: an address of one, or the one the installation was started with.
   [[nodiscard]] bool HasAddress() const noexcept;
+  /// The addresses the store kept. Before the first request.
+  void LoadAddresses(const Encoding::DeviceAddresses& _kept) noexcept;
+  /// The devices that are yours and not removed. What is known of any other is forgotten.
+  void KeepAddressesOf(std::span<const Crypto::Hash256> _devices) noexcept;
+  /// A device of yours passed on where it saw others. Each is a hint for a device this one may dial, and nothing more:
+  /// it is tried after the address this device saw itself.
+  void HearAddresses(const Crypto::Hash256& _teller, std::span<const Encoding::AddressOfDevice> _addresses) noexcept;
+  /// The book as it is to be kept, once after each change to it.
+  [[nodiscard]] std::optional<Encoding::DeviceAddresses> TakeAddressesToKeep() noexcept;
+  [[nodiscard]] bool HasAddressesToKeep() const noexcept;
+  /// What was taken could not be kept, and is to be taken again.
+  void KeepAddressesAgain() noexcept;
 
   /// False when the request was not taken, and then nothing was sent and nothing follows.
   [[nodiscard]] bool Ask(const Crypto::Hash256& _device, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
                          OnEnded&& _onEnded) noexcept;
   [[nodiscard]] bool Reach(const Crypto::Hash256& _device, std::uint64_t _deadlineNanoseconds, OnReached&& _onReached) noexcept;
+  /// Why a request to a device was not taken: nothing is on its way to the device, so it is away as far as this one
+  /// knows, and is not tried again yet. Otherwise there was no room for the request.
+  [[nodiscard]] bool IsAway(const Crypto::Hash256& _device) const noexcept;
   /// The same with a machine that is known by its key, named by its keys. False also when it is not known.
   [[nodiscard]] bool AskMachine(const Crypto::Hash256& _machine, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
                                 OnEnded&& _onEnded) noexcept;
@@ -137,6 +157,13 @@ private:
 
   void Tell(Session::SessionEvent&& _event) noexcept;
   void TellEndpoint() noexcept;
+  /// Where a request to that device goes: to its connection, to the try that is under way, or to a try that begins
+  /// with this. None when no try may begin now.
+  [[nodiscard]] std::optional<Encoding::PeerAddress> AddressFor(const Crypto::Hash256& _device) noexcept;
+  /// What a request to a device showed: that it is there, and where, or that the try for it found nobody.
+  void NoteDevice(const Session::PeerName& _peer, bool _isThere) noexcept;
+  /// Passes on where this device saw the others, to each device that is there and was not told the newest.
+  void TellAddresses() noexcept;
   [[nodiscard]] bool Ask(const Session::PeerName& _peer, const Encoding::PeerAddress& _address, std::vector<std::uint8_t>&& _request,
                          std::uint64_t _deadlineNanoseconds, OnEnded&& _onEnded) noexcept;
   [[nodiscard]] bool Reach(const Session::PeerName& _peer, const Encoding::PeerAddress& _address, std::uint64_t _deadlineNanoseconds,
@@ -148,7 +175,17 @@ private:
   PortRandomness m_randomness;
   SessionProofs m_proofs;
   Session::Endpoint m_endpoint;
-  std::optional<Encoding::PeerAddress> m_peerAddress;
+  AddressBook m_book;
+  std::map<Crypto::Hash256, Encoding::PeerAddress> m_dialling; // the tries under way, at most one for a device
+  struct Told
+  {
+    std::optional<std::uint64_t> seenNumber;
+    std::optional<Encoding::ConnectionId> connection;
+    std::uint64_t atNanoseconds = 0;
+    bool isUnderWay = false;
+  };
+  std::map<Crypto::Hash256, Told> m_told; // what each device that is yours was passed on last
+  std::uint64_t m_nextTellNanoseconds = UINT64_MAX;
   bool m_isQuiet = false;
   std::optional<Encoding::PeerAddress> m_approver;
   std::vector<Crypto::Hash256> m_lifted;

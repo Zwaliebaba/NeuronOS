@@ -25,9 +25,9 @@ What is there to build on: a machine that is no device can be a peer by its key
 device of yours or of anybody: it is in no key-event log and holds no key but its own machine key, which only says
 which machine it is.
 
-- **It has a store of its own**, in files of its own (`NodeCore`). It is not the object store in another mode. The
-  object store judges what it takes, by your log and the rules, and a node has nothing to judge with and must not
-  look as if it had.
+- **It has a store of its own**: the byte store `Node`, kept by `ObjectStoreCore/NodeKeeper` in the object store's
+  process. It is not the object store in another mode. The object store judges what it takes, by your log and the
+  rules, and a node has nothing to judge with and must not look as if it had.
 - **It stores for holdings.** A holding is everything it keeps for one identity, and is named by that identity's
   name. Two holdings share nothing, also where two hold the same bytes.
 - **In a holding there are items and a key-event log.** An item is bytes under the hash that names them, with the
@@ -83,7 +83,7 @@ What that costs:
 - On a rented node the bill follows.
 
 Deleting needs someone who may order it, and that someone must not be a device, since a device that was taken over
-would then delete your backup. It is designed with forgetting (P41), most likely as an order a root key signs.
+would then delete your backup. It is not designed yet; most likely it is an order a root key signs.
 
 ### Who may read once every device is lost
 
@@ -124,7 +124,7 @@ nothing else.
   on the list. The rules then void both sides, and the removed key would stand again. So while the log is contested a
   permission needs two signatures: one of a root key the judged log gives, and one of the fallback key, which the
   permission shows and the log has committed to from the inception. That is what a switch to new root keys asks for
-  too ([ADR-078](ADR-078-the-switch-to-new-root-keys.md)), and a contested identity needs that switch anyway. *This
+  too (package P23 of the [build plan](../BuildPlan.md)), and a contested identity needs that switch anyway. *This
   is the reviewer's recommendation, and the owner chose it on 2026-12-23: a security key alone is refused.* It is in one
   place in the code (`BrokerCore/BackupPermits`). What it costs: a thief with a removed root key can keep you out of
   the quick way in for as long as the contest lasts, and you need the paper with the fallback key. The other choice
@@ -180,9 +180,10 @@ replacements of root keys and the accepted algorithms. It needs those to let a r
 
 ### Naming a node
 
-**You name a node at the screen of a home device, and it takes a click** (the owner's door, desk 5): its address, its
-key, and whether it holds the backup or the checkpoint. Only what is named there is ever sent a backup, and the
-broker's check for what leaves goes by that list.
+**You name a node at the screen of a home device, and it takes a click** (no screen offers it yet, which is P50's:
+until then only a test program asks) (the owner's door, desk 5): its address, its key, and whether it holds the backup
+or the checkpoint. Only what is named there is ever sent a backup, and the broker's check for what leaves goes by that
+list.
 
 - It takes no security key. What a named node gets is unreadable, and a home device that was taken over holds the
   keys already.
@@ -209,13 +210,12 @@ broker's check for what leaves goes by that list.
 
 - **After a recovery the new device backs up nowhere until whoever runs each node puts its key on the list.** A
   permission to write, signed by a root key, would close that. It needs a bound on room that a root key can't raise.
-- **The session with a machine on no list** is a new kind of peer in files that belong to the sessions' thread
-  ([ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md)). Until it is agreed there, a reader is a machine the
-  node's keeper listed.
+- **The session with a machine on no list** is a kind of peer of its own, `Reader` (`Session/PeerName.h`), beside those
+  of [ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md).
 - A node signs no receipt. A device asks back what it stored instead.
 - A node's keeper sets the list with a tool, and there is no screen for it.
 - How often a device backs up, and the format of a backup manifest, are in
-  [ADR-083](ADR-083-coming-back-from-nothing.md) and the code beside it.
+  [ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md) and the code beside it.
 - Seventy-two hours is a guess: long enough for a large restore over a slow line, short enough that a permission left
   on a machine is soon worth nothing.
 
@@ -250,11 +250,12 @@ a permission, and six faults, which are fixed:
 
 ## The third place bytes leave your devices
 
-ADR-088 names two ways out of your devices: a call to an outside system, and an export you decide on. A backup is the
-third. What goes to a node is ciphertext, records that a device signed, key events, and the recovery key locked; it
-goes only to a node that the person named at a home device. Whether something may go is one function that says yes or
-no, `BrokerCore/BackupEgress.h`, and nothing else hands bytes to the message that carries a backup. It does not go by
-a task's sensitivity: a backup holds every task, and what protects it is that the node can read none of it.
+[Execution.md](../Execution.md#egress) names two ways out of your devices: a call to an outside system, and an export
+you decide on. A backup is the third. What goes to a node is ciphertext, records that a device signed, key events, and
+the recovery key locked; it goes only to a node that the person named at a home device. Whether something may go is one
+function that says yes or no, `BrokerCore/BackupEgress.h`, and nothing else hands bytes to the message that carries a
+backup. It does not go by a task's sensitivity: a backup holds every task, and what protects it is that the node can
+read none of it.
 
 The function is `MayLeaveForBackup`, and `Backup::Send` asks it for every request before anything else is done with
 it. What it lets through: to a node that was named, and to no other machine; to the backup node what asks after
@@ -267,8 +268,8 @@ learn which apps you use that way is open.
 
 ## How it was tested
 
-On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer. **Not built by MSVC, never run on Windows or
-between two real machines**, and clang-tidy was not run.
+On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer. Since then it is on `main`, and CI builds it
+with MSVC and tests it on Windows. **It has never run between two real machines.**
 
 - The node's store (`Tests/ObjectStoreCoreTests/NodeKeeperTests.cpp`, `NodeInStoreTests.cpp`): items in pieces and
   again, wrong names, room for each machine and for each layer of a holding's log, power cuts between any two writes.

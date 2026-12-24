@@ -1,7 +1,9 @@
 # ADR-083 — The backup, and coming back from total loss
 
 **Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-23.
-This first part is about how a backup is written. The part about coming back is added with the code that does it.
+Its first part is about how a backup is written, the second about coming back. Where it says that a link has no kind
+yet, [ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md) has given it one. Where it says that this was built on
+Linux only, CI has since built it with MSVC and run it on Windows, between installations on one machine.
 
 ## Context
 
@@ -23,7 +25,8 @@ through.** A chunk, a manifest of chunks, an app's component, an epoch record, a
 under the hash they have in the store, as the bytes they are there. So a recovery can ask for one of them by its
 name, as one store asks another. A backup record (`Encoding/BackupRecords.h`, hash kind 47) is one of:
 
-- a certificate, a token or a hosting decision, with its signatures;
+- a certificate, a token, a hosting decision, an approval or a withdrawal
+  ([ADR-086](ADR-086-where-what-you-decide-about-a-task-lives.md)), with its signatures;
 - a list that says, in the order the store holds them, which record each of those is in;
 - a stretch of a device's signing chain, of at most 1,024 items, **ending at a link the device signed**, with that
   signature and, for each link, with the kind that is in it and whether the device held the item
@@ -166,11 +169,10 @@ new device as heir. The recovery's state lists them. A lost device that turns up
 
 - A contested identity is not served: the permission the machine writes names no fallback key (ADR-082), so a node
   refuses it. The person would need the fallback key beside the root key.
-- **The recovery key is not built.** Nothing in the product makes, locks, backs up or unlocks its private half: the
-  fixture derives the pair from its seed and keeps the public half only. So a recovery brings back every change, item
-  and key event, and the new device can open nothing that was encrypted for the lost devices. How a root key gives
-  the secret that locks the private half is a choice for the owner and the expert who reviews the cryptography, and
-  is not made here. Step 5 of the package, a new recovery key with a new epoch for every object, waits for the same.
+- **The recovery key was not built with this.** It is since [ADR-136](ADR-136-the-locked-recovery-key.md), but for its
+  rotation. When this was written, nothing in the product made, locked, backed up or unlocked its private half, so a
+  recovery brought back every change, item and key event, and the new device could open nothing that was encrypted for
+  the lost devices. Step 5 of the package, a new recovery key with a new epoch for every object, is still not built.
 - Everything has to be read within the permission's three days. After that the person begins again.
 - A node that withholds the newest key events makes the machine judge an older log. The other devices are gone, so
   nothing can contradict it. A root key that was removed, together with a node that helps it, could come back this
@@ -202,10 +204,9 @@ new device as heir. The recovery's state lists them. A lost device that turns up
   permission ends.
 - A chain link whose item no store keeps (the first send of an intent, a manifest) ends "held through" as the store
   answers it for an heir (ADR-077). So once a device has backed up, an heir's start on its chain is at or below its
-  first manifest. A device that came back and is then named heir of the lost ones can read what they decided and
-  can't go on with it: its writes in an object that a lost device decided are not taken. ADR-129 (P48) gives a chain
-  link a kind, and a manifest one of its own, which ends this; until it is in, recovery brings back and does not
-  resume.
+  first manifest. A device that came back and was then named heir of the lost ones could read what they decided and
+  not go on with it. [ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md) (P48) ended this: it gives a chain link
+  a kind, and a manifest one of its own.
 - A creation counts as whole once the change is held. The component it is bound to is not asked for, because a store
   need not hold it as an item of its own: an app's version carries its components as content (ADR-096), and that is a
   write, which is checked. A component that a store did keep as an item of its own and a node lost is not noticed.

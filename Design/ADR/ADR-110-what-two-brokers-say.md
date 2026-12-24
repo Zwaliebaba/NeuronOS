@@ -11,7 +11,11 @@ call, and how the object stores' messages travel.
 
 ## Decision
 
-`Encoding/PeerMessages.h` has two requests and an answer to each, in the canonical encoding with a version in front.
+`Encoding/PeerMessages.h` began with two requests and an answer to each, in the canonical encoding with a version in
+front. Later records added others: key asks ([ADR-072](ADR-072-who-starts-a-key-epoch-and-who-is-given-its-key.md)),
+pairing ([ADR-076](ADR-076-the-owners-door.md)), key events handed over
+([ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md)) and backup
+([ADR-082](ADR-082-the-storage-node-and-who-may-use-it.md)).
 
 | Request | Holds | Answer |
 |---|---|---|

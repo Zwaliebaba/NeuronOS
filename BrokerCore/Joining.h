@@ -40,6 +40,8 @@ struct Joining
   /// What a person asks at the backup desk of a machine without an identity: to keep other machines' backups, or to
   /// come back from one.
   void AskBackupDesk(std::span<const std::uint8_t> _body, NodeHost::OnAnswer&& _onAnswer) noexcept;
+  /// What a person asks at any other desk: to join by a code.
+  void AskToJoin(std::span<const std::uint8_t> _request, NodeHost::OnAnswer&& _onAnswer) noexcept;
   /// The store was asked to keep this machine as a device, one way or the other.
   [[nodiscard]] bool HasEnded() const noexcept;
 

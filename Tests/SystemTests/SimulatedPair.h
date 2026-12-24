@@ -119,6 +119,17 @@ public:
 
   // ── What happens to them ──
 
+  /// Puts records into the empty store of a machine that was never started.
+  void WriteRecords(Side _side, const std::vector<std::vector<std::uint8_t>>& _records)
+  {
+    const auto process = m_simulation.Launch(Of(_side).machine, "Fixture", "");
+    Platform::Port& port = m_simulation.PortOf(process);
+    const std::vector<std::uint8_t> installation(INSTALLATION.begin(), INSTALLATION.end());
+    Assert::IsTrue(port.OpenInstallation(installation).has_value());
+    Assert::IsTrue(FixtureCore::WriteStore(port, _records, 30 * SECOND).has_value(), L"the fixture must be written");
+    m_simulation.Crash(process);
+  }
+
   void Launch(Side _side)
   {
     constexpr std::array<std::string_view, 3> ARGUMENTS{"--installation home --address 10.0.0.1:4100 --peer 10.0.0.2:4200",
@@ -289,6 +300,32 @@ public:
     return writes;
   }
 
+  /// The names of the objects of a type that a machine's store holds.
+  [[nodiscard]] std::set<Crypto::Hash256> ObjectsOfType(Side _side, std::uint32_t _objectType) const
+  {
+    std::set<Crypto::Hash256> objects;
+    for (const auto& bytes : StoreRecordsOf(_side))
+    {
+      const auto record = Encoding::ReadStoreRecord(bytes);
+      const auto* commit = record ? std::get_if<Encoding::StoreCommit>(&*record) : nullptr;
+      if (commit == nullptr)
+      {
+        continue;
+      }
+      for (const Encoding::StoreEntry& entry : commit->entries)
+      {
+        const auto* held = std::get_if<Encoding::ChangeEntry>(&entry);
+        const auto change = held != nullptr ? Encoding::ReadChange(held->change) : std::unexpected(Encoding::EncodingFault{});
+        const auto* creation = change ? std::get_if<Encoding::CreateObject>(&change->body) : nullptr;
+        if (creation != nullptr && creation->objectType == _objectType)
+        {
+          objects.insert(Crypto::HashOf(Crypto::HashKind::Change, held->change));
+        }
+      }
+    }
+    return objects;
+  }
+
   /// Every record a machine's object store holds, as its file has them.
   [[nodiscard]] std::vector<std::vector<std::uint8_t>> StoreRecordsOf(Side _side) const
   {
@@ -326,13 +363,7 @@ private:
 
   void WriteFixture(Side _side)
   {
-    const auto process = m_simulation.Launch(Of(_side).machine, "Fixture", "");
-    Platform::Port& port = m_simulation.PortOf(process);
-    const std::vector<std::uint8_t> installation(INSTALLATION.begin(), INSTALLATION.end());
-    Assert::IsTrue(port.OpenInstallation(installation).has_value());
-    const auto& records = _side == Side::Center ? m_fixture.centerRecords : m_fixture.edgeRecords;
-    Assert::IsTrue(FixtureCore::WriteStore(port, records, 30 * SECOND).has_value(), L"the fixture must be written");
-    m_simulation.Crash(process);
+    WriteRecords(_side, _side == Side::Center ? m_fixture.centerRecords : m_fixture.edgeRecords);
   }
 
   [[nodiscard]] Installation& Of(Side _side)

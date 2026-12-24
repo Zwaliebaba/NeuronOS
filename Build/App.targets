@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Build/App.targets
+
+  How an app is built: every project in Apps/ imports this after Microsoft.Cpp.targets, and Build/CheckProjectFiles.py
+  holds it to that (ADR-027). An app says only what it is made of, as None items.
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- The component: the app's .c files, then the library's, compiled by the ncc this build made (ADR-027). Each file is
+       named from the repository's root with '/', as the tests name it, so the bytes don't depend on the checkout. -->
+  <Target Name="NccInputs">
+    <ItemGroup>
+      <NccSource Include="@(None)" Condition="'%(Extension)' == '.c'" />
+      <NccLibrary Include="$(SolutionDir)Apps\Libc\*.c" />
+      <NccHeader Include="$(SolutionDir)Apps\**\*.h" />
+    </ItemGroup>
+  </Target>
+  <Target Name="NccComponent" AfterTargets="Build" DependsOnTargets="ResolveProjectReferences;NccInputs"
+          Inputs="@(NccSource);@(NccLibrary);@(NccHeader);$(OutDir)Ncc.exe;$(MSBuildThisFileFullPath)"
+          Outputs="$(OutDir)$(ProjectName).component">
+    <Exec WorkingDirectory="$(SolutionDir)"
+          Command="&quot;$(OutDir)Ncc.exe&quot; &quot;$(OutDir)$(ProjectName).component&quot; @(NccSource->'Apps/$(ProjectName)/%(Filename)%(Extension)', ' ') @(NccLibrary->'Apps/Libc/%(Filename)%(Extension)', ' ') -I Apps/Libc -I Apps" />
+    <ItemGroup>
+      <FileWrites Include="$(OutDir)$(ProjectName).component" />
+      <FileWrites Include="$(OutDir)$(ProjectName).names" />
+    </ItemGroup>
+  </Target>
+</Project>

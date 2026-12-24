@@ -193,6 +193,30 @@ TaskDecisions::Judged<Encoding::Approval> TaskDecisions::JudgeDraft(const Encodi
       return std::unexpected(CREATION_MISSING);
     }
   }
+  if (const auto* spending = std::get_if<Encoding::AllowSpending>(&_draft.body); spending != nullptr)
+  {
+    if (spending->expiresAtNanoseconds <= approval.issuedAtNanoseconds)
+    {
+      return std::unexpected(DetailOf(PCode::Detail::BadValue));
+    }
+    // Whoever may spend is of this task or is a device of yours: nobody is to touch a key for anything else.
+    if (spending->who.kind == Encoding::PrincipalKind::ActiveObject)
+    {
+      const Encoding::CreateObject* creation = identity.creations.Find(spending->who.name);
+      if (creation == nullptr)
+      {
+        return std::unexpected(CREATION_MISSING);
+      }
+      if (creation->owningTask != _draft.task)
+      {
+        return std::unexpected(DetailOf(ServiceDetail::TaskMismatch));
+      }
+    }
+    else if (spending->who.kind != Encoding::PrincipalKind::Device || !identity.log.IsAccepted(spending->who.name))
+    {
+      return std::unexpected(DetailOf(ServiceDetail::DeviceUnknown));
+    }
+  }
   auto after = identity.credentials.WhatIsKnownToEnd(MattersOf(approval));
   if (!after)
   {

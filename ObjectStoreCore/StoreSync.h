@@ -57,8 +57,11 @@ inline constexpr std::uint64_t SYNC_IDLE_NANOSECONDS = 60'000'000'000;
 inline constexpr std::uint64_t SYNC_CALL_NANOSECONDS = 30'000'000'000;
 /// How often one question is put to a device that was sent it and did not answer in time, before the round ends.
 inline constexpr std::uint32_t SYNC_ASKS_MAX = 3;
+/// A device that is away for long is asked every two minutes and no oftener, so that devices that never run cost next
+/// to nothing (ADR-140). The rest ends when the device states something to this store, which it does when it is back.
+/// After a short break the wait is no longer than the break was.
 inline constexpr std::uint64_t SYNC_RETRY_FIRST_NANOSECONDS = 1'000'000'000;
-inline constexpr std::uint64_t SYNC_RETRY_LAST_NANOSECONDS = 15'000'000'000;
+inline constexpr std::uint64_t SYNC_RETRY_LAST_NANOSECONDS = 120'000'000'000;
 inline constexpr std::uint64_t SYNC_REFUSED_NANOSECONDS = 60'000'000'000;
 /// After a round that another store's statement asked for and that brought nothing, the next such round waits this
 /// long, and twice as long after each further one, up to SYNC_IDLE_NANOSECONDS. Two stores that each hold what the

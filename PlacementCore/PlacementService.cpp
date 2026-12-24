@@ -93,8 +93,14 @@ bool PlacementService::Rank(Ipc::Connection& _calls, const Ipc::CallArrived& _ar
     return false;
   }
   Encoding::RuntimeToPlacementAnswer answer;
-  answer.outcome = PCode::Outcome::Done;
-  answer.results = Encoding::HostsRanked{.hosts = RankHosts(rank->hosts)};
+  Encoding::HostsRanked ranked = RankHosts(*rank);
+  if (ranked.hosts.empty())
+  {
+    // Which machines were left out, and by what, goes with the refusal.
+    answer.outcome = PCode::Outcome::Rejected;
+    answer.detail = static_cast<std::uint32_t>(Encoding::ServiceDetail::NoMachineFits);
+  }
+  answer.results = std::move(ranked);
   auto record = Encoding::WriteRuntimeToPlacementAnswer(answer);
   if (!record || !_calls.Answer(_arrived.call, std::move(*record)))
   {

@@ -1,7 +1,8 @@
 # ADR-057 — What is started again when a service ends
 
 **Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-22. That
-the gate is replaced alone is the owner's decision, of the same day.
+the gate is replaced alone is the owner's decision, of the same day. [ADR-106](ADR-106-the-screens-process.md) added the
+screen, which is replaced alone too, unless the person closed its window: that stops the installation.
 
 ## Context
 

@@ -23,13 +23,14 @@ Three things were fixed before this decision:
 
 ### The path
 
-**The screen hands a request to the runtime, and the runtime carries it to the broker unread.** It is call 10 of the
-runtime to the broker, `OwnerAsks`, whose answer `OwnerAnswered` carries the broker's answer back the same way
+**The runtime makes a request from what the person does on the screen** ([ADR-107](ADR-107-how-neuroncore-asks-you.md)),
+**and the broker believes nothing of it unchecked.** It is call 10 of the runtime to the broker, `OwnerAsks`, whose
+answer `OwnerAnswered` carries the broker's answer back the same way
 ([ADR-111](ADR-111-the-calls-between-the-services.md)). The call's own outcome says only that it was carried.
 
 | Record (`Encoding/OwnerRequest.h`) | Fields |
 |---|---|
-| `OwnerRequest` | version; desk (1 identity, 2 tasks); body, 1 byte to 4 MiB, the desk's own record |
+| `OwnerRequest` | version; desk (1 identity, 2 tasks, 4 pairing, 5 backup; 3 is kept); body, 1 byte to 4 MiB, the desk's own record |
 | `OwnerAnswer` | version; outcome, one of the fixed ones; detail; body, up to 4 MiB, there when the effect is done |
 
 A desk is a part of the broker that reads its own body. The identity's desk is `BrokerCore/IdentityDesk`. The desk for
@@ -222,8 +223,9 @@ key exchange over one typed number, which needs cryptography that is not built a
 ### The stand-in until there is a screen
 
 **A development tool leaves requests in the store while the installation is stopped, and the broker carries each out
-once when it starts.** The screen that will send these requests is a later package (P37), and the device lifecycle has
-to be tested between two installations before that.
+once when it starts.** The screen sends requests since P37 ([ADR-106](ADR-106-the-screens-process.md)). This way in was
+built before it, to test the device lifecycle between two installations, and stays for what a root key signs, since
+nothing in the product can sign with one yet.
 
 - The tool writes the broker's kept value 3, the inbox: requests with rising numbers. It replaces the whole inbox.
 - The broker carries out each request whose number is above the last one it carried out, in order, and after each
@@ -306,9 +308,10 @@ Limits that the review states and that stay:
   a device that knows better. Only the calls that ask for a fresh view are refused meanwhile.
 - **More than 256 lifts of one device** do not fit in a certificate's position, and the device would renew its key at
   every start. It takes that many root signatures.
-- **Tokens and hosting decisions still share one room** (`CREDENTIALS_HELD_MAX`), as certificates did.
+- **Tokens and hosting decisions** no longer share one room: each device has its own
+  ([ADR-086](ADR-086-where-what-you-decide-about-a-task-lives.md)).
 - ***Devices known* does not say that a device's chain forked**, which Identity.md says is shown.
-- **Pairing:** the two findings on it are with the package that carries its messages (P46).
+- **Pairing:** the two findings on it are closed with package P46.
 
 ## What was checked
 
@@ -332,6 +335,6 @@ has not built it when this is written.
   make. The limit of 64 suspensions in force for each device (ADR-033) bounds the flood.
 - **Naming a device other than the asked one as heir is not offered.**
 - **The inbox is a second way in for as long as keys are fixture keys.** It goes when the first sealing other than
-  *open* arrives, or earlier when the screen can send requests.
+  *open* arrives, or earlier when the screen can also have a root key sign.
 - **Requests are not queued durably.** A request the broker had not finished when the power went is asked again by
   whoever asked it.
