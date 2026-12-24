@@ -388,6 +388,19 @@ public:
     Assert::IsTrue(agents.SeenOn(CENTER) == std::unexpected(Refusal::Revoked));
   }
 
+  TEST_METHOD(AnAgentWhoseCreationIsNotHereCanBeStopped)
+  {
+    // A delegation names it, so it may work somewhere. Of one that nothing names there is nothing to stop.
+    AgentOffice agents(LAPTOP);
+    const Hash256 unknown = Filled(0x5A);
+    agents.office.Refused(Encoding::StopAgent{.agent = unknown}, DetailOf(ServiceDetail::NotHere));
+    agents.office.Store().credentials.push_back(agents.team.house.Delegated(CENTER, unknown, agents.team.own.task, agents.team.OwnPage()));
+    agents.office.Restart(WALL_START + HOUR);
+    static_cast<void>(agents.office.Done<Encoding::AgentStopped>(Encoding::StopAgent{.agent = unknown}));
+    const auto known = agents.office.Done<Encoding::TasksKnown>(Encoding::AskTasks{.tasks = {agents.team.own.task}});
+    Assert::IsTrue(known.agents.size() == 1 && known.agents[0].standing == AgentStanding::Stopped);
+  }
+
   TEST_METHOD(NobodyDelegatesMoreThanTheTaskHas)
   {
     AgentOffice agents;
@@ -507,6 +520,46 @@ public:
     Assert::IsTrue(books.identity->credentials.IsWithdrawn(name));
     agents.Stop();
     agents.office.Refused(spending(team.own.agent), DetailOf(ServiceDetail::AgentStopped));
+  }
+
+  TEST_METHOD(WhoDecidesAnotherTaskTakesNoAgentOver)
+  {
+    // The laptop decides a task of its own and was taken over. It signs a delegation for the agent of the center's task.
+    Team team;
+    const Hash256 task = team.house.Create({.mode = Encoding::DecidedByOneDevice{team.house.devices[LAPTOP].name},
+                                            .objectType = Encoding::TASK_OBJECT_TYPE,
+                                            .owningTask = {},
+                                            .binding = {}});
+    const Hash256 bait = team.Make(2, task);
+    Books books(team.house);
+    const Hash256 real = books.Hold(team.house.Delegated(CENTER, team.own.agent, team.own.task, team.OwnPage()));
+    const Hash256 forged = books.Hold(
+      team.house.Delegated(LAPTOP, team.own.agent, task, team.Scope({{.object = bait, .rights = Encoding::RIGHTS_ALL}}), WALL_START));
+    const Hash256 center = team.house.devices[CENTER].name;
+    const auto found = books.identity->authority.FindAgentDelegation(team.own.agent, center);
+    Assert::IsTrue(found && *found == real, L"the forged one is taken for the agent's own");
+    Assert::IsTrue(books.identity->authority.CheckAgentOf(team.own.agent, team.own.task, center).has_value());
+    Assert::IsFalse(Grant(books, team, CENTER, team.own.agent, bait, forged).has_value(), L"it reaches an object of another task");
+  }
+
+  TEST_METHOD(ANodesDelegationIsNotShownAndStopsNoRenewal)
+  {
+    // A node signs a delegation for the agent, with another scope and a later end. It counts nowhere.
+    AgentOffice agents;
+    const Encoding::AgentScope scope = agents.team.OwnPage(RIGHT_READ);
+    static_cast<void>(agents.Delegate(scope));
+    agents.office.Store().credentials.push_back(agents.team.house.Delegated(
+      EDGE, agents.team.own.agent, agents.team.own.task, agents.team.OwnPage(RIGHT_READ | RIGHT_WRITE), WALL_START, 20 * DAY));
+    agents.office.Restart(WALL_START + HOUR);
+    Assert::IsTrue(agents.SeenOn(LAPTOP).has_value());
+    const bool isShownRight = agents.Known().scope == scope;
+    const std::size_t kept = agents.office.Store().credentials.size();
+    agents.office.Restart(WALL_START + DAY / 2 + HOUR);
+    const bool isRenewed = agents.office.machine.RunUntil([&] { return agents.office.Store().credentials.size() == kept + 1; });
+    const auto again = agents.office.Ask(Encoding::DelegateToAgent{.agent = agents.team.own.agent, .scope = scope});
+    const bool isGivenAgain = again.outcome == PCode::Outcome::Done;
+    Assert::IsTrue(isShownRight && isRenewed && isGivenAgain,
+                   std::format(L"shown right {}, renewed {}, given again {}", isShownRight, isRenewed, isGivenAgain).c_str());
   }
 };
 

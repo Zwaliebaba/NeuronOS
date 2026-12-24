@@ -147,11 +147,14 @@ void VersionCommits::Serve(Ipc::IncomingCallId _call, Encoding::CommitVersion&& 
 {
   auto version = std::make_shared<Version>(
     Version{.call = _call, .asked = std::move(_version), .deadlineNanoseconds = _deadlineNanoseconds, .change = {}, .inheritedHead = {}});
-  const auto holder = version->asked.delegation ? m_parts.identity.authority.HolderOf(*version->asked.delegation) : std::nullopt;
-  const Encoding::Principal writer =
-    holder.value_or(Encoding::Principal{.kind = Encoding::PrincipalKind::Device, .name = m_parts.identity.Self()});
+  Begin(version);
+}
+
+void VersionCommits::Begin(const std::shared_ptr<Version>& _version) noexcept
+{
+  const Encoding::Principal writer = m_parts.identity.authority.CallerOf(_version->asked.delegation, m_parts.identity.Self());
   BeginUse(m_parts, writer,
-           [this, version, writer](bool _isBegun)
+           [this, version = _version, writer](bool _isBegun)
            {
              if (_isBegun)
              {
@@ -169,6 +172,12 @@ void VersionCommits::CheckAndCommit(const std::shared_ptr<Version>& _version, co
   m_parts.checks.Run(
     [this, version = _version, _writer, isNoted = false](bool _isLast) mutable
     {
+      if (_writer.kind != Encoding::PrincipalKind::Agent &&
+          m_parts.identity.authority.CallerOf(version->asked.delegation, m_parts.identity.Self()).kind == Encoding::PrincipalKind::Agent)
+      {
+        Begin(version); // the delegation came in since, and an agent's use is begun as one
+        return CheckStep::Done;
+      }
       const auto judged = Judge(version->asked, _isLast);
       if (!judged)
       {

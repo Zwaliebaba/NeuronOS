@@ -989,6 +989,8 @@ public:
     // It still only reads after a start, and the person decides it once.
     desk.pair.CutPower(Side::Center);
     desk.pair.LaunchWithScreen(Side::Center);
+    desk.Await(Side::Center, "Go on from it as it is …");
+    desk.pair.Simulation().RunFor(3 * SECOND); // the button moves once more when the list above it is read
     desk.Press(Side::Center, "Go on from it as it is …");
     desk.Answer(Side::Center, "Go on");
     desk.Await(Side::Center, "What to do next");

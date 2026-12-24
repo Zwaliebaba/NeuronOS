@@ -5,10 +5,13 @@
 #include "pch.h"
 #include "BrokerCore/AuditLog.h"
 #include "BrokerCore/ServingParts.h"
+#include "Encoding/AnswerRecord.h"
 #include "Encoding/AuditBatch.h"
+#include "Encoding/CallRecord.h"
 #include "Encoding/Change.h"
 #include "Encoding/Chunk.h"
 #include "Encoding/Manifest.h"
+#include "Encoding/PeerMessages.h"
 #include "Encoding/RuntimeBrokerCalls.h"
 #include "Tests/BrokerCoreTests/Household.h"
 #include "Tests/BrokerCoreTests/Machine.h"
@@ -28,6 +31,7 @@ namespace Neuron::BrokerCoreTests
 namespace
 {
 
+using BrokerCore::AUDIT_ROWS_FOR_OPERATIONS;
 using BrokerCore::DetailOf;
 using Encoding::AuditUseKey;
 using Encoding::AuditUseKind;
@@ -418,10 +422,80 @@ public:
     }
     log.Write();
     const Encoding::AuditBatch batch = log.Read().at(0);
-    Assert::AreEqual(Encoding::AUDIT_USES_PER_AGENT_MAX, batch.uses.size());
-    Assert::AreEqual(std::size_t{1}, batch.others.size());
-    // Each call is one that it sent and one that this device served.
-    Assert::AreEqual(2 * OPERATIONS - static_cast<std::uint32_t>(batch.uses.size()), static_cast<std::uint32_t>(batch.others[0].count));
+    // Each call is one that it sent and one that this device served. Those over are in one row of each kind.
+    Assert::AreEqual(AUDIT_ROWS_FOR_OPERATIONS + 2, batch.uses.size());
+    Assert::IsTrue(batch.others.empty());
+    std::uint64_t counted = 0;
+    for (const Encoding::AuditUse& use : batch.uses)
+    {
+      Assert::IsTrue(use.key.object == shop.tool);
+      counted += use.count;
+    }
+    Assert::AreEqual(std::uint64_t{2} * OPERATIONS, counted);
+  }
+
+  TEST_METHOD(AnAgentDoesNotChooseWhatIsNotNamed)
+  {
+    // It makes many different calls first, so that what it does after them finds no row.
+    Workshop shop;
+    Log log(shop);
+    for (std::uint32_t operation = 1; operation <= Encoding::AUDIT_USES_PER_AGENT_MAX; ++operation)
+    {
+      Encoding::SendCall call = shop.Call(shop.tool);
+      call.operation = operation;
+      static_cast<void>(shop.machine->Ask(0, std::move(call)));
+    }
+    Assert::IsTrue(shop.Write(shop.team.own.page).outcome == PCode::Outcome::Done);
+    log.Write();
+    const Encoding::AuditBatch batch = log.Read().at(0);
+    Assert::IsTrue(std::ranges::any_of(batch.uses, [](const Encoding::AuditUse& _use) { return _use.key.kind == AuditUseKind::Write; }),
+                   L"nothing says what it wrote");
+  }
+
+  TEST_METHOD(ANodeWritesNoRowsInAnAgentsName)
+  {
+    Workshop shop;
+    const Team& team = shop.team;
+    shop.machine = std::make_unique<Machine>(team.house, std::initializer_list<std::size_t>{CENTER}, true);
+    Held(shop.machine->around.stranger).device = EDGE;
+    shop.machine->At(0).store.credentials.push_back(shop.delegated);
+    shop.machine->At(0).store.credentials.push_back(team.house.Hosting(CENTER, shop.tool, CENTER, team.own.task));
+    shop.machine->Start();
+    Assert::IsTrue(shop.machine->RunUntil([&] { return shop.machine->HasSaid("is ready"); }));
+    Log log(shop);
+    const Household::Device& edge = team.house.devices[EDGE];
+    for (std::uint32_t operation = 1; operation <= Encoding::AUDIT_USES_PER_AGENT_MAX; ++operation)
+    {
+      const Encoding::CallRecord record{.interfaceHash = Filled(0x52),
+                                        .operation = operation,
+                                        .purpose = Encoding::ReadPurpose{},
+                                        .evidence = Encoding::EvidencePolicy::Yours,
+                                        .route = {.signer = edge.Signer(),
+                                                  .place = {},
+                                                  .receiver = team.house.devices[CENTER].name,
+                                                  .signedAtNanoseconds = WALL_START,
+                                                  .timeLeftNanoseconds = 10 * SECOND,
+                                                  .answerBytesMax = 65536,
+                                                  .capability = {.object = shop.tool, .delegation = shop.ByDelegation()},
+                                                  .passedHandles = {}},
+                                        .values = {}};
+      const Bytes call = *Encoding::WriteCallRecord(record);
+      const Encoding::PeerCall sent{.place = {},
+                                    .call = call,
+                                    .signatures = edge.workingKey.Sign(Crypto::HashOf(Crypto::HashKind::Call, call)),
+                                    .credentials = *Encoding::WriteCredentials(Household::Together({edge.certificate}))};
+      const Session::RequestEnded end = shop.machine->AskAsStranger(0, *Encoding::WritePeerRequest(sent));
+      Assert::IsTrue(end.outcome == Session::RequestOutcome::Answered);
+      const auto answer = std::get<Encoding::PeerCallAnswer>(*Encoding::ReadPeerAnswer(end.answer));
+      Assert::IsTrue(Encoding::ReadAnswerRecord(answer.answer)->outcome == PCode::Outcome::Rejected);
+    }
+    static_cast<void>(shop.machine->Ask(0, Encoding::ReadAsAgent{team.own.agent, team.own.page}));
+    log.Write();
+    const auto batches = log.Read();
+    Assert::AreEqual(std::size_t{1}, batches.size());
+    Assert::IsTrue(std::ranges::any_of(batches[0].uses, [](const Encoding::AuditUse& _use) { return _use.key.kind == AuditUseKind::Read; }),
+                   L"what the agent did has no row, because a node used them up");
+    Assert::AreEqual(std::size_t{1}, batches[0].uses.size(), L"a node's calls are written down as the agent's");
   }
 };
 

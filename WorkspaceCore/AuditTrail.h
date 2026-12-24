@@ -33,7 +33,8 @@ struct TrailDevice
 {
   Crypto::Hash256 device{};
   /// Until when all that it wrote is known to be here: for this device now, once its log was flushed, and for another
-  /// the time it was last synced with. Zero where that was never.
+  /// the time by this device's clock when something of it last came in, by whichever way. Zero where that was never.
+  /// Its log is not said to be complete beyond this, whatever times it holds.
   std::uint64_t heardUntilNanoseconds = 0;
   bool isRemoved = false;
 };
@@ -55,6 +56,9 @@ struct TrailEffect
   bool hasRow = true;
   /// That it ended, and how, is known. Where it is not, it may or may not have been carried out.
   bool isConfirmed = false;
+  /// That the device whose log this is in signed the write that took the intent. Where it is not, either no such write
+  /// was handed in, or another device took it: an heir says so of what it found, and so can one that was taken over.
+  bool isByTaker = false;
 
   bool operator==(const TrailEffect&) const = default;
 };
@@ -75,6 +79,7 @@ enum class TrailState : std::uint8_t
   Complete,    // up to `until`, all that it did is here, but for what the other states say
   Interrupted, // it stopped without writing. Uses in that time may be missing, for good
   Missing,     // versions of its log are not here yet, or could not be opened
+  Doubled,     // two batches bear one number, or it has two logs: its store was put back from an old copy, or it was taken over
   Lost,        // it was removed. Nothing after `since` will come, and an agent may have worked there until its delegation ended
   NeverHeard   // it has no log here: either no agent ever worked there, or its log never came
 };

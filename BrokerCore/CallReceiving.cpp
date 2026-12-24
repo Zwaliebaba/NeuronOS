@@ -136,13 +136,16 @@ void CallReceiving::Receive(const Crypto::Hash256& _from, Encoding::PeerCall&& _
   const std::uint64_t timeLeft = received->call.route.timeLeftNanoseconds;
   received->deadlineNanoseconds = timeLeft < Ipc::NO_DEADLINE - now ? now + timeLeft : Ipc::NO_DEADLINE - 1;
 
+  Begin(received);
+}
+
+void CallReceiving::Begin(const std::shared_ptr<Received>& _received) noexcept
+{
   // The journal of a task notes what is asked of it by itself.
-  const auto& delegation = received->call.route.capability.delegation;
-  const auto holder = delegation ? m_parts.identity.authority.HolderOf(*delegation) : std::nullopt;
-  const Encoding::Principal caller =
-    holder ? *holder : Encoding::Principal{.kind = Encoding::PrincipalKind::Device, .name = received->call.route.signer.device};
+  const Encoding::MachineRoute& route = _received->call.route;
+  const Encoding::Principal caller = m_parts.identity.authority.CallerOf(route.capability.delegation, route.signer.device);
   BeginUse(m_parts, caller,
-           [this, received, caller](bool _isBegun)
+           [this, received = _received, caller](bool _isBegun)
            {
              if (_isBegun)
              {
@@ -160,6 +163,16 @@ void CallReceiving::CheckAndServe(const std::shared_ptr<Received>& _received, co
   m_parts.checks.Run(
     [this, received = _received, _caller](bool _isLast)
     {
+      if (_caller.kind != Encoding::PrincipalKind::Agent)
+      {
+        // The delegation may have come in since. An agent's use is begun as one before it is served.
+        const Encoding::MachineRoute& route = received->call.route;
+        if (m_parts.identity.authority.CallerOf(route.capability.delegation, route.signer.device).kind == Encoding::PrincipalKind::Agent)
+        {
+          Begin(received);
+          return CheckStep::Done;
+        }
+      }
       const auto note = [&](std::uint32_t _detail)
       {
         const Encoding::CallRecord& call = received->call;

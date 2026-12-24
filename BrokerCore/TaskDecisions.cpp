@@ -559,6 +559,14 @@ TaskDecisions::Judged<TaskDecisions::Signed> TaskDecisions::JudgeDelegated(const
     {
       continue;
     }
+    if (const auto wasGiven = identity.authority.WasGiven(delegation); !wasGiven)
+    {
+      if (wasGiven.error() == Refusal::CreationMissing)
+      {
+        return std::unexpected(CREATION_MISSING);
+      }
+      continue; // some device's own invention
+    }
     if (delegation.scope != _asked.scope)
     {
       return std::unexpected(DetailOf(ServiceDetail::AgentHasOtherScope));
@@ -665,8 +673,17 @@ std::vector<Encoding::KnownAgent> TaskDecisions::KnownAgentsOf(std::span<const C
   std::map<Crypto::Hash256, Encoding::KnownAgent> known;
   for (const auto& [name, delegation] : identity.credentials.AgentDelegations())
   {
-    if (!std::ranges::binary_search(_tasks, delegation.task) ||
-        (known.size() == Encoding::KNOWN_AGENTS_MAX && !known.contains(delegation.agent)))
+    if (!std::ranges::binary_search(_tasks, delegation.task))
+    {
+      continue;
+    }
+    // One that never counted says nothing of what the agent may do.
+    if (const auto wasGiven = identity.authority.WasGiven(delegation); !wasGiven)
+    {
+      _outIsMissing = _outIsMissing || wasGiven.error() == Refusal::CreationMissing;
+      continue;
+    }
+    if (known.size() == Encoding::KNOWN_AGENTS_MAX && !known.contains(delegation.agent))
     {
       continue;
     }
@@ -924,18 +941,21 @@ void TaskDecisions::Withdraw(const std::shared_ptr<Asked>& _asked, const Encodin
         return CheckStep::Done;
       }
       const Encoding::CreateObject* object = identity.creations.Find(KeyOf(_matter).first);
-      if (object == nullptr)
+      const auto* agent = std::get_if<Encoding::AgentIsStopped>(&_matter);
+      if (object == nullptr && !_isLast)
       {
-        if (!_isLast)
-        {
-          return CheckStep::NeedsCreations;
-        }
+        return CheckStep::NeedsCreations;
+      }
+      // An agent that a delegation names may work somewhere, so it can be stopped by that alone.
+      const auto namesIt = [agent](const auto& _held) { return _held.second.agent == agent->agent; };
+      if (object == nullptr && (agent == nullptr || std::ranges::none_of(identity.credentials.AgentDelegations(), namesIt)))
+      {
         Refuse(_asked->onAnswer, CREATION_MISSING);
         return CheckStep::Done;
       }
-      if (const auto* agent = std::get_if<Encoding::AgentIsStopped>(&_matter); agent != nullptr)
+      if (agent != nullptr)
       {
-        if (object->objectType != Encoding::AGENT_OBJECT_TYPE)
+        if (object != nullptr && object->objectType != Encoding::AGENT_OBJECT_TYPE)
         {
           Refuse(_asked->onAnswer, DetailOf(PCode::Detail::BadValue));
           return CheckStep::Done;
@@ -1233,10 +1253,15 @@ std::vector<Encoding::AgentDelegation> TaskDecisions::FindDueAgents(std::size_t 
   {
     return due; // a stop may have been said that is not here yet. The next look may find a round has run
   }
-  // The one that lasts longest of each agent, among all, whoever signed it.
+  // The one that lasts longest of each agent, among all that were given, whichever device decided then.
   std::map<Crypto::Hash256, const Encoding::AgentDelegation*> latest;
   for (const auto& [name, delegation] : identity.credentials.AgentDelegations())
   {
+    if (const auto wasGiven = identity.authority.WasGiven(delegation); !wasGiven)
+    {
+      _outIsMissing = _outIsMissing || wasGiven.error() == Refusal::CreationMissing;
+      continue;
+    }
     const Encoding::AgentDelegation*& held = latest[delegation.agent];
     if (held == nullptr || delegation.expiresAtNanoseconds > held->expiresAtNanoseconds)
     {

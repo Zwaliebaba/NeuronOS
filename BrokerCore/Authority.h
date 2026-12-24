@@ -111,8 +111,18 @@ public:
   [[nodiscard]] std::expected<bool, Refusal> IsSensitive(const Crypto::Hash256& _task) const noexcept;
   /// Who acts by a delegation: the holder of the token it names, or the agent. None where neither is held.
   [[nodiscard]] std::optional<Encoding::Principal> HolderOf(const Encoding::Delegation& _delegation) const noexcept;
+  /// Who a call or a write is written down as, which a device signed and which names this delegation. That is its holder,
+  /// but an agent only on a device where it may work and if the delegation was given. Else it is the device: it could
+  /// name anybody's delegation.
+  [[nodiscard]] Encoding::Principal CallerOf(const std::optional<Encoding::Delegation>& _delegation,
+                                             const Crypto::Hash256& _device) const noexcept;
+  /// Whether a delegation ever was one: signed by a device that decides or decided the task, for an agent of that task.
+  /// One that has run out was, and so was one whose agent is stopped. Any device can sign another, a node too, and
+  /// nothing that you are shown or that is decided about the agent may rest on it.
+  [[nodiscard]] std::expected<void, Refusal> WasGiven(const Encoding::AgentDelegation& _delegation) const noexcept;
   /// The delegation by which an agent may work on a device now: of several, the one that lasts longest. It is NotHeld when
-  /// there never was one for that device, and else says why the last one doesn't count.
+  /// there never was one for that device, and else says why the last one doesn't count. The agent's creation has to be
+  /// here, since it alone says which task the agent is of.
   [[nodiscard]] std::expected<Crypto::Hash256, Refusal> FindAgentDelegation(const Crypto::Hash256& _agent,
                                                                             const Crypto::Hash256& _device) const noexcept;
   /// Whether an agent of a task may work on a device now. Of an agent of another task it says Invalid.
@@ -182,6 +192,9 @@ private:
   /// A delegation to an agent, for one that acts on a device.
   [[nodiscard]] std::expected<void, Refusal> JudgeAgentDelegation(const Encoding::AgentDelegation& _delegation,
                                                                   Basis _basis) const noexcept;
+  /// That the agent is one of the task its delegation names, as far as this device can tell. A node is not sent the
+  /// agent's creation, so where the store has none this says nothing against it.
+  [[nodiscard]] std::expected<void, Refusal> CheckAgentsTask(const Encoding::AgentDelegation& _delegation) const noexcept;
   [[nodiscard]] bool MayRunAgent(const Encoding::AgentDelegation& _delegation, const Crypto::Hash256& _device) const noexcept;
   /// Whether whoever acts by a delegation may write the object, as every device will say of a change that cites it.
   [[nodiscard]] std::expected<Encoding::ChangeVerdict, Refusal> JudgeDelegatedWrite(const Encoding::Delegation& _delegation,

@@ -39,6 +39,11 @@ inline constexpr std::uint64_t AUDIT_RETRY_NANOSECONDS = NANOSECONDS_PER_SECOND 
 inline constexpr std::uint64_t AUDIT_KEY_NANOSECONDS = NANOSECONDS_PER_SECOND * 30;
 /// An operation with a higher number than this is counted without it. No interface has as many.
 inline constexpr std::uint32_t AUDIT_OPERATION_MAX = 4095;
+/// Of the AUDIT_USES_PER_AGENT_MAX rows an agent has in a batch: beyond the first of these a call is written down without
+/// its operation, beyond the second it is only counted, and beyond the third so is anything but data that left.
+inline constexpr std::size_t AUDIT_ROWS_FOR_OPERATIONS = 32;
+inline constexpr std::size_t AUDIT_ROWS_FOR_CALLS = 40;
+inline constexpr std::size_t AUDIT_ROWS_BUT_DATA_SENT = 56;
 
 /// One time that an agent's authority was asked for, and what the broker said.
 struct AgentUse
@@ -98,6 +103,8 @@ private:
     std::uint64_t uncounted = 0;
     std::vector<OnTold> waiting; // for it to be written
   };
+  /// Counts a use in its row, or in a new one while there is room for one of its kind.
+  [[nodiscard]] static bool AddTo(Open& _open, const Encoding::AuditUseKey& _key, std::uint64_t _nowNanoseconds) noexcept;
   /// A batch on its way to the store. It keeps its bytes until it is there.
   struct Writing
   {

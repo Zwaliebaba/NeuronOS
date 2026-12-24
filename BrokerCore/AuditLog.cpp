@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <expected>
 #include <iterator>
+#include <set>
 #include <utility>
 #include <variant>
 
@@ -32,10 +33,27 @@ constexpr std::size_t KEY_ATTEMPTS_MAX = 3;
   {
     return created->objectType == Encoding::AGENT_OBJECT_TYPE ? created->owningTask : std::nullopt;
   }
-  // Its creation need not be here: the device that delegated to it looked at that.
-  const auto& held = _identity.credentials.AgentDelegations();
-  const auto delegation = std::ranges::find_if(held, [&_agent](const auto& _each) { return _each.second.agent == _agent; });
-  return delegation != held.end() ? std::optional(delegation->second.task) : std::nullopt;
+  // Its creation is not here, or was not asked for yet, so a delegation says it: one that was given, and if there is
+  // none, one of which that can't be said yet. Two that name different tasks can't both be right.
+  std::set<Crypto::Hash256> given;
+  std::set<Crypto::Hash256> maybe;
+  for (const auto& [name, delegation] : _identity.credentials.AgentDelegations())
+  {
+    if (delegation.agent != _agent)
+    {
+      continue;
+    }
+    if (const auto wasGiven = _identity.authority.WasGiven(delegation); wasGiven)
+    {
+      given.insert(delegation.task);
+    }
+    else if (wasGiven.error() == Refusal::CreationMissing)
+    {
+      maybe.insert(delegation.task);
+    }
+  }
+  const std::set<Crypto::Hash256>& tasks = given.empty() ? maybe : given;
+  return tasks.size() == 1 ? std::optional(*tasks.begin()) : std::nullopt;
 }
 
 /// The object a use is written down with: the one that was asked for if the agent was given it, and else none.
@@ -50,9 +68,34 @@ constexpr std::size_t KEY_ATTEMPTS_MAX = 3;
                              [&](const auto& _held)
                              {
                                const Encoding::AgentDelegation& delegation = _held.second;
-                               return delegation.agent == _agent && delegation.task == _task &&
-                                      std::ranges::binary_search(delegation.scope.grants, _object, {}, &Encoding::AgentGrant::object);
+                               if (delegation.agent != _agent || delegation.task != _task ||
+                                   !std::ranges::binary_search(delegation.scope.grants, _object, {}, &Encoding::AgentGrant::object))
+                               {
+                                 return false;
+                               }
+                               const auto wasGiven = _identity.authority.WasGiven(delegation);
+                               return wasGiven || wasGiven.error() == Refusal::CreationMissing;
                              });
+}
+
+[[nodiscard]] bool IsCall(Encoding::AuditUseKind _kind) noexcept
+{
+  return _kind == Encoding::AuditUseKind::CallSent || _kind == Encoding::AuditUseKind::CallServed;
+}
+
+/// How many of an agent's rows have to be taken before a use of this kind gets no new one. An agent picks its calls, so
+/// they leave room for what it read and wrote, and all of these for data that left.
+[[nodiscard]] std::size_t RowsFor(const Encoding::AuditUseKey& _key) noexcept
+{
+  if (_key.kind == Encoding::AuditUseKind::DataSent)
+  {
+    return Encoding::AUDIT_USES_PER_AGENT_MAX;
+  }
+  if (!IsCall(_key.kind))
+  {
+    return AUDIT_ROWS_BUT_DATA_SENT;
+  }
+  return _key.operation != 0 ? AUDIT_ROWS_FOR_OPERATIONS : AUDIT_ROWS_FOR_CALLS;
 }
 
 } // namespace
@@ -247,6 +290,26 @@ void AuditLog::EndMark() noexcept
 
 // ── What is noted ──
 
+bool AuditLog::AddTo(Open& _open, const Encoding::AuditUseKey& _key, std::uint64_t _nowNanoseconds) noexcept
+{
+  if (const auto row = _open.uses.find(_key); row != _open.uses.end())
+  {
+    row->second.count += 1;
+    row->second.lastNanoseconds = std::max(row->second.lastNanoseconds, _nowNanoseconds);
+    return true;
+  }
+  // All agents together are held to the same shares of a batch as each one is of its rows.
+  const std::size_t rowsMax = RowsFor(_key);
+  std::size_t& rows = _open.rowsOf[_key.agent];
+  if (rows >= rowsMax || _open.uses.size() >= Encoding::AUDIT_USES_MAX / Encoding::AUDIT_USES_PER_AGENT_MAX * rowsMax)
+  {
+    return false;
+  }
+  rows += 1;
+  _open.uses.emplace(_key, Count{.count = 1, .firstNanoseconds = _nowNanoseconds, .lastNanoseconds = _nowNanoseconds});
+  return true;
+}
+
 void AuditLog::NoteUse(const AgentUse& _use) noexcept
 {
   m_underWay -= std::min<std::size_t>(m_underWay, 1);
@@ -279,18 +342,17 @@ void AuditLog::NoteUse(const AgentUse& _use) noexcept
   }
 
   Open& open = Opened();
-  if (const auto row = open.uses.find(key); row != open.uses.end())
+  if (AddTo(open, key, now))
   {
-    row->second.count += 1;
-    row->second.lastNanoseconds = std::max(row->second.lastNanoseconds, now);
     return;
   }
-  std::size_t& rows = open.rowsOf[_use.agent];
-  if (open.uses.size() < Encoding::AUDIT_USES_MAX && rows < Encoding::AUDIT_USES_PER_AGENT_MAX)
+  if (IsCall(key.kind) && key.operation != 0)
   {
-    rows += 1;
-    open.uses.emplace(key, Count{.count = 1, .firstNanoseconds = now, .lastNanoseconds = now});
-    return;
+    key.operation = 0; // which object it called is still said, with all operations in one row
+    if (AddTo(open, key, now))
+    {
+      return;
+    }
   }
   if (open.others.contains(_use.agent) || open.others.size() < Encoding::AUDIT_OTHERS_MAX)
   {

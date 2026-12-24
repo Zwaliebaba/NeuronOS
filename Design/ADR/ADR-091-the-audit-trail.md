@@ -48,6 +48,10 @@ An agent chooses which object it asks for, so the name of one it was not granted
 a log it must not write to. Such a use is counted as refused and not named. For the same reason an interface that is
 not the object's, and an operation with a large number, are not written down.
 
+**A call counts as an agent's only if a device where that agent may work signed it**, under a delegation that was given.
+Any device that holds a delegation can cite it, a node too, and would else write rows in the agent's name. Such a call is
+refused, and is not in the trail.
+
 **No content is recorded**, no argument and no answer. The log says which objects were used and how often.
 
 **Effects, one row for each state** on the deciding device, whoever asked, agent or not: task, intent, caller, the
@@ -56,12 +60,25 @@ was done outside your devices can be read on each of them, and not only where th
 
 ### When it is written, and what a power cut loses
 
-**A batch is written ten minutes after its first use, or when it is full** (512 rows, and no more than 64 for one agent;
-beyond that an agent's uses are only counted) and the last one is a minute old, when an agent is stopped here, and when
+**A batch is written ten minutes after its first use, or when it is full** (512 rows, and no more than 64 for one agent) and the last one is a minute old, when an agent is stopped here, and when
 you ask to see the trail: the owner's door has a request for that. If it can't be written it is tried again each minute.
 While
 no agent works, nothing is written. A device with an agent that works all day writes about 144 versions, however many
 calls it made.
+
+**What a full batch hides.** An agent picks its calls, and with enough different ones it could fill its rows before it
+does what it wants hidden. So its 64 rows are shared out, and those of all agents together in the same way:
+
+| Rows taken | What still gets a new row |
+|---|---|
+| up to 32 | anything |
+| up to 40 | a call without its operation: only which object, and what came of it. The rest as before |
+| up to 56 | what it read, wrote or asked an effect for |
+| up to 64 | data that left |
+
+A use without a row is counted for its agent and not named. So an agent that works with more than 56 different objects
+in ten minutes, or 8 busy agents and a ninth, leave some of it unnamed, and the trail says how much. Data that left
+needed your decision for each destination, so an agent can't fill those rows by itself.
 
 **Before the first use of a batch is let through, the broker has a mark kept: *a batch is open since then*.** The use
 waits for it, once in ten minutes, and is refused with detail 80 if it can't be kept. The batch and the end of the mark
@@ -85,17 +102,22 @@ device:
 
 | State | Said when | What it means |
 |---|---|---|
-| **complete until T** | the device was last heard at T | what it did up to T less a batch's time is here |
+| **complete until T** | the device was last heard at T | what it did up to T less a batch's time is here. Never beyond T, whatever times its log holds |
 | **interrupted from A to B** | a batch says so | the device stopped without writing. Uses in that time may be missing, for good |
 | **missing** | the numbers of the batches have a hole | a version is not here yet, or can't be opened |
+| **doubled from A to B** | two batches bear one number, or a device has two logs | its store was put back from an old copy, or somebody else wrote with its key |
 | **lost after T** | the device was removed | nothing after T will come, though an agent could act there until its delegation ended |
 | **never heard** | a delegation names the device and it has no log | either the agent never ran there, or its log never came |
 
 An effect whose last row says that its outcome is unknown is shown as *not confirmed*. So is one that a write of the
 task's object carries and no row tells of.
 
+**No device speaks for another.** Where two logs have rows about one effect, both are shown, each with its device, and
+it says which of them is of the device that took the intent. After an heir took over, both can be true.
+
 **The trail is not a proof.** A device of yours that was taken over writes into its own log what it likes. It can't
-write into another's, so a call from it that another device served is in that device's log.
+write into another's, so a call from it that another device served is in that device's log. A row for data that left is
+written just before it is handed over, so a power cut in that moment leaves a row for data that never left.
 
 ## The runtime reports reads
 

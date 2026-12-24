@@ -74,9 +74,18 @@ let through before is finished or judged as it would be anyway, and once the dec
 How long a delegation lasts is one constant, `AGENT_DELEGATION_NANOSECONDS_MAX` in `BrokerCore/Authority.h`. The work on
 locked devices settles its value; a day is what this was built with.
 
-**Other devices go by the deciding device's signature.** That the agent belongs to the task is checked when the
-delegation is issued, and where an object is used the object's own task is held against it. An agent's own creation need
-not be on a device for the agent to work there.
+**Which task an agent is of is said by its creation alone.** Whoever decides some other task can sign a delegation that
+names this agent, so:
+
+- A device on which an agent is to work needs the agent's creation, and refuses the agent without it. A delegation for
+  another task than the one it names counts nowhere that has it.
+- A node isn't sent that creation. It goes by the signature of the device that decides the task the delegation names,
+  and holds the object's own task against it. So the most a false one opens there is objects of the task whose own deciding
+  device signed it, which that device could let anybody use.
+
+**A delegation that never counted says nothing.** Any device can sign one, a node too. What you are shown of an agent,
+whether it is renewed, and whether it was given another scope before go only by delegations that a device signed which
+decides or decided the task, for an agent of that task. One that ran out stays among those.
 
 ### How an agent is stopped
 
@@ -87,7 +96,11 @@ every sync and is held for good.
 **A stop is final.** An agent that any withdrawal names is stopped, whatever a delegation says it knew. That is stricter
 than for an approval, where a later one can name the withdrawal and count again. It means that no order of arrival, no clock
 and no heir can bring an agent back, and that the approvals and records that name it can never come to mean something
-else.
+else. It needs no more than a delegation that names the agent, so an agent can be stopped on a device that lacks its creation.
+
+One stop does not stay by itself: one from a device whose room for withdrawals is full is not kept. Everything given is
+ended then ([ADR-086](ADR-086-where-what-you-decide-about-a-task-lives.md)), the agent with it, until that device is
+removed and you delegate again.
 
 **What *at once* means:**
 
@@ -138,7 +151,7 @@ task, so:
 ## What a node learns
 
 A node that hosts an object of the task is sent the delegations it needs to judge what an agent wrote there. Such a
-delegation names all objects the agent was granted and the devices it runs on, and no content. That is the limit
+delegation names all objects the agent was granted, the devices it runs on, its budget and its end, and no content. That is the limit
 [ADR-118](ADR-118-what-a-node-is-sent-by-sync.md) already states for tokens.
 
 ## Limits

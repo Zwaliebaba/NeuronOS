@@ -27,6 +27,12 @@ void AddSpans(const Log& _log, DeviceTrail& _outDevice, std::uint64_t& _outLastN
   std::uint64_t holeCount = 0;
   for (const Encoding::AuditBatch& batch : _log.batches)
   {
+    if (batch.number < next)
+    {
+      _outDevice.spans.push_back({.state = TrailState::Doubled,
+                                  .sinceNanoseconds = std::min(closedAt, batch.openedAtNanoseconds),
+                                  .untilNanoseconds = std::max(closedAt, batch.closedAtNanoseconds)});
+    }
     if (batch.number > next)
     {
       holeCount += batch.number - next;
@@ -98,12 +104,19 @@ AuditTrail ReadTrail(std::span<const LogVersion> _versions, std::span<const Trai
   AuditTrail trail;
   std::map<Crypto::Hash256, DeviceTrail> devices;
   std::map<Crypto::Hash256, std::uint64_t> lastOf; // the end of each device's last batch
-  std::map<std::pair<Crypto::Hash256, Crypto::Hash256>, TrailEntry> effects;
+  // By task, intent and device. What one device says never takes the place of what another said.
+  std::map<std::tuple<Crypto::Hash256, Crypto::Hash256, Crypto::Hash256>, TrailEntry> effects;
   for (auto& [name, log] : logs)
   {
     std::ranges::stable_sort(log.batches, {}, &Encoding::AuditBatch::number);
     DeviceTrail& device = devices[log.device];
     device.device = log.device;
+    if (lastOf.contains(log.device) && !log.batches.empty())
+    {
+      device.spans.push_back({.state = TrailState::Doubled,
+                              .sinceNanoseconds = log.batches.front().openedAtNanoseconds,
+                              .untilNanoseconds = log.batches.back().closedAtNanoseconds});
+    }
     AddSpans(log, device, lastOf[log.device]);
     for (const Encoding::AuditBatch& batch : log.batches)
     {
@@ -116,7 +129,7 @@ AuditTrail ReadTrail(std::span<const LogVersion> _versions, std::span<const Trai
         TrailEntry entry{.atNanoseconds = effect.atNanoseconds,
                          .device = log.device,
                          .what = TrailEffect{.effect = effect, .hasRow = true, .isConfirmed = IsConfirmed(effect)}};
-        const auto [held, isNew] = effects.try_emplace({effect.task, effect.intent}, entry);
+        const auto [held, isNew] = effects.try_emplace({effect.task, effect.intent, log.device}, entry);
         if (!isNew && SaysLess(held->second, entry))
         {
           held->second = entry;
@@ -126,10 +139,15 @@ AuditTrail ReadTrail(std::span<const LogVersion> _versions, std::span<const Trai
   }
   for (const TakenIntent& taken : _taken)
   {
-    TrailEffect shown{.effect = {}, .hasRow = false, .isConfirmed = false};
+    TrailEffect shown{.effect = {}, .hasRow = false, .isConfirmed = false, .isByTaker = true};
     shown.effect.task = taken.task;
     shown.effect.intent = taken.intent;
-    effects.try_emplace({taken.task, taken.intent}, TrailEntry{.atNanoseconds = 0, .device = taken.device, .what = shown});
+    const auto [held, isNew] =
+      effects.try_emplace({taken.task, taken.intent, taken.device}, TrailEntry{.atNanoseconds = 0, .device = taken.device, .what = shown});
+    if (auto* effect = std::get_if<TrailEffect>(&held->second.what); effect != nullptr)
+    {
+      effect->isByTaker = true;
+    }
   }
   for (const auto& [name, entry] : effects)
   {
@@ -152,12 +170,13 @@ AuditTrail ReadTrail(std::span<const LogVersion> _versions, std::span<const Trai
     // What it used in the last minutes before it was heard may still be in a batch that is not written.
     const std::uint64_t heard =
       about.heardUntilNanoseconds > Encoding::AUDIT_BATCH_NANOSECONDS ? about.heardUntilNanoseconds - Encoding::AUDIT_BATCH_NANOSECONDS : 0;
-    const std::uint64_t until = std::max(heard, last != lastOf.end() ? last->second : 0);
+    // Its own batches can say more than that, but not beyond when it was heard: a log may hold any time.
+    const std::uint64_t until = std::min(std::max(heard, last != lastOf.end() ? last->second : 0), about.heardUntilNanoseconds);
     if (last == lastOf.end())
     {
       device.spans.push_back({.state = TrailState::NeverHeard, .sinceNanoseconds = 0, .untilNanoseconds = 0});
     }
-    else
+    else if (until != 0) // else nothing but the log itself says how far it reaches
     {
       device.spans.push_back({.state = TrailState::Complete, .sinceNanoseconds = 0, .untilNanoseconds = until});
     }

@@ -135,7 +135,7 @@ public:
     {
       Encoding::Credential credential = Signed(Encoding::CredentialKind::Token, SAMPLE_TOKEN_FROM_DEVICE);
       credential.kind = static_cast<Encoding::CredentialKind>(number);
-      Assert::AreEqual((number >= 1 && number <= 5) || number == 10, Encoding::WriteCredentials({.items = {credential}}).has_value());
+      Assert::AreEqual((number >= 1 && number <= 5) || number == 9 || number == 10, Encoding::WriteCredentials({.items = {credential}}).has_value());
     }
   }
 

@@ -283,6 +283,24 @@ std::optional<Encoding::Principal> Authority::HolderOf(const Encoding::Delegatio
   return agent != nullptr ? std::optional(Encoding::Principal{.kind = PrincipalKind::Agent, .name = agent->agent}) : std::nullopt;
 }
 
+Encoding::Principal Authority::CallerOf(const std::optional<Encoding::Delegation>& _delegation,
+                                        const Crypto::Hash256& _device) const noexcept
+{
+  const Encoding::Principal device{.kind = PrincipalKind::Device, .name = _device};
+  if (!_delegation)
+  {
+    return device;
+  }
+  if (const Encoding::AgentDelegation* agent = m_credentials.FindAgentDelegation(_delegation->token); agent != nullptr)
+  {
+    // One that can't be judged yet passes for given: who is written down is looked at once more by then.
+    const auto wasGiven = WasGiven(*agent);
+    const bool isAgent = MayRunAgent(*agent, _device) && (wasGiven || wasGiven.error() == Refusal::CreationMissing);
+    return isAgent ? Encoding::Principal{.kind = PrincipalKind::Agent, .name = agent->agent} : device;
+  }
+  return HolderOf(*_delegation).value_or(device);
+}
+
 bool Authority::MayRunAgent(const Encoding::AgentDelegation& _delegation, const Crypto::Hash256& _device) const noexcept
 {
   // A node runs no agent, whatever a delegation says. The role is what the log added the device with, which never changes.
@@ -293,6 +311,10 @@ bool Authority::MayRunAgent(const Encoding::AgentDelegation& _delegation, const 
 std::expected<Crypto::Hash256, Refusal> Authority::FindAgentDelegation(const Crypto::Hash256& _agent,
                                                                        const Crypto::Hash256& _device) const noexcept
 {
+  if (m_creations.Find(_agent) == nullptr)
+  {
+    return Refuse(Refusal::CreationMissing);
+  }
   Refusal refusal = Refusal::NotHeld;
   std::optional<Crypto::Hash256> longest;
   std::uint64_t longestNanoseconds = 0;
@@ -347,14 +369,21 @@ std::expected<void, Refusal> Authority::JudgeAgentDelegation(const Encoding::Age
   {
     return Refuse(Refusal::Invalid);
   }
+  if (_basis == Basis::Now)
+  {
+    // Not by the log alone: whether a change counts has to come out alike on a node, which can't look.
+    if (const auto isOfTask = CheckAgentsTask(_delegation); !isOfTask)
+    {
+      return isOfTask;
+    }
+  }
   if (const auto issued =
         CheckIssued(_delegation.signer, _delegation.position, _delegation.issuedAtNanoseconds, _delegation.expiresAtNanoseconds, _basis);
       !issued)
   {
     return issued;
   }
-  // The device that decides the task speaks for it, and saw to it that the agent is one of that task. A device that is
-  // not sent the agent's creation, as a node is not, has no more than that to go by, so nobody goes by more.
+  // The device that decides the task speaks for it.
   const Encoding::CreateObject* task = m_creations.Find(_delegation.task);
   if (task == nullptr)
   {
@@ -366,6 +395,27 @@ std::expected<void, Refusal> Authority::JudgeAgentDelegation(const Encoding::Age
     return Refuse(Refusal::Invalid);
   }
   return {};
+}
+
+std::expected<void, Refusal> Authority::WasGiven(const Encoding::AgentDelegation& _delegation) const noexcept
+{
+  if (const auto counted = JudgeAgentDelegation(_delegation, Basis::LogAlone); !counted)
+  {
+    return counted;
+  }
+  return CheckAgentsTask(_delegation);
+}
+
+std::expected<void, Refusal> Authority::CheckAgentsTask(const Encoding::AgentDelegation& _delegation) const noexcept
+{
+  // Whoever decides another task can sign a delegation that names this agent.
+  const Encoding::CreateObject* agent = m_creations.Find(_delegation.agent);
+  if (agent == nullptr)
+  {
+    return m_creations.IsAbsent(_delegation.agent) ? std::expected<void, Refusal>{} : Refuse(Refusal::CreationMissing);
+  }
+  return agent->objectType == Encoding::AGENT_OBJECT_TYPE && agent->owningTask == _delegation.task ? std::expected<void, Refusal>{}
+                                                                                                   : Refuse(Refusal::Invalid);
 }
 
 std::expected<std::uint32_t, Refusal> Authority::AgentRightsOver(const Encoding::AgentDelegation& _delegation,
