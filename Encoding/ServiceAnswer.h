@@ -68,6 +68,7 @@ enum class ServiceDetail : std::uint32_t
   ApprovalNeeded = 213,    // it takes an approval by a root key, and none that is in force allows it
   TaskSensitive = 214,     // the task is sensitive, and a rented node hosts nothing of one, whatever was approved
   AlreadyEnded = 215,      // what is asked for again was given once and has been withdrawn
+  PictureRefused = 240,    // a list of NeuronCore's own breaks a rule of ADR-120, so the screen shows what it did (ADR-106)
   NoIdentity = 242,        // this machine is no device of anyone's yet: its broker checks nothing and signs nothing (ADR-125)
   LogTooLongToJoin = 243   // the identity's key events are more than a machine that joins by a code takes (ADR-076)
 };

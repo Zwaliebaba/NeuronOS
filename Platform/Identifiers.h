@@ -31,6 +31,10 @@ enum class StoreId : std::uint32_t
 {
 };
 
+enum class WindowId : std::uint32_t
+{
+};
+
 /// Where a record is in its store, for reading it back. It stays the record's for as long as the store exists, also when
 /// the store is opened again, and says nothing about any other store. Its value means nothing above the port.
 enum class RecordPlace : std::uint64_t

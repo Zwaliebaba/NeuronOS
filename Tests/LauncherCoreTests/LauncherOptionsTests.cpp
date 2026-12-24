@@ -91,6 +91,13 @@ public:
 
     const auto alone = LauncherCore::ReadLauncherOptions("--installation home --address 127.0.0.1:4100");
     Assert::IsTrue(alone.has_value() && !alone->peerAddress);
+    Assert::IsFalse(alone->hasScreen);
+    const auto read = [](std::string_view _screen)
+    { return LauncherCore::ReadLauncherOptions("--installation home --address 127.0.0.1:4100 " + std::string(_screen)); };
+    Assert::IsTrue(read("--screen on").has_value() && read("--screen on")->hasScreen);
+    Assert::IsTrue(read("--screen off").has_value() && !read("--screen off")->hasScreen);
+    Assert::IsFalse(read("--screen yes").has_value());
+    Assert::IsFalse(read("--screen on --screen on").has_value());
     Assert::AreEqual(std::string("home"), alone->installation);
   }
 

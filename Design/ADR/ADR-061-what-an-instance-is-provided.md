@@ -15,7 +15,7 @@ as ncc reads them. The runtime knows each by the hash of its description.
 
 ## Decision
 
-- **The runtime stands behind seven interfaces**, and knows them by hash
+- **The runtime stands behind eight interfaces**, and knows them by hash
   (`RuntimeServiceCore::StandardInterfaces`):
 
   | Interface | Operations | Hash |
@@ -26,6 +26,7 @@ as ncc reads them. The runtime knows each by the hash of its description.
   | `NcKeeper` | `Keep(waitNanoseconds, token)` write | `3e94e570…3bf5` |
   | `NcKept` | `Resolved(token, outcome, detail)` write, exported by the component | `e95cbfb3…18b6` |
   | `NcWatch` | `Next(waitNanoseconds, afterVersion, out state)` read, for a started program | `e0af5de0…cd12` |
+  | `NcView` | `Show(waitNanoseconds, list)` read, `Next(waitNanoseconds, out event, out text)` read, for a program that is a view ([ADR-107](ADR-107-how-neuroncore-asks-you.md)) | `e002f408…4adb` |
   | `NcProgram` | `Run(arguments, out status)` write, exported by a started program | `1af73968…ccea` |
 
 - **An import is bound by what it is.** One of the four the runtime provides leads to the runtime.

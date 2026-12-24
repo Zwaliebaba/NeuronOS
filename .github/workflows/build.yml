@@ -272,9 +272,10 @@ jobs:
           clang-tidy --version
           python Build\RunClangTidy.py
 
-  # The suites run in two jobs: in one, they took up to 70 minutes on one runner and were not done after 113 on another.
-  # Each job builds the whole solution. `slow` runs the suites named in SLOW_SUITES and `rest` runs every other one, so a
-  # new suite is run without being named here.
+  # The suites run in three jobs: in one, they took up to 70 minutes on one runner and were not done after 113 on another,
+  # and in two, `rest` was cut off after 90 minutes on 2026-12-23, 54 of them BrokerCoreTests. Each job builds the whole
+  # solution. `slow` runs the suites named in SLOW_SUITES, `broker` those in BROKER_SUITES, and `rest` runs every other
+  # one, so a new suite is run without being named here.
   asan:
     name: Asan|x64 (${{ matrix.part }})
     runs-on: windows-2025-vs2026
@@ -285,13 +286,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [slow, rest]
+        part: [slow, broker, rest]
 
     env:
       CONFIGURATION: Asan
       PLATFORM: x64
       PART: ${{ matrix.part }}
       SLOW_SUITES: NccCoreTests RuntimeServiceCoreTests
+      BROKER_SUITES: BrokerCoreTests
 
     steps:
       - uses: actions/checkout@v4
@@ -321,12 +323,14 @@ jobs:
           $suites = @(Get-ChildItem "x64\$env:CONFIGURATION" -Filter '*Tests.dll' -ErrorAction SilentlyContinue |
             ForEach-Object { $_.FullName })
           if ($suites.Count -eq 0) { throw "The build produced no test suite. No suite is not a suite that passed." }
-          $slow = $env:SLOW_SUITES -split ' '
+          $named = @{ slow = $env:SLOW_SUITES -split ' '; broker = $env:BROKER_SUITES -split ' ' }
+          $elsewhere = @($named.Values | ForEach-Object { $_ })
           $names = @($suites | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
-          $gone = @($slow | Where-Object { $names -notcontains $_ })
-          if ($gone.Count -ne 0) { throw "SLOW_SUITES names a suite the build did not produce: $($gone -join ', ')" }
+          $gone = @($elsewhere | Where-Object { $names -notcontains $_ })
+          if ($gone.Count -ne 0) { throw "SLOW_SUITES or BROKER_SUITES names a suite the build did not produce: $($gone -join ', ')" }
           $suites = @($suites | Where-Object {
-              ($slow -contains [IO.Path]::GetFileNameWithoutExtension($_)) -eq ($env:PART -eq 'slow') })
+              $name = [IO.Path]::GetFileNameWithoutExtension($_)
+              if ($env:PART -eq 'rest') { $elsewhere -notcontains $name } else { $named[$env:PART] -contains $name } })
           if ($suites.Count -eq 0) { throw "No suite is left for this part." }
           $failed = @()
           foreach ($suite in $suites) {

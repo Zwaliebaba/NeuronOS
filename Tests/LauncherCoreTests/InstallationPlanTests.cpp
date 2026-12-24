@@ -68,6 +68,7 @@ public:
     Assert::IsTrue(Granted(&Platform::ProcessGrants::storage) == std::set{InstallationProcess::ObjectStore});
     Assert::IsTrue(Granted(&Platform::ProcessGrants::receivesChannels) ==
                    std::set{InstallationProcess::Broker, InstallationProcess::RuntimeService});
+    Assert::IsTrue(Granted(&Platform::ProcessGrants::display) == std::set{InstallationProcess::Screen});
   }
 
   TEST_METHOD(TheGateReachesTheBrokerAndNobodyElse)
@@ -76,8 +77,10 @@ public:
     Assert::IsTrue(Neighbors(Gate) == std::set{Broker});
     Assert::IsTrue(Neighbors(Broker) == std::set{Gate, ObjectStore, RuntimeService});
     Assert::IsTrue(Neighbors(ObjectStore) == std::set{Broker, RuntimeService});
-    Assert::IsTrue(Neighbors(RuntimeService) == std::set{Broker, ObjectStore, Placement});
+    Assert::IsTrue(Neighbors(RuntimeService) == std::set{Broker, ObjectStore, Placement, Screen});
     Assert::IsTrue(Neighbors(Placement) == std::set{RuntimeService});
+    // What is typed goes to the runtime alone, and neither the network nor the keys are next to it.
+    Assert::IsTrue(Neighbors(Screen) == std::set{RuntimeService});
   }
 
   TEST_METHOD(AServiceIsReplacedAloneOnlyWhereItsNeighborsTakeANewChannel)
@@ -85,7 +88,8 @@ public:
     LauncherCore::InstallationPlan plan = NEURONCORE_PLAN;
     for (LauncherCore::ServicePlan& service : plan.services)
     {
-      const bool isAlone = service.service == InstallationProcess::Placement || service.service == InstallationProcess::Gate;
+      const bool isAlone = service.service == InstallationProcess::Placement || service.service == InstallationProcess::Gate ||
+                           service.service == InstallationProcess::Screen;
       Assert::AreEqual(isAlone, service.isReplacedAlone);
     }
     Assert::IsTrue(LauncherCore::CanBeCarriedOut(plan));

@@ -63,6 +63,9 @@ struct ActiveBinding
   bool operator==(const ActiveBinding&) const = default;
 };
 
+/// A task, which owns the other objects of a piece of work. One device decides it, and only the broker writes its versions.
+inline constexpr std::uint32_t TASK_OBJECT_TYPE = 3;
+
 struct CreateObject
 {
   ConsistencyMode mode;
