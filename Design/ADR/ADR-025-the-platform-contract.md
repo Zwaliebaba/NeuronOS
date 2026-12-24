@@ -231,12 +231,14 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   - **It is a way past the gate.** A process that was broken into can leave content there, and another program on that
     PC that works with it can send it on.
   - **What is written stays**, in the clear, in a file of Windows: after the process has ended, after the device was
-    locked and after the app is gone. Other accounts can read it as far as the key's list lets them. Only encryption of
-    the whole disk helps against a stolen one.
+    locked and after the app is gone. On the runners the key's list lets every account of the PC read and change it.
+    Only encryption of the whole disk helps against a stolen one.
   - **It can be filled.** The key is in the whole machine's registry, and the limits of the job don't count what is
     written there. How far Windows lets that go was not measured.
 
-  A restricted token beside the AppContainer might close most such keys at once. That depends on whom their lists name.
+  That key admits the account as one of the PC's users, and the container as one of all containers. A process needs
+  both, so a restricted token that no longer counts as one of the users might close it and most of its kind at once.
+  That was not tried.
 
   Removing profiles belongs with installing, which is deferred. The hash names the container; it is not a
   defence, and two installations whose hashes collide would share their programs' SIDs.
