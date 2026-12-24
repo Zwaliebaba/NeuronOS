@@ -22,6 +22,7 @@ namespace Neuron::RuntimeServiceCore
 struct OpenViewCommand
 {
   Crypto::Hash256 app{};
+  Crypto::Hash256 task{}; // it runs as sensitive as this, and calls objects of no other
   std::int32_t widthSteps = 0;
   std::int32_t heightSteps = 0;
 };
@@ -34,7 +35,9 @@ class AppFrame
 {
 public:
   /// What the workspace has open now, and its frame. `_picture` is the number of the picture that is being made.
-  void Follow(const std::optional<Crypto::Hash256>& _app, const Views::Room& _frame, std::uint64_t _picture) noexcept;
+  /// The same app in another task is another run of it.
+  void Follow(const std::optional<Crypto::Hash256>& _app, const Crypto::Hash256& _task, const Views::Room& _frame,
+              std::uint64_t _picture) noexcept;
 
   /// True when it has to be drawn again.
   [[nodiscard]] bool OnShown(ViewShown _shown) noexcept;
@@ -58,6 +61,7 @@ private:
   void SetFocus(bool _isFocused) noexcept;
 
   std::optional<Crypto::Hash256> m_app;
+  Crypto::Hash256 m_task{};
   Views::Room m_frame;
   std::vector<std::uint8_t> m_list;
   std::uint64_t m_since = 0; // the first picture that has it: what was pressed before is not its own

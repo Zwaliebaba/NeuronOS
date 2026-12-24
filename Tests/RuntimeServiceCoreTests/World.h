@@ -76,6 +76,7 @@ OpenedRecord(const std::map<Crypto::Hash256, std::vector<std::uint8_t>>& _kept, 
           .keeper = NameOf(5, 4),
           .kept = NameOf(5, 5),
           .watch = NameOf(5, 6),
+          .view = NameOf(5, 8),
           .program = NameOf(5, 7)};
 }
 
@@ -99,6 +100,7 @@ inline constexpr std::uint8_t CALLER_COMPONENT = 'C'; // a program the installat
 inline constexpr std::uint8_t LEDGER_COMPONENT = 'L'; // runs on the other machine, and is published here all the same
 inline constexpr std::uint8_t FRONT_COMPONENT = 'F';  // calls the helper across a fused link
 inline constexpr std::uint8_t HELPER_COMPONENT = 'H'; // which counts and posts for it, in the same instance
+inline constexpr std::uint8_t VIEW_COMPONENT = 'S';   // is started when its app is opened, and calls the tally as the caller does
 inline constexpr std::uint8_t WRONG_COMPONENT = 'W';  // in no app
 
 /// The places of the handles of an instance of the front and its helper: the front's own first.
@@ -203,6 +205,15 @@ inline const Crypto::Hash256 FOREIGN = FOREIGN_CREATION.name;
       InterfaceShape{PCode::InterfaceRole::Imported, provided.watch, PCode::LinkKind::Splittable, {PCode::OperationKind::Read}},
       InterfaceShape{PCode::InterfaceRole::Imported, TALLY_INTERFACE, PCode::LinkKind::Splittable, writeThenRead},
       InterfaceShape{PCode::InterfaceRole::Imported, provided.console, PCode::LinkKind::Fused, oneWrite},
+      InterfaceShape{PCode::InterfaceRole::Exported, provided.program, PCode::LinkKind::Fused, oneWrite},
+    };
+    return shape;
+  }
+  if (_file.size() == 1 && _file[0] == VIEW_COMPONENT)
+  {
+    shape.interfaces = {
+      InterfaceShape{PCode::InterfaceRole::Imported, provided.view, PCode::LinkKind::Splittable, writeThenRead},
+      InterfaceShape{PCode::InterfaceRole::Imported, TALLY_INTERFACE, PCode::LinkKind::Splittable, writeThenRead},
       InterfaceShape{PCode::InterfaceRole::Exported, provided.program, PCode::LinkKind::Fused, oneWrite},
     };
     return shape;
@@ -392,10 +403,11 @@ public:
   std::uint64_t writeCount = 0;
   // Calls the broker hands back because they are for this machine, counted as they are asked for.
   std::uint64_t localSendCount = 0;
-  std::set<std::uint64_t> lostLocalReplies;    // served, while the answer never comes back
-  std::set<std::uint64_t> lateLocalSends;      // on their way for so long that nobody waits for the answer any more
-  std::vector<Encoding::ServeCall> localCalls; // every one, in order
-  std::vector<Encoding::SendCall> localSends;  // as the runtime asked for them
+  std::vector<std::optional<Crypto::Hash256>> localSendTasks; // the task the runtime said each of them is made in
+  std::set<std::uint64_t> lostLocalReplies;                   // served, while the answer never comes back
+  std::set<std::uint64_t> lateLocalSends;                     // on their way for so long that nobody waits for the answer any more
+  std::vector<Encoding::ServeCall> localCalls;                // every one, in order
+  std::vector<Encoding::SendCall> localSends;                 // as the runtime asked for them
   // What is asked for an agent, and from which such question on it has been stopped.
   std::vector<Encoding::ReadAsAgent> agentReads;
   std::size_t agentReadsMax = std::numeric_limits<std::size_t>::max();
@@ -404,7 +416,7 @@ public:
   std::uint64_t readKeyAskCount = 0;
   App tallyApp;
   App vaultApp;
-  App callerApp;
+  App callerApp; // and of the app's view
   App frontApp;
   std::map<Crypto::Hash256, Encoding::ChangeVerdict> verdicts; // of changes the broker does not admit
   bool isKeyGivenAtStart = true;                               // the runtime has its keeping key before the first call comes

@@ -243,7 +243,8 @@ public:
   [[nodiscard]] std::vector<Crypto::Hash256> AppsWithViews() const noexcept;
 
   /// Opens the view of an app in a frame of this size, in place of the one that is open. It is a new run each time.
-  void OpenView(const Crypto::Hash256& _app, std::int32_t _widthSteps, std::int32_t _heightSteps, const Moment& _now) noexcept;
+  void OpenView(const Crypto::Hash256& _app, const Crypto::Hash256& _task, std::int32_t _widthSteps, std::int32_t _heightSteps,
+                const Moment& _now) noexcept;
   /// Tells the open view to end, and ends it when it doesn't.
   void CloseView(const Moment& _now) noexcept;
   /// Something the person did in the frame of the view that is open.
@@ -407,6 +408,7 @@ private:
     std::optional<Crypto::Hash256> delivered;        // the kept intent's record this tells the object of
     std::optional<Encoding::StartedProgram> program; // where it is no call but a program the installation starts
     std::uint64_t programNumber = 0;                 // its place in the record, from 1
+    std::optional<Crypto::Hash256> programTask;      // the task a view was opened in, which is its label (ADR-088)
     std::uint64_t deadlineNanoseconds = 0;
     Encoding::ServeCall call;
     Crypto::Hash256 object{};

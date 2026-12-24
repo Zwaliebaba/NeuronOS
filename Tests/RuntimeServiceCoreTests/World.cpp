@@ -98,6 +98,7 @@ std::optional<Encoding::ServeCall> World::TakeLocalCall(const Encoding::SendCall
   }
   ++localSendCount;
   localSends.push_back(_send);
+  localSendTasks.push_back(_send.task);
   Encoding::ServeCall call;
   call.callerDevice = EDGE;
   call.caller = _send.caller;
@@ -218,6 +219,7 @@ InstanceMove World::NextMove(FakeInstance& _instance) noexcept
   }
   const App& app = _instance.component == TALLY_COMPONENT    ? tallyApp
                    : _instance.component == CALLER_COMPONENT ? callerApp
+                   : _instance.component == VIEW_COMPONENT   ? callerApp
                    : _instance.component == FRONT_COMPONENT  ? frontApp
                                                              : vaultApp;
   const AppStep step = app ? app(_instance.entered.interfaceIndex, _instance.entered.operation, _instance.entered.values, _instance.replies)

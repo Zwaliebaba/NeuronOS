@@ -2520,9 +2520,11 @@ void RuntimeCore::SendRemote(Serving& _serving) noexcept
   Encoding::SendCall send;
   send.caller = _serving.program ? _serving.program->holder
                                  : Encoding::Principal{.kind = Encoding::PrincipalKind::ActiveObject, .name = _serving.object};
+  // A view is in the task it was opened in, and any other program in that of what it was handed to call. Of an active
+  // object the broker reads it from the creation.
   if (_serving.program)
   {
-    send.task = _serving.task;
+    send.task = _serving.programTask ? _serving.programTask : _serving.task;
   }
   send.receiver = receiver;
   send.capability = remote.capability;

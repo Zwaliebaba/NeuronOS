@@ -22,6 +22,7 @@
     <ClCompile Include="ObjectReader.cpp" />
     <ClCompile Include="PlacementKnowledge.cpp" />
     <ClCompile Include="PlacementPlan.cpp" />
+    <ClCompile Include="RecoveryKeyDesk.cpp" />
     <ClCompile Include="ResultCheck.cpp" />
     <ClCompile Include="RunningAgain.cpp" />
     <ClCompile Include="RuntimeCore.cpp" />
@@ -46,6 +47,7 @@
     <ClInclude Include="ObjectReader.h" />
     <ClInclude Include="PlacementKnowledge.h" />
     <ClInclude Include="PlacementPlan.h" />
+    <ClInclude Include="RecoveryKeyDesk.h" />
     <ClInclude Include="ResultCheck.h" />
     <ClInclude Include="RootKeySigner.h" />
     <ClInclude Include="RuntimeCore.h" />
