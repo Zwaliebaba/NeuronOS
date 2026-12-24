@@ -312,7 +312,8 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   ([Identity.md](Identity.md#principals)). A phone's key hardware gives that. A TPM under Windows
   does not by itself: a key with no secret of its own can be used by whoever starts the machine,
   from any system they start it with, unless the disk is encrypted by the platform or the key is
-  tied to a secret from sign-in that the TPM itself guards against guessing.
+  tied to a secret from sign-in that the TPM itself guards against guessing. The design for that is
+  [ADR-144](ADR/ADR-144-unlocking-a-device.md): a PIN of NeuronCore's own, which the TPM guards.
 - **Installing and updating**: how NeuronCore gets onto a machine, how a release is signed and
   checked, a floor below which nothing rolls back, and what the platform's own signing rules demand.
 - **Accessibility, and text that is composed**, as Japanese and Chinese are written. NeuronCore
