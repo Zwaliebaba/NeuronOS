@@ -1467,7 +1467,7 @@ void WorkspaceHost::Gather() noexcept
       bodies.insert(bodies.end(), listed.bodies.begin(), listed.bodies.end());
     }
     AddStates(workspace, shown.states);
-    for (const Crypto::Hash256& thing : WorkspaceCore::WrittenDownIn(document))
+    for (const WorkspaceCore::WrittenDown& thing : WorkspaceCore::WrittenDownIn(document))
     {
       if (!std::ranges::contains(shown.writtenDown, thing))
       {
@@ -2295,30 +2295,34 @@ void WorkspaceHost::LetRead() noexcept
   {
     return;
   }
-  auto text = Views::TextOfPermits(m_comingBack.Permits(), *rootKey);
+  // What is signed later is what the question was made from, whatever is asked for meanwhile.
+  const std::vector<std::vector<std::uint8_t>> permits = m_comingBack.Permits();
+  auto text = Views::TextOfPermits(permits, *rootKey);
   if (!text)
   {
     SayRefused(PCode::Outcome::Rejected, 0);
     return;
   }
-  Ask(*std::move(text), [this, key = *rootKey] { SignPermits(key, {}); });
+  Ask(*std::move(text), [this, key = *rootKey, permits] { SignPermits(key, permits, {}); });
 }
 
-void WorkspaceHost::SignPermits(const Crypto::Hash256& _rootKey, std::vector<Encoding::NodeShowPermit> _signed) noexcept
+/// By value, since what the last touch handed over may be gone while the next one is asked for.
+void WorkspaceHost::SignPermits(Crypto::Hash256 _rootKey, std::vector<std::vector<std::uint8_t>> _permits,
+                                std::vector<Encoding::NodeShowPermit> _signed) noexcept
 {
-  const std::vector<std::vector<std::uint8_t>>& permits = m_comingBack.Permits();
-  if (_signed.size() >= permits.size())
+  if (_signed.size() >= _permits.size())
   {
     m_comingBack.Read(std::move(_signed), _rootKey);
     return;
   }
-  const std::vector<std::uint8_t> permit = permits[_signed.size()];
-  m_keys.Sign({.rootKey = _rootKey, .kind = SignedKind::BackupPermit, .hasOther = UsableRootKeys().size() > 1}, permit,
-              [this, _rootKey, permit, done = std::move(_signed)](const std::vector<std::uint8_t>& _signatures)
+  const std::vector<std::uint8_t> permit = _permits[_signed.size()];
+  const RootKeyDesk::Signing signing{.rootKey = _rootKey, .kind = SignedKind::BackupPermit, .hasOther = UsableRootKeys().size() > 1};
+  m_keys.Sign(signing, permit,
+              [this, _rootKey, permits = std::move(_permits), done = std::move(_signed)](const std::vector<std::uint8_t>& _signatures)
               {
                 std::vector<Encoding::NodeShowPermit> more = done;
-                more.push_back({.permit = permit, .signatures = _signatures});
-                SignPermits(_rootKey, std::move(more));
+                more.push_back({.permit = permits[done.size()], .signatures = _signatures});
+                SignPermits(_rootKey, permits, std::move(more));
               });
 }
 
@@ -2330,7 +2334,7 @@ void WorkspaceHost::BecomeDevice() noexcept
   {
     return;
   }
-  auto text = Views::TextOfKeyEvent(event, rootKey, m_shown);
+  auto text = Views::TextOfAddingThisMachine(event, m_comingBack.Identity(), rootKey);
   if (!text)
   {
     SayRefused(PCode::Outcome::Rejected, 0);
@@ -2345,14 +2349,14 @@ void WorkspaceHost::BecomeDevice() noexcept
       });
 }
 
-void WorkspaceHost::KeepWrittenDown(const std::vector<Crypto::Hash256>& _things) noexcept
+void WorkspaceHost::KeepWrittenDown(const std::vector<WorkspaceCore::WrittenDown>& _things) noexcept
 {
   WithWorkspace(
     [this, _things](const Crypto::Hash256& _workspace)
     {
       WorkspaceCore::Edit edit;
-      const bool isRight =
-        std::ranges::all_of(_things, [&edit](const Crypto::Hash256& _thing) { return WorkspaceCore::MarkWrittenDown(edit, _thing); });
+      const bool isRight = std::ranges::all_of(_things, [&edit](const WorkspaceCore::WrittenDown& _thing)
+                                               { return WorkspaceCore::MarkWrittenDown(edit, _thing); });
       if (!isRight || edit.IsEmpty())
       {
         SayRefused(PCode::Outcome::Rejected, 0);

@@ -1121,12 +1121,18 @@ public:
     typeIn("The address of this one", "[2001:db8::4]:4100");
     typeIn("The number of this one", other);
     seat.Hit(Key::Enter);
-    Assert::IsTrue(seat.Wanted<Views::NumbersCheckedWish>().things == std::vector{Named(60), Named(61), Named(62)});
+    const std::vector<WorkspaceCore::WrittenDown> written{
+      {.thing = Named(60), .address = {}},
+      {.thing = Named(61), .address = address},
+      {.thing = Named(62), .address = Held(Encoding::ReadAddressText("[2001:db8::4]:4100"))}};
+    Assert::IsTrue(seat.Wanted<Views::NumbersCheckedWish>().things == written);
 
     // It is asked again only where something else is to be written down.
-    seat.workspace.writtenDown = {Named(60), Named(61), Named(62)};
+    seat.workspace.writtenDown = written;
     Assert::IsFalse(TextIn(seat.Look()).contains("You have not shown yet"));
-    seat.workspace.backup->nodes[0].node = Named(63);
+    seat.workspace.backup->nodes[0].address = Held(Encoding::ReadAddressText("192.168.1.77:4100"));
+    Assert::IsTrue(TextIn(seat.Look()).contains("You have not shown yet"), L"the paper has an address where nobody is any more");
+    seat.workspace.backup->nodes[0] = {.node = Named(63), .role = Encoding::NodeRole::Backup, .address = address};
     Assert::IsTrue(TextIn(seat.Look()).contains("You have not shown yet"));
     seat.workspace.backup->nodes.clear();
     Assert::IsTrue(ButtonsIn(seat.Look(), "What to write down").empty());

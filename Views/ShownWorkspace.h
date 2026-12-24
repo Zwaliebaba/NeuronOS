@@ -14,6 +14,7 @@
 #include "Views/ShownKeyStep.h"
 #include "Views/ShownPackage.h"
 #include "WorkspaceCore/Machines.h"
+#include "WorkspaceCore/WrittenDown.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -311,9 +312,9 @@ struct ShownWorkspace
   std::optional<ShownResting> resting;       // on the key that was looked at last
   WhatStops waiting;                         // for another approval, because its root key counts no more
   std::vector<ShownState> identityStates;
-  std::vector<ShownState> states;           // of the workspace itself
-  std::optional<ShownBackup> backup;        // nothing until it was asked, and where this device keeps none
-  std::vector<Crypto::Hash256> writtenDown; // the identity and the storage nodes whose numbers you typed back once
+  std::vector<ShownState> states;                      // of the workspace itself
+  std::optional<ShownBackup> backup;                   // nothing until it was asked, and where this device keeps none
+  std::vector<WorkspaceCore::WrittenDown> writtenDown; // the identity and the storage nodes that you typed back once
   std::optional<ShownIntroduction> introduction;
   std::optional<Encoding::RecoveryState> restore;        // where this device came back from a backup (ADR-083)
   std::optional<Encoding::RecoveryKeyState> recoveryKey; // at a home device (ADR-136)

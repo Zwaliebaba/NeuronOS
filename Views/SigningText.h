@@ -49,6 +49,11 @@ struct QuestionText
 /// Opening the recovery key with that root key, and locking it for one. Neither signs anything, and both take the key.
 [[nodiscard]] QuestionText TextOfOpeningRecoveryKey(const Crypto::Hash256& _rootKey) noexcept;
 [[nodiscard]] QuestionText TextOfLockingRecoveryKey(const Crypto::Hash256& _rootKey, const ShownWorkspace& _workspace) noexcept;
+/// The event that makes this machine a device of an identity whose devices are all lost. The identity is the one the root
+/// key let this machine read, since the event names only what it rests on.
+[[nodiscard]] std::optional<QuestionText> TextOfAddingThisMachine(std::span<const std::uint8_t> _event, const Crypto::Hash256& _identity,
+                                                                  const Crypto::Hash256& _rootKey) noexcept;
+
 /// An approval that a root key is to sign.
 [[nodiscard]] std::optional<QuestionText> TextOfApproval(std::span<const std::uint8_t> _approval,
                                                          const ShownWorkspace& _workspace) noexcept;

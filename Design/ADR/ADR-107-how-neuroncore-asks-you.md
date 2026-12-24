@@ -316,8 +316,9 @@ found, from when each backup is, and which device was suspended. A write that is
 - **You type back what you wrote, from the paper.** Only a number that matches is taken as written down. A wrong one is
   said to be wrong, and which of them it is.
 - **What was typed back is remembered in your workspace** (`WorkspaceCore/WrittenDown.h`, key 12), by the name of the
-  identity and of the node's keys, never by the numbers. A node that was installed anew has other keys, so it is asked
-  about again. It is a reminder and nothing rests on it: any device of yours can write it, and what that takes away is a
+  identity, and by the name of the node's keys with its address. A node that was installed anew has other keys, and one
+  that moved has another address, so both are asked about again. Two devices that reach one node by different addresses
+  each want theirs on the paper, and the last one typed back is the one remembered. It is a reminder and nothing rests on it: any device of yours can write it, and what that takes away is a
   warning.
 - **An empty machine asks for both numbers and the address of a node**, and for a second node where you have one. It says
   which node didn't answer, wasn't the one you wrote down, or keeps nothing for that identity.
@@ -325,6 +326,8 @@ found, from when each backup is, and which device was suspended. A write that is
   then notices an old backup, and whoever blocks that node may want just that.
 - **The root keys that can sign are the node's word.** So a refused signature is not blamed on the security key: the page
   says that the node may be at fault. Each node takes its own permission, asked for one after the other.
+- **What is signed is what the question was made from**, and both questions name the identity by the number on the paper.
+  The event that adds the machine names only what it rests on, so there the identity is the one of the permissions.
 - **It can be stopped until the machine is made a device.** What was typed is forgotten then, and a key that is touched
   too late signs for nothing.
 - **What had no key is read again once the recovery key is open.** Until 2026-12-24 a task stayed shut until the runtime

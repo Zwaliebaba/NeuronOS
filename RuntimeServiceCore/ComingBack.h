@@ -53,6 +53,8 @@ public:
   [[nodiscard]] const std::vector<std::uint8_t>& AddDevice() const noexcept;
   /// The root key that signed the permissions. The event names it, so no other one can sign that.
   [[nodiscard]] const Crypto::Hash256& SignedWith() const noexcept;
+  /// The identity that those permissions were for.
+  [[nodiscard]] const Crypto::Hash256& Identity() const noexcept;
   void Become(Encoding::SignedRecord _addDevice) noexcept;
 
   void OnTime() noexcept;
@@ -75,6 +77,7 @@ private:
   std::vector<Crypto::Hash256> m_rootKeys;
   std::vector<std::uint8_t> m_addDevice;
   Crypto::Hash256 m_signedWith{};
+  Crypto::Hash256 m_identity{};
   std::uint32_t m_count = 0;
   bool m_isBegun = false; // the broker may be at it, whatever is shown
   bool m_isAsking = false;

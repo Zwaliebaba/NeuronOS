@@ -112,7 +112,7 @@ struct ConfirmNodeWish
 /// The person typed back the numbers of these: the identity, and storage nodes by the names of their keys.
 struct NumbersCheckedWish
 {
-  std::vector<Crypto::Hash256> things;
+  std::vector<WorkspaceCore::WrittenDown> things;
   bool operator==(const NumbersCheckedWish&) const = default;
 };
 struct StopAddingWish

@@ -434,6 +434,28 @@ std::optional<QuestionText> TextOfKeyEvent(std::span<const std::uint8_t> _event,
   return text;
 }
 
+std::optional<QuestionText> TextOfAddingThisMachine(std::span<const std::uint8_t> _event, const Crypto::Hash256& _identity,
+                                                    const Crypto::Hash256& _rootKey) noexcept
+{
+  const auto event = Encoding::ReadKeyEvent(_event);
+  if (!event || !std::holds_alternative<Encoding::AddDevice>(event->body))
+  {
+    return std::nullopt;
+  }
+  QuestionText text;
+  text.isSigned = true;
+  if (!SayEvent(text, *event, {}, nullptr))
+  {
+    return std::nullopt;
+  }
+  text.title = "Add this machine to your identity?";
+  text.lines.insert(text.lines.begin(),
+                    {{.label = "Of the identity", .text = Encoding::WriteNumberText(Encoding::IdentityNumberOf(_identity))},
+                     {.label = "Compare", .text = "That number has to be the one on your paper."}});
+  text.lines.push_back(KeyLine(_rootKey));
+  return text;
+}
+
 std::optional<QuestionText> TextOfApproval(std::span<const std::uint8_t> _approval, const ShownWorkspace& _workspace) noexcept
 {
   const auto approval = Encoding::ReadApproval(_approval);

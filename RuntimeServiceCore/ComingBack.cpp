@@ -3,6 +3,7 @@
 #include "RuntimeServiceCore/ComingBack.h"
 
 #include "Encoding/Keys.h"
+#include "Encoding/BackupMessages.h"
 
 #include <algorithm>
 #include <utility>
@@ -48,6 +49,11 @@ const Crypto::Hash256& ComingBack::SignedWith() const noexcept
   return m_signedWith;
 }
 
+const Crypto::Hash256& ComingBack::Identity() const noexcept
+{
+  return m_identity;
+}
+
 bool ComingBack::IsStill(std::uint32_t _count) const noexcept
 {
   return _count == m_count && m_shown;
@@ -65,6 +71,7 @@ void ComingBack::Drop() noexcept
   m_rootKeys.clear();
   m_addDevice.clear();
   m_signedWith = {};
+  m_identity = {};
   m_isAsking = false;
   m_atNanoseconds = 0;
 }
@@ -226,6 +233,8 @@ void ComingBack::Read(std::vector<Encoding::NodeShowPermit> _permits, const Cryp
     return;
   }
   m_signedWith = _rootKey;
+  const auto permit = _permits.empty() ? std::unexpected(Encoding::EncodingFault{}) : Encoding::ReadBackupPermit(_permits.front().permit);
+  m_identity = permit ? permit->identity : Crypto::Hash256{};
   m_host.ask(Encoding::AskReadBackup{.permits = std::move(_permits)},
              [this, count = m_count](const Encoding::OwnerAnswer& _answer, const Encoding::BackupResult* _result)
              {

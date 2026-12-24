@@ -1342,7 +1342,8 @@ public:
     desk.Answer(Side::Center, "Let it read");
     desk.Await(Side::Center, "The node holds the record of your identity");
     desk.Press(Side::Center, "Add this machine …");
-    desk.Await(Side::Center, "Add a device to your identity?", ScreenLayer::Request);
+    desk.Await(Side::Center, "Add this machine to your identity?", ScreenLayer::Request);
+    Assert::IsTrue(desk.Sees(Side::Center, identity.front(), ScreenLayer::Request), L"the question doesn't name what is on the paper");
     desk.Answer(Side::Center, "Add it");
 
     // The window opens again as that of a device, which has the lost one's backup.

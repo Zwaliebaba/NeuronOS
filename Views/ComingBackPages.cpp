@@ -83,9 +83,12 @@ constexpr std::string_view NO_IDENTITY_NUMBER =
 
 bool IsWrittenDown(const ShownWorkspace& _workspace) noexcept
 {
-  const auto isThere = [&_workspace](const Crypto::Hash256& _thing) { return std::ranges::contains(_workspace.writtenDown, _thing); };
-  return _workspace.backup && isThere(_workspace.backup->identity) &&
-         std::ranges::all_of(_workspace.backup->nodes, isThere, &ShownNode::node);
+  const auto isThere = [&_workspace](const WorkspaceCore::WrittenDown& _thing)
+  { return std::ranges::contains(_workspace.writtenDown, _thing); };
+  // With the address that this device uses now: one that moved is on the paper where nobody is any more.
+  return _workspace.backup && isThere({.thing = _workspace.backup->identity, .address = {}}) &&
+         std::ranges::all_of(_workspace.backup->nodes,
+                             [&isThere](const ShownNode& _node) { return isThere({.thing = _node.node, .address = _node.address}); });
 }
 
 // ── At a device ──
@@ -141,6 +144,9 @@ std::int32_t WorkspaceView::DrawNumbers(ListMaker& _maker, const ShownWorkspace&
       "over can show false ones, and a false identity number leads you into somebody else’s identity.",
       TEXT);
   say("They are no secret: they let nobody in without a root key. Who finds the paper learns where your storage nodes are.", QUIET);
+  say("Give a storage node an address that stays the same. A router may hand out another one by itself, and then your paper leads nowhere. "
+      "When the address changes, name the node to this device again and write the new one down.",
+      TEXT);
   say("The identity number never changes. A node’s number does when NeuronCore is installed anew on it. Your other devices may have other "
       "storage nodes: each shows its own.",
       QUIET);
@@ -169,7 +175,7 @@ void WorkspaceView::ComparePaper(const ShownBackup& _backup) noexcept
     sayBad("That is a number, but not the one of your identity. Look at your paper, and then at the page again.", identityField);
     return;
   }
-  NumbersCheckedWish wish{.things = {_backup.identity}};
+  NumbersCheckedWish wish{.things = {{.thing = _backup.identity, .address = {}}}};
   for (const ShownNode& node : _backup.nodes)
   {
     const Target addressField{.control = Control::PaperAddressField, .first = node.node};
@@ -190,7 +196,7 @@ void WorkspaceView::ComparePaper(const ShownBackup& _backup) noexcept
       sayBad("That is not the number of that node. It has 20 letters and digits.", numberField);
       return;
     }
-    wish.things.push_back(node.node);
+    wish.things.push_back({.thing = node.node, .address = node.address});
   }
   m_wish = std::move(wish);
   StopTyping();
