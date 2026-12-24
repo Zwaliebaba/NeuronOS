@@ -2,7 +2,8 @@
 //
 // Checking ECDSA on the curve P-256, as FIPS 186-5 section 6.4.2 specifies it, given the digest (ADR-102). It is here
 // for the keys that live in hardware, a TPM and a security key, which sign with it and with little else. Nothing here
-// signs: no key of P-256 is ever made or held in software.
+// signs, and no key of P-256 that signs is ever made or held in software. The numbers that Crypto/P256Agreement.h
+// multiplies a point by are a lock's and sign nothing (ADR-146).
 //
 // This is the primitive. Nothing outside this project and its tests calls it: a signature is checked through
 // Crypto/Signature.h, over the hash of a thing (AGENTS.md R28).

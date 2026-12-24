@@ -83,6 +83,10 @@ template <class Results, class Answer> [[nodiscard]] Results* DoneIn(std::option
     return "Too much was decided about your devices for a new machine to take over in one go.";
   case ServiceDetail::ServesMachines:
     return "This machine stores for others. Stop serving them first.";
+  case ServiceDetail::RecoveryKeyNotOpened:
+    return "That key opens no lock that is here. The recovery key stays locked.";
+  case ServiceDetail::RecoveryKeyShut:
+    return "The recovery key is locked again. Open it first.";
   case ServiceDetail::DeviceIsSuspended:
     return "These are the keys of a device that is suspended. End the suspension instead.";
   case ServiceDetail::DeviceWasRemoved:
@@ -122,7 +126,18 @@ WorkspaceHost::WorkspaceHost(RootKeySigner* _signer) noexcept
        .sayWrong = [this](std::string _words) { SayWrong(std::move(_words)); },
        .sayRefused = [this](const Encoding::OwnerAnswer& _answer) { SayRefused(_answer.outcome, _answer.detail); }}),
     m_reader(m_calls, [this](const Crypto::Hash256& _object) { OnObject(_object); }),
-    m_pinning(m_calls, [this](const Crypto::Hash256&) { m_isOfflineStateNew = true; })
+    m_pinning(m_calls, [this](const Crypto::Hash256&) { m_isOfflineStateNew = true; }),
+    m_recoveryKey({.ask = [this](const Encoding::BackupRequest& _request, OnBackup _then) { AskBackup(_request, std::move(_then)); },
+                   .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
+                   .onChanged = [this] { Gather(); },
+                   .say =
+                     [this](std::string _words, bool _isBad)
+                   {
+                     m_view.Say(std::move(_words), _isBad);
+                     m_isDirty = true;
+                   },
+                   .sayRefused = [this](const Encoding::OwnerAnswer& _answer) { SayRefused(_answer.outcome, _answer.detail); }},
+                  _signer)
 {
 }
 
@@ -156,16 +171,21 @@ void WorkspaceHost::OnScreen(const Moment& _now) noexcept
   }
   AskHowBackupStands();
   AskHowRestoreStands();
+  if (!m_machine.Shown())
+  {
+    m_recoveryKey.Begin();
+  }
 }
 
 void WorkspaceHost::OnScreenGone() noexcept
 {
   m_hasScreen = false;
   m_backupAtNanoseconds = 0;
+  m_recoveryKey.Rest();
   // Nobody can see it any more, so it is not answered.
   m_question.reset();
   m_view.CloseApp();
-  m_app.Follow(std::nullopt, {}, m_lastPicture + 1);
+  m_app.Follow(std::nullopt, {}, {}, m_lastPicture + 1);
 }
 
 void WorkspaceHost::OnScreenCall(std::uint64_t _call, std::span<const std::uint8_t> _record, const Moment& _now) noexcept
@@ -318,6 +338,7 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
   m_pinning.OnTime();
   m_machine.OnTime();
   m_adding.OnTime();
+  m_recoveryKey.OnTime();
   if (m_restoreAtNanoseconds != 0 && m_restoreAtNanoseconds <= _now.monotonicNanoseconds)
   {
     AskHowRestoreStands();
@@ -347,7 +368,7 @@ std::uint64_t WorkspaceHost::NextDeadlineNanoseconds() const noexcept
 {
   std::uint64_t next = std::min(m_reader.NextDeadlineNanoseconds(), m_pinning.NextDeadlineNanoseconds());
   for (const std::uint64_t at : {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds(),
-                                 m_adding.NextNanoseconds(), m_restoreAtNanoseconds})
+                                 m_adding.NextNanoseconds(), m_restoreAtNanoseconds, m_recoveryKey.NextNanoseconds()})
   {
     next = at == 0 ? next : std::min(next, at);
   }
@@ -437,6 +458,10 @@ void WorkspaceHost::AskDevices() noexcept
                 if (const auto* known = _result != nullptr ? std::get_if<Encoding::DevicesKnown>(_result) : nullptr)
                 {
                   m_machine.Forget();
+                  if (m_hasScreen)
+                  {
+                    m_recoveryKey.Begin(); // which root keys count may have changed
+                  }
                   const bool isOther = m_devices != *known;
                   m_devices = *known;
                   ListOnce();
@@ -596,7 +621,8 @@ void WorkspaceHost::GoOnIntroducing() noexcept
         if (confirmed == nullptr)
         {
           SayRefused(_answer.outcome, _answer.detail);
-          *m_introduction = {.asked = m_introduction->asked, .standing = {.stage = NodeAskStage::Ended}};
+          m_introduction->standing = {.stage = NodeAskStage::Ended};
+          m_introduction->isWaiting = false;
         }
         else if (confirmed->verdict == NodeConfirmation::Added)
         {
@@ -613,7 +639,8 @@ void WorkspaceHost::GoOnIntroducing() noexcept
         }
         else
         {
-          *m_introduction = {.asked = m_introduction->asked, .standing = {.stage = NodeAskStage::Ended}};
+          m_introduction->standing = {.stage = NodeAskStage::Ended};
+          m_introduction->isWaiting = false;
           AskHowBackupStands(); // the answer that it was added may be the one that was lost
         }
         Gather();
@@ -1025,8 +1052,8 @@ Views::ShownObject WorkspaceHost::ObjectAsShown(const Crypto::Hash256& _object) 
   {
     if (hosting.object == _object)
     {
-      shown.hostings.push_back(
-        {.host = hosting.host, .expiresAtNanoseconds = hosting.expiresAtNanoseconds, .isByApproval = hosting.approval.has_value()});
+      Views::AddHosting(
+        shown, {.host = hosting.host, .expiresAtNanoseconds = hosting.expiresAtNanoseconds, .isByApproval = hosting.approval.has_value()});
     }
   }
   AddStates(_object, shown.states);
@@ -1040,6 +1067,7 @@ void WorkspaceHost::Gather() noexcept
   shown.machine = m_machine.Shown();
   shown.pairing = m_adding.Shown();
   shown.restore = m_restore;
+  shown.recoveryKey = m_recoveryKey.Shown();
   std::set<Crypto::Hash256> used = m_candidates;
   used.insert(m_foundTasks.begin(), m_foundTasks.end());
   std::map<Crypto::Hash256, ReadContent> wanted;
@@ -1678,6 +1706,17 @@ std::optional<Crypto::Hash256> WorkspaceHost::RootKeyToSignWith() noexcept
   return std::nullopt;
 }
 
+bool WorkspaceHost::HasRootKey(const Crypto::Hash256& _rootKey) noexcept
+{
+  if (m_signer != nullptr && std::ranges::contains(m_signer->Keys(), _rootKey))
+  {
+    return true;
+  }
+  m_view.Say(m_signer != nullptr ? "That root key is not here." : "This takes your security key, and this build can’t use one yet.", true);
+  m_isDirty = true;
+  return false;
+}
+
 void WorkspaceHost::PrepareEvent(const Encoding::KeyEventWish& _wish, Then _onDone) noexcept
 {
   const auto rootKey = RootKeyToSignWith();
@@ -1952,6 +1991,24 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   {
     AskBackup(Encoding::AskBackUpNow{}, finishBackup("A backup begins now."));
   }
+  else if (const auto* open = std::get_if<Views::OpenRecoveryKeyWish>(&_wish))
+  {
+    if (HasRootKey(open->rootKey))
+    {
+      Ask(Views::TextOfOpeningRecoveryKey(open->rootKey), [this, rootKey = open->rootKey] { m_recoveryKey.Open(rootKey); });
+    }
+  }
+  else if (const auto* lock = std::get_if<Views::LockRecoveryKeyWish>(&_wish))
+  {
+    if (HasRootKey(lock->rootKey))
+    {
+      Ask(Views::TextOfLockingRecoveryKey(lock->rootKey, m_shown), [this, rootKey = lock->rootKey] { m_recoveryKey.Lock(rootKey); });
+    }
+  }
+  else if (std::holds_alternative<Views::CloseRecoveryKeyWish>(_wish))
+  {
+    m_recoveryKey.Close();
+  }
   else if (std::holds_alternative<Views::ContinueFromBackupWish>(_wish) && m_restore)
   {
     Ask(Views::TextOfContinuing(*m_restore),
@@ -1975,7 +2032,11 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   }
   else if (const auto* introduce = std::get_if<Views::IntroduceNodeWish>(&_wish))
   {
-    m_introduction = Views::ShownIntroduction{.asked = introduce->asked};
+    m_introduction = Views::ShownIntroduction{.asked = introduce->asked, .nodesBefore = std::nullopt};
+    if (m_shown.backup)
+    {
+      std::ranges::transform(m_shown.backup->nodes, std::back_inserter(m_introduction->nodesBefore.emplace()), &Views::ShownNode::node);
+    }
     m_confirmation.reset();
     ++m_introductionCount;
     GoOnIntroducing();
@@ -2153,7 +2214,7 @@ void WorkspaceHost::Show() noexcept
       picture.workspace = std::move(drawn->list);
     }
   }
-  m_app.Follow(drawn->app, drawn->frame, picture.number);
+  m_app.Follow(drawn->app, drawn->task, drawn->frame, picture.number);
   if (drawn->app && drawn->frameItem)
   {
     std::string name = Views::NamesOf(m_shown, *drawn->app);

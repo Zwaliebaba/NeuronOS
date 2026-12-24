@@ -26,7 +26,8 @@ constexpr std::size_t VIEW_EVENTS_MAX = 256;
 
 } // namespace
 
-void RuntimeCore::OpenView(const Crypto::Hash256& _app, std::int32_t _widthSteps, std::int32_t _heightSteps, const Moment& _now) noexcept
+void RuntimeCore::OpenView(const Crypto::Hash256& _app, const Crypto::Hash256& _task, std::int32_t _widthSteps, std::int32_t _heightSteps,
+                           const Moment& _now) noexcept
 {
   CloseView(_now);
   const auto view = std::ranges::find(m_views, _app, [](const ViewProgram& _view) { return _view.program.app; });
@@ -42,6 +43,7 @@ void RuntimeCore::OpenView(const Crypto::Hash256& _app, std::int32_t _widthSteps
   m_openView = m_lastServing + 1; // it may have ended before the next line
   if (Serving* const serving = ServingOf(StartProgram(view->number, intent, std::move(program))))
   {
+    serving->programTask = _task;
     AddViewEvent(*serving, {.kind = ViewEventKind::Room, .across = _widthSteps, .down = _heightSteps});
   }
   Settle();

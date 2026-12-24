@@ -111,7 +111,7 @@ std::int32_t WorkspaceView::DrawAddDevice(ListMaker& _maker, const ShownWorkspac
     say("A new machine shows that it is no device of yours yet. It becomes one by numbers that you type at both, and a root key.", TEXT);
     ButtonRow row(_maker, MARGIN, y, _width);
     row.Add({.control = Control::OpenPairing}, "Begin", ButtonLook::Main);
-    row.Add({.control = Control::OpenDevices}, "Back");
+    row.Add({.control = Control::OpenDevices, .number = 1}, "Back");
     return row.Below();
   }
   const ShownPairing& pairing = *_workspace.pairing;

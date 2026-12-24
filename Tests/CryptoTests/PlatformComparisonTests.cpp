@@ -10,6 +10,7 @@
 #include "Crypto/FieldElement25519.h"
 #include "Crypto/Keccak.h"
 #include "Crypto/MlKem768.h"
+#include "Crypto/P256Agreement.h"
 #include "Crypto/Sha256.h"
 #include "Crypto/Sha512.h"
 #include "Crypto/X25519.h"
@@ -246,6 +247,48 @@ public:
       changed ^= static_cast<std::uint8_t>(1u << inputs.Below(8));
       Assert::IsFalse(Crypto::VerifyEcdsaP256(publicKey, digest, signature), L"a changed signature was taken");
       Assert::IsFalse(VerifyEcdsaP256OnPlatform(made.publicKey, digest, signature));
+    }
+  }
+
+  // Windows makes the keys, so its public key is held against ours, and both agree. Then Windows is the chip of
+  // ADR-146: it agrees with a blinded point, and what is unblinded has to be what it would have agreed with the point.
+  TEST_METHOD(P256Agreement)
+  {
+    using Number = std::array<std::uint8_t, Crypto::P256_SCALAR_BYTES>;
+    using Point = std::array<std::uint8_t, Crypto::P256_POINT_BYTES>;
+    RandomInputs inputs;
+    for (int round = 0; round < SLOW_ROUND_COUNT; ++round)
+    {
+      const PlatformP256Key mine = MakeP256KeyOnPlatform();
+      const PlatformP256Key peer = MakeP256KeyOnPlatform();
+      Number myScalar{};
+      std::ranges::copy(mine.privateKey, myScalar.begin());
+      Point myPublicKey{};
+      Assert::IsTrue(Crypto::P256PublicKey(myScalar, myPublicKey), L"a private key of Windows's was refused");
+      Assert::IsTrue(myPublicKey[0] == 0x04 && std::ranges::equal(std::span(myPublicKey).subspan(1), mine.publicKey),
+                     L"another public key");
+
+      Point peerPublicKey{0x04};
+      std::ranges::copy(peer.publicKey, peerPublicKey.begin() + 1);
+      const Bytes theirs = P256AgreeOnPlatform(mine, peer.publicKey);
+      Crypto::SecretBytes<Crypto::P256_SHARED_BYTES> shared;
+      Assert::IsTrue(Crypto::P256Agree(myScalar, peerPublicKey, shared), L"a public key of Windows's was refused");
+      Assert::IsTrue(std::ranges::equal(shared.View(), theirs), L"another secret");
+
+      Number blinding = inputs.DrawArray<Crypto::P256_SCALAR_BYTES>();
+      while (!Crypto::IsP256Scalar(blinding))
+      {
+        blinding = inputs.DrawArray<Crypto::P256_SCALAR_BYTES>();
+      }
+      Point blinded{};
+      Assert::IsTrue(Crypto::P256Blind(peerPublicKey, blinding, blinded));
+      const Bytes blindedTheirs = P256AgreeOnPlatform(mine, std::span(blinded).subspan(1));
+      Number blindedShared{};
+      std::ranges::copy(blindedTheirs, blindedShared.begin());
+      Crypto::SecretBytes<Crypto::P256_SHARED_BYTES> unblinded;
+      Assert::IsTrue(Crypto::P256Unblind(blindedShared, blinding, unblinded),
+                     inputs.Describe(L"an answer of Windows's was refused").c_str());
+      Assert::IsTrue(std::ranges::equal(unblinded.View(), theirs), inputs.Describe(L"another secret after unblinding").c_str());
     }
   }
 

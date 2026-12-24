@@ -71,7 +71,8 @@ struct AskJoinState
 
 /// On a machine that is no device and serves nobody: make new keys for this machine and keep them in place of the old
 /// ones. It is the way on for a machine whose keys are a suspended or a removed device's, which no device adds again.
-/// Its broker starts again once they are kept, and to whoever was told the old keys this is another machine.
+/// Its broker starts again once they are kept, and to whoever was told the old keys this is another machine. An asking
+/// to join whose second number was not right yet ends with it.
 struct AskNewKeys
 {
   bool operator==(const AskNewKeys&) const = default;
@@ -95,16 +96,16 @@ enum class CodeVerdict : std::uint8_t
   Ended = 4     // too many wrong codes, too late, or no pairing is open: a new one has to be opened
 };
 
-/// The keys that a matching code admits, for the screen to show by name and to put into the event that adds the device.
 /// What the log of the device that was asked says of the keys of the machine that asks.
 enum class KeysStanding : std::uint8_t
 {
   New = 1,       // no device it knows has them
-  Yours = 2,     // an accepted device has exactly these keys: a root key signed for them already
+  Yours = 2,     // an accepted device has these signing keys: a root key signed for them already
   Suspended = 3, // a device that is suspended, or that this device was told is, has its signing or its unwrapping keys
   Removed = 4    // a device that was removed has them
 };
 
+/// The keys that a matching code admits, for the screen to show by name and to put into the event that adds the device.
 struct AdmittedKeys
 {
   KeyGroup signingKeys;
@@ -114,8 +115,9 @@ struct AdmittedKeys
   /// The device of this identity that has these keys already, where there is one, and below how it stands. Accepted: a
   /// root key signed for them in an earlier pairing that ended before the machine took the log. Then nothing is to be
   /// signed again, and the second number is all the machine waits for. Suspended or removed: this is no new machine,
-  /// and the person is told which device it is. No event that adds it again is prepared (BrokerCore/IdentityDesk.cpp):
-  /// a suspension ends by a lift, and a removed device's machine comes back with new keys (AskNewKeys).
+  /// and the person is told which device it is. In no case is an event prepared that adds the keys a second time
+  /// (BrokerCore/IdentityDesk.cpp): a suspension ends by a lift, and a removed device's machine comes back with new
+  /// keys (AskNewKeys).
   std::optional<Crypto::Hash256> device;
   KeysStanding standing = KeysStanding::New;
 

@@ -43,6 +43,19 @@ constexpr std::string_view DIGITS = "0123456789abcdef";
 
 } // namespace
 
+void AddHosting(ShownObject& _outObject, const ShownHosting& _hosting) noexcept
+{
+  const auto known = std::ranges::find(_outObject.hostings, _hosting.host, &ShownHosting::host);
+  if (known == _outObject.hostings.end())
+  {
+    _outObject.hostings.push_back(_hosting);
+  }
+  else if (known->expiresAtNanoseconds < _hosting.expiresAtNanoseconds)
+  {
+    *known = _hosting;
+  }
+}
+
 const ShownTask* FindTask(const ShownWorkspace& _workspace, const Crypto::Hash256& _task) noexcept
 {
   const auto found = std::ranges::find(_workspace.tasks, _task, &ShownTask::task);
