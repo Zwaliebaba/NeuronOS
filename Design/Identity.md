@@ -81,7 +81,8 @@ You (person)            identifier = hash of the inception event
   reaches through its port ([Platform.md](Platform.md#the-platform-contract)): one that signs, and
   one that unwraps the object keys wrapped for the device
   ([Objects.md](Objects.md#encryption-and-keys)). Neither is ever exported, and each can only be
-  used while the device is unlocked. In the prototype software keys stand in; that tests the
+  used while the device is unlocked. What unlocks a device, and what a locked one still does, is
+  designed in [ADR-144](ADR/ADR-144-unlocking-a-device.md) and not built. In the prototype software keys stand in; that tests the
   software path only, not physical custody. The person's log delegates to the device: "this key
   acts for me". A device is one installation of NeuronCore, under one account on one machine
   ([Platform.md](Platform.md#what-neuroncore-is-on-a-machine)).
@@ -617,21 +618,22 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   [ADR-103](ADR/ADR-103-how-a-p-256-key-and-signature-are-written.md)). So is what a security
   key's signature carries ([ADR-104](ADR/ADR-104-what-a-security-key-signs.md)), which no real key
   has signed yet. Still open there: the list of algorithms the first key-event log accepts.
-- **Working keys.** How long one lives, and what a device does with the old one.
+- **Working keys.** How long one lives, and what a device does with the old one. Unlocking a device
+  is no reason for a new one ([ADR-144](ADR/ADR-144-unlocking-a-device.md)).
 - **Leaving a contested identity without the fallback key.** The switch ends a contest ([Concurrent
   identity events](#concurrent-identity-events), rule 6). Without that key a contested identity
   stays contested. Which pairs of events count as contradictory is in
   [ADR-032](ADR/ADR-032-the-rules-for-authority-and-commitment.md).
-- **Security-key profile.** Which authenticators are supported, through which interface a root key is
-  asked to sign (WebAuthn or raw CTAP; the format is the same,
-  [ADR-104](ADR/ADR-104-what-a-security-key-signs.md)), which name its keys are made for, and how the recovery secret is derived (the CTAP
-  `hmac-secret` extension or WebAuthn PRF). That it comes from the security key, and not from a code on
-  paper, is decided *(owner, 2026-12-23)*. These depend on the hardware and are checked on each
-  supported combination. Two things to hold to when it is taken up. The recovery secret must be
-  the one a security key gives only after its PIN: `hmac-secret` has a second one that it gives
-  without, and with that one a found security key and a copy of the backup would be enough to read
-  everything. And a security key has no display: it signs the event that the device it is plugged
-  into shows you, which rests on that device's platform being honest
+- **Security-key profile.** Which authenticators are supported, which name its keys are made for,
+  and how the recovery secret is derived (the CTAP `hmac-secret` extension or WebAuthn PRF). That it
+  comes from the security key, and not from a code on paper, is decided *(owner, 2026-12-23)*. So is
+  that the port asks through Windows's WebAuthn *(owner, 2026-12-24;
+  [ADR-145](ADR/ADR-145-reaching-a-security-key-through-windows.md))*. The rest depends on the
+  hardware and is checked on each supported combination. Two things to hold to when it is taken up.
+  The recovery secret must be the one a security key gives only after its PIN: `hmac-secret` has a
+  second one that it gives without, and with that one a found security key and a copy of the backup
+  would be enough to read everything. And a security key has no display: it signs the event that the
+  device it is plugged into shows you, which rests on that device's platform being honest
   ([Platform.md](Platform.md#what-is-trusted)).
 - **Finding your devices** — see *Networking* in [Vision.md](Vision.md#open-topics). The session between
   them is [ADR-052](ADR/ADR-052-datagrams-and-the-session.md) and

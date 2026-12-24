@@ -91,6 +91,16 @@ RuntimeProgram::RuntimeProgram(Platform::Port& _port, const RuntimeSettings& _se
 {
 }
 
+WorkspaceHost& RuntimeProgram::Workspace() noexcept
+{
+  return m_workspace;
+}
+
+const RuntimeCore& RuntimeProgram::Core() const noexcept
+{
+  return m_core;
+}
+
 Moment RuntimeProgram::Now() const noexcept
 {
   return {.monotonicNanoseconds = m_port.MonotonicNanoseconds(), .wallNanoseconds = m_port.WallClockNanoseconds()};
@@ -186,6 +196,7 @@ Platform::NextTurn RuntimeProgram::Start() noexcept
     }
   }
   m_core.Start(Now());
+  m_workspace.Start(Now());
   if (m_links.contains({Neighbor::Screen, 0}))
   {
     m_workspace.OnScreen(Now());
@@ -433,6 +444,14 @@ bool RuntimeProgram::CarryOutputs() noexcept
     }
     m_workspace.OnKeptIntents(m_core.KeptIntents());
     m_workspace.OnAppsWithViews(m_core.AppsWithViews());
+    if (const auto latencies = m_core.TakeMeasuredLatencies(); !latencies.empty())
+    {
+      m_workspace.OnMeasuredLatencies(latencies, Now());
+    }
+    if (auto knowledge = m_workspace.TakePlacementKnowledge())
+    {
+      m_core.SetPlacementKnowledge(*std::move(knowledge));
+    }
     std::ranges::move(m_workspace.TakeOutputs(), std::back_inserter(outputs));
     wasAny = CarryOutViews(); // the core does it in the next round
   }

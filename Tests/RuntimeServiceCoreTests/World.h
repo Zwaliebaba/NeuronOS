@@ -14,6 +14,7 @@
 #include "Encoding/Change.h"
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
+#include "Encoding/OwnerRequest.h"
 #include "Encoding/RuntimeBrokerCalls.h"
 #include "Encoding/RuntimeInstanceCalls.h"
 #include "Encoding/RuntimePlacementCalls.h"
@@ -379,7 +380,8 @@ public:
   bool isLinkUp = true;
   bool placementRulesAllOut = false;                                          // it answers that no host may be given the work
   Encoding::TaskSensitivity sensitivity = Encoding::TaskSensitivity::Unknown; // what the broker says of every task
-  std::vector<Encoding::WorkNeeds> askedNeeds;                                // of every ranking asked for, in order
+  std::vector<Encoding::RankHosts> askedRankings;                             // every one asked for, in order
+  std::optional<Encoding::DevicesKnown> devices;                              // yours, for whoever reads the workspace; none asks again
   std::uint64_t sendCount = 0;                                                // of the calls the broker was asked to send, over all runs
   std::set<std::uint64_t> lostReplies;           // which of them arrive and are served, while their answer never comes back
   std::set<std::uint64_t> downSends;             // which of them find no way to the other machine
@@ -433,6 +435,11 @@ public:
   Crypto::Hash256 Publish(const AppToPublish& _app, std::vector<Crypto::Hash256> _follows = {});
   Crypto::Hash256 PublishContents(const std::vector<std::vector<std::uint8_t>>& _contents, std::vector<Crypto::Hash256> _follows = {},
                                   std::uint32_t _contentVersion = Encoding::APP_CONTENT_VERSION);
+  /// Puts an object into the store as another device made it.
+  void AddObject(const Creation& _creation, std::uint8_t _component = 0) noexcept;
+  /// A version of an object that no app wrote, over its heads. Answers with the change's name.
+  Crypto::Hash256 WriteObject(const Crypto::Hash256& _object, std::span<const std::uint8_t> _content, std::uint32_t _contentVersion = 1);
+
   /// Takes every publication away, as if none had been made.
   void Unpublish() noexcept;
 
@@ -458,7 +465,9 @@ public:
   [[nodiscard]] std::int64_t CounterValue(const Crypto::Hash256& _object) const noexcept;
 
 private:
-  void AddObject(const Creation& _creation, std::uint8_t _component = 0) noexcept;
+  Crypto::Hash256 CommitContents(const Crypto::Hash256& _object, std::uint32_t _objectType,
+                                 const std::vector<std::vector<std::uint8_t>>& _contents, std::vector<Crypto::Hash256> _follows,
+                                 std::uint32_t _contentVersion);
   [[nodiscard]] std::vector<std::uint8_t> ServeStore(const Encoding::RuntimeToStore& _request) noexcept;
   [[nodiscard]] std::optional<std::vector<std::uint8_t>> ServeBroker(const Encoding::RuntimeToBroker& _request) noexcept;
   [[nodiscard]] Encoding::RuntimeToBrokerAnswer Commit(const Encoding::CommitVersion& _commit) noexcept;

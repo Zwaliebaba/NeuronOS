@@ -64,6 +64,11 @@ public:
   /// The person opens an app in a task.
   void OpenView(const Crypto::Hash256& _app, const Crypto::Hash256& _task);
 
+  /// The core that runs now.
+  [[nodiscard]] RuntimeServiceCore::RuntimeCore& Core() noexcept
+  {
+    return *m_core;
+  }
   [[nodiscard]] std::uint64_t NowNanoseconds() const noexcept
   {
     return m_now;
