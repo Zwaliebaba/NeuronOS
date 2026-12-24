@@ -1708,10 +1708,10 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   }
   else if (const auto* introduce = std::get_if<Views::IntroduceNodeWish>(&_wish))
   {
-    m_introduction = Views::ShownIntroduction{.asked = introduce->asked, .nodesBefore = {}};
+    m_introduction = Views::ShownIntroduction{.asked = introduce->asked, .nodesBefore = std::nullopt};
     if (m_shown.backup)
     {
-      std::ranges::transform(m_shown.backup->nodes, std::back_inserter(m_introduction->nodesBefore), &Views::ShownNode::node);
+      std::ranges::transform(m_shown.backup->nodes, std::back_inserter(m_introduction->nodesBefore.emplace()), &Views::ShownNode::node);
     }
     m_confirmation.reset();
     ++m_introductionCount;

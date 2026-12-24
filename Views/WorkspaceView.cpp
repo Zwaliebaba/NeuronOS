@@ -979,8 +979,8 @@ std::int32_t WorkspaceView::DrawAddNode(ListMaker& _maker, const ShownWorkspace&
                                               [&](const ShownNode& _node)
                                               {
                                                 return _node.address == introduction->asked.address &&
-                                                       _node.role == introduction->asked.use &&
-                                                       !std::ranges::contains(introduction->nodesBefore, _node.node);
+                                                       _node.role == introduction->asked.use && introduction->nodesBefore &&
+                                                       !std::ranges::contains(*introduction->nodesBefore, _node.node);
                                               });
     if (isOnList)
     {

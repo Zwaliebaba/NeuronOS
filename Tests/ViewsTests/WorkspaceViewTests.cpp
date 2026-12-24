@@ -386,7 +386,7 @@ public:
     const Encoding::AskIntroduceNode asked{.address = address, .number = 12'345'678, .use = Encoding::NodeRole::Checkpoint};
     Assert::IsTrue(seat.Wanted<Views::IntroduceNodeWish>().asked == asked);
 
-    seat.workspace.introduction = Views::ShownIntroduction{.asked = asked, .nodesBefore = {}};
+    seat.workspace.introduction = Views::ShownIntroduction{.asked = asked, .nodesBefore = std::vector<Crypto::Hash256>{}};
     Assert::IsTrue(TextIn(seat.Look()).contains("Asking 10.0.0.3:4300"));
     seat.workspace.introduction->isWaiting = true;
     Assert::IsTrue(TextIn(seat.Look()).contains("The number is right") && ButtonsIn(seat.Look(), "Stop").empty());
@@ -409,7 +409,7 @@ public:
     seat.workspace.introduction->standing = {.stage = Encoding::NodeAskStage::Ended};
     seat.workspace.backup = Views::ShownBackup{.nodes = {{.node = Named(90), .role = asked.use, .address = asked.address}}};
     Assert::IsTrue(TextIn(seat.Look()).contains("is on your list"));
-    seat.workspace.introduction->nodesBefore = {Named(90)};
+    seat.workspace.introduction->nodesBefore = std::vector{Named(90)};
     Assert::IsTrue(TextIn(seat.Look()).contains("It was not added"));
     seat.workspace.introduction->standing = {.stage = Encoding::NodeAskStage::Asking};
     seat.Press("Stop");
@@ -571,6 +571,7 @@ public:
     seat.Press("Your devices");
     seat.Press("Add a device");
     static_cast<void>(seat.Wanted<Views::OpenPairingWish>());
+    Assert::AreEqual(std::size_t{1}, ButtonsIn(seat.Look(), "Back").size(), L"there is a page before the broker answers");
     seat.workspace.pairing = Views::ShownPairing{.number = 98'765'432, .admitted = {}};
     Assert::IsTrue(TextIn(seat.Look()).contains("9876 5432"));
     // Going back to it opens no other one: the number would be a new one.

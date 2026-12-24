@@ -194,8 +194,11 @@ warns where there is none: with that key alone, your work can't be opened after 
 - **A lock that another device brought isn't called good.** Nobody signs a lock, so whether it opens shows only here, when
   it is opened. Where more than one stands for a root key, they are tried one after another.
 - **The secret of a lock comes from what signs with a root key** (`RootKeySigner`), which also draws the salt of a new one.
-  The runtime wipes its copy once it was sent. In the product nothing gives one yet (P36). With test keys the page says
-  that the lock is a stand-in and protects nothing.
+  The desk wipes its own copy once it was sent, but nobody wipes those in the record, in the call and in the channel.
+  So this road is for stand-ins alone, and with test keys the page says that the lock protects nothing. In the product
+  nothing gives a secret yet. A security key's goes from what asks the key to the broker, never through the runtime
+  ([ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md)). Each lock that is tried then costs a PIN and a touch, so
+  the page will have to say before each further one that the last didn't open, and which device brought the next.
 
 ### A device that came back from a backup
 
