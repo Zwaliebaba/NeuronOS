@@ -32,7 +32,12 @@ using Crypto::Hash256;
 using Encoding::ChangeVerdict;
 
 constexpr std::uint8_t KEY_BYTE = 5;
-const Bytes TITLE{1};
+
+/// The key that every test writes at.
+[[nodiscard]] Bytes Title()
+{
+  return {1};
+}
 
 [[nodiscard]] Hash256 Filled(std::uint8_t _byte)
 {
@@ -47,11 +52,11 @@ class Desk
 public:
   Desk()
   {
-    std::ranges::fill(key.Fill(), KEY_BYTE);
-    creation = *Encoding::WriteChange(
+    std::ranges::fill(m_key.Fill(), KEY_BYTE);
+    m_creation = *Encoding::WriteChange(
       ChangeOf(Encoding::CreateObject{.mode = Encoding::MergeMode{}, .objectType = 7, .owningTask = {}, .binding = {}}));
-    object = Crypto::HashOf(Crypto::HashKind::Change, creation);
-    reader.Open(object, RuntimeServiceCore::ReadContent::Yes);
+    m_object = Crypto::HashOf(Crypto::HashKind::Change, m_creation);
+    m_reader.Open(m_object, RuntimeServiceCore::ReadContent::Yes);
     Run();
   }
 
@@ -59,36 +64,42 @@ public:
   Hash256 Put(std::uint8_t _value)
   {
     WorkspaceCore::Edit edit;
-    edit.Put(TITLE, {_value});
-    const auto written = reader.DocumentOf(object)->Write(edit);
-    const Bytes chunk = *RuntimeServiceCore::SealContent(key, Filled(3), Filled(1), written->content);
+    edit.Put(Title(), {_value});
+    const auto written = m_reader.DocumentOf(m_object)->Write(edit);
+    const auto sealed = RuntimeServiceCore::SealContent(m_key, Filled(3), Filled(1), written->content);
+    if (!sealed)
+    {
+      Assert::Fail(L"the content was not sealed");
+      return {};
+    }
+    const Bytes& chunk = *sealed;
     const Hash256 address = Crypto::HashOf(Crypto::HashKind::Chunk, chunk);
-    chunks[address] = chunk;
-    ++number;
-    Bytes manifest = *Encoding::WriteManifest({.object = object,
+    m_chunks[address] = chunk;
+    ++m_number;
+    Bytes manifest = *Encoding::WriteManifest({.object = m_object,
                                                .device = Filled(1),
-                                               .number = number,
+                                               .number = m_number,
                                                .objectType = 7,
                                                .contentVersion = 1,
                                                .chunks = {{.address = address, .epoch = Filled(3), .writer = Filled(1)}}});
     Bytes change = *Encoding::WriteChange(ChangeOf(Encoding::WriteObject{
-      .object = object, .follows = written->follows, .manifest = Crypto::HashOf(Crypto::HashKind::Manifest, manifest)}));
+      .object = m_object, .follows = written->follows, .manifest = Crypto::HashOf(Crypto::HashKind::Manifest, manifest)}));
     const Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, change);
-    versions.push_back({.change = std::move(change), .manifest = std::move(manifest)});
+    m_versions.push_back({.change = std::move(change), .manifest = std::move(manifest)});
     return name;
   }
 
   void Look()
   {
-    reader.OnObjectChanged(object);
-    reader.OnViewChanged();
+    m_reader.OnObjectChanged(m_object);
+    m_reader.OnViewChanged();
     Run();
   }
 
   [[nodiscard]] std::vector<Bytes> Titles() const
   {
     std::vector<Bytes> titles;
-    for (const Merge::ValueView value : reader.DocumentOf(object)->ValuesAt(TITLE))
+    for (const Merge::ValueView value : m_reader.DocumentOf(m_object)->ValuesAt(Title()))
     {
       titles.emplace_back(value.begin(), value.end());
     }
@@ -101,7 +112,7 @@ private:
   [[nodiscard]] Encoding::Change ChangeOf(decltype(Encoding::Change::body) _body) const
   {
     return {.signer = {.device = Filled(1), .certificate = Filled(2)},
-            .place = {.number = number + 1, .previous = number == 0 ? Hash256{} : Filled(4)},
+            .place = {.number = m_number + 1, .previous = m_number == 0 ? Hash256{} : Filled(4)},
             .position = {},
             .delegation = {},
             .intent = {},
@@ -110,12 +121,12 @@ private:
 
   void Run()
   {
-    for (auto outputs = calls.TakeOutputs(); !outputs.empty(); outputs = calls.TakeOutputs())
+    for (auto outputs = m_calls.TakeOutputs(); !outputs.empty(); outputs = m_calls.TakeOutputs())
     {
       for (const RuntimeServiceCore::Output& output : outputs)
       {
         const auto& call = std::get<RuntimeServiceCore::OutgoingCall>(output);
-        calls.OnAnswer(call.tag, call.to == RuntimeServiceCore::Neighbor::Store ? FromStore(call.record) : FromBroker(call.record));
+        m_calls.OnAnswer(call.tag, call.to == RuntimeServiceCore::Neighbor::Store ? FromStore(call.record) : FromBroker(call.record));
       }
     }
   }
@@ -126,16 +137,16 @@ private:
     Encoding::RuntimeToStoreAnswer answer{.outcome = PCode::Outcome::Done, .detail = 0, .results = {}};
     if (const auto* read = std::get_if<Encoding::ReadChanges>(&*request))
     {
-      answer.results =
-        Encoding::ChangesRead{.versions = {versions.begin() + static_cast<std::ptrdiff_t>(read->start), versions.end()}, .isLast = true};
+      answer.results = Encoding::ChangesRead{.versions = {m_versions.begin() + static_cast<std::ptrdiff_t>(read->start), m_versions.end()},
+                                             .isLast = true};
     }
     else if (const auto* item = std::get_if<Encoding::ReadItem>(&*request))
     {
-      answer.results = Encoding::ItemRead{chunks.at(item->name)};
+      answer.results = Encoding::ItemRead{m_chunks.at(item->name)};
     }
     else
     {
-      answer.results = Encoding::ObjectRead{.creation = creation, .heads = {object}, .changeCount = versions.size()};
+      answer.results = Encoding::ObjectRead{.creation = m_creation, .heads = {m_object}, .changeCount = m_versions.size()};
     }
     return *Encoding::WriteRuntimeToStoreAnswer(answer);
   }
@@ -163,14 +174,14 @@ private:
     return *Encoding::WriteRuntimeToBrokerAnswer(answer);
   }
 
-  RuntimeServiceCore::CallBook calls;
-  RuntimeServiceCore::ObjectReader reader{calls, [](const Hash256&) {}};
-  RuntimeServiceCore::EpochKey key;
-  Bytes creation;
-  Hash256 object{};
-  std::uint64_t number = 0;
-  std::vector<Encoding::StoredVersion> versions;
-  std::map<Hash256, Bytes> chunks;
+  RuntimeServiceCore::CallBook m_calls;
+  RuntimeServiceCore::ObjectReader m_reader{m_calls, [](const Hash256&) {}};
+  RuntimeServiceCore::EpochKey m_key;
+  Bytes m_creation;
+  Hash256 m_object{};
+  std::uint64_t m_number = 0;
+  std::vector<Encoding::StoredVersion> m_versions;
+  std::map<Hash256, Bytes> m_chunks;
 };
 
 } // namespace
