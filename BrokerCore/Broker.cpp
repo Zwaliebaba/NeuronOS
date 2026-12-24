@@ -73,6 +73,7 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
     backup(parts),
     restoring(parts),
     recoveryKey(parts),
+    introduction(parts, backup),
     lifts(parts,
           [this](Encoding::SignedRecord&& _event, LiftCarrier::OnDone&& _onDone)
           {
@@ -95,8 +96,19 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
   // First of all: a store that was started knows of no heir, and would show a removed device's last write as a head.
   // It does not know either which device it is on (ADR-117).
   StateHeirs(parts);
-  door.SetPairingDesk([this](std::span<const std::uint8_t> _body, std::uint64_t, OwnerDoor::OnAnswer&& _onAnswer)
-                      { pairing.Serve(_body, std::move(_onAnswer)); });
+  door.SetPairingDesk(
+    [this](std::span<const std::uint8_t> _body, std::uint64_t, OwnerDoor::OnAnswer&& _onAnswer)
+    {
+      // A device opens a pairing for a join or asks a storage node to store for it, never both at once (ADR-131).
+      introduction.Turn();
+      const auto request = Encoding::ReadPairingRequest(_body);
+      if (request && std::holds_alternative<Encoding::AskOpenPairing>(*request) && introduction.IsUnderWay())
+      {
+        _onAnswer({.outcome = PCode::Outcome::Busy, .detail = 0, .body = {}});
+        return;
+      }
+      pairing.Serve(_body, std::move(_onAnswer));
+    });
   door.SetBackupDesk(
     [this](std::span<const std::uint8_t> _body, std::uint64_t, OwnerDoor::OnAnswer&& _onAnswer)
     {
@@ -110,6 +122,17 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
       if (request && RecoveryKey::IsAskedHere(*request))
       {
         recoveryKey.Serve(*request, std::move(_onAnswer));
+        return;
+      }
+      if (request && DeviceIntroduction::IsAskedHere(*request))
+      {
+        pairing.Turn();
+        if (std::holds_alternative<Encoding::AskIntroduceNode>(*request) && pairing.IsOpen())
+        {
+          _onAnswer({.outcome = PCode::Outcome::Busy, .detail = 0, .body = {}});
+          return;
+        }
+        introduction.Serve(*request, std::move(_onAnswer));
         return;
       }
       backup.Serve(_body, std::move(_onAnswer));
@@ -485,6 +508,7 @@ Platform::NextTurn Broker::EndTurn() noexcept
     }
     m_joining->joiner.Turn();
     m_joining->node.Turn();
+    m_joining->Turn();
     if (m_joining->HasEnded() && !m_store->IsClosed())
     {
       m_exitStatus = EXIT_RENEWED;
@@ -501,6 +525,7 @@ Platform::NextTurn Broker::EndTurn() noexcept
     m_service->backup.Turn();
     m_service->restoring.Turn();
     m_service->recoveryKey.Turn();
+    m_service->introduction.Turn();
     m_service->epochs.Turn();
     m_service->lifts.Turn();
     Maintain();
@@ -822,14 +847,14 @@ std::uint64_t Broker::NextWakeNanoseconds() noexcept
       {next, isDue ? 0 : next, m_service->sessions.NextWakeNanoseconds(), m_service->watch.NextWakeNanoseconds(),
        m_service->pairing.NextWakeNanoseconds(), m_service->lifts.NextWakeNanoseconds(), m_service->backup.NextWakeNanoseconds(),
        m_service->restoring.NextWakeNanoseconds(), m_service->recoveryKey.NextWakeNanoseconds(), m_service->epochs.NextWakeNanoseconds(),
-       m_service->tasks.NextWakeNanoseconds(), m_nextMaintenanceNanoseconds,
+       m_service->introduction.NextWakeNanoseconds(), m_service->tasks.NextWakeNanoseconds(), m_nextMaintenanceNanoseconds,
        m_service->sessions.HasAddressesToKeep() && !m_isKeepingAddresses && !m_service->identity->isReadOnly ? m_nextAddressesNanoseconds
                                                                                                              : UINT64_MAX});
   }
   if (m_joining)
   {
-    next = std::min(
-      {next, m_joining->sessions.NextWakeNanoseconds(), m_joining->joiner.NextWakeNanoseconds(), m_joining->node.NextWakeNanoseconds()});
+    next = std::min({next, m_joining->sessions.NextWakeNanoseconds(), m_joining->joiner.NextWakeNanoseconds(),
+                     m_joining->node.NextWakeNanoseconds(), m_joining->NextWakeNanoseconds()});
   }
   return next;
 }

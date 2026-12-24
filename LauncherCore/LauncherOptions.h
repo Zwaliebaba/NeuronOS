@@ -35,8 +35,7 @@ struct LauncherOptions
 /// The options, or what is wrong with them in words for the person.
 [[nodiscard]] std::expected<LauncherOptions, std::string_view> ReadLauncherOptions(std::string_view _commandLine) noexcept;
 
-/// An address and a UDP port number as people write them: `192.0.2.1:4100`, or `[2001:db8::1]:4100` (RFC 4291, section
-/// 2.2, form 1 and 2). Decimal numbers have no leading zeros, and port number zero is refused.
+/// As Encoding/AddressText.h reads it.
 [[nodiscard]] std::optional<Encoding::NetworkAddress> ReadNetworkAddress(std::string_view _text) noexcept;
 
 } // namespace Neuron::LauncherCore

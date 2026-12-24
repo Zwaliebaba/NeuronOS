@@ -505,9 +505,11 @@ to get everything back, **provided the backup can be shown to be current**:
    capability tokens, no external effects. An old backup can describe devices or a root
    key you have since removed, and acting on it automatically would bring them back.
 
-What you lose is whatever never reached the backup. You need to know, without any device, where
-your backup and your checkpoint are kept and how to reach them: the address and the key of each
-storage node.
+What you lose is whatever never reached the backup. You need to have, without any device, what you
+once wrote down *(owner's decision, 2026-12-24)*: **one number for your identity**, 25 characters,
+and for each of the two storage nodes **its address and a number**, 20 characters. The numbers are
+no secret and let nobody in. They show that what answers is your node, and that the identity it
+holds is yours ([ADR-131](ADR/ADR-131-introducing-a-storage-node.md)).
 
 ### A disclosed recovery key
 

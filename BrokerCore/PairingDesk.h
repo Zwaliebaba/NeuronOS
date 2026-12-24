@@ -31,6 +31,20 @@
 namespace Neuron::BrokerCore
 {
 
+/// The device that a log names with a machine's keys, and how it stands.
+struct KeysOwner
+{
+  Crypto::Hash256 device{};
+  Encoding::KeysStanding standing = Encoding::KeysStanding::New;
+};
+
+/// What a log says of a machine's keys before anybody signs for them. An accepted device with exactly these keys comes
+/// first: a root key signed for them already. Then a suspended device, then a removed one, and for those one group of
+/// keys is enough, because a machine that comes back with its signing keys and other unwrapping keys is still that
+/// machine. Nothing when no device has them, or when the event that added it was dropped as spent (ADR-033).
+[[nodiscard]] std::optional<KeysOwner> OwnerOfKeys(const KeyLog& _log, const Encoding::KeyGroup& _signingKeys,
+                                                   const Encoding::KeyGroup& _unwrappingKeys) noexcept;
+
 class PairingDesk
 {
 public:
@@ -48,6 +62,9 @@ public:
   /// A pairing message from the peer of that name. The answer is given once, at once or when the store has answered.
   void Receive(const Crypto::Hash256& _joiner, Encoding::PeerRequest&& _request, OnReceived&& _onReceived) noexcept;
 
+  /// Whether the person has a pairing open here. A device opens one or asks a storage node to store for it, never both
+  /// at once (ADR-131).
+  [[nodiscard]] bool IsOpen() const noexcept;
   /// Ends a pairing whose time is up.
   void Turn() noexcept;
   [[nodiscard]] std::uint64_t NextWakeNanoseconds() const noexcept;
@@ -72,8 +89,8 @@ private:
   void Fetch(Open& _pairing, const Crypto::Hash256& _joiner, const Encoding::PairingFetch& _fetch, OnReceived&& _onReceived) noexcept;
   [[nodiscard]] Encoding::PairingResult TypeCode(Open& _pairing, std::uint32_t _code) noexcept;
   [[nodiscard]] Encoding::PairingResult OpenOne() noexcept;
-  /// Whether an event that counts adds a device with exactly the keys that were admitted, and that device is yours.
-  [[nodiscard]] bool IsAdded(const PairingOpening& _opening) const noexcept;
+  /// The device that an event that counts adds with exactly the keys that were admitted, where it is accepted.
+  [[nodiscard]] std::optional<Crypto::Hash256> AddedAs(const PairingOpening& _opening) const noexcept;
   [[nodiscard]] std::optional<Crypto::Hash256> Identity() const noexcept;
   /// Whether this device may approve a pairing as the log stands now: yours, not suspended, and somebody sits at it.
   [[nodiscard]] bool MayApprove() const noexcept;
