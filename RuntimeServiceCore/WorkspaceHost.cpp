@@ -2315,25 +2315,13 @@ void WorkspaceHost::ApproveFirst(const Views::ApproveFirstWish& _wish) noexcept
   {
     return; // another key is looked at by now
   }
-  // Longer than what rests on the key that goes: a decision goes by the approval that lasts longest, and that must be
-  // the new one. None that there is may outlast a new one.
-  const auto endOf = [now = static_cast<std::uint64_t>(m_calls.Now().wallNanoseconds)](const Views::StoppingRun& _run)
-  { return std::max(now + HOSTED_NANOSECONDS, _run.expiresAtNanoseconds + SECOND_NANOSECONDS); };
-  const std::vector<Views::StoppingRun>& runs = m_resting->stops.runs;
+  const auto hostAnew = [this, _wish] { HostAnew(_wish, {}); };
   if (!_wish.host)
   {
-    // What a node runs of the task by the old approval goes with the key too, so it is decided anew by the new one.
-    std::vector<Encoding::HostObject> hosted;
-    for (const Views::StoppingRun& run : runs)
-    {
-      if (run.task == _wish.what && run.isHosted)
-      {
-        hosted.push_back({.object = run.object, .host = run.host, .issuedAtNanoseconds = 0, .expiresAtNanoseconds = endOf(run)});
-      }
-    }
-    Approve(_wish.what, Encoding::MarkNotSensitive{}, [this, hosted] { HostAnew(hosted); }, _wish.rootKey);
+    Approve(_wish.what, Encoding::MarkNotSensitive{}, hostAnew, _wish.rootKey);
     return;
   }
+  const std::vector<Views::StoppingRun>& runs = m_resting->stops.runs;
   const auto run =
     std::ranges::find_if(runs, [&_wish](const Views::StoppingRun& _run) { return _run.object == _wish.what && _run.host == _wish.host; });
   const Views::ShownTask* const task = run != runs.end() ? Views::FindTask(m_shown, run->task) : nullptr;
@@ -2341,43 +2329,61 @@ void WorkspaceHost::ApproveFirst(const Views::ApproveFirstWish& _wish) noexcept
   {
     return;
   }
-  std::vector<Encoding::HostObject> hosted;
-  if (run->isHosted) // the decision there is goes with the key
-  {
-    hosted.push_back({.object = run->object, .host = run->host, .issuedAtNanoseconds = 0, .expiresAtNanoseconds = endOf(*run)});
-  }
   if (!task->isSensitive && !std::ranges::contains(m_resting->stops.tasks, run->task))
   {
-    HostAnew(hosted); // another key lets the whole task go to your nodes already
+    hostAnew(); // another key lets the whole task go to your nodes already
     return;
   }
-  Approve(
-    run->task, Encoding::AllowHosting{.host = run->host, .objects = {run->object}, .expiresAtNanoseconds = endOf(*run)},
-    [this, hosted] { HostAnew(hosted); }, _wish.rootKey);
+  // Longer than what rests on the key that goes: a decision goes by the approval that lasts longest, and that must be
+  // the new one. None that there is may outlast a new one.
+  const std::uint64_t expiresAt = std::max(static_cast<std::uint64_t>(m_calls.Now().wallNanoseconds) + HOSTED_NANOSECONDS,
+                                           run->expiresAtNanoseconds + SECOND_NANOSECONDS);
+  Approve(run->task, Encoding::AllowHosting{.host = run->host, .objects = {run->object}, .expiresAtNanoseconds = expiresAt}, hostAnew,
+          _wish.rootKey);
 }
 
-void WorkspaceHost::HostAnew(std::vector<Encoding::HostObject> _hosted) noexcept
+void WorkspaceHost::HostAnew(const Views::ApproveFirstWish& _wish, std::set<std::pair<Crypto::Hash256, Crypto::Hash256>> _done) noexcept
 {
-  if (_hosted.empty())
-  {
-    m_view.Say("It goes on when the key is replaced.", false);
-    m_isDirty = true;
-    AskAboutTasks();
-    return;
-  }
-  Encoding::HostObject request = _hosted.back();
-  request.issuedAtNanoseconds = static_cast<std::uint64_t>(m_calls.Now().wallNanoseconds);
-  _hosted.pop_back();
-  AskTask(request,
-          [this, rest = std::move(_hosted)](const Encoding::OwnerAnswer& _answer, const Encoding::TaskAnswer* _result)
+  AskTask(Encoding::AskWhatRestsOn{.rootKey = _wish.rootKey},
+          [this, _wish, done = std::move(_done)](const Encoding::OwnerAnswer& _told, const Encoding::TaskAnswer* _what)
           {
-            if (_result == nullptr)
+            const auto* resting = _what != nullptr ? std::get_if<Encoding::WhatRestsOn>(_what) : nullptr;
+            if (resting == nullptr)
             {
-              SayRefused(_answer.outcome, _answer.detail);
-              AskAboutTasks(); // what is left is still on the list, and can be asked for again
+              SayRefused(_told.outcome, _told.detail);
               return;
             }
-            HostAnew(rest);
+            const auto next = std::ranges::find_if(resting->hostings,
+                                                   [&](const Encoding::KnownHosting& _hosting)
+                                                   {
+                                                     const bool isMeant = _wish.host
+                                                                            ? _hosting.object == _wish.what && _hosting.host == _wish.host
+                                                                            : _hosting.task == _wish.what;
+                                                     return isMeant && !done.contains({_hosting.object, _hosting.host});
+                                                   });
+            if (next == resting->hostings.end())
+            {
+              m_view.Say("It goes on when the key is replaced.", false);
+              m_isDirty = true;
+              AskAboutTasks();
+              return;
+            }
+            const std::uint64_t now = static_cast<std::uint64_t>(m_calls.Now().wallNanoseconds);
+            auto all = done;
+            all.emplace(next->object, next->host);
+            AskTask(
+              Encoding::HostObject{
+                .object = next->object, .host = next->host, .issuedAtNanoseconds = now, .expiresAtNanoseconds = now + HOSTED_NANOSECONDS},
+              [this, _wish, all](const Encoding::OwnerAnswer& _answer, const Encoding::TaskAnswer* _result)
+              {
+                if (_result == nullptr)
+                {
+                  SayRefused(_answer.outcome, _answer.detail);
+                  AskAboutTasks(); // what is left is still on the list, and can be asked for again
+                  return;
+                }
+                HostAnew(_wish, all);
+              });
           });
 }
 

@@ -1428,6 +1428,44 @@ public:
     Assert::IsFalse(desk.Sees(Side::Center, "waiting for your approval") || desk.Sees(Side::Center, "Stopped on Node"));
   }
 
+  /// The key may take minutes to find. Whatever was stopped meanwhile stays stopped: the person said so later.
+  TEST_METHOD(WhatWasStoppedWhileTheKeyWasLookedForIsNotHostedAnew)
+  {
+    const Crypto::Hash256 one = FixtureCore::RootKeyName(1, FixtureCore::FixtureRootKey::One).value_or(Crypto::Hash256{});
+    Desk desk(41, Desk::WithNode{});
+    desk.Await(Side::Center, "Runs on Node");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    desk.Press(Side::Center, "Change the goal");
+    desk.Type(Side::Center, "Count the votes");
+    desk.Press(Side::Center, "Save");
+    desk.AwaitGone(Side::Center, "Save");
+    OpenRootKeyPage(desk, one);
+    desk.Await(Side::Center, "It goes on once its task is approved.");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.keys.isWaiting = true;
+    desk.Press(Side::Center, "Approve it with another root key …");
+    desk.Agree(Side::Center, "Mark a task as not sensitive?", "Mark it not sensitive", "Give it up");
+    desk.Press(Side::Center, "Count the votes");
+    desk.Await(Side::Center, "Runs on Node");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    // Both of what the node runs: the last button, and then the third.
+    for (const bool isLast : {true, false})
+    {
+      const auto stops = desk.Seen(Side::Center, "Stop …");
+      Assert::AreEqual(isLast ? std::size_t{5} : std::size_t{4}, stops.size());
+      const Drawing::PixelRectangle& box = stops[isLast ? 4 : 2].visible;
+      desk.PressAt(Side::Center, (box.left + box.right) / 2, (box.top + box.bottom) / 2);
+      desk.Await(Side::Center, "Stop a device from running an object?", ScreenLayer::Request);
+      desk.Answer(Side::Center, "Stop it");
+      desk.AwaitGone(Side::Center, "Stop it", ScreenLayer::Request);
+      desk.pair.Simulation().RunFor(3 * SECOND);
+    }
+    desk.AwaitGone(Side::Center, "Runs on Node");
+    desk.keys.Touch();
+    const bool isHostedAnew = desk.pair.Simulation().RunUntil([&desk] { return desk.Sees(Side::Center, "Runs on Node"); }, 30 * SECOND);
+    Assert::IsFalse(isHostedAnew, L"what the person stopped was hosted anew without a question");
+  }
+
   TEST_METHOD(ARootKeyIsReplacedAndWhatStoppedWaitsOnEachThingUntilItIsApprovedAgain)
   {
     const Crypto::Hash256 one = FixtureCore::RootKeyName(1, FixtureCore::FixtureRootKey::One).value_or(Crypto::Hash256{});

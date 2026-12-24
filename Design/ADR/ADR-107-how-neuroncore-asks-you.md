@@ -228,7 +228,8 @@ its place.
 - **What rests on the key can be approved with another one first, and then it goes on.** Each task and each object on the
   list has a button for it while another root key counts, and each takes a question and a touch of its own. The key that
   goes is never asked. What a node runs of the task is decided anew by the new approval at once, without a question, since
-  the old decision ends with its key. The page says not to do this if somebody else may have the key: then it is replaced
+  the old decision ends with its key. The broker says then what still runs there, so what you stopped while the key was
+  being looked for stays stopped. The page says not to do this if somebody else may have the key: then it is replaced
   first.
 - **Money can't be approved first.** Until the key is replaced both amounts could be spent, and nothing on the screen
   approves an amount outside an order. So it stops, and the page says that the next order asks.

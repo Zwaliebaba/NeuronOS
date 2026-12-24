@@ -44,6 +44,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Neuron::RuntimeServiceCore
@@ -245,8 +246,9 @@ private:
                const std::optional<Crypto::Hash256>& _notBy = {}) noexcept;
   /// Approves with another root key what rests on one that is about to be replaced.
   void ApproveFirst(const Views::ApproveFirstWish& _wish) noexcept;
-  /// Decides each of them again, now. The time of issue in them isn't read.
-  void HostAnew(std::vector<Encoding::HostObject> _hosted) noexcept;
+  /// Decides anew, by the new approval, what still rests on the old one, but for what was `_done` before. The broker is
+  /// asked before each: finding a key takes minutes, and what was stopped meanwhile stays stopped.
+  void HostAnew(const Views::ApproveFirstWish& _wish, std::set<std::pair<Crypto::Hash256, Crypto::Hash256>> _done) noexcept;
   void HostHere(const Crypto::Hash256& _task, const Crypto::Hash256& _object, const Crypto::Hash256& _host) noexcept;
   void HostObjects(std::vector<Crypto::Hash256> _objects, const Crypto::Hash256& _host, std::uint64_t _expiresAtNanoseconds) noexcept;
   void Ask(Views::QuestionText _text, Then _onApproved) noexcept;
