@@ -96,6 +96,17 @@ bool NodeHost::IsNode() const noexcept
   return m_isRead && !m_served.machines.empty();
 }
 
+bool NodeHost::IsSettled() const noexcept
+{
+  return m_isRead && !m_isKeeping;
+}
+
+bool NodeHost::IsLogUnread(const Crypto::Hash256& _holding) const noexcept
+{
+  return LogOf(_holding) == nullptr && std::ranges::any_of(m_served.machines, [&_holding](const Encoding::ServedMachine& _machine)
+                                                           { return _machine.holding == _holding; });
+}
+
 void NodeHost::KnowAlso(std::span<const Encoding::KnownMachine> _machines) noexcept
 {
   for (const Encoding::KnownMachine& machine : _machines)

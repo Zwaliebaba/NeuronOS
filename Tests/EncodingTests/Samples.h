@@ -955,6 +955,12 @@ inline constexpr std::string_view SAMPLE_JOIN_BEGUN =
 inline constexpr std::string_view SAMPLE_JOIN_CONFIRMED =
   "01000401";
 
+inline constexpr std::string_view SAMPLE_ASK_JOIN_STATE =
+  "010005";
+
+inline constexpr std::string_view SAMPLE_JOIN_STATE_CODE_SHOWN =
+  "0100050340e20100";
+
 inline constexpr std::string_view SAMPLE_OWNER_ANSWER_DONE =
   "010001000000000100000053";
 

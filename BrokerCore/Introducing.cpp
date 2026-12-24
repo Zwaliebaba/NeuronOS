@@ -27,6 +27,8 @@ static_assert(Encoding::INTRODUCTION_CODE_END == PAIRING_CODE_END);
 /// What one message to the node has, and from one try to the next.
 constexpr std::uint64_t MESSAGE_NANOSECONDS = std::uint64_t{10} * NANOSECONDS_PER_SECOND;
 constexpr std::uint64_t FIRST_WAIT_NANOSECONDS = NANOSECONDS_PER_SECOND;
+/// How long after the book was not kept this device tries again by itself.
+constexpr std::uint64_t KEEP_AGAIN_NANOSECONDS = 2 * NANOSECONDS_PER_SECOND;
 constexpr std::uint64_t LAST_WAIT_NANOSECONDS = std::uint64_t{15} * NANOSECONDS_PER_SECOND;
 
 [[nodiscard]] OwnerAnswer Refused(Outcome _outcome, std::uint32_t _detail) noexcept
@@ -305,6 +307,12 @@ void NodeIntroduction::TypeCode(const Encoding::AskTypeIntroductionCode& _typed,
     return;
   }
   const Encoding::IntroductionOpen opening = *open.opening;
+  if (m_node.IsLogUnread(opening.identity))
+  {
+    // It stores for that identity and can't say what its log says of these keys: that is not the same as no log.
+    _onAnswer(Busy());
+    return;
+  }
   std::optional<Encoding::IntroducedDevice> asked = Describe(opening);
   if (!asked)
   {
@@ -383,9 +391,9 @@ void NodeIntroduction::Close() noexcept
   {
     return;
   }
-  // The stranger that brought the number holds its place no longer, unless a permission holds it or it is on the list
-  // now, where it is no stranger.
-  if (m_open->isReaderKept && !m_open->isKept && !m_node.IsReaderKept(m_open->device.name))
+  // The stranger that brought the number holds its place no longer, unless a permission holds it. That goes for one
+  // that is on the list now too: it would hold a stranger's place again as soon as it left the list.
+  if (m_open->isReaderKept && !m_node.IsReaderKept(m_open->device.name))
   {
     m_sessions.DismissReader(m_open->device.name);
   }
@@ -403,7 +411,7 @@ void NodeIntroduction::Turn() noexcept
 
 std::uint64_t NodeIntroduction::NextWakeNanoseconds() const noexcept
 {
-  return m_open ? m_open->endsAtNanoseconds : Platform::WAIT_FOREVER;
+  return m_open && !m_open->isKeeping ? m_open->endsAtNanoseconds : Platform::WAIT_FOREVER;
 }
 
 // ── The device ──
@@ -480,9 +488,9 @@ void DeviceIntroduction::Begin(const Encoding::AskIntroduceNode& _asked, OnAnswe
     return;
   }
   m_ended.reset();
-  if (m_asking && m_asking->isKeeping)
+  if (m_asking && (m_asking->isKeeping || m_asking->confirmed))
   {
-    _onAnswer(Busy()); // the book is being kept for the one before
+    _onAnswer(Busy()); // the book is being kept for the one before, or waits for a backup that runs
     return;
   }
   // Only a device that is yours as the log stands, and that writes: one that only reads has nothing to back up.
@@ -490,7 +498,8 @@ void DeviceIntroduction::Begin(const Encoding::AskIntroduceNode& _asked, OnAnswe
   const Rules::DeviceStanding standing = Rules::StandingOf(identity.log.Judged(), identity.Self());
   const Encoding::AddDevice* self = identity.log.FindDevice(identity.Self());
   const std::optional<Crypto::Hash256> identityName = Identity();
-  if (identity.isReadOnly || !standing.isYours || standing.isRemoved || standing.isSuspended || self == nullptr || !identityName)
+  if (identity.isReadOnly || !standing.isYours || standing.isRemoved || standing.isSuspended || self == nullptr ||
+      self->role != Encoding::DeviceRole::Home || !identityName)
   {
     _onAnswer(Refused(Outcome::Rejected, DetailOf(Encoding::ServiceDetail::NobodySitsHere)));
     return;
@@ -503,6 +512,7 @@ void DeviceIntroduction::Begin(const Encoding::AskIntroduceNode& _asked, OnAnswe
     return;
   }
   ++m_askingCount;
+  m_addedUnasked.reset();
   m_asking.emplace(Asking{.asked = _asked,
                           .endsAtNanoseconds = m_parts.port.MonotonicNanoseconds() + PAIRING_NANOSECONDS,
                           .ownKeys = self->signingKeys,
@@ -513,6 +523,8 @@ void DeviceIntroduction::Begin(const Encoding::AskIntroduceNode& _asked, OnAnswe
                           .isOpened = false,
                           .isAsking = false,
                           .isKeeping = false,
+                          .confirmed = std::nullopt,
+                          .keepAtNanoseconds = 0,
                           .sendAtNanoseconds = 0,
                           .waitNanoseconds = FIRST_WAIT_NANOSECONDS});
   // From here the one dial to that address takes whoever answers, as a peer this device takes nothing from. Every
@@ -614,6 +626,12 @@ void DeviceIntroduction::TakeChallenge(Asking& _asking, const Encoding::Introduc
 
 void DeviceIntroduction::Confirm(const Encoding::AskConfirmNode& _confirm, OnAnswer&& _onAnswer) noexcept
 {
+  if (!m_asking && m_addedUnasked && *m_addedUnasked == _confirm.confirmation)
+  {
+    m_addedUnasked.reset();
+    _onAnswer(Done(Encoding::NodeConfirmed{.verdict = Encoding::NodeConfirmation::Added}));
+    return;
+  }
   if (!m_asking || !m_asking->nodeKeys)
   {
     _onAnswer(Done(Encoding::NodeConfirmed{.verdict = Encoding::NodeConfirmation::Ended}));
@@ -625,9 +643,21 @@ void DeviceIntroduction::Confirm(const Encoding::AskConfirmNode& _confirm, OnAns
     _onAnswer(Busy());
     return;
   }
+  if (asking.confirmed)
+  {
+    // It was typed right before, and the book was not kept then. Nothing is counted any more.
+    if (*asking.confirmed != _confirm.confirmation)
+    {
+      _onAnswer(Done(Encoding::NodeConfirmed{.verdict = Encoding::NodeConfirmation::Wrong}));
+      return;
+    }
+    Keep(std::move(_onAnswer));
+    return;
+  }
   switch (asking.exchange.TypeConfirmation(_confirm.confirmation))
   {
   case PairingStep::Matches:
+    asking.confirmed = _confirm.confirmation;
     break;
   case PairingStep::Mismatch:
   case PairingStep::Waiting:
@@ -638,13 +668,27 @@ void DeviceIntroduction::Confirm(const Encoding::AskConfirmNode& _confirm, OnAns
     _onAnswer(Done(Encoding::NodeConfirmed{.verdict = Encoding::NodeConfirmation::Ended}));
     return;
   }
+  Keep(std::move(_onAnswer));
+}
+
+void DeviceIntroduction::Keep(OnAnswer&& _onAnswer) noexcept
+{
+  if (!m_asking || !m_asking->nodeKeys || !m_asking->confirmed)
+  {
+    return;
+  }
+  Asking& asking = *m_asking;
   // Only this puts the node in the book, as the desk does for whole keys: with the address that was typed, in place of
   // an entry of the same use or the same keys. It is said as added once the store has the book.
   auto body = Encoding::WriteBackupRequest(Encoding::BackupRequest{
     Encoding::AskNameNode{.node = {.keys = *asking.nodeKeys, .address = asking.asked.address, .role = asking.asked.use}}});
   if (!body)
   {
-    _onAnswer(Refused(Outcome::Rejected, DetailOf(PCode::Detail::BadValue)));
+    End(Encoding::NodeAskStage::Ended, 0);
+    if (_onAnswer)
+    {
+      _onAnswer(Refused(Outcome::Rejected, DetailOf(PCode::Detail::BadValue)));
+    }
     return;
   }
   asking.isKeeping = true;
@@ -655,19 +699,37 @@ void DeviceIntroduction::Confirm(const Encoding::AskConfirmNode& _confirm, OnAns
                    if (isSame)
                    {
                      m_asking->isKeeping = false;
+                     m_asking->keepAtNanoseconds = m_parts.port.MonotonicNanoseconds() + KEEP_AGAIN_NANOSECONDS;
                    }
                    if (_answer.outcome != Outcome::Done)
                    {
-                     // The book was not kept. The number may be typed again: it was right, and nothing was counted.
-                     onAnswer(std::move(_answer));
+                     // The book was not kept: a backup is on its way to the nodes as they are named, or the store
+                     // did not take it. The number was right and stays so. This device tries again by itself, and
+                     // the number may be typed again.
+                     // A refusal is for good: a device that may not change its book never gets there.
+                     if (isSame && _answer.outcome == Outcome::Rejected)
+                     {
+                       End(Encoding::NodeAskStage::Ended, 0);
+                     }
+                     if (onAnswer)
+                     {
+                       onAnswer(std::move(_answer));
+                     }
                      return;
                    }
                    if (isSame)
                    {
+                     if (!onAnswer)
+                     {
+                       m_addedUnasked = m_asking->confirmed;
+                     }
                      m_asking.reset();
                      m_parts.sessions.SetIntroduced(std::nullopt);
                    }
-                   onAnswer(Done(Encoding::NodeConfirmed{.verdict = Encoding::NodeConfirmation::Added}));
+                   if (onAnswer)
+                   {
+                     onAnswer(Done(Encoding::NodeConfirmed{.verdict = Encoding::NodeConfirmation::Added}));
+                   }
                  });
 }
 
@@ -691,7 +753,21 @@ void DeviceIntroduction::Turn() noexcept
   const std::uint64_t now = m_parts.port.MonotonicNanoseconds();
   // Over when the five minutes are, and when this device stopped being one that backs up.
   const LocalIdentity& identity = m_parts.identity;
-  if (now >= m_asking->endsAtNanoseconds || identity.isReadOnly || !identity.log.IsAccepted(identity.Self()))
+  if (identity.isReadOnly || !identity.log.IsAccepted(identity.Self()))
+  {
+    End(Encoding::NodeAskStage::Ended, 0);
+    return;
+  }
+  if (m_asking->confirmed)
+  {
+    // Both people have done their part. What is left is this device's own, and no five minutes end it.
+    if (now >= m_asking->keepAtNanoseconds)
+    {
+      Keep({});
+    }
+    return;
+  }
+  if (now >= m_asking->endsAtNanoseconds)
   {
     End(Encoding::NodeAskStage::Ended, 0);
     return;
@@ -722,9 +798,13 @@ void DeviceIntroduction::Turn() noexcept
 
 std::uint64_t DeviceIntroduction::NextWakeNanoseconds() const noexcept
 {
-  if (!m_asking)
+  if (!m_asking || m_asking->isKeeping)
   {
-    return Platform::WAIT_FOREVER;
+    return Platform::WAIT_FOREVER; // the store's answer wakes it
+  }
+  if (m_asking->confirmed)
+  {
+    return m_asking->keepAtNanoseconds;
   }
   const bool isToSend = !m_asking->isAsking && !m_asking->isOpened;
   return isToSend ? std::min(m_asking->sendAtNanoseconds, m_asking->endsAtNanoseconds) : m_asking->endsAtNanoseconds;

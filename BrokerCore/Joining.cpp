@@ -71,7 +71,8 @@ void Joining::AskBackupDesk(std::span<const std::uint8_t> _body, NodeHost::OnAns
   if (request && Recovering::IsAskedHere(*request))
   {
     // How a recovery stands may be asked at any time.
-    if ((joiner.IsUnderWay() || introduction.IsOpen()) && !std::holds_alternative<Encoding::AskRecoveryState>(*request))
+    const bool isUnsettled = std::holds_alternative<Encoding::AskBeginRecovery>(*request) && !node.IsSettled();
+    if ((joiner.IsUnderWay() || introduction.IsOpen() || isUnsettled) && !std::holds_alternative<Encoding::AskRecoveryState>(*request))
     {
       _onAnswer({.outcome = PCode::Outcome::Busy, .detail = 0, .body = {}});
       return;
@@ -89,6 +90,12 @@ void Joining::AskBackupDesk(std::span<const std::uint8_t> _body, NodeHost::OnAns
     introduction.Ask(*request, std::move(_onAnswer));
     return;
   }
+  // Whole keys are the other way onto the list, and the same rule holds for them.
+  if (request && std::holds_alternative<Encoding::AskServeMachine>(*request) && (joiner.IsUnderWay() || recovering.IsUnderWay()))
+  {
+    _onAnswer({.outcome = PCode::Outcome::Busy, .detail = 0, .body = {}});
+    return;
+  }
   node.Ask(_body, std::move(_onAnswer)); // which also says what is wrong with a request that does not read
 }
 
@@ -97,9 +104,15 @@ void Joining::AskToJoin(std::span<const std::uint8_t> _request, NodeHost::OnAnsw
   // The other half of the same rule. What is no request of the pairing desk the joiner refuses as before.
   introduction.Turn();
   const auto request = Encoding::ReadOwnerRequest(_request);
-  if (request && request->desk == Encoding::OwnerDesk::Pairing)
+  // How a join stands may be asked at any time, as how a recovery stands may.
+  const auto asked =
+    request && request->desk == Encoding::OwnerDesk::Pairing
+      ? Encoding::ReadPairingRequest(request->body)
+      : std::expected<Encoding::PairingRequest, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
+  const bool isState = asked && std::holds_alternative<Encoding::AskJoinState>(*asked);
+  if (request && request->desk == Encoding::OwnerDesk::Pairing && !isState)
   {
-    if (recovering.IsUnderWay() || introduction.IsOpen())
+    if (recovering.IsUnderWay() || introduction.IsOpen() || !node.IsSettled())
     {
       _onAnswer({.outcome = PCode::Outcome::Busy, .detail = 0, .body = {}});
       return;

@@ -211,6 +211,24 @@ struct Scene
   {
     return machine.AskAsStranger(NODE, *Encoding::WritePeerRequest(_request), NodePeer());
   }
+  /// Opens an introduction and sends the node what a device of the household with those keys would send. The code that
+  /// device would show. The stranger's keys were set before the start.
+  [[nodiscard]] std::uint32_t OfferAs(const TestKey& _keys)
+  {
+    const std::uint32_t number = Open();
+    BrokerCore::ExchangeAsker asker(BrokerCore::INTRODUCING_KINDS,
+                                    *BrokerCore::IntroductionCommittedOf(_keys.Group(), house.identity, NodeRole::Backup), Nonce(0x33));
+    const auto answered = AskNodeAsStranger(Encoding::IntroductionCommit{number, asker.Commitment()});
+    Assert::IsTrue(answered.outcome == Session::RequestOutcome::Answered);
+    const auto challenge = std::get<Encoding::IntroductionChallenge>(*Encoding::ReadPeerAnswer(answered.answer));
+    const Hash256 nodeName = node.Name();
+    Assert::IsTrue(asker.TakeChallenge(Bytes(nodeName.begin(), nodeName.end()), challenge.nodeRandom));
+    Assert::IsTrue(
+      AskNodeAsStranger(Encoding::IntroductionOpen{
+                          .signingKeys = _keys.Group(), .identity = house.identity, .use = NodeRole::Backup, .deviceRandom = Nonce(0x33)})
+        .outcome == Session::RequestOutcome::Answered);
+    return *asker.Code();
+  }
   /// What the device at that place commits to.
   [[nodiscard]] Bytes CommittedOf(std::size_t _device, NodeRole _use) const
   {
@@ -379,6 +397,35 @@ public:
     Assert::AreEqual(std::size_t{1}, scene.Book().size());
   }
 
+  TEST_METHOD(ARightSecondNumberIsKeptWhileTheBookCannotBeWritten)
+  {
+    // Finding 15: the book is not kept when the number is typed, as when a backup runs. The number was right. The device
+    // writes the book by itself when it can, however long that takes, and says so to who types the number again.
+    Scene scene;
+    scene.Start();
+    const std::uint32_t confirmation = scene.Admit(scene.CodeFor(NODE, scene.Open()));
+    scene.machine.At(CENTER).store.refusedKeptValue = Encoding::KEPT_BACKUP_BOOK;
+    Assert::IsTrue(scene.AskDeskOnce(CENTER, Encoding::AskConfirmNode{confirmation}).outcome == Outcome::Busy);
+    // Nothing else is asked for meanwhile, and another number is wrong without being counted.
+    const Encoding::AskIntroduceNode other{.address = AddressAt(EDGE), .number = 1, .use = NodeRole::Checkpoint};
+    Assert::IsTrue(scene.AskDeskOnce(CENTER, other).outcome == Outcome::Busy);
+    for (std::uint32_t attempt = 1; attempt <= BrokerCore::PAIRING_ATTEMPTS_MAX + 1; ++attempt)
+    {
+      scene.machine.At(CENTER).store.refusedKeptValue = Encoding::KEPT_BACKUP_BOOK;
+      const OwnerAnswer wrong =
+        scene.AskDeskOnce(CENTER, Encoding::AskConfirmNode{(confirmation + attempt) % BrokerCore::PAIRING_CODE_END});
+      Assert::IsTrue(wrong.outcome == Outcome::Done &&
+                     std::get<Encoding::NodeConfirmed>(*Encoding::ReadBackupResult(wrong.body)).verdict == NodeConfirmation::Wrong);
+    }
+    scene.Wait(BrokerCore::PAIRING_NANOSECONDS + SECOND);
+    const auto book = scene.Book();
+    Assert::AreEqual(std::size_t{1}, book.size());
+    Assert::IsTrue(book[0] == Encoding::NamedNode{.keys = scene.node.Group(), .address = AddressAt(NODE), .role = NodeRole::Backup});
+    Assert::IsTrue(scene.Confirm((confirmation + 1) % BrokerCore::PAIRING_CODE_END) == NodeConfirmation::Ended);
+    Assert::IsTrue(scene.Confirm(confirmation) == NodeConfirmation::Added);
+    Assert::IsTrue(scene.Confirm(confirmation) == NodeConfirmation::Ended);
+  }
+
   TEST_METHOD(ADeviceWhoseSecondNumberNeverArrivedBeginsAgain)
   {
     // Finding 2: the code matched and the device is on the node's list, where it is a machine and no stranger. Its
@@ -411,43 +458,33 @@ public:
   {
     // Finding 5: the name of the identity is the device's own word. The node shows whom it stores for of that identity
     // already and what the log it holds says, and keys that log names only as a removed device's get no place.
-    Scene scene;
-    const Household::Device& laptop = scene.house.devices[LAPTOP];
-    static_cast<void>(
-      scene.house.AddRootEvent(Encoding::RemoveDevice{.device = laptop.name, .cut = {}, .heir = std::nullopt, .keeps = {}}));
-    scene.nodeStore.logs[scene.house.identity] = scene.house.events;
-    scene.Start();
-    Assert::IsTrue(scene.Confirm(scene.Admit(scene.CodeFor(NODE, scene.Open()))) == NodeConfirmation::Added);
-    scene.Wait(10 * SECOND); // the node reads the log of an identity it stores for
+    for (const std::size_t comes : {EDGE, LAPTOP})
+    {
+      Scene scene;
+      static_cast<void>(scene.house.AddRootEvent(
+        Encoding::RemoveDevice{.device = scene.house.devices[LAPTOP].name, .cut = {}, .heir = std::nullopt, .keeps = {}}));
+      scene.nodeStore.logs[scene.house.identity] = scene.house.events;
+      // The test plays that device by its keys, which a removed one still has.
+      Held(scene.machine.around.stranger).machineKey = scene.house.devices[comes].deviceKey;
+      Held(scene.machine.around.stranger).isAnotherMachine = true;
+      scene.Start();
+      Assert::IsTrue(scene.Confirm(scene.Admit(scene.CodeFor(NODE, scene.Open()))) == NodeConfirmation::Added);
+      scene.Wait(10 * SECOND); // the node reads the log of an identity it stores for
 
-    const Encoding::NodeAsked asked = scene.Introduce(NODE, scene.Open(), NodeRole::Backup, EDGE);
-    Assert::IsTrue(asked.stage == NodeAskStage::CodeShown);
-    const auto shown = scene.Type(asked.code);
-    Assert::IsTrue(shown.verdict == IntroductionVerdict::Matches && shown.asked.has_value());
-    Assert::IsTrue(shown.asked->sameIdentity == std::vector{scene.house.devices[CENTER].deviceKey.Name()});
-    Assert::IsTrue(shown.asked->logSays == Encoding::HoldingWord::Names);
-    scene.Wait(BrokerCore::PAIRING_NANOSECONDS + SECOND);
-
-    // The removed laptop still has its keys, and learns the number. Its code matches, and it is refused.
-    Held(scene.machine.around.stranger).machineKey = laptop.deviceKey;
-    Held(scene.machine.around.stranger).isAnotherMachine = true;
-    const std::uint32_t number = scene.Open();
-    const Bytes committed = *BrokerCore::IntroductionCommittedOf(laptop.deviceKey.Group(), scene.house.identity, NodeRole::Backup);
-    BrokerCore::ExchangeAsker asker(BrokerCore::INTRODUCING_KINDS, committed, Nonce(0x33));
-    const auto answered = scene.AskNodeAsStranger(Encoding::IntroductionCommit{number, asker.Commitment()});
-    Assert::IsTrue(answered.outcome == Session::RequestOutcome::Answered);
-    const auto challenge = std::get<Encoding::IntroductionChallenge>(*Encoding::ReadPeerAnswer(answered.answer));
-    const Hash256 nodeName = scene.node.Name();
-    Assert::IsTrue(asker.TakeChallenge(Bytes(nodeName.begin(), nodeName.end()), challenge.nodeRandom));
-    Assert::IsTrue(
-      scene
-        .AskNodeAsStranger(Encoding::IntroductionOpen{
-          .signingKeys = laptop.deviceKey.Group(), .identity = scene.house.identity, .use = NodeRole::Backup, .deviceRandom = Nonce(0x33)})
-        .outcome == Session::RequestOutcome::Answered);
-    const OwnerAnswer refused = scene.AskDesk(NODE, Encoding::AskTypeIntroductionCode{.code = *asker.Code(), .roomBytes = std::nullopt});
-    Assert::IsTrue(refused.outcome == Outcome::Rejected && refused.detail == static_cast<std::uint32_t>(ServiceDetail::DeviceWasRemoved));
-    Assert::IsTrue(scene.Type(*asker.Code(), ROOM_BYTES).verdict == IntroductionVerdict::Ended);
-    Assert::AreEqual(std::size_t{1}, scene.Served().size());
+      const std::uint32_t code = scene.OfferAs(scene.house.devices[comes].deviceKey);
+      if (comes == EDGE)
+      {
+        const auto shown = scene.Type(code);
+        Assert::IsTrue(shown.verdict == IntroductionVerdict::Matches && shown.asked.has_value());
+        Assert::IsTrue(shown.asked->sameIdentity == std::vector{scene.house.devices[CENTER].deviceKey.Name()});
+        Assert::IsTrue(shown.asked->logSays == Encoding::HoldingWord::Names);
+        continue;
+      }
+      const OwnerAnswer refused = scene.AskDesk(NODE, Encoding::AskTypeIntroductionCode{.code = code, .roomBytes = std::nullopt});
+      Assert::IsTrue(refused.outcome == Outcome::Rejected && refused.detail == static_cast<std::uint32_t>(ServiceDetail::DeviceWasRemoved));
+      Assert::IsTrue(scene.Type(code, ROOM_BYTES).verdict == IntroductionVerdict::Ended);
+      Assert::AreEqual(std::size_t{1}, scene.Served().size());
+    }
   }
 
   TEST_METHOD(AMachineInTheMiddleGetsNowhere)
@@ -668,6 +705,79 @@ public:
       BrokerCore::IntroductionCommittedOf(house.devices[CENTER].deviceKey.Group(), house.identity, NodeRole::Checkpoint);
     Assert::IsTrue(backup && checkpoint && *backup != *checkpoint);
     Assert::AreEqual(2 * Crypto::HASH256_BYTES + 1, backup->size());
+  }
+
+  TEST_METHOD(ReviewAJoinUnderWayAndTheListOfWholeKeysExcludeEachOther)
+  {
+    // The other way onto the list, by whole keys, while the machine is becoming a device of somebody's.
+    Scene scene;
+    scene.Start();
+    static_cast<void>(scene.Served());
+    const OwnerAnswer join =
+      scene.AskOnce(NODE, Encoding::OwnerDesk::Pairing,
+                    *Encoding::WritePairingRequest(Encoding::AskJoin{.address = AddressAt(CENTER), .number = 12'345'678}));
+    Assert::IsTrue(join.outcome == Outcome::Done);
+    const Encoding::AskServeMachine serve{.machine = {.keys = scene.attacker.Group(),
+                                                      .holding = Filled(0x66),
+                                                      .right = Encoding::MachineRight::Store,
+                                                      .roomBytes = ROOM_BYTES,
+                                                      .untilNanoseconds = 0}};
+    Assert::IsTrue(scene.AskDeskOnce(NODE, serve).outcome != Outcome::Done, L"a machine that joins took a machine on its list");
+  }
+
+  TEST_METHOD(ReviewAMachineWhoseListDoesNotReadDoesNotJoin)
+  {
+    // It may hold what others stored: that it can't say whom it serves is no leave to become a device.
+    Scene scene;
+    scene.machine.At(NODE).store.brokerValues[Encoding::KEPT_SERVED_MACHINES] = Bytes{1, 2, 3};
+    scene.Start();
+    const OwnerAnswer join =
+      scene.AskOnce(NODE, Encoding::OwnerDesk::Pairing,
+                    *Encoding::WritePairingRequest(Encoding::AskJoin{.address = AddressAt(CENTER), .number = 12'345'678}));
+    Assert::IsTrue(join.outcome != Outcome::Done, L"a machine that can't say whom it serves joins");
+    const Encoding::AskBeginRecovery recovery{
+      .identity = scene.house.identity,
+      .rootKey = scene.house.rootKeys[0].Name(),
+      .backup = {.keys = scene.attacker.Group(), .address = AddressAt(ELSEWHERE), .role = NodeRole::Backup},
+      .checkpoint = std::nullopt};
+    Assert::IsTrue(scene.AskDeskOnce(NODE, recovery).outcome != Outcome::Done, L"and it comes back from a backup");
+  }
+
+  TEST_METHOD(ReviewADeviceThatMayNameNoNodeAsksNone)
+  {
+    // The edge is no home device: its desk refuses to name a node. So it is refused before a node lists it for nothing.
+    Scene scene;
+    scene.Start();
+    const std::uint32_t number = scene.Open();
+    const Encoding::AskIntroduceNode asking{.address = AddressAt(NODE), .number = number, .use = NodeRole::Backup};
+    Assert::IsTrue(scene.AskDesk(EDGE, asking).outcome == Outcome::Rejected, L"a device that keeps no book asks a node to store for it");
+  }
+
+  TEST_METHOD(ReviewALogThatWasNotReadIsNotNoLog)
+  {
+    // The node serves the center of this identity, and its store can't give the log now. The removed laptop comes.
+    Scene scene;
+    const Household::Device& laptop = scene.house.devices[LAPTOP];
+    static_cast<void>(
+      scene.house.AddRootEvent(Encoding::RemoveDevice{.device = laptop.name, .cut = {}, .heir = std::nullopt, .keeps = {}}));
+    scene.nodeStore.logs[scene.house.identity] = scene.house.events;
+    StoreStandIn& store = scene.machine.At(NODE).store;
+    Encoding::ServedMachines served;
+    served.machines.push_back({.keys = scene.house.devices[CENTER].deviceKey.Group(),
+                               .holding = scene.house.identity,
+                               .right = Encoding::MachineRight::Store,
+                               .roomBytes = ROOM_BYTES,
+                               .untilNanoseconds = 0});
+    store.brokerValues[Encoding::KEPT_SERVED_MACHINES] = *Encoding::WriteServedMachines(served);
+    store.serveNode = [](const Encoding::ServeNode&)
+    { return Encoding::BrokerToStoreAnswer{.outcome = Outcome::Busy, .detail = 0, .results = {}}; };
+    Held(scene.machine.around.stranger).machineKey = laptop.deviceKey;
+    Held(scene.machine.around.stranger).isAnotherMachine = true;
+    scene.Start();
+    const std::uint32_t code = scene.OfferAs(laptop.deviceKey);
+    static_cast<void>(scene.AskDeskOnce(NODE, Encoding::AskTypeIntroductionCode{.code = code, .roomBytes = std::nullopt}));
+    static_cast<void>(scene.AskDeskOnce(NODE, Encoding::AskTypeIntroductionCode{.code = code, .roomBytes = ROOM_BYTES}));
+    Assert::AreEqual(std::size_t{1}, scene.Served().size(), L"a removed device is on the list, and the node said it holds no log");
   }
 };
 

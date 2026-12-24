@@ -386,6 +386,8 @@ def owner_records():
     ("CodeMismatch", "PairingResult", VERSION + u8(2) + u8(2) + u8(0)),
     ("JoinBegun", "PairingResult", VERSION + u8(3)),
     ("JoinConfirmed", "PairingResult", VERSION + u8(4) + u8(1)),
+    ("AskJoinState", "PairingRequest", VERSION + u8(5)),
+    ("JoinStateCodeShown", "PairingResult", VERSION + u8(5) + u8(3) + u32(123_456)),
     ("OwnerAnswerDone", "OwnerAnswer", VERSION + u8(1) + u32(0) + sized(b"\x53")),
     ("OwnerAnswerRefused", "OwnerAnswer", VERSION + u8(10) + u32(208) + sized(b"")),
     ("PrepareAddition", "IdentityRequest", prepare(u8(1) + u8(1) + u8(1) + PAIR + ROOT_ONE)),

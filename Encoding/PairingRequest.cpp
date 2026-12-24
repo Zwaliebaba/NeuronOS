@@ -15,6 +15,21 @@ template <> struct LastNumber<CodeVerdict>
   static constexpr CodeVerdict VALUE = CodeVerdict::Ended;
 };
 
+template <> struct LastNumber<JoinStage>
+{
+  static constexpr JoinStage VALUE = JoinStage::Ended;
+};
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskJoinState>& /*_asked*/) noexcept {}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<JoinState>& _state) noexcept
+{
+  _archive.Enumerated(_state.stage);
+  _archive.U32(_state.code);
+  _archive.Require(_state.code < TYPED_CODE_END, EncodingFault::UnknownNumber);
+  _archive.Require(_state.stage == JoinStage::CodeShown || _state.code == 0, EncodingFault::Contradiction);
+}
+
 template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskOpenPairing>& /*_asked*/) noexcept {}
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskTypeCode>& _asked) noexcept

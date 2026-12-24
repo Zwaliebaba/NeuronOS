@@ -134,12 +134,18 @@ private:
     bool isOpened = false;                      // the node has the opening
     bool isAsking = false;                      // a message is on its way
     bool isKeeping = false;                     // the book is on its way to the store
+    /// The second number, once it was typed right. From then on the asking ends only when the book is kept: a backup that
+    /// runs holds the book, and may run longer than the five minutes.
+    std::optional<std::uint32_t> confirmed;
+    std::uint64_t keepAtNanoseconds = 0; // when the book is tried again by itself
     std::uint64_t sendAtNanoseconds = 0;
     std::uint64_t waitNanoseconds = 0;
   };
 
   void Begin(const Encoding::AskIntroduceNode& _asked, OnAnswer&& _onAnswer) noexcept;
   void Confirm(const Encoding::AskConfirmNode& _confirm, OnAnswer&& _onAnswer) noexcept;
+  /// Puts the node in the book. Without somebody to answer it is this device trying again by itself.
+  void Keep(OnAnswer&& _onAnswer) noexcept;
   void Send() noexcept;
   void OnEnded(std::uint64_t _asking, Session::RequestOutcome _outcome, std::vector<std::uint8_t>&& _answer) noexcept;
   void TakeChallenge(Asking& _asking, const Encoding::IntroductionChallenge& _challenge) noexcept;
@@ -158,6 +164,8 @@ private:
     Encoding::NodeAsked how;
   };
   std::optional<Ended> m_ended;
+  /// The right number of a node that was added while nobody asked. It is told once, to who types that number.
+  std::optional<std::uint32_t> m_addedUnasked;
 };
 
 } // namespace Neuron::BrokerCore
