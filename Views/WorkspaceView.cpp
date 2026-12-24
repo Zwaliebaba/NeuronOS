@@ -354,6 +354,10 @@ void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace
     {
       under += Filled(" · {} to look at", {std::to_string(marked)});
     }
+    if (_workspace.package.step == PackageStep::Arrived && _workspace.package.task == task.task)
+    {
+      under = "An app waits for you";
+    }
     _maker.Line(under, 10, 28, _width - 36, QUIET);
     if (m_focus == target)
     {
@@ -560,27 +564,7 @@ std::int32_t WorkspaceView::DrawTask(ListMaker& _maker, const ShownWorkspace& _w
   y = row.Below() + 12;
 
   // Before the objects: what someone opens a task for is mostly in here, and a frame below them is out of sight.
-  if (!_task.apps.empty())
-  {
-    _maker.Line("APPS", MARGIN, y, _width, SECTION);
-    y += 24;
-    ButtonRow apps(_maker, MARGIN, y, _width);
-    for (const Crypto::Hash256& app : _task.apps)
-    {
-      const std::string names = NamesOf(_workspace, app);
-      const std::string words = names.empty() ? Filled("App {}", {ShortWords(app)}) : names;
-      if (!std::ranges::contains(_workspace.appsToOpen, app))
-      {
-        _maker.Line(words, MARGIN, y, _width, TEXT);
-        y += 24;
-        continue;
-      }
-      const bool isOpen = m_app == app;
-      apps.Add({.control = isOpen ? Control::CloseApp : Control::OpenApp, .first = app, .second = _task.task},
-               Filled("{} {}", {isOpen ? "Close" : "Open", words}));
-    }
-    y = std::max(y, apps.Below());
-  }
+  y = DrawApps(_maker, _workspace, _task, y, _width);
   if (m_app && std::ranges::contains(_task.apps, *m_app) && std::ranges::contains(_workspace.appsToOpen, *m_app))
   {
     const Target frame{.control = Control::AppFrame, .first = *m_app, .second = _task.task};
@@ -1303,7 +1287,7 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
     m_main.at = 0;
   };
   m_words.clear();
-  if (ActOnJoining(_target.control, _workspace))
+  if (ActOnJoining(_target.control, _workspace) || ActOnPackage(_target))
   {
     return;
   }
@@ -1557,6 +1541,12 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
   case Control::UseAsRentedNode:
   case Control::AddDevice:
   case Control::EndPairing:
+  case Control::BringInApp:
+  case Control::DropPackage:
+  case Control::LookAtPackage:
+  case Control::PickApp:
+  case Control::PickNewApp:
+  case Control::OfferVersion:
   case Control::AppFrame:
   case Control::Approve:
   case Control::Decline:

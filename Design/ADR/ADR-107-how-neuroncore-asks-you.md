@@ -197,6 +197,26 @@ warns where there is none: with that key alone, your work can't be opened after 
   The runtime wipes its copy once it was sent. In the product nothing gives one yet (P36). With test keys the page says
   that the lock is a stand-in and protects nothing.
 
+### Bringing in an app
+
+*Added by package P57.* The button *Bring in an app* stands in each task, at a home device that you sit at. What became
+of the door ([ADR-142](ADR-142-bringing-in-an-app.md)) is said in the task where it was pressed, and the list of tasks
+says where an app waits.
+
+- **The question opens when you press on what waits.** *Not now* leaves the package there until its hour is over. *Drop it*
+  is the no, and needs no question.
+- **What the maker says is said to be the maker's word**: an app "calls itself" something. The button that opens an app
+  has the name that you gave it, or its number.
+- **What an app asks for is said in words.** Each interface that NeuronCore provides has its own sentence. For one without
+  a sentence there is no question, and so no yes. An import that leads to another app says whether it can change things
+  there, and the interface's number.
+- **At most eight of the objects are named** in which a new version will run, those in sensitive tasks and those that a
+  node may run first, and then how many more there are.
+- **Two versions that were published apart stand below each other**, with what one asks for and the other doesn't. One that
+  is not by the app's maker says so and has no button.
+- **The version before can be published again** with a button beside the app. Why an app that was published doesn't start is
+  not on the screen yet.
+
 ### A device that came back from a backup
 
 *Added by package P50.* While it only reads ([ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md), "Coming back"), its page is the

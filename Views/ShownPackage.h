@@ -133,6 +133,47 @@ struct PackageTrouble
   bool operator==(const PackageTrouble&) const = default;
 };
 
+/// What an interface that NeuronCore stands behind is for, so that a question can say it.
+enum class InterfaceUse : std::uint8_t
+{
+  Console = 1,
+  Counter,
+  Value,
+  Keeper,
+  Watch,
+  View
+};
+struct KnownInterface
+{
+  Crypto::Hash256 hash{};
+  InterfaceUse use = InterfaceUse::Console;
+
+  bool operator==(const KnownInterface&) const = default;
+};
+
+/// One of the versions of an app you have that matter: those the next one follows, and the one before.
+struct ShownAppVersion
+{
+  Crypto::Hash256 change{};
+  Crypto::Hash256 number{}; // of its manifest
+  std::string name;         // the maker's word, as the rest
+  std::optional<Encoding::AppPublisher> publisher;
+  std::uint64_t version = 0;
+  bool isNewest = false;              // the next one follows it. Two of these were published apart
+  bool isByMaker = false;             // by the hand that made the app, so it can be published once more
+  std::vector<PackageImport> imports; // new where another of the newest ones doesn't ask for it
+
+  bool operator==(const ShownAppVersion&) const = default;
+};
+
+struct ShownApp
+{
+  Crypto::Hash256 app{};
+  std::vector<ShownAppVersion> versions;
+
+  bool operator==(const ShownApp&) const = default;
+};
+
 struct ShownPackage
 {
   Crypto::Hash256 task{};

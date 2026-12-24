@@ -662,6 +662,92 @@ public:
     Assert::IsTrue(Views::TextOfLockingRecoveryKey(Named(80), seat.workspace).lines.back().text.contains("left out"));
   }
 
+  TEST_METHOD(AnAppIsBroughtInOnlyWhereYouSitAtAllYourWork)
+  {
+    Seat seat;
+    seat.Press("Bring in an app");
+    const auto task = seat.Wanted<Views::BringInAppWish>().task;
+    seat.workspace.package = {.task = task, .step = Views::PackageStep::Open, .facts = {}, .trouble = {}};
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Bring in an app").empty() && TextIn(seat.Look()).contains("HandIn --installation"));
+    seat.Press("Shut the door");
+    static_cast<void>(seat.Wanted<Views::DropPackageWish>());
+    seat.workspace.package.task = Named(99);
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Shut the door").empty() && TextIn(seat.Look()).contains("another task"));
+
+    // Every end has words of its own, and is said where it was begun.
+    std::vector<std::string> said;
+    for (auto end = Views::PackageEnd::NotHere; end <= Views::PackageEnd::Expired;
+         end = static_cast<Views::PackageEnd>(static_cast<int>(end) + 1))
+    {
+      const std::string words(Views::PackageEndWords(end));
+      Assert::IsTrue(!words.empty() && !std::ranges::contains(said, words));
+      said.push_back(words);
+      seat.workspace.package = {.task = task, .step = Views::PackageStep::Shut, .end = end, .facts = {}, .trouble = {}};
+      Assert::IsTrue(TextIn(seat.Look()).contains(words) && ButtonsIn(seat.Look(), "Bring in an app").size() == 1);
+      seat.workspace.package.task = Named(99);
+      Assert::IsFalse(TextIn(seat.Look()).contains(words));
+    }
+    for (Views::ShownDevice& device : seat.workspace.devices)
+    {
+      device.isInteractive = false;
+    }
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Bring in an app").empty());
+  }
+
+  TEST_METHOD(AnUnsignedAppIsAVersionOnlyOfTheOneYouPick)
+  {
+    Seat seat;
+    seat.Press("Bring in an app");
+    const auto task = seat.Wanted<Views::BringInAppWish>().task;
+    Views::PackageFacts facts;
+    facts.manifest.name = "Board";
+    facts.candidates = {{.app = Named(60), .name = "Board", .publisher = {}, .version = 4}};
+    seat.workspace.package = {.task = task, .step = Views::PackageStep::Arrived, .facts = facts, .trouble = {}};
+    Assert::IsTrue(TextIn(seat.Look()).contains("An app waits for you"));
+    seat.Press(Views::Filled("A version of app {}, “Board” 4", {Views::ShortWords(Named(60))}));
+    Assert::IsTrue(seat.Wanted<Views::PickAppWish>().app == Named(60));
+    seat.Press("A new app");
+    Assert::IsFalse(seat.Wanted<Views::PickAppWish>().app.has_value());
+    seat.Press("Look at it …");
+    static_cast<void>(seat.Wanted<Views::LookAtPackageWish>());
+    seat.workspace.packageTrouble = "There is no room left on this device.";
+    seat.workspace.package.isAskedAgain = true;
+    Assert::IsTrue(TextIn(seat.Look()).contains("There is no room") && TextIn(seat.Look()).contains("no longer so"));
+  }
+
+  TEST_METHOD(OfVersionsThatCameInApartOnlyTheMakersCanBeChosen)
+  {
+    Seat seat;
+    const Encoding::AppPublisher maker{.keys = Named(70), .name = "Quay"};
+    const auto version = [&](std::uint8_t _number, bool _isNewest)
+    {
+      return Views::ShownAppVersion{.change = Named(_number),
+                                    .number = Named(static_cast<std::uint8_t>(_number + 10)),
+                                    .name = "Calendar",
+                                    .publisher = maker,
+                                    .version = _number,
+                                    .isNewest = _isNewest,
+                                    .isByMaker = true,
+                                    .imports = {}};
+    };
+    const Crypto::Hash256 app = Named(60);
+    seat.workspace.tasks.front().apps = {app};
+    seat.workspace.apps = {{.app = app, .versions = {version(40, false), version(41, true)}}};
+    Assert::IsTrue(TextIn(seat.Look()).contains("Calls itself “Calendar”, version 41. By “Quay”"));
+    seat.Press("Go back to version 40 …");
+    const auto back = seat.Wanted<Views::OfferVersionWish>();
+    Assert::IsTrue(back.app == app && back.change == Named(40));
+
+    seat.workspace.apps.front().versions = {version(41, true), version(42, true)};
+    Assert::AreEqual(std::size_t{2}, ButtonsIn(seat.Look(), "Go on with this one …").size());
+    seat.workspace.apps.front().versions.front().isByMaker = false;
+    seat.Press("Go on with this one …");
+    Assert::IsTrue(seat.Wanted<Views::OfferVersionWish>().change == Named(42));
+    // While another one waits, choosing would drop it.
+    seat.workspace.package.step = Views::PackageStep::Arrived;
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Go on with this one …").empty());
+  }
+
   TEST_METHOD(AnAddressIsWrittenAsItIsTyped)
   {
     Encoding::PeerAddress address{.ipv6 = {0x20, 0x01, 0x0D, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10, 0x04}, .portNumber = 4400};

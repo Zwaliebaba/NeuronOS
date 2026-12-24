@@ -97,6 +97,12 @@ enum class Control : std::uint8_t
   OpenRecoveryKey, // with the root key `first`
   LockRecoveryKey, // for the root key `first`
   CloseRecoveryKey,
+  BringInApp, // in the task `first`
+  DropPackage,
+  LookAtPackage,
+  PickApp,      // the package is a version of the app `first`
+  PickNewApp,   // or of none
+  OfferVersion, // the version `first` of the app `second`, once more
   StartGoal,
   SaveGoal,
   Cancel,

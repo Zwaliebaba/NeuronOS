@@ -9,6 +9,7 @@
 #include "Encoding/KeyEvent.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerAddress.h"
+#include "Views/ShownPackage.h"
 
 #include <cstdint>
 #include <initializer_list>
@@ -229,6 +230,10 @@ struct ShownWorkspace
   std::optional<Encoding::RecoveryKeyState> recoveryKey; // at a home device (ADR-136)
   std::optional<ShownPairing> pairing;
   std::optional<ShownMachine> machine; // then there is nothing else
+  ShownPackage package;                // an app that somebody brings in here (ADR-142)
+  std::string packageTrouble;          // why publishing it did not work the last time, in words
+  std::vector<ShownApp> apps;          // those whose versions could be read here
+  std::vector<KnownInterface> interfaces;
 
   bool operator==(const ShownWorkspace&) const = default;
 };
@@ -238,7 +243,17 @@ struct ShownWorkspace
 [[nodiscard]] std::size_t RootKeysWithoutLock(const ShownWorkspace& _workspace) noexcept;
 [[nodiscard]] const ShownDevice* FindDevice(const ShownWorkspace& _workspace, const Crypto::Hash256& _device) noexcept;
 
+[[nodiscard]] const ShownApp* FindApp(const ShownWorkspace& _workspace, const Crypto::Hash256& _app) noexcept;
+/// Whether an app may be brought in or published at this device: one that keeps all your work and that you sit at.
+[[nodiscard]] bool MayPublishHere(const ShownWorkspace& _workspace) noexcept;
+
 // ── In words ──
+
+/// What an app gets with an import that leads out of it. Nothing where it is of an interface of NeuronCore's that this
+/// build has no words for.
+[[nodiscard]] std::optional<std::string> ImportWords(const PackageImport& _import, const ShownWorkspace& _workspace) noexcept;
+/// Why there is no package here, and nothing where there is no reason to say.
+[[nodiscard]] std::string_view PackageEndWords(PackageEnd _end) noexcept;
 
 /// The pattern, with the parts where it has {}, in order. What is in a part is only text.
 [[nodiscard]] std::string Filled(std::string_view _pattern, std::initializer_list<std::string_view> _parts) noexcept;

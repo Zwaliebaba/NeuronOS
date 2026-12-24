@@ -203,7 +203,10 @@ inline const Crypto::Hash256 DECOY = DECOY_CREATION.name;
   if (_file.size() == 1 && _file[0] == VIEW_COMPONENT)
   {
     shape.interfaces = {
-      InterfaceShape{PCode::InterfaceRole::Imported, provided.view, PCode::LinkKind::Splittable, writeThenRead},
+      InterfaceShape{PCode::InterfaceRole::Imported,
+                     provided.view,
+                     PCode::LinkKind::Splittable,
+                     {PCode::OperationKind::Read, PCode::OperationKind::Read}},
       InterfaceShape{PCode::InterfaceRole::Imported, TALLY_INTERFACE, PCode::LinkKind::Splittable, writeThenRead},
       InterfaceShape{PCode::InterfaceRole::Exported, provided.program, PCode::LinkKind::Fused, oneWrite},
     };

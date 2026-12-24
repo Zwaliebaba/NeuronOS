@@ -5,6 +5,7 @@
 #include "pch.h"
 #include "CppUnitTest.h"
 
+#include "AppPackage/PackageTransfer.h"
 #include "BrokerCore/MachineSigner.h"
 #include "Crypto/KeyWrap.h"
 #include "Crypto/SigningKey.h"
@@ -20,6 +21,7 @@
 #include "Tests/SystemTests/SimulatedPair.h"
 #include "Tools/FixtureCore/FixtureKeys.h"
 #include "Tools/FixtureCore/OwnerBox.h"
+#include "Tools/PackCore/PackApp.h"
 #include "WorkspaceCore/Entries.h"
 #include "WorkspaceCore/Machines.h"
 
@@ -244,6 +246,15 @@ const FixtureCore::FixtureState& WithARecovery()
                              .untilNanoseconds = 0});
   return {KeptByTheBroker({{Encoding::KEPT_MACHINE_KEYS, Held(Encoding::WriteMachineKeys(NodeKeys()))},
                            {Encoding::KEPT_SERVED_MACHINES, Held(Encoding::WriteServedMachines(served))}})};
+}
+
+/// A package of the tree's first app, as its maker would make it. Nobody signs it.
+[[nodiscard]] std::vector<std::uint8_t> PackageOfHello(std::uint64_t _version)
+{
+  static const std::vector<std::uint8_t> COMPONENT = CompileApp("Hello");
+  Crypto::Hash256 mark{};
+  mark.fill(0x5A);
+  return Held(PackCore::PackApp({.name = "Hello", .mark = mark, .version = _version}, std::array{COMPONENT}));
 }
 
 /// Windows that hold a whole task. Which of its objects comes first follows from their names, and those from the apps'
@@ -509,6 +520,33 @@ struct Desk
     Type(_side, _goal);
     Press(_side, "Add");
     Await(_side, _goal);
+  }
+
+  // ── An app that comes in (ADR-142) ──
+
+  /// Up to the moment it is there and waits.
+  void HandInHello(Side _side, std::uint64_t _version)
+  {
+    pair.Simulation().RunFor(15 * SECOND); // between two doors
+    Press(_side, "Bring in an app");
+    Await(_side, "The door is open for five minutes");
+    Assert::IsTrue(pair.HandIn(_side, PackageOfHello(_version)) == AppPackage::HAND_IN_DONE);
+    Await(_side, "An app is here and waits for you");
+    pair.Simulation().RunFor(3 * SECOND);
+  }
+  void Agree(Side _side, std::string_view _title, std::string_view _button)
+  {
+    Await(_side, _title, ScreenLayer::Request);
+    Answer(_side, _button);
+    Await(_side, "It was brought in.");
+  }
+  void BringInNextHello(Side _side, std::uint64_t _version)
+  {
+    HandInHello(_side, _version);
+    PressLike(_side, "A version of app ");
+    pair.Simulation().RunFor(3 * SECOND);
+    Press(_side, "Look at it …");
+    Agree(_side, "Bring in another version of an app?", "Bring it in");
   }
 
   // ── A machine that joins (ADR-076) ──
@@ -1124,6 +1162,71 @@ public:
     desk.Await(Side::Center, "Open the recovery key?", ScreenLayer::Request);
     desk.Answer(Side::Center, "Open it");
     desk.Await(Side::Center, "It is open on this device now");
+  }
+
+  TEST_METHOD(AnAppIsBroughtInByPressingAndGoesBackToTheVersionBefore)
+  {
+    Desk desk(41);
+    desk.CreateTask(Side::Center, "Try an app");
+    desk.Await(Side::Edge, "Try an app");
+    desk.Press(Side::Edge, "Try an app");
+    desk.HandInHello(Side::Center, 1);
+    desk.Await(Side::Center, "An app waits for you");
+    desk.Press(Side::Center, "Look at it …");
+    desk.Await(Side::Center, "Nobody signed this", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Not now");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    Assert::IsFalse(desk.Says(Side::Center, "Calls itself"), L"nothing came in without a yes");
+    desk.Press(Side::Center, "Look at it …");
+    desk.Agree(Side::Center, "Bring in an app?", "Bring it in");
+    for (const Side side : BOTH_SIDES)
+    {
+      desk.Await(side, "Calls itself “Hello”, version 1");
+    }
+
+    desk.BringInNextHello(Side::Center, 2);
+    desk.Await(Side::Edge, "Calls itself “Hello”, version 2");
+    desk.Press(Side::Edge, "Go back to version 1 …");
+    desk.Await(Side::Edge, "An app is here and waits for you");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Edge, "Look at it …");
+    desk.Agree(Side::Edge, "Publish this version of an app once more?", "Publish it");
+    for (const Side side : BOTH_SIDES)
+    {
+      desk.Await(side, "Calls itself “Hello”, version 1");
+    }
+  }
+
+  TEST_METHOD(VersionsThatCameInApartAreShownBesideEachOtherUntilOneIsChosen)
+  {
+    Desk desk(42);
+    desk.CreateTask(Side::Center, "Try an app");
+    desk.Await(Side::Edge, "Try an app");
+    desk.Press(Side::Edge, "Try an app");
+    desk.HandInHello(Side::Center, 1);
+    desk.Press(Side::Center, "Look at it …");
+    desk.Agree(Side::Center, "Bring in an app?", "Bring it in");
+    desk.Await(Side::Edge, "Calls itself “Hello”, version 1");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    desk.pair.CutLink();
+    desk.BringInNextHello(Side::Center, 2);
+    desk.BringInNextHello(Side::Edge, 3);
+    desk.pair.RestoreLink();
+    for (const Side side : BOTH_SIDES)
+    {
+      desk.Await(side, "Two devices published a version of this app while they were apart");
+      Assert::AreEqual(std::size_t{2}, desk.Seen(side, "Go on with this one …").size());
+    }
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Edge, "Go on with this one …");
+    desk.Await(Side::Edge, "An app is here and waits for you");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Edge, "Look at it …");
+    desk.Agree(Side::Edge, "Publish this version of an app once more?", "Publish it");
+    for (const Side side : BOTH_SIDES)
+    {
+      desk.AwaitGone(side, "Two devices published a version of this app while they were apart");
+    }
   }
 
   TEST_METHOD(TheScreenComesBackWhenItsProcessEndsAndTheRuntimeShowsItAgain)

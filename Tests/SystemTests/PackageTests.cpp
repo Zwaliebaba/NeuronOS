@@ -262,7 +262,7 @@ public:
   TEST_METHOD(ANoLeavesTheStoreAsItWas)
   {
     Person person(22);
-    person.pair.Simulation().RunFor(30 * SECOND);
+    person.pair.Simulation().RunFor(50 * SECOND); // the broker writes down once a minute how late it is
     const auto before = person.pair.StoreRecordsOf(Side::Center);
     const std::size_t instances = person.pair.RunningCount(Side::Center, "Instance");
     person.Bring(PackageOfHello(1));

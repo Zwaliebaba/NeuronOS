@@ -9,6 +9,7 @@
     <ClCompile Include="AppKeeper.cpp" />
     <ClCompile Include="AppLinks.cpp" />
     <ClCompile Include="AppLoading.cpp" />
+    <ClCompile Include="AppShelf.cpp" />
     <ClCompile Include="PackageDesk.cpp" />
     <ClCompile Include="PackageFacts.cpp" />
     <ClCompile Include="AppSurvey.cpp" />
@@ -36,6 +37,7 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="AppLinks.h" />
     <ClInclude Include="AppLoading.h" />
+    <ClInclude Include="AppShelf.h" />
     <ClInclude Include="PackageDesk.h" />
     <ClInclude Include="PackageFacts.h" />
     <ClInclude Include="AppSurvey.h" />

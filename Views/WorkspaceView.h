@@ -208,12 +208,44 @@ struct CloseRecoveryKeyWish
   bool operator==(const CloseRecoveryKeyWish&) const = default;
 };
 
+// An app that comes in (ADR-142).
+
+/// Open the door for one package, in this task.
+struct BringInAppWish
+{
+  Crypto::Hash256 task{};
+  bool operator==(const BringInAppWish&) const = default;
+};
+struct DropPackageWish
+{
+  bool operator==(const DropPackageWish&) const = default;
+};
+/// The question about it.
+struct LookAtPackageWish
+{
+  bool operator==(const LookAtPackageWish&) const = default;
+};
+struct PickAppWish
+{
+  std::optional<Crypto::Hash256> app; // none for a new one
+  bool operator==(const PickAppWish&) const = default;
+};
+/// Publish a version that is here once more. A question follows.
+struct OfferVersionWish
+{
+  Crypto::Hash256 app{};
+  Crypto::Hash256 change{};
+  Crypto::Hash256 task{};
+  bool operator==(const OfferVersionWish&) const = default;
+};
+
 using WorkspaceWish =
   std::variant<CreateTaskWish, SetGoalWish, FinishWish, GiveNameWish, ClearNameWish, MarkSensitiveWish, HostWish, StopHostingWish,
                SuspendWish, LiftWish, RemoveWish, BackUpNowWish, ForgetNodeWish, IntroduceNodeWish, ConfirmNodeWish, StopAddingWish,
                OpenServingWish, TypeDeviceCodeWish, GiveRoomWish, EndServingWish, StopServingWish, JoinWish, ConfirmJoinWish,
                StopJoiningWish, MakeNewKeysWish, OpenPairingWish, TypeJoinCodeWish, AddDeviceWish, EndPairingWish, ContinueFromBackupWish,
-               OpenRecoveryKeyWish, LockRecoveryKeyWish, CloseRecoveryKeyWish>;
+               OpenRecoveryKeyWish, LockRecoveryKeyWish, CloseRecoveryKeyWish, BringInAppWish, DropPackageWish, LookAtPackageWish,
+               PickAppWish, OfferVersionWish>;
 
 struct WorkspacePicture
 {
@@ -276,6 +308,13 @@ private:
                                       WorkspacePicture& _outPicture) noexcept;
   [[nodiscard]] std::int32_t DrawObject(ListMaker& _maker, const ShownWorkspace& _workspace, const ShownTask& _task,
                                         const ShownObject& _object, std::int32_t _y, std::int32_t _width) noexcept;
+  /// The apps of a task, and the one that is being brought into it.
+  [[nodiscard]] std::int32_t DrawApps(ListMaker& _maker, const ShownWorkspace& _workspace, const ShownTask& _task, std::int32_t _y,
+                                      std::int32_t _width) noexcept;
+  [[nodiscard]] static std::int32_t DrawVersions(ListMaker& _maker, const ShownWorkspace& _workspace, const ShownApp& _app, std::int32_t _y,
+                                                 std::int32_t _width) noexcept;
+  [[nodiscard]] static std::int32_t DrawPackage(ListMaker& _maker, const ShownWorkspace& _workspace, const Crypto::Hash256& _task,
+                                                std::int32_t _y, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawNames(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawDevices(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] static std::int32_t DrawBackup(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
@@ -297,6 +336,8 @@ private:
   [[nodiscard]] bool TakeText(const std::vector<std::uint8_t>& _text) noexcept;
   /// What is pressed on the pages for joining and for adding a device. False when it is none of that.
   [[nodiscard]] bool ActOnJoining(Control _control, const ShownWorkspace& _workspace) noexcept;
+  /// The same for an app that is brought in.
+  [[nodiscard]] bool ActOnPackage(const Target& _target) noexcept;
   void Act(const Target& _target, const ShownWorkspace& _workspace) noexcept;
   void MoveFocus(bool _isBack) noexcept;
   void Focus(const Target& _target) noexcept;

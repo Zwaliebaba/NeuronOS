@@ -21,6 +21,7 @@
 #include "Encoding/RuntimeScreenCalls.h"
 #include "Encoding/TaskRequests.h"
 #include "RuntimeServiceCore/AppFrame.h"
+#include "RuntimeServiceCore/AppShelf.h"
 #include "RuntimeServiceCore/CallBook.h"
 #include "RuntimeServiceCore/DeviceAdding.h"
 #include "RuntimeServiceCore/MachineDesk.h"
@@ -175,6 +176,9 @@ private:
   /// Whether an object was made by a device of your hands, as the broker judged it.
   [[nodiscard]] bool IsMadeByYourHands(const Crypto::Hash256& _object) const noexcept;
   /// The objects on this device that were made for an app, as far as a task has them.
+  void ShowPackage() noexcept;
+  /// Asks the person about the package that is here.
+  void AskAboutPackage() noexcept;
   [[nodiscard]] std::vector<Views::PackageObject> ObjectsOfApp(const Crypto::Hash256& _app) const noexcept;
   /// An app that was published here for the first time joins its task.
   void ListApp(const Crypto::Hash256& _app, const Crypto::Hash256& _task, bool _isNew) noexcept;
@@ -231,6 +235,7 @@ private:
   MachineDesk m_machine;
   DeviceAdding m_adding;
   PackageDesk m_packages;
+  AppShelf m_shelf;
   ObjectReader m_reader;
   Views::WorkspaceView m_view;
   AppFrame m_app;
