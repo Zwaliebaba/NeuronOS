@@ -148,6 +148,7 @@
     <ClCompile Include="SealedStoreTests.cpp" />
     <ClCompile Include="ServedCallTests.cpp" />
     <ClCompile Include="SimulatedTests.cpp" />
+    <ClCompile Include="TaskPinningTests.cpp" />
     <ClCompile Include="World.cpp" />
   </ItemGroup>
   <ItemGroup>

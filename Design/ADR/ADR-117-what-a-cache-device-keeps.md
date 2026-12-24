@@ -95,11 +95,28 @@ the epoch's key for this device, either in the record or in a grant.
 - **It is withdrawn by itself.** The state is worked out again whenever the store takes something, so a new version, or a drop,
   makes the task *arriving* until the rest is here. The runtime is told whenever a task becomes ready or stops being it.
 
+### What the runtime does with it
+
+`RuntimeServiceCore/TaskPinning` states the tasks and follows them. It is told which ones there are, and it is the same on
+every device, since a home device answers the same question.
+
+- **Nothing is stated before the workspace was read**, however long that takes. An empty list is stated only when it was read
+  and no task is unfinished.
+- **What is stated is stated again only when it differs**, and after five seconds if the store refused it.
+- **A task that needs more than 16,384 objects is left out whole**, and so is what comes after 1,024 tasks or 262,144 objects
+  together. Stated in part, it would be called ready with something missing.
+- **How a task stands is what the store said last.** If the store does not answer, nothing is said of the task, and not what
+  was true before. One that is on its way is looked at every ten seconds, for the counts.
+- **A missing key is asked for at most four at a time**: at once, after ten seconds, and then each time twice as long after,
+  up to ten minutes. When another device is heard from it is asked for again, but no sooner than ten seconds after the last
+  time. The key that the broker answers with is not used. The store keeps the grant, and only the store says that the key is here.
+- **The two sizes are 8 GiB for pinned tasks and 2 GiB for the rest. Both are guesses.** They are in one header, and the person
+  is to choose them later.
+
 ## What this leaves open
 
-- **Nobody states pinned tasks yet.** The tasks are in `WorkspaceCore`
-  ([ADR-087](ADR-087-the-workspace-as-merge-objects.md)). The runtime is to state them, pass the state on to the
-  screen, and ask the broker for the missing keys. Until then a cache device's
+- **Nobody tells `TaskPinning` of the tasks yet.** They are in `WorkspaceCore`
+  ([ADR-087](ADR-087-the-workspace-as-merge-objects.md)). Until the runtime reads them for this, a cache device's
   store takes no chunk but those that are read, and drops nothing.
 - **Synced says more than it did.** That a change reached a phone says that the phone knows of it, and not that its content is
   there. *Not yet synced* is therefore shown over home devices, which the runtime does.
@@ -133,3 +150,5 @@ On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer, on the si
   object and the budget, and withdrawn when a new version comes. The power is cut at 24 places while chunks come and go.
 - `StoreRecordTests`, `RuntimeStoreCallsTests`, `BrokerStoreCallsTests`: the new entries and calls, the calls against the
   second writer.
+- `Tests/RuntimeServiceCoreTests/TaskPinningTests.cpp`: nothing is stated before there is something to state, the order, a
+  store that refuses, a task that is too large, a state that could not be read, and how often a key is asked for.
