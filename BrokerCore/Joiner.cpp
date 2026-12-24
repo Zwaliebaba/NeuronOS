@@ -91,6 +91,10 @@ void Joiner::Ask(std::span<const std::uint8_t> _request, OnAnswer&& _onAnswer) n
   {
     result = Confirm(*confirm);
   }
+  else if (asked && std::holds_alternative<Encoding::AskJoinState>(*asked))
+  {
+    result = State();
+  }
   auto body = result
                 ? Encoding::WritePairingResult(*result)
                 : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
@@ -127,6 +131,37 @@ std::optional<Encoding::PairingResult> Joiner::Confirm(const Encoding::AskConfir
   return Encoding::JoinConfirmed{.isRight = false};
 }
 
+Encoding::JoinState Joiner::State() noexcept
+{
+  Turn();
+  // Once the store was asked to keep this machine as a device there is no way back, whatever it answers.
+  if (m_hasEnded)
+  {
+    return {.stage = Encoding::JoinStage::Confirmed, .code = 0};
+  }
+  if (!m_attempt)
+  {
+    return {.stage = m_hasGivenUp ? Encoding::JoinStage::Ended : Encoding::JoinStage::NotAsked, .code = 0};
+  }
+  switch (m_attempt->stage)
+  {
+  case Stage::Committing:
+    break;
+  case Stage::Opening:
+  case Stage::Confirming:
+    // The code is there from the moment the other device answered, which is when it goes to the console.
+    if (const auto code = m_attempt->pairing.Code())
+    {
+      return {.stage = Encoding::JoinStage::CodeShown, .code = *code};
+    }
+    break;
+  case Stage::Fetching:
+  case Stage::Adopting:
+    return {.stage = Encoding::JoinStage::Confirmed, .code = 0};
+  }
+  return {.stage = Encoding::JoinStage::Asking, .code = 0};
+}
+
 bool Joiner::Begin(const Encoding::AskJoin& _join) noexcept
 {
   // Asked again, it begins again: the person typed something wrong, or the five minutes went by.
@@ -146,6 +181,7 @@ bool Joiner::Begin(const Encoding::AskJoin& _join) noexcept
   }
   const std::uint64_t now = m_port.MonotonicNanoseconds();
   ++m_attemptNumber;
+  m_hasGivenUp = false;
   m_attempt.emplace(Attempt{.pairing = std::move(pairing),
                             .number = _join.number,
                             .address = _join.address,
@@ -166,6 +202,7 @@ void Joiner::GiveUp(std::string_view _why) noexcept
   if (m_attempt)
   {
     m_attempt.reset();
+    m_hasGivenUp = true;
     ++m_attemptNumber;
     m_sessions.SetApprover(std::nullopt);
     static_cast<void>(m_port.WriteLine(_why).has_value());

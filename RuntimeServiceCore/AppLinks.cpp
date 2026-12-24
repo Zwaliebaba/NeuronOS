@@ -5,7 +5,9 @@
 #include "PCode/ComponentFile.h"
 
 #include <algorithm>
+#include <limits>
 #include <numeric>
+#include <set>
 #include <utility>
 
 namespace Neuron::RuntimeServiceCore
@@ -70,7 +72,47 @@ LinkFault CheckLinks(const Encoding::AppManifest& _manifest, std::span<const Com
       }
     }
   }
+  return CheckNeeds(_manifest, _shapes);
+}
+
+LinkFault CheckNeeds(const Encoding::AppManifest& _manifest, std::span<const ComponentShape> _shapes) noexcept
+{
+  for (std::size_t index = 0; index < _manifest.components.size() && index < _shapes.size(); ++index)
+  {
+    const std::vector<Encoding::ComponentBuild>& builds = _manifest.components[index].builds;
+    const auto build = std::ranges::find(builds, PCode::PCODE_VERSION, &Encoding::ComponentBuild::pcodeVersion);
+    if (build != builds.end() && build->memoryBytes != _shapes[index].memoryBytes)
+    {
+      return LinkFault::NeedsDiffer;
+    }
+  }
   return LinkFault::None;
+}
+
+std::optional<ComponentNeeds> NeedsOf(const Encoding::AppManifest& _manifest, const Crypto::Hash256& _component) noexcept
+{
+  for (std::size_t index = 0; index < _manifest.components.size(); ++index)
+  {
+    const std::vector<Encoding::ComponentBuild>& entryBuilds = _manifest.components[index].builds;
+    const auto entry = std::ranges::find(entryBuilds, _component, &Encoding::ComponentBuild::component);
+    if (entry == entryBuilds.end())
+    {
+      continue;
+    }
+    ComponentNeeds needs;
+    std::set<Encoding::HardwareKind> hardware;
+    for (const std::uint32_t member : FusedGroupOf(_manifest, static_cast<std::uint32_t>(index)))
+    {
+      const std::vector<Encoding::ComponentBuild>& builds = _manifest.components[member].builds;
+      const auto same = std::ranges::find(builds, entry->pcodeVersion, &Encoding::ComponentBuild::pcodeVersion);
+      const Encoding::ComponentBuild& build = same == builds.end() ? builds.front() : *same;
+      hardware.insert(build.hardware.begin(), build.hardware.end());
+      needs.memoryBytes += std::min(build.memoryBytes, std::numeric_limits<std::uint64_t>::max() - needs.memoryBytes);
+    }
+    needs.hardware.assign(hardware.begin(), hardware.end());
+    return needs;
+  }
+  return std::nullopt;
 }
 
 std::vector<std::uint32_t> FusedGroupOf(const Encoding::AppManifest& _manifest, std::uint32_t _entry) noexcept
@@ -107,7 +149,10 @@ Encoding::AppManifest DescribeApp(std::uint64_t _version, std::span<const Compon
   manifest.version = _version;
   for (const std::size_t place : _outOrder)
   {
-    manifest.components.push_back({.builds = {{.pcodeVersion = PCode::PCODE_VERSION, .component = names[place]}}});
+    manifest.components.push_back({.builds = {{.pcodeVersion = PCode::PCODE_VERSION,
+                                               .component = names[place],
+                                               .hardware = _components[place].hardware,
+                                               .memoryBytes = _components[place].shape.memoryBytes}}});
   }
   for (std::size_t importer = 0; importer < _outOrder.size(); ++importer)
   {

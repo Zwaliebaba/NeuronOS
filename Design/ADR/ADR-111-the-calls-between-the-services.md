@@ -38,7 +38,9 @@ reaches the runtime alone.
   With any other outcome they are there only to say why, as the present heads do with *conflict*.
 - **The outcome is about what was asked for.** Entering an instance is *done* whenever the operation was entered, and what
   the app returned, its own outcome included, is in the results.
-- **Details between services are 192 and up**, apart from the ones an app may see (`PCode::Detail`).
+- **Details between services are 64 to 255**, apart from the ones an app may see (`PCode::Detail`), for which 20 to 63
+  stay free. None is 256 or more: those numbers are an interface's own (ADR-009), so an app or a machine that isn't
+  yours could say one, and a person would read NeuronCore's words for it. The runtime tells an app none of them.
 - **Neither the deadline nor the room for the answer is here.** The IPC's frame carries both.
 - **A signed or stored record travels as its bytes**, and is read by its own reader.
 
@@ -121,7 +123,8 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
   out from these and not stated, so that nobody believes one that was only stated.
 - *Kept value*: name; bytes. *Set* values are in the order of their names.
 - *Served intent*: intent, name; caller, principal; fingerprint, name; its end, time; the reply, bytes.
-- *Host*: device, name; role, as in a key event; for a node its place; this device, flag; reachable, flag.
+- *Host*: device, name; role, as in a key event; for a node its place; this device, flag; reachable, flag;
+  optionally the latency there and back that its session measures, eight bytes, in microseconds.
 - *Refusal*: heads, a list of names; optionally the served intent that was known; optionally the chain's end, link.
 - *Handle in*: the provision's index, four bytes; the handle, eight bytes, never zero; the protocol's state, one byte.
 

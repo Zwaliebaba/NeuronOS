@@ -34,6 +34,9 @@ void LeaveToTheRanking(Edit& _edit, const Crypto::Hash256& _object) noexcept;
 [[nodiscard]] std::vector<Crypto::Hash256> MachinesChosenFor(const MergeDocument& _workspace, const Crypto::Hash256& _object) noexcept;
 [[nodiscard]] std::optional<Crypto::Hash256> ChosenMachineFor(const MergeDocument& _workspace, const Crypto::Hash256& _object) noexcept;
 
+/// The objects that a machine was chosen for, in ascending order.
+[[nodiscard]] std::vector<Crypto::Hash256> ObjectsWithAChoice(const MergeDocument& _workspace) noexcept;
+
 /// Sets the weights for work that is started on a device in this energy state, or, without one, for every state that
 /// has none of its own. False, with nothing added to the edit, when a weight is over its ceiling.
 [[nodiscard]] bool SetRankingWeights(Edit& _edit, std::optional<Encoding::EnergyState> _energyHere,

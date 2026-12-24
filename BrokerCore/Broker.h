@@ -24,6 +24,7 @@
 #include "BrokerCore/LiftCarrier.h"
 #include "BrokerCore/ObjectCreations.h"
 #include "BrokerCore/OwnerDoor.h"
+#include "BrokerCore/Introducing.h"
 #include "BrokerCore/PairingDesk.h"
 #include "BrokerCore/RuntimeQuestions.h"
 #include "BrokerCore/ServingParts.h"
@@ -93,6 +94,7 @@ private:
     Backup backup;
     Restoring restoring;
     RecoveryKey recoveryKey;
+    DeviceIntroduction introduction;
     LiftCarrier lifts;
     TaskDecisions tasks;
   };

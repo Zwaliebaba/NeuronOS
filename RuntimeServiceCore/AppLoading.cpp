@@ -31,11 +31,12 @@ template <class Results, class Answer>
 } // namespace
 
 AppLoading::AppLoading(const Crypto::Hash256& _app, const Crypto::Hash256& _component, ShapeReader _readShape,
-                       std::vector<Crypto::Hash256> _provided, EpochKeys& _keys) noexcept
+                       std::vector<Crypto::Hash256> _provided, EpochKeys& _keys, LoadUntil _until) noexcept
   : m_app(_app),
     m_component(_component),
     m_readShape(_readShape),
     m_provided(std::move(_provided)),
+    m_until(_until),
     m_keys(&_keys)
 {
 }
@@ -315,6 +316,12 @@ void AppLoading::TakePublication(std::span<const std::uint8_t> _content) noexcep
     return;
   }
   m_loaded.entry = entry->componentIndex;
+  if (m_until == LoadUntil::Manifest)
+  {
+    m_loaded.manifest = std::move(publication->manifest);
+    m_step = Step::Ended;
+    return;
+  }
   for (const BuildPlace& place : publication->builds)
   {
     if (place.build.pcodeVersion == PCode::PCODE_VERSION)

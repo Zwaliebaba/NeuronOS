@@ -51,7 +51,9 @@ struct QuestionText
 /// What takes a press and no root key, because it only takes something away.
 [[nodiscard]] QuestionText TextOfSuspension(const Encoding::AskSuspend& _request, const ShownWorkspace& _workspace) noexcept;
 [[nodiscard]] QuestionText TextOfStop(const Encoding::StopHosting& _request, const ShownWorkspace& _workspace) noexcept;
+[[nodiscard]] QuestionText TextOfContinuing(const Encoding::RecoveryState& _restore) noexcept;
 [[nodiscard]] QuestionText TextOfForgetting(const Encoding::AskForgetNode& _request, const ShownWorkspace& _workspace) noexcept;
+[[nodiscard]] QuestionText TextOfStopServing(const Encoding::AskStopServing& _request, const ShownMachine& _machine) noexcept;
 [[nodiscard]] QuestionText TextOfMarking(const Encoding::MarkSensitive& _request, const ShownWorkspace& _workspace) noexcept;
 
 } // namespace Neuron::Views
