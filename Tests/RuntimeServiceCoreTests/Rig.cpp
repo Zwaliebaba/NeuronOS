@@ -18,7 +18,6 @@ Rig::Rig(World& _world, RuntimeServiceCore::RuntimeSettings _settings)
     m_settings(_settings)
 {
   m_settings.interfaces = TestInterfaces();
-  m_settings.readShape = ReadTestShape;
   StartCore();
 }
 
@@ -198,10 +197,8 @@ void Rig::ToInstance(const RuntimeServiceCore::OutgoingCall& _call)
   {
     m_world.started.push_back(*start);
     instance.fake.component = start->members.empty() || start->members[0].component.empty() ? 0 : start->members[0].component[0];
-    m_queue.emplace_back(AnswerToCore{.tag = _call.tag,
-                                      .record = Encoding::WriteRuntimeToInstanceAnswer(
-                                                  {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::InstanceStarted{}})
-                                                  .value_or(std::vector<std::uint8_t>{})});
+    m_queue.emplace_back(AnswerToCore{
+      .tag = _call.tag, .record = Encoding::WriteRuntimeToInstanceAnswer(AnswerToStart(*start)).value_or(std::vector<std::uint8_t>{})});
     return;
   }
   instance.enterTag = _call.tag;

@@ -36,7 +36,6 @@ public:
     world.isLinkUp = _isLinkUp;
     RuntimeServiceCore::RuntimeSettings settings;
     settings.interfaces = TestInterfaces();
-    settings.readShape = ReadTestShape;
     // Short waits, so that a kept intent is tried again within the time a test runs for.
     settings.awaitNanoseconds = 50 * ONE_MILLISECOND;
     settings.attemptGapNanoseconds = 10 * ONE_MILLISECOND;

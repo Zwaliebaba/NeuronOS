@@ -5,6 +5,7 @@
 #include "PCode/CallAttempt.h"
 #include "PCode/Fault.h"
 #include "PCode/Outcome.h"
+#include "Runtime/ComponentShape.h"
 
 #include <limits>
 #include <span>
@@ -208,8 +209,8 @@ void InstanceProgram::StartMembers(const Encoding::StartInstance& _start) noexce
   }
   m_wasStarted = true;
 
-  // Each component is verified here again, whatever the runtime did (AGENTS.md R27), and all of them before any memory
-  // is taken.
+  // The runtime took none of them apart: it went by what the app's manifest says (ADR-142). So each is verified here
+  // (AGENTS.md R27) and held against that, and all of them before any memory is taken.
   std::uint64_t memoryBytes = 0;
   m_components.reserve(_start.members.size());
   for (const Encoding::InstanceMember& member : _start.members)
@@ -218,6 +219,11 @@ void InstanceProgram::StartMembers(const Encoding::StartInstance& _start) noexce
     if (!component || component->Header().memoryBytes > _start.memoryBytesMax - memoryBytes)
     {
       Refuse(Encoding::ServiceDetail::None);
+      return;
+    }
+    if (Runtime::ShapeOf(*component) != member.shape)
+    {
+      Refuse(Encoding::ServiceDetail::ShapeDiffers);
       return;
     }
     memoryBytes += component->Header().memoryBytes;

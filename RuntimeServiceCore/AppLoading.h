@@ -1,8 +1,11 @@
 // RuntimeServiceCore/AppLoading.h
 //
 // Finds the app a component belongs to, and says whether it may run (Design/Execution.md, "Components"; ADR-096 and
-// ADR-097): which publication counts, that you signed it, that each component is the one it names and verifies, and that
-// every link holds. It is asked for each activation, so a publication that no longer counts stops the next one.
+// ADR-097): which publication counts, that you signed it, that every link holds, and that each component that is to run
+// is the one it names. It is asked for each activation, so a publication that no longer counts stops the next one.
+//
+// A component is bytes to it, which it holds against their hash and passes on. That each is what the manifest says of it
+// is for the instance to check, which has nothing that a component could take (ADR-142).
 //
 // It takes the store's word for nothing that runs: what the store hands over is followed by hash from the app's name and
 // the changes you signed to every byte. It touches nothing itself. It gives one question at a time, to the store or to the broker, and takes the answer.
@@ -16,7 +19,6 @@
 #include "PCode/Outcome.h"
 #include "RuntimeServiceCore/AppPublication.h"
 #include "RuntimeServiceCore/AppVersions.h"
-#include "RuntimeServiceCore/ComponentShape.h"
 #include "RuntimeServiceCore/ContentSeal.h"
 
 #include <cstddef>
@@ -48,25 +50,26 @@ struct AppRefusal
 struct LoadedApp
 {
   Encoding::AppManifest manifest;
-  std::uint32_t entry = 0;                           // the component that was asked for, as an index in the manifest
-  std::vector<ComponentShape> shapes;                // of every component, in the manifest's order
-  std::vector<std::vector<std::uint8_t>> components; // the file of each, for this build's version of P-code
+  /// The components that run in one instance, as indexes in the manifest: first the one that was asked for, and then
+  /// what fused links lead to from it.
+  std::vector<std::uint32_t> members;
+  std::vector<std::vector<std::uint8_t>> files; // of each member, for this build's version of P-code
 };
 
 /// How far an app is read.
 enum class LoadUntil : std::uint8_t
 {
   Everything, // so that it may run
-  Manifest    // of the publication that counts. Nothing in it is held against a component, so nothing may run by it
+  Manifest    // of the publication that counts. Its links are not checked, so nothing may run by it
 };
 
 class AppLoading
 {
 public:
-  /// `_component` is any build of the component to run, and `_provided` the interfaces NeuronCore stands behind. The keys
-  /// it is given by the broker are kept in `_keys`, which outlives it. `_readShape` is not used for a manifest alone.
-  AppLoading(const Crypto::Hash256& _app, const Crypto::Hash256& _component, ShapeReader _readShape, std::vector<Crypto::Hash256> _provided,
-             EpochKeys& _keys, LoadUntil _until = LoadUntil::Everything) noexcept;
+  /// `_component` is any build of the component to run, and `_known` the interfaces NeuronCore stands behind. The keys it
+  /// is given by the broker are kept in `_keys`, which outlives it. `_known` is not used for a manifest alone.
+  AppLoading(const Crypto::Hash256& _app, const Crypto::Hash256& _component, std::vector<PCode::InterfaceShape> _known, EpochKeys& _keys,
+             LoadUntil _until = LoadUntil::Everything) noexcept;
 
   /// The next question. Nothing while one is open, and nothing once it ended.
   [[nodiscard]] std::optional<AppAsk> Next() noexcept;
@@ -105,13 +108,11 @@ private:
   void TakePublication(std::span<const std::uint8_t> _content) noexcept;
   void TakePiece(std::span<const std::uint8_t> _content) noexcept;
   void NextVersion() noexcept;
-  void Finish() noexcept;
   void Refuse(PCode::Outcome _outcome, PCode::Detail _detail = PCode::Detail::None) noexcept;
 
   Crypto::Hash256 m_app;
   Crypto::Hash256 m_component;
-  ShapeReader m_readShape;
-  std::vector<Crypto::Hash256> m_provided;
+  std::vector<PCode::InterfaceShape> m_known;
   LoadUntil m_until;
 
   Step m_step = Step::Creation;
@@ -124,7 +125,7 @@ private:
 
   std::vector<std::size_t> m_line; // the versions that may be chosen, the newest last
   CheckedPublication m_publication;
-  std::vector<BuildPlace> m_wanted; // the builds to read, one for each component
+  std::vector<BuildPlace> m_wanted; // the builds to read, one for each member
   Encoding::ManifestChunk m_asked;  // the chunk that is asked for
   bool m_isKeyAsked = false;        // what is asked for is the key of its epoch, of the broker (ADR-072)
   EpochKeys* m_keys;                // the runtime's, which the keys of this app's epochs join

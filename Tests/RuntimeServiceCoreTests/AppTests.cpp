@@ -130,7 +130,7 @@ private:
 [[nodiscard]] AppToPublish AppOf(const Publisher& _publisher)
 {
   AppToPublish app = MakeApp(EveryComponent());
-  app.manifest.publisher = _publisher.Name();
+  app.manifest.publisher = Encoding::AppPublisher{.keys = _publisher.Name(), .name = "Somebody else"};
   app.publisher = _publisher.Sign(app.manifest);
   return app;
 }
@@ -290,12 +290,13 @@ public:
   {
     World world;
     world.Unpublish();
-    world.Publish(MakeApp(EveryComponent()));
+    const AppToPublish app = MakeApp(EveryComponent());
+    world.Publish(app);
     const auto manifest = Encoding::ReadManifest(world.objects[APP].versions.back().manifest);
     Assert::IsTrue(manifest.has_value());
     if (manifest)
     {
-      world.chunks.erase(manifest->chunks.back().address);
+      world.chunks.erase(manifest->chunks[1 + std::size_t{PlaceOf(app, TALLY_COMPONENT)}].address);
     }
     ExpectTallyRefused(world, PCode::Outcome::NotAvailableOffline, PCode::Detail::None, L"it runs once the rest has come");
   }
@@ -306,16 +307,54 @@ public:
     AppToPublish app = MakeApp(EveryComponent(), 2);
     app.files[PlaceOf(app, VAULT_COMPONENT)] = {TALLY_COMPONENT};
     world.Publish(app);
-    ExpectTallyRefused(world, PCode::Outcome::Rejected, PCode::Detail::NotPublished, L"every component is held against its name");
+    World other = world;
+    ExpectRefused(world, VAULT, VAULT_INTERFACE, PCode::Outcome::Rejected, PCode::Detail::NotPublished,
+                  L"what is to run is held against its name");
+    ExpectRan(other, L"and what is not to run is not read");
   }
 
-  TEST_METHOD(AComponentThatDoesNotVerifyStopsTheWholeApp)
+  TEST_METHOD(AComponentThatDoesNotVerifyDoesNotStart)
   {
+    // Nobody but its own instance can tell (ADR-142), and that is before anything of it ran.
     World world;
+    const Creation broken = ActiveObject(7, Encoding::MergeMode{}, LEDGER_INTERFACE, WRONG_COMPONENT);
+    world.AddObject(broken, WRONG_COMPONENT);
     std::vector<std::vector<std::uint8_t>> files = EveryComponent();
     files.push_back({WRONG_COMPONENT});
-    world.Publish(MakeApp(files, 2));
-    ExpectTallyRefused(world, PCode::Outcome::Rejected, PCode::Detail::WrongInterface, L"also where another component was asked for");
+    AppToPublish app = MakeApp(files, 2);
+    app.manifest.components[PlaceOf(app, WRONG_COMPONENT)].interfaces = {
+      app.manifest.components[PlaceOf(app, LEDGER_COMPONENT)].interfaces[0]};
+    world.Publish(app);
+    World other = world;
+    const CallerAnswer answer = Write(world, broken.name, LEDGER_INTERFACE);
+    Assert::IsTrue(PCode::EffectOf(answer.outcome) == PCode::Effect::None && answer.outcome != PCode::Outcome::Done,
+                   L"the answer says that nothing happened");
+    Assert::AreEqual(std::size_t{1}, world.started.size(), L"an instance was handed it");
+    Assert::IsTrue(world.VersionCount(broken.name) == 0, L"and nothing was written");
+    ExpectRan(other, L"the app's other components are none the worse");
+  }
+
+  TEST_METHOD(AComponentThatIsNotWhatItsManifestSaysDoesNotStart)
+  {
+    const auto expect = [](const auto& _lie, const wchar_t* _message)
+    {
+      World world;
+      world.tallyApp = TallyApp;
+      AppToPublish app = MakeApp({{TALLY_COMPONENT}, {VAULT_COMPONENT}}, 2); // nobody here says anything else of the tally
+      _lie(app.manifest.components[PlaceOf(app, TALLY_COMPONENT)]);
+      world.Publish(app);
+      const CallerAnswer answer = WriteTally(world);
+      Assert::IsTrue(answer.outcome == PCode::Outcome::Rejected, _message);
+      Assert::IsTrue(answer.detail == static_cast<std::uint32_t>(PCode::Detail::LinkMismatch), _message);
+      Assert::AreEqual(std::size_t{1}, world.started.size(), L"its instance is who said so");
+      Assert::IsTrue(world.recordEnterCount == 0, L"and it was not entered");
+      Assert::IsTrue(world.VersionCount(TALLY) == 0 && world.ledger.posts.empty(), L"nothing was written and nothing was sent");
+    };
+    expect([](Encoding::AppComponent& _tally) { ++_tally.builds[0].memoryBytes; }, L"another memory");
+    expect([](Encoding::AppComponent& _tally) { --_tally.builds[0].frameSlotCount; }, L"fewer frame slots");
+    expect([](Encoding::AppComponent& _tally) { std::swap(_tally.interfaces[1], _tally.interfaces[2]); }, L"another order");
+    expect([](Encoding::AppComponent& _tally) { _tally.interfaces[TALLY_EXPORT].operations[1] = PCode::OperationKind::Write; },
+           L"a read that is called a write");
   }
 
   TEST_METHOD(ABuildForALaterPCodeIsNotTakenForOneOfThis)
@@ -324,7 +363,8 @@ public:
     AppToPublish app = MakeApp(EveryComponent(), 2);
     app.manifest.components[PlaceOf(app, VAULT_COMPONENT)].builds[0].pcodeVersion = PCode::PCODE_VERSION + 1;
     world.Publish(app);
-    ExpectTallyRefused(world, PCode::Outcome::UnsupportedVersion, PCode::Detail::None, L"the app has no build of it for this one");
+    ExpectRefused(world, VAULT, VAULT_INTERFACE, PCode::Outcome::UnsupportedVersion, PCode::Detail::None,
+                  L"the app has no build of it for this one");
   }
 
   // ── A store that hands over something else ──
@@ -469,6 +509,31 @@ public:
     ExpectTallyRefused(world, PCode::Outcome::Rejected, PCode::Detail::LinkMismatch, L"and that stops the app's other components too");
   }
 
+  TEST_METHOD(WhatIsSaidOfOneInterfaceIsTheSameEverywhere)
+  {
+    const auto expect = [](std::uint8_t _component, const Crypto::Hash256& _interface, const auto& _lie, const wchar_t* _message)
+    {
+      World world;
+      AppToPublish app = MakeApp(EveryComponent(), 2);
+      std::vector<PCode::InterfaceShape>& interfaces = app.manifest.components[PlaceOf(app, _component)].interfaces;
+      const auto entry = std::ranges::find(interfaces, _interface, &PCode::InterfaceShape::hash);
+      Assert::IsTrue(entry != interfaces.end());
+      _lie(*entry);
+      world.Publish(app);
+      ExpectTallyRefused(world, PCode::Outcome::Rejected, PCode::Detail::LinkMismatch, _message);
+    };
+    const auto readForWrite = [](PCode::InterfaceShape& _entry) { _entry.operations[0] = PCode::OperationKind::Read; };
+    expect(TALLY_COMPONENT, TestInterfaces().counter, readForWrite, L"NeuronCore knows that the counter's first operation writes");
+    expect(TALLY_COMPONENT, LEDGER_INTERFACE, readForWrite, L"and the ledger says so of its own");
+    expect(LEDGER_COMPONENT, LEDGER_INTERFACE, readForWrite, L"also where the other end is the one that lies");
+    expect(
+      TALLY_COMPONENT, TestInterfaces().kept, [](PCode::InterfaceShape& _entry) { _entry.operations.clear(); },
+      L"an export that NeuronCore calls is known too");
+    expect(
+      TALLY_COMPONENT, TestInterfaces().console, [](PCode::InterfaceShape& _entry) { _entry.linkKind = PCode::LinkKind::Splittable; },
+      L"and the kind of each link");
+  }
+
   TEST_METHOD(ALinkLeadsOnlyToAnObjectOfItsOwnApp)
   {
     // The decoy exports the same interface and is granted first. It belongs to a component the app has nothing of.
@@ -593,7 +658,7 @@ public:
 
     // The keys of one publisher under the name of another.
     app = AppOf(publisher);
-    app.manifest.publisher = other.Name();
+    app.manifest.publisher = Encoding::AppPublisher{.keys = other.Name(), .name = "Somebody else"};
     app.publisher = publisher.Sign(app.manifest);
     expect(app, PCode::Outcome::Rejected, PCode::Detail::NotPublished, L"the keys are not the named publisher's");
   }
@@ -605,13 +670,16 @@ public:
     std::vector<std::uint8_t> large(Encoding::APP_PIECE_BYTES * 2 + 1, 0x5A);
     const std::vector<std::uint8_t> small{TALLY_COMPONENT};
     Encoding::AppManifest manifest;
+    manifest.name = "A large one and a small one";
+    manifest.mark = NameOf(6, 2);
     manifest.version = 1;
     std::vector<std::span<const std::uint8_t>> builds{large, small};
     std::ranges::sort(builds, {}, [](std::span<const std::uint8_t> _file) { return Crypto::HashOf(Crypto::HashKind::Component, _file); });
     for (const std::span<const std::uint8_t> file : builds)
     {
       manifest.components.push_back(
-        {.builds = {{.pcodeVersion = PCode::PCODE_VERSION, .component = Crypto::HashOf(Crypto::HashKind::Component, file)}}});
+        {.interfaces = {},
+         .builds = {{.pcodeVersion = PCode::PCODE_VERSION, .component = Crypto::HashOf(Crypto::HashKind::Component, file)}}});
     }
     const auto contents = RuntimeServiceCore::ComposePublication(manifest, std::nullopt, builds);
     Assert::IsTrue(contents.has_value() && contents->size() == 5, L"the publication, three pieces and one");

@@ -71,7 +71,7 @@ namespace
   }
   if (manifest->publisher && _publication.publisher)
   {
-    if (const auto fault = CheckPublisher(*manifest->publisher, _publication.manifest, *_publication.publisher))
+    if (const auto fault = CheckPublisher(manifest->publisher->keys, _publication.manifest, *_publication.publisher))
     {
       return std::unexpected(*fault);
     }

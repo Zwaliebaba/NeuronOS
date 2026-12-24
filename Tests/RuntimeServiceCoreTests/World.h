@@ -20,7 +20,7 @@
 #include "Encoding/RuntimePlacementCalls.h"
 #include "Encoding/RuntimeStoreCalls.h"
 #include "Encoding/Token.h"
-#include "RuntimeServiceCore/ComponentShape.h"
+#include "PCode/ComponentShape.h"
 #include "RuntimeServiceCore/RuntimeCore.h"
 
 #include <cstddef>
@@ -168,14 +168,14 @@ inline const Crypto::Hash256 LEDGER = LEDGER_CREATION.name;
 inline const Creation DECOY_CREATION = ActiveObject(6, Encoding::DecidedByOneDevice{.device = CENTRAL}, LEDGER_INTERFACE, WRONG_COMPONENT);
 inline const Crypto::Hash256 DECOY = DECOY_CREATION.name;
 
-/// Stands in for Runtime::Component::Verify.
-[[nodiscard]] inline std::optional<RuntimeServiceCore::ComponentShape> ReadTestShape(std::span<const std::uint8_t> _file) noexcept
+/// Stands in for Runtime::ReadComponentShape: what each component is, whatever a manifest says of it.
+[[nodiscard]] inline std::optional<PCode::ComponentShape> ReadTestShape(std::span<const std::uint8_t> _file) noexcept
 {
-  using RuntimeServiceCore::InterfaceShape;
+  using PCode::InterfaceShape;
   const RuntimeServiceCore::ProvidedInterfaces provided = TestInterfaces();
   const std::vector<PCode::OperationKind> writeThenRead{PCode::OperationKind::Write, PCode::OperationKind::Read};
   const std::vector<PCode::OperationKind> oneWrite{PCode::OperationKind::Write};
-  RuntimeServiceCore::ComponentShape shape{.interfaces = {}, .memoryBytes = 4096, .frameSlotCount = 64};
+  PCode::ComponentShape shape{.interfaces = {}, .memoryBytes = 4096, .frameSlotCount = 64};
   if (_file.size() == 1 && _file[0] == TALLY_COMPONENT)
   {
     shape.interfaces = {
@@ -234,6 +234,9 @@ inline const Crypto::Hash256 DECOY = DECOY_CREATION.name;
   }
   return std::nullopt;
 }
+
+/// What an instance answers to its start: it holds each component against its shape, as InstanceCore does.
+[[nodiscard]] Encoding::RuntimeToInstanceAnswer AnswerToStart(const Encoding::StartInstance& _start) noexcept;
 
 /// The files of the app this world publishes.
 [[nodiscard]] inline std::vector<std::vector<std::uint8_t>> EveryComponent()

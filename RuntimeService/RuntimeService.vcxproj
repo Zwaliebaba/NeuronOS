@@ -136,9 +136,6 @@
     <ProjectReference Include="..\Rules\Rules.vcxproj">
       <Project>{4E6197D1-1F9A-4FD6-BF16-7E9EA861837A}</Project>
     </ProjectReference>
-    <ProjectReference Include="..\Runtime\Runtime.vcxproj">
-      <Project>{D95C76B0-0D95-4F6E-8B75-6271DD7356CB}</Project>
-    </ProjectReference>
     <ProjectReference Include="..\Merge\Merge.vcxproj">
       <Project>{4FBACDF0-1A72-4E5A-B9BB-96243E75B9F7}</Project>
     </ProjectReference>

@@ -15,7 +15,6 @@
     <ClCompile Include="AppWatch.cpp" />
     <ClCompile Include="BlobSeal.cpp" />
     <ClCompile Include="CallBook.cpp" />
-    <ClCompile Include="ComponentShape.cpp" />
     <ClCompile Include="ContentSeal.cpp" />
     <ClCompile Include="DeviceAdding.cpp" />
     <ClCompile Include="MachineDesk.cpp" />
@@ -37,7 +36,6 @@
     <ClInclude Include="BlobSeal.h" />
     <ClInclude Include="CallBook.h" />
     <ClInclude Include="CallParts.h" />
-    <ClInclude Include="ComponentShape.h" />
     <ClInclude Include="ContentSeal.h" />
     <ClInclude Include="DeviceAdding.h" />
     <ClInclude Include="MachineDesk.h" />

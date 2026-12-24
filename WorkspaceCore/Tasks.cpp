@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "WorkspaceCore/Tasks.h"
 
+#include "CoreLibrary/PlainText.h"
 #include "WorkspaceCore/Entries.h"
 #include "WorkspaceCore/Names.h"
 
@@ -51,7 +52,7 @@ std::vector<ListedTask> TasksIn(const MergeDocument& _workspace) noexcept
 
 bool SetGoal(Edit& _edit, std::string_view _goal) noexcept
 {
-  if (_goal.empty() || _goal.size() > GOAL_BYTES_MAX || !IsPlainText(_goal))
+  if (_goal.empty() || _goal.size() > GOAL_BYTES_MAX || !CoreLibrary::IsPlainText(_goal))
   {
     return false;
   }
@@ -65,7 +66,7 @@ std::vector<std::string> GoalsOf(const MergeDocument& _body) noexcept
   for (const Merge::ValueView value : _body.ValuesAt(KeyOf(EntryKind::Goal)))
   {
     std::string goal(value.begin(), value.end());
-    if (!goal.empty() && goal.size() <= GOAL_BYTES_MAX && IsPlainText(goal) && std::ranges::find(goals, goal) == goals.end())
+    if (!goal.empty() && goal.size() <= GOAL_BYTES_MAX && CoreLibrary::IsPlainText(goal) && std::ranges::find(goals, goal) == goals.end())
     {
       goals.push_back(std::move(goal));
     }

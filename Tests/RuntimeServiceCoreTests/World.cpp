@@ -31,16 +31,34 @@ AppToPublish MakeApp(const std::vector<std::vector<std::uint8_t>>& _files, std::
   components.reserve(_files.size());
   for (const std::vector<std::uint8_t>& file : _files)
   {
-    components.push_back({.file = file, .shape = ReadTestShape(file).value_or(RuntimeServiceCore::ComponentShape{})});
+    components.push_back({.file = file, .shape = ReadTestShape(file).value_or(PCode::ComponentShape{})});
   }
   std::vector<std::size_t> order;
   AppToPublish app;
-  app.manifest = RuntimeServiceCore::DescribeApp(_version, components, RuntimeServiceCore::ImportableInterfaces(TestInterfaces()), order);
+  app.manifest = RuntimeServiceCore::DescribeApp({.name = "The tests' app", .mark = NameOf(6, 1), .version = _version}, components,
+                                                 RuntimeServiceCore::KnownInterfaces(TestInterfaces()), order);
   for (const std::size_t place : order)
   {
     app.files.push_back(_files[place]);
   }
   return app;
+}
+
+Encoding::RuntimeToInstanceAnswer AnswerToStart(const Encoding::StartInstance& _start) noexcept
+{
+  for (const Encoding::InstanceMember& member : _start.members)
+  {
+    const auto shape = ReadTestShape(member.component);
+    if (!shape)
+    {
+      return Refused<Encoding::RuntimeToInstanceAnswer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::None);
+    }
+    if (*shape != member.shape)
+    {
+      return Refused<Encoding::RuntimeToInstanceAnswer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::ShapeDiffers);
+    }
+  }
+  return {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::InstanceStarted{}};
 }
 
 World::World() noexcept

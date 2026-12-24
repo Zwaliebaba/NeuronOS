@@ -3,6 +3,7 @@
 #include "RuntimeServiceCore/AppLoading.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/Change.h"
+#include "Encoding/RuntimeInstanceCalls.h"
 #include "PCode/ComponentFile.h"
 #include "RuntimeServiceCore/AppLinks.h"
 #include "Crypto/SecureWipe.h"
@@ -30,12 +31,11 @@ template <class Results, class Answer>
 
 } // namespace
 
-AppLoading::AppLoading(const Crypto::Hash256& _app, const Crypto::Hash256& _component, ShapeReader _readShape,
-                       std::vector<Crypto::Hash256> _provided, EpochKeys& _keys, LoadUntil _until) noexcept
+AppLoading::AppLoading(const Crypto::Hash256& _app, const Crypto::Hash256& _component, std::vector<PCode::InterfaceShape> _known,
+                       EpochKeys& _keys, LoadUntil _until) noexcept
   : m_app(_app),
     m_component(_component),
-    m_readShape(_readShape),
-    m_provided(std::move(_provided)),
+    m_known(std::move(_known)),
     m_until(_until),
     m_keys(&_keys)
 {
@@ -86,7 +86,7 @@ std::optional<AppAsk> AppLoading::Next() noexcept
   case Step::Publication:
     return readChunk(0);
   case Step::Builds:
-    return readChunk(m_wanted[m_loaded.components.size() - 1].firstChunk + m_nextPiece);
+    return readChunk(m_wanted[m_loaded.files.size() - 1].firstChunk + m_nextPiece);
   case Step::Ended:
     break;
   }
@@ -315,34 +315,44 @@ void AppLoading::TakePublication(std::span<const std::uint8_t> _content) noexcep
     NextVersion();
     return;
   }
-  m_loaded.entry = entry->componentIndex;
   if (m_until == LoadUntil::Manifest)
   {
     m_loaded.manifest = std::move(publication->manifest);
     m_step = Step::Ended;
     return;
   }
-  for (const BuildPlace& place : publication->builds)
+  if (CheckLinks(publication->manifest, m_known) != LinkFault::None)
   {
-    if (place.build.pcodeVersion == PCode::PCODE_VERSION)
-    {
-      m_wanted.push_back(place);
-    }
-  }
-  if (m_wanted.size() != publication->manifest.components.size())
-  {
-    Refuse(PCode::Outcome::UnsupportedVersion);
+    Refuse(PCode::Outcome::Rejected, PCode::Detail::LinkMismatch);
     return;
   }
+  m_loaded.members = FusedGroupOf(publication->manifest, entry->componentIndex);
+  if (m_loaded.members.size() > Encoding::INSTANCE_MEMBERS_MAX)
+  {
+    Refuse(PCode::Outcome::Rejected, PCode::Detail::TooLarge);
+    return;
+  }
+  for (const std::uint32_t member : m_loaded.members)
+  {
+    const auto place =
+      std::ranges::find_if(publication->builds, [member](const BuildPlace& _place)
+                           { return _place.componentIndex == member && _place.build.pcodeVersion == PCode::PCODE_VERSION; });
+    if (place == publication->builds.end())
+    {
+      Refuse(PCode::Outcome::UnsupportedVersion);
+      return;
+    }
+    m_wanted.push_back(*place);
+  }
   m_loaded.manifest = std::move(publication->manifest);
-  m_loaded.components.emplace_back();
+  m_loaded.files.emplace_back();
   m_step = Step::Builds;
 }
 
 void AppLoading::TakePiece(std::span<const std::uint8_t> _content) noexcept
 {
-  const BuildPlace& place = m_wanted[m_loaded.components.size() - 1];
-  std::vector<std::uint8_t>& file = m_loaded.components.back();
+  const BuildPlace& place = m_wanted[m_loaded.files.size() - 1];
+  std::vector<std::uint8_t>& file = m_loaded.files.back();
   if (_content.size() > place.byteCount - file.size())
   {
     Refuse(PCode::Outcome::Rejected, PCode::Detail::NotPublished);
@@ -358,27 +368,10 @@ void AppLoading::TakePiece(std::span<const std::uint8_t> _content) noexcept
     Refuse(PCode::Outcome::Rejected, PCode::Detail::NotPublished);
     return;
   }
-  auto shape = m_readShape(file);
-  if (!shape)
-  {
-    Refuse(PCode::Outcome::Rejected, PCode::Detail::WrongInterface);
-    return;
-  }
-  m_loaded.shapes.push_back(std::move(*shape));
   m_nextPiece = 0;
-  if (m_loaded.components.size() < m_wanted.size())
+  if (m_loaded.files.size() < m_wanted.size())
   {
-    m_loaded.components.emplace_back();
-    return;
-  }
-  Finish();
-}
-
-void AppLoading::Finish() noexcept
-{
-  if (CheckLinks(m_loaded.manifest, m_loaded.shapes, m_provided) != LinkFault::None)
-  {
-    Refuse(PCode::Outcome::Rejected, PCode::Detail::LinkMismatch);
+    m_loaded.files.emplace_back();
     return;
   }
   m_step = Step::Ended;

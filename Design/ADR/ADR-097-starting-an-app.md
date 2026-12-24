@@ -22,12 +22,17 @@ component that is called. So an app that is put together wrongly never half work
 means that:
 
 - the importer imports the interface and the exporter exports it, by the hash of its description;
-- both descriptions declare the kind the link gives;
-- every import across a fused link has a link, or is an interface NeuronCore stands behind.
+- both declare the kind the link gives;
+- every import across a fused link has a link, or is an interface NeuronCore stands behind;
+- whatever is said of one interface, its kind and that of each operation, is said the same everywhere in
+  the app, and is what NeuronCore knows of it where it stands behind it.
 
-Every component is read whole, held against its hash in the manifest and verified first. What is
-compared is therefore what the component says of itself, and not what the publisher says of it. The
-publisher's side runs the same check (`RuntimeServiceCore::CheckLinks`), so a mistake shows there.
+**All of this is read in the manifest, and the runtime takes no component apart**
+([ADR-142](ADR-142-bringing-in-an-app.md), changed on 2026-12-24). Until then it read and verified every component of the app
+at every start, beside the content keys. Now it reads those that run, holds each against its hash, and
+passes it on with what the manifest says of it. **The instance verifies each component and holds it against
+that**, before any memory is laid out, and starts nothing where the two differ. The publisher's side
+checks the links too (`RuntimeServiceCore::CheckLinks`), so a mistake shows there.
 
 **An import across a splittable link may have no link. It then leads out of the app**, to an object
 the app was handed. That is how an app uses something that is not its own.
@@ -56,11 +61,13 @@ that its link does not lead to.
 
 | What the caller is told | When |
 |---|---|
-| *Rejected*, `LinkMismatch` | A link does not hold, or a linked import leads to no object that fits |
-| *Rejected*, `WrongInterface` | A component does not verify, or an import without a link leads to nothing that fits |
+| *Rejected*, `LinkMismatch` | A link does not hold, a linked import leads to no object that fits, or a component is not what the manifest says of it |
+| *Rejected*, `WrongInterface` | An import without a link leads to nothing that fits |
 | *Rejected*, `TooLarge` | More than 16 components are fused to the one that is called |
+| *Not committed*, `Faulted` | A component does not verify |
 
-None of these starts a component, and nothing is written or sent.
+None of these runs anything of the app, and nothing is written or sent. What only the instance can tell is
+found once its process has started and before it is entered.
 
 ## What it does not do
 
@@ -69,8 +76,8 @@ None of these starts a component, and nothing is written or sent.
 - **An object bound to a build that the manifest no longer lists fits no link.** Whoever publishes the
   next version lists every build that an object is still bound to, or publishes no link to it.
 - **A fused group is not cut in two to be placed.** That is what makes it fused.
-- **Reading and verifying every component for each activation** is the price of checking the whole
-  app. See ADR-096 on what could be kept.
+- **A component that is not in the instance is not looked at**, so an app of which one component doesn't verify
+  runs until that one is called. All of its builds were verified when it was brought in (ADR-142).
 
 ## How it is tested
 

@@ -152,6 +152,7 @@
     </ClCompile>
     <ClCompile Include="ByteReader.cpp" />
     <ClCompile Include="ByteWriter.cpp" />
+    <ClCompile Include="PlainText.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
@@ -160,6 +161,7 @@
     <ClInclude Include="CheckedMath.h" />
     <ClInclude Include="LittleEndian.h" />
     <ClInclude Include="Machine.h" />
+    <ClInclude Include="PlainText.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
