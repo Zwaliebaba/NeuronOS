@@ -32,6 +32,10 @@ whichever ends first. Then it is gone, and for another package you press again. 
 itself, and no question comes that you didn't begin. Pairing by a code works the same way
 ([ADR-076](ADR-076-the-owners-door.md)).
 
+**The screen says how the door closed**, since the two mean different things: *nobody came* in five minutes, or *a
+program used the door and brought no whole package*. The second adds that, if `HandIn` told you that it found no door,
+another program of your account was there first. What was wrong with a package that did arrive is said too.
+
 The button is there only on a home device you sit at, since no other may publish. The launcher opens no door in an
 installation without a screen, whoever asks.
 
