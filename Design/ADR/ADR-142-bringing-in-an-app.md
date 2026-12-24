@@ -2,7 +2,7 @@
 
 **Status:** not yet reviewed by the owner, and nothing of it is built. Taken while carrying out the build plan the
 owner asked for, 2026-12-24 (package P57). What is said here of Windows was read in Microsoft's documentation and in
-our port, and has not been tried.
+our port, and has not been tried. An attack review of the first draft changed much of it, which is at the end.
 
 ## Context
 
@@ -47,7 +47,7 @@ the installation believes nothing it says. No path, file name or handle of Windo
 do. If no door is open it says that you have to open one first.
 
 **So NeuronCore still opens no file of Windows's and saves none.** What is new is one way in, for an app's package and
-nothing else, one for each press, and nothing of yours goes out by it.
+nothing else, one for each press.
 
 ### A process of its own reads it
 
@@ -58,23 +58,41 @@ AppContainer of its own and not the instances', which share theirs.
 1. The runtime asks the launcher for it, with a request of the fixed shape that starts an instance. The launcher makes
    the door and hands `Intake` its end unread. One `Intake` runs at a time.
 2. `Intake` reads the size first and refuses what is too large before it takes any more.
-3. When it has the whole package it reads it as the runtime will at every start: the manifest, the publisher's
-   signature, each component, each link. Its program doesn't contain the interpreter, so it can't run any of it.
-4. If all of it holds, it passes the package on to the runtime. It answers `HandIn` with one of a fixed list of words.
+3. When it has the whole package it reads all of it: the manifest, the publisher's signature, each component, each
+   link. It holds each component against what the manifest says of it. Its program doesn't contain the interpreter, so
+   it can't run any of it.
+4. If all of it holds, it passes the package on to the runtime. It answers `HandIn` with one of a fixed list of words,
+   which say what `Intake` found and nothing of the runtime.
 
 **A new process for each package**, so one that takes `Intake` over has nothing to wait for: the next package gets
 another.
 
-**The runtime doesn't believe `Intake`.** A package made to take it over could have it say that all is well. So:
+### The runtime takes no component apart, before your yes or after
 
-- **Before your yes the runtime reads the manifest and the publisher's keys and signature, and no component.** It
-  checks the signature itself and holds every build against its hash in the manifest. To it, a build is bytes to be
-  hashed. The readers of these records are small, bounded and fuzzed.
-- **After your yes, and before it publishes, it checks the components and links itself**, as it does before every
-  start. If `Intake` let something bad through, nothing is published, and the version you have goes on running.
+**A component that breaks the reader of components takes over `Intake`, which then says that all is well.** If the
+runtime read the same component after your yes, the same fault would open it too, beside the content keys. Today it
+does so at every start ([ADR-097](ADR-097-starting-an-app.md)). That was bearable while every component was made by
+us.
 
-What `Intake` is for is that a component from a stranger is taken apart where there is nothing to take, before you
-have said anything about it.
+**So the manifest says what the runtime needs to know of each build, its shape**: the interfaces in their order, their
+kinds and operations, and the memory it takes. From then on:
+
+- **The runtime goes by the manifest and by hashes alone.** It holds a build against its hash, checks the links
+  between the shapes, and hands out what the shapes ask for. A component is to it bytes that it passes on.
+- **The instance holds each component that it is given against its shape**, beside verifying it as it does already,
+  and starts nothing where they differ. An instance is confined, and the runtime takes it for taken over anyway. So a
+  component that breaks the reader has got what an instance has, and no more than you approved.
+- **What a shape says of an interface that NeuronCore provides has to be what NeuronCore knows of it**, and the two
+  ends of a link have to say the same. Otherwise a manifest could call a write a read.
+- **The runtime checks the publisher's signature itself**, before the question, with at most four keys. The manifest
+  and the signature are the only records of a stranger's that it reads. They are bounded and fuzzed, and it reads the
+  same ones at every start.
+
+**The price:** a shape that `Intake` was made to lie about shows at the first start and not before publishing. Nothing
+starts then, on any device, and the app stands still. The screen says why, and offers to publish the version before it
+again.
+
+This changes ADR-097 for every app: a start reads the components that run and no longer all of them.
 
 ### Where a package waits
 
@@ -90,19 +108,32 @@ only after you pressed.
 
 ### What the manifest has to say besides
 
-A question can be asked only about what can be read before a component is. So the manifest gets four things, in place,
-as long as nothing real is stored:
+A question can be asked only about what can be read before a component is. So the manifest gets these, in place, as
+long as nothing real is stored:
 
 | Field | For |
 |---|---|
-| The app's name | The question. It has none today |
-| **Its mark**: 32 random bytes that the maker draws once and keeps in every version | To tell which app of yours this is a version of. An app's number is made in your installation, so no maker can know it |
-| The publisher's name for itself, where there is a publisher | The question |
-| **What it asks for**: every import that leads out of the app, by interface | The question. P31 adds hardware and ADR-128 the view |
+| The app's name, at most 128 bytes without control characters | The question. It has none today |
+| **Its mark**: 32 random bytes that the maker draws once and keeps in every version | To tell, with the publisher's key, which app of yours this is a version of. An app's number is made in your installation, so no maker can know it |
+| The publisher's name for itself, by the same rule, where there is a publisher | The question |
+| **The shape of each build** | The runtime, and what the app asks for: every import that leads out of the app. P31 adds hardware and ADR-128 the view |
 
-**What it asks for has to be what its components import, exactly.** The check of the links holds one against the
-other, in `Intake`, before publishing and at every start. A manifest that keeps something quiet is one whose app
-doesn't start.
+**What an app asks for is worked out from the shapes and never stated beside them**, so the two can't differ. An app
+that asks for more than 32 different interfaces is refused, because the page that matters would be lost among the
+others.
+
+### Which app it is a version of
+
+**A package is a version of an app you have only if it has the same mark and is signed by the same publisher.**
+Anybody can copy a mark, and a yes to a version gives its code what the app's objects may reach.
+
+- **The same mark by another publisher, or by nobody where there was one, comes in as a new app**, which gets nothing.
+  The question's first page says that it bears the mark of an app you have and is not by its maker.
+- **An app that nobody signed is offered as new.** If you have unsigned apps with its mark you can pick the one that
+  it is a version of. It is never picked for you.
+- **A publisher with a new key is another publisher**, until the old key can sign for the new one. That is not built.
+
+The function that publishes holds to this, and not only the question.
 
 ### What the question says
 
@@ -110,34 +141,35 @@ It follows [ADR-107](ADR-107-how-neuroncore-asks-you.md) and [ADR-133](ADR-133-n
 package has arrived, the task says so, and the question opens when you press on it. Every word is from the bytes that
 will be published:
 
-- **The app's name, and the package's number**, which is the manifest's hash. `HandIn` printed the same one. If they
-  differ, it isn't the package you handed in.
-- **Whether it is new or a version of an app you have**, by mark and publisher, which version it follows, and whether
-  the maker's number for it is lower than the one you have. If you have several that fit, you choose. If you have this
-  very version already, it says so and asks nothing.
+- **The app's name, and the package's number**, which is the manifest's hash, written as every number in a question.
+  `HandIn` printed the same one. Few will compare them, so nothing rests on it.
+- **Whether it is new or a version of an app you have**, which version it follows, and whether the maker's number for
+  it is lower than the one you have. If you have this very version already, it says so and asks nothing.
 - **Who made it.** A publisher you know is one whose key signed a version that counts on this device. For any other it
   says that you have approved nothing by them before, and compares the name with those you know. The name is the
   publisher's own word. The key's number stands beside it.
 - **If nobody signed it, that comes first**: nobody says who made this, and with your yes it counts as your own.
   Leaving the publisher out is the easiest thing for a forger to do.
-- **If the version before had another publisher, or had one and this has none, that is a page of its own**, before the
-  others. Anybody can copy a mark.
-- **What it asks for that the version before did not**, and then all of it. An interface that this build doesn't know
-  is shown as its number and as unknown.
+- **What it asks for that the version before did not**, and then all of it. An import that leads to another app is
+  said to need an object that you choose later.
 - **What your yes hands it.** A new app gets nothing: what it may reach is decided when an object is made for it or
   its view is opened. A new version is another matter, and the question says so: **its code runs in the objects you
   have already made for the app, with everything they may reach.** An object keeps its own component, but the
-  components fused to it are the new version's ([ADR-097](ADR-097-starting-an-app.md)). The question names those
-  objects.
+  components fused to it are the new version's ([ADR-097](ADR-097-starting-an-app.md)). That holds on every device
+  that runs them, and for objects made later. The question names those that this device knows of, first the ones in
+  sensitive tasks and the ones that a node may run.
 - That no security key was touched, until P36.
+
+**Not everything is asked about.** An import that NeuronCore has to provide and that this build doesn't know refuses
+the package, as *made for a later version*. ADR-107 asks about nothing that it can't say in full. A package that
+`Intake` passed and that the runtime refuses is a fault of ours or an attack, and the screen says so.
 
 ### What your yes does
 
-1. The runtime checks the components, as above.
+1. The runtime works out anew what the version has to follow, by `WhatToFollow`, and which objects its code will run
+   in. If either is no longer what the question said, nothing is published and the question is asked again.
 2. For a new app it creates the app's object, in the task you opened the door in.
-3. It asks again what the version has to follow, by `WhatToFollow`. If that is no longer what the question said,
-   because another device published meanwhile, nothing is published and the question is asked anew.
-4. It writes the version. The broker holds it to what it holds every publication to: a home device you sit at, and no
+3. It writes the version. The broker holds it to what it holds every publication to: a home device you sit at, and no
    token.
 
 **Two versions published apart** are shown side by side, with their numbers and what differs in what they ask for.
@@ -158,20 +190,30 @@ do:
 |---|---|
 | Connect while you have the door open, before `HandIn` does | `HandIn` finds no door. If a question appears, it has a number that `HandIn` didn't print |
 | Take the door again and again | You can't bring in an app while that program runs. Nothing else is affected |
-| Change the file before you hand it in, or replace `HandIn` | A number that agrees with the wrong package. A signature by a publisher you know still shows it. For an app that nobody signed, nothing does |
+| Change the file before you hand it in, or replace `HandIn` | A number that agrees with the wrong package. It can become a version of a signed app only with the publisher's signature. For an app that nobody signed, nothing shows it |
 | Make a pipe of the same name first | The door doesn't open, and the screen says so. `HandIn` checks that the pipe belongs to your own account before it sends |
 | Send without end, or nothing | At most 64 MiB is read, and the door closes after five minutes |
 
-**Programs of other accounts, of other machines, and confined programs such as a browser's can't open the door.** The
-pipe admits your account alone, refuses remote clients, and names no AppContainer, which Windows requires before a
-confined one may open it. A process of low integrity can't write to it. Administrators can do as they like, as
-everywhere.
+**What the pipe has to be, on Windows:**
+
+- It admits your account alone, with the single rights to read and write and not the one to make another instance. It
+  refuses remote clients and names no AppContainer, which Windows requires before a confined program may open it.
+- **Its label bars programs of low integrity from reading as well as writing.** Windows bars only writing by default,
+  and one that opens the pipe to read has used up the one connection.
+- It is the first and only instance of its name, and your account is named as its owner, also where the installation
+  was started as administrator.
+- **`HandIn` lets nobody act in its name**: it opens the pipe with `SECURITY_SQOS_PRESENT` and `SECURITY_ANONYMOUS`.
+  By default a pipe's server may act as whoever opened it, and here the server is the process that reads a stranger's
+  bytes.
+- `HandIn` sends only if the pipe is your account's and its label isn't low.
+
+Another session of your account can reach it. Administrators can do as they like, as everywhere.
 
 **A runtime that was taken over** can open a door, and it can publish without asking you, as it could before: the
-broker sees a home device's change and no press. Only P36's touch changes that. It can't send anything out by the
-door, since `Intake` passes nothing on from the runtime. If a package has taken `Intake` over as well, the two
-together are a way out that the broker doesn't see. That takes a fault in each, and a program of the attacker's in
-your account, which could read the runtime's memory directly.
+broker sees a home device's change and no press. Only P36's touch changes that. **It has a slow way out by the door**:
+any program of your account sees whether the pipe is there. The launcher therefore leaves at least ten seconds between
+two doors, which makes it a few bits a minute. With `Intake` taken over as well it is a fast one. Either takes a
+program of the attacker's in your account, which could read the runtime's memory directly.
 
 **A `Screen` that was taken over** can press the button and the yes, but it has no package unless a program outside
 hands one in. P36's touch is for this too.
@@ -191,13 +233,16 @@ little as possible to read wrongly.
 - By pressing and typing, on two simulated installations: a package made by the tree's ncc is handed in, approved on
   one and runs on both. Refused, it leaves the store as it was, byte for byte.
 - Nothing is started from a package before the yes: the launcher starts `Intake` and no instance.
-- An `Intake` that lies in every way it can, about the signature, a build, a link and what is asked for, publishes
-  nothing that the runtime's own check refuses.
+- An `Intake` that lies in every way it can. About the signature, a build's hash or a link: nothing is published.
+  About a shape: nothing starts, on either installation.
+- The runtime's program contains no reader of components, which the build can check.
+- A mark that was copied, with another publisher and with none, never becomes a version of the app.
 - Packages that are damaged, cut off, too large, endless and silent each cost what is stated above.
-- A version published on the other device while the question is open brings a new question.
-- On real Windows: a process of low integrity, one in an AppContainer and one of another account are refused the door.
-  A confined process can wait on a pipe that was made for it and that nobody has opened yet. **If that last one fails,
-  the door has to be made otherwise, and this decision is looked at again.**
+- A version published on the other device while the question is open brings a new question, and so does a new object.
+- **On real Windows, before anything else is built**: a confined process can wait on a pipe that was made for it and
+  that nobody has opened yet. It can't act as the client that opened it. A process of low integrity, for reading alone
+  too, one in an AppContainer and one of another account are refused. **If the first fails, the door has to be made
+  otherwise, and this decision is looked at again.**
 
 ## Alternatives
 
@@ -210,8 +255,10 @@ little as possible to read wrongly.
   for now, and a package that nobody has approved is not.
 - **The runtime reads everything.** One process fewer, and a fault in the verifier would be a fault beside the content
   keys.
-- **Showing on the screen what `Intake` found**, without the four new fields. The question would then be as honest as
-  a process that has just read a stranger's bytes.
+- **Showing on the screen what `Intake` found**, without the new fields. The question would then be as honest as a
+  process that has just read a stranger's bytes.
+- **The runtime checks the components itself after the yes.** That was the first draft. It stops a component that
+  breaks a rule and helps against none that breaks the reader.
 - **Keeping packages in the store until you decide.** They would survive a power cut, and would need room, a limit, an
   end and a rule that keeps them from syncing.
 
@@ -221,10 +268,17 @@ little as possible to read wrongly.
   Your files are another decision, and the owner's.
 - **How a publisher makes and keeps its key** is not said. A tool of ours packs components and a manifest into a
   package. It signs with a key that it is given.
-- **A publisher that changes its key is another publisher** to the question.
 - Withdrawing a version, and a floor below which none runs, are P38's.
 
 ## What this forecloses
 
 - An app can't be handed to a device that nobody sits at, nor while you are away.
 - A manifest from before this change can't be read.
+
+## What the review changed
+
+The findings are in `/review/p57-findings.md` in the project's files, 2026-12-24. The first draft had the runtime
+check components after the yes, let a yes make a stranger's package a version of your app, and said nothing of whom a
+pipe's server may act as. It showed unknown interfaces as numbers, named the objects once, and relied on Windows's
+default label. What was kept against the review: your account is admitted and not only your session, because a program
+started as administrator has another.
