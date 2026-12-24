@@ -26,7 +26,6 @@ DayCount::DayCount(const DayCountRule& _rule, const std::optional<DayCountState>
   {
     m_state = *_kept;
     m_kept = *_kept;
-    m_isEverKept = true;
     // A part that is no part: the record is not this build's, and nothing is made of it.
     m_state.partNanoseconds = std::min(m_state.partNanoseconds, DAY_NANOSECONDS - 1);
   }
@@ -75,17 +74,25 @@ std::uint64_t DayCount::Days() const noexcept
   return m_state.dayCount;
 }
 
+std::uint64_t DayCount::NextDueNanoseconds() const noexcept
+{
+  // A kept part that is above the present one is of the day before: then the day was counted, and the state is due.
+  const std::uint64_t dueAtPart = std::min(DAY_NANOSECONDS, m_kept.partNanoseconds + m_rule.keepEveryNanoseconds);
+  const std::uint64_t left =
+    m_state.dayCount != m_kept.dayCount || m_state.partNanoseconds >= dueAtPart ? 0 : dueAtPart - m_state.partNanoseconds;
+  return left > UINT64_MAX - m_steadyNanoseconds ? UINT64_MAX : m_steadyNanoseconds + left;
+}
+
 std::optional<DayCountState> DayCount::StateToKeep() const noexcept
 {
-  const bool isDue =
-    !m_isEverKept || m_state.dayCount != m_kept.dayCount || m_state.partNanoseconds >= m_kept.partNanoseconds + m_rule.keepEveryNanoseconds;
-  return isDue && !(m_isEverKept && m_state == m_kept) ? std::optional<DayCountState>(m_state) : std::nullopt;
+  // A store that never ran for the rule's time keeps nothing: what it loses is less than that, and no time away.
+  const bool isDue = m_state.dayCount != m_kept.dayCount || m_state.partNanoseconds >= m_kept.partNanoseconds + m_rule.keepEveryNanoseconds;
+  return isDue ? std::optional<DayCountState>(m_state) : std::nullopt;
 }
 
 void DayCount::OnKept(const DayCountState& _state) noexcept
 {
   m_kept = _state;
-  m_isEverKept = true;
 }
 
 } // namespace Neuron::ObjectStoreCore
