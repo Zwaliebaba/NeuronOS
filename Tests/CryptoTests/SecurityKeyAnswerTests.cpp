@@ -178,25 +178,22 @@ public:
         publicKey.insert(publicKey.end(), NAME_HASH.begin(), NAME_HASH.end());
         Assert::IsTrue(ToBytes(credential->publicKey) == publicKey);
         Assert::IsTrue(ToBytes(credential->id) == ToBytes(std::span(data).subspan(ID_OFFSET, idBytes)));
-        Assert::IsTrue(credential->use.isTouched && credential->use.isUserVerified && !credential->use.isCopyable);
       }
     }
   }
 
-  TEST_METHOD(WhatANewKeySaysIsReportedAndNotJudged)
+  TEST_METHOD(ATouchAndThePinAreNeededAndACopyableKeyIsRefused)
   {
-    for (const unsigned flags : {0x40u, 0x41u, 0x44u, 0x45u, 0x4Du, 0x5Du})
-    {
-      const Bytes data = WithByte(PlainCredential(), FLAGS_OFFSET, static_cast<std::uint8_t>(flags));
-      const std::optional<Crypto::NewCredential> credential = Crypto::ReadNewCredential(data, NAME_HASH);
-      Assert::IsTrue(credential.has_value());
-      if (credential)
-      {
-        Assert::AreEqual((flags & 0x01u) != 0, credential->use.isTouched);
-        Assert::AreEqual((flags & 0x04u) != 0, credential->use.isUserVerified);
-        Assert::AreEqual((flags & 0x08u) != 0, credential->use.isCopyable);
-      }
-    }
+    const auto isReadWithFlags = [](std::uint8_t _flags) { return IsRead(WithByte(PlainCredential(), FLAGS_OFFSET, _flags)); };
+    Assert::IsTrue(isReadWithFlags(0x45));
+    // Bits WebAuthn keeps for later are not judged.
+    Assert::IsTrue(isReadWithFlags(0x67));
+
+    Assert::IsFalse(isReadWithFlags(0x40), L"neither");
+    Assert::IsFalse(isReadWithFlags(0x41), L"no PIN");
+    Assert::IsFalse(isReadWithFlags(0x44), L"no touch");
+    Assert::IsFalse(isReadWithFlags(0x4D), L"can be copied");
+    Assert::IsFalse(isReadWithFlags(0x5D), L"is copied");
   }
 
   TEST_METHOD(FlagsThatDoNotFitAreRefused)

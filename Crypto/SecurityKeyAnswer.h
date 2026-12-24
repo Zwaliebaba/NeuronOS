@@ -37,17 +37,18 @@ struct NewCredential
 {
   /// ADR-104's bytes: a point that is on the curve, then the name's hash.
   std::array<std::uint8_t, SECURITY_KEY_PUBLIC_KEY_BYTES> publicKey{};
-  /// Inside the bytes that were read: 1 to CREDENTIAL_ID_BYTES_MAX bytes.
+  /// 1 to CREDENTIAL_ID_BYTES_MAX bytes, inside the bytes that were read: whoever keeps the ID copies it.
   std::span<const std::uint8_t> id;
-  SecurityKeyUse use;
 };
 
 /// The credential in the authenticator data of a new one, made for the name whose SHA-256 is `_nameHash`. Nothing when it
-/// was made for another name, is not a key for ECDSA on P-256, or has any other form.
+/// was made for another name, is not a key for ECDSA on P-256, or has any other form. Nothing either when it was made
+/// without a touch or without the PIN, or can be copied to another device: no credential of NeuronCore's may be (ADR-146).
 ///
-/// None of this is signed, so it shows nothing until the credential has made a signature. `use` is reported and not
-/// judged: whoever adds a root key has to refuse one without the PIN and one that can be copied. What an extension says is
-/// not read, so whether the key gives secrets is found out by asking it for one.
+/// None of this is signed, so it shows nothing until the credential has signed something fresh, with the PIN. Until then
+/// it goes into no log, no lock and no backup. A hostile key may give a credential twice, so the caller compares the ID and
+/// the key with all that it holds. What an extension says is not read, so whether the key gives secrets is found out by
+/// asking it for one.
 [[nodiscard]] std::optional<NewCredential> ReadNewCredential(std::span<const std::uint8_t> _authenticatorData,
                                                              const Hash256& _nameHash) noexcept;
 

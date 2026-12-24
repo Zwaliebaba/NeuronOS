@@ -117,7 +117,8 @@ std::optional<NewCredential> ReadNewCredential(std::span<const std::uint8_t> _au
     return std::nullopt;
   }
   const std::uint8_t flags = _authenticatorData[AUTHENTICATOR_FLAGS_OFFSET];
-  if (!IsFlagSet(flags, FLAG_ATTESTED_CREDENTIAL) || IsCopyContradicted(flags))
+  const SecurityKeyUse use = UseOf(flags);
+  if (!IsFlagSet(flags, FLAG_ATTESTED_CREDENTIAL) || IsCopyContradicted(flags) || !use.isTouched || !use.isUserVerified || use.isCopyable)
   {
     return std::nullopt;
   }
@@ -128,7 +129,7 @@ std::optional<NewCredential> ReadNewCredential(std::span<const std::uint8_t> _au
   {
     return std::nullopt;
   }
-  NewCredential credential{.publicKey = {}, .id = rest.first(idBytes), .use = UseOf(flags)};
+  NewCredential credential{.publicKey = {}, .id = rest.first(idBytes)};
   const std::span<std::uint8_t, SECURITY_KEY_PUBLIC_KEY_BYTES> publicKey = credential.publicKey;
   if (!ReadCoseKey(rest.subspan(idBytes, COSE_KEY_BYTES), publicKey.first<ECDSA_P256_PUBLIC_KEY_BYTES>()))
   {
