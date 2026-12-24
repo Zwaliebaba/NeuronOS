@@ -59,8 +59,7 @@ the device and from nothing the device says:
 
 - **An interactive device never opens itself, whatever its role.** Your phone is a cache device and you sit at it. It
   may ask a home device for keys, so it is locked like any other.
-- **A home device never opens itself**, proposed here and asked of the owner, since it rules out a home server
-  without a screen. A home device holds every key of yours and hands keys to the others (ADR-072). One that opened
+- **A home device never opens itself** *(owner, 2026-12-24)*. That rules out a home server without a screen. A home device holds every key of yours and hands keys to the others (ADR-072). One that opened
   itself would be the one machine whose theft gives everything away, and it would stand in a house, not in a
   datacenter.
 - That leaves a node, and a cache device that nobody sits at. The broker refuses to make or to open a lock *by
@@ -377,7 +376,7 @@ Microsoft's documentation, read on 2026-12-24. Nine and a half years is half a m
 
 ## What this forecloses
 
-- A home device without a screen, if the owner agrees.
+- A home device without a screen.
 - Making a device of today's a locked one without adding it again.
 - A device that works for you while you are away from it. What must go on runs on a node.
 - Reading the lock state from the log, in any rule.
