@@ -753,7 +753,7 @@ def recovery_key_records():
      u8(10) + u8(1) + optional(PAIR + name(0x61) + u8(1) + listed([]) + u8(1)) + optional(u32(42))),
     ("IntroductionCodeWrong", "BackupResult", u8(10) + u8(2) + optional(None) + optional(None)),
     ("NodeAskedShowsCode", "BackupResult", u8(11) + u8(2) + u32(123_456) + u32(0)),
-    ("NodeAskedRefused", "BackupResult", u8(11) + u8(3) + u32(0) + u32(266)),
+    ("NodeAskedRefused", "BackupResult", u8(11) + u8(3) + u32(0) + u32(74)),
     ("NodeConfirmedAdded", "BackupResult", u8(12) + u8(1)),
   ]
 

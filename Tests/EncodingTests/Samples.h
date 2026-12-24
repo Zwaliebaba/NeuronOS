@@ -1613,7 +1613,7 @@ inline constexpr std::string_view SAMPLE_NODE_ASKED_SHOWS_CODE =
   "01000b0240e2010000000000";
 
 inline constexpr std::string_view SAMPLE_NODE_ASKED_REFUSED =
-  "01000b03000000000a010000";
+  "01000b03000000004a000000";
 
 inline constexpr std::string_view SAMPLE_NODE_CONFIRMED_ADDED =
   "01000c01";
