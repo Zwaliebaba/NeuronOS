@@ -55,6 +55,9 @@ enum class Control : std::uint8_t
   OpenApp, // the app `first` in the task `second`
   CloseApp,
   AppFrame,
+  OpenBackup,
+  BackUpNow,
+  ForgetNode, // the storage node `first`
   StartGoal,
   SaveGoal,
   Cancel,

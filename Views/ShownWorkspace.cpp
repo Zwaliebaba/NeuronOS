@@ -9,7 +9,9 @@
 #include "WorkspaceCore/Entries.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <span>
 #include <string_view>
 
 namespace Neuron::Views
@@ -196,6 +198,8 @@ std::string StateWords(const ShownWorkspace& _workspace, const ShownState& _stat
     return "Contested: your root keys contradict each other";
   case StateKind::BackupAge:
     return _state.timeNanoseconds == 0 ? "No backup was ever made" : Filled("Last backup {}", {TimeWords(_state.timeNanoseconds)});
+  case StateKind::BackupFailed:
+    return "The last backup failed";
   case StateKind::RestoreVerified:
     return "Restored and verified";
   case StateKind::RestoreStale:
@@ -208,6 +212,67 @@ std::string StateWords(const ShownWorkspace& _workspace, const ShownState& _stat
     return "Can’t be opened on this device";
   }
   return "Unknown state";
+}
+
+std::string NodeWords(const Crypto::Hash256& _node) noexcept
+{
+  return Filled("Storage node {}", {ShortWords(_node)});
+}
+
+std::string AddressWords(const Encoding::PeerAddress& _address) noexcept
+{
+  constexpr std::array<std::uint8_t, 12> IPV4_MAPPED{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
+  const std::string port = std::to_string(_address.portNumber);
+  std::string words;
+  if (std::ranges::equal(IPV4_MAPPED, std::span(_address.ipv6).first(IPV4_MAPPED.size())))
+  {
+    for (std::size_t index = IPV4_MAPPED.size(); index < _address.ipv6.size(); ++index)
+    {
+      words += Filled("{}{}", {words.empty() ? "" : ".", std::to_string(_address.ipv6[index])});
+    }
+    return Filled("{}:{}", {words, port});
+  }
+  for (std::size_t index = 0; index < _address.ipv6.size(); index += 2)
+  {
+    const std::uint32_t group = static_cast<std::uint32_t>(_address.ipv6[index]) << 8u | _address.ipv6[index + 1];
+    words += words.empty() ? "" : ":";
+    bool isLeading = true;
+    for (std::uint32_t shift = 16; shift != 0; shift -= 4)
+    {
+      const std::uint32_t digit = group >> (shift - 4) & 0xFu;
+      isLeading = isLeading && digit == 0 && shift != 4;
+      if (!isLeading)
+      {
+        words += DIGITS[digit];
+      }
+    }
+  }
+  return Filled("[{}]:{}", {words, port});
+}
+
+std::string_view TroubleWords(Encoding::BackupTrouble _trouble) noexcept
+{
+  using Encoding::BackupTrouble;
+  switch (_trouble)
+  {
+  case BackupTrouble::None:
+    return "";
+  case BackupTrouble::Unreachable:
+    return "A storage node did not answer. Is it on, and connected?";
+  case BackupTrouble::Refused:
+    return "A storage node does not serve this device. Whoever runs it has to put this device on its list.";
+  case BackupTrouble::Full:
+    return "The storage node has no room left for this device.";
+  case BackupTrouble::Damaged:
+    return "The storage node gave back something else than it was sent. Don’t rely on it.";
+  case BackupTrouble::TooLarge:
+    return "There are more objects than one backup can hold.";
+  case BackupTrouble::StoreFailed:
+    return "This device could not read its own store.";
+  case BackupTrouble::Changing:
+    return "Something was written while the backup was made.";
+  }
+  return "It is not known why.";
 }
 
 std::string TimeWords(std::uint64_t _nanoseconds) noexcept

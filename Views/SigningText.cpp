@@ -415,6 +415,27 @@ QuestionText TextOfStop(const Encoding::StopHosting& _request, const ShownWorksp
   return text;
 }
 
+QuestionText TextOfForgetting(const Encoding::AskForgetNode& _request, const ShownWorkspace& _workspace) noexcept
+{
+  QuestionText text{.title = "Stop using a storage node?", .lines = {}, .approveLabel = "Stop using it", .isSigned = false};
+  const std::vector<ShownNode> nodes = _workspace.backup ? _workspace.backup->nodes : std::vector<ShownNode>{};
+  const auto node = std::ranges::find(nodes, _request.node, &ShownNode::node);
+  text.lines.push_back({.label = "Storage node", .text = LongWords(_request.node)});
+  if (node == nodes.end())
+  {
+    text.lines.push_back({.label = "Look twice", .text = "This device no longer has it on its list.", .isWarning = true});
+    return text;
+  }
+  text.lines.push_back({.label = "At", .text = AddressWords(node->address)});
+  text.lines.push_back({.label = "This means",
+                        .text = node->role == Encoding::NodeRole::Backup
+                                  ? "This device makes no backup until you give it another node. If you lose your devices, what "
+                                    "you do from now on is lost with them."
+                                  : "After a loss it can’t be told whether the backup you come back from is the latest one."});
+  text.lines.push_back({.label = "What it holds", .text = "Stays there, encrypted. Whoever runs the node can erase it, and you can’t."});
+  return text;
+}
+
 QuestionText TextOfMarking(const Encoding::MarkSensitive& _request, const ShownWorkspace& _workspace) noexcept
 {
   QuestionText text{.title = "Mark a task as sensitive?", .lines = {}, .approveLabel = "Mark it sensitive", .isSigned = false};

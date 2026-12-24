@@ -169,11 +169,10 @@ new device as heir. The recovery's state lists them. A lost device that turns up
 
 - A contested identity is not served: the permission the machine writes names no fallback key (ADR-082), so a node
   refuses it. The person would need the fallback key beside the root key.
-- **The recovery key is not built.** Nothing in the product makes, locks, backs up or unlocks its private half: the
-  fixture derives the pair from its seed and keeps the public half only. So a recovery brings back every change, item
-  and key event, and the new device can open nothing that was encrypted for the lost devices. How a root key gives
-  the secret that locks the private half is a choice for the owner and the expert who reviews the cryptography, and
-  is not made here. Step 5 of the package, a new recovery key with a new epoch for every object, waits for the same.
+- **The recovery key was not built with this.** It is since [ADR-136](ADR-136-the-locked-recovery-key.md), but for its
+  rotation. When this was written, nothing in the product made, locked, backed up or unlocked its private half, so a
+  recovery brought back every change, item and key event, and the new device could open nothing that was encrypted for
+  the lost devices. Step 5 of the package, a new recovery key with a new epoch for every object, is still not built.
 - Everything has to be read within the permission's three days. After that the person begins again.
 - A node that withholds the newest key events makes the machine judge an older log. The other devices are gone, so
   nothing can contradict it. A root key that was removed, together with a node that helps it, could come back this

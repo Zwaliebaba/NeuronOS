@@ -79,6 +79,7 @@ struct Tones
   case StateKind::RestoreStale:
   case StateKind::RestoreIncomplete:
   case StateKind::RestoreUnknown:
+  case StateKind::BackupFailed:
   case StateKind::Unreadable:
     break;
   }
@@ -351,7 +352,7 @@ void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace
   const std::int32_t footTop = m_room.height - foot + 8;
   _maker.Button({.control = Control::OpenNames}, "Names", 16, footTop, m_page == Page::Names ? ButtonLook::Main : ButtonLook::Plain);
   _maker.Button({.control = Control::OpenDevices}, "Your devices", 16, footTop + BUTTON_UNITS + 8,
-                m_page == Page::Devices ? ButtonLook::Main : ButtonLook::Plain);
+                m_page == Page::Devices || m_page == Page::Backup ? ButtonLook::Main : ButtonLook::Plain);
   _maker.End();
 }
 
@@ -375,6 +376,9 @@ void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace
     break;
   case Page::Devices:
     content = DrawDevices(_maker, _workspace, width);
+    break;
+  case Page::Backup:
+    content = DrawBackup(_maker, _workspace, width);
     break;
   case Page::Task:
     if (const ShownTask* task = m_task ? FindTask(_workspace, *m_task) : nullptr)
@@ -723,6 +727,10 @@ std::int32_t WorkspaceView::DrawDevices(ListMaker& _maker, const ShownWorkspace&
     {
       row.Add({.control = Control::StartNaming, .first = device.device}, hasName ? "Names …" : "Give it a name");
     }
+    if (device.isThisDevice && _workspace.backup)
+    {
+      row.Add({.control = Control::OpenBackup}, "Its backup");
+    }
     if (!device.isRemoved && !device.isThisDevice)
     {
       if (device.isSuspended)
@@ -758,6 +766,91 @@ std::int32_t WorkspaceView::DrawDevices(ListMaker& _maker, const ShownWorkspace&
       _maker.Line(LongWords(key), MARGIN, y, _width, TEXT);
       y += 24;
     }
+  }
+  return y;
+}
+
+std::int32_t WorkspaceView::DrawBackup(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept
+{
+  using Encoding::BackupStanding;
+  std::int32_t y = MARGIN + _maker.Paragraph("The backup of this device", MARGIN, MARGIN, _width, TITLE) + 4;
+  if (!_workspace.backup)
+  {
+    return y + _maker.Paragraph("How it stands is not known yet.", MARGIN, y, _width, QUIET);
+  }
+  const ShownBackup& backup = *_workspace.backup;
+  y += _maker.Paragraph("It holds every object, name and approval that is on this device, encrypted. It doesn’t hold what you typed and "
+                        "did not save, or what is running. Each of your devices makes its own.",
+                        MARGIN, y, _width, QUIET) +
+       12;
+  std::vector<ShownState> states{{.kind = StateKind::BackupAge, .timeNanoseconds = backup.doneAtNanoseconds}};
+  if (backup.standing == BackupStanding::Failed)
+  {
+    states.push_back({.kind = StateKind::BackupFailed});
+  }
+  y += DrawStates(_maker, _workspace, states, MARGIN, y, _width);
+  std::string words;
+  switch (backup.standing)
+  {
+  case BackupStanding::NoNode:
+    words =
+      "This device has no storage node for its backup, so nothing of it is backed up. If you lose all your devices, everything is lost.";
+    break;
+  case BackupStanding::Never:
+    words = "The first backup has not begun yet.";
+    break;
+  case BackupStanding::Done:
+    words = "The storage node gave back all that it was sent. The next backup is made within the hour.";
+    break;
+  case BackupStanding::Running:
+    words = "A backup is being made now.";
+    break;
+  case BackupStanding::Failed:
+    words = Filled("{} It is tried again in a few minutes.", {TroubleWords(backup.trouble)});
+    break;
+  }
+  y += _maker.Paragraph(words, MARGIN, y, _width, TEXT) + 8;
+  if (backup.standing != BackupStanding::NoNode && backup.standing != BackupStanding::Running)
+  {
+    ButtonRow row(_maker, MARGIN, y, _width);
+    row.Add({.control = Control::BackUpNow}, "Back up now", ButtonLook::Main);
+    y = row.Below();
+  }
+  y += 12;
+  _maker.Line("STORAGE NODES", MARGIN, y, _width, SECTION);
+  y += 24;
+  const std::int32_t inside = _width - 2 * CARD_PADDING;
+  for (const ShownNode& node : backup.nodes)
+  {
+    _maker.Begin({.control = Control::Card, .first = node.node}, Units(MARGIN, y, _width, 1),
+                 Plain(Drawing::Role::Group, NodeWords(node.node)));
+    const std::size_t ground = _maker.Reserve();
+    std::int32_t inner = CARD_PADDING;
+    _maker.Line(NodeWords(node.node), CARD_PADDING, inner, inside, BOLD);
+    inner += LineHeight(BOLD.sizeUnits) + 2;
+    _maker.Line(Filled("At {}", {AddressWords(node.address)}), CARD_PADDING, inner, inside, QUIET);
+    inner += LineHeight(QUIET.sizeUnits) + 4;
+    inner += _maker.Paragraph(node.role == Encoding::NodeRole::Backup
+                                ? "Keeps the backup. It can’t read it."
+                                : "Keeps only which backup was the latest, so that an old one can’t pass for it.",
+                              CARD_PADDING, inner, inside, TEXT) +
+             8;
+    ButtonRow row(_maker, CARD_PADDING, inner, inside);
+    row.Add({.control = Control::ForgetNode, .first = node.node}, "Stop using it …", ButtonLook::Danger);
+    inner = row.Below() + CARD_PADDING - 8;
+    _maker.Resize(_width, inner);
+    _maker.FillReserved(ground, Units(0, 0, _width, inner), 10, Palette::CARD);
+    _maker.End();
+    y += inner + GAP;
+  }
+  if (backup.nodes.empty())
+  {
+    y += _maker.Paragraph("None. A storage node can’t be added on this screen yet.", MARGIN, y, _width, QUIET);
+  }
+  else if (std::ranges::find(backup.nodes, Encoding::NodeRole::Checkpoint, &ShownNode::role) == backup.nodes.end())
+  {
+    y += _maker.Paragraph("No node keeps which backup was the latest. After a loss it can’t be told whether the one you find is it.",
+                          MARGIN, y, _width, TEXT);
   }
   return y;
 }
@@ -1038,6 +1131,15 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
     break;
   case Control::OpenDevices:
     open(Page::Devices);
+    break;
+  case Control::OpenBackup:
+    open(Page::Backup);
+    break;
+  case Control::BackUpNow:
+    m_wish = BackUpNowWish{};
+    break;
+  case Control::ForgetNode:
+    m_wish = ForgetNodeWish{.node = _target.first};
     break;
   case Control::CreateTask:
     if (std::string goal = textOf({.control = Control::NewTaskField}); !goal.empty())
