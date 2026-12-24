@@ -83,11 +83,12 @@ struct Introducing
     }
     const auto shown = Type(_node, asked.code, std::nullopt);
     Assert::IsTrue(shown.verdict == Encoding::IntroductionVerdict::Matches && shown.asked.has_value(), L"the code did not match");
-    Assert::IsTrue(shown.asked->keys == homes.DeviceKeysOf(At::Center), L"the node shows other keys than the center's");
-    Assert::IsTrue(shown.asked->identity == Fixture().names.identity && shown.asked->use == _use);
+    const Encoding::IntroducedDevice device = shown.asked.value_or(Encoding::IntroducedDevice{});
+    Assert::IsTrue(device.keys == homes.DeviceKeysOf(At::Center), L"the node shows other keys than the center's");
+    Assert::IsTrue(device.identity == Fixture().names.identity && device.use == _use);
     const auto kept = Type(_node, asked.code, ROOM_BYTES);
     Assert::IsTrue(kept.confirmation.has_value(), L"the node showed no second number");
-    Assert::IsTrue(homes.Done<Encoding::NodeConfirmed>(At::Center, Encoding::AskConfirmNode{*kept.confirmation}).verdict ==
+    Assert::IsTrue(homes.Done<Encoding::NodeConfirmed>(At::Center, Encoding::AskConfirmNode{kept.confirmation.value_or(0)}).verdict ==
                    Encoding::NodeConfirmation::Added);
   }
 };
