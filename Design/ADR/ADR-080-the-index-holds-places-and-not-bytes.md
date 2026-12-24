@@ -36,8 +36,9 @@ The index takes 1 GiB of these. That is 4.8 million items that one version each 
 or 4.8 TB in chunks of 1 MiB. **What fills it first is signed changes**: one commit with its signature is about 4 KB, so
 some 250,000 of them. Signatures that a later one covers are not dropped: P41 left them, because it was not shown that a peer far behind can
 do without them ([ADR-114](ADR-114-the-store-is-written-anew.md)). **A large blob that changes often fills it
-too**: every version names all of its chunks, so one of 10,000 chunks takes 320 KB for each version. **Old versions are kept
-for ever, until the owner decides how long**; P41 drops none (ADR-114).
+too**: every version names all of its chunks, so one of 10,000 chunks takes 320 KB for each version. **All old versions
+stay for now.** The owner decided on 2026-12-23 that they are kept for 90 days ([Objects.md](../Objects.md#deferred));
+P41 drops none (ADR-114), and what does is P49.
 
 A store that is full still opens. What it counts when a record is read again can differ from what it counted when the
 record was written, so reading again may pass the bound by an eighth. Before this, a store that was filled with links

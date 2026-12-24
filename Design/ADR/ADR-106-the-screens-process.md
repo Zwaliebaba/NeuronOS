@@ -66,7 +66,8 @@ They were drawn by hand until the owner chose a font. They are IBM Plex now, and
 
 - **`Screen` that was taken over can press for you.** [ADR-123](ADR-123-who-holds-the-window.md) says so. What takes a
   root key it can't give, once that key is a security key you touch (P36). What takes a press alone, it can: suspending a
-  device, stopping an object, marking a task sensitive, and letting a home device run something.
+  device, stopping an object, marking a task sensitive, and letting a home device run something, or a node something of
+  a task that isn't sensitive.
 - Touch, composed text, tools that read a screen aloud, and the clipboard are not in it. Each item already says what it is
   and what it is called.
 - One window for one installation.

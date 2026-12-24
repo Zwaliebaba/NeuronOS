@@ -22,8 +22,9 @@ from. This record says what is sealed with which key.
 
 - **Every chunk is a chunk of ADR-049**: sealed with the cipher of ADR-038 under the key that
   `Crypto::WriterKey` derives from the epoch's key, the epoch and the writing device. One byte in
-  front of the content says its form, 1, and is sealed with it. A chunk sealed by another writer or
-  in another epoch does not open.
+  front of the content says its form, 1, and is sealed with it. Large content has forms 2 and 3
+  ([ADR-081](ADR-081-how-large-content-is-cut.md)). A chunk sealed by another writer or in another
+  epoch does not open.
 - **The runtime asks the broker for the key**: without an epoch to write, and with the epoch a chunk
   names to read. It keeps at most 64 keys in memory, wiped when dropped, and shares them with the
   loading of apps, so that an app's components cost one question.
@@ -69,11 +70,13 @@ bytes and the runtime's records in the clear.
   an object, and was left as it was to keep this change narrow.
 - **A stored answer can't be read by another device or by an heir.** It is sealed for this device
   alone. A device that takes an intent over finds the answer unreadable and says *needs checking*
-  ([ADR-060](ADR-060-the-runtime-service.md)). P22 settles what an heir is given.
+  ([ADR-060](ADR-060-the-runtime-service.md)). An heir is never given it
+  ([ADR-077](ADR-077-who-decides-after-a-removal.md)).
 - **The store sees sizes, names, times and who writes.** A chunk's length is the content's plus a
   fixed number of bytes.
 - **Equal content under one key, epoch and writer gives equal chunks** (ADR-038).
-- **A chunk sealed under an epoch that ended stays in the store**, named by no version.
+- **A chunk sealed under an epoch that ended stays in the store**, named by no version, until the
+  store is written anew ([ADR-114](ADR-114-the-store-is-written-anew.md)).
 - **Keys cross IPC in buffers that are not wiped** (ADR-111).
 
 ## Alternatives

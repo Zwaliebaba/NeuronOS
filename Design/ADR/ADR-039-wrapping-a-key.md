@@ -88,7 +88,8 @@ UndefinedBehaviorSanitizer. MSVC builds it in CI only, in Debug and Asan. **Rele
 with MSVC and no timing was measured.** An optimizer can put a branch where the source has none, so
 constant time is not established until it is measured on the build that ships
 ([Vision.md](../Vision.md#open-topics)). [ADR-101](ADR-101-secrets-and-the-optimized-build.md) has
-since done that for x64, but for the making of a key. Nobody but its author has reviewed it (AGENTS.md R15).
+since done that for unwrapping on x64, and not for wrapping or for the making of a key. Nobody but its
+author has reviewed it (AGENTS.md R15).
 
 X-Wing and HPKE were written from their drafts' own sources. X25519, SHA-3 and ML-KEM were written from
 knowledge of their standards, before the texts could be reached from the container. It is the answers above
@@ -103,6 +104,6 @@ intermediate values that are wiped (section 3.3).
   opens to one key for one reader and another for the next. What is encrypted under an epoch's key
   commits to it ([ADR-038](ADR-038-encrypting-what-is-stored.md)), so at most one of the two could
   read any chunk.
-- **The format of an epoch's record is not here**, nor how the recovery key's private half is locked
-  under a root security key, which is deferred with the security-key profile
-  ([Identity.md](../Identity.md#deferred)).
+- **The format of an epoch's record is not here** but in [ADR-049](ADR-049-epochs-grants-and-chunks.md).
+  Nor is how the recovery key's private half is locked under a root security key, which is deferred with
+  the security-key profile ([Identity.md](../Identity.md#deferred)).

@@ -1,6 +1,7 @@
 # ADR-020 — Stage 2b's language: float and double
 
-**Status:** accepted by the owner, 2026-12-20, as written.
+**Status:** accepted by the owner, 2026-12-20, as written. [ADR-024](ADR-024-stage-3b-library.md) replaced one point:
+`sqrt` and `sqrtf` are functions of the library, and the instructions are `__nc_sqrt` and `__nc_sqrtf`.
 
 ## Context
 

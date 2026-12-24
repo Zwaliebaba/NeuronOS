@@ -142,8 +142,9 @@ Not yet reviewed by the owner.
   nor the store asks from which number of its own chain an heir's writes count. Its own broker refused such a write when
   it was made, so it takes a device that was taken over before it was named heir. The store thread offered a first
   counting number per heir in *state the heirs*; it is not built.
-- **A store that is started alone, while its broker runs on, is not told the heirs again.** The broker states them at
-  its own start and on a change of the log.
+- **The broker states the heirs at its own start and on a change of the log**, and never to a store that was started
+  alone. That does not happen: when the store ends, everything is started again
+  ([ADR-057](ADR-057-what-is-started-again.md)).
 
 - **A link that is no stored item ended an heir's start. Mended by [ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md).**
   The first send of an intent, the manifest of a backup, a grant of a key and a suspension that was dropped as spent
@@ -155,8 +156,9 @@ Not yet reviewed by the owner.
   with a higher start is the only way, and it does not undo what the first heir wrote.
 - **Reading goes by the store's heads, not by the order.** Until an heir's first version is refused and the head is
   stated, its runtime reads a held write as the object's state, and a call that changes nothing is answered from it.
-  The same was true before this decision for any device that reads an object a removed device decided. The runtime
-  should ask the broker which writes count before it reads; that belongs to the runtime service.
+  The same was true before this decision for any device that reads an object a removed device decided. Since then the
+  runtime asks the broker which writes count before it takes content from one; what a new version follows still comes
+  from the heads.
 - **Two devices may each be named heir by different events.** The rules let the lower start stand. A device whose
   naming does not stand has its writes held, and its own broker refuses further ones only once it holds the other
   event.
