@@ -9,6 +9,7 @@
 #include <aclapi.h>
 #include <bcrypt.h>
 #include <ncrypt.h>
+#include <objbase.h>
 #include <sddl.h>
 #include <userenv.h>
 
@@ -20,6 +21,7 @@
 
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "ncrypt.lib")
+#pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "userenv.lib")
 
 namespace
@@ -159,6 +161,55 @@ bool Grant(std::wstring& _path, PSID _container)
   return isGranted;
 }
 
+/// Leaves an object to this account alone, as the port does (OwnerOnlySecurity in WindowsPort.cpp).
+bool LeaveToOwner(std::wstring _path, SE_OBJECT_TYPE _type, const wchar_t* _entry)
+{
+  std::array<std::uint8_t, 256> user{};
+  DWORD bytes = 0;
+  HANDLE token = nullptr;
+  if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token) == FALSE)
+    return false;
+  const BOOL isRead = GetTokenInformation(token, TokenUser, user.data(), static_cast<DWORD>(user.size()), &bytes);
+  CloseHandle(token);
+  LPWSTR sid = nullptr;
+  if (isRead == FALSE || ConvertSidToStringSidW(reinterpret_cast<const TOKEN_USER*>(user.data())->User.Sid, &sid) == FALSE)
+    return false;
+  const std::wstring text = std::wstring(L"D:P(A;") + _entry + L";;;" + sid + L")";
+  LocalFree(sid);
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (ConvertStringSecurityDescriptorToSecurityDescriptorW(text.c_str(), SDDL_REVISION_1, &descriptor, nullptr) == FALSE)
+    return false;
+  PACL dacl = nullptr;
+  BOOL isPresent = FALSE;
+  BOOL isDefaulted = FALSE;
+  const bool isSet = GetSecurityDescriptorDacl(descriptor, &isPresent, &dacl, &isDefaulted) != FALSE &&
+                     SetNamedSecurityInfoW(_path.data(), _type, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr,
+                                           nullptr, dacl, nullptr) == ERROR_SUCCESS;
+  LocalFree(descriptor);
+  return isSet;
+}
+
+/// Takes the container's access to its own profile away, the folder and the registry key, as the port does (ADR-025).
+/// Windows may want to keep the container's keys there.
+bool CloseProfile(PSID _container)
+{
+  LPWSTR sid = nullptr;
+  PWSTR found = nullptr;
+  if (ConvertSidToStringSidW(_container, &sid) == FALSE)
+    return false;
+  const HRESULT located = GetAppContainerFolderPath(sid, &found);
+  LocalFree(sid);
+  if (FAILED(located))
+    return false;
+  const std::wstring folder(found);
+  CoTaskMemFree(found);
+  const std::wstring key =
+    std::wstring(L"CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Storage\\") +
+    CONTAINER_NAME;
+  return LeaveToOwner(folder.substr(0, folder.find_last_of(L'\\')), SE_FILE_OBJECT, L"OICI;GA") &&
+         LeaveToOwner(folder, SE_FILE_OBJECT, L"OICI;GA") && LeaveToOwner(key, SE_REGISTRY_KEY, L"CI;KA");
+}
+
 /// Starts this program confined, holding the named capabilities, and waits for it. Its exit status, or an error.
 DWORD RunConfined(std::wstring& _path, PSID _container, const std::vector<const wchar_t*>& _names, const std::wstring& _arguments)
 {
@@ -268,21 +319,38 @@ int Trial(const std::wstring& _kind, const wchar_t* _provider)
     {"lpacCryptoServices and registryRead", {L"lpacCryptoServices", L"registryRead"}},
     {"lpacCryptoServices, registryRead and lpacCom", {L"lpacCryptoServices", L"registryRead", L"lpacCom"}},
   }};
-  int result = 1;
-  int number = 0;
-  for (const CapabilitySet& set : sets)
+  // First with the profile closed, as every service's is, and only if that is never enough with it open, to tell why.
+  const auto tryAll = [&](const char* _profile, int _firstNumber)
   {
-    Say(std::string("confined with ") + set.says + ":");
-    const std::wstring arguments = L"child " + _kind + L" \"" + name + L"-" + std::to_wstring(++number) + L"\" \"" + outerName + L"\"";
-    if (RunConfined(path, container, set.names, arguments) == 0)
+    int number = _firstNumber;
+    for (const CapabilitySet& set : sets)
     {
-      Say("ENOUGH: " + std::string(set.says));
-      result = 0;
-      break;
+      Say(std::string("confined, ") + _profile + ", with " + set.says + ":");
+      const std::wstring arguments = L"child " + _kind + L" \"" + name + L"-" + std::to_wstring(number++) + L"\" \"" + outerName + L"\"";
+      if (RunConfined(path, container, set.names, arguments) == 0)
+      {
+        Say(std::string("ENOUGH ") + _profile + ": " + set.says);
+        return true;
+      }
+    }
+    Say(std::string("NOT ENOUGH ") + _profile + ": no set of capabilities that was tried");
+    return false;
+  };
+  const bool isClosed = CloseProfile(container);
+  if (!isClosed)
+    Say("the profile can't be closed as the port closes it");
+  int result = isClosed && tryAll("profile closed", 0) ? 0 : 1;
+  if (result != 0)
+  {
+    // Made anew, it is open again.
+    DeleteAppContainerProfile(CONTAINER_NAME);
+    PSID again = nullptr;
+    if (SUCCEEDED(CreateAppContainerProfile(CONTAINER_NAME, CONTAINER_NAME, L"NeuronCore trial", nullptr, 0, &again)))
+    {
+      FreeSid(again);
+      static_cast<void>(tryAll("profile open", 10));
     }
   }
-  if (result != 0)
-    Say("NOT ENOUGH: no set of capabilities that was tried");
   if (hasOuter)
   {
     NCRYPT_KEY_HANDLE outer = 0;
