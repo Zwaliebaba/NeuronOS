@@ -110,7 +110,8 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   through `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` and nothing else. Its process and thread objects
   carry a DACL that leaves out its own AppContainer SID, so that one instance cannot open another
   through the SID the two share (below).
-- **The launcher is the one unconfined process, and it stays running.** It starts the services and
+- **The launcher is the one unconfined process, and it stays running** (a second, for one question to a
+  security key, is proposed in [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md)). It starts the services and
   the instances, holds the jobs, and reports each process's end. Microsoft documents that a job's
   completion-port messages are not guaranteed to arrive, so the port does not rely on them. It
   learns that a process ended by waiting on the process's handle, and posts that to its queue as
@@ -134,8 +135,9 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   file, no socket and no name for anything. They could still signal each other through named
   objects in their shared namespace. Apps are trusted for now
   ([Identity.md](../Identity.md#trust-and-threats)), so that is accepted and written down here. A
-  profile for each instance is the answer if it ever is not. *(That is decided in
-  [ADR-142](ADR-142-bringing-in-an-app.md), for when a stranger's app can come in, and not built.)*
+  profile for each instance is the answer if it ever is not. *(Changed by
+  [ADR-142](ADR-142-bringing-in-an-app.md), before a stranger's app can come in: each instance that runs has a profile of
+  its own, from 256 that are used again.)*
 - **How a process learns its start.** The launcher passes each process a start-up record through
   an inherited pipe that is private to the port. The record holds the handles of its channels, the
   port's own fields (for the object store, the store directory, which comes with the storage row)

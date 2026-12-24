@@ -2,7 +2,8 @@
 
 **Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-22.
 [ADR-106](ADR-106-the-screens-process.md) has since added a sixth service, the screen, which the launcher starts only
-with `--screen on`.
+with `--screen on`. [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md) proposes two more processes for key
+hardware, one of them not confined, and one call that the launcher takes from the broker.
 
 ## Context
 
@@ -51,8 +52,10 @@ gets no peer address and the broker does, because the gate sends where the broke
 
 `Encoding/LauncherRecords.h` has all of it. No record is longer than 64 bytes.
 
-- **The runtime asks for `LaunchInstance` or `EndInstance`**, with a number the runtime chose. Both are always 11 bytes,
-  and the answer 3. This is the only thing the launcher ever reads from another process that is not an empty answer. The
+- **The runtime asks for `LaunchInstance`, `LaunchIntake` or `EndInstance`**, with a number the runtime chose. Each is
+  always 11 bytes, and the answer 3. `LaunchIntake` starts the program that reads one app's package, with a door that a
+  program outside can come through ([ADR-142](ADR-142-bringing-in-an-app.md)): only where a person sits, ten seconds
+  after the one before at the earliest, and for six minutes at most. This is the only thing the launcher ever reads from another process that is not an empty answer. The
   other services have a window of zero calls (ADR-044), so a call from one of them breaks its channel's rules.
 - **The instance's channel arrives in the runtime with that number as its label**, before the answer or after it. A
   number is from 1 to 2^63 - 1. The labels from 2^63 are for a service that was replaced (ADR-057), so that a runtime

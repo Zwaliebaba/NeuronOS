@@ -197,6 +197,8 @@ Encoding                ← references PCode, Crypto, CoreLibrary: the canonical
 │       └── Views       ← and Drawing, Platform's headers: what NeuronCore itself shows and asks, as lists to draw (ADR-107)
 ├── Session             ← references Encoding, PCode, Crypto, CoreLibrary: the session's state machine, the broker's
 └── Sync                ← references Encoding, PCode, Crypto, CoreLibrary: what each side lacks, the object store's
+AppPackage              ← references Encoding, Platform, PCode, Crypto, CoreLibrary: an app as one file and as the chunks of a
+                          version, and how it comes through the door (ADR-142)
 Ipc                     ← references Platform, PCode, CoreLibrary: the IPC between the processes (ADR-044)
 
 <Program>Core           ← a service's library, with a thin executable <Program> beside it. Each may use Ipc, Encoding,
@@ -205,14 +207,21 @@ Ipc                     ← references Platform, PCode, CoreLibrary: the IPC bet
 ├── ScreenCore          ← and Drawing: the window, and all that is drawn in it (ADR-106)
 ├── BrokerCore          ← and Session, Rules, Sync
 ├── ObjectStoreCore     ← and Sync, Rules
-├── RuntimeServiceCore  ← and Runtime, Merge, Rules, Views, WorkspaceCore, Drawing
+├── RuntimeServiceCore  ← and AppPackage, Merge, Rules, Views, WorkspaceCore, Drawing. Never Runtime: it takes no component
+│                         apart (ADR-142)
+├── IntakeCore          ← and AppPackage, Runtime: the program that reads one stranger's package (ADR-142)
 └── InstanceCore        ← and Runtime: the program each instance runs in
+
+HandIn                  ← references AppPackage and what it needs: a program outside every installation, which hands one
+                          package in through the door that a person opened (ADR-142)
 
 Tools/                  ← development tools and what only they and the tests use, which never ship
 ├── SimulatedPlatform   ← references Platform, CoreLibrary: the platform contract simulated in one process (ADR-045)
 ├── FixtureCore         ← references RuntimeServiceCore and what it needs: test fixtures' core, which publishes an app
 │   ├── Fixture         ← its front, an executable
 │   └── StandIn         ← a test program that takes the runtime's place in the two-machine test (Design/Demonstrator.md)
+├── PackCore            ← references RuntimeServiceCore, Runtime and what they need: components in, an app's package out
+│   └── Pack            ← its front, an executable (ADR-142)
 ├── ComponentWriter     ← references PCode, Crypto, CoreLibrary: parts in, a component's bytes out
 │   ├── Assembler       ← references ComponentWriter, PCode, Crypto, CoreLibrary: the assembler's core
 │   │   └── Pasm        ← the assembler's front, an executable
@@ -232,7 +241,7 @@ Tests/
 │                         ObjectStoreCoreTests with stores that sync (ADR-087); PlacementCoreTests WorkspaceCore
 │                         and Merge (ADR-095); ViewsTests ScreenCore, which has the letters the views guess the
 │                         width of (ADR-107)
-├── SystemTests         ← references every service's library, the tools' FixtureCore, SimulatedPlatform and NccCore, and
+├── SystemTests         ← references every service's library, the tools' FixtureCore, PackCore, SimulatedPlatform and NccCore, and
 │                         what they need: two whole installations, simulated and real (ADR-070)
 ├── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)
 └── LauncherProbe       ← references Ipc and what it needs: a stand-in for every service, which LauncherCoreTests runs in
@@ -257,6 +266,7 @@ Fuzz/
 ├── MergeFuzz           ← references Merge, Encoding, PCode, Crypto, CoreLibrary: on the reader of a change's content (ADR-053)
 ├── SyncFuzz            ← references Sync, Encoding, PCode, Crypto, CoreLibrary: on the readers of what object stores say
 │                         to each other (ADR-062)
+├── PackageFuzz         ← references IntakeCore, RuntimeServiceCore and what they need: on a stranger's package (ADR-142)
 ├── DrawingFuzz         ← references Drawing, CoreLibrary: on a list of what to draw, read, drawn and traced (ADR-120)
 └── FontFuzz            ← references Drawing, CoreLibrary: on the reader of a font's file (ADR-132)
 
@@ -272,7 +282,7 @@ Apps/                   ← an app's C, compiled by ncc and never by MSVC
 └── Board               ← the tally's view, which a person opens (ADR-107)
 ```
 
-`Runtime` never meets `Assembler`, `ComponentWriter` or `NccCore`: what writes a component and what judges one share `PCode` and nothing else ([ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md)). `Pasm`, `Ncc` and `Fixture` are the only projects here that may read or write a file. `Build/CheckProjectFiles.py` holds this graph and fails the build on an edge outside it.
+`Runtime` never meets `Assembler`, `ComponentWriter` or `NccCore`: what writes a component and what judges one share `PCode` and nothing else ([ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md)). `Pasm`, `Ncc`, `Fixture`, `Pack` and `HandIn` are the only projects here that may read or write a file. `Build/CheckProjectFiles.py` holds this graph and fails the build on an edge outside it.
 
 **There are three layers, and a library below them all.**
 
@@ -408,17 +418,17 @@ python Build\RunClangTidy.py          # needs a Developer PowerShell (INCLUDE mu
 
 **R14 — No third-party code.** The C++ language, the MSVC toolset with its standard library and C runtime, and the Windows SDK, and nothing else: no NuGet package, no vcpkg port, no header-only library, no code copied in. Everything else that ends up in a NeuronCore executable or an app is written here: the compiler, the runtime, the cryptography, the NeuronCore protocol, the storage engine, and the routines a C library would provide to an app, which cannot link the platform's. This is the owner's decision, and it is deliberately strict. If you believe something is unavoidable, propose it in your report with what it buys and what it costs — do not add it. This is a closed list, not a high bar.
 
-**The platform is the floor.** A port may call what Windows itself documents and ships — its system libraries, its sockets, its key store as far as R15 allows — and nothing that has to be installed beside it. What the platform does underneath, in its kernel, its drivers and its IP stack, is trusted and is not ours ([`Design/Platform.md`](Design/Platform.md#what-is-trusted)). `RuntimeLibrary` is left at MSBuild's default, the C runtime as a DLL, until installing is designed ([`Design/Platform.md`](Design/Platform.md#deferred)); that default needs the Visual C++ redistributable on a machine, which is a thing installed beside, so it is a known open point and not a decision.
+**The platform is the floor.** A port may call what Windows itself documents and ships — its system libraries, its sockets, its key store and its WebAuthn as far as R15 allows — and nothing that has to be installed beside it. What the platform does underneath, in its kernel, its drivers and its IP stack, is trusted and is not ours ([`Design/Platform.md`](Design/Platform.md#what-is-trusted)). `RuntimeLibrary` is left at MSBuild's default, the C runtime as a DLL, until installing is designed ([`Design/Platform.md`](Design/Platform.md#deferred)); that default needs the Visual C++ redistributable on a machine, which is a thing installed beside, so it is a known open point and not a decision.
 
 **It binds what we ship, not what a development tool needs.** Python, clang-format and clang-tidy never ship, so a script under `Build/` that needs a Python package does not reopen this rule. Third-party *content* — fonts, icons, sounds — is a different question, and it is the owner's: anything under a licence needs the owner's approval before it lands, with the licence text travelling with the bytes.
 
 **Write from the specification, not from someone else's implementation.** Reading other implementations to understand a specification is how anyone learns one. Code transcribed from another implementation is still that implementation's code, under its licence, whatever its variables are called now.
 
-**R15 — Cryptography is written here, and held to a higher bar than the rest.** R14 includes cryptography, by the owner's choice: the platform's own cryptographic library is not used for it. **One narrow exception** *(owner, 2026-12-23)*: a port may use Windows's key store for a key made inside the TPM that never leaves it, and never for a key that Windows holds in software ([ADR-105](Design/ADR/ADR-105-reaching-the-tpm-through-windows.md)). Nothing here makes hand-written cryptography safe, but these rules make it checkable:
+**R15 — Cryptography is written here, and held to a higher bar than the rest.** R14 includes cryptography, by the owner's choice: the platform's own cryptographic library is not used for it. **There are two narrow exceptions, both the port's.** For the TPM *(owner, 2026-12-23)*: it may use Windows's key store for a key made inside the TPM that never leaves it, and never for a key that Windows holds in software ([ADR-105](Design/ADR/ADR-105-reaching-the-tpm-through-windows.md)). For security keys *(owner, 2026-12-24)*: it may reach one through Windows's WebAuthn, whose own cryptography then carries the recovery secret from the key to the PC, and never Windows Hello or a passkey kept in software ([ADR-145](Design/ADR/ADR-145-reaching-a-security-key-through-windows.md)). Nothing here makes hand-written cryptography safe, but these rules make it checkable:
 
 - **Algorithms are chosen by ADR**, from published and analyzed ones. There are no home-made constructions, and no home-made protocol where a published, analyzed one does the job.
 - **Constant time.** No branch, loop bound or memory index depends on a secret. MACs, hashes and tags are compared with a constant-time comparison and never with `memcmp`, `std::equal` or `==` on a container. Review checks for this specifically, and `CryptoTests` checks it of the optimized machine code: a primitive that handles a secret is added to `Tests/CryptoTests/SecretOperations.cpp` ([ADR-101](Design/ADR/ADR-101-secrets-and-the-optimized-build.md)).
-- **Known answers first.** Before anything calls new cryptographic code, the unit suite runs it against the specification's own published test vectors. It also runs negative tests: a tampered ciphertext, a wrong key and a truncated tag must all be rejected. Where Windows has the primitive too, the suite compares the two on random inputs ([ADR-100](Design/ADR/ADR-100-comparing-with-the-platforms-cryptography.md)). Nothing that ships calls Windows's, apart from the exception above.
+- **Known answers first.** Before anything calls new cryptographic code, the unit suite runs it against the specification's own published test vectors. It also runs negative tests: a tampered ciphertext, a wrong key and a truncated tag must all be rejected. Where Windows has the primitive too, the suite compares the two on random inputs ([ADR-100](Design/ADR/ADR-100-comparing-with-the-platforms-cryptography.md)). Nothing that ships calls Windows's, apart from the two exceptions above.
 - **Secrets are wiped** with a wipe the optimizer cannot remove, written here and tested, as soon as they are no longer needed. A secret is never held in a `std::string` or a `std::vector`, whose storage is freed unwiped.
 - **Randomness comes from the platform's generator**, through the port, and never from a timestamp, a counter, an address or `<random>`.
 - **Cryptography is its own project**, small and depending on nothing but the library, so that it can be audited as one unit.

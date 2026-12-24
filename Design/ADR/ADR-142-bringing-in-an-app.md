@@ -1,11 +1,11 @@
 # ADR-142 — Bringing in an app
 
 **Status:** the owner decided on 2026-12-24 that an app may come in at all, and that it comes in one at a time, each
-time you press a button (D16 in the [build plan](../BuildPlan.md)). The rest is not yet reviewed by the owner, and
-nothing of it is built. Taken while carrying out the build plan the owner asked for (package P57). What is said here
-of Windows was read in Microsoft's documentation and in our port. The pipe was tried on real Windows before anything
-is built on it, and the rest has not been. An attack review of the first draft changed much of it, which is at the
-end.
+time you press a button (D16 in the [build plan](../BuildPlan.md)). The rest is not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for (package P57).
+Everything here is built but the question on the screen, which the package's facts are ready for
+(`Views/ShownPackage.h`). What is said here of Windows was read in Microsoft's documentation and in our port, and
+[below](#what-has-to-be-shown) is what was tried there. An attack review of the first draft changed much of it, which
+is at the end, and so did building it.
 
 ## Context
 
@@ -61,9 +61,9 @@ AppContainer of its own.
 1. The runtime asks the launcher for it, with a request of the fixed shape that starts an instance. The launcher makes
    the door and hands `Intake` its end unread. One `Intake` runs at a time.
 2. `Intake` reads the size first and refuses what is too large before it takes any more.
-3. When it has the whole package it reads all of it: the manifest, the publisher's signature, each component, each
-   link. It holds each component against what the manifest says of it. Its program doesn't contain the interpreter, so
-   it can't run any of it.
+3. When it has the whole package it reads all of it: the manifest, the publisher's signature and each component. It
+   holds each component against what the manifest says of it. The links are in the manifest, so the runtime judges them
+   itself. Nothing in `Intake` calls the interpreter.
 4. If all of it holds, it passes the package on to the runtime. It answers `HandIn` with one of a fixed list of words,
    which say what `Intake` found and nothing of the runtime.
 
@@ -98,7 +98,10 @@ kinds and operations, and the memory it takes. From then on:
 
 **After your yes and before it writes, the runtime has a new instance hold each build against its shape and end.**
 Starting an instance verifies its component and lays out its memory. Only a call into it runs anything, and none is
-made. So a shape that `Intake` was made to lie about publishes nothing.
+made. So a shape that `Intake` was made to lie about publishes nothing. Each build gets an instance of its own, so that
+none can answer for another. A build for a version of P-code that this device doesn't have can't be held against
+anything here: it is published on the word of the manifest, and the instance that is one day given it is the first to
+look.
 
 **What is left:** a component that breaks the instance's reader as well gets past, and it gets past at every start
 too. It then has what an instance has. If a version is published and doesn't start all the same, the app stands still
@@ -125,9 +128,12 @@ goes on knowing nothing of apps, and its request keeps its shape.
   written for this decision found that on the CI runner, and the port closes the key too since then
   ([ADR-025](ADR-025-the-platform-contract.md)). Without that, `Intake`, which uses one container for one stranger
   after another, would have had a place to leave something.
-- The instance's executable has to admit each container. That is one entry on the file for each place used, and the
-  list ends at some 1,300, which is five installations with every place used. A capability of our own that every
-  instance of an installation holds, and that only this file admits, may make it one entry. That is to be tried.
+- The instance's executable has to admit each container. One entry on the file for each place would fill the list, which
+  ends at some 1,300, after five installations with every place used. So a process in a place holds one capability of our
+  own, named after its program, and the program's executable admits that. It is one entry for all places of all
+  installations, and it opens nothing else.
+- **The port knows places, and not what they are for**: a start may say one of 256, and is refused while another process
+  of that program is in it. The launcher picks it. A program that is started without one has its one container, as before.
 
 **What an instance that was broken into can then do**: compute, and use its one channel, on which the runtime takes it
 for taken over. **Two that were both broken into may still find each other**, because whoever makes a named object
@@ -171,6 +177,12 @@ Anybody can copy a mark, and a yes to a version gives its code what the app's ob
   The question's first page says that it bears the mark of an app you have and is not by its maker.
 - **An app that nobody signed is offered as new.** If you have unsigned apps with its mark you can pick the one that
   it is a version of. It is never picked for you.
+- **A signed app that you have twice**, because it came in at two devices that didn't know of each other, is taken for
+  the first of them, and you can pick the other.
+- **Whose an app is follows from its first version**, the one that every later one follows. Where versions were
+  published apart from the start and there is no such one, they all have to be by the same hand and with the same mark.
+  Otherwise nothing becomes a version of that app any more.
+- **An app that can't be read here now is counted**, and the question says that this may be a version of it.
 - **A publisher with a new key is another publisher**, until the old key can sign for the new one. That is not built.
 
 The function that publishes holds to this, and not only the question.
@@ -256,7 +268,7 @@ Another session of your account can reach it. Administrators can do as they like
 **A runtime that was taken over** can open a door, and it can publish without asking you, as it could before: the
 broker sees a home device's change and no press. Only P36's touch changes that. **It has a slow way out by the door**:
 any program of your account sees whether the pipe is there. The launcher therefore leaves at least ten seconds between
-two doors, which makes it a few bits a minute. With `Intake` taken over as well it is a fast one. Either takes a
+the end of one `Intake` and the next, which makes it a few bits a minute. With `Intake` taken over as well it is a fast one. Either takes a
 program of the attacker's in your account, which could read the runtime's memory directly.
 
 **A `Screen` that was taken over** can press the button and the yes, but it has no package unless a program outside

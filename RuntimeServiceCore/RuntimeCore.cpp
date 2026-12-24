@@ -70,37 +70,6 @@ constexpr std::uint32_t CONTENT_VERSION = 1;
   return Crypto::HashOf(Crypto::HashKind::Request, bytes);
 }
 
-/// What placement is asked about the hosts of an active object. The broker names a host only while the hosting decision
-/// that lets it act for the object is in force, so the object is placed there, its capabilities are valid there and it
-/// keeps the object. What the machines are like stays unknown.
-[[nodiscard]] Encoding::RankHosts RankingOf(const Crypto::Hash256& _object, const Encoding::HostsFound& _found) noexcept
-{
-  Encoding::RankHosts rank;
-  rank.object = _object;
-  switch (_found.sensitivity)
-  {
-  case Encoding::TaskSensitivity::NotSensitive:
-    rank.needs.isSensitive = Encoding::Fact::No;
-    break;
-  case Encoding::TaskSensitivity::Sensitive:
-    rank.needs.isSensitive = Encoding::Fact::Yes;
-    break;
-  case Encoding::TaskSensitivity::Unknown:
-    break; // which placement takes for sensitive
-  }
-  rank.needs.isRegionLimited = Encoding::Fact::No; // nothing can limit an active object to regions yet
-  for (const Encoding::HostCandidate& host : _found.hosts)
-  {
-    rank.hosts.push_back({.host = host,
-                          .measured = {},
-                          .reachesObjects = Encoding::Fact::Yes,
-                          .isCleared = Encoding::Fact::Yes,
-                          .hasCapabilities = Encoding::Fact::Yes,
-                          .holdsData = host.isThisDevice ? Encoding::Fact::Yes : Encoding::Fact::Unknown});
-  }
-  return rank;
-}
-
 /// Whether placement ruled every host out. The hosting set's own order does not stand in for that.
 [[nodiscard]] bool IsNoMachineFit(const std::expected<Encoding::RuntimeToPlacementAnswer, Encoding::EncodingFault>& _answer) noexcept
 {
@@ -197,9 +166,19 @@ ProvidedInterfaces StandardInterfaces() noexcept
           .program = HashFromHex("1af73968d92e57d31af34dd090428ec60adfb79327315f127147ca6b2a58ccea")};
 }
 
-std::vector<Crypto::Hash256> ImportableInterfaces(const ProvidedInterfaces& _interfaces) noexcept
+std::vector<PCode::InterfaceShape> KnownInterfaces(const ProvidedInterfaces& _interfaces) noexcept
 {
-  return {_interfaces.console, _interfaces.counter, _interfaces.value, _interfaces.keeper, _interfaces.watch, _interfaces.view};
+  using enum PCode::InterfaceRole;
+  using enum PCode::LinkKind;
+  using enum PCode::OperationKind;
+  return {{.role = Imported, .hash = _interfaces.console, .linkKind = Fused, .operations = {Write}},
+          {.role = Imported, .hash = _interfaces.counter, .linkKind = Fused, .operations = {Write, Read}},
+          {.role = Imported, .hash = _interfaces.value, .linkKind = Fused, .operations = {Read, Write}},
+          {.role = Imported, .hash = _interfaces.keeper, .linkKind = Fused, .operations = {Write}},
+          {.role = Imported, .hash = _interfaces.watch, .linkKind = Splittable, .operations = {Read}},
+          {.role = Imported, .hash = _interfaces.view, .linkKind = Splittable, .operations = {Read, Read}},
+          {.role = Exported, .hash = _interfaces.kept, .linkKind = Fused, .operations = {Write}},
+          {.role = Exported, .hash = _interfaces.program, .linkKind = Fused, .operations = {Write}}};
 }
 
 RuntimeCore::RuntimeCore(const RuntimeSettings& _settings) noexcept
@@ -597,6 +576,7 @@ void RuntimeCore::OnCall(Neighbor _from, std::uint64_t _instance, std::uint64_t 
     }
     else if (request)
     {
+      m_manifests.ForgetAll(); // another publication of an app may count now
       answer(Encoding::WriteBrokerToRuntimeAnswer({.results = Encoding::ViewTaken{}}));
     }
     else
@@ -616,6 +596,7 @@ void RuntimeCore::OnCall(Neighbor _from, std::uint64_t _instance, std::uint64_t 
     else if (const auto* changed = request ? std::get_if<Encoding::ObjectChanged>(&*request) : nullptr)
     {
       answer(Encoding::WriteStoreToRuntimeAnswer({.results = Encoding::ObjectChangeTaken{}}));
+      m_manifests.Forget(changed->object);
       WakeWatchers(changed->object);
     }
     else
@@ -1016,8 +997,7 @@ void RuntimeCore::ReadObject(Serving& _serving) noexcept
 void RuntimeCore::Prepare(Serving& _serving) noexcept
 {
   _serving.stage = Stage::Preparing;
-  _serving.app.emplace(_serving.binding.app, _serving.binding.component, m_settings.readShape, ImportableInterfaces(m_settings.interfaces),
-                       m_epochKeys);
+  _serving.app.emplace(_serving.binding.app, _serving.binding.component, KnownInterfaces(m_settings.interfaces), m_epochKeys);
   // Before the app is asked about, which may end the serving.
   Launch(_serving);
   ContinueApp(_serving);
@@ -1066,10 +1046,10 @@ void RuntimeCore::ListTargets(Serving& _serving, const LoadedApp& _app) noexcept
 {
   // Only what an import can lead to is looked at, and most components have no such import.
   bool hasRemote = false;
-  for (const std::uint32_t member : FusedGroupOf(_app.manifest, _app.entry))
+  for (const std::uint32_t member : _app.members)
   {
-    hasRemote = hasRemote || std::ranges::any_of(_app.shapes[member].interfaces,
-                                                 [this](const InterfaceShape& _entry)
+    hasRemote = hasRemote || std::ranges::any_of(_app.manifest.components[member].interfaces,
+                                                 [this](const PCode::InterfaceShape& _entry)
                                                  {
                                                    return _entry.role == PCode::InterfaceRole::Imported &&
                                                           _entry.linkKind == PCode::LinkKind::Splittable &&
@@ -1137,7 +1117,8 @@ bool RuntimeCore::LeadsTo(const Serving& _serving, const LoadedApp& _app, const 
 }
 
 std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindProgramImport(const Serving& _serving, const LoadedApp& _app,
-                                                                                  std::uint32_t _component, const InterfaceShape& _import,
+                                                                                  std::uint32_t _component,
+                                                                                  const PCode::InterfaceShape& _import,
                                                                                   const Encoding::ProgramImport& _handed) const noexcept
 {
   // The record says what each import is. Whether it fits is checked here.
@@ -1168,7 +1149,7 @@ std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindProgramImpor
 }
 
 std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindImport(const Serving& _serving, const LoadedApp& _app,
-                                                                           std::uint32_t _component, const InterfaceShape& _import,
+                                                                           std::uint32_t _component, const PCode::InterfaceShape& _import,
                                                                            std::size_t& _nextGranted) const noexcept
 {
   const Encoding::AppLink* const link = FindLink(_app.manifest, _component, _import.hash);
@@ -1211,7 +1192,7 @@ std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindImport(const
   return std::unexpected(link != nullptr ? PCode::Detail::LinkMismatch : PCode::Detail::WrongInterface);
 }
 
-PCode::Detail RuntimeCore::FindExport(Serving& _serving, const ComponentShape& _entry) noexcept
+PCode::Detail RuntimeCore::FindExport(Serving& _serving, const Encoding::AppComponent& _entry) noexcept
 {
   const Crypto::Hash256 wanted = _serving.program ? m_settings.interfaces.program
                                                   : (_serving.delivered ? m_settings.interfaces.kept : _serving.binding.exportedInterface);
@@ -1233,22 +1214,25 @@ PCode::Detail RuntimeCore::FindExport(Serving& _serving, const ComponentShape& _
 
 PCode::Detail RuntimeCore::BindInstance(Serving& _serving, const LoadedApp& _app, Encoding::StartInstance& _outStart) noexcept
 {
-  if (const PCode::Detail detail = FindExport(_serving, _app.shapes[_app.entry]); detail != PCode::Detail::None)
+  if (const PCode::Detail detail = FindExport(_serving, _app.manifest.components[_app.members.front()]); detail != PCode::Detail::None)
   {
     return detail;
   }
-  const std::vector<std::uint32_t> group = FusedGroupOf(_app.manifest, _app.entry);
-  if (group.size() > Encoding::INSTANCE_MEMBERS_MAX)
-  {
-    return PCode::Detail::TooLarge;
-  }
+  const std::vector<std::uint32_t>& group = _app.members;
   std::map<Crypto::Hash256, std::size_t> nextGranted; // for each interface, where to look on among what was granted
   std::size_t nextHanded = 0;
-  for (const std::uint32_t component : group)
+  for (std::size_t index = 0; index < group.size(); ++index)
   {
-    const ComponentShape& shape = _app.shapes[component];
+    const std::uint32_t component = group[index];
+    const Encoding::AppComponent& described = _app.manifest.components[component];
+    const Encoding::ComponentBuild* const build = BuildToRun(described);
+    if (build == nullptr)
+    {
+      return PCode::Detail::NotPublished; // loading saw to it that there is one
+    }
+    const PCode::ComponentShape shape = ShapeOf(described, *build);
     Encoding::InstanceMember member;
-    for (const InterfaceShape& entry : shape.interfaces)
+    for (const PCode::InterfaceShape& entry : shape.interfaces)
     {
       if (entry.role != PCode::InterfaceRole::Imported)
       {
@@ -1259,7 +1243,7 @@ PCode::Detail RuntimeCore::BindInstance(Serving& _serving, const LoadedApp& _app
       {
         // Both are there: the group holds whatever a fused link leads to, and the links were checked.
         const auto place = static_cast<std::uint32_t>(std::ranges::find(group, link->exporter) - group.begin());
-        const auto exported = FindInterface(_app.shapes[link->exporter], PCode::InterfaceRole::Exported, entry.hash);
+        const auto exported = FindInterface(_app.manifest.components[link->exporter], PCode::InterfaceRole::Exported, entry.hash);
         if (!exported)
         {
           return PCode::Detail::LinkMismatch;
@@ -1285,13 +1269,14 @@ PCode::Detail RuntimeCore::BindInstance(Serving& _serving, const LoadedApp& _app
                                                            .handle = _serving.handles.size()});
       _outStart.provided.push_back({.interfaceHash = entry.hash, .messageBytesMax = MESSAGE_BYTES_MAX});
     }
-    member.component = _app.components[component];
-    _outStart.members.push_back(std::move(member));
+    member.component = _app.files[index];
     // Every component has a memory of its own, and frame slots of its own that the instance holds to one ceiling.
     _outStart.memoryBytesMax = shape.memoryBytes > std::numeric_limits<std::uint64_t>::max() - _outStart.memoryBytesMax
                                  ? std::numeric_limits<std::uint64_t>::max()
                                  : _outStart.memoryBytesMax + shape.memoryBytes;
     _outStart.frameSlotCountMax = std::max(_outStart.frameSlotCountMax, shape.frameSlotCount);
+    member.shape = shape;
+    _outStart.members.push_back(std::move(member));
   }
   // A record that hands more than the program asks for was made for another program.
   return _serving.program && nextHanded != _serving.program->imports.size() ? PCode::Detail::WrongInterface : PCode::Detail::None;
@@ -1311,6 +1296,7 @@ void RuntimeCore::StartInstanceIfReady(Serving& _serving) noexcept
     FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(detail));
     return;
   }
+  m_manifests.Keep(_serving.binding.app, app->manifest, m_now.monotonicNanoseconds); // what it calls next may be of the same app
   _serving.app.reset(); // the files are on their way, and nothing else is read of them
   _serving.stage = Stage::Starting;
   AskFor(_serving, Neighbor::Instance, Encoding::WriteRuntimeToInstance(start), What::InstanceStart);
@@ -1819,8 +1805,14 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
     return;
   }
   case What::InstanceStart:
-    if (!DoneResultsOf<Encoding::InstanceStarted>(Encoding::ReadRuntimeToInstanceAnswer(_record)))
+    if (const auto started = Encoding::ReadRuntimeToInstanceAnswer(_record); !DoneResultsOf<Encoding::InstanceStarted>(started))
     {
+      if (started && started->detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::ShapeDiffers))
+      {
+        // The manifest says something of a component that is not so. Nothing of the app ran.
+        FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::LinkMismatch));
+        return;
+      }
       FinishNone(_serving, PCode::Outcome::NotCommitted, DetailNumber(PCode::Detail::Faulted));
       return;
     }
@@ -1967,15 +1959,24 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
           }
         }
       }
-      ++_serving.waitingCount;
-      Ask(Neighbor::Placement, 0, Encoding::WriteRuntimeToPlacement(RankingOf(callOut.object, *found)), callOut.deadlineNanoseconds,
-          {.what = What::Rank, .serving = _serving.id, .kept = {}});
+      const auto target = _serving.targetBindings.find(callOut.object);
+      callOut.plan.emplace(
+        PlanFor(callOut.object, *found, target == _serving.targetBindings.end() ? std::nullopt : std::optional(target->second)));
+      Continue(*callOut.plan, callOut.deadlineNanoseconds, {.what = What::Plan, .serving = _serving.id, .kept = {}});
+    }
+    return;
+  case What::Plan:
+    if (_serving.callOut && _serving.callOut->plan)
+    {
+      _serving.callOut->plan->Take(_record, m_now.monotonicNanoseconds);
+      Continue(*_serving.callOut->plan, _serving.callOut->deadlineNanoseconds, {.what = What::Plan, .serving = _serving.id, .kept = {}});
     }
     return;
   case What::Rank:
     if (_serving.callOut)
     {
       const auto answer = Encoding::ReadRuntimeToPlacementAnswer(_record);
+      Explain(_serving.callOut->object, _serving.callOut->plan, answer);
       if (IsNoMachineFit(answer))
       {
         AnswerCallOut(_serving, PCode::Outcome::Rejected, 0);
@@ -2063,6 +2064,7 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
   case What::ListKept:
   case What::ReadKept:
   case What::KeptHosts:
+  case What::KeptPlan:
   case What::KeptRank:
   case What::KeptSend:
   case What::KeptAwait:
@@ -2372,6 +2374,67 @@ void RuntimeCore::RemoteCall(Serving& _serving) noexcept
   ++_serving.waitingCount;
   Ask(Neighbor::Broker, 0, Encoding::WriteRuntimeToBroker(Encoding::FindHosts{.object = remote.capability.object}),
       callOut.deadlineNanoseconds, {.what = What::Hosts, .serving = _serving.id, .kept = {}});
+}
+
+void RuntimeCore::SetPlacementKnowledge(PlacementKnowledge _knowledge) noexcept
+{
+  m_knowledge = std::move(_knowledge);
+}
+
+const PlacementExplained* RuntimeCore::PlacementOf(const Crypto::Hash256& _object) const noexcept
+{
+  return m_placements.Find(_object);
+}
+
+std::map<Crypto::Hash256, std::uint64_t> RuntimeCore::TakeMeasuredLatencies() noexcept
+{
+  return std::exchange(m_latencies, {});
+}
+
+PlacementPlan RuntimeCore::PlanFor(const Crypto::Hash256& _object, const Encoding::HostsFound& _found,
+                                   const std::optional<Encoding::ActiveBinding>& _binding) noexcept
+{
+  for (const Encoding::HostCandidate& host : _found.hosts)
+  {
+    if (host.latencyMicroseconds)
+    {
+      m_latencies[host.device] = *host.latencyMicroseconds;
+    }
+  }
+  return {_object, _found, _binding, m_epochKeys, m_manifests};
+}
+
+void RuntimeCore::Continue(PlacementPlan& _plan, std::uint64_t _deadlineNanoseconds, const Waiting& _waiting) noexcept
+{
+  if (Serving* const serving = ServingOf(_waiting.serving))
+  {
+    ++serving->waitingCount;
+  }
+  if (const auto ask = _plan.Next(m_now.monotonicNanoseconds))
+  {
+    if (const auto* store = std::get_if<Encoding::RuntimeToStore>(&*ask))
+    {
+      Ask(Neighbor::Store, 0, Encoding::WriteRuntimeToStore(*store), _deadlineNanoseconds, _waiting);
+    }
+    else if (const auto* broker = std::get_if<Encoding::RuntimeToBroker>(&*ask))
+    {
+      Ask(Neighbor::Broker, 0, Encoding::WriteRuntimeToBroker(*broker), _deadlineNanoseconds, _waiting);
+    }
+    return;
+  }
+  Waiting ranking = _waiting;
+  ranking.what = _waiting.what == What::Plan ? What::Rank : What::KeptRank;
+  Ask(Neighbor::Placement, 0, Encoding::WriteRuntimeToPlacement(_plan.Ranking(m_knowledge)), _deadlineNanoseconds, ranking);
+}
+
+void RuntimeCore::Explain(const Crypto::Hash256& _object, std::optional<PlacementPlan>& _plan,
+                          const std::expected<Encoding::RuntimeToPlacementAnswer, Encoding::EncodingFault>& _answer) noexcept
+{
+  if (auto ranked = ResultsOf<Encoding::HostsRanked>(_answer); ranked != std::nullopt && _plan)
+  {
+    m_placements.Keep(_object, _plan->Explain(std::move(*ranked), m_knowledge));
+  }
+  _plan.reset();
 }
 
 void RuntimeCore::LookUpRemote(Serving& _serving, const SentNote* _note) noexcept
@@ -2754,13 +2817,23 @@ void RuntimeCore::HandleKept(Kept& _kept, What _what, std::span<const std::uint8
       _kept.candidates.push_back(host.device);
     }
     _kept.nextCandidate = 0;
-    Ask(Neighbor::Placement, 0, Encoding::WriteRuntimeToPlacement(RankingOf(_kept.record.capability.object, *found)),
-        After(m_now.monotonicNanoseconds, m_settings.awaitNanoseconds), {.what = What::KeptRank, .serving = 0, .kept = name});
+    _kept.plan.emplace(PlanFor(_kept.record.capability.object, *found, std::nullopt));
+    Continue(*_kept.plan, After(m_now.monotonicNanoseconds, m_settings.awaitNanoseconds),
+             {.what = What::KeptPlan, .serving = 0, .kept = name});
     return;
   }
+  case What::KeptPlan:
+    if (_kept.plan)
+    {
+      _kept.plan->Take(_record, m_now.monotonicNanoseconds);
+      Continue(*_kept.plan, After(m_now.monotonicNanoseconds, m_settings.awaitNanoseconds),
+               {.what = What::KeptPlan, .serving = 0, .kept = name});
+    }
+    return;
   case What::KeptRank:
   {
     const auto answer = Encoding::ReadRuntimeToPlacementAnswer(_record);
+    Explain(_kept.record.capability.object, _kept.plan, answer);
     if (IsNoMachineFit(answer))
     {
       // What rules them out may change: a task is marked not sensitive, or a machine is described.

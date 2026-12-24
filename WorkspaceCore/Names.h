@@ -28,10 +28,7 @@ struct NamedTargets
   bool operator==(const NamedTargets&) const = default;
 };
 
-/// Whether `_text` is well-formed UTF-8 without control characters (U+0000 to U+001F and U+007F to U+009F).
-[[nodiscard]] bool IsPlainText(std::string_view _text) noexcept;
-
-/// Plain text of 1 to `NAME_BYTES_MAX` bytes. Names are compared by their bytes: "Thesis" and "thesis" are two, and so
+/// Plain text (CoreLibrary/PlainText.h) of 1 to `NAME_BYTES_MAX` bytes. Names are compared by their bytes: "Thesis" and "thesis" are two, and so
 /// are two spellings of an accented letter.
 [[nodiscard]] bool IsName(std::string_view _name) noexcept;
 

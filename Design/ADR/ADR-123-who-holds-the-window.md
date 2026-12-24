@@ -28,7 +28,7 @@ Why no other process has it:
 | **An app's instance** | One app could read another's keys, and draw what passes for NeuronCore's own request for approval |
 | **The runtime** | It holds the content keys and every handle. A window brings the largest part of Windows's kernel into reach, and code of Windows's own that reads what other programs send it |
 | **The identity broker** | The same, with the device's keys |
-| **The launcher** | It is the one process that is not confined |
+| **The launcher** | It is not confined, as only the process for a security key is beside it ([ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md), proposed) |
 
 **What that leaves is stated, and is a lot.** A `Screen` that has been taken over sees all that is shown and
 typed, and can press an approval in the person's place. It can't sign, can't send, and can't read an

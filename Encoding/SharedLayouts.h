@@ -6,12 +6,14 @@
 
 #include "Crypto/HashKind.h"
 #include "Encoding/Credentials.h"
+#include "Encoding/HardwareKind.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
 #include "Encoding/Layout.h"
 #include "Encoding/Manifest.h"
 #include "Encoding/SigningChain.h"
 #include "Encoding/Token.h"
+#include "PCode/ComponentShape.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -200,6 +202,55 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _chunk.address);
   DescribeName(_archive, _chunk.epoch);
   DescribeName(_archive, _chunk.writer);
+}
+
+template <> struct LastNumber<HardwareKind>
+{
+  static constexpr HardwareKind VALUE = HardwareKind::Gpu;
+};
+
+/// Numbers of a stated list in ascending order, so that none is there twice.
+template <class Archive, class Numbers>
+void DescribeNumbers(Archive& _archive, Numbers& _numbers, std::size_t _minCount, std::size_t _maxCount) noexcept
+{
+  std::uint8_t previous = 0;
+  _archive.List(_numbers, _minCount, _maxCount,
+                [&_archive, &previous](auto& _number)
+                {
+                  _archive.Enumerated(_number);
+                  _archive.Require(previous < static_cast<std::uint8_t>(_number), EncodingFault::NotInOrder);
+                  previous = static_cast<std::uint8_t>(_number);
+                });
+}
+
+template <> struct LastNumber<PCode::InterfaceRole>
+{
+  static constexpr PCode::InterfaceRole VALUE = PCode::InterfaceRole::Named;
+};
+
+template <> struct LastNumber<PCode::LinkKind>
+{
+  static constexpr PCode::LinkKind VALUE = PCode::LinkKind::Splittable;
+};
+
+template <> struct LastNumber<PCode::OperationKind>
+{
+  static constexpr PCode::OperationKind VALUE = PCode::OperationKind::Write;
+};
+
+/// The interfaces of a component's shape, in the order the component lists them.
+template <class Archive>
+void DescribeInterfaces(Archive& _archive, typename Archive::template Field<std::vector<PCode::InterfaceShape>>& _interfaces) noexcept
+{
+  _archive.List(_interfaces, 0, PCode::SHAPE_INTERFACES_MAX,
+                [&_archive](auto& _entry)
+                {
+                  _archive.Enumerated(_entry.role);
+                  DescribeName(_archive, _entry.hash);
+                  _archive.Enumerated(_entry.linkKind);
+                  _archive.List(_entry.operations, 0, PCode::SHAPE_OPERATIONS_MAX,
+                                [&_archive](auto& _operation) { _archive.Enumerated(_operation); });
+                });
 }
 
 } // namespace Neuron::Encoding

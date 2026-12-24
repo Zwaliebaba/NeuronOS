@@ -148,6 +148,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="AppFrame.cpp" />
+    <ClCompile Include="AppHistory.cpp" />
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
@@ -156,18 +157,21 @@
     <ClCompile Include="AppKeeper.cpp" />
     <ClCompile Include="AppLinks.cpp" />
     <ClCompile Include="AppLoading.cpp" />
-    <ClCompile Include="AppPublication.cpp" />
+    <ClCompile Include="PackageDesk.cpp" />
+    <ClCompile Include="PackageFacts.cpp" />
+    <ClCompile Include="AppSurvey.cpp" />
     <ClCompile Include="AppValue.cpp" />
     <ClCompile Include="AppVersions.cpp" />
     <ClCompile Include="AppView.cpp" />
     <ClCompile Include="AppWatch.cpp" />
     <ClCompile Include="BlobSeal.cpp" />
     <ClCompile Include="CallBook.cpp" />
-    <ClCompile Include="ComponentShape.cpp" />
     <ClCompile Include="ContentSeal.cpp" />
     <ClCompile Include="DeviceAdding.cpp" />
     <ClCompile Include="MachineDesk.cpp" />
     <ClCompile Include="ObjectReader.cpp" />
+    <ClCompile Include="PlacementKnowledge.cpp" />
+    <ClCompile Include="PlacementPlan.cpp" />
     <ClCompile Include="RecoveryKeyDesk.cpp" />
     <ClCompile Include="RuntimeCore.cpp" />
     <ClCompile Include="RuntimeProgram.cpp" />
@@ -176,19 +180,23 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="AppFrame.h" />
+    <ClInclude Include="AppHistory.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="AppLinks.h" />
     <ClInclude Include="AppLoading.h" />
-    <ClInclude Include="AppPublication.h" />
+    <ClInclude Include="PackageDesk.h" />
+    <ClInclude Include="PackageFacts.h" />
+    <ClInclude Include="AppSurvey.h" />
     <ClInclude Include="AppVersions.h" />
     <ClInclude Include="BlobSeal.h" />
     <ClInclude Include="CallBook.h" />
     <ClInclude Include="CallParts.h" />
-    <ClInclude Include="ComponentShape.h" />
     <ClInclude Include="ContentSeal.h" />
     <ClInclude Include="DeviceAdding.h" />
     <ClInclude Include="MachineDesk.h" />
     <ClInclude Include="ObjectReader.h" />
+    <ClInclude Include="PlacementKnowledge.h" />
+    <ClInclude Include="PlacementPlan.h" />
     <ClInclude Include="RecoveryKeyDesk.h" />
     <ClInclude Include="RootKeySigner.h" />
     <ClInclude Include="RuntimeCore.h" />
@@ -197,6 +205,9 @@
     <ClInclude Include="WorkspaceHost.h" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\AppPackage\AppPackage.vcxproj">
+      <Project>{0D97DFD6-0AAF-4A89-A454-4253EC61A171}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\Views\Views.vcxproj">
       <Project>{8C41E7D5-2F90-4B6A-A7D3-51B9E02C64F8}</Project>
     </ProjectReference>
@@ -208,9 +219,6 @@
     </ProjectReference>
     <ProjectReference Include="..\Rules\Rules.vcxproj">
       <Project>{4E6197D1-1F9A-4FD6-BF16-7E9EA861837A}</Project>
-    </ProjectReference>
-    <ProjectReference Include="..\Runtime\Runtime.vcxproj">
-      <Project>{D95C76B0-0D95-4F6E-8B75-6271DD7356CB}</Project>
     </ProjectReference>
     <ProjectReference Include="..\Merge\Merge.vcxproj">
       <Project>{4FBACDF0-1A72-4E5A-B9BB-96243E75B9F7}</Project>

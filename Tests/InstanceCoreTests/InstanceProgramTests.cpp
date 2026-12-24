@@ -216,6 +216,31 @@ public:
     Assert::IsTrue(Answer(script, 0).outcome == Outcome::Rejected);
   }
 
+  TEST_METHOD(AComponentThatIsNotOfItsShapeIsNotStarted)
+  {
+    // What the runtime went by is what the manifest says, and nobody else has looked (ADR-142).
+    const auto expect = [](const auto& _lie, const wchar_t* _message)
+    {
+      Encoding::StartInstance start = StartRequest();
+      _lie(start.members.front().shape);
+      Script script;
+      script.steps = {Step(start), Enter(RUN)};
+      Simulate(script);
+      Assert::IsTrue(Answer(script, 0).outcome == Outcome::Rejected, _message);
+      Assert::AreEqual(static_cast<std::uint32_t>(Encoding::ServiceDetail::ShapeDiffers), Answer(script, 0).detail, _message);
+      Assert::IsTrue(Answer(script, 1).outcome == Outcome::Rejected, L"nothing of it can be entered");
+    };
+    expect([](PCode::ComponentShape& _shape) { ++_shape.memoryBytes; }, L"its memory");
+    expect([](PCode::ComponentShape& _shape) { ++_shape.frameSlotCount; }, L"its frame slots");
+    expect([](PCode::ComponentShape& _shape) { _shape.interfaces.pop_back(); }, L"an interface that is not told");
+    expect([](PCode::ComponentShape& _shape) { std::swap(_shape.interfaces[0], _shape.interfaces[1]); }, L"their order");
+    expect([](PCode::ComponentShape& _shape) { _shape.interfaces[0].role = PCode::InterfaceRole::Exported; }, L"a role");
+    expect([](PCode::ComponentShape& _shape) { _shape.interfaces[0].hash[31] ^= 1U; }, L"a name");
+    expect([](PCode::ComponentShape& _shape) { _shape.interfaces[0].linkKind = PCode::LinkKind::Splittable; }, L"the kind of a link");
+    expect([](PCode::ComponentShape& _shape) { _shape.interfaces[2].operations[0] = PCode::OperationKind::Read; },
+           L"a write that is called a read");
+  }
+
   TEST_METHOD(ARuntimeThatBreaksTheContractEndsTheProcess)
   {
     Script script;

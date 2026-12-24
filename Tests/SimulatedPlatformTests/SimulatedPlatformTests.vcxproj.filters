@@ -4,6 +4,7 @@
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="ChannelTests.cpp" />
     <ClCompile Include="ChoicesTests.cpp" />
+    <ClCompile Include="DoorTests.cpp" />
     <ClCompile Include="PortTests.cpp" />
     <ClCompile Include="ProcessTests.cpp" />
     <ClCompile Include="SimulationTests.cpp" />

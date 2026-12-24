@@ -7,6 +7,7 @@
 
 #include "Crypto/Hash256.h"
 #include "Encoding/EncodingFault.h"
+#include "Encoding/HardwareKind.h"
 #include "Encoding/ServiceAnswer.h"
 #include "Encoding/ServiceParts.h"
 
@@ -29,12 +30,6 @@ enum class Fact : std::uint8_t
   Yes = 3
 };
 
-/// Hardware that a component may require. The numbers are also those in the stored description of your machines.
-enum class HardwareKind : std::uint8_t
-{
-  Gpu = 1
-};
-
 /// How a machine is powered. The numbers are also those in the stored description of your machines.
 enum class EnergyState : std::uint8_t
 {
@@ -53,7 +48,6 @@ using RegionName = std::vector<std::uint8_t>;
 
 inline constexpr std::size_t REGION_NAME_BYTES_MAX = 32;
 inline constexpr std::size_t REGIONS_MAX = 64;
-inline constexpr std::size_t HARDWARE_KINDS_MAX = 16;
 
 /// 1 to REGION_NAME_BYTES_MAX lower-case letters, digits and hyphens, so that two names that look alike are alike.
 [[nodiscard]] bool IsRegionName(std::span<const std::uint8_t> _name) noexcept;

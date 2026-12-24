@@ -399,8 +399,9 @@ jobs:
     name: Asan|x64 (${{ matrix.part }})
     runs-on: windows-2025-vs2026
     # NccCoreTests alone takes 18 to 32 minutes under the sanitizer, depending on the runner: most of it is compiling
-    # Libc once for each test that runs a program. Runners have differed by 1.8 times.
-    timeout-minutes: 90
+    # Libc once for each test that runs a program. Runners have differed by 1.8 times. BrokerCoreTests is one DLL, so
+    # `broker` can't be split further: on a slow runner it was cut off after 90 minutes on 2026-12-24.
+    timeout-minutes: 120
 
     strategy:
       fail-fast: false

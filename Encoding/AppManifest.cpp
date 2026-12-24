@@ -1,6 +1,7 @@
 // Encoding/AppManifest.cpp
 #include "pch.h"
 #include "Encoding/AppManifest.h"
+#include "CoreLibrary/PlainText.h"
 #include "Encoding/SharedLayouts.h"
 
 #include <utility>
@@ -8,13 +9,22 @@
 namespace Neuron::Encoding
 {
 
-template <> struct LastNumber<PCode::LinkKind>
+/// A name that a person will be shown. Its bytes are held to the rule here, so no reader of a manifest has to.
+template <class Archive> void DescribeShownName(Archive& _archive, typename Archive::template Field<std::string>& _name) noexcept
 {
-  static constexpr PCode::LinkKind VALUE = PCode::LinkKind::Splittable;
-};
+  std::vector<std::uint8_t> bytes(_name.begin(), _name.end());
+  _archive.Bytes(bytes, 1, APP_NAME_BYTES_MAX);
+  const std::string name(bytes.begin(), bytes.end());
+  _archive.Require(CoreLibrary::IsPlainText(name), EncodingFault::NotPlainText);
+  if constexpr (Archive::IS_READER)
+  {
+    _name = name;
+  }
+}
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AppComponent>& _component) noexcept
 {
+  DescribeInterfaces(_archive, _component.interfaces);
   std::uint32_t previous = 0;
   _archive.List(_component.builds, 1, COMPONENT_BUILDS_MAX,
                 [&_archive, &previous](auto& _build)
@@ -24,12 +34,22 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                   _archive.Require(previous < _build.pcodeVersion, EncodingFault::NotInOrder);
                   previous = _build.pcodeVersion;
                   DescribeName(_archive, _build.component);
+                  DescribeNumbers(_archive, _build.hardware, 0, HARDWARE_KINDS_MAX);
+                  _archive.U64(_build.memoryBytes);
+                  _archive.U64(_build.frameSlotCount);
                 });
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AppManifest>& _manifest) noexcept
 {
-  _archive.Optional(_manifest.publisher, [&_archive](auto& _publisher) { DescribeName(_archive, _publisher); });
+  DescribeShownName(_archive, _manifest.name);
+  DescribeName(_archive, _manifest.mark);
+  _archive.Optional(_manifest.publisher,
+                    [&_archive](auto& _publisher)
+                    {
+                      DescribeName(_archive, _publisher.keys);
+                      DescribeShownName(_archive, _publisher.name);
+                    });
   _archive.U64(_manifest.version);
   _archive.Require(_manifest.version != 0, EncodingFault::UnknownNumber);
 

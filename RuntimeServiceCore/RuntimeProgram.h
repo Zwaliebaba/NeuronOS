@@ -21,6 +21,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <utility>
 
@@ -75,6 +76,11 @@ public:
   [[nodiscard]] Platform::NextTurn Start() noexcept override;
   [[nodiscard]] Platform::NextTurn OnEvent(const Platform::Event& _event) noexcept override;
 
+  /// For a test that does what a person would on a screen, or asks why work went where it did. What it changes is carried
+  /// out with the next event.
+  [[nodiscard]] WorkspaceHost& Workspace() noexcept;
+  [[nodiscard]] const RuntimeCore& Core() const noexcept;
+
 private:
   using LinkKey = std::pair<Neighbor, std::uint64_t>; // for an instance its number, and zero otherwise
 
@@ -97,6 +103,7 @@ private:
   void DropLink(const LinkKey& _key) noexcept;
   [[nodiscard]] Platform::NextTurn EndTurn() noexcept;
   /// False once nothing more came of it.
+  void HandleIntake(const Platform::Event& _event) noexcept;
   [[nodiscard]] bool TakeEvents() noexcept;
   [[nodiscard]] bool CarryOutputs() noexcept;
   /// Hands the core what the person did with an app's view. False when that was nothing.
@@ -110,11 +117,19 @@ private:
 
   Platform::Port& m_port;
   RuntimeCore m_core;
-  WorkspaceHost m_workspace; // that a person at this device sees, where there is a screen
+  WorkspaceHost m_workspace; // which a person at this device sees, where there is a screen
   std::map<LinkKey, Link> m_links;
   std::map<std::uint64_t, Arrived> m_arrived;
   std::uint64_t m_lastArrived = 0;
   bool m_isLauncherGone = false;
+
+  /// The process that reads the package somebody brings, whose channel has the package on it and no calls (ADR-142).
+  struct Intake
+  {
+    std::uint64_t process = 0;
+    Platform::ChannelId channel{};
+  };
+  std::optional<Intake> m_intake;
   /// The broker or the store is gone, so the launcher ends every service (ADR-057). Until it does, the runtime hears
   /// only the launcher: a call that ended because its channel closed is no answer, and nothing rests on it.
   bool m_isEnding = false;

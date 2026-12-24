@@ -392,12 +392,17 @@ public:
     };
     Assert::IsTrue(
       scene.machine.RunUntil([&] { return std::ranges::all_of(find(scene.house.counter), &Encoding::HostCandidate::isReachable); }));
+    // Being there takes a proof and measures nothing. The first thing that is acknowledged does.
+    Assert::IsTrue(scene.machine.Ask(0, scene.Send()).outcome == Outcome::Done);
     const auto hosts = find(scene.house.counter);
     Assert::AreEqual(std::size_t{2}, hosts.size());
     Assert::IsTrue(hosts[0].device < hosts[1].device);
     const auto& edge = hosts[0].isThisDevice ? hosts[0] : hosts[1];
     Assert::IsTrue(edge.device == scene.house.devices[EDGE].name && edge.role == Encoding::DeviceRole::Node &&
                    edge.nodePlace == Encoding::NodePlace::OnPremises);
+    const auto& center = hosts[0].isThisDevice ? hosts[1] : hosts[0];
+    Assert::IsFalse(edge.latencyMicroseconds.has_value(), L"there is no way to this device");
+    Assert::IsTrue(center.latencyMicroseconds.value_or(0) != 0, L"the session with the other measured it");
     Assert::IsTrue(find(scene.house.ledger).empty());
     Assert::IsTrue(find(Filled(9)).empty());
   }

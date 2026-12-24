@@ -59,10 +59,23 @@ that no other admitted one follows, by name, or the app's creation where there i
 change names at most 256 of them. Whoever took those could miss the version before, and then neither
 the old one nor the new one would run. Every tool that publishes has to use that function.
 
-**The manifest** (hash kind 23, at most 256 KiB) names the publisher's key group where it is somebody
-else, the publisher's number for the version, the components, each with a build for each version of
-P-code, and the links ([ADR-097](ADR-097-starting-an-app.md)). There are at most 64 components, 4
-builds of each and 1024 links. The number is for people to read. Nothing is decided by it.
+**The manifest** (hash kind 23, at most 256 KiB) says the app's name and its mark, the publisher's key group and
+what it calls itself where it is somebody else, the publisher's number for the version, the components, each
+with a build for each version of P-code, and the links ([ADR-097](ADR-097-starting-an-app.md)). There are at
+most 64 components, 4 builds of each and 1024 links. The number is for people to read. Nothing is decided by it.
+The names and the mark are what [ADR-142](ADR-142-bringing-in-an-app.md) asks for, and are in the first version
+of the format since 2026-12-24.
+
+**Each component says what it imports and exports**, in the order in which it lists them: for each interface its
+role, its hash, the kind of its link and the kind of each operation. There are at most 256 interfaces, and 256
+operations in each. It is said once for all builds, so an app asks for the same on every machine. The runtime goes by
+this and reads no component, and the instance refuses a component that is not what is said here (ADR-097).
+
+**Each build says what a machine must have to run it**: kinds of hardware (1 GPU, at most 16, in order), and the
+memory and the frame slots of an instance. So whoever chooses a machine reads the manifest and no component. The
+last two are in the component too, and its instance does not start where they differ. The hardware is in the manifest alone, because no component can use any
+yet, so nothing can be held against it. Added on 2026-12-24 with P31 in the first version of the format,
+since no app was published to anybody; not yet reviewed by the owner.
 
 **The version's content is the publication and the builds.** The first chunk is the publication: the
 manifest, the publisher's keys and signature where there is one, and the size of each build. The
@@ -108,9 +121,8 @@ None of these starts a component, and nothing is written or sent.
 - **A stolen device at which you sat can publish until it is suspended.** It can also stop an app, with
   a version that follows only the creation: nothing stands in one line with it until the device is
   suspended with a cut below that version, or until you publish one that follows both.
-- **Reading the app again for each activation costs a read of every component of it.** Nothing has
-  been measured. What may be kept is a component that was verified, by its hash, and never the
-  judgment.
+- **Reading the app again for each activation costs a read of the components that run.** Nothing has
+  been measured. What may be kept is the bytes of a component, by their hash, and never the judgment.
 
 ## How it is tested
 

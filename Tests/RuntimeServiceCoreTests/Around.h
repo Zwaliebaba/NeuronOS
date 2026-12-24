@@ -162,9 +162,8 @@ private:
       if (const auto* start = std::get_if<Encoding::StartInstance>(&*request))
       {
         instance.fake.component = start->members.empty() || start->members[0].component.empty() ? 0 : start->members[0].component[0];
-        Disregard(_calls.Answer(_arrived.call, Encoding::WriteRuntimeToInstanceAnswer(
-                                                 {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::InstanceStarted{}})
-                                                 .value_or(std::vector<std::uint8_t>{})));
+        Disregard(_calls.Answer(_arrived.call,
+                                Encoding::WriteRuntimeToInstanceAnswer(AnswerToStart(*start)).value_or(std::vector<std::uint8_t>{})));
       }
       else if (const auto* enter = std::get_if<Encoding::EnterInstance>(&*request))
       {
