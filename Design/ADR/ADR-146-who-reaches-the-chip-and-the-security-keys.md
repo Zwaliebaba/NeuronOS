@@ -41,10 +41,18 @@ A machine without a chip has no `Chip`. Only an installation that a person sits 
   drew. Whatever else arrives ends the process.
 - **It carries out ADR-105's checks**: the named provider, that it says hardware, that the key can't be exported. A
   use is fixed when the key is made, so a key for signing never agrees a secret and the other way round.
+- **A key's use says whether it has an authorization**, and stands in the key's name in the key store. There are five
+  uses: the device's signing key, its unwrapping key and the lock key of a PIN have one; the standing key and the lock
+  key of a device that unlocks itself have none (ADR-144). An ask to make or to use one of the first three without an
+  authorization is refused before the chip is asked, and so is one of the last two with one. So a mistake in the
+  broker can't make a device key that works for anybody, and doesn't cost one of the chip's tries.
 - **It keeps no authorization.** The broker sends it with each ask ([ADR-144](ADR-144-unlocking-a-device.md)), and the
   process wipes it before it answers. An agreed secret is wiped likewise. Its memory gets the same two duties as the
   broker's: locked in memory, left out of dumps.
-- **It ends when the device locks**, with the broker.
+- **It ends when the device locks, and starts again with the broker.** A locked device needs it too: the standing key
+  signs for its sessions. All authorizations are then gone from both processes and from the channel between them.
+- **An authorization travels between the broker and `Chip` and nowhere else.** It is never in a message to the
+  launcher or the runtime. The PIN itself comes through the `Screen` and the runtime, as ADR-144 has it.
 - **Its profile is never made anew.** Windows keeps the keys in it, and a trial showed that they go with it. The port
   makes a profile anew today when it finds one that it hasn't closed. For this program it refuses to start and says why,
   because the other way ends the device without asking anybody.
@@ -63,11 +71,11 @@ no `Screen` runs, and after the sixth in a minute.
 |---|---|---|
 | **Make a root key** | 32 random bytes, as the name of the key's owner | What the security key said, unread |
 | **Sign** | The hash to sign, whether the PIN is required, and the IDs of the keys that may, at most 8 of 255 bytes | The same |
-| **Give a secret** | 32 bytes that the key mixes with its own, and the IDs | The secret, and the same |
+| **Give a secret** | The salt, 32 bytes, and the IDs. ADR-136 and ADR-144 each say how theirs is made, under labels that differ | The secret, and the same |
 
 - **The name the keys are made for is a constant in this program**, and no ask carries it. So no broker, taken over or
   not, can use this process to have a person sign in to a web site.
-- **Asked for a secret, it names a fixed challenge of its own**, a text that says so and is no hash. A signature that
+- **Asked for a secret, it names a fixed challenge of its own** beside the salt, a text that says so and is no hash. A signature that
   comes with a secret can therefore never be one on an event, and that no longer rests on the broker. It replaces the
   hash that ADR-145 had for this. Asked for a signature, it never asks the key for a secret.
 - **It writes the client data itself**, from a fixed text and the hash.
