@@ -794,6 +794,68 @@ public:
     Assert::IsTrue(after.FindIntent(Name(0x71)) == nullptr && after.FindIntent(Name(0x72)) == nullptr);
   }
 
+  TEST_METHOD(TheRuntimeIsToldTheMarkAndWhatHasEndedAndForgetsThroughACall)
+  {
+    Machine machine(33);
+    {
+      ByHand hand(machine);
+      hand.Commit(ServedUntil(0x71, 5'000));                        // ends within the first second
+      hand.Commit(ServedUntil(0x72, (3 * SECOND_NANOSECONDS) + 1)); // ends within the fourth
+      hand.Commit(ServedUntil(0x73, 9 * SECOND_NANOSECONDS));
+      hand.Commit(Value(0x05, {5}));
+      hand.Settle();
+      machine.SwitchOff();
+    }
+    const auto listed = [](const Encoding::RuntimeToStoreAnswer& _answer) -> const Encoding::ServedIntentsListed&
+    {
+      Assert::IsTrue(_answer.outcome == PCode::Outcome::Done && _answer.results.has_value());
+      return std::get<Encoding::ServedIntentsListed>(*_answer.results);
+    };
+    machine.Start(
+      {RuntimeToStore{Encoding::ListServedIntents{}}, RuntimeToStore{Encoding::ListServedIntents{.endedBySeconds = 3, .after = {}}},
+       RuntimeToStore{Encoding::ListServedIntents{.endedBySeconds = 4, .after = {}}},
+       RuntimeToStore{Encoding::ListServedIntents{.endedBySeconds = 4, .after = Name(0x71)}},
+       // The mark has to cover what is named, or nothing goes.
+       RuntimeToStore{Encoding::ForgetIntents{.forgottenThroughSeconds = 3, .intents = {Name(0x71), Name(0x72)}, .values = {}}},
+       RuntimeToStore{Encoding::ListServedIntents{.endedBySeconds = 9, .after = {}}},
+       RuntimeToStore{Encoding::ForgetIntents{.forgottenThroughSeconds = 4, .intents = {Name(0x71), Name(0x72)}, .values = {Name(0x05)}}},
+       RuntimeToStore{Encoding::ListServedIntents{.endedBySeconds = 9, .after = {}}},
+       RuntimeToStore{Encoding::ReadKeptValue{.name = Name(0x05)}},
+       // A lower mark leaves the higher one.
+       RuntimeToStore{Encoding::ForgetIntents{.forgottenThroughSeconds = 2, .intents = {}, .values = {}}}},
+      {.waitsForEach = true});
+    Assert::IsTrue(machine.RunUntilAnswered());
+    const auto& answers = machine.Told().runtimeAnswers;
+    Assert::AreEqual(std::size_t{10}, answers.size());
+    Assert::IsFalse(machine.Told().storeExitStatus.has_value());
+
+    Assert::IsTrue(listed(answers[0]) == Encoding::ServedIntentsListed{.forgottenThroughSeconds = 0, .intents = {}, .isLast = true});
+    Assert::IsTrue(listed(answers[1]).intents == std::vector<Encoding::EndedIntent>{{.intent = Name(0x71), .endsAtNanoseconds = 5'000}});
+    Assert::AreEqual(std::size_t{2}, listed(answers[2]).intents.size());
+    Assert::IsTrue(listed(answers[3]).intents ==
+                   std::vector<Encoding::EndedIntent>{{.intent = Name(0x72), .endsAtNanoseconds = (3 * SECOND_NANOSECONDS) + 1}});
+    Assert::IsTrue(answers[4].outcome == PCode::Outcome::Rejected &&
+                   answers[4].detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::IntentNotEnded));
+    Assert::AreEqual(std::size_t{3}, listed(answers[5]).intents.size());
+    Assert::AreEqual(std::uint64_t{0}, listed(answers[5]).forgottenThroughSeconds);
+    Assert::IsTrue(answers[6].results.has_value() &&
+                   std::get<Encoding::IntentsForgotten>(*answers[6].results) == Encoding::IntentsForgotten{.forgottenThroughSeconds = 4});
+    Assert::IsTrue(listed(answers[7]) ==
+                   Encoding::ServedIntentsListed{.forgottenThroughSeconds = 4,
+                                                 .intents = {{.intent = Name(0x73), .endsAtNanoseconds = 9 * SECOND_NANOSECONDS}},
+                                                 .isLast = true});
+    Assert::IsTrue(answers[8].results.has_value() && !std::get<Encoding::KeptValueRead>(*answers[8].results).bytes.has_value());
+    Assert::IsTrue(answers[9].results.has_value() &&
+                   std::get<Encoding::IntentsForgotten>(*answers[9].results) == Encoding::IntentsForgotten{.forgottenThroughSeconds = 4});
+
+    // What the call forgot is gone from a store that is opened again, and the mark is there.
+    machine.SwitchOff();
+    const StoreIndex after = IndexOf(machine.Stored());
+    Assert::AreEqual(std::uint64_t{4}, after.ForgottenThroughSeconds());
+    Assert::IsTrue(after.FindIntent(Name(0x71)) == nullptr && after.FindIntent(Name(0x72)) == nullptr &&
+                   after.FindIntent(Name(0x73)) != nullptr);
+  }
+
   TEST_METHOD(AnIntentThatMayHaveBeenForgottenIsNotServedAgain)
   {
     Machine machine(31);

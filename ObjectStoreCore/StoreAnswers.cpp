@@ -649,6 +649,42 @@ private:
   return List<RuntimeToStoreAnswer>(_storage.Index(), Encoding::KeepingService::Runtime, _request);
 }
 
+/// The second by which an intent has ended: its end rounded up, as the judge of a forgetting takes it.
+[[nodiscard]] std::uint64_t EndSecondsOf(std::uint64_t _endsAtNanoseconds) noexcept
+{
+  constexpr std::uint64_t NANOSECONDS_IN_A_SECOND = 1'000'000'000;
+  return _endsAtNanoseconds / NANOSECONDS_IN_A_SECOND + (_endsAtNanoseconds % NANOSECONDS_IN_A_SECOND == 0 ? 0 : 1);
+}
+
+[[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, const Encoding::ListServedIntents& _request) noexcept
+{
+  const auto& intents = _storage.Index().Intents();
+  Encoding::ServedIntentsListed result{
+    .forgottenThroughSeconds = _storage.Index().ForgottenThroughSeconds(), .intents = {}, .isLast = false};
+  auto next = _request.after ? intents.upper_bound(*_request.after) : intents.begin();
+  for (; next != intents.end() && result.intents.size() != Encoding::SERVICE_LIST_MAX; ++next)
+  {
+    // Ended by a second means that the whole of its end lies in it or before: the end is rounded up, as the mark is.
+    if (EndSecondsOf(next->second.endsAtNanoseconds) <= _request.endedBySeconds)
+    {
+      result.intents.push_back({.intent = next->first, .endsAtNanoseconds = next->second.endsAtNanoseconds});
+    }
+  }
+  result.isLast = next == intents.end();
+  return Done<RuntimeToStoreAnswer>(std::move(result));
+}
+
+[[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, Encoding::ForgetIntents& _request) noexcept
+{
+  const auto committed = _storage.Commit(
+    Encoding::StoreCommit{.entries = {Encoding::ForgetIntentsEntry{.forgottenThroughSeconds = _request.forgottenThroughSeconds,
+                                                                   .intents = std::move(_request.intents),
+                                                                   .values = std::move(_request.values)}}},
+    {}, CommitOrigin::Own);
+  return committed ? Done<RuntimeToStoreAnswer>(Encoding::IntentsForgotten{_storage.Index().ForgottenThroughSeconds()})
+                   : NotDone<RuntimeToStoreAnswer>(OutcomeOf(committed.error().fault));
+}
+
 [[nodiscard]] RuntimeToStoreAnswer ForRuntime(ObjectStorage& _storage, const Encoding::ListObjects& _request) noexcept
 {
   const auto& objects = _storage.Index().Objects();
