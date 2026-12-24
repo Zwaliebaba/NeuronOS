@@ -1019,6 +1019,18 @@ public:
     Assert::IsTrue(seat.Wanted<Views::PreferWish>() == Views::PreferWish{.object = object.object, .machine = std::nullopt});
   }
 
+  /// Two buttons for one host would be no picture at all, and the window would stay as it was.
+  TEST_METHOD(AHostWithTwoDecisionsInForceIsShownOnce)
+  {
+    Views::ShownObject object;
+    Views::AddHosting(object, {.host = Named(3), .expiresAtNanoseconds = 5, .isByApproval = true});
+    Views::AddHosting(object, {.host = Named(4), .expiresAtNanoseconds = 7});
+    Views::AddHosting(object, {.host = Named(3), .expiresAtNanoseconds = 9, .isByApproval = true});
+    Views::AddHosting(object, {.host = Named(3), .expiresAtNanoseconds = 6});
+    Assert::IsTrue(object.hostings == std::vector<Views::ShownHosting>{{.host = Named(3), .expiresAtNanoseconds = 9, .isByApproval = true},
+                                                                       {.host = Named(4), .expiresAtNanoseconds = 7}});
+  }
+
   TEST_METHOD(AnAddressIsWrittenAsItIsTyped)
   {
     Encoding::PeerAddress address{.ipv6 = {0x20, 0x01, 0x0D, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10, 0x04}, .portNumber = 4400};

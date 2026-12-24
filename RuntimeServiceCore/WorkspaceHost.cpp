@@ -1338,8 +1338,8 @@ Views::ShownObject WorkspaceHost::ObjectAsShown(const Crypto::Hash256& _object) 
   {
     if (hosting.object == _object)
     {
-      shown.hostings.push_back(
-        {.host = hosting.host, .expiresAtNanoseconds = hosting.expiresAtNanoseconds, .isByApproval = hosting.approval.has_value()});
+      Views::AddHosting(
+        shown, {.host = hosting.host, .expiresAtNanoseconds = hosting.expiresAtNanoseconds, .isByApproval = hosting.approval.has_value()});
     }
   }
   AddStates(_object, shown.states);
