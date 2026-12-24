@@ -86,7 +86,7 @@ bool AuditLog::IsEmpty() const noexcept
 
 void AuditLog::SetDue() noexcept
 {
-  m_dueNanoseconds = std::min(m_dueNanoseconds, m_parts.port.MonotonicNanoseconds() + AUDIT_BATCH_NANOSECONDS);
+  m_dueNanoseconds = std::min(m_dueNanoseconds, m_parts.port.MonotonicNanoseconds() + Encoding::AUDIT_BATCH_NANOSECONDS);
 }
 
 AuditLog::Open& AuditLog::Opened() noexcept
@@ -400,7 +400,7 @@ void AuditLog::Turn() noexcept
   }
   if (m_underWay != 0)
   {
-    m_dueNanoseconds = now + AUDIT_BATCH_NANOSECONDS; // one that takes long. Its row opens the next batch
+    m_dueNanoseconds = now + Encoding::AUDIT_BATCH_NANOSECONDS; // one that takes long. Its row opens the next batch
   }
   else if (!m_isMarking)
   {

@@ -209,8 +209,8 @@ public:
     Assert::IsTrue(shop.machine->Ask(0, Encoding::ReadAsAgent{shop.team.own.agent, shop.team.own.page}).outcome == PCode::Outcome::Done);
     Assert::IsTrue(log.Mark().openSinceNanoseconds.has_value(), L"a use was let through before the mark was kept");
     const std::uint64_t asked = shop.machine->Simulation().NowNanoseconds();
-    Assert::IsTrue(log.AwaitVersions(1, BrokerCore::AUDIT_BATCH_NANOSECONDS + 10 * SECOND));
-    Assert::IsTrue(shop.machine->Simulation().NowNanoseconds() - asked > BrokerCore::AUDIT_BATCH_NANOSECONDS - 10 * SECOND);
+    Assert::IsTrue(log.AwaitVersions(1, Encoding::AUDIT_BATCH_NANOSECONDS + 10 * SECOND));
+    Assert::IsTrue(shop.machine->Simulation().NowNanoseconds() - asked > Encoding::AUDIT_BATCH_NANOSECONDS - 10 * SECOND);
     Assert::IsFalse(log.AwaitVersions(2, Machine::MINUTE), L"nothing was used since");
     Assert::IsFalse(log.Mark().openSinceNanoseconds.has_value());
   }

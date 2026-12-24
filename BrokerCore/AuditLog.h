@@ -32,8 +32,6 @@
 namespace Neuron::BrokerCore
 {
 
-/// How long a batch stays open. A guess: longer gives fewer versions, and more that a power cut can take.
-inline constexpr std::uint64_t AUDIT_BATCH_NANOSECONDS = NANOSECONDS_PER_SECOND * 600;
 /// How long after a write that failed the same batch is written again, and at least how long after one the next that is
 /// written only for being full: no agent can make this device write without end.
 inline constexpr std::uint64_t AUDIT_RETRY_NANOSECONDS = NANOSECONDS_PER_SECOND * 60;

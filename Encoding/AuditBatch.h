@@ -31,6 +31,10 @@ inline constexpr std::size_t AUDIT_MARK_BYTES_MAX = 256;
 /// The version of what a log's versions hold.
 inline constexpr std::uint32_t AUDIT_CONTENT_VERSION = 1;
 
+/// How long a batch stays open. What a device did later than this before it was last heard may not be written yet. A
+/// guess: longer gives fewer versions, and more that a power cut can take.
+inline constexpr std::uint64_t AUDIT_BATCH_NANOSECONDS = 600'000'000'000ULL;
+
 inline constexpr std::size_t AUDIT_USES_MAX = 512;
 inline constexpr std::size_t AUDIT_USES_PER_AGENT_MAX = 64;
 inline constexpr std::size_t AUDIT_EFFECTS_MAX = 512;
