@@ -105,5 +105,5 @@ intermediate values that are wiped (section 3.3).
   commits to it ([ADR-038](ADR-038-encrypting-what-is-stored.md)), so at most one of the two could
   read any chunk.
 - **The format of an epoch's record is not here** but in [ADR-049](ADR-049-epochs-grants-and-chunks.md).
-  Nor is how the recovery key's private half is locked under a root security key, which is deferred with
-  the security-key profile ([Identity.md](../Identity.md#deferred)).
+  Nor is how the recovery key's private half is locked under a root security key, which is in
+  [ADR-136](ADR-136-the-locked-recovery-key.md).

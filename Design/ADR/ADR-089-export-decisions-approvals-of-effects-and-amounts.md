@@ -51,10 +51,11 @@ the destination and an end, and is kept like an export decision. Under it the or
 **An approval to spend is signed by a root key.** It is a third kind of `Approval`
 ([ADR-086](ADR-086-where-what-you-decide-about-a-task-lives.md)): who, the kind, the destination, the amount in
 microcents, an end. It is drafted and given at the owner's door like the other two, and judged by the same two
-functions, `IsEnoughToApprove` and `IsApproverInForce`. **Both rest on answers the owner has not given**
-([ADR-041](ADR-041-a-touch-for-sensitive-approvals.md)); another answer changes those functions and nothing here.
-One signature covers every effect under the approval, until its amount is used or it ends. It never counts as an
-approval to host. It joins version 1 of the record, which no release has shipped.
+functions, `IsEnoughToApprove` and `IsApproverInForce`. Both rest on answers the owner gave on 2026-12-23: a touch is
+enough without the PIN, and an approval ends when the key that gave it is removed
+([ADR-041](ADR-041-a-touch-for-sensitive-approvals.md)). One signature covers every effect under the approval, until
+its amount is used or it ends. It never counts as an approval to host. It joins version 1 of the record, which no
+release has shipped.
 
 **Who** is an active object of the task or a device of yours. An agent as a principal of its own is P29's.
 
