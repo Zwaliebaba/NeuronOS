@@ -9,7 +9,6 @@
 #include <aclapi.h>
 #include <bcrypt.h>
 #include <ncrypt.h>
-#include <objbase.h>
 #include <sddl.h>
 #include <userenv.h>
 
@@ -21,7 +20,6 @@
 
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "ncrypt.lib")
-#pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "userenv.lib")
 
 namespace
@@ -226,7 +224,7 @@ bool CloseProfile(PSID _container)
   if (FAILED(located))
     return false;
   const std::wstring folder(found);
-  CoTaskMemFree(found);
+  // Not freed: that takes ole32, which brings user32 along, and no program without a window starts with it (ADR-123).
   const std::wstring key =
     std::wstring(L"CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Storage\\") +
     CONTAINER_NAME;
