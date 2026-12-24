@@ -128,6 +128,9 @@ goes on knowing nothing of apps, and its request keeps its shape.
   written for this decision found that on the CI runner, and the port closes the key too since then
   ([ADR-025](ADR-025-the-platform-contract.md)). Without that, `Intake`, which uses one container for one stranger
   after another, would have had a place to leave something.
+- **One spot is left, and it is Windows's own**: a key of the whole machine that every AppContainer may write to
+  ([ADR-025](ADR-025-the-platform-contract.md)). Two broken processes of ours can pass each other something there, at
+  once or one after the other, and so can a broken one and any program of the PC. An honest process never reads it.
 - The instance's executable has to admit each container. One entry on the file for each place would fill the list, which
   ends at some 1,300, after five installations with every place used. So a process in a place holds one capability of our
   own, named after its program, and the program's executable admits that. It is one entry for all places of all

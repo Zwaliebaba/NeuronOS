@@ -219,6 +219,13 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   then a program that was broken into could leave something there for its next start. A profile whose
   key the port has not closed yet is therefore deleted and made anew, which happens once for those
   from before. Where Windows keeps the key is not documented, so a start fails when it is not found.
+  **Two more keys are closed with it**, both called `Children`, for AppContainers that this one would make: one below
+  the profile's key and one below `AppContainer\Mappings` and the AppContainer's SID. Each has a list of its own that lets the
+  AppContainer write, so closing the key above it changes nothing there. A test that holds every key of the account
+  against a confined process's token found them, and it now fails for any other. In the machine's own part of the registry it finds
+  what Windows leaves open to every AppContainer: on the CI runners `PlayReady\Troubleshooter`, below
+  `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion` and once more for 32-bit programs. The port can't close it, because
+  that takes an administrator.
   Removing profiles belongs with installing, which is deferred. The hash names the container; it is not a
   defence, and two installations whose hashes collide would share their programs' SIDs.
 - **The job** kills its process when the launcher's handle closes, ends it on an unhandled
