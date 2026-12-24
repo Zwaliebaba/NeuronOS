@@ -58,6 +58,8 @@ struct InstallationPlan
   std::array<ServicePlan, SERVICE_COUNT> services;
   /// An instance is granted nothing.
   std::string_view instanceProgram;
+  /// Nor is what reads a package that somebody brings, which has the door besides (ADR-142).
+  std::string_view intakeProgram;
 };
 
 /// What an installation is. A test may put its own programs in place of these.
@@ -95,6 +97,7 @@ inline constexpr InstallationPlan NEURONCORE_PLAN{
      .isForAPerson = true},
   }},
   .instanceProgram = "Instance",
+  .intakeProgram = "Intake",
 };
 
 /// The other end of a planned channel, or Launcher if `_service` has neither end of it.
