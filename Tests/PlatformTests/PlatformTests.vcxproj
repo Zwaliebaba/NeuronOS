@@ -142,6 +142,7 @@
     <ClCompile Include="InputQueueTests.cpp" />
     <ClCompile Include="PortTests.cpp" />
     <ClCompile Include="ProcessTests.cpp" />
+    <ClCompile Include="SecondFenceTests.cpp" />
     <ClCompile Include="UdpTests.cpp" />
     <ClCompile Include="WindowTests.cpp" />
     <ClCompile Include="StoreLogTests.cpp" />

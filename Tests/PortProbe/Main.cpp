@@ -34,6 +34,7 @@
 
 #include "Platform/OpenPort.h"
 #include "Platform/Port.h"
+#include "Tests/PortProbe/FenceTrial.h"
 
 #include <winsock2.h>
 #include <windows.h>
@@ -762,6 +763,8 @@ int Run()
 
 int main()
 {
+  if (const auto fenced = Neuron::FenceTrial::Run())
+    return *fenced;
   const int status = Run();
   return g_reportLost ? REPORT_LOST_STATUS : status;
 }
