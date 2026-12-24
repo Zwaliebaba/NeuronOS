@@ -181,6 +181,7 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_STANDING_CERTIFICATE, ReadAndWrite<Encoding::ReadStandingCertificate, Encoding::WriteStandingCertificate>},
   Sample{SAMPLE_LOCKED_SESSION_CERTIFICATE, ReadAndWrite<Encoding::ReadLockedSessionCertificate, Encoding::WriteLockedSessionCertificate>},
   Sample{SAMPLE_LOCKED_PROOF, ReadAndWrite<Encoding::ReadLockedSessionProof, Encoding::WriteLockedSessionProof>},
+  Sample{SAMPLE_KEYS_THAT_STAND, ReadAndWrite<Encoding::ReadStandingKeys, Encoding::WriteStandingKeys>},
   Sample{SAMPLE_FLOOR, ReadAndWrite<Encoding::ReadTimeFloor, Encoding::WriteTimeFloor>},
   Sample{SAMPLE_MACHINE_SESSION_CERTIFICATE,
          ReadAndWrite<Encoding::ReadMachineSessionCertificate, Encoding::WriteMachineSessionCertificate>},

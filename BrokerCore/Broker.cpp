@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "BrokerCore/Broker.h"
 #include "BrokerCore/KeyRenewal.h"
+#include "BrokerCore/StandingKey.h"
 #include "BrokerCore/TakenMessages.h"
 #include "Crypto/SecureWipe.h"
 #include "Encoding/BrokerStoreCalls.h"
@@ -391,6 +392,11 @@ void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::str
   m_service->sessions.SetQuiet(m_service->restoring.IsReading());
   m_service->sessions.SetMachines(machines);
   m_service->backup.Start(machines);
+  if (m_wasUnlocked)
+  {
+    // What it is to the others when it is locked next: a key that is made anew at each unlocking (ADR-144).
+    KeepNewStandingKey(m_service->parts);
+  }
   Say(m_service->identity->lock.IsThere()
         ? "The identity broker is ready. This is a first-stage build: its keys are under the lock of a test, which anybody opens,"
         : "The identity broker is ready. This is a first-stage build: its keys are fixture keys that lie open in the store,");
@@ -606,6 +612,7 @@ bool Broker::ServeLockDesk(Ipc::IncomingCallId _call, std::span<const std::uint8
     {
       // The reader goes on from where it stopped, and what came meanwhile waits for it as at any start.
       m_isLocked = false;
+      m_wasUnlocked = true;
       result = Encoding::DeviceUnlocked{};
     }
     else

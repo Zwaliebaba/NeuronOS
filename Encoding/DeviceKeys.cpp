@@ -68,6 +68,13 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeSecrets(_archive, _keys.unwrappingKeys);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StandingKeys>& _keys) noexcept
+{
+  _archive.Bytes(_keys.certificate, 1, STANDING_KEYS_PART_BYTES_MAX);
+  _archive.Bytes(_keys.signatures, 1, STANDING_KEYS_PART_BYTES_MAX);
+  DescribeSecrets(_archive, _keys.secrets);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<TimeFloor>& _floor) noexcept
 {
   DescribeTime(_archive, _floor.timeNanoseconds);
@@ -92,6 +99,16 @@ std::expected<std::vector<std::uint8_t>, EncodingFault> WriteMachineKeys(const M
 std::expected<MachineKeys, EncodingFault> ReadMachineKeys(std::span<const std::uint8_t> _bytes) noexcept
 {
   return ReadRecord<MachineKeys>(_bytes, MACHINE_KEYS_VERSION, DEVICE_KEYS_BYTES_MAX);
+}
+
+std::expected<std::vector<std::uint8_t>, EncodingFault> WriteStandingKeys(const StandingKeys& _keys) noexcept
+{
+  return WriteRecord(_keys, STANDING_KEYS_VERSION, STANDING_KEYS_BYTES_MAX);
+}
+
+std::expected<StandingKeys, EncodingFault> ReadStandingKeys(std::span<const std::uint8_t> _bytes) noexcept
+{
+  return ReadRecord<StandingKeys>(_bytes, STANDING_KEYS_VERSION, STANDING_KEYS_BYTES_MAX);
 }
 
 std::expected<std::vector<std::uint8_t>, EncodingFault> WriteTimeFloor(const TimeFloor& _floor) noexcept

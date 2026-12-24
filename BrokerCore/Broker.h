@@ -137,6 +137,7 @@ private:
   // Locked (ADR-144): the machine's keys are under a lock that waits for a secret. The broker has no key. It signs
   // nothing, reads nothing a session brings, and answers the desk that unlocks it alone.
   bool m_isLocked = false;
+  bool m_wasUnlocked = false;                                // a person opened the lock since this start: such a device gets a standing key
   std::deque<std::pair<Neighbor*, Ipc::CallArrived>> m_held; // calls that came before any of the three
   std::uint64_t m_nextMaintenanceNanoseconds = 0;
   std::optional<std::uint64_t> m_nextExpiryNanoseconds; // on the wall clock

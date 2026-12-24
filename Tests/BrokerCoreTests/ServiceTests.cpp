@@ -5,7 +5,13 @@
 #include "pch.h"
 #include "BrokerCore/CheckRunner.h"
 #include "BrokerCore/ServingParts.h"
+#include "BrokerCore/SessionProofs.h"
+#include "Crypto/SigningKey.h"
+#include "Encoding/DeviceKeys.h"
 #include "Encoding/DeviceLock.h"
+#include "Encoding/StandingCertificate.h"
+#include "Encoding/WorkingKeyCertificate.h"
+#include "Tests/BrokerCoreTests/Books.h"
 #include "Encoding/LockDesk.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/AnswerRecord.h"
@@ -342,6 +348,86 @@ public:
       Assert::IsTrue(again.outcome == Outcome::Done);
       Assert::IsTrue(std::get<Encoding::LockStateShown>(*Encoding::ReadLockResult(again.body)) == state);
     }
+  }
+
+  // What the device is to the others when it is locked next (ADR-144).
+  TEST_METHOD(ADeviceThatAPersonUnlockedKeepsANewStandingKeyThatAnotherDeviceTakes)
+  {
+    Scene scene;
+    StartLocked(scene);
+    const auto isKept = [&scene] { return scene.Store().brokerValues.contains(Encoding::KEPT_STANDING_KEYS); };
+    Assert::IsFalse(isKept(), L"a device that nobody unlocked has a standing key");
+    Assert::IsTrue(AskLockDesk(scene, Unlocking(SecretOfTheTest())).outcome == Outcome::Done);
+    Assert::IsTrue(scene.machine.RunUntil(isKept), L"an unlocked device kept no standing key");
+
+    const Household::Device& edge = scene.house.devices[EDGE];
+    const auto kept = Encoding::ReadStandingKeys(scene.Store().brokerValues.at(Encoding::KEPT_STANDING_KEYS));
+    Assert::IsTrue(kept.has_value() && kept->secrets.size() == 1, L"what it kept does not read");
+    const auto standing = Encoding::ReadStandingCertificate(kept->certificate);
+    const auto working = Encoding::ReadWorkingKeyCertificate(edge.certificate.item);
+    Assert::IsTrue(standing.has_value() && working.has_value());
+    Assert::IsTrue(standing->signer == edge.Signer());
+    // It is no key the device has otherwise, and it ends after 30 days or with the working key's certificate.
+    Assert::IsFalse(standing->standingKeys == edge.workingKey.Group() || standing->standingKeys == edge.deviceKey.Group());
+    Assert::IsTrue(standing->issuedAtNanoseconds >= WALL_START && standing->issuedAtNanoseconds < WALL_START + HOUR);
+    Assert::AreEqual(std::min(standing->issuedAtNanoseconds + 30 * DAY, working->expiresAtNanoseconds), standing->expiresAtNanoseconds);
+
+    // With what the store holds in the clear, and nothing else, a session key is proved to another device of yours.
+    const Crypto::SigningKey key(kept->secrets[0].Bytes().first<Crypto::ED25519_SEED_BYTES>());
+    const auto proofOf = [&](const Encoding::StandingKeys& _kept, const Crypto::SessionPublicKey& _sessionKey)
+    {
+      const Bytes session = *Encoding::WriteLockedSessionCertificate(
+        {.device = edge.name,
+         .standingCertificate = Crypto::HashOf(Crypto::HashKind::StandingCertificate, _kept.certificate),
+         .sessionKey = _sessionKey,
+         .issuedAtNanoseconds = WALL_START,
+         .expiresAtNanoseconds = WALL_START + DAY});
+      const Hash256 name = Crypto::HashOf(Crypto::HashKind::LockedSessionCertificate, session);
+      Encoding::Signature signature{.algorithm = static_cast<std::uint32_t>(key.Algorithm()), .bytes = Bytes(key.SignatureBytes())};
+      Assert::IsTrue(key.Sign(name, signature.bytes));
+      return *Encoding::WriteLockedSessionProof(
+        {.machineKeys = edge.deviceKey.Group(),
+         .workingKeyCertificate = edge.certificate.item,
+         .workingKeySignatures = edge.certificate.signatures,
+         .standingCertificate = _kept.certificate,
+         .standingSignatures = _kept.signatures,
+         .sessionCertificate = session,
+         .sessionSignatures = *Encoding::WriteSignatureRecord(
+           {.subject = name, .groups = {{.keyGroup = *Encoding::NameOf(standing->standingKeys), .signatures = {std::move(signature)}}}})});
+    };
+    const Books center(scene.house);
+    BrokerCore::SessionProofs proofs(*center.port,
+                                     {.identity = center.identity.get(), .machine = nullptr, .clock = &center.identity->clock});
+    Crypto::SessionPublicKey sessionKey{};
+    sessionKey.fill(7);
+    Assert::IsTrue(proofs.OwnerOf(Session::HandshakeRole::Answerer, sessionKey, proofOf(*kept, sessionKey)) ==
+                     Session::PeerName{.kind = Session::PeerKind::Locked, .name = edge.name},
+                   L"another device does not take the standing key that was kept");
+
+    // The next unlocking makes another, in the place of this one.
+    scene.machine.CutPower();
+    scene.machine.Start();
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("this machine is locked"); }));
+    Assert::IsTrue(scene.Store().brokerValues.at(Encoding::KEPT_STANDING_KEYS) == *Encoding::WriteStandingKeys(*kept),
+                   L"a start changed the standing key");
+    Assert::IsTrue(AskLockDesk(scene, Unlocking(SecretOfTheTest())).outcome == Outcome::Done);
+    Assert::IsTrue(scene.machine.RunUntil(
+                     [&scene, &kept]
+                     { return scene.Store().brokerValues.at(Encoding::KEPT_STANDING_KEYS) != *Encoding::WriteStandingKeys(*kept); }),
+                   L"the second unlocking made no new standing key");
+    const auto next = Encoding::ReadStandingKeys(scene.Store().brokerValues.at(Encoding::KEPT_STANDING_KEYS));
+    Assert::IsTrue(next.has_value() && !(next->secrets == kept->secrets));
+  }
+
+  // A device whose lock anybody opens is never locked, and so has nothing to be when it is.
+  TEST_METHOD(ADeviceThatOpensItselfKeepsNoStandingKey)
+  {
+    Scene scene;
+    PutUnderLock(scene.Store());
+    scene.Start();
+    Assert::IsTrue(scene.machine.Ask(0, scene.Send()).outcome == Outcome::Done);
+    static_cast<void>(scene.machine.RunUntil([] { return false; }, 10 * SECOND));
+    Assert::IsFalse(scene.Store().brokerValues.contains(Encoding::KEPT_STANDING_KEYS));
   }
 
   TEST_METHOD(AnUnlockedDeviceIsLockedAgainAfterItStartsAgain)

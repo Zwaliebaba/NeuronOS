@@ -53,7 +53,7 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "RecoveryKeyLocks",
            "EffectOrder", "ExportDecision", "ExportPermit", "EffectApproval", "JournalEntry", "SpendingTotal", "JournalStart", "ToldLocks",
            "DeviceLockRecord", "LockRequest", "LockResult",
-           "StandingCertificate", "LockedSessionCertificate", "LockedSessionProof"]
+           "StandingCertificate", "LockedSessionCertificate", "LockedSessionProof", "StandingKeys"]
 
 
 def u8(value):
@@ -806,6 +806,9 @@ def samples():
   locked_session = VERSION + name(0x11) + name(0x13) + name(0xA7) + LIFETIME
   found.append(("StandingCertificate", "StandingCertificate", KIND_STANDING, standing))
   found.append(("LockedSessionCertificate", "LockedSessionCertificate", KIND_LOCKED_SESSION, locked_session))
+  # What a device keeps of its standing key, in the clear: the certificate, the working key's signatures, the secrets.
+  found.append(("KeysThatStand", "StandingKeys", None, VERSION + sized(standing) +
+                sized(signature_record(hash_of(KIND_STANDING, standing))) + listed([u32(1) + sized(bytes([0xC8]) * 32), u32(7) + sized(bytes([0xC9]) * 48)])))
   found.append(("LockedProof", "LockedSessionProof", None, u16(2) + PAIR + sized(certificate) +
                 sized(signature_record(hash_of(KIND_CERTIFICATE, certificate))) + sized(standing) +
                 sized(signature_record(hash_of(KIND_STANDING, standing))) + sized(locked_session) +

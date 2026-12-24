@@ -196,6 +196,7 @@
     <ClCompile Include="RuntimeQuestions.cpp" />
     <ClCompile Include="ServingParts.cpp" />
     <ClCompile Include="SessionProofs.cpp" />
+    <ClCompile Include="StandingKey.cpp" />
     <ClCompile Include="SignatureCheck.cpp" />
     <ClCompile Include="Signer.cpp" />
     <ClCompile Include="StoredKeyEvents.cpp" />
@@ -256,6 +257,7 @@
     <ClInclude Include="RuntimeQuestions.h" />
     <ClInclude Include="ServingParts.h" />
     <ClInclude Include="SessionProofs.h" />
+    <ClInclude Include="StandingKey.h" />
     <ClInclude Include="SignatureCheck.h" />
     <ClInclude Include="Signer.h" />
     <ClInclude Include="StoredKeyEvents.h" />
