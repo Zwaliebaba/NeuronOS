@@ -21,6 +21,7 @@
 #include "BrokerCore/EpochKeys.h"
 #include "BrokerCore/IdentityReader.h"
 #include "BrokerCore/Joining.h"
+#include "Encoding/LockDesk.h"
 #include "BrokerCore/LiftCarrier.h"
 #include "BrokerCore/ObjectCreations.h"
 #include "BrokerCore/OwnerDoor.h"
@@ -106,6 +107,11 @@ private:
   void FailToStart(std::string_view _reason) noexcept;
   void RefuseWithoutIdentity(Neighbor& _neighbor, const Ipc::CallArrived& _call) noexcept;
   void RefuseWithoutIdentity(Neighbor& _neighbor, Ipc::IncomingCallId _call) noexcept;
+  void TakeLockedCall(Neighbor& _neighbor, Ipc::CallArrived&& _call) noexcept;
+  /// Serves what the person asks at the desk where the device is unlocked (ADR-144), which is served in every state.
+  /// False, and nothing was answered, where the request is for another desk.
+  [[nodiscard]] bool ServeLockDesk(Ipc::IncomingCallId _call, std::span<const std::uint8_t> _ownerRequest) noexcept;
+  [[nodiscard]] Encoding::LockStateShown LockState() const noexcept;
   [[nodiscard]] Platform::NextTurn EndTurn() noexcept;
   void TakeCalls() noexcept;
   void TakeLauncherCall(const Ipc::CallArrived& _call) noexcept;
@@ -126,9 +132,12 @@ private:
   std::unique_ptr<Neighbor> m_store;
   std::unique_ptr<Neighbor> m_runtime;
   std::unique_ptr<IdentityReader> m_reader;
-  std::unique_ptr<Service> m_service;                        // there once the identity has been read
-  std::unique_ptr<Joining> m_joining;                        // in its place where the store holds no identity
-  std::deque<std::pair<Neighbor*, Ipc::CallArrived>> m_held; // calls that came before that
+  std::unique_ptr<Service> m_service; // there once the identity has been read
+  std::unique_ptr<Joining> m_joining; // in its place where the store holds no identity
+  // Locked (ADR-144): the machine's keys are under a lock that waits for a secret. The broker has no key. It signs
+  // nothing, reads nothing a session brings, and answers the desk that unlocks it alone.
+  bool m_isLocked = false;
+  std::deque<std::pair<Neighbor*, Ipc::CallArrived>> m_held; // calls that came before any of the three
   std::uint64_t m_nextMaintenanceNanoseconds = 0;
   std::optional<std::uint64_t> m_nextExpiryNanoseconds; // on the wall clock
   std::uint64_t m_expiryOfView = 0;                     // the view it was looked up for

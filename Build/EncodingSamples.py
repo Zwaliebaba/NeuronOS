@@ -51,7 +51,7 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "BackupRecord", "BackupHead", "BackupQuestion", "BackupAnswer", "BackupBook", "RecoveryNote",
            "RecoveryKeyLocks",
            "EffectOrder", "ExportDecision", "ExportPermit", "EffectApproval", "JournalEntry", "SpendingTotal", "JournalStart", "ToldLocks",
-           "DeviceLockRecord"]
+           "DeviceLockRecord", "LockRequest", "LockResult"]
 
 
 def u8(value):
@@ -348,6 +348,13 @@ def broker_records():
     ("LockedKeysOfMachine", "DeviceLockRecord",
      u16(3) + u8(1) + name(0xD0) + bytes(96) + listed([u8(4) + name(0x30) + sized(b"") + sized(bytes(range(64)))])
      + sized(bytes(range(33)))),
+    # The desk where a device is unlocked (ADR-144): how the lock stands, and opening it with the secret of a way in of
+    # a kind. A standing is 1 no lock, 2 unlocked, 3 locked, and comes with the kinds of the ways in.
+    ("AskHowTheLockStands", "LockRequest", VERSION + u8(1)),
+    ("AskToUnlock", "LockRequest", VERSION + u8(2) + u8(4) + sized(bytes([0x5E]) * 32)),
+    ("LockIsShut", "LockResult", VERSION + u8(1) + u8(3) + listed([u8(1), u8(4)])),
+    ("NoLockAtAll", "LockResult", VERSION + u8(1) + u8(1) + listed([])),
+    ("LockOpened", "LockResult", VERSION + u8(2)),
     ("Floor", "TimeFloor", VERSION + u64(START + HOUR) + u64(START)),
     ("KeysOfMachine", "MachineKeys", VERSION + u8(1) + listed([secret(1, 0xC6, 32)]) + listed([secret(257, 0xC7, 32)])),
     ("MachinesKnown", "KnownMachines", VERSION + listed(sorted(

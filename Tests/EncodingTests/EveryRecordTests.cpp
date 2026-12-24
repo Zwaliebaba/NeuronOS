@@ -18,6 +18,7 @@
 #include "Encoding/DeviceAddresses.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/DeviceLock.h"
+#include "Encoding/LockDesk.h"
 #include "Encoding/Effect.h"
 #include "Encoding/KnownMachines.h"
 #include "Encoding/EpochRecord.h"
@@ -171,6 +172,11 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_KEYS_OF_DEVICE, ReadAndWrite<Encoding::ReadDeviceKeys, Encoding::WriteDeviceKeys>},
   Sample{SAMPLE_LOCKED_KEYS_OF_DEVICE, ReadAndWrite<Encoding::ReadDeviceLockRecord, Encoding::WriteDeviceLockRecord>},
   Sample{SAMPLE_LOCKED_KEYS_OF_MACHINE, ReadAndWrite<Encoding::ReadDeviceLockRecord, Encoding::WriteDeviceLockRecord>},
+  Sample{SAMPLE_ASK_HOW_THE_LOCK_STANDS, ReadAndWrite<Encoding::ReadLockRequest, Encoding::WriteLockRequest>},
+  Sample{SAMPLE_ASK_TO_UNLOCK, ReadAndWrite<Encoding::ReadLockRequest, Encoding::WriteLockRequest>},
+  Sample{SAMPLE_LOCK_IS_SHUT, ReadAndWrite<Encoding::ReadLockResult, Encoding::WriteLockResult>},
+  Sample{SAMPLE_NO_LOCK_AT_ALL, ReadAndWrite<Encoding::ReadLockResult, Encoding::WriteLockResult>},
+  Sample{SAMPLE_LOCK_OPENED, ReadAndWrite<Encoding::ReadLockResult, Encoding::WriteLockResult>},
   Sample{SAMPLE_FLOOR, ReadAndWrite<Encoding::ReadTimeFloor, Encoding::WriteTimeFloor>},
   Sample{SAMPLE_MACHINE_SESSION_CERTIFICATE,
          ReadAndWrite<Encoding::ReadMachineSessionCertificate, Encoding::WriteMachineSessionCertificate>},

@@ -6,6 +6,8 @@
 #include "BrokerCore/CheckRunner.h"
 #include "BrokerCore/ServingParts.h"
 #include "Encoding/DeviceLock.h"
+#include "Encoding/LockDesk.h"
+#include "Encoding/OwnerRequest.h"
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Manifest.h"
@@ -210,17 +212,172 @@ public:
     Assert::IsTrue(scene.Store().brokerValues.at(Encoding::KEPT_DEVICE_KEYS) == kept, L"starting wrote the keys again");
   }
 
-  TEST_METHOD(KeysUnderALockThatNothingOpens)
+  // ---- A device that starts locked (ADR-144) ----
+
+  using Secret = std::array<std::uint8_t, Encoding::DEVICE_LOCK_SECRET_BYTES>;
+
+  [[nodiscard]] static Secret SecretOfTheTest()
   {
-    // Until a locked broker is built, a lock that does not open by itself ends the start. No key is drawn in its place.
-    Scene scene;
-    std::array<std::uint8_t, Encoding::DEVICE_LOCK_SECRET_BYTES> secret{};
+    Secret secret{};
     secret.fill(0x5E);
-    PutUnderLock(scene.Store(), secret);
+    return secret;
+  }
+
+  /// A device whose keys are under a lock that nothing opens by itself, started.
+  static void StartLocked(Scene& _scene)
+  {
+    PutUnderLock(_scene.Store(), SecretOfTheTest());
+    _scene.machine.Start();
+    Assert::IsTrue(_scene.machine.RunUntil([&_scene] { return _scene.machine.HasSaid("this machine is locked"); }),
+                   L"it did not say that it is locked");
+    Assert::IsFalse(_scene.machine.At(0).exitStatus.has_value(), L"a locked broker ended");
+  }
+
+  [[nodiscard]] static Encoding::OwnerAnswer AskLockDesk(Scene& _scene, const Encoding::LockRequest& _request)
+  {
+    const auto answer = _scene.machine.Ask(0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest(
+                                                {.desk = Encoding::OwnerDesk::Lock, .body = *Encoding::WriteLockRequest(_request)})});
+    Assert::IsTrue(answer.outcome == Outcome::Done, L"the desk where a device is unlocked did not answer");
+    return *Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer);
+  }
+
+  [[nodiscard]] static Encoding::LockStateShown LockStateOf(Scene& _scene)
+  {
+    const Encoding::OwnerAnswer answer = AskLockDesk(_scene, Encoding::AskLockState{});
+    Assert::IsTrue(answer.outcome == Outcome::Done);
+    return std::get<Encoding::LockStateShown>(*Encoding::ReadLockResult(answer.body));
+  }
+
+  [[nodiscard]] static Encoding::AskUnlock Unlocking(const Secret& _secret,
+                                                     Encoding::DeviceLockKind _kind = Encoding::DeviceLockKind::StandIn)
+  {
+    return {.kind = _kind, .secret = {_secret.begin(), _secret.end()}};
+  }
+
+  static void RequireLocked(Scene& _scene)
+  {
+    const Encoding::LockStateShown state = LockStateOf(_scene);
+    Assert::IsTrue(state.standing == Encoding::LockStanding::Locked && state.waysIn == std::vector{Encoding::DeviceLockKind::StandIn});
+  }
+
+  TEST_METHOD(ADeviceWhoseLockNothingOpensStartsLockedAndServesNothing)
+  {
+    Scene scene;
+    StartLocked(scene);
     const Bytes kept = scene.Store().brokerValues.at(Encoding::KEPT_DEVICE_KEYS);
-    EndsWith(scene, "keys are locked");
+    RequireLocked(scene);
+
+    // Whatever the runtime or the store asks gets the one answer, and nothing leaves the machine.
+    const std::uint32_t locked = static_cast<std::uint32_t>(Encoding::ServiceDetail::DeviceLocked);
+    for (const Encoding::RuntimeToBroker& request :
+         {Encoding::RuntimeToBroker{scene.Send()}, Encoding::RuntimeToBroker{Encoding::FindHosts{scene.house.counter}},
+          Encoding::RuntimeToBroker{Encoding::OwnerAsks{*Encoding::WriteOwnerRequest(
+            {.desk = Encoding::OwnerDesk::Identity, .body = *Encoding::WriteIdentityRequest(Encoding::AskDevices{})})}}})
+    {
+      const auto answer = scene.machine.Ask(0, request);
+      Assert::IsTrue(answer.outcome == Outcome::Rejected && answer.detail == locked, L"a locked broker served the runtime");
+    }
+    const auto asStore = scene.machine.AskAsStore(0, Encoding::TakeKeyEvents{{scene.Store().events.front()}});
+    Assert::IsTrue(asStore.outcome == Outcome::Rejected && asStore.detail == locked, L"a locked broker served the store");
+    Assert::IsTrue(scene.Left().empty(), L"a locked broker sent something");
+    // Nobody reaches it: it has no key to prove a session with.
+    Assert::IsFalse(scene.machine.ReachAsStranger(0), L"a locked broker took a session");
+
+    // It wrote nothing, and drew no keys in place of those it can't read.
     Assert::IsTrue(scene.Store().brokerValues.at(Encoding::KEPT_DEVICE_KEYS) == kept);
     Assert::IsFalse(scene.Store().brokerValues.contains(Encoding::KEPT_MACHINE_KEYS));
+    Assert::IsFalse(scene.machine.At(0).exitStatus.has_value());
+  }
+
+  TEST_METHOD(ALockedDeviceStaysLockedForAWrongSecret)
+  {
+    Scene scene;
+    StartLocked(scene);
+    const std::uint32_t wrong = static_cast<std::uint32_t>(Encoding::ServiceDetail::WrongLockSecret);
+    Secret other = SecretOfTheTest();
+    other[31] ^= 1u;
+    // Another secret, the secret everybody knows, and the right secret for a way in of another kind.
+    for (const Encoding::AskUnlock& asked :
+         {Unlocking(other), Unlocking(Secret{}), Encoding::AskUnlock{.kind = Encoding::DeviceLockKind::StandIn, .secret = Bytes(32, 0)},
+          Unlocking(SecretOfTheTest(), Encoding::DeviceLockKind::PinAndChip),
+          Unlocking(SecretOfTheTest(), Encoding::DeviceLockKind::ByItself)})
+    {
+      const Encoding::OwnerAnswer answer = AskLockDesk(scene, asked);
+      Assert::IsTrue(answer.outcome == Outcome::Rejected && answer.detail == wrong && answer.body.empty(),
+                     L"a wrong secret was not refused");
+    }
+    std::array<std::uint8_t, Encoding::DEVICE_LOCK_SECRET_BYTES> known{};
+    std::ranges::copy(Encoding::StandInLockSecret(), known.begin());
+    Assert::IsTrue(AskLockDesk(scene, Unlocking(known)).detail == wrong);
+    // What does not read as a request of this desk is refused as that.
+    const auto unread =
+      scene.machine.Ask(0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Lock, .body = Bytes{1, 0, 9}})});
+    const auto answer = *Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(unread).answer);
+    Assert::IsTrue(answer.outcome == Outcome::Rejected && answer.detail == static_cast<std::uint32_t>(PCode::Detail::BadValue));
+    RequireLocked(scene);
+    Assert::IsFalse(scene.machine.HasSaid("The identity broker is ready. "));
+  }
+
+  TEST_METHOD(ALockedDeviceServesOnceItsLockIsOpened)
+  {
+    Scene scene;
+    StartLocked(scene);
+    const Bytes kept = scene.Store().brokerValues.at(Encoding::KEPT_DEVICE_KEYS);
+    const Encoding::OwnerAnswer answer = AskLockDesk(scene, Unlocking(SecretOfTheTest()));
+    Assert::IsTrue(answer.outcome == Outcome::Done);
+    Assert::IsTrue(std::holds_alternative<Encoding::DeviceUnlocked>(*Encoding::ReadLockResult(answer.body)));
+    // What is asked before it has read the rest waits, as at any start, and is served.
+    Assert::IsTrue(scene.machine.Ask(0, scene.Send()).outcome == Outcome::Done, L"an unlocked device did not serve");
+    Assert::IsTrue(scene.machine.HasSaid("The identity broker is ready. "));
+    Assert::AreEqual(std::size_t{1}, scene.Left().size());
+
+    // The lock is open in the broker's memory alone: the store holds what it held.
+    Assert::IsTrue(scene.Store().brokerValues.at(Encoding::KEPT_DEVICE_KEYS) == kept);
+    const Encoding::LockStateShown state = LockStateOf(scene);
+    Assert::IsTrue(state.standing == Encoding::LockStanding::Unlocked && state.waysIn == std::vector{Encoding::DeviceLockKind::StandIn});
+    // A secret given to an unlocked device is tried against nothing: right or wrong, the answer is how the lock stands.
+    for (const Secret& secret : {SecretOfTheTest(), Secret{}})
+    {
+      const Encoding::OwnerAnswer again = AskLockDesk(scene, Unlocking(secret));
+      Assert::IsTrue(again.outcome == Outcome::Done);
+      Assert::IsTrue(std::get<Encoding::LockStateShown>(*Encoding::ReadLockResult(again.body)) == state);
+    }
+  }
+
+  TEST_METHOD(AnUnlockedDeviceIsLockedAgainAfterItStartsAgain)
+  {
+    // Unlocked is a state of the broker's memory. Whatever ends the broker ends it.
+    Scene scene;
+    StartLocked(scene);
+    Assert::IsTrue(AskLockDesk(scene, Unlocking(SecretOfTheTest())).outcome == Outcome::Done);
+    Assert::IsTrue(scene.machine.Ask(0, scene.Send()).outcome == Outcome::Done);
+    scene.machine.CutPower();
+    scene.machine.Start();
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("this machine is locked"); }));
+    RequireLocked(scene);
+    const auto answer = scene.machine.Ask(0, scene.Send());
+    Assert::IsTrue(answer.outcome == Outcome::Rejected &&
+                   answer.detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::DeviceLocked));
+  }
+
+  TEST_METHOD(ALockedDeviceStopsWhenItIsAsked)
+  {
+    Scene scene;
+    StartLocked(scene);
+    scene.machine.At(0).isStopAsked = true;
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(0).exitStatus.has_value(); }), L"it did not stop");
+    Assert::AreEqual(BrokerCore::EXIT_STOPPED, Held(scene.machine.At(0).exitStatus));
+  }
+
+  TEST_METHOD(ADeviceWithoutALockSaysSo)
+  {
+    // The keys of this stage's tests lie open. There is nothing to unlock, and nothing is tried.
+    Scene scene;
+    scene.Start();
+    const Encoding::LockStateShown state = LockStateOf(scene);
+    Assert::IsTrue(state.standing == Encoding::LockStanding::NoLock && state.waysIn.empty());
+    const Encoding::OwnerAnswer answer = AskLockDesk(scene, Unlocking(SecretOfTheTest()));
+    Assert::IsTrue(answer.outcome == Outcome::Done && std::get<Encoding::LockStateShown>(*Encoding::ReadLockResult(answer.body)) == state);
   }
 
   TEST_METHOD(ALockRecordThatDoesNotRead)

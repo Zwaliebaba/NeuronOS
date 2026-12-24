@@ -5,6 +5,7 @@
 // key and only while nothing in the clear was changed.
 #include "pch.h"
 #include "Encoding/DeviceLock.h"
+#include "Encoding/LockDesk.h"
 #include "Tests/EncodingTests/SampleValues.h"
 #include "Tests/EncodingTests/Samples.h"
 
@@ -392,6 +393,39 @@ public:
     Encoding::DeviceKeys keys = KeysOfDevice();
     keys.workingKeys.clear();
     Assert::IsFalse(Encoding::SealDeviceKeys(MACHINE, keys, key, {Locked()}).has_value(), L"keys no record holds");
+  }
+
+  TEST_METHOD(TheDeskWhereADeviceIsUnlocked)
+  {
+    RequireSample(SAMPLE_ASK_HOW_THE_LOCK_STANDS, Encoding::LockRequest{Encoding::AskLockState{}}, Encoding::WriteLockRequest,
+                  Encoding::ReadLockRequest);
+    RequireSample(SAMPLE_ASK_TO_UNLOCK,
+                  Encoding::LockRequest{Encoding::AskUnlock{.kind = DeviceLockKind::StandIn, .secret = Bytes(32, 0x5E)}},
+                  Encoding::WriteLockRequest, Encoding::ReadLockRequest);
+    RequireSample(SAMPLE_LOCK_IS_SHUT,
+                  Encoding::LockResult{Encoding::LockStateShown{.standing = Encoding::LockStanding::Locked,
+                                                                .waysIn = {DeviceLockKind::PinAndChip, DeviceLockKind::StandIn}}},
+                  Encoding::WriteLockResult, Encoding::ReadLockResult);
+    RequireSample(SAMPLE_NO_LOCK_AT_ALL,
+                  Encoding::LockResult{Encoding::LockStateShown{.standing = Encoding::LockStanding::NoLock, .waysIn = {}}},
+                  Encoding::WriteLockResult, Encoding::ReadLockResult);
+    RequireSample(SAMPLE_LOCK_OPENED, Encoding::LockResult{Encoding::DeviceUnlocked{}}, Encoding::WriteLockResult,
+                  Encoding::ReadLockResult);
+
+    // A secret of another length is none, and a kind nobody gave out is none.
+    RequireFault(EncodingFault::SizeOutOfRange,
+                 Encoding::WriteLockRequest(Encoding::AskUnlock{.kind = DeviceLockKind::StandIn, .secret = Bytes(31, 0x5E)}));
+    Bytes bytes = BytesOf(SAMPLE_ASK_TO_UNLOCK);
+    bytes[3] = 5;
+    RequireFault(EncodingFault::UnknownNumber, Encoding::ReadLockRequest(bytes));
+    // A lock has ways in, each kind once and in order, and where there is no lock there are none.
+    RequireFault(EncodingFault::Contradiction,
+                 Encoding::WriteLockResult(Encoding::LockStateShown{.standing = Encoding::LockStanding::Locked, .waysIn = {}}));
+    RequireFault(EncodingFault::Contradiction, Encoding::WriteLockResult(Encoding::LockStateShown{
+                                                 .standing = Encoding::LockStanding::NoLock, .waysIn = {DeviceLockKind::StandIn}}));
+    RequireFault(EncodingFault::NotInOrder,
+                 Encoding::WriteLockResult(Encoding::LockStateShown{.standing = Encoding::LockStanding::Unlocked,
+                                                                    .waysIn = {DeviceLockKind::StandIn, DeviceLockKind::StandIn}}));
   }
 };
 

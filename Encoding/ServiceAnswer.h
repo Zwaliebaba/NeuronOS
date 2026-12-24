@@ -56,6 +56,9 @@ enum class ServiceDetail : std::uint32_t
   NodeHasOtherUse = 75,       // it is this device's node for the other use already, and one machine for both checks nothing (ADR-131)
   DeviceWasRemoved = 76,      // the identity's log names these keys as a removed device's (ADR-076, ADR-131)
   ServesMachines = 77,        // a machine that stores for others does not become a device until it serves nobody (ADR-131)
+  DeviceLocked = 86,          // this device is locked: its broker has no key, and serves the desk that unlocks it alone (ADR-144)
+  WrongLockSecret = 87,       // no lock of that kind on this device opens for that secret (ADR-144)
+  NoMoreTries = 88,           // what counts the guesses takes no more for now (ADR-144)
   NotHere = 192,              // the answerer holds nothing by that name
   ChunkMissing = 193,         // a manifest names a chunk that is not stored
   ManifestMissing = 194,      // a change names a manifest that neither came with it nor is stored

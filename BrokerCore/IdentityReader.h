@@ -16,6 +16,7 @@
 #include "Encoding/Credentials.h"
 #include "Encoding/DeviceAddresses.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/DeviceLock.h"
 #include "Encoding/KnownMachines.h"
 #include "Encoding/RecoveryNote.h"
 #include "Encoding/ServiceParts.h"
@@ -60,6 +61,16 @@ public:
   /// And the lock they are kept under, or no lock where they lie open. Once.
   [[nodiscard]] KeyLock TakeLock() noexcept;
 
+  /// Whether reading stopped because the machine's keys are under a lock that nothing here opens (ADR-144). Nothing was
+  /// read past it, and what the reader was given has been called with no identity.
+  [[nodiscard]] bool IsLocked() const noexcept;
+  /// Then: the kinds of the lock's ways in.
+  [[nodiscard]] std::vector<Encoding::DeviceLockKind> LockedWaysIn() const noexcept;
+  /// Then: tries the secret of one way in. Where it opens, reading goes on from where it stopped and ends in a second
+  /// call of what the reader was given. False where it does not open, and nothing has changed.
+  [[nodiscard]] bool Unlock(Encoding::DeviceLockKind _kind,
+                            std::span<const std::uint8_t, Encoding::DEVICE_LOCK_SECRET_BYTES> _secret) noexcept;
+
 private:
   void ReadMachines() noexcept;
   void ReadWithheld() noexcept;
@@ -76,9 +87,19 @@ private:
   void FinishChain() noexcept;
 
   void Fail(std::string_view _reason) noexcept;
-  /// Takes the kept value of the machine's keys for the lock. False, after the reading has failed, where it holds a
-  /// lock record that can't be read or that nothing here opens.
-  [[nodiscard]] bool TakeForLock(std::span<const std::uint8_t> _kept) noexcept;
+  /// Takes the kept value of the machine's keys for the lock. False where it holds a lock record that can't be read,
+  /// after the reading has failed, or one that nothing here opens, after it has stopped as locked.
+  [[nodiscard]] bool TakeForLock(std::span<const std::uint8_t> _kept, bool _isOfDevice) noexcept;
+  void TakeDeviceKeys(std::span<const std::uint8_t> _kept) noexcept;
+  void TakeMachineKeys(std::span<const std::uint8_t> _kept) noexcept;
+
+  /// What reading stopped at: a lock record that waits for a secret. It holds nothing secret.
+  struct Shut
+  {
+    Encoding::DeviceLockRecord record;
+    std::vector<std::uint8_t> kept;
+    bool isOfDevice = false;
+  };
 
   /// Asks the store, and goes on with the result of the kind that was asked for. Anything else ends the reading.
   template <class Result, class Request, class Fn> void Ask(const Request& _request, Fn&& _goOn) noexcept;
@@ -88,6 +109,7 @@ private:
   OnRead m_onRead;
   std::optional<Encoding::DeviceKeys> m_keys;
   KeyLock m_lock;
+  std::optional<Shut> m_shut;
   Encoding::KnownMachines m_machines;
   std::optional<Encoding::RecoveryNote> m_recoveryNote;
   Encoding::DeviceAddresses m_addresses;

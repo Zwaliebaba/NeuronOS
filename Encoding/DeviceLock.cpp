@@ -3,6 +3,7 @@
 #include "Encoding/DeviceLock.h"
 #include "Crypto/Hkdf.h"
 #include "Crypto/SecureWipe.h"
+#include "Encoding/DeviceLockLayouts.h"
 #include "Encoding/SharedLayouts.h"
 
 #include <algorithm>
@@ -12,11 +13,6 @@
 
 namespace Neuron::Encoding
 {
-
-template <> struct LastNumber<DeviceLockKind>
-{
-  static constexpr DeviceLockKind VALUE = DeviceLockKind::StandIn;
-};
 
 template <> struct LastNumber<LockedKeys>
 {

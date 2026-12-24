@@ -11,6 +11,7 @@
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/DeviceLock.h"
 #include "Encoding/KnownMachines.h"
+#include "Encoding/LockDesk.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
@@ -427,6 +428,42 @@ public:
       scene.AskIdentity(Encoding::AskSubmit{{.record = removal.event, .signatures = scene.house.rootKeys[0].Sign(name)}});
     Assert::IsTrue(submitted.outcome == Outcome::Done);
     scene.RequireNoSecondAdding(device, Encoding::KeysStanding::Removed, Encoding::ServiceDetail::DeviceWasRemoved);
+  }
+
+  TEST_METHOD(AMachineThatIsNoDeviceStartsLockedToo)
+  {
+    // The keys a machine shows before it is anyone's device are under the lock as well. Locked, it shows none, takes
+    // no session and can't be asked to join. Unlocked, it is the machine it was (ADR-144).
+    Scene scene;
+    std::array<std::uint8_t, Encoding::DEVICE_LOCK_SECRET_BYTES> secret{};
+    secret.fill(0x5E);
+    PutUnderLock(scene.JoinerStore(), secret);
+    const Bytes kept = scene.JoinerStore().brokerValues.at(Encoding::KEPT_MACHINE_KEYS);
+    scene.machine.Start();
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("this machine is locked"); }),
+                   L"it did not start locked");
+    Assert::IsFalse(scene.machine.HasSaid("no device of anyone's yet"));
+
+    const auto refused = scene.machine.Ask(
+      scene.joiner, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest(
+                      {.desk = Encoding::OwnerDesk::Pairing, .body = *Encoding::WritePairingRequest(Encoding::AskNewKeys{})})});
+    Assert::IsTrue(refused.outcome == Outcome::Rejected &&
+                   refused.detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::DeviceLocked));
+    Assert::IsTrue(scene.JoinerStore().brokerValues.at(Encoding::KEPT_MACHINE_KEYS) == kept, L"a locked machine made new keys");
+
+    const OwnerAnswer unlocked = scene.Ask(scene.joiner, Encoding::OwnerDesk::Lock,
+                                           *Encoding::WriteLockRequest(Encoding::AskUnlock{.kind = Encoding::DeviceLockKind::StandIn,
+                                                                                           .secret = {secret.begin(), secret.end()}}));
+    Assert::IsTrue(unlocked.outcome == Outcome::Done);
+    Assert::IsTrue(std::holds_alternative<Encoding::DeviceUnlocked>(*Encoding::ReadLockResult(unlocked.body)));
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("no device of anyone's yet"); }),
+                   L"the unlocked machine did not go on");
+    const OwnerAnswer state = scene.Ask(scene.joiner, Encoding::OwnerDesk::Lock, *Encoding::WriteLockRequest(Encoding::AskLockState{}));
+    Assert::IsTrue(std::get<Encoding::LockStateShown>(*Encoding::ReadLockResult(state.body)).standing == Encoding::LockStanding::Unlocked);
+    // And it joins as the machine whose keys were under the lock.
+    scene.Join(scene.approver, scene.Open());
+    const Encoding::CodeTyped typed = scene.Type(scene.Code());
+    Assert::IsTrue(Held(typed.admitted).signingKeys == scene.own.Group(), L"it shows other keys than those under the lock");
   }
 
   TEST_METHOD(AMachineThatIsNoDeviceMakesNewKeysWhenAsked)

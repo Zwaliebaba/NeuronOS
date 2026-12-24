@@ -9,6 +9,7 @@
 #include "Encoding/DeviceAddresses.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/LauncherRecords.h"
+#include "Encoding/LockDesk.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PeerMessages.h"
 #include "Encoding/TaskRequests.h"
@@ -336,7 +337,14 @@ void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::str
 {
   if (_identity == nullptr)
   {
-    if (m_reader->HasNoDeviceKeys())
+    if (m_reader->IsLocked())
+    {
+      // Nothing past the lock was read, and nothing is drawn in its place. It goes on from here when the lock opens.
+      m_isLocked = true;
+      Say("The identity broker is ready, and this machine is locked. It has no key, signs nothing and serves nothing");
+      Say("until it is unlocked.");
+    }
+    else if (m_reader->HasNoDeviceKeys())
     {
       StartWithoutIdentity();
     }
@@ -473,6 +481,10 @@ void Broker::RefuseWithoutIdentity(Neighbor& _neighbor, const Ipc::CallArrived& 
         }
         Answer(*m_runtime, call, answer);
       };
+      if (ServeLockDesk(_call.call, asked->request))
+      {
+        return;
+      }
       // The backup desk is the node's, and everything else is asked of what makes the machine a device.
       const auto owner = Encoding::ReadOwnerRequest(asked->request);
       if (owner && owner->desk == Encoding::OwnerDesk::Backup)
@@ -504,6 +516,102 @@ void Broker::RefuseWithoutIdentity(Neighbor& _neighbor, Ipc::IncomingCallId _cal
            Encoding::RuntimeToBrokerAnswer{
              .outcome = PCode::Outcome::Rejected, .detail = DetailOf(Encoding::ServiceDetail::NoIdentity), .results = {}});
   }
+}
+
+void Broker::TakeLockedCall(Neighbor& _neighbor, Ipc::CallArrived&& _call) noexcept
+{
+  if (&_neighbor == m_runtime.get())
+  {
+    auto request = Encoding::ReadRuntimeToBroker(_call.record);
+    const auto* asked = request ? std::get_if<Encoding::OwnerAsks>(&*request) : nullptr;
+    const bool isServed = asked != nullptr && ServeLockDesk(_call.call, asked->request);
+    // The request may have held the secret of a way in (AGENTS.md R15).
+    if (auto* owner = request ? std::get_if<Encoding::OwnerAsks>(&*request) : nullptr)
+    {
+      Crypto::SecureWipe(owner->request.data(), owner->request.size());
+    }
+    Crypto::SecureWipe(_call.record.data(), _call.record.size());
+    if (isServed)
+    {
+      return;
+    }
+    // The same answer whatever else was asked, and unread beyond that: a locked broker has nothing to judge it by.
+    Answer(_neighbor, _call.call,
+           Encoding::RuntimeToBrokerAnswer{
+             .outcome = PCode::Outcome::Rejected, .detail = DetailOf(Encoding::ServiceDetail::DeviceLocked), .results = {}});
+    return;
+  }
+  Answer(_neighbor, _call.call,
+         Encoding::StoreToBrokerAnswer{
+           .outcome = PCode::Outcome::Rejected, .detail = DetailOf(Encoding::ServiceDetail::DeviceLocked), .results = {}});
+}
+
+Encoding::LockStateShown Broker::LockState() const noexcept
+{
+  if (m_isLocked)
+  {
+    return {.standing = Encoding::LockStanding::Locked, .waysIn = m_reader->LockedWaysIn()};
+  }
+  const KeyLock* lock = m_service ? &m_service->identity->lock : m_joining ? &m_joining->lock : nullptr;
+  if (lock == nullptr || !lock->IsThere())
+  {
+    return {.standing = Encoding::LockStanding::NoLock, .waysIn = {}};
+  }
+  return {.standing = Encoding::LockStanding::Unlocked, .waysIn = lock->WaysIn()};
+}
+
+bool Broker::ServeLockDesk(Ipc::IncomingCallId _call, std::span<const std::uint8_t> _ownerRequest) noexcept
+{
+  auto owner = Encoding::ReadOwnerRequest(_ownerRequest);
+  if (!owner || owner->desk != Encoding::OwnerDesk::Lock)
+  {
+    return false;
+  }
+  Encoding::OwnerAnswer answer{.outcome = PCode::Outcome::Rejected, .detail = DetailOf(PCode::Detail::BadValue), .body = {}};
+  std::optional<Encoding::LockResult> result;
+  auto request = Encoding::ReadLockRequest(owner->body);
+  Crypto::SecureWipe(owner->body.data(), owner->body.size());
+  if (request && std::holds_alternative<Encoding::AskLockState>(*request))
+  {
+    result = LockState();
+  }
+  else if (auto* unlock = request ? std::get_if<Encoding::AskUnlock>(&*request) : nullptr)
+  {
+    if (!m_isLocked)
+    {
+      // Nothing is tried against a lock that is open, so nobody learns from an unlocked device whether a secret fits.
+      result = LockState();
+    }
+    else if (unlock->secret.size() == Encoding::DEVICE_LOCK_SECRET_BYTES &&
+             m_reader->Unlock(unlock->kind, std::span<const std::uint8_t, Encoding::DEVICE_LOCK_SECRET_BYTES>(unlock->secret)))
+    {
+      // The reader goes on from where it stopped, and what came meanwhile waits for it as at any start.
+      m_isLocked = false;
+      result = Encoding::DeviceUnlocked{};
+    }
+    else
+    {
+      // The guesses are counted by what holds the secret of a way in, not here: a secret that opens a lock is 32
+      // bytes that nobody guesses, and the PIN it may come from is the chip's to count (ADR-144).
+      answer.detail = DetailOf(Encoding::ServiceDetail::WrongLockSecret);
+    }
+    Crypto::SecureWipe(unlock->secret.data(), unlock->secret.size());
+  }
+  if (result)
+  {
+    if (auto body = Encoding::WriteLockResult(*result))
+    {
+      answer = {.outcome = PCode::Outcome::Done, .detail = 0, .body = std::move(*body)};
+    }
+  }
+  Encoding::RuntimeToBrokerAnswer answered{
+    .outcome = PCode::Outcome::Rejected, .detail = DetailOf(PCode::Detail::ResultTooLarge), .results = {}};
+  if (auto bytes = Encoding::WriteOwnerAnswer(answer))
+  {
+    answered = {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::OwnerAnswered{std::move(*bytes)}};
+  }
+  Answer(*m_runtime, _call, answered);
+  return true;
 }
 
 Platform::NextTurn Broker::EndTurn() noexcept
@@ -589,13 +697,17 @@ void Broker::TakeCalls() noexcept
     m_held.emplace_back(m_runtime.get(), std::move(*call));
   }
   // What each may hold here at once is bounded by its window.
-  while ((m_service || m_joining) && !m_held.empty())
+  while ((m_service || m_joining || m_isLocked) && !m_held.empty())
   {
     auto [neighbor, call] = std::move(m_held.front());
     m_held.pop_front();
     if (call.deadlineNanoseconds <= m_port.MonotonicNanoseconds())
     {
       neighbor->Refuse(call.call);
+    }
+    else if (m_isLocked)
+    {
+      TakeLockedCall(*neighbor, std::move(call));
     }
     else if (m_joining)
     {
@@ -703,6 +815,10 @@ void Broker::TakeRuntimeCall(Ipc::CallArrived&& _call) noexcept
   }
   else if (const auto* asked = std::get_if<Encoding::OwnerAsks>(&*request))
   {
+    if (ServeLockDesk(_call.call, asked->request))
+    {
+      return;
+    }
     service.door.Serve(_call.call, *asked, _call.deadlineNanoseconds);
   }
   else if (auto* creation = std::get_if<Encoding::CommitCreation>(&*request))

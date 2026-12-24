@@ -89,6 +89,12 @@ template <class Results, class Answer> [[nodiscard]] Results* DoneIn(std::option
     return "These are the keys of a device that was removed, and it can’t come back with them.";
   case ServiceDetail::NoWrap:
     return "One of your devices has no key that this can be encrypted for.";
+  case ServiceDetail::DeviceLocked:
+    return "This device is locked. Unlock it first.";
+  case ServiceDetail::WrongLockSecret:
+    return "That does not unlock this device.";
+  case ServiceDetail::NoMoreTries:
+    return "Too many wrong tries. Wait before you try again.";
   default:
     break;
   }

@@ -418,8 +418,18 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   broker that has a lock reads no open record.
 - **In this stage the one lock that is made is a stand-in's, under a secret that everybody knows, and the broker
   opens it by itself at its start.** So no secret key is in a store's file in the clear, and nothing is protected from
-  whoever has the machine. Nobody is asked for a PIN yet, a device does not start locked, and a lock of any other
-  kind ends the broker's start. Those are the next steps.
+  whoever has the machine. Nobody is asked for a PIN yet, and no device that the product makes starts locked.
+- **A broker whose lock does not open by itself starts locked** (`BrokerCore/Broker.h`). It reads nothing past the
+  lock and draws no key in its place. It takes no session, since what the gate brings is dropped unread, and it
+  answers whatever its store or its runtime asks with detail 86, unread. The one thing it serves is desk 8
+  (`Encoding/LockDesk.h`): how the lock stands with the kinds of its ways in, and unlocking with the 32-byte secret
+  of a way in of a named kind, which is tried against the locks of that kind alone. A secret that opens none is
+  answered with detail 87 and changes nothing. One that opens lets the broker read on from where it stopped, and it
+  then starts as it does today, as a device or as a machine that is no device yet. An unlocked or lockless broker
+  answers a secret with how its lock stands and tries it against nothing. Unlocked is the broker's memory alone:
+  after any new start it is locked again. Only a test makes such a lock so far, of kind 4 under a secret of its
+  own. Still to come: the broker counts no wrong tries (the chip does, for the PIN), detail 88 is given out by
+  nothing, a locked broker has no standing key and so receives nothing, and nothing but the broker's end locks it.
 - **A store whose keys lie open is left as it was found**: its broker has no lock and writes its keys back open. That
   is the store of a unit test. The fixture tool writes lock records, with a stand-in's lock. This way in has to go
   before a real identity is made.

@@ -68,14 +68,39 @@ KeyLock::Taken KeyLock::Take(std::span<const std::uint8_t> _kept) noexcept
     return Taken::Unreadable;
   }
   // The one lock that opens by itself in this stage. A lock of any other kind waits for whoever has its secret.
-  if (!Encoding::OpenDeviceLocks(*record, Encoding::DeviceLockKind::StandIn, Encoding::StandInLockSecret(), m_recordKey))
+  return Open(*record, Encoding::DeviceLockKind::StandIn, Encoding::StandInLockSecret()) ? Taken::Unlocked : Taken::Locked;
+}
+
+bool KeyLock::Open(const Encoding::DeviceLockRecord& _record, Encoding::DeviceLockKind _kind,
+                   std::span<const std::uint8_t, Encoding::DEVICE_LOCK_SECRET_BYTES> _secret) noexcept
+{
+  *this = KeyLock{};
+  if (!Encoding::OpenDeviceLocks(_record, _kind, _secret, m_recordKey))
   {
-    return Taken::Locked;
+    return false;
   }
   m_isThere = true;
-  m_machine = record->machine;
-  m_locks = std::move(record->locks);
-  return Taken::Unlocked;
+  m_machine = _record.machine;
+  m_locks = _record.locks;
+  return true;
+}
+
+std::vector<Encoding::DeviceLockKind> WaysInOf(std::span<const Encoding::DeviceLock> _locks) noexcept
+{
+  std::vector<Encoding::DeviceLockKind> kinds;
+  for (const Encoding::DeviceLock& lock : _locks) // which are in ascending order of kind
+  {
+    if (kinds.empty() || kinds.back() != lock.kind)
+    {
+      kinds.push_back(lock.kind);
+    }
+  }
+  return kinds;
+}
+
+std::vector<Encoding::DeviceLockKind> KeyLock::WaysIn() const noexcept
+{
+  return m_isThere ? WaysInOf(m_locks) : std::vector<Encoding::DeviceLockKind>{};
 }
 
 bool KeyLock::IsThere() const noexcept

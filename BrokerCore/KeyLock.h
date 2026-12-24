@@ -31,6 +31,9 @@ namespace Neuron::BrokerCore
 /// None when one is of an algorithm this build does not sign with.
 [[nodiscard]] std::optional<Crypto::Hash256> MachineNameOf(std::span<const Encoding::SigningSecret> _signingKeys) noexcept;
 
+/// The kinds of a record's ways in, each once, in ascending order.
+[[nodiscard]] std::vector<Encoding::DeviceLockKind> WaysInOf(std::span<const Encoding::DeviceLock> _locks) noexcept;
+
 class KeyLock
 {
 public:
@@ -56,6 +59,14 @@ public:
 
   /// Takes the kept value a start found, and opens what opens by itself.
   [[nodiscard]] Taken Take(std::span<const std::uint8_t> _kept) noexcept;
+
+  /// Opens the lock of a record with the secret of one way in, which is tried against the locks of that kind alone.
+  /// False, and there is no lock here, when none of them opens.
+  [[nodiscard]] bool Open(const Encoding::DeviceLockRecord& _record, Encoding::DeviceLockKind _kind,
+                          std::span<const std::uint8_t, Encoding::DEVICE_LOCK_SECRET_BYTES> _secret) noexcept;
+
+  /// The kinds of the ways in, each once, in ascending order. None where there is no lock.
+  [[nodiscard]] std::vector<Encoding::DeviceLockKind> WaysIn() const noexcept;
 
   /// Whether the keys are kept under a lock, and whether that lock is a stand-in's, which protects nothing.
   [[nodiscard]] bool IsThere() const noexcept;

@@ -829,6 +829,21 @@ inline constexpr std::string_view SAMPLE_LOCKED_KEYS_OF_MACHINE =
   "0405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
   "21000000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20";
 
+inline constexpr std::string_view SAMPLE_ASK_HOW_THE_LOCK_STANDS =
+  "010001";
+
+inline constexpr std::string_view SAMPLE_ASK_TO_UNLOCK =
+  "01000204200000005e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e";
+
+inline constexpr std::string_view SAMPLE_LOCK_IS_SHUT =
+  "01000103020000000104";
+
+inline constexpr std::string_view SAMPLE_NO_LOCK_AT_ALL =
+  "0100010100000000";
+
+inline constexpr std::string_view SAMPLE_LOCK_OPENED =
+  "010002";
+
 inline constexpr std::string_view SAMPLE_FLOOR =
   "010000a06cc4bce5fa180000b49376e2fa18";
 

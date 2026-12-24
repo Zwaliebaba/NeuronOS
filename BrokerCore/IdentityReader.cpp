@@ -93,7 +93,7 @@ KeyLock IdentityReader::TakeLock() noexcept
   return std::exchange(m_lock, KeyLock{});
 }
 
-bool IdentityReader::TakeForLock(std::span<const std::uint8_t> _kept) noexcept
+bool IdentityReader::TakeForLock(std::span<const std::uint8_t> _kept, bool _isOfDevice) noexcept
 {
   switch (m_lock.Take(_kept))
   {
@@ -101,14 +101,80 @@ bool IdentityReader::TakeForLock(std::span<const std::uint8_t> _kept) noexcept
     Fail("the lock on this machine's keys can't be read");
     return false;
   case KeyLock::Taken::Locked:
-    // Until a locked broker is built, this is where it ends: nothing here has the secret of such a lock.
-    Fail("this machine's keys are locked, and this build opens only the lock of a test");
+  {
+    // Reading stops here, and nothing past the lock was looked at. It goes on when somebody gives a secret that opens
+    // one of the ways in (ADR-144).
+    auto record = Encoding::ReadDeviceLockRecord(_kept);
+    if (!record)
+    {
+      Fail("the lock on this machine's keys can't be read");
+      return false;
+    }
+    m_shut = Shut{.record = std::move(*record), .kept = {_kept.begin(), _kept.end()}, .isOfDevice = _isOfDevice};
+    Fail("this machine is locked");
     return false;
+  }
   case KeyLock::Taken::Open:
   case KeyLock::Taken::Unlocked:
     break;
   }
   return true;
+}
+
+bool IdentityReader::IsLocked() const noexcept
+{
+  return m_shut.has_value();
+}
+
+std::vector<Encoding::DeviceLockKind> IdentityReader::LockedWaysIn() const noexcept
+{
+  return m_shut ? WaysInOf(m_shut->record.locks) : std::vector<Encoding::DeviceLockKind>{};
+}
+
+bool IdentityReader::Unlock(Encoding::DeviceLockKind _kind,
+                            std::span<const std::uint8_t, Encoding::DEVICE_LOCK_SECRET_BYTES> _secret) noexcept
+{
+  if (!m_shut || !m_lock.Open(m_shut->record, _kind, _secret))
+  {
+    return false;
+  }
+  const Shut shut = std::move(*m_shut);
+  m_shut.reset();
+  if (shut.isOfDevice)
+  {
+    TakeDeviceKeys(shut.kept);
+  }
+  else
+  {
+    TakeMachineKeys(shut.kept);
+  }
+  return true;
+}
+
+void IdentityReader::TakeMachineKeys(std::span<const std::uint8_t> _kept) noexcept
+{
+  auto keys = m_lock.ReadMachineKeys(_kept);
+  if (!keys)
+  {
+    // New ones in their place would be another machine than the one somebody was told of.
+    Fail("the machine's keys can't be read");
+    return;
+  }
+  m_machineKeys = std::move(*keys);
+  m_hasNoDeviceKeys = true;
+  Fail("this machine is no device of anyone's yet");
+}
+
+void IdentityReader::TakeDeviceKeys(std::span<const std::uint8_t> _kept) noexcept
+{
+  auto keys = m_lock.ReadDeviceKeys(_kept);
+  if (!keys)
+  {
+    Fail("the device keys can't be read");
+    return;
+  }
+  m_keys = std::move(*keys);
+  ReadFloor();
 }
 
 void IdentityReader::ReadMachines() noexcept
@@ -207,19 +273,12 @@ void IdentityReader::ReadMachineKeys() noexcept
                                {
                                  if (_read.bytes)
                                  {
-                                   if (!TakeForLock(*_read.bytes))
+                                   if (TakeForLock(*_read.bytes, false))
                                    {
-                                     return;
+                                     TakeMachineKeys(*_read.bytes);
                                    }
-                                   auto keys = m_lock.ReadMachineKeys(*_read.bytes);
                                    Crypto::SecureWipe(_read.bytes->data(), _read.bytes->size());
-                                   if (!keys)
-                                   {
-                                     // New ones in their place would be another machine than the one somebody was told of.
-                                     Fail("the machine's keys can't be read");
-                                     return;
-                                   }
-                                   m_machineKeys = std::move(*keys);
+                                   return;
                                  }
                                  m_hasNoDeviceKeys = true;
                                  Fail("this machine is no device of anyone's yet");
@@ -236,19 +295,11 @@ void IdentityReader::ReadKeys() noexcept
                                    ReadMachineKeys();
                                    return;
                                  }
-                                 if (!TakeForLock(*_read.bytes))
+                                 if (TakeForLock(*_read.bytes, true))
                                  {
-                                   return;
+                                   TakeDeviceKeys(*_read.bytes);
                                  }
-                                 auto keys = m_lock.ReadDeviceKeys(*_read.bytes);
                                  Crypto::SecureWipe(_read.bytes->data(), _read.bytes->size());
-                                 if (!keys)
-                                 {
-                                   Fail("the device keys can't be read");
-                                   return;
-                                 }
-                                 m_keys = std::move(*keys);
-                                 ReadFloor();
                                });
 }
 
