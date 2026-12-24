@@ -42,7 +42,7 @@ constexpr std::uint64_t ADDRESSES_STEP_NANOSECONDS = 60 * NANOSECONDS_PER_SECOND
 
 Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _runtime, Neighbor& _gate,
                          std::unique_ptr<LocalIdentity>&& _identity, const std::optional<Encoding::PeerAddress>& _peerAddress,
-                         const Encoding::DeviceAddresses& _addresses) noexcept
+                         const Encoding::DeviceAddresses& _addresses, Outside* _outside) noexcept
   : identity(std::move(_identity)),
     committer(_store, *identity->signer, identity->chains),
     checks(_store, identity->creations, identity->orders),
@@ -59,7 +59,8 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
           .sessions = sessions,
           .watch = watch,
           .view = view,
-          .epochs = nullptr},
+          .epochs = nullptr,
+          .outside = _outside},
     epochs(parts),
     runtimeQuestions(parts),
     versions(parts),
@@ -207,8 +208,9 @@ void Broker::Service::OnRequest(Session::RequestArrived&& _request) noexcept
   }
 }
 
-Broker::Broker(Platform::Port& _port) noexcept
-  : m_port(_port)
+Broker::Broker(Platform::Port& _port, Outside* _outside) noexcept
+  : m_port(_port),
+    m_outside(_outside)
 {
 }
 
@@ -305,7 +307,8 @@ void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::str
     }
     return;
   }
-  m_service = std::make_unique<Service>(m_port, *m_store, *m_runtime, *m_gate, std::move(_identity), m_peerAddress, m_reader->Addresses());
+  m_service =
+    std::make_unique<Service>(m_port, *m_store, *m_runtime, *m_gate, std::move(_identity), m_peerAddress, m_reader->Addresses(), m_outside);
   // Before anything is served: whether this device came back from a backup, and so only reads.
   m_service->restoring.Start(m_reader->TakeRecoveryNote());
   m_service->recoveryKey.Start();

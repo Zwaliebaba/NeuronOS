@@ -20,7 +20,7 @@ The rules the answer has to fit:
 - **No third-party code, and that includes the build.** MSBuild's project types for a project that
   compiles nothing come as NuGet packages, which R14 rules out. What a `.vcxproj` gets from Visual
   Studio itself, a Utility project, is what is left.
-- **ARM64 is built and never run** (ADR-016). In the ARM64 configuration the solution builds an ARM64
+- **ARM64 is cross-compiled** (ADR-016). In the ARM64 configuration the solution builds an ARM64
   `Ncc.exe`, which can't run on the x64 machine doing the build.
 - **Ncc is built in Debug and Release only.** An application has no `Asan`, and nothing but a library
   and a fuzz target has `Fuzz` (ADR-013, ADR-022).

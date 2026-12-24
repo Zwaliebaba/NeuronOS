@@ -131,9 +131,9 @@ struct Fixture
   }
 };
 
-Bytes RankRequest(const std::vector<Encoding::HostCandidate>& _hosts)
+Bytes RankRequest(const std::vector<Encoding::PlacementCandidate>& _hosts)
 {
-  const auto record = Encoding::WriteRuntimeToPlacement(Encoding::RankHosts{.object = Name(200), .hosts = _hosts});
+  const auto record = Encoding::WriteRuntimeToPlacement(Request(_hosts));
   Assert::IsTrue(record.has_value());
   return *record;
 }
@@ -181,10 +181,32 @@ public:
         return;
       }
       Assert::IsTrue(answer->outcome == PCode::Outcome::Done);
-      ExpectRanked(std::get<Encoding::HostsRanked>(*answer->results).hosts, {{3, Encoding::PlacementReason::ThisDevice},
-                                                                             {2, Encoding::PlacementReason::Reachable},
-                                                                             {1, Encoding::PlacementReason::NotReachable}});
+      ExpectRanked(
+        std::get<Encoding::HostsRanked>(*answer->results),
+        {{3, Encoding::PlacementReason::Latency}, {2, Encoding::PlacementReason::Reachable}, {1, Encoding::PlacementReason::NothingAfter}});
     }
+  }
+
+  TEST_METHOD(WhereNoMachineFitsItRefusesAndSaysWhy)
+  {
+    Fixture fixture;
+    Encoding::PlacementCandidate machine = Candidate(1, true, true);
+    machine.hasCapabilities = Encoding::Fact::Unknown;
+    const Ipc::CallEvent event = fixture.Call(*fixture.runtime, RankRequest({machine}));
+    const auto* arrived = std::get_if<Ipc::AnswerArrived>(&event);
+    Assert::IsNotNull(arrived);
+    const auto answer = Encoding::ReadRuntimeToPlacementAnswer(arrived->record);
+    if (!answer || !answer->results)
+    {
+      Assert::Fail(L"no answer came back");
+      return;
+    }
+    Assert::IsTrue(answer->outcome == PCode::Outcome::Rejected);
+    Assert::IsTrue(answer->detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::NoMachineFits));
+    const auto& ranked = std::get<Encoding::HostsRanked>(*answer->results);
+    Assert::IsTrue(ranked.hosts.empty());
+    Assert::IsTrue(ranked.leftOut ==
+                   std::vector{Encoding::LeftOutHost{.device = Name(1), .constraints = {Encoding::PlacementConstraint::Capabilities}}});
   }
 
   TEST_METHOD(ACallWithNoRoomForItsAnswerIsNotStarted)

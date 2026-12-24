@@ -6,6 +6,9 @@ sit beside the x64 ones in each project file. A CI job that compiled Debug|ARM64
 then dropped by the owner's decision of 2026-12-20: ARM64 is built on the owner's machine when
 it is needed.
 
+**Replaced in part, 2026-12-23, by [ADR-139](ADR-139-arm64-is-built-and-run.md):** CI builds and runs ARM64. What this
+ADR says of CI not building ARM64, and of nothing having run there, is history. The rest stands.
+
 ## Context
 
 AGENTS.md §3 said x64 was the only processor and forbade ARM64 configurations. The owner wants

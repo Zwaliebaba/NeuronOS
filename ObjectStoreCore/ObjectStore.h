@@ -48,7 +48,7 @@ class ObjectStore final : public Platform::Program
 {
 public:
   /// The port outlives this.
-  explicit ObjectStore(Platform::Port& _port, std::uint64_t _heldBytesMax = HELD_BYTES_MAX) noexcept;
+  explicit ObjectStore(Platform::Port& _port, std::uint64_t _heldBytesMax = HELD_BYTES_MAX, const RewriteRule& _rule = {}) noexcept;
   ~ObjectStore() override;
 
   ObjectStore(const ObjectStore&) = delete;
@@ -105,6 +105,10 @@ private:
   void AdvanceReading() noexcept;
   /// Reads back an item that a pinned task needs, one in a turn and only while no call waits to be read for.
   void ReadBack() noexcept;
+  /// Goes on with writing the store anew (ADR-114), and says how it went when it is over.
+  void AdvanceRewrite() noexcept;
+  /// Answers the calls that waited while nothing was taken.
+  void AnswerHeldCalls() noexcept;
   /// Hands a call to the store of a storage node, which answers it in its own time (ADR-082).
   void ServeNode(Ipc::ChannelLink& _link, Ipc::IncomingCallId _call, const Encoding::ServeNode& _request) noexcept;
   void GiveNodeAnswers() noexcept;
@@ -126,12 +130,16 @@ private:
   std::unique_ptr<Ipc::ChannelLink> m_broker;
   std::unique_ptr<Ipc::ChannelLink> m_runtime;
   std::deque<OpenCall> m_openCalls; // the first of them is being read for
+  /// Calls that came while nothing is taken, in their order (ADR-114). They are no more than a service may have here.
+  std::deque<OpenCall> m_heldCalls;
   std::vector<OpenCall> m_fetchingCalls;
   bool m_isFetchToAsk = false; // a call came to wait for a fetch after sync had its part of the turn
   /// What is being read back, while no call is read for.
   std::optional<std::pair<ContentKeeping::StoredItem, ItemReading>> m_readingBack;
   std::deque<HeldAnswer> m_answers; // their receipts never go down
   std::optional<Ipc::IncomingCallId> m_stopCall;
+  std::uint64_t m_rewriteCount = 0; // of the store, when the readings under way were begun
+  bool m_isRewriteToGoOn = false;
 };
 
 } // namespace Neuron::ObjectStoreCore

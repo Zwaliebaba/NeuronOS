@@ -1,7 +1,8 @@
 # ADR-064 — The placement scheduler of the first stage
 
 **Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked
-for, 2026-12-22.
+for, 2026-12-22. The ranking is replaced by [ADR-094](ADR-094-how-placement-chooses-and-says-why.md). What is said of
+the process still holds.
 
 ## Context
 

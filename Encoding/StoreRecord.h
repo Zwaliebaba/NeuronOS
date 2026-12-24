@@ -37,6 +37,10 @@ namespace Neuron::Encoding
 /// The byte store's name on the port. One store, because only within one is an order kept through a crash.
 inline constexpr std::string_view OBJECT_STORE_NAME = "Objects";
 
+/// The name the store is written anew under, and the next time under the first again (ADR-114). A port can't give a
+/// store another name, so there are two, and at any time one of them holds the store.
+inline constexpr std::string_view OBJECT_STORE_OTHER_NAME = "Objects2";
+
 inline constexpr std::uint16_t STORE_RECORD_VERSION = 1;
 
 /// The most a port's byte store takes in one record. Whoever appends one holds the port's own number to this.
@@ -51,6 +55,11 @@ inline constexpr std::size_t ITEM_PIECE_BYTES_MAX = STORE_RECORD_SIZE_MAX - 64;
 inline constexpr std::size_t STORE_ENTRIES_MAX = 1024;
 
 inline constexpr std::size_t DROPPED_CHUNKS_MAX = 4096;
+
+inline constexpr std::size_t KEPT_SIGNATURES_MAX = 4096;
+
+/// How many intents, and how many kept values, one entry forgets.
+inline constexpr std::size_t FORGOTTEN_NAMES_MAX = 4096;
 
 /// What an item is, which is also the kind its name is taken with.
 enum class ItemKind : std::uint8_t
@@ -176,9 +185,51 @@ struct DropChunksEntry
   bool operator==(const DropChunksEntry&) const = default;
 };
 
+/// The first record of a store that is being written anew from another one (ADR-114). Until CopyWholeEntry follows, what
+/// stands after it is part of a store and not one. It is the only entry of its commit.
+struct CopyBegunEntry
+{
+  std::uint64_t generation = 0; // one more than that of the store it is written from, whose first has none and counts as 0
+
+  bool operator==(const CopyBegunEntry&) const = default;
+};
+
+/// Everything the other store held stands before this record. It is the only entry of its commit, and the store goes on
+/// after it like any other.
+struct CopyWholeEntry
+{
+  std::uint64_t generation = 0;  // the one its store began with
+  std::uint64_t recordCount = 0; // the records before this one
+
+  bool operator==(const CopyWholeEntry&) const = default;
+};
+
+/// Signatures over links whose key events are no longer here, kept because nothing later on their chains is signed yet
+/// (ADR-054, "Key events are dropped"). Only a store that was written anew says this: the drop that said it before is not
+/// copied. It is the only entry of its commit.
+struct ChainSignaturesKeptEntry
+{
+  std::vector<Crypto::Hash256> subjects; // links, in ascending order, at least one
+
+  bool operator==(const ChainSignaturesKeptEntry&) const = default;
+};
+
+/// Served intents and kept values of the runtime's that are no longer here, with the latest end of any intent that this
+/// device has forgotten (ADR-115). The mark and the forgetting are one entry, so neither is there without the other. The
+/// mark never goes down. It is the only entry of its commit.
+struct ForgetIntentsEntry
+{
+  std::uint64_t forgottenThroughSeconds = 0;
+  std::vector<Crypto::Hash256> intents; // in ascending order, each ended by the mark
+  std::vector<Crypto::Hash256> values;  // names of the runtime's kept values, in ascending order
+
+  bool operator==(const ForgetIntentsEntry&) const = default;
+};
+
 /// An entry's kind is its place in this list, counted from 1. A new kind goes at the end, with a new version.
 using StoreEntry = std::variant<ChangeEntry, KeyEventEntry, CredentialEntry, SignatureEntry, ChainLinkEntry, ServedIntentEntry,
-                                KeptValueEntry, DropKeyEventsEntry, CacheStoreEntry, DropChunksEntry>;
+                                KeptValueEntry, DropKeyEventsEntry, CacheStoreEntry, DropChunksEntry, CopyBegunEntry, CopyWholeEntry,
+                                ChainSignaturesKeptEntry, ForgetIntentsEntry>;
 
 /// Entries that count together or not at all, each after those it rests on.
 struct StoreCommit

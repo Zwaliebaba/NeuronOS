@@ -9,7 +9,7 @@
 // did not see one. That no step depends on a secret is SecretStepsTests.cpp's to show, and does not rest on noise.
 #include "pch.h"
 
-#if defined(NDEBUG) && defined(_M_X64)
+#if defined(NDEBUG) && (defined(_M_X64) || defined(_M_ARM64))
 
 #   include <intrin.h>
 
@@ -55,11 +55,20 @@ struct Measurement
   std::size_t sampleCount = 0;
 };
 
+// The processor's counter, with the instructions before it finished and those after it not begun. What it counts is not
+// the same on the two: the time-stamp counter on x64, and the generic timer's virtual count on ARM64 (ADR-139).
 std::uint64_t ReadCycles()
 {
+#   if defined(_M_X64)
   _mm_lfence();
   const std::uint64_t cycles = __rdtsc();
   _mm_lfence();
+#   else
+  constexpr int CNTVCT_EL0 = 0x5F02; // op0 3, op1 3, CRn 14, CRm 0, op2 2
+  __isb(_ARM64_BARRIER_SY);
+  const auto cycles = static_cast<std::uint64_t>(_ReadStatusReg(CNTVCT_EL0));
+  __isb(_ARM64_BARRIER_SY);
+#   endif
   return cycles;
 }
 
@@ -139,6 +148,7 @@ Measurement MeasureRound(const SecretOperation& _operation, RandomInputs& _input
 // AMD's family 19h is Zen 3 and Zen 4. Its number is the base family 15 and the extended family 10 added up.
 bool IsAmdFamily19h()
 {
+#   if defined(_M_X64)
   int registers[4]{};
   __cpuid(registers, 0);
   // "AuthenticAMD", in the order EBX, EDX, ECX.
@@ -151,6 +161,9 @@ bool IsAmdFamily19h()
   const unsigned int baseFamily = (signature >> 8) & 0xFu;
   const unsigned int extendedFamily = (signature >> 20) & 0xFFu;
   return baseFamily == 0xFu && baseFamily + extendedFamily == 0x19u;
+#   else
+  return false;
+#   endif
 }
 
 // On EPYC 7763 and 9V74 the time of HKDF follows a few bits of its key although its steps are the same for every key,

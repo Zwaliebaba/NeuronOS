@@ -126,6 +126,10 @@ A placement is made in two steps:
 **Every placement explains itself**, for example "ran on server: the data lives there, and the phone
 is on battery". You can override any placement, and the override is recorded.
 
+How the constraints are judged, the weights and what an explanation holds are in
+[ADR-094](ADR/ADR-094-how-placement-chooses-and-says-why.md), and the description of your machines in
+[ADR-095](ADR/ADR-095-the-description-of-your-machines.md); neither is reviewed yet.
+
 **Placement is a plan, not the protection.** A device may place work using a view of your tasks
 that is out of date. What actually stops sensitive data leaving is the egress check, made at the
 moment data is sent.
@@ -167,7 +171,8 @@ be for the real thing.
   sensitivity, which data may leave, for which destination and region, and which fields, are
   decided there, in order ([Workspace.md](Workspace.md#sensitivity)). A device with an out-of-date
   view can't act on it, because it must obtain the decision first; if the deciding device is
-  unreachable, the send fails as *not committed*.
+  unreachable, the send fails as *not committed*. How a decision is recorded and asked for is in
+  [ADR-089](ADR/ADR-089-export-decisions-approvals-of-effects-and-amounts.md) (not yet reviewed).
 - **The check sends only what was decided**: the fields that were approved, to the destination that
   was named, in a region that is allowed. It can check fields because whatever leaves does so
   through a typed interface, not as a stream of bytes.

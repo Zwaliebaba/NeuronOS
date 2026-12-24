@@ -25,7 +25,8 @@ The fifteen rules, in the order they run:
                   in _DEBUG versus NDEBUG. Asan is Debug plus exactly SANITIZER_SETTINGS, and only Asan sets those.
                   A configuration on ARM64 is the same configuration on x64, setting for setting (ADR-016). Fuzz is
                   Asan plus EnableFuzzer and nothing else, only Fuzz sets EnableFuzzer, and a fuzz target's Fuzz
-                  carries FUZZER_SETTINGS (ADR-022).
+                  carries FUZZER_SETTINGS (ADR-022). Nothing but Release is optimized, except OPTIMIZED_PROJECTS in
+                  Debug and Asan, with OPTIMIZED_SETTINGS (ADR-141).
   Registration    Every .cpp, .h (and stray .c) on disk under a project directory is in its .vcxproj and its .filters
                   with byte-identical spelling, and every listed file exists. An app lists its .c and .h files as
                   None items, which ncc compiles and MSVC does not (ADR-027).
@@ -290,7 +291,7 @@ ALLOWED_DEPENDENCIES = {
   "GateCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "GateCoreTests": {"GateCore", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "PlacementCore": {"Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
-  "PlacementCoreTests": {"PlacementCore", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "PlacementCoreTests": {"PlacementCore", "WorkspaceCore", "Merge", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ScreenCore": {"Drawing", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ScreenCoreTests": {"ScreenCore", "SimulatedPlatform", "Drawing", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # The broker reads what object stores say to each other in one case: a device that came back from a backup answers
@@ -395,6 +396,22 @@ ALLOWED_TO_DIFFER = {
   ("Link", "LinkTimeCodeGeneration"),
   ("Lib", "LinkTimeCodeGeneration"),
 }
+
+# ADR-141: one library is built optimized where every other project is not, in Debug on both processors and in Asan,
+# because the suites spend most of their time in it. It carries what MSVC asks for beside an optimization there: no /RTC,
+# and no Edit and Continue. Its Release is as every Release, and its Fuzz stays unoptimized, so that the fuzz targets
+# still run the code as it was written under the sanitizer.
+UNOPTIMIZED = "Disabled"
+OPTIMIZED_PROJECTS = {"Crypto"}
+OPTIMIZED_CONFIGURATIONS = ("Debug|x64", "Debug|ARM64", SANITIZER_CONFIGURATION)
+OPTIMIZED_SETTINGS = {
+  ("ClCompile", "Optimization"): "MaxSpeed",
+  ("ClCompile", "BasicRuntimeChecks"): "Default",
+  ("ClCompile", "DebugInformationFormat"): "ProgramDatabase",
+}
+# What that lets its Debug differ from its Release in, beside ALLOWED_TO_DIFFER, and its Fuzz from its Asan.
+OPTIMIZED_MAY_DIFFER_FROM_RELEASE = {("ClCompile", "BasicRuntimeChecks"), ("ClCompile", "DebugInformationFormat")}
+OPTIMIZED_MAY_DIFFER_IN_FUZZ = {("ClCompile", "Optimization")}
 
 RUNTIME_LIBRARY_PAIR = {"MultiThreadedDebugDLL", "MultiThreadedDLL"}
 CONFIGURATION_DEFINES = {"_DEBUG", "NDEBUG"}
@@ -772,6 +789,7 @@ def check_alignment(project, findings):
     # An app has no ARM64 configuration to be held to its x64 one (ADR-027).
     check_platform_alignment(project, findings)
   check_fuzz_alignment(project, findings)
+  check_optimization(project, findings)
   debug, release = (project.properties[configuration] for configuration in CONFIGURATIONS)
   for name in sorted(set(debug) | set(release)):
     if debug.get(name) != release.get(name) and ("Property", name) not in ALLOWED_TO_DIFFER:
@@ -792,9 +810,35 @@ def check_alignment(project, findings):
         findings.add(rule, path, f"{item}.RuntimeLibrary must be the debug and release CRT pair, "
                                  f"not {left.get(name)!r}/{right.get(name)!r}")
         continue
+      if project.name in OPTIMIZED_PROJECTS and (item, name) in OPTIMIZED_MAY_DIFFER_FROM_RELEASE:
+        continue
       if (item, name) not in ALLOWED_TO_DIFFER:
         findings.add(rule, path,
                      f"{item}.{name} is {left.get(name)!r} in Debug and {right.get(name)!r} in Release (§3)")
+
+
+def check_optimization(project, findings):
+  """Nothing but Release is optimized, except OPTIMIZED_PROJECTS in OPTIMIZED_CONFIGURATIONS (ADR-141)."""
+  rule = "Alignment"
+  path = project.relative
+  if project.name in APP_PROJECTS:
+    # MSVC compiles nothing in an app (ADR-027).
+    return
+  for configuration in project.expected_configurations():
+    if configuration.startswith("Release|"):
+      continue
+    name = configuration.split("|")[0] if configuration.endswith("|x64") else configuration
+    if project.name in OPTIMIZED_PROJECTS and configuration in OPTIMIZED_CONFIGURATIONS:
+      for (item, setting), expected in sorted(OPTIMIZED_SETTINGS.items()):
+        value = setting_of(project, configuration, item, setting)
+        if value != expected:
+          findings.add(rule, path, f"{item}.{setting} is {value!r} in {name}, must be {expected!r}: this project is "
+                                   "built optimized there (ADR-141)")
+      continue
+    value = setting_of(project, configuration, "ClCompile", "Optimization")
+    if value != UNOPTIMIZED:
+      findings.add(rule, path, f"ClCompile.Optimization is {value!r} in {name}, must be {UNOPTIMIZED!r}: outside Release "
+                               f"only {', '.join(sorted(OPTIMIZED_PROJECTS))} is optimized, in Debug and Asan (ADR-141)")
 
 
 def check_platform_alignment(project, findings):
@@ -851,6 +895,8 @@ def check_fuzz_alignment(project, findings):
   for item in sorted(set(asan_items) | set(fuzz_items)):
     left, right = asan_items.get(item, {}), fuzz_items.get(item, {})
     for name in sorted(set(left) | set(right)):
+      if project.name in OPTIMIZED_PROJECTS and (item, name) in OPTIMIZED_MAY_DIFFER_IN_FUZZ:
+        continue
       if left.get(name) != right.get(name):
         findings.add(rule, path, f"{item}.{name} is {left.get(name)!r} in Asan and {right.get(name)!r} in Fuzz "
                                  "(ADR-022)")

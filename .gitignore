@@ -45,3 +45,4 @@ desktop.ini
 # The two-machine test package (Build/PrepareInstallations.py).
 TwoMachines/
 TwoMachines.zip
+TwoMachines-arm64.zip

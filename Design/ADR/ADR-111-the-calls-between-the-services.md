@@ -142,10 +142,10 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 
 | Call | Request | Results |
 |---|---|---|
-| 1 Find hosts | object, name | hosts |
+| 1 Find hosts | object, name | hosts; the sensitivity of the object's task: 1 unknown, 2 not sensitive, 3 sensitive ([ADR-088](ADR-088-the-label-of-an-instance-and-the-effects-journal.md)) |
 | 2 Find capabilities | holder, principal | view, eight bytes; a list of granted |
 | 3 Check a capability | holder, principal; capability | view; granted |
-| 4 Send a call | caller, principal; receiver, name; capability; interface, name; operation; purpose and evidence as in a call; passed capabilities; values; kept values, with a first send only | work owed, flag; a list of granted; values |
+| 4 Send a call | caller, principal; receiver, name; capability; interface, name; operation; purpose and evidence as in a call; passed capabilities; values; kept values, with a first send only; optionally the task the caller was started in, name, never zero (ADR-088) | work owed, flag; a list of granted; values |
 | 5 Commit a version | object, name; what it follows, names; optionally a delegation; optionally an intent; object type and content version, four bytes each; chunks as in a manifest; optionally a served intent; kept values | optionally the change's link; refusal |
 | 6 Judge changes | a list of changes | view; for each: 1 admitted, 2 held, 3 refused, 4 not yet |
 | 7 Await a device | device, name | none |
@@ -190,7 +190,18 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 
 | Call | Request | Results |
 |---|---|---|
-| 1 Rank hosts | object, name; hosts, at least one | a list of: device, name, and why: 1 this device, 2 reachable, 3 not reachable |
+| 1 Rank hosts | object, name; needs; a list of candidates, at least one; optionally weights; optionally the energy state of this device; optionally the chosen machine, name | a list of: device, name, why, and penalties; a list of left out: device, name, and constraints, at least one; weights |
+
+What these say is in [ADR-094](ADR-094-how-placement-chooses-and-says-why.md). A *fact* is a byte: 1 unknown, 2 no, 3 yes.
+
+- *Needs*: sensitive, fact; limited to regions, fact; regions, a list of bytes in ascending order, there exactly when
+  limited is yes; hardware, a list of kinds, one byte each in ascending order: 1 GPU; memory, eight bytes.
+- *Candidate*: host; hardware, as in needs; optionally memory, eight bytes; optionally region, bytes; optionally latency
+  and optionally cost, eight bytes each; optionally energy: 1 mains, 2 battery, 3 battery low; and four facts: reaches the
+  objects, is cleared, has the capabilities, holds the data.
+- *Weights* and *penalties*: data, latency, cost, energy, two bytes each, at most 1000.
+- *Why*: 1 nothing after it, 2 chosen, 3 reachable, 4 data, 5 latency, 6 cost, 7 energy, 8 this device, 9 hosting order.
+- *Constraints*, in ascending order: 1 sensitivity, 2 region, 3 reach, 4 clearance, 5 hardware, 6 capabilities.
 
 **Runtime to screen**, and back ([ADR-106](ADR-106-the-screens-process.md))
 

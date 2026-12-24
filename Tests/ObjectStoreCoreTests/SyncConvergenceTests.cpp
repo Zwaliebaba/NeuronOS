@@ -8,11 +8,13 @@
 #include "Sync/SyncMessage.h"
 #include "Tests/ObjectStoreCoreTests/SyncWorld.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
 #include <span>
+#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -23,6 +25,10 @@ namespace Neuron::ObjectStoreCoreTests
 {
 namespace
 {
+
+/// Written anew whenever a store has grown by a tenth, whatever it holds, and a little in each turn: so every store is
+/// written anew many times while it syncs, and goes down over it wherever a test has machines go down (ADR-114).
+constexpr ObjectStoreCore::RewriteRule OFTEN{.storeBytesMin = 1, .deadPercentMin = 0, .growthPercent = 10, .turnBytesMax = 4000};
 
 void RequireSame(SyncWorld& _world, std::uint64_t _nanosecondsMax, std::uint64_t _seed)
 {
@@ -304,7 +310,18 @@ public:
 
   TEST_METHOD(StoresConvergeThroughLossRepeatsCutsAndCrashes)
   {
-    for (std::uint64_t seed = 100; seed != 112; ++seed)
+    ConvergeThroughLossRepeatsCutsAndCrashes(100, 112, {}, false);
+  }
+
+  TEST_METHOD(StoresThatAreWrittenAnewConvergeThroughLossRepeatsCutsAndCrashes)
+  {
+    ConvergeThroughLossRepeatsCutsAndCrashes(100, 104, OFTEN, true);
+  }
+
+  static void ConvergeThroughLossRepeatsCutsAndCrashes(std::uint64_t _firstSeed, std::uint64_t _lastSeed,
+                                                       const ObjectStoreCore::RewriteRule& _rule, bool _isWrittenAnew)
+  {
+    for (std::uint64_t seed = _firstSeed; seed != _lastSeed; ++seed)
     {
       SimulatedPlatform::SeededChoices plan(seed);
       SyncWorld world(seed, 4,
@@ -313,7 +330,8 @@ public:
                        .delayFirstNanoseconds = MILLISECOND,
                        .delayLastNanoseconds = 400 * MILLISECOND,
                        .patienceNanoseconds = SECOND,
-                       .silentPerMillion = 20'000});
+                       .silentPerMillion = 20'000},
+                      ObjectStoreCore::HELD_BYTES_MAX, {}, _rule);
       world.StartAll();
       std::vector<Hash256> objects;
       for (std::size_t step = 0; step != 150; ++step)
@@ -391,6 +409,14 @@ public:
         }
       }
       RequireSame(world, 20 * MINUTE, seed);
+      for (std::size_t node = 0; node != world.NodeCount(); ++node)
+      {
+        Assert::IsTrue(!_isWrittenAnew || world.Index(node)->Generation() > 2, L"a store was hardly written anew");
+      }
+      // A copy that would not hold what its store holds is given up, which is safe and frees nothing: it must not happen.
+      Assert::IsFalse(std::ranges::any_of(world.Simulation().ConsoleLines(), [](const auto& _line)
+                                          { return _line.text.find("would not have held the same") != std::string::npos; }),
+                      std::format(L"seed {}: a store could not be written from its index", seed).c_str());
     }
   }
 
