@@ -17,6 +17,7 @@
 #include "BrokerCore/Recovering.h"
 #include "BrokerCore/TrustedClock.h"
 #include "Encoding/KnownMachines.h"
+#include "BrokerCore/Introducing.h"
 #include "Platform/Port.h"
 #include "Session/SessionEvent.h"
 
@@ -40,11 +41,14 @@ struct Joining
   /// What a person asks at the backup desk of a machine without an identity: to keep other machines' backups, or to
   /// come back from one.
   void AskBackupDesk(std::span<const std::uint8_t> _body, NodeHost::OnAnswer&& _onAnswer) noexcept;
+  void Turn() noexcept;
+  [[nodiscard]] std::uint64_t NextWakeNanoseconds() const noexcept;
   /// What a person asks at any other desk: to join by a code.
   void AskToJoin(std::span<const std::uint8_t> _request, NodeHost::OnAnswer&& _onAnswer) noexcept;
   /// The store was asked to keep this machine as a device, one way or the other.
   [[nodiscard]] bool HasEnded() const noexcept;
 
+  Platform::Port& port;
   std::unique_ptr<MachineSigner> signer;
   /// The machine's own clock. It has no time floor: nothing that anyone signed has reached it.
   TrustedClock clock;
@@ -55,6 +59,8 @@ struct Joining
   NodeHost node;
   /// What makes it a device again when every device is lost: a backup and a root key (ADR-083).
   Recovering recovering;
+  /// How a device gets on the node's list without anybody typing keys: by a code (ADR-131).
+  NodeIntroduction introduction;
 };
 
 } // namespace Neuron::BrokerCore

@@ -62,6 +62,8 @@ public:
   void Start(std::span<const Encoding::KnownMachine> _known) noexcept;
   /// What the person asks at the backup desk of this device. The answer is given once.
   void Serve(std::span<const std::uint8_t> _body, OnAnswer&& _onAnswer) noexcept;
+  /// The nodes in the book as it stands, and none before it was read.
+  [[nodiscard]] const std::vector<Encoding::NamedNode>& Nodes() const noexcept;
   void Turn() noexcept;
   [[nodiscard]] std::uint64_t NextWakeNanoseconds() const noexcept;
 

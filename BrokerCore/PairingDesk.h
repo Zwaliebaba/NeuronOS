@@ -48,6 +48,9 @@ public:
   /// A pairing message from the peer of that name. The answer is given once, at once or when the store has answered.
   void Receive(const Crypto::Hash256& _joiner, Encoding::PeerRequest&& _request, OnReceived&& _onReceived) noexcept;
 
+  /// Whether the person has a pairing open here. A device opens one or asks a storage node to store for it, never both
+  /// at once (ADR-131).
+  [[nodiscard]] bool IsOpen() const noexcept;
   /// Ends a pairing whose time is up.
   void Turn() noexcept;
   [[nodiscard]] std::uint64_t NextWakeNanoseconds() const noexcept;

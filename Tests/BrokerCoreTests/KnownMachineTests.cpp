@@ -286,7 +286,8 @@ public:
     const std::vector<Encoding::PeerRequest> ofAPairing{Encoding::PairingCommit{}, Encoding::PairingOpen{}, Encoding::PairingFetch{}};
     // Key events that a device hands another are the seventh (Tests/BrokerCoreTests/LiftTests.cpp).
     // What is asked of a storage node is the eighth (Tests/BrokerCoreTests/NodeHostTests.cpp).
-    Assert::AreEqual(std::variant_size_v<Encoding::PeerRequest>, ofDevices.size() + ofAPairing.size() + 2,
+    // What a device sends a machine it asks to store for it are the last two (Tests/BrokerCoreTests/IntroductionTests.cpp).
+    Assert::AreEqual(std::variant_size_v<Encoding::PeerRequest>, ofDevices.size() + ofAPairing.size() + 4,
                      L"a new message is on no list until it is put on one");
     for (const bool isOfDevices : {true, false})
     {

@@ -257,6 +257,62 @@ public:
     Assert::IsFalse(scene.OwnerOf(LAPTOP).has_value());
     Assert::IsTrue(scene.OwnerOf(EDGE).has_value());
   }
+
+  TEST_METHOD(OnlyTheDialOfTheIntroductionTakesWhoeverAnswers)
+  {
+    // The center's proofs, shown the proof of a machine nobody told it of, and of its own edge.
+    Household house;
+    Books books(house);
+    BrokerCore::SessionProofs proofs(*books.port, SelfOf(books));
+    Crypto::SessionPublicKey key{};
+    key.fill(7);
+    const TestKey node(50);
+    const TestKey other(51);
+    const auto proofOf = [&key](const TestKey& _machine)
+    { return *Encoding::WriteSessionProof(MachineProofOf(_machine, MachineCertificateOf(_machine, key), _machine)); };
+    const Household::Device& edge = house.devices[EDGE];
+    const Bytes edgeProof = *Encoding::WriteSessionProof(SessionProofOf(edge, SessionCertificateOf(edge, key), edge.workingKey));
+    const Session::PeerName introduced{.kind = Session::PeerKind::Introduced, .name = {}};
+    const Session::PeerName asDevice{.kind = Session::PeerKind::Device, .name = edge.name};
+    const Session::PeerName asMachine{.kind = Session::PeerKind::Machine, .name = node.Name()};
+
+    // Not asking, nobody is taken, whatever the dial.
+    Assert::IsFalse(proofs.AnswererOf(introduced, key, proofOf(node)).has_value());
+    proofs.SetIntroducing(true);
+    // Asking, a dial for a device or for a machine takes no stranger, and the answerer is not pinned by it.
+    Assert::IsFalse(proofs.AnswererOf(asDevice, key, proofOf(node)).has_value());
+    Assert::IsFalse(proofs.AnswererOf(asMachine, key, proofOf(node)).has_value());
+    Assert::IsFalse(proofs.OwnerOf(Session::HandshakeRole::Answerer, key, proofOf(node)).has_value());
+    Assert::IsFalse(proofs.IntroducedKeys().has_value());
+    // A device of yours that answers its own dial is that device, and is refused on the dial of the introduction.
+    Assert::IsTrue(proofs.AnswererOf(asDevice, key, edgeProof) == asDevice);
+    Assert::IsFalse(proofs.AnswererOf(introduced, key, edgeProof).has_value());
+    Assert::IsTrue(proofs.IntroductionRefusal() == BrokerCore::SessionProofs::NodeRefusal::OfTheLog);
+    Assert::IsFalse(proofs.IntroducedKeys().has_value());
+    // A proof for another session key shows nothing.
+    Crypto::SessionPublicKey elsewhere = key;
+    elsewhere[0] ^= 1u;
+    Assert::IsFalse(proofs.AnswererOf(introduced, elsewhere, proofOf(node)).has_value());
+    Assert::IsFalse(proofs.IntroducedKeys().has_value());
+    // The first that answers the one dial is taken and pinned, with no name of its own.
+    Assert::IsTrue(proofs.AnswererOf(introduced, key, proofOf(node)) == introduced);
+    Assert::IsTrue(proofs.IntroducedKeys() == node.Name());
+    Assert::IsTrue(proofs.StillStands(introduced, proofOf(node)));
+    Assert::IsTrue(proofs.AnswererOf(introduced, key, proofOf(node)) == introduced);
+    // Anyone else there afterwards is nobody, and it is said.
+    Assert::IsFalse(proofs.AnswererOf(introduced, key, proofOf(other)).has_value());
+    Assert::IsTrue(proofs.IntroductionRefusal() == BrokerCore::SessionProofs::NodeRefusal::Another);
+    Assert::IsFalse(proofs.StillStands(introduced, proofOf(other)));
+    // A node that is in the book already is a machine on its own dial and the introduced peer on the other.
+    proofs.SetIntroducing(true);
+    proofs.SetMachines(std::vector{node.Group()});
+    Assert::IsTrue(proofs.AnswererOf(asMachine, key, proofOf(node)) == asMachine);
+    Assert::IsTrue(proofs.AnswererOf(introduced, key, proofOf(node)) == introduced);
+    // When the asking ends, so does the session.
+    proofs.SetIntroducing(false);
+    Assert::IsFalse(proofs.StillStands(introduced, proofOf(node)));
+    Assert::IsFalse(proofs.AnswererOf(introduced, key, proofOf(node)).has_value());
+  }
 };
 
 } // namespace Neuron::BrokerCoreTests

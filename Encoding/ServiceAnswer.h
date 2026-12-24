@@ -72,7 +72,13 @@ enum class ServiceDetail : std::uint32_t
   NoIdentity = 242,           // this machine is no device of anyone's yet: its broker checks nothing and signs nothing (ADR-125)
   LogTooLongToJoin = 243,     // the identity's key events are more than a machine that joins by a code takes (ADR-076)
   RecoveryKeyNotOpened = 250, // no lock this device holds opens for that root key, kind and secret (ADR-136)
-  RecoveryKeyShut = 251       // the recovery key's private half is not open here, and what was asked needs it open
+  RecoveryKeyShut = 251,      // the recovery key's private half is not open here, and what was asked needs it open
+  NodeKeysRefused =
+    266, // what answered is no storage node for this device: its keys are a device's of yours, or of an algorithm the log does not accept (ADR-131)
+  NodeHasOtherUse =
+    267, // it is this device's node for the other use already: a backup and its checkpoint on one machine check nothing (ADR-131)
+  DeviceWasRemoved = 268, // at a node: the log it holds of that identity names these keys as a removed device's (ADR-131)
+  ServesMachines = 269    // a machine that stores for others does not become a device until it serves nobody (ADR-131)
 };
 
 /// How a call was answered. The outcome is one of the fixed ones and is about what the call asked for
