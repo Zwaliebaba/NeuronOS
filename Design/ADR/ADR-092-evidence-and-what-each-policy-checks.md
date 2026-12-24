@@ -54,10 +54,11 @@ in the sending device's broker, before anything of the result reaches the runtim
 **The policy that a call has when nobody chose one is *Yours*.** The result is refused whether a check failed or could
 not be made: a device that has no room to run the component again doesn't return the result unchecked. Both are *not
 trusted*. The detail is 83 where the check gave something else, or the component can give no result that can be
-checked, and 82 where no check could be made, which may go better later.
+checked, and 82 where no check could be made. That may go better later, but not for a component that isn't of the shape
+its order says.
 
 **A policy that no answer could meet is refused before anything is sent**: *Attested* always, and *Yours* for a
-destination that runs no component. Otherwise the data would have left for nothing.
+destination that runs no component or an order whose terms ask for no run. Otherwise the data would have left for nothing.
 
 **An effect takes no policy.** Whether a hotel was booked is the hotel's to say. Its answer has to be a statement that
 holds, and is believed beyond that.
@@ -78,7 +79,8 @@ The runtime starts an instance for it, as confined as any app's, and says whethe
 **The runtime takes the component apart no more than an app's** ([ADR-142](ADR-142-bringing-in-an-app.md)), because it
 holds the content keys. It goes by the shape in the terms, and the instance holds the component against that before
 anything runs. If the two differ, or the bytes are no component, nothing runs and the check could not be made: the
-result is *not trusted*, with detail 82.
+result is *not trusted*, with detail 82. That stays so however often the same order is sent.
+Terms that can't be read, or whose shape doesn't export the operation, are refused before anything leaves.
 
 - **It has no capability.** Every import leads to the check itself, and to nothing else: no object, no other instance,
   no console, no clock and no randomness. Its calls are answered from the record or not at all. So a check can't cause an effect,
