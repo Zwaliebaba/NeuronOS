@@ -98,6 +98,7 @@ public:
   {
     None,
     OfTheLog,   // its keys are a device's of this identity, as the log names them
+    Outside,    // it is on the list of machines that are not yours
     Algorithms, // the log does not accept the algorithms of its keys: every later session with it would fail
     Another     // somebody else answered there than the one that answered first
   };

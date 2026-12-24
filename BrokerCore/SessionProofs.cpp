@@ -308,6 +308,12 @@ std::optional<Session::PeerName> SessionProofs::AnswererOf(const Session::PeerNa
     m_nodeRefusal = NodeRefusal::OfTheLog;
     return std::nullopt;
   }
+  // Nor is a machine that you wrote down as not yours, until you cross it out there (ADR-093).
+  if (m_outside.contains(*machineKeys))
+  {
+    m_nodeRefusal = NodeRefusal::Outside;
+    return std::nullopt;
+  }
   // Keys of an algorithm the log does not accept would go into the book, and every later session with them would fail.
   const KeyLog& log = m_self.identity->log;
   if (!log.AreAlgorithmsAccepted(proof->machineKeys) || (certificate && !log.AreAlgorithmsAccepted(certificate->workingKeys)))

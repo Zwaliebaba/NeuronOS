@@ -14,6 +14,7 @@
 #include "Encoding/BackupBook.h"
 #include "Encoding/BackupDesk.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/KnownMachines.h"
 #include "Encoding/NodeCalls.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
@@ -564,6 +565,25 @@ public:
     Assert::IsTrue(scene.Book().empty());
     // What it ended with was said once. The same again begins anew.
     Assert::IsTrue(scene.Done<Encoding::NodeAsked>(CENTER, asking).stage == NodeAskStage::Asking);
+  }
+
+  TEST_METHOD(AMachineThatIsNotYoursIsNoNode)
+  {
+    // The person wrote its keys down as an outside system's, and asks it to store for them all the same.
+    Scene scene;
+    scene.machine.At(CENTER).store.brokerValues[Encoding::KEPT_KNOWN_MACHINES] =
+      *Encoding::WriteKnownMachines({.machines = {},
+                                     .outside = {{.keys = scene.node.Group(),
+                                                  .address = AddressAt(NODE),
+                                                  .use = Encoding::OutsideUse::System,
+                                                  .interfaceHash = {7},
+                                                  .statedRegion = {'e', 'u'},
+                                                  .honorsIntentKey = false,
+                                                  .lookUp = Encoding::LookUpPromise::None}}});
+    scene.Start();
+    const Encoding::NodeAsked asked = scene.Introduce(NODE, scene.Open());
+    Assert::IsTrue(asked.stage == NodeAskStage::Refused && asked.detail == static_cast<std::uint32_t>(ServiceDetail::NodeKeysRefused));
+    Assert::IsTrue(scene.Book().empty());
   }
 
   TEST_METHOD(AMachineWithoutAnIdentityDoesOneThingAtATime)

@@ -778,6 +778,7 @@ void DeviceIntroduction::Turn() noexcept
   case SessionProofs::NodeRefusal::None:
     break;
   case SessionProofs::NodeRefusal::OfTheLog:
+  case SessionProofs::NodeRefusal::Outside:
   case SessionProofs::NodeRefusal::Algorithms:
     // Said only where nobody was taken: once the node has answered, a second answerer changes nothing by being refused.
     if (!m_parts.sessions.IntroducedKeys())
