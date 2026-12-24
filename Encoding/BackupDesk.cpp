@@ -62,6 +62,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.U64(_state.doneGeneration);
   _archive.U64(_state.doneAtNanoseconds);
   _archive.Require((_state.doneGeneration == 0) == (_state.doneAtNanoseconds == 0), EncodingFault::Contradiction);
+  _archive.U32(_state.lockedRootKeyCount);
+  _archive.Require(_state.lockedRootKeyCount <= RECOVERY_KEY_LOCKS_MAX, EncodingFault::CountOutOfRange);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackupBook>& _book) noexcept
@@ -112,6 +114,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Flag(_note.isReadOnly);
   // Only a backup that was verified, or the person, ends the reading alone; nothing is verified before it was read.
   _archive.Require(_note.verdict != BackupVerdict::NotYet || _note.isReadOnly, EncodingFault::Contradiction);
+  _archive.Flag(_note.areLocksCut);
 }
 
 std::expected<std::vector<std::uint8_t>, EncodingFault> WriteRecoveryNote(const RecoveryNote& _note) noexcept
@@ -177,6 +180,132 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                 });
   DescribeNames(_archive, _state.toRemove, 0, RECOVERY_DEVICES_MAX);
   DescribeNames(_archive, _state.suspended, 0, RECOVERY_DEVICES_MAX);
+  _archive.Flag(_state.areLocksCut);
+}
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskRecoveryKeyState>& /*_asked*/) noexcept {}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskUnlockRecoveryKey>& _asked) noexcept
+{
+  DescribeName(_archive, _asked.rootKey);
+  _archive.Enumerated(_asked.kind);
+  _archive.Bytes(_asked.secret, LOCK_SECRET_BYTES, LOCK_SECRET_BYTES);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskLockRecoveryKey>& _asked) noexcept
+{
+  DescribeName(_archive, _asked.rootKey);
+  _archive.Enumerated(_asked.kind);
+  DescribeName(_archive, _asked.salt);
+  _archive.Bytes(_asked.secret, LOCK_SECRET_BYTES, LOCK_SECRET_BYTES);
+}
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskForgetRecoveryKey>& /*_asked*/) noexcept
+{
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<RecoveryKeyState>& _state) noexcept
+{
+  _archive.Flag(_state.isOpen);
+  _archive.List(_state.locks, 0, RECOVERY_KEY_LOCKS_MAX,
+                [&_archive](auto& _lock)
+                {
+                  DescribeName(_archive, _lock.rootKey);
+                  _archive.Enumerated(_lock.kind);
+                  DescribeName(_archive, _lock.salt);
+                  _archive.Flag(_lock.isOfRootKey);
+                });
+}
+
+template <> struct LastNumber<IntroductionVerdict>
+{
+  static constexpr IntroductionVerdict VALUE = IntroductionVerdict::Ended;
+};
+
+template <> struct LastNumber<HoldingWord>
+{
+  static constexpr HoldingWord VALUE = HoldingWord::DoesNotName;
+};
+
+template <> struct LastNumber<NodeAskStage>
+{
+  static constexpr NodeAskStage VALUE = NodeAskStage::Ended;
+};
+
+template <> struct LastNumber<NodeConfirmation>
+{
+  static constexpr NodeConfirmation VALUE = NodeConfirmation::Ended;
+};
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskOpenIntroduction>& /*_asked*/) noexcept {}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskTypeIntroductionCode>& _asked) noexcept
+{
+  _archive.U32(_asked.code);
+  _archive.Require(_asked.code < INTRODUCTION_CODE_END, EncodingFault::UnknownNumber);
+  _archive.Optional(_asked.roomBytes, [&_archive](auto& _room) { _archive.U64(_room); });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskIntroduceNode>& _asked) noexcept
+{
+  for (auto& octet : _asked.address.ipv6)
+  {
+    _archive.U8(octet);
+  }
+  _archive.U16(_asked.address.portNumber);
+  _archive.Require(_asked.address.portNumber != 0, EncodingFault::Contradiction);
+  _archive.U32(_asked.number);
+  _archive.Require(_asked.number < INTRODUCTION_NUMBER_END, EncodingFault::UnknownNumber);
+  _archive.Enumerated(_asked.use);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskConfirmNode>& _asked) noexcept
+{
+  _archive.U32(_asked.confirmation);
+  _archive.Require(_asked.confirmation < INTRODUCTION_CODE_END, EncodingFault::UnknownNumber);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<IntroductionIsOpen>& _open) noexcept
+{
+  _archive.U32(_open.number);
+  _archive.Require(_open.number < INTRODUCTION_NUMBER_END, EncodingFault::UnknownNumber);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<IntroductionCodeTyped>& _typed) noexcept
+{
+  _archive.Enumerated(_typed.verdict);
+  _archive.Optional(_typed.asked,
+                    [&_archive](auto& _device)
+                    {
+                      Describe(_archive, _device.keys);
+                      DescribeName(_archive, _device.identity);
+                      _archive.Enumerated(_device.use);
+                      DescribeNames(_archive, _device.sameIdentity, 0, SERVED_MACHINES_MAX);
+                      _archive.Enumerated(_device.logSays);
+                    });
+  _archive.Optional(_typed.confirmation,
+                    [&_archive](auto& _number)
+                    {
+                      _archive.U32(_number);
+                      _archive.Require(_number < INTRODUCTION_CODE_END, EncodingFault::UnknownNumber);
+                    });
+  _archive.Require((_typed.verdict == IntroductionVerdict::Matches) == _typed.asked.has_value(), EncodingFault::Contradiction);
+  _archive.Require(_typed.asked.has_value() || !_typed.confirmation, EncodingFault::Contradiction);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NodeAsked>& _asked) noexcept
+{
+  _archive.Enumerated(_asked.stage);
+  _archive.U32(_asked.code);
+  _archive.U32(_asked.detail);
+  _archive.Require(_asked.code < INTRODUCTION_CODE_END, EncodingFault::UnknownNumber);
+  _archive.Require(_asked.stage == NodeAskStage::CodeShown || _asked.code == 0, EncodingFault::Contradiction);
+  _archive.Require((_asked.stage == NodeAskStage::Refused) == (_asked.detail != 0), EncodingFault::Contradiction);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NodeConfirmed>& _confirmed) noexcept
+{
+  _archive.Enumerated(_confirmed.verdict);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackupRequest>& _request) noexcept

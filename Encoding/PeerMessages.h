@@ -9,11 +9,13 @@
 #pragma once
 
 #include "Encoding/AnswerRecord.h"
+#include "Encoding/BackupBook.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Credentials.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/Keys.h"
+#include "Encoding/PeerAddress.h"
 #include "Encoding/ServiceParts.h"
 #include "Encoding/SigningChain.h"
 #include "PCode/Outcome.h"
@@ -132,7 +134,57 @@ struct PeerBackup
   bool operator==(const PeerBackup&) const = default;
 };
 
-using PeerRequest = std::variant<PeerCall, PeerSync, PeerKeyAsk, PairingCommit, PairingOpen, PairingFetch, PeerKeyEvents, PeerBackup>;
+/// How many addresses one message passes on.
+inline constexpr std::size_t PEER_ADDRESSES_MAX = 64;
+
+struct AddressOfDevice
+{
+  Crypto::Hash256 device{};
+  PeerAddress address;
+
+  bool operator==(const AddressOfDevice&) const = default;
+};
+
+/// Where a device found your other devices, and where it is itself (ADR-140): for each, the address at which a session
+/// of its own proved that device to be. Each is a hint for the device that is told, and gives nobody anything. Only a
+/// device of yours that is accepted is told, and only such a device is heard.
+struct PeerAddresses
+{
+  std::vector<AddressOfDevice> addresses; // in ascending order of the devices, each once, at most PEER_ADDRESSES_MAX
+
+  bool operator==(const PeerAddresses&) const = default;
+};
+
+// ── A storage node and a device are introduced by a code (ADR-131) ──
+//
+// What a device says to the node at the address its person typed, in the order it says it. It is the exchange of a
+// pairing with messages of its own, so that a message of the one is refused by the other's closed list before anything
+// is worked out. The node takes them only while its person has an introduction open (BrokerCore/TakenMessages.h).
+
+/// The first message: the number the person typed, which shows that this is the device they sit at, and the commitment
+/// to what the device asks with.
+struct IntroductionCommit
+{
+  std::uint32_t number = 0; // below PAIRING_NUMBER_END
+  Crypto::Hash256 commitment{};
+
+  bool operator==(const IntroductionCommit&) const = default;
+};
+
+/// The third message: the commitment opened. The keys are those the session is named by, the identity is the device's
+/// word and nothing more, and the use is what it asks for: the node's person decides what it gets.
+struct IntroductionOpen
+{
+  KeyGroup signingKeys;
+  Crypto::Hash256 identity{}; // the name of its inception event
+  NodeRole use = NodeRole::Backup;
+  PairingRandom deviceRandom{};
+
+  bool operator==(const IntroductionOpen&) const = default;
+};
+
+using PeerRequest = std::variant<PeerCall, PeerSync, PeerKeyAsk, PairingCommit, PairingOpen, PairingFetch, PeerKeyEvents, PeerBackup,
+                                 PeerAddresses, IntroductionCommit, IntroductionOpen>;
 
 struct PeerCallAnswer
 {
@@ -200,9 +252,30 @@ struct PeerBackupAnswer
   bool operator==(const PeerBackupAnswer&) const = default;
 };
 
+/// The addresses were looked at. It does not say which were kept.
+struct PeerAddressesTaken
+{
+  bool operator==(const PeerAddressesTaken&) const = default;
+};
+
+/// The second message of an introduction: the node's whole keys, which the device puts in its book at the end, and its
+/// random bytes. The device goes by the keys only where their name is the one the session showed.
+struct IntroductionChallenge
+{
+  KeyGroup nodeKeys;
+  PairingRandom nodeRandom{};
+
+  bool operator==(const IntroductionChallenge&) const = default;
+};
+
+struct IntroductionOpened
+{
+  bool operator==(const IntroductionOpened&) const = default;
+};
+
 /// In the order of the requests: an answer of another kind is no answer.
 using PeerAnswer = std::variant<PeerCallAnswer, PeerSyncAnswer, PeerKeyAnswer, PairingChallenge, PairingOpened, PairingLog,
-                                PeerKeyEventsTaken, PeerBackupAnswer>;
+                                PeerKeyEventsTaken, PeerBackupAnswer, PeerAddressesTaken, IntroductionChallenge, IntroductionOpened>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WritePeerRequest(const PeerRequest& _request) noexcept;
 [[nodiscard]] std::expected<PeerRequest, EncodingFault> ReadPeerRequest(std::span<const std::uint8_t> _bytes) noexcept;

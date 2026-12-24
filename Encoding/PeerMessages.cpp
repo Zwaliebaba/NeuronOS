@@ -1,6 +1,7 @@
 // Encoding/PeerMessages.cpp
 #include "pch.h"
 #include "Encoding/PeerMessages.h"
+#include "Encoding/BackupLayouts.h"
 #include "Encoding/EpochRecord.h"
 #include "Encoding/ServiceLayouts.h"
 #include "Encoding/SharedLayouts.h"
@@ -110,6 +111,49 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   _archive.Bytes(_answered.answer, 1, PEER_BACKUP_BYTES_MAX);
 }
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PeerAddresses>& _told) noexcept
+{
+  Crypto::Hash256 previous{};
+  _archive.List(_told.addresses, 1, PEER_ADDRESSES_MAX,
+                [&_archive, &previous](auto& _one)
+                {
+                  DescribeName(_archive, _one.device);
+                  _archive.Require(previous < _one.device, EncodingFault::NotInOrder);
+                  previous = _one.device;
+                  for (auto& octet : _one.address.ipv6)
+                  {
+                    _archive.U8(octet);
+                  }
+                  _archive.U16(_one.address.portNumber);
+                  _archive.Require(_one.address.portNumber != 0, EncodingFault::Contradiction);
+                });
+}
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<PeerAddressesTaken>& /*_taken*/) noexcept {}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<IntroductionCommit>& _commit) noexcept
+{
+  _archive.U32(_commit.number);
+  _archive.Require(_commit.number < PAIRING_NUMBER_END, EncodingFault::UnknownNumber);
+  DescribeName(_archive, _commit.commitment);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<IntroductionOpen>& _open) noexcept
+{
+  Describe(_archive, _open.signingKeys);
+  DescribeName(_archive, _open.identity);
+  _archive.Enumerated(_open.use);
+  DescribeRandom(_archive, _open.deviceRandom);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<IntroductionChallenge>& _challenge) noexcept
+{
+  Describe(_archive, _challenge.nodeKeys);
+  DescribeRandom(_archive, _challenge.nodeRandom);
+}
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<IntroductionOpened>& /*_opened*/) noexcept {}
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PeerRequest>& _request) noexcept
 {

@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "BrokerCore/Backup.h"
 #include "BrokerCore/BackupEgress.h"
+#include "BrokerCore/RecoveryKey.h"
 #include "BrokerCore/StoredKeyEvents.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/BrokerStoreCalls.h"
@@ -91,6 +92,11 @@ Backup::Backup(ServingParts& _parts) noexcept
 Crypto::Hash256 Backup::NameOfNode(const Encoding::NamedNode& _node) noexcept
 {
   return Encoding::NameOf(_node.keys).value_or(Crypto::Hash256{});
+}
+
+const std::vector<Encoding::NamedNode>& Backup::Nodes() const noexcept
+{
+  return m_book.nodes;
 }
 
 const Encoding::NamedNode* Backup::FindNode(Encoding::NodeRole _role) const noexcept
@@ -188,7 +194,8 @@ Encoding::BackupState Backup::State() const noexcept
                               .standing = Encoding::BackupStanding::Done,
                               .trouble = m_hasFailed ? m_trouble : BackupTrouble::None,
                               .doneGeneration = m_book.doneGeneration,
-                              .doneAtNanoseconds = m_book.doneAtNanoseconds};
+                              .doneAtNanoseconds = m_book.doneAtNanoseconds,
+                              .lockedRootKeyCount = m_parts.recoveryKey != nullptr ? m_parts.recoveryKey->LockedRootKeyCount() : 0};
   if (FindNode(Encoding::NodeRole::Backup) == nullptr)
   {
     state.standing = Encoding::BackupStanding::NoNode;
@@ -220,7 +227,8 @@ void Backup::Serve(std::span<const std::uint8_t> _body, OnAnswer&& _onAnswer) no
     return;
   }
   if (std::holds_alternative<Encoding::AskServeMachine>(*request) || std::holds_alternative<Encoding::AskStopServing>(*request) ||
-      std::holds_alternative<Encoding::AskServed>(*request))
+      std::holds_alternative<Encoding::AskServed>(*request) || std::holds_alternative<Encoding::AskOpenIntroduction>(*request) ||
+      std::holds_alternative<Encoding::AskTypeIntroductionCode>(*request))
   {
     // A device of an identity is no storage node, and serves no machine.
     _onAnswer(Refused(static_cast<std::uint32_t>(Encoding::ServiceDetail::NobodySitsHere)));
@@ -284,6 +292,12 @@ void Backup::Serve(std::span<const std::uint8_t> _body, OnAnswer&& _onAnswer) no
       _onAnswer(Refused(static_cast<std::uint32_t>(PCode::Detail::BadValue)));
       return;
     }
+  }
+  else
+  {
+    // Nothing else changes the book: a request that some other part answers, and that came here, changes nothing.
+    _onAnswer(Refused(static_cast<std::uint32_t>(PCode::Detail::BadValue)));
+    return;
   }
   Keep(std::move(book),
        [this, onAnswer = std::move(_onAnswer)](bool _isKept)
@@ -855,6 +869,27 @@ void Backup::SignManifest() noexcept
 }
 
 void Backup::Publish(Encoding::BackupHead&& _head, std::vector<std::uint8_t>&& _manifest) noexcept
+{
+  if (!m_run)
+  {
+    return;
+  }
+  // First the recovery key's private half, locked, if this device holds it: a backup that nobody can open once every
+  // device is gone is not finished (ADR-136). Only the backup node is sent it, and it is the same item every time until
+  // a lock changes.
+  std::optional<std::vector<std::uint8_t>> locks = m_parts.recoveryKey != nullptr ? m_parts.recoveryKey->LocksForBackup() : std::nullopt;
+  if (!locks)
+  {
+    PublishManifest(std::move(_head), std::move(_manifest));
+    return;
+  }
+  const NodeItemName locksName{.kind = NodeItemKind::RecoveryKeyLocks,
+                               .name = Encoding::NameOfNodeItem(NodeItemKind::RecoveryKeyLocks, *locks)};
+  auto rest = std::make_shared<std::pair<Encoding::BackupHead, std::vector<std::uint8_t>>>(std::move(_head), std::move(_manifest));
+  SendItem(m_run->backup, locksName, std::move(*locks), [this, rest] { PublishManifest(std::move(rest->first), std::move(rest->second)); });
+}
+
+void Backup::PublishManifest(Encoding::BackupHead&& _head, std::vector<std::uint8_t>&& _manifest) noexcept
 {
   if (!m_run)
   {

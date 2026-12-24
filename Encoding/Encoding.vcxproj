@@ -153,6 +153,7 @@
     <ClCompile Include="AnswerRecord.cpp" />
     <ClCompile Include="AppManifest.cpp" />
     <ClCompile Include="BackupDesk.cpp" />
+    <ClCompile Include="RecoveryKeyLocks.cpp" />
     <ClCompile Include="BackupReading.cpp" />
     <ClCompile Include="BackupRecords.cpp" />
     <ClCompile Include="BackupMessages.cpp" />
@@ -163,6 +164,7 @@
     <ClCompile Include="Change.cpp" />
     <ClCompile Include="Chunk.cpp" />
     <ClCompile Include="Credentials.cpp" />
+    <ClCompile Include="DeviceAddresses.cpp" />
     <ClCompile Include="DeviceKeys.cpp" />
     <ClCompile Include="Datagram.cpp" />
     <ClCompile Include="EpochKey.cpp" />
@@ -202,6 +204,7 @@
     <ClInclude Include="AppManifest.h" />
     <ClInclude Include="BackupBook.h" />
     <ClInclude Include="RecoveryNote.h" />
+    <ClInclude Include="RecoveryKeyLocks.h" />
     <ClInclude Include="BackupDesk.h" />
     <ClInclude Include="BackupReading.h" />
     <ClInclude Include="BackupRecordLayouts.h" />
@@ -218,6 +221,7 @@
     <ClInclude Include="ChangeLayouts.h" />
     <ClInclude Include="Chunk.h" />
     <ClInclude Include="Credentials.h" />
+    <ClInclude Include="DeviceAddresses.h" />
     <ClInclude Include="DeviceKeys.h" />
     <ClInclude Include="Datagram.h" />
     <ClInclude Include="EncodingFault.h" />

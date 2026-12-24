@@ -124,6 +124,7 @@ private:
   void Open(const std::shared_ptr<Opening>& _opening) noexcept;
   void Take(const std::shared_ptr<Opening>& _opening, const Encoding::EpochRead& _read) noexcept;
   void AskNextPeer(const std::shared_ptr<Opening>& _opening) noexcept;
+  void GrantToSelf(const Crypto::Hash256& _object, const Crypto::Hash256& _epoch) noexcept;
   void TakeGrant(const std::shared_ptr<Opening>& _opening, std::vector<std::uint8_t>&& _grant) noexcept;
   const Known* Keep(const Crypto::Hash256& _epoch, Known&& _known) noexcept;
   [[nodiscard]] std::optional<Encoding::EpochKey> OpenGrant(const Encoding::EpochRecord& _record, const Crypto::Hash256& _epoch,
@@ -152,6 +153,7 @@ private:
   std::map<Crypto::Hash256, Known> m_known;                         // by the epoch's name
   std::map<Crypto::Hash256, Crypto::Hash256> m_writing;             // the epoch each object was last written under here
   std::set<std::pair<Crypto::Hash256, Crypto::Hash256>> m_granting; // an epoch and a device: a grant is being committed
+  std::set<Crypto::Hash256> m_ungranted; // epochs of m_known that the recovery key opened and this device has no grant for
 };
 
 } // namespace Neuron::BrokerCore

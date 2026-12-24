@@ -101,23 +101,12 @@ void PairingDesk::Serve(std::span<const std::uint8_t> _body, OwnerDoor::OnAnswer
 Encoding::PairingResult PairingDesk::OpenOne() noexcept
 {
   Close();
-  // Eight digits, each number as likely as any other: what falls in the uneven rest of 2^32 is drawn again.
-  constexpr std::uint32_t EVEN_END = UINT32_MAX - UINT32_MAX % Encoding::PAIRING_NUMBER_END;
-  std::array<std::uint8_t, 4> drawn{};
-  std::uint32_t number = EVEN_END;
-  for (int attempt = 0; attempt < 64 && number >= EVEN_END; ++attempt)
-  {
-    if (!m_parts.port.FillRandom(drawn))
-    {
-      break;
-    }
-    number = CoreLibrary::LoadLe32(drawn.data());
-  }
-  if (number >= EVEN_END)
+  const std::optional<std::uint32_t> drawn = DrawPairingNumber(m_parts.port);
+  if (!drawn)
   {
     return Encoding::CodeTyped{.verdict = Encoding::CodeVerdict::Ended, .admitted = std::nullopt}; // no generator, no pairing
   }
-  number %= Encoding::PAIRING_NUMBER_END;
+  const std::uint32_t number = *drawn;
   m_open = Open{.number = number,
                 .endsAtNanoseconds = m_parts.port.MonotonicNanoseconds() + PAIRING_NANOSECONDS,
                 .joiner = {},
@@ -347,6 +336,11 @@ void PairingDesk::Close() noexcept
     m_open.reset();
     m_parts.sessions.OpenPairing(false);
   }
+}
+
+bool PairingDesk::IsOpen() const noexcept
+{
+  return m_open.has_value();
 }
 
 void PairingDesk::Turn() noexcept

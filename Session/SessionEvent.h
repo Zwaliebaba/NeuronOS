@@ -56,7 +56,16 @@ struct ReachEnded
   bool isReached = false;
 };
 
-using SessionEvent = std::variant<RequestArrived, RequestEnded, ReachEnded>;
+/// Where a machine was dialled, another one answered and showed who it is, as fully as the one asked for would have.
+/// Told once for a dial. The dial goes on: whoever saw the hello could answer it, and the one asked for may still.
+struct AnotherAnswered
+{
+  PeerName asked;
+  PeerName shown;
+  Encoding::PeerAddress address;
+};
+
+using SessionEvent = std::variant<RequestArrived, RequestEnded, ReachEnded, AnotherAnswered>;
 
 struct OutgoingDatagram
 {

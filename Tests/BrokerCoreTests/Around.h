@@ -134,6 +134,8 @@ struct Surroundings
   bool isBroken = false; // something was sent that does not read
   /// Called when something has left a broker for a runtime or for the other machine.
   std::function<void()> onLeft = [] {};
+  /// Called with each batch of datagrams a broker has its gate send, and where to.
+  std::function<void(const Encoding::PeerAddress&, std::size_t)> onSent = [](const Encoding::PeerAddress&, std::size_t) {};
 };
 
 /// Where a broker's gate is, by its place. The machine that the test plays is at the place after the last.
@@ -372,9 +374,13 @@ private:
         return std::unexpected(request.error());
       }
       const auto& send = *std::get_if<Encoding::SendDatagrams>(&*request);
-      for (const Bytes& datagram : send.datagrams)
+      m_state.onSent(send.address, send.datagrams.size());
+      const std::size_t to = std::size_t{send.address.ipv6[15]} - 1;
+      // Nobody is at an address beyond the machine that the test plays, and what goes there is lost.
+      for (const Bytes& datagram :
+           to <= m_ends.size() && send.address.portNumber == AddressAt(to).portNumber ? send.datagrams : std::vector<Bytes>{})
       {
-        m_onTheWay.push_back({.from = _place, .to = std::size_t{send.address.ipv6[15]} - 1, .bytes = datagram});
+        m_onTheWay.push_back({.from = _place, .to = to, .bytes = datagram});
       }
       return Encoding::WriteBrokerToGateAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::DatagramsSent{}});
     }

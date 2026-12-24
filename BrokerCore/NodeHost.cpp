@@ -125,8 +125,33 @@ void NodeHost::Use(Encoding::ServedMachines&& _served) noexcept
   m_served = std::move(_served);
   TellSessions();
   m_serving.SetList(m_served.machines);
-  // Only a node lets a stranger come as far as showing a permission.
-  m_sessions.OpenReading(!m_served.machines.empty());
+  // Only a node lets a stranger come as far as showing a permission, and a machine that is to become one as far as
+  // sending the number of an introduction.
+  m_sessions.OpenReading(!m_served.machines.empty() || m_isLettingStrangersIn);
+}
+
+void NodeHost::LetStrangersIn(bool _isLet) noexcept
+{
+  if (m_isLettingStrangersIn != _isLet)
+  {
+    m_isLettingStrangersIn = _isLet;
+    m_sessions.OpenReading(!m_served.machines.empty() || m_isLettingStrangersIn);
+  }
+}
+
+const Encoding::ServedMachines& NodeHost::Served() const noexcept
+{
+  return m_served;
+}
+
+const KeyLog* NodeHost::LogOf(const Crypto::Hash256& _holding) const noexcept
+{
+  return m_serving.LogOf(_holding);
+}
+
+bool NodeHost::IsReaderKept(const Crypto::Hash256& _machine) const noexcept
+{
+  return m_keptReaders.contains(_machine);
 }
 
 void NodeHost::OnRequest(Session::RequestArrived&& _request, Encoding::PeerBackup&& _asked) noexcept

@@ -93,6 +93,8 @@ public:
   std::size_t backupQuestionCount = 0;
   /// What the next commit that takes a number is answered instead of being taken.
   std::optional<Encoding::BrokerToStoreAnswer> refusal;
+  /// The next commit that keeps the broker's value of this name is not taken.
+  std::optional<Hash256> refusedKeptValue;
   /// It takes no credentials, as a store without room.
   bool isFullOfCredentials = false;
   std::optional<Encoding::BrokerToStoreAnswer> refusalOfKeyEvents; // of the next commit that holds a key event
@@ -217,6 +219,17 @@ private:
                     [drop](const Encoding::SignedRecord& _event) { return std::ranges::binary_search(drop->names, NameOf(_event)); });
       ++commitCount;
       return Done(Encoding::EntriesCommitted{});
+    }
+    const bool keepsRefused = refusedKeptValue && std::ranges::any_of(_commit.entries,
+                                                                      [this](const Encoding::CommitEntry& _entry)
+                                                                      {
+                                                                        const auto* kept = std::get_if<Encoding::CommitKeptValue>(&_entry);
+                                                                        return kept != nullptr && kept->value.name == *refusedKeptValue;
+                                                                      });
+    if (keepsRefused)
+    {
+      refusedKeptValue.reset();
+      return {.outcome = PCode::Outcome::NotCommitted, .detail = 0, .results = {}};
     }
     if (isFullOfCredentials && std::holds_alternative<Encoding::CommitCredentials>(_commit.entries.front()))
     {

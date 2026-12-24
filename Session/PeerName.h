@@ -30,7 +30,10 @@ enum class PeerKind : std::uint8_t
   Reader = 4,
   /// A device of yours whose suspension was lifted and that has shown no working key made since, named as a device is
   /// (ADR-124). This end dials it to hand it the lift, and takes nothing from it.
-  Lifted = 5
+  Lifted = 5,
+  /// At a device: whoever answers the one dial to the address its person typed to add a storage node (ADR-131). The
+  /// device can't name it, so its name there is all zeros, and it takes nothing from it. No other dial gives this kind.
+  Introduced = 6
 };
 
 struct PeerName
@@ -91,6 +94,14 @@ inline constexpr std::size_t REQUESTS_PER_READER_MAX = 8;
 inline constexpr std::size_t READER_OUTGOING_BYTES_MAX = std::size_t{32} * 1024 * 1024;
 inline constexpr std::size_t READER_INCOMING_BYTES_MAX = std::size_t{1} * 1024 * 1024;
 
+// The machine a device asks to store for it is sent a commitment and an opening, and answers each: one connection, and
+// a second while the first is lost.
+inline constexpr std::size_t INTRODUCED_CONNECTIONS_MAX = 2;
+inline constexpr std::size_t CONNECTIONS_PER_INTRODUCED_MAX = 2;
+inline constexpr std::size_t REQUESTS_PER_INTRODUCED_MAX = 4;
+inline constexpr std::size_t INTRODUCED_OUTGOING_BYTES_MAX = std::size_t{64} * 1024;
+inline constexpr std::size_t INTRODUCED_INCOMING_BYTES_MAX = std::size_t{64} * 1024;
+
 [[nodiscard]] constexpr KindBounds BoundsOf(PeerKind _kind) noexcept
 {
   switch (_kind)
@@ -125,6 +136,12 @@ inline constexpr std::size_t READER_INCOMING_BYTES_MAX = std::size_t{1} * 1024 *
             .requestsPerPeerMax = REQUESTS_PER_LIFTED_MAX,
             .outgoingBytesMax = LIFTED_OUTGOING_BYTES_MAX,
             .incomingBytesMax = LIFTED_INCOMING_BYTES_MAX};
+  case PeerKind::Introduced:
+    return {.connectionsMax = INTRODUCED_CONNECTIONS_MAX,
+            .connectionsPerPeerMax = CONNECTIONS_PER_INTRODUCED_MAX,
+            .requestsPerPeerMax = REQUESTS_PER_INTRODUCED_MAX,
+            .outgoingBytesMax = INTRODUCED_OUTGOING_BYTES_MAX,
+            .incomingBytesMax = INTRODUCED_INCOMING_BYTES_MAX};
   }
   return {}; // a kind this build does not know gets no room at all
 }

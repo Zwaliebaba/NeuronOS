@@ -56,6 +56,16 @@ public:
   /// Whether the list names a machine.
   [[nodiscard]] bool IsNode() const noexcept;
 
+  /// Whether strangers may come although no machine is served yet: while the person has an introduction open
+  /// (BrokerCore/Introducing.h). A stranger is a reader, as at any node, and is told nothing.
+  void LetStrangersIn(bool _isLet) noexcept;
+  /// The list as it stands, and nothing before it was read.
+  [[nodiscard]] const Encoding::ServedMachines& Served() const noexcept;
+  /// The log this node holds of an identity it stores for, if it was read.
+  [[nodiscard]] const KeyLog* LogOf(const Crypto::Hash256& _holding) const noexcept;
+  /// Whether the machine holds a reader's place by a permission that was taken.
+  [[nodiscard]] bool IsReaderKept(const Crypto::Hash256& _machine) const noexcept;
+
   /// What a machine asked over its session.
   void OnRequest(Session::RequestArrived&& _request, Encoding::PeerBackup&& _asked) noexcept;
   /// What the person asks at this machine's backup desk. The answer is given once.
@@ -83,6 +93,7 @@ private:
   Encoding::ServedMachines m_served;
   bool m_isRead = false;
   bool m_isKeeping = false; // a new list is on its way to the store
+  bool m_isLettingStrangersIn = false;
   struct Asked
   {
     Session::Exchange exchange;

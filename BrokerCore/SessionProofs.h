@@ -85,12 +85,33 @@ public:
   /// shows next (BrokerCore/NodeServing.h).
   void SetReadingOpen(bool _isOpen) noexcept;
 
+  /// Why what answered the dial of an introduction is not taken as a storage node.
+  enum class NodeRefusal : std::uint8_t
+  {
+    None,
+    OfTheLog,   // its keys are a device's of this identity, as the log names them
+    Algorithms, // the log does not accept the algorithms of its keys: every later session with it would fail
+    Another     // somebody else answered there than the one that answered first
+  };
+  /// Whether this device asks a machine to store for it (ADR-131). While it does, whoever answers the one dial that asks
+  /// for the introduced peer is that peer, with the name of all zeros, if its keys sign for the session themselves or by
+  /// a working key. No other dial is judged differently for it. Setting it, either way, forgets who answered before.
+  void SetIntroducing(bool _isIntroducing) noexcept;
+  /// The name of the keys of whoever answered that dial first. It is the same one until the asking ends.
+  [[nodiscard]] const std::optional<Crypto::Hash256>& IntroducedKeys() const noexcept;
+  /// What an answer to that dial was refused for, if any was since the asking began.
+  [[nodiscard]] NodeRefusal IntroductionRefusal() const noexcept;
+
   [[nodiscard]] std::shared_ptr<const Session::OwnSessionKey> OwnKey() noexcept override;
   /// Goes by the log or the keys this machine was told, the clock and the proof alone. It does not ask that everything the
   /// working key's certificate cites is here, and keeps nothing of what it was shown: the key events and the certificate
   /// come by sync, over this session.
   [[nodiscard]] std::optional<Session::PeerName> OwnerOf(Session::HandshakeRole _role, const Crypto::SessionPublicKey& _sessionKey,
                                                          std::span<const std::uint8_t> _proof) noexcept override;
+  /// The dial that asks for the introduced peer is judged by itself. Every other dial is judged as OwnerOf judges a
+  /// starter's, whatever is under way.
+  [[nodiscard]] std::optional<Session::PeerName> AnswererOf(const Session::PeerName& _dialled, const Crypto::SessionPublicKey& _sessionKey,
+                                                            std::span<const std::uint8_t> _proof) noexcept override;
   /// Goes by the log and the keys this machine was told. A suspension and its lift may come together, and then the device
   /// counts all the time, and the working key it had before them does not.
   [[nodiscard]] bool StillStands(const Session::PeerName& _peer, std::span<const std::uint8_t> _proof) noexcept override;
@@ -117,6 +138,9 @@ private:
   bool m_isJoining = false;
   bool m_isReadingOpen = false;
   std::optional<Crypto::Hash256> m_approverKeys; // whoever first answered this machine while it asks to join
+  bool m_isIntroducing = false;
+  std::optional<Crypto::Hash256> m_introducedKeys; // whoever first answered the dial of the introduction
+  NodeRefusal m_nodeRefusal = NodeRefusal::None;
   std::shared_ptr<const Session::OwnSessionKey> m_key;
   std::uint64_t m_madeNanoseconds = 0;     // by the monotonic clock
   std::uint64_t m_issuedAtNanoseconds = 0; // by the machine's time

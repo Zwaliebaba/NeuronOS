@@ -6,6 +6,7 @@
 #include "Crypto/SecureWipe.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/BrokerGateCalls.h"
+#include "Encoding/DeviceAddresses.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/OwnerRequest.h"
@@ -34,11 +35,14 @@ constexpr Ipc::Window GATE_WINDOW{.callCountMax = Encoding::GATE_MESSAGES_WAITIN
 
 /// How often the clock is looked at when nothing happens, for the time floor and for a wall clock that was moved.
 constexpr std::uint64_t MAINTENANCE_NANOSECONDS = 600 * NANOSECONDS_PER_SECOND;
+/// How often at most the store is given where the devices are (ADR-140).
+constexpr std::uint64_t ADDRESSES_STEP_NANOSECONDS = 60 * NANOSECONDS_PER_SECOND;
 
 } // namespace
 
 Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _runtime, Neighbor& _gate,
-                         std::unique_ptr<LocalIdentity>&& _identity, const std::optional<Encoding::PeerAddress>& _peerAddress) noexcept
+                         std::unique_ptr<LocalIdentity>&& _identity, const std::optional<Encoding::PeerAddress>& _peerAddress,
+                         const Encoding::DeviceAddresses& _addresses) noexcept
   : identity(std::move(_identity)),
     committer(_store, *identity->signer, identity->chains),
     checks(_store, identity->creations, identity->orders),
@@ -67,6 +71,8 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
     pairing(parts),
     backup(parts),
     restoring(parts),
+    recoveryKey(parts),
+    introduction(parts, backup),
     lifts(parts,
           [this](Encoding::SignedRecord&& _event, LiftCarrier::OnDone&& _onDone)
           {
@@ -85,11 +91,23 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
 {
   parts.epochs = &epochs;
   parts.restoring = &restoring;
+  parts.recoveryKey = &recoveryKey;
   // First of all: a store that was started knows of no heir, and would show a removed device's last write as a head.
   // It does not know either which device it is on (ADR-117).
   StateHeirs(parts);
-  door.SetPairingDesk([this](std::span<const std::uint8_t> _body, std::uint64_t, OwnerDoor::OnAnswer&& _onAnswer)
-                      { pairing.Serve(_body, std::move(_onAnswer)); });
+  door.SetPairingDesk(
+    [this](std::span<const std::uint8_t> _body, std::uint64_t, OwnerDoor::OnAnswer&& _onAnswer)
+    {
+      // A device opens a pairing for a join or asks a storage node to store for it, never both at once (ADR-131).
+      introduction.Turn();
+      const auto request = Encoding::ReadPairingRequest(_body);
+      if (request && std::holds_alternative<Encoding::AskOpenPairing>(*request) && introduction.IsUnderWay())
+      {
+        _onAnswer({.outcome = PCode::Outcome::Busy, .detail = 0, .body = {}});
+        return;
+      }
+      pairing.Serve(_body, std::move(_onAnswer));
+    });
   door.SetBackupDesk(
     [this](std::span<const std::uint8_t> _body, std::uint64_t, OwnerDoor::OnAnswer&& _onAnswer)
     {
@@ -100,11 +118,29 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
         restoring.Serve(*request, std::move(_onAnswer));
         return;
       }
+      if (request && RecoveryKey::IsAskedHere(*request))
+      {
+        recoveryKey.Serve(*request, std::move(_onAnswer));
+        return;
+      }
+      if (request && DeviceIntroduction::IsAskedHere(*request))
+      {
+        pairing.Turn();
+        if (std::holds_alternative<Encoding::AskIntroduceNode>(*request) && pairing.IsOpen())
+        {
+          _onAnswer({.outcome = PCode::Outcome::Busy, .detail = 0, .body = {}});
+          return;
+        }
+        introduction.Serve(*request, std::move(_onAnswer));
+        return;
+      }
       backup.Serve(_body, std::move(_onAnswer));
     });
   // What the log was judged to leave out when it was read: a drop that a crash kept from the store.
   DropSpentKeyEvents(parts);
   const std::vector<Crypto::Hash256> peers = identity->PeerDevices();
+  sessions.LoadAddresses(_addresses);
+  sessions.KeepAddressesOf(identity->log.Members());
   sessions.SetPeers(peers);
   for (const Crypto::Hash256& peer : peers)
   {
@@ -173,6 +209,13 @@ void Broker::Service::OnRequest(Session::RequestArrived&& _request) noexcept
   }
   // Only a device asks what follows, and the session has named it by the event that added it.
   const Crypto::Hash256& device = _request.peer.name;
+  if (const auto* told = std::get_if<Encoding::PeerAddresses>(&*request))
+  {
+    // Hints, from a device that is accepted now. What they are worth is the book's to say (BrokerCore/AddressBook.h).
+    sessions.HearAddresses(device, told->addresses);
+    answer(Encoding::PeerAddressesTaken{});
+    return;
+  }
   if (auto* call = std::get_if<Encoding::PeerCall>(&*request))
   {
     receiving.Receive(device, std::move(*call), [answer](Encoding::PeerCallAnswer&& _answer) { answer(std::move(_answer)); });
@@ -285,9 +328,10 @@ void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::str
     }
     return;
   }
-  m_service = std::make_unique<Service>(m_port, *m_store, *m_runtime, *m_gate, std::move(_identity), m_peerAddress);
+  m_service = std::make_unique<Service>(m_port, *m_store, *m_runtime, *m_gate, std::move(_identity), m_peerAddress, m_reader->Addresses());
   // Before anything is served: whether this device came back from a backup, and so only reads.
   m_service->restoring.Start(m_reader->TakeRecoveryNote());
+  m_service->recoveryKey.Start();
   std::vector<Encoding::KnownMachine> machines = m_reader->Machines().machines;
   for (Encoding::KnownMachine& node : m_service->restoring.Nodes())
   {
@@ -404,7 +448,7 @@ void Broker::RefuseWithoutIdentity(Neighbor& _neighbor, const Ipc::CallArrived& 
       }
       else
       {
-        m_joining->joiner.Ask(asked->request, std::move(onAnswer));
+        m_joining->AskToJoin(asked->request, std::move(onAnswer));
       }
       return;
     }
@@ -440,6 +484,7 @@ Platform::NextTurn Broker::EndTurn() noexcept
     }
     m_joining->joiner.Turn();
     m_joining->node.Turn();
+    m_joining->Turn();
     if (m_joining->HasEnded() && !m_store->IsClosed())
     {
       m_exitStatus = EXIT_RENEWED;
@@ -455,8 +500,11 @@ Platform::NextTurn Broker::EndTurn() noexcept
     m_service->pairing.Turn();
     m_service->backup.Turn();
     m_service->restoring.Turn();
+    m_service->recoveryKey.Turn();
+    m_service->introduction.Turn();
     m_service->lifts.Turn();
     Maintain();
+    KeepAddresses();
     m_service->tasks.Turn();
     m_service->committer.Turn();
     m_service->view.Turn();
@@ -720,6 +768,46 @@ void Broker::KeepFloor() noexcept
     });
 }
 
+void Broker::KeepAddresses() noexcept
+{
+  const std::uint64_t now = m_port.MonotonicNanoseconds();
+  Service& service = *m_service;
+  // A device that only reads writes nothing, and what it learns it learns again.
+  if (m_isKeepingAddresses || now < m_nextAddressesNanoseconds || service.identity->isReadOnly || !service.sessions.HasAddressesToKeep())
+  {
+    return;
+  }
+  auto bytes = service.sessions.TakeAddressesToKeep().and_then(
+    [](const Encoding::DeviceAddresses& _kept) -> std::optional<std::vector<std::uint8_t>>
+    {
+      auto written = Encoding::WriteDeviceAddresses(_kept);
+      return written ? std::optional(std::move(*written)) : std::nullopt;
+    });
+  if (!bytes)
+  {
+    return;
+  }
+  // No oftener than this, whatever the others say and wherever they go: each is a write to the store.
+  m_nextAddressesNanoseconds = now + ADDRESSES_STEP_NANOSECONDS;
+  m_isKeepingAddresses = true;
+  service.committer.Commit(
+    [bytes = std::move(*bytes)](const Encoding::ChainPlace&) mutable
+    {
+      CommitPlan plan;
+      plan.entries.emplace_back(Encoding::CommitKeptValue{.owner = Encoding::KeptValueOwner::Broker,
+                                                          .value = {.name = Encoding::KEPT_DEVICE_ADDRESSES, .bytes = std::move(bytes)}});
+      return std::optional(std::move(plan));
+    },
+    [this](CommitEnd&& _end)
+    {
+      m_isKeepingAddresses = false;
+      if (PCode::EffectOf(_end.outcome) != PCode::Effect::Done)
+      {
+        m_service->sessions.KeepAddressesAgain();
+      }
+    });
+}
+
 std::uint64_t Broker::NextWakeNanoseconds() noexcept
 {
   std::uint64_t next = Platform::WAIT_FOREVER;
@@ -730,15 +818,18 @@ std::uint64_t Broker::NextWakeNanoseconds() noexcept
   if (m_service)
   {
     const bool isDue = m_service->committer.IsDue() || m_service->view.IsDue();
-    next =
-      std::min({next, isDue ? 0 : next, m_service->sessions.NextWakeNanoseconds(), m_service->watch.NextWakeNanoseconds(),
-                m_service->pairing.NextWakeNanoseconds(), m_service->lifts.NextWakeNanoseconds(), m_service->backup.NextWakeNanoseconds(),
-                m_service->restoring.NextWakeNanoseconds(), m_service->tasks.NextWakeNanoseconds(), m_nextMaintenanceNanoseconds});
+    next = std::min(
+      {next, isDue ? 0 : next, m_service->sessions.NextWakeNanoseconds(), m_service->watch.NextWakeNanoseconds(),
+       m_service->pairing.NextWakeNanoseconds(), m_service->lifts.NextWakeNanoseconds(), m_service->backup.NextWakeNanoseconds(),
+       m_service->restoring.NextWakeNanoseconds(), m_service->recoveryKey.NextWakeNanoseconds(),
+       m_service->introduction.NextWakeNanoseconds(), m_service->tasks.NextWakeNanoseconds(), m_nextMaintenanceNanoseconds,
+       m_service->sessions.HasAddressesToKeep() && !m_isKeepingAddresses && !m_service->identity->isReadOnly ? m_nextAddressesNanoseconds
+                                                                                                             : UINT64_MAX});
   }
   if (m_joining)
   {
-    next = std::min(
-      {next, m_joining->sessions.NextWakeNanoseconds(), m_joining->joiner.NextWakeNanoseconds(), m_joining->node.NextWakeNanoseconds()});
+    next = std::min({next, m_joining->sessions.NextWakeNanoseconds(), m_joining->joiner.NextWakeNanoseconds(),
+                     m_joining->node.NextWakeNanoseconds(), m_joining->NextWakeNanoseconds()});
   }
   return next;
 }

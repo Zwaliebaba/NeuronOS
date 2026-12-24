@@ -44,6 +44,9 @@
 namespace Neuron::BrokerCore
 {
 
+/// The copies of the recovery key's locks that are read at the backup node (AGENTS.md R16).
+inline constexpr std::size_t RECOVERY_LOCK_ITEMS_MAX = 16;
+
 class Recovering
 {
 public:
@@ -61,6 +64,8 @@ public:
   void Ask(const Encoding::BackupRequest& _request, OnAnswer&& _onAnswer) noexcept;
   /// The store was asked to keep this machine as a device: the broker starts again and reads what is there.
   [[nodiscard]] bool HasEnded() const noexcept;
+  /// A recovery was begun and has not failed. Nothing else that makes this machine a device may begin meanwhile.
+  [[nodiscard]] bool IsUnderWay() const noexcept;
 
 private:
   struct Attempt
@@ -76,12 +81,19 @@ private:
     std::vector<std::vector<Encoding::SignedRecord>> eventsOf; // while reading: what each node gave, in the order of `readers`
     std::unique_ptr<KeyLog> log;                               // judged from `events`
     std::vector<std::uint8_t> addDevice;                       // the event to sign
+    std::vector<Encoding::RecoveryKeyLocks> locks;             // of this identity, as the backup node holds them
+    Encoding::RecoveryKeyLocks locksToKeep;                    // chosen from those once the log is judged
+    bool areLocksCut = false;                                  // more were there than are read or kept
   };
 
   void Begin(const Encoding::AskBeginRecovery& _asked, OnAnswer&& _onAnswer) noexcept;
   void Read(const Encoding::AskReadBackup& _asked, OnAnswer&& _onAnswer) noexcept;
   void ReadLogOf(std::size_t _node) noexcept;
   void Prepare() noexcept;
+  void ReadLocks() noexcept;
+  void ReadLocksOf(std::vector<Crypto::Hash256>&& _names, std::size_t _next) noexcept;
+  void ChooseLocks(const KeyLog& _log) noexcept;
+  [[nodiscard]] std::optional<std::vector<std::uint8_t>> LocksToKeep() const noexcept;
   void Recover(const Encoding::AskRecover& _asked, OnAnswer&& _onAnswer) noexcept;
   void Fail(Encoding::BackupTrouble _trouble, std::string_view _why) noexcept;
   [[nodiscard]] Encoding::RecoveryState State() const noexcept;

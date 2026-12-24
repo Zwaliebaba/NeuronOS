@@ -262,7 +262,8 @@ public:
     Assert::IsTrue(agreement != nullptr);
     link.At(1).Receive(AddressOf(0), HelloDatagrams(*agreement, 1000), link.now);
     const Reply reply = TakeReplies(link.At(1))[1000];
-    std::optional<Session::Agreed> agreed = agreement->TakeReply(reply.message, reply.answererId, DeviceName(1));
+    std::optional<Session::PeerName> another;
+    std::optional<Session::Agreed> agreed = agreement->TakeReply(reply.message, reply.answererId, DeviceName(1), another);
     Assert::IsTrue(agreed.has_value() && agreement->IsOver());
     // The first half of the real one with something else behind it goes through more of the checks than any other forgery.
     Bytes forged = std::move(agreed).value_or(Session::Agreed{}).finish;
@@ -375,7 +376,8 @@ public:
       Assert::IsTrue(agreement != nullptr);
       link.At(1).Receive(AddressOf(2), HelloDatagrams(*agreement, id), link.now);
       const Reply reply = TakeReplies(link.At(1))[id];
-      std::optional<Session::Agreed> agreed = agreement->TakeReply(reply.message, reply.answererId, DeviceName(1));
+      std::optional<Session::PeerName> another;
+      std::optional<Session::Agreed> agreed = agreement->TakeReply(reply.message, reply.answererId, DeviceName(1), another);
       Assert::IsTrue(agreed.has_value());
       Session::Agreed made = std::move(agreed).value_or(Session::Agreed{});
       link.At(1).Receive(AddressOf(2), std::vector<Bytes>{FinishDatagramOf(reply.answererId, made.finish)}, link.now);

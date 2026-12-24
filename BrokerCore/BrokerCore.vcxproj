@@ -152,6 +152,7 @@
     </ClCompile>
     <ClCompile Include="ApprovalRules.cpp" />
     <ClCompile Include="Authority.cpp" />
+    <ClCompile Include="AddressBook.cpp" />
     <ClCompile Include="Adopting.cpp" />
     <ClCompile Include="Backup.cpp" />
     <ClCompile Include="BackupEgress.cpp" />
@@ -169,6 +170,7 @@
     <ClCompile Include="IdentityReader.cpp" />
     <ClCompile Include="IdentityDesk.cpp" />
     <ClCompile Include="IdentityView.cpp" />
+    <ClCompile Include="Introducing.cpp" />
     <ClCompile Include="Joiner.cpp" />
     <ClCompile Include="Joining.cpp" />
     <ClCompile Include="KeyLog.cpp" />
@@ -188,6 +190,7 @@
     <ClCompile Include="PeerSessions.cpp" />
     <ClCompile Include="Recovering.cpp" />
     <ClCompile Include="Restoring.cpp" />
+    <ClCompile Include="RecoveryKey.cpp" />
     <ClCompile Include="RuntimeQuestions.cpp" />
     <ClCompile Include="ServingParts.cpp" />
     <ClCompile Include="SessionProofs.cpp" />
@@ -202,6 +205,7 @@
     <ClCompile Include="VersionCommits.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Introducing.h" />
     <ClInclude Include="Joiner.h" />
     <ClInclude Include="Joining.h" />
     <ClInclude Include="LiftCarrier.h" />
@@ -209,9 +213,11 @@
     <ClInclude Include="PairingDesk.h" />
     <ClInclude Include="Recovering.h" />
     <ClInclude Include="Restoring.h" />
+    <ClInclude Include="RecoveryKey.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="ApprovalRules.h" />
     <ClInclude Include="Authority.h" />
+    <ClInclude Include="AddressBook.h" />
     <ClInclude Include="Adopting.h" />
     <ClInclude Include="Backup.h" />
     <ClInclude Include="BackupEgress.h" />
