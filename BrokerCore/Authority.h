@@ -115,6 +115,9 @@ public:
   /// there never was one for that device, and else says why the last one doesn't count.
   [[nodiscard]] std::expected<Crypto::Hash256, Refusal> FindAgentDelegation(const Crypto::Hash256& _agent,
                                                                             const Crypto::Hash256& _device) const noexcept;
+  /// Whether an agent of a task may work on a device now. Of an agent of another task it says Invalid.
+  [[nodiscard]] std::expected<void, Refusal> CheckAgentOf(const Crypto::Hash256& _agent, const Crypto::Hash256& _task,
+                                                          const Crypto::Hash256& _device) const noexcept;
   /// Whether a delegation that nobody holds yet would count now, on any of the devices it names.
   [[nodiscard]] std::expected<void, Refusal> CheckAgentDelegation(const Encoding::AgentDelegation& _delegation) const noexcept;
   /// What a delegation lets its agent do with an object: nothing with one of another task or of none, with a task's own

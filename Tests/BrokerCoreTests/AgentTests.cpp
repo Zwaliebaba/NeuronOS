@@ -6,9 +6,13 @@
 #include "BrokerCore/Authority.h"
 #include "Encoding/AgentDelegation.h"
 #include "Encoding/AppManifest.h"
+#include "Encoding/Change.h"
 #include "Encoding/Effect.h"
+#include "Encoding/OwnerRequest.h"
+#include "Encoding/RuntimeBrokerCalls.h"
 #include "Tests/BrokerCoreTests/Books.h"
 #include "Tests/BrokerCoreTests/Household.h"
+#include "Tests/BrokerCoreTests/Machine.h"
 #include "Tests/BrokerCoreTests/Office.h"
 
 #include <algorithm>
@@ -159,6 +163,83 @@ struct AgentOffice
 
   Team team;
   Office office;
+};
+
+/// The center's whole broker, with an agent that may write the page and call a tool of its task.
+struct Workshop
+{
+  Workshop()
+  {
+    tool = team.house.Create({.mode = Encoding::MergeMode{},
+                              .objectType = 6,
+                              .owningTask = team.own.task,
+                              .binding = Encoding::ActiveBinding{
+                                .app = Filled(0x50), .component = Filled(0x51), .exportedInterface = Filled(0x52)}});
+    delegated = team.house.Delegated(
+      CENTER, team.own.agent, team.own.task,
+      team.Scope({{.object = team.own.page, .rights = RIGHT_READ | RIGHT_WRITE}, {.object = tool, .rights = RIGHT_INVOKE}}));
+    machine = std::make_unique<Machine>(team.house, std::initializer_list<std::size_t>{CENTER});
+    machine->At(0).store.credentials.push_back(delegated);
+    machine->At(0).store.credentials.push_back(team.house.Hosting(CENTER, tool, CENTER, team.own.task));
+    machine->Start();
+    Assert::IsTrue(machine->RunUntil([this] { return machine->HasSaid("is ready"); }), L"the broker did not start");
+    machine->ReadLogOf(0, team.house.devices[LAPTOP].name);
+  }
+
+  [[nodiscard]] Encoding::Delegation ByDelegation() const
+  {
+    return {.token = Encoding::NameOf(delegated), .hostingDecision = {}};
+  }
+  [[nodiscard]] Encoding::RuntimeToBrokerAnswer Write(const Hash256& _object, std::uint32_t _type = 2)
+  {
+    const auto epoch = machine->Ask(0, Encoding::FindEpoch{.object = _object, .epoch = {}});
+    const auto& found = ResultOf<Encoding::EpochFound>(epoch);
+    return machine->Ask(0, Encoding::CommitVersion{.object = _object,
+                                                   .follows = {_object},
+                                                   .delegation = ByDelegation(),
+                                                   .intent = {},
+                                                   .objectType = _type,
+                                                   .contentVersion = 1,
+                                                   .chunks = {{.address = Filled(1), .epoch = found.epoch, .writer = found.writer}},
+                                                   .served = {},
+                                                   .kept = {}});
+  }
+  [[nodiscard]] Encoding::SendCall Call(const Hash256& _object) const
+  {
+    return {.caller = AgentPrincipal(team.own.agent),
+            .receiver = team.house.devices[CENTER].name,
+            .capability = {.object = _object, .delegation = ByDelegation()},
+            .interfaceHash = Filled(0x52),
+            .operation = 3,
+            .purpose = Encoding::ReadPurpose{},
+            .evidence = Encoding::EvidencePolicy::Yours,
+            .passedHandles = {},
+            .values = {1, 2, 3},
+            .kept = {},
+            .task = team.own.task};
+  }
+  [[nodiscard]] std::size_t FoundCount()
+  {
+    const auto found = machine->Ask(0, Encoding::FindCapabilities{.holder = AgentPrincipal(team.own.agent)});
+    return ResultOf<Encoding::CapabilitiesFound>(found).capabilities.size();
+  }
+  void Stop()
+  {
+    const Encoding::TaskRequest request = Encoding::StopAgent{.agent = team.own.agent};
+    const auto answer = machine->Ask(0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest(
+                                          {.desk = Encoding::OwnerDesk::Tasks, .body = *Encoding::WriteTaskRequest(request)})});
+    Assert::IsTrue(Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer)->outcome == PCode::Outcome::Done);
+  }
+  static void Refuses(const Encoding::RuntimeToBrokerAnswer& _answer, std::uint32_t _detail)
+  {
+    Assert::AreEqual(_detail, _answer.detail);
+    Assert::AreEqual(static_cast<std::uint32_t>(PCode::Outcome::Rejected), static_cast<std::uint32_t>(_answer.outcome));
+  }
+
+  Team team;
+  Hash256 tool{};
+  Credential delegated;
+  std::unique_ptr<Machine> machine;
 };
 
 } // namespace
@@ -483,6 +564,57 @@ public:
     agents.office.Refused(Encoding::DelegateToAgent{.agent = agents.team.own.agent, .scope = agents.team.OwnPage()},
                           DetailOf(ServiceDetail::ViewNotFresh));
     agents.Stop(); // which never waits for one
+  }
+
+  // ── The whole broker ──
+
+  TEST_METHOD(AnAgentWritesAndCallsWithinItsTaskUntilItIsStopped)
+  {
+    Workshop shop;
+    const Team& team = shop.team;
+    Assert::AreEqual(std::size_t{2}, shop.FoundCount());
+    Assert::IsTrue(shop.Write(team.own.page).outcome == PCode::Outcome::Done);
+    const auto written = Encoding::ReadChange(shop.machine->At(0).store.changes.back());
+    Assert::IsTrue(written->delegation == shop.ByDelegation(), L"the change says that it was the agent");
+    const auto called = shop.machine->Ask(0, shop.Call(shop.tool));
+    Assert::IsTrue(called.outcome == PCode::Outcome::Done);
+    Assert::IsTrue(shop.machine->At(0).served.back().caller == AgentPrincipal(team.own.agent), L"the callee is told who calls");
+
+    // What it was not given, what it was given for something else, and a call under another task's name.
+    const std::uint32_t invalid = DetailOf(PCode::Detail::CapabilityInvalid);
+    Workshop::Refuses(shop.Write(team.other.page), invalid);
+    Workshop::Refuses(shop.Write(shop.tool, 6), invalid);
+    Workshop::Refuses(shop.machine->Ask(0, shop.Call(team.own.page)), invalid);
+    Encoding::SendCall mislabeled = shop.Call(shop.tool);
+    mislabeled.task = team.other.task;
+    Workshop::Refuses(shop.machine->Ask(0, mislabeled), DetailOf(ServiceDetail::TaskMismatch));
+    Encoding::SendCall posing = shop.Call(shop.tool);
+    posing.caller = AgentPrincipal(team.other.agent);
+    Workshop::Refuses(shop.machine->Ask(0, posing), invalid);
+
+    shop.Stop();
+    const std::uint32_t revoked = DetailOf(PCode::Detail::CapabilityRevoked);
+    Assert::AreEqual(std::size_t{0}, shop.FoundCount());
+    Assert::IsFalse(shop.machine->At(0).viewsTold.empty(), L"the runtime was not told");
+    Workshop::Refuses(shop.Write(team.own.page), revoked);
+    Workshop::Refuses(shop.machine->Ask(0, shop.Call(shop.tool)), revoked);
+    Assert::IsFalse(shop.machine->At(0).store.isBroken || shop.machine->around.isBroken);
+  }
+
+  TEST_METHOD(NoProgramMakesAnAuditLogOrAnAgentOfNoTask)
+  {
+    Workshop shop;
+    const auto create = [&shop](std::uint32_t _type, const std::optional<Hash256>& _task)
+    {
+      return shop.machine
+        ->Ask(0, Encoding::CommitCreation{
+                   .creation = {.mode = Encoding::MergeMode{}, .objectType = _type, .owningTask = _task, .binding = {}}, .kept = {}});
+    };
+    const std::uint32_t badValue = DetailOf(PCode::Detail::BadValue);
+    Workshop::Refuses(create(Encoding::AUDIT_LOG_OBJECT_TYPE, std::nullopt), badValue);
+    Workshop::Refuses(create(Encoding::AUDIT_LOG_OBJECT_TYPE, shop.team.own.task), badValue);
+    Workshop::Refuses(create(Encoding::AGENT_OBJECT_TYPE, std::nullopt), badValue);
+    Assert::IsTrue(create(Encoding::AGENT_OBJECT_TYPE, shop.team.own.task).outcome == PCode::Outcome::Done);
   }
 
   TEST_METHOD(AnAgentIsAllowedToSpendUntilItIsStopped)

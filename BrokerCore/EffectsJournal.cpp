@@ -133,7 +133,13 @@ std::optional<EffectsJournal::Judged> EffectsJournal::JudgeOrderCaller(const Ask
     return Judged{};
   }
   case Encoding::PrincipalKind::Agent:
-    break; // agents are no principals here yet (P29)
+    // Which agent it is, the device that sent this says, as it says which instance asks. That the agent is one of this
+    // task and may work there, the delegation says, which this device or one before it signed.
+    if (const auto works = identity.authority.CheckAgentOf(caller.name, _asked.task, from); !works)
+    {
+      return works.error() == Refusal::CreationMissing && !_isLast ? std::nullopt : refuse(DetailOf(works.error()));
+    }
+    return Judged{};
   }
   return refuse(DetailOf(PCode::Detail::CapabilityInvalid));
 }
@@ -272,6 +278,21 @@ std::optional<EffectsJournal::Judged> EffectsJournal::Judge(Asked& _asked, bool 
           return refuseFor(Refusal::CreationMissing);
         }
         return creation->owningTask == _asked.task ? std::optional(Judged{}) : refuse(DetailOf(ServiceDetail::TaskMismatch));
+      }
+      if (approval->who.kind == Encoding::PrincipalKind::Agent)
+      {
+        // It need not be delegated to yet. Without that it asks for nothing.
+        const Encoding::CreateObject* agent = identity.creations.Find(approval->who.name);
+        if (agent == nullptr)
+        {
+          return refuseFor(Refusal::CreationMissing);
+        }
+        if (agent->objectType != Encoding::AGENT_OBJECT_TYPE || agent->owningTask != _asked.task)
+        {
+          return refuse(DetailOf(ServiceDetail::TaskMismatch));
+        }
+        return identity.credentials.IsAgentStopped(approval->who.name) ? refuse(DetailOf(ServiceDetail::AgentStopped))
+                                                                       : std::optional(Judged{});
       }
       const Encoding::AddDevice* approved =
         approval->who.kind == Encoding::PrincipalKind::Device ? identity.log.FindDevice(approval->who.name) : nullptr;

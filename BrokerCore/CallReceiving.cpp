@@ -169,16 +169,16 @@ std::expected<void, Refusal> CallReceiving::Judge(Received& _received) const noe
   const Encoding::MachineRoute& route = _received.call.route;
   const Crypto::Hash256& object = route.capability.object;
 
-  // Who calls: whoever holds the token, and where there is none the device itself.
+  // Who calls: whoever holds the token or is the agent, and where there is none the device itself.
   Encoding::Principal caller{.kind = Encoding::PrincipalKind::Device, .name = route.signer.device};
   if (route.capability.delegation)
   {
-    const Encoding::Token* token = identity.credentials.FindToken(route.capability.delegation->token);
-    if (token == nullptr)
+    const auto holder = identity.authority.HolderOf(*route.capability.delegation);
+    if (!holder)
     {
       return std::unexpected(Refusal::NotHeld);
     }
-    caller = token->holder;
+    caller = *holder;
   }
   auto granted = identity.authority.FindGrant(caller, route.signer.device, route.capability);
   if (!granted)

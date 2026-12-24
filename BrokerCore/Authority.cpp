@@ -319,6 +319,17 @@ std::expected<Crypto::Hash256, Refusal> Authority::FindAgentDelegation(const Cry
   return longest ? std::expected<Crypto::Hash256, Refusal>(*longest) : Refuse(refusal);
 }
 
+std::expected<void, Refusal> Authority::CheckAgentOf(const Crypto::Hash256& _agent, const Crypto::Hash256& _task,
+                                                     const Crypto::Hash256& _device) const noexcept
+{
+  const auto found = FindAgentDelegation(_agent, _device);
+  if (!found)
+  {
+    return Refuse(found.error());
+  }
+  return m_credentials.FindAgentDelegation(*found)->task == _task ? std::expected<void, Refusal>{} : Refuse(Refusal::Invalid);
+}
+
 std::expected<void, Refusal> Authority::CheckAgentDelegation(const Encoding::AgentDelegation& _delegation) const noexcept
 {
   return JudgeAgentDelegation(_delegation, Basis::Now);

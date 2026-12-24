@@ -50,7 +50,8 @@ std::optional<std::expected<void, std::uint32_t>> VersionCommits::Judge(const En
   {
     return _isLast ? std::optional(refuse(DetailOf(Encoding::ServiceDetail::NotHere))) : std::nullopt;
   }
-  if (object->objectType != _version.objectType)
+  // The audit log is the broker's own, so that no program of this device can say something else in it (ADR-091).
+  if (object->objectType != _version.objectType || object->objectType == Encoding::AUDIT_LOG_OBJECT_TYPE)
   {
     return refuse(DetailOf(PCode::Detail::BadValue));
   }
@@ -59,17 +60,17 @@ std::optional<std::expected<void, std::uint32_t>> VersionCommits::Judge(const En
     return refuse(DetailOf(Encoding::ServiceDetail::NotDecidedHere));
   }
 
-  // Whoever writes needs the right to: an active object by the token it holds, and this device by its own authority,
+  // Whoever writes needs the right to: an active object by the token it holds, an agent by its delegation, and this device by its own authority,
   // which on a node covers what is hosted there and nothing else.
   Encoding::Principal writer{.kind = Encoding::PrincipalKind::Device, .name = self};
   if (_version.delegation)
   {
-    const Encoding::Token* token = identity.credentials.FindToken(_version.delegation->token);
-    if (token == nullptr)
+    const auto holder = identity.authority.HolderOf(*_version.delegation);
+    if (!holder)
     {
       return refuse(DetailOf(PCode::Detail::CapabilityInvalid));
     }
-    writer = token->holder;
+    writer = *holder;
   }
   const auto granted = identity.authority.FindGrant(writer, self, {.object = _version.object, .delegation = _version.delegation});
   if (!granted)

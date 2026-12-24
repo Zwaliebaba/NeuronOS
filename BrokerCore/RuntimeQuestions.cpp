@@ -118,6 +118,16 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindCapa
     {
       LocalIdentity& identity = m_parts.identity;
       Encoding::CapabilitiesFound found{.view = m_parts.view.Number(), .capabilities = {}};
+      if (holder.kind == PrincipalKind::Agent)
+      {
+        const bool isWhole = FindOfAgent(holder, found.capabilities);
+        if (!isWhole && !_isLast)
+        {
+          return CheckStep::NeedsCreations;
+        }
+        Say(_call, {.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(found)});
+        return CheckStep::Done;
+      }
       const bool isObject = holder.kind == PrincipalKind::ActiveObject;
       const auto hosting = isObject ? identity.authority.FindHosting(holder.name, identity.Self())
                                     : std::expected<Crypto::Hash256, Refusal>(Crypto::Hash256{});
@@ -154,6 +164,30 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindCapa
       Say(_call, {.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(found)});
       return CheckStep::Done;
     });
+}
+
+bool RuntimeQuestions::FindOfAgent(const Encoding::Principal& _agent, std::vector<Encoding::GrantedCapability>& _outFound) const noexcept
+{
+  const LocalIdentity& identity = m_parts.identity;
+  _outFound.clear();
+  const auto delegation = identity.authority.FindAgentDelegation(_agent.name, identity.Self());
+  if (!delegation)
+  {
+    return delegation.error() != Refusal::CreationMissing;
+  }
+  // No more than AGENT_GRANTS_MAX, which an answer has room for.
+  bool isWhole = true;
+  for (const Encoding::AgentGrant& grant : identity.credentials.FindAgentDelegation(*delegation)->scope.grants)
+  {
+    const auto granted = identity.authority.FindGrant(
+      _agent, identity.Self(), {.object = grant.object, .delegation = Encoding::Delegation{.token = *delegation, .hostingDecision = {}}});
+    isWhole = isWhole && (granted || granted.error() != Refusal::CreationMissing);
+    if (granted)
+    {
+      _outFound.push_back(*granted);
+    }
+  }
+  return isWhole;
 }
 
 void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::CheckCapability& _question) noexcept

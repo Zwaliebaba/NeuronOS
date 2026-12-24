@@ -3,6 +3,7 @@
 #include "BrokerCore/ObjectCreations.h"
 
 #include "Crypto/HashKind.h"
+#include "Encoding/AgentDelegation.h"
 #include "Encoding/Change.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/SigningChain.h"
@@ -41,7 +42,9 @@ std::optional<std::expected<void, std::uint32_t>> ObjectCreations::Judge(const E
   {
     return refuse(DetailOf(PCode::Detail::CapabilityInvalid));
   }
-  if (_creation.binding)
+  // What an agent is, it is for its task, and a log is the broker's own (ADR-090, ADR-091).
+  const bool isStrayAgent = _creation.objectType == Encoding::AGENT_OBJECT_TYPE && !_creation.owningTask;
+  if (_creation.binding || isStrayAgent || _creation.objectType == Encoding::AUDIT_LOG_OBJECT_TYPE)
   {
     return refuse(DetailOf(PCode::Detail::BadValue));
   }

@@ -112,6 +112,17 @@ std::optional<std::expected<void, std::uint32_t>> CallSending::JudgeLabel(const 
     }
     label = caller->owningTask;
   }
+  if (_asked.caller.kind == Encoding::PrincipalKind::Agent)
+  {
+    // Its grant was found by the delegation the call names, so that says which task the agent is of.
+    const Encoding::AgentDelegation* delegation =
+      _asked.capability.delegation ? m_parts.identity.credentials.FindAgentDelegation(_asked.capability.delegation->token) : nullptr;
+    if (delegation == nullptr || (label && delegation->task != label))
+    {
+      return std::expected<void, std::uint32_t>(std::unexpected(DetailOf(Encoding::ServiceDetail::TaskMismatch)));
+    }
+    label = delegation->task;
+  }
   if (!label)
   {
     return std::expected<void, std::uint32_t>{}; // the device's own call, or an object's that is in no task
@@ -228,6 +239,13 @@ std::optional<std::expected<void, std::uint32_t>> CallSending::JudgeTaskCall(con
     if (const auto hosting = identity.authority.FindHosting(_asked.caller.name, self); !hosting)
     {
       return refuseFor(hosting.error());
+    }
+  }
+  else if (_asked.caller.kind == Encoding::PrincipalKind::Agent)
+  {
+    if (const auto works = identity.authority.CheckAgentOf(_asked.caller.name, task, self); !works)
+    {
+      return refuseFor(works.error());
     }
   }
   else if (_asked.caller != own)

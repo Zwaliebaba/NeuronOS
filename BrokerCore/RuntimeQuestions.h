@@ -9,6 +9,7 @@
 #include "Ipc/CallEvent.h"
 
 #include <cstdint>
+#include <vector>
 
 namespace Neuron::BrokerCore
 {
@@ -26,6 +27,8 @@ public:
   void Serve(Ipc::IncomingCallId _call, const Encoding::AwaitDevice& _question, std::uint64_t _deadlineNanoseconds) noexcept;
 
 private:
+  /// What an agent may do on this device now, in the order of the objects. False while a creation is missing.
+  [[nodiscard]] bool FindOfAgent(const Encoding::Principal& _agent, std::vector<Encoding::GrantedCapability>& _outFound) const noexcept;
   void Say(Ipc::IncomingCallId _call, Encoding::RuntimeToBrokerAnswer&& _answer) noexcept;
   void Reject(Ipc::IncomingCallId _call, std::uint32_t _detail) noexcept;
 
