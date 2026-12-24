@@ -190,11 +190,30 @@ struct ContinueFromBackupWish
   bool operator==(const ContinueFromBackupWish&) const = default;
 };
 
+// The recovery key, each asked again as a question.
+
+struct OpenRecoveryKeyWish
+{
+  Crypto::Hash256 rootKey{};
+  bool operator==(const OpenRecoveryKeyWish&) const = default;
+};
+struct LockRecoveryKeyWish
+{
+  Crypto::Hash256 rootKey{};
+  bool operator==(const LockRecoveryKeyWish&) const = default;
+};
+/// At once: it takes nothing away that a root key doesn't give back.
+struct CloseRecoveryKeyWish
+{
+  bool operator==(const CloseRecoveryKeyWish&) const = default;
+};
+
 using WorkspaceWish =
   std::variant<CreateTaskWish, SetGoalWish, FinishWish, GiveNameWish, ClearNameWish, MarkSensitiveWish, HostWish, StopHostingWish,
                SuspendWish, LiftWish, RemoveWish, BackUpNowWish, ForgetNodeWish, IntroduceNodeWish, ConfirmNodeWish, StopAddingWish,
                OpenServingWish, TypeDeviceCodeWish, GiveRoomWish, EndServingWish, StopServingWish, JoinWish, ConfirmJoinWish,
-               StopJoiningWish, MakeNewKeysWish, OpenPairingWish, TypeJoinCodeWish, AddDeviceWish, EndPairingWish, ContinueFromBackupWish>;
+               StopJoiningWish, MakeNewKeysWish, OpenPairingWish, TypeJoinCodeWish, AddDeviceWish, EndPairingWish, ContinueFromBackupWish,
+               OpenRecoveryKeyWish, LockRecoveryKeyWish, CloseRecoveryKeyWish>;
 
 struct WorkspacePicture
 {
@@ -237,6 +256,7 @@ private:
     Backup, // of this device
     AddNode,
     AddDevice,
+    RecoveryKey,
     Restore, // of this device from a backup
     Machine  // the only one where this machine is no device
   };
@@ -264,6 +284,7 @@ private:
   [[nodiscard]] std::int32_t DrawJoining(ListMaker& _maker, const ShownMachine& _machine, std::int32_t _y, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawAddDevice(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] static std::int32_t DrawRestore(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
+  [[nodiscard]] static std::int32_t DrawRecoveryKey(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   /// A field with its hint, and the first line below it.
   [[nodiscard]] std::int32_t DrawField(ListMaker& _maker, Control _control, std::string_view _hint, std::int32_t _y,
                                        std::int32_t _width) noexcept;

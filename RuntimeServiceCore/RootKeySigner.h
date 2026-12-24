@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Crypto/Hash256.h"
+#include "Encoding/RecoveryKeyLocks.h"
 
 #include <cstdint>
 #include <optional>
@@ -13,6 +14,14 @@
 
 namespace Neuron::RuntimeServiceCore
 {
+
+/// What opens or makes one lock of the recovery key (Encoding/RecoveryKeyLocks.h). Whoever takes it wipes the secret.
+struct LockSecret
+{
+  Crypto::Hash256 salt{};
+  Encoding::LockSecretKind kind = Encoding::LockSecretKind::SecurityKeyAfterPin;
+  std::vector<std::uint8_t> secret; // LOCK_SECRET_BYTES
+};
 
 class RootKeySigner
 {
@@ -26,6 +35,12 @@ public:
   /// A SignatureRecord over `_subject`, or nothing.
   [[nodiscard]] virtual std::optional<std::vector<std::uint8_t>> Sign(const Crypto::Hash256& _rootKey,
                                                                       const Crypto::Hash256& _subject) noexcept = 0;
+
+  /// The secret of that root key for a lock with this salt, or nothing. A security key gives it only after its PIN, and
+  /// is never given the salt itself but a hash that also names the identity and the recovery key (ADR-136; P36).
+  [[nodiscard]] virtual std::optional<LockSecret> SecretOfLock(const Crypto::Hash256& _rootKey, const Crypto::Hash256& _salt) noexcept = 0;
+  /// The same for a lock that is to be made, with a salt from the platform's generator that no lock had before.
+  [[nodiscard]] virtual std::optional<LockSecret> SecretForNewLock(const Crypto::Hash256& _rootKey) noexcept = 0;
 };
 
 } // namespace Neuron::RuntimeServiceCore

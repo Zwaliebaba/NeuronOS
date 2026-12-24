@@ -180,6 +180,20 @@ order.
   first choice would be the one that may do the most.
 - **What can't be stopped has no button for it.** Once the second number was right, the new machine only waits.
 
+### The recovery key
+
+*Added by package P50.* A home device has a page for the recovery key ([ADR-136](ADR-136-the-locked-recovery-key.md),
+[ADR-137](ADR-137-locks-that-the-backup-proves.md)). For each root key that counts it says whether there is a lock, and
+warns where there is none: with that key alone, your work can't be opened after every device is lost.
+
+- **Opening it and locking it are questions**, each with the root key that is taken. The device that opens it then opens
+  what was meant for the lost ones, for an hour at most, and the page counts what it still can't open.
+- **A lock that another device brought isn't called good.** Nobody signs a lock, so whether it opens shows only here, when
+  it is opened. Where more than one stands for a root key, they are tried one after another.
+- **The secret of a lock comes from what signs with a root key** (`RootKeySigner`), which also draws the salt of a new one.
+  The runtime wipes its copy once it was sent. In the product nothing gives one yet (P36). With test keys the page says
+  that the lock is a stand-in and protects nothing.
+
 ### A device that came back from a backup
 
 *Added by package P50.* While it only reads ([ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md), "Coming back"), its page is the

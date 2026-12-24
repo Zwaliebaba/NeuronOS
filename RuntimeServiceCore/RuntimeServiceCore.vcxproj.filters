@@ -14,6 +14,7 @@
     <ClCompile Include="DeviceAdding.cpp" />
     <ClCompile Include="MachineDesk.cpp" />
     <ClCompile Include="ObjectReader.cpp" />
+    <ClCompile Include="RecoveryKeyDesk.cpp" />
     <ClCompile Include="RuntimeCore.cpp" />
     <ClCompile Include="RuntimeProgram.cpp" />
     <ClCompile Include="RuntimeRecords.cpp" />
@@ -33,6 +34,7 @@
     <ClInclude Include="DeviceAdding.h" />
     <ClInclude Include="MachineDesk.h" />
     <ClInclude Include="ObjectReader.h" />
+    <ClInclude Include="RecoveryKeyDesk.h" />
     <ClInclude Include="RootKeySigner.h" />
     <ClInclude Include="RuntimeCore.h" />
     <ClInclude Include="RuntimeProgram.h" />

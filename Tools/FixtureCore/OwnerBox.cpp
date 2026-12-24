@@ -8,6 +8,7 @@
 #include "Platform/Event.h"
 
 #include <algorithm>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -193,6 +194,27 @@ std::optional<std::vector<std::uint8_t>> FixtureRootKeys::Sign(const Crypto::Has
     }
   }
   return std::nullopt;
+}
+
+std::optional<RuntimeServiceCore::LockSecret> FixtureRootKeys::SecretOfLock(const Crypto::Hash256& _rootKey,
+                                                                            const Crypto::Hash256& _salt) noexcept
+{
+  for (const FixtureRootKey key : {FixtureRootKey::One, FixtureRootKey::Two})
+  {
+    if (RootKeyName(m_seed, key) == _rootKey)
+    {
+      const Crypto::Hash256 secret =
+        FixtureSecret(m_seed, key == FixtureRootKey::One ? LOCK_SECRET_OF_ROOT_KEY_ONE : LOCK_SECRET_OF_ROOT_KEY_TWO);
+      return RuntimeServiceCore::LockSecret{
+        .salt = _salt, .kind = Encoding::LockSecretKind::StandIn, .secret = {secret.begin(), secret.end()}};
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<RuntimeServiceCore::LockSecret> FixtureRootKeys::SecretForNewLock(const Crypto::Hash256& _rootKey) noexcept
+{
+  return SecretOfLock(_rootKey, FixtureSecret(m_seed, "recovery key lock salt, made at a screen " + std::to_string(++m_madeCount)));
 }
 
 std::expected<std::vector<std::uint8_t>, FixtureFault> SignNameWithRootKey(FixtureSeed _seed, FixtureRootKey _key,
