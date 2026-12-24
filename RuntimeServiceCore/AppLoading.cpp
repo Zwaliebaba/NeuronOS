@@ -2,12 +2,9 @@
 #include "pch.h"
 #include "RuntimeServiceCore/AppLoading.h"
 #include "Crypto/HashKind.h"
-#include "Encoding/Change.h"
 #include "Encoding/RuntimeInstanceCalls.h"
 #include "PCode/ComponentFile.h"
 #include "RuntimeServiceCore/AppLinks.h"
-#include "Crypto/SecureWipe.h"
-#include "RuntimeServiceCore/ContentSeal.h"
 
 #include <algorithm>
 #include <utility>
@@ -15,29 +12,13 @@
 namespace Neuron::RuntimeServiceCore
 {
 
-namespace
-{
-
-template <class Results, class Answer>
-[[nodiscard]] std::optional<Results> DoneResultsOf(std::expected<Answer, Encoding::EncodingFault> _answer) noexcept
-{
-  if (!_answer || _answer->outcome != PCode::Outcome::Done || !_answer->results)
-  {
-    return std::nullopt;
-  }
-  Results* const results = std::get_if<Results>(&*_answer->results);
-  return results == nullptr ? std::nullopt : std::optional<Results>(std::move(*results));
-}
-
-} // namespace
-
 AppLoading::AppLoading(const Crypto::Hash256& _app, const Crypto::Hash256& _component, std::vector<PCode::InterfaceShape> _known,
                        EpochKeys& _keys, LoadUntil _until) noexcept
-  : m_app(_app),
-    m_component(_component),
+  : m_component(_component),
     m_known(std::move(_known)),
     m_until(_until),
-    m_keys(&_keys)
+    m_history(_app),
+    m_chunks(_app, _keys)
 {
 }
 
@@ -64,33 +45,12 @@ std::optional<AppAsk> AppLoading::Next() noexcept
     return std::nullopt;
   }
   m_isWaiting = true;
-  const auto readChunk = [this](std::size_t _index)
+  if (m_step == Step::History)
   {
-    m_asked = m_versions[m_line.back()].chunks[_index];
-    m_isKeyAsked = m_keys->Find(m_asked.epoch) == nullptr;
-    if (m_isKeyAsked)
-    {
-      return AppAsk{Encoding::RuntimeToBroker{Encoding::FindEpoch{.object = m_app, .epoch = m_asked.epoch}}};
-    }
-    return AppAsk{
-      Encoding::RuntimeToStore{Encoding::ReadItem{.kind = Encoding::StoredItemKind::Chunk, .name = m_asked.address, .object = m_app}}};
-  };
-  switch (m_step)
-  {
-  case Step::Creation:
-    return AppAsk{Encoding::RuntimeToStore{Encoding::ReadObject{.object = m_app}}};
-  case Step::Changes:
-    return AppAsk{Encoding::RuntimeToStore{Encoding::ReadChanges{.object = m_app, .start = m_versions.size()}}};
-  case Step::Verdicts:
-    return AppAsk{Encoding::RuntimeToBroker{Encoding::JudgeChanges{.changes = m_toJudge}}};
-  case Step::Publication:
-    return readChunk(0);
-  case Step::Builds:
-    return readChunk(m_wanted[m_loaded.files.size() - 1].firstChunk + m_nextPiece);
-  case Step::Ended:
-    break;
+    return m_history.Next();
   }
-  return std::nullopt;
+  const std::size_t chunk = m_step == Step::Publication ? 0 : m_wanted[m_loaded.files.size() - 1].firstChunk + m_nextPiece;
+  return m_chunks.AskFor(m_history.Versions()[m_line.back()].chunks[chunk]);
 }
 
 void AppLoading::TakeEnd() noexcept
@@ -102,170 +62,37 @@ void AppLoading::TakeEnd() noexcept
 void AppLoading::Take(std::span<const std::uint8_t> _record) noexcept
 {
   m_isWaiting = false;
-  switch (m_step)
+  if (m_step == Step::History)
   {
-  case Step::Creation:
-    TakeCreation(_record);
-    return;
-  case Step::Changes:
-    TakeChanges(_record);
-    return;
-  case Step::Verdicts:
-    TakeVerdicts(_record);
-    return;
-  case Step::Publication:
-  case Step::Builds:
-  {
-    if (m_isKeyAsked)
+    m_history.Take(_record);
+    if (m_history.Refusal())
     {
-      auto answer = Encoding::ReadRuntimeToBrokerAnswer(_record);
-      auto* const epoch = answer && answer->outcome == PCode::Outcome::Done && answer->results
-                            ? std::get_if<Encoding::EpochFound>(&*answer->results)
-                            : nullptr;
-      if (epoch != nullptr && epoch->epoch == m_asked.epoch)
-      {
-        m_keys->Keep(epoch->epoch, epoch->key);
-      }
-      else
-      {
-        // This device was not given the key, or nobody who has it can be reached now.
-        Refuse(PCode::Outcome::NotAvailableOffline);
-      }
-      if (epoch != nullptr)
-      {
-        Crypto::SecureWipeObject(epoch->key);
-      }
-      return;
+      Refuse(m_history.Refusal()->outcome, m_history.Refusal()->detail);
     }
-    const auto item = DoneResultsOf<Encoding::ItemRead>(Encoding::ReadRuntimeToStoreAnswer(_record));
-    if (item != std::nullopt && Crypto::HashOf(Crypto::HashKind::Chunk, item->bytes) != m_asked.address)
+    else if (m_history.HasEnded())
     {
-      Refuse(PCode::Outcome::Rejected, PCode::Detail::NotPublished);
-      return;
-    }
-    const EpochKey* const key = m_keys->Find(m_asked.epoch);
-    const auto content =
-      item != std::nullopt && key != nullptr ? OpenContent(*key, m_asked.epoch, m_asked.writer, item->bytes) : std::nullopt;
-    if (!content)
-    {
-      // The version is known here and its content is not, or not readable yet.
-      Refuse(PCode::Outcome::NotAvailableOffline);
-    }
-    else if (m_step == Step::Publication)
-    {
-      TakePublication(*content);
-    }
-    else
-    {
-      TakePiece(*content);
+      m_line = VersionsInLine(m_history.Places());
+      NextVersion();
     }
     return;
   }
-  case Step::Ended:
+  if (m_step == Step::Ended)
+  {
     return;
   }
-}
-
-void AppLoading::TakeCreation(std::span<const std::uint8_t> _record) noexcept
-{
-  const auto answer = Encoding::ReadRuntimeToStoreAnswer(_record);
-  const auto read = DoneResultsOf<Encoding::ObjectRead>(answer);
-  if (read == std::nullopt)
+  const auto content = m_chunks.Take(_record);
+  if (!content)
   {
-    Refuse(answer ? PCode::Outcome::NotAvailableOffline : PCode::Outcome::Busy);
-    return;
+    Refuse(content.error().outcome, content.error().detail);
   }
-  const auto creation = Encoding::ReadChange(read->creation);
-  const auto* created = creation ? std::get_if<Encoding::CreateObject>(&creation->body) : nullptr;
-  if (created == nullptr || Crypto::HashOf(Crypto::HashKind::Change, read->creation) != m_app ||
-      created->objectType != Encoding::APP_OBJECT_TYPE || created->binding || read->changeCount == 0 ||
-      read->changeCount > APP_VERSIONS_MAX)
+  else if (*content && m_step == Step::Publication)
   {
-    Refuse(PCode::Outcome::Rejected, PCode::Detail::NotPublished);
-    return;
+    TakePublication(**content);
   }
-  m_changeCount = read->changeCount;
-  m_step = Step::Changes;
-}
-
-void AppLoading::TakeChanges(std::span<const std::uint8_t> _record) noexcept
-{
-  const auto changes = DoneResultsOf<Encoding::ChangesRead>(Encoding::ReadRuntimeToStoreAnswer(_record));
-  if (changes == std::nullopt || changes->versions.empty())
+  else if (*content)
   {
-    Refuse(PCode::Outcome::Busy);
-    return;
+    TakePiece(**content);
   }
-  m_toJudge.clear();
-  for (const Encoding::StoredVersion& stored : changes->versions)
-  {
-    if (m_versions.size() == m_changeCount)
-    {
-      break; // it came after this began, and is for the next activation
-    }
-    Version version;
-    version.place.change = Crypto::HashOf(Crypto::HashKind::Change, stored.change);
-    if (const auto change = Encoding::ReadChange(stored.change))
-    {
-      if (const auto* write = std::get_if<Encoding::WriteObject>(&change->body); write != nullptr && write->object == m_app)
-      {
-        version.isOfThisApp = true;
-        version.isAsSigned = Crypto::HashOf(Crypto::HashKind::Manifest, stored.manifest) == write->manifest;
-        for (const Crypto::Hash256& followed : write->follows)
-        {
-          // One that is not among them is the creation.
-          if (const auto place = m_places.find(followed); place != m_places.end())
-          {
-            version.place.follows.push_back(place->second);
-          }
-        }
-      }
-    }
-    if (auto manifest = Encoding::ReadManifest(stored.manifest))
-    {
-      version.contentVersion = manifest->contentVersion;
-      version.chunks = std::move(manifest->chunks);
-    }
-    m_places.emplace(version.place.change, m_versions.size());
-    m_versions.push_back(std::move(version));
-    m_toJudge.push_back(stored.change);
-  }
-  m_step = Step::Verdicts;
-}
-
-void AppLoading::TakeVerdicts(std::span<const std::uint8_t> _record) noexcept
-{
-  const auto judged = DoneResultsOf<Encoding::ChangesJudged>(Encoding::ReadRuntimeToBrokerAnswer(_record));
-  if (judged == std::nullopt || judged->verdicts.size() != m_toJudge.size())
-  {
-    Refuse(PCode::Outcome::Busy);
-    return;
-  }
-  const std::size_t first = m_versions.size() - m_toJudge.size();
-  for (std::size_t index = 0; index < judged->verdicts.size(); ++index)
-  {
-    Version& version = m_versions[first + index];
-    if (!version.isOfThisApp)
-    {
-      continue;
-    }
-    version.place.isAdmitted = judged->verdicts[index] == Encoding::ChangeVerdict::Admitted;
-    m_isUndecided = m_isUndecided || judged->verdicts[index] == Encoding::ChangeVerdict::NotYet;
-  }
-  m_toJudge.clear();
-  if (m_versions.size() < m_changeCount)
-  {
-    m_step = Step::Changes;
-    return;
-  }
-  std::vector<AppVersion> places;
-  places.reserve(m_versions.size());
-  for (const Version& version : m_versions)
-  {
-    places.push_back(version.place);
-  }
-  m_line = VersionsInLine(places);
-  NextVersion();
 }
 
 void AppLoading::NextVersion() noexcept
@@ -273,11 +100,11 @@ void AppLoading::NextVersion() noexcept
   if (m_line.empty())
   {
     // Where one was passed over that this device can't judge yet, it may be the one.
-    Refuse(m_isUndecided ? PCode::Outcome::NotAvailableOffline : PCode::Outcome::Rejected,
-           m_isUndecided ? PCode::Detail::None : PCode::Detail::NotPublished);
+    Refuse(m_history.IsUndecided() ? PCode::Outcome::NotAvailableOffline : PCode::Outcome::Rejected,
+           m_history.IsUndecided() ? PCode::Detail::None : PCode::Detail::NotPublished);
     return;
   }
-  const Version& version = m_versions[m_line.back()];
+  const StoredAppVersion& version = m_history.Versions()[m_line.back()];
   if (!version.isAsSigned)
   {
     Refuse(PCode::Outcome::Rejected, PCode::Detail::NotPublished);
@@ -298,7 +125,7 @@ void AppLoading::NextVersion() noexcept
 
 void AppLoading::TakePublication(std::span<const std::uint8_t> _content) noexcept
 {
-  auto publication = AppPackage::ReadPublication(_content, m_versions[m_line.back()].chunks.size());
+  auto publication = AppPackage::ReadPublication(_content, m_history.Versions()[m_line.back()].chunks.size());
   if (!publication)
   {
     // The newest one that can't be read stops the app. Going back to an older one without a word would hide it.

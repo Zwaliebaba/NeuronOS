@@ -72,13 +72,7 @@ std::expected<std::vector<std::uint8_t>, PublicationFault> WritePackage(const En
   {
     return std::unexpected(chunks.error());
   }
-  std::vector<std::uint8_t> bytes(PACKAGE_HEADER_BYTES);
-  CoreLibrary::StoreLe32(bytes.data(), PACKAGE_MARK);
-  CoreLibrary::StoreLe32(bytes.data() + 4, static_cast<std::uint32_t>(chunks->front().size()));
-  for (const std::vector<std::uint8_t>& chunk : *chunks)
-  {
-    bytes.insert(bytes.end(), chunk.begin(), chunk.end());
-  }
+  std::vector<std::uint8_t> bytes = PackageOf(*chunks);
   if (bytes.size() > PACKAGE_BYTES_MAX)
   {
     return std::unexpected(PublicationFault::Unreadable);
@@ -86,13 +80,24 @@ std::expected<std::vector<std::uint8_t>, PublicationFault> WritePackage(const En
   return bytes;
 }
 
-std::vector<std::vector<std::uint8_t>> ChunksOf(const Package& _package) noexcept
+std::vector<std::uint8_t> PackageOf(std::span<const std::vector<std::uint8_t>> _chunks) noexcept
 {
-  std::vector<std::vector<std::uint8_t>> chunks;
-  chunks.emplace_back(_package.publication.begin(), _package.publication.end());
+  std::vector<std::uint8_t> bytes(PACKAGE_HEADER_BYTES);
+  CoreLibrary::StoreLe32(bytes.data(), PACKAGE_MARK);
+  CoreLibrary::StoreLe32(bytes.data() + 4, _chunks.empty() ? 0 : static_cast<std::uint32_t>(_chunks.front().size()));
+  for (const std::vector<std::uint8_t>& chunk : _chunks)
+  {
+    bytes.insert(bytes.end(), chunk.begin(), chunk.end());
+  }
+  return bytes;
+}
+
+std::vector<std::span<const std::uint8_t>> ChunksOf(const Package& _package) noexcept
+{
+  std::vector<std::span<const std::uint8_t>> chunks{_package.publication};
   for (const std::span<const std::uint8_t> build : _package.builds)
   {
-    AppendPieces(build, chunks);
+    std::ranges::copy(PiecesOf(build), std::back_inserter(chunks));
   }
   return chunks;
 }

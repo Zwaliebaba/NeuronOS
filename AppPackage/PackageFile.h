@@ -45,8 +45,11 @@ struct Package
 WritePackage(const Encoding::AppManifest& _manifest, const std::optional<Encoding::PublisherSignature>& _publisher,
              std::span<const std::span<const std::uint8_t>> _builds) noexcept;
 
-/// The content of each chunk of the version that publishes a package.
-[[nodiscard]] std::vector<std::vector<std::uint8_t>> ChunksOf(const Package& _package) noexcept;
+/// The content of each chunk of the version that publishes a package, as they stand in it.
+[[nodiscard]] std::vector<std::span<const std::uint8_t>> ChunksOf(const Package& _package) noexcept;
+
+/// The bytes of the package that has these for its chunks, so that a version that was published can be offered again.
+[[nodiscard]] std::vector<std::uint8_t> PackageOf(std::span<const std::vector<std::uint8_t>> _chunks) noexcept;
 
 /// What whoever handed it in is told of it.
 [[nodiscard]] DoorWord WordOf(PublicationFault _fault) noexcept;

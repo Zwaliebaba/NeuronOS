@@ -25,6 +25,7 @@
 #include "RuntimeServiceCore/DeviceAdding.h"
 #include "RuntimeServiceCore/MachineDesk.h"
 #include "RuntimeServiceCore/ObjectReader.h"
+#include "RuntimeServiceCore/PackageDesk.h"
 #include "RuntimeServiceCore/PlacementKnowledge.h"
 #include "RuntimeServiceCore/RootKeySigner.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
@@ -79,6 +80,21 @@ public:
   void OnViewEnded(const ViewEnded& _ended) noexcept;
   /// What the core is to do with the view of an app, in order. Taken once, after TakeOutputs.
   [[nodiscard]] std::vector<ViewCommand> TakeViewCommands() noexcept;
+
+  // ── Bringing in an app (PackageDesk.h) ──
+
+  void BringInApp(const Crypto::Hash256& _task, const Moment& _now) noexcept;
+  void DropPackage(const Moment& _now) noexcept;
+  void PickAppOfPackage(const std::optional<Crypto::Hash256>& _app, const Moment& _now) noexcept;
+  void ApprovePackage(const Views::PackageFacts& _asked, const Moment& _now) noexcept;
+  void OfferVersion(const Crypto::Hash256& _app, const Crypto::Hash256& _change, const Crypto::Hash256& _task, const Moment& _now) noexcept;
+  [[nodiscard]] const Views::ShownPackage& Package() const noexcept;
+
+  /// The processes that it had the launcher start. Each has a number with WORKSPACE_INSTANCE in it.
+  [[nodiscard]] ProcessKind WaitsFor(std::uint64_t _process) const noexcept;
+  void OnProcessChannel(std::uint64_t _process, const Moment& _now) noexcept;
+  void OnIntakeMessage(std::uint64_t _process, std::span<const std::uint8_t> _message, const Moment& _now) noexcept;
+  void OnProcessGone(std::uint64_t _process, const Moment& _now) noexcept;
 
   /// What the workspace says about where work runs, each time that is something else. Taken once.
   [[nodiscard]] std::optional<PlacementKnowledge> TakePlacementKnowledge() noexcept;
@@ -157,6 +173,10 @@ private:
   [[nodiscard]] const Encoding::KnownDevice* ThisDevice() const noexcept;
   /// Whether an object was made by a device of your hands, as the broker judged it.
   [[nodiscard]] bool IsMadeByYourHands(const Crypto::Hash256& _object) const noexcept;
+  /// The objects on this device that were made for an app, as far as a task has them.
+  [[nodiscard]] std::vector<Views::PackageObject> ObjectsOfApp(const Crypto::Hash256& _app) const noexcept;
+  /// An app that was published here for the first time joins its task.
+  void ListApp(const Crypto::Hash256& _app, const Crypto::Hash256& _task, bool _isNew) noexcept;
   /// How much of an object is known here, once it was opened.
   [[nodiscard]] KnowledgeState StateOf(const Crypto::Hash256& _object) const noexcept;
   /// The object that describes your machines, as the workspaces name it.
@@ -207,6 +227,7 @@ private:
   CallBook m_calls;
   MachineDesk m_machine;
   DeviceAdding m_adding;
+  PackageDesk m_packages;
   ObjectReader m_reader;
   Views::WorkspaceView m_view;
   AppFrame m_app;

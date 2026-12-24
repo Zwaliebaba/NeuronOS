@@ -52,7 +52,9 @@ public:
     Assert::IsTrue(manifest.has_value() && package->number == Crypto::HashOf(Crypto::HashKind::AppManifest, *manifest));
     // What is published of it is what whoever makes a publication from the parts gets.
     const auto chunks = AppPackage::ComposePublication(app.manifest, std::nullopt, app.Builds());
-    Assert::IsTrue(chunks.has_value() && *chunks == AppPackage::ChunksOf(*package));
+    Assert::IsTrue(chunks.has_value() &&
+                   std::ranges::equal(*chunks, AppPackage::ChunksOf(*package),
+                                      [](const auto& _one, const auto& _other) { return std::ranges::equal(_one, _other); }));
   }
 
   TEST_METHOD(ASignedOneIsReadOnlyWithItsMakersSignature)

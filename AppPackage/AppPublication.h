@@ -68,7 +68,7 @@ struct ReadManifest
 ComposePublication(const Encoding::AppManifest& _manifest, const std::optional<Encoding::PublisherSignature>& _publisher,
                    std::span<const std::span<const std::uint8_t>> _builds) noexcept;
 
-/// Adds the chunks that hold these bytes of a build.
-void AppendPieces(std::span<const std::uint8_t> _build, std::vector<std::vector<std::uint8_t>>& _outChunks) noexcept;
+/// The bytes of a build as the chunks have them, one after the other.
+[[nodiscard]] std::vector<std::span<const std::uint8_t>> PiecesOf(std::span<const std::uint8_t> _build) noexcept;
 
 } // namespace Neuron::AppPackage

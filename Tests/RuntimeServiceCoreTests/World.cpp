@@ -191,6 +191,27 @@ Crypto::Hash256 World::PublishContents(const std::vector<std::vector<std::uint8_
   return CommitContents(APP, Encoding::APP_OBJECT_TYPE, _contents, std::move(_follows), _contentVersion);
 }
 
+void World::Republish(const Crypto::Hash256& _app)
+{
+  CopyVersion(_app, _app);
+}
+
+void World::CopyVersion(const Crypto::Hash256& _from, const Crypto::Hash256& _to)
+{
+  const auto last = Encoding::ReadManifest(objects[_from].versions.back().manifest);
+  if (last)
+  {
+    Encoding::CommitVersion commit;
+    commit.object = _to;
+    commit.follows = objects[_to].heads;
+    commit.objectType = last->objectType;
+    commit.contentVersion = last->contentVersion;
+    commit.chunks = last->chunks;
+    Disregard(Commit(commit));
+    --commitCount;
+  }
+}
+
 Crypto::Hash256 World::WriteObject(const Crypto::Hash256& _object, std::span<const std::uint8_t> _content, std::uint32_t _contentVersion)
 {
   return CommitContents(_object, objects[_object].created.objectType, {{_content.begin(), _content.end()}}, {}, _contentVersion);
@@ -547,6 +568,13 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
   else if (const auto* commit = std::get_if<Encoding::CommitVersion>(&_request))
   {
     answer = Commit(*commit);
+  }
+  else if (const auto* create = std::get_if<Encoding::CommitCreation>(&_request))
+  {
+    // Told apart by their number alone, which none of the tests' own creations has.
+    const Creation creation = CreationOf(static_cast<std::uint8_t>(++createdCount + 200), create->creation);
+    AddObject(creation);
+    done(Encoding::ObjectCreated{.change = Encoding::ItemLink{.number = createdCount, .hash = creation.name}, .refusal = {}});
   }
   else if (const auto* judge = std::get_if<Encoding::JudgeChanges>(&_request))
   {

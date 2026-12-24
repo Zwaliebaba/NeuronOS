@@ -139,13 +139,14 @@ std::expected<CheckedPublication, PublicationFault> ReadPublication(std::span<co
   return std::move(read->publication);
 }
 
-void AppendPieces(std::span<const std::uint8_t> _build, std::vector<std::vector<std::uint8_t>>& _outChunks) noexcept
+std::vector<std::span<const std::uint8_t>> PiecesOf(std::span<const std::uint8_t> _build) noexcept
 {
+  std::vector<std::span<const std::uint8_t>> pieces;
   for (std::size_t offset = 0; offset < _build.size(); offset += Encoding::APP_PIECE_BYTES)
   {
-    const std::span<const std::uint8_t> piece = _build.subspan(offset, std::min(_build.size() - offset, Encoding::APP_PIECE_BYTES));
-    _outChunks.emplace_back(piece.begin(), piece.end());
+    pieces.push_back(_build.subspan(offset, std::min(Encoding::APP_PIECE_BYTES, _build.size() - offset)));
   }
+  return pieces;
 }
 
 std::expected<std::vector<std::vector<std::uint8_t>>, PublicationFault>
@@ -162,7 +163,10 @@ ComposePublication(const Encoding::AppManifest& _manifest, const std::optional<E
   for (const std::span<const std::uint8_t> build : _builds)
   {
     publication.buildSizes.push_back(build.size());
-    AppendPieces(build, contents);
+    for (const std::span<const std::uint8_t> piece : PiecesOf(build))
+    {
+      contents.emplace_back(piece.begin(), piece.end());
+    }
   }
   auto written = Encoding::WriteAppPublication(publication);
   if (!written)
