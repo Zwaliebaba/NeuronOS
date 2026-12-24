@@ -179,7 +179,9 @@
     <ClCompile Include="Sha256.cpp" />
     <ClCompile Include="SlhDsa.cpp" />
     <ClCompile Include="EcdsaP256.cpp" />
+    <ClCompile Include="P256Agreement.cpp" />
     <ClCompile Include="SecurityKeySignature.cpp" />
+    <ClCompile Include="SecurityKeyAnswer.cpp" />
     <ClCompile Include="HashBasedSigningKey.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -212,7 +214,10 @@
     <ClInclude Include="Sha256.h" />
     <ClInclude Include="SlhDsa.h" />
     <ClInclude Include="EcdsaP256.h" />
+    <ClInclude Include="P256Agreement.h" />
     <ClInclude Include="SecurityKeySignature.h" />
+    <ClInclude Include="SecurityKeyAnswer.h" />
+    <ClInclude Include="AuthenticatorData.h" />
     <ClInclude Include="HashBasedSigningKey.h" />
   </ItemGroup>
   <ItemGroup>

@@ -6,6 +6,15 @@ starts from a fresh copy of that machine's installation, opens the Windows firew
 to the other machine, starts Launcher.exe, and takes what it opened back when it ends. The edge's half also cuts the
 link, with two firewall rules that block its gate, and the link starts cut.
 
+Two machines that share nothing but the programs, the second joining the first by short numbers typed on their screens:
+
+  python RunInstallation.py first --address <this machine> --peer <the other machine>   makes its own installation
+  python RunInstallation.py join  --address <this machine> --peer <the first machine>   starts with no identity
+
+Once the second is a device of yours, type grant on the first, wait a moment, and type start on the second.
+
+The other parts start from the installations that PrepareInstallations.py wrote, and the machines copy them:
+
   python RunInstallation.py center --address <this machine> --peer <the edge's machine>
   python RunInstallation.py edge   --address <this machine> --peer <the center's machine>   then type restore
   python RunInstallation.py nodes   --address <this machine> --peer <the center's machine>   the two storage nodes
@@ -42,10 +51,12 @@ from RunDemonstrator import Failure, note
 PACKAGE = pathlib.Path(__file__).resolve().parent
 PROGRAMS = PACKAGE / "Programs"
 STAND_IN_PROGRAMS = PACKAGE / "Programs-stand-in"  # the same, with the stand-in under the runtime's name
+SIGNING_PROGRAMS = PACKAGE / "Programs-signing"  # the same, with a runtime that signs with the fixture's root keys
 TOOL = PACKAGE / "Tool"  # Fixture.exe and the components, which leaves the stand-in its questions
-ROLES = ("center", "edge", "nodes", "backup", "recover")
+ROLES = ("first", "join", "center", "edge", "nodes", "backup", "recover")
+PAIRING = ("first", "join")  # the parts with a screen, where one machine joins the other
 # Which installation each part runs, and how far from the given port number its gate listens.
-INSTALLATIONS = {"center": (("center", 0),), "edge": (("edge", 0),), "nodes": (("backup-node", 200), ("checkpoint-node", 300)),
+INSTALLATIONS = {"first": (("first", 0),), "join": (("join", 0),), "center": (("center", 0),), "edge": (("edge", 0),), "nodes": (("backup-node", 200), ("checkpoint-node", 300)),
                  "backup": (("center", 0),), "recover": (("newcomer", 400),)}
 NODE_PORTS = (200, 300)
 SEED = 1
@@ -184,15 +195,17 @@ def grant_libraries(programs=PROGRAMS):
 class Half:
   """What RunDemonstrator's Installation and exemption take: a name, a folder and the launcher's arguments."""
 
-  def __init__(self, name, own, peer):
+  def __init__(self, name, own, peer, has_screen=False):
     self.name = name
+    self._has_screen = has_screen
     self.folder = PACKAGE / "Run" / name
     self._own = own
     self._peer = peer
 
   def launcher_arguments(self):
     peer = ["--peer", written(self._peer)] if self._peer is not None else []
-    return ["--installation", str(self.folder), "--address", written(self._own), *peer]
+    screen = ["--screen", "on"] if self._has_screen else []
+    return ["--installation", str(self.folder), "--address", written(self._own), *peer, *screen]
 
 
 def fresh_copy(half):
@@ -243,7 +256,8 @@ def leave_questions(half, stand_in_role, nodes):
   fixture(arguments)
 
 
-def attend(role, peer):
+def attend(role, peer, actions):
+  """Takes words from the keyboard until stop. `actions` are the part's own words, each with what it does."""
   while True:
     try:
       word = input().strip().lower()
@@ -251,11 +265,14 @@ def attend(role, peer):
       return
     if word == "stop":
       return
-    if role == "edge" and word in ("cut", "restore"):
+    if word in actions:
+      actions[word]()
+    elif role == "edge" and word in ("cut", "restore"):
       set_cut(peer, word == "cut")
       note(f"the link is {'cut' if word == 'cut' else 'whole'}")
     elif word:
-      note("type cut, restore or stop" if role == "edge" else "type stop. The link is cut and restored on the edge's machine")
+      words = ["cut", "restore"] if role == "edge" else list(actions)
+      note(f"type {', '.join([*words, 'stop'])}" if words else "type stop. The link is cut and restored on the edge's machine")
 
 
 def watch_edge(edge, peer):
@@ -272,9 +289,28 @@ def watch_edge(edge, peer):
     raise Failure("the center's write did not reach the edge")
 
 
+def joined_step(half, step):
+  """Fixture.exe --joined at a stopped installation. False when the installation does not hold yet what the step reads."""
+  arguments = ["--joined", step, "--installation", str(half.folder), "--merge", str(TOOL / "Tally.component"),
+               "--caller", str(TOOL / "Caller.component")]
+  result = subprocess.run([str(TOOL / "Fixture.exe"), *arguments], capture_output=True, text=True, errors="replace", check=False)
+  if result.returncode == 1:
+    return False
+  if result.returncode != 0:
+    raise Failure(f"Fixture.exe did not do what was asked: {result.stderr.strip() or result.stdout.strip()}")
+  return True
+
+
 def prepare_role(role, halves, nodes):
   """Puts in place what a part starts from."""
-  if role in ("center", "edge", "nodes"):
+  if role in PAIRING:
+    remove_folder(halves[0].folder)
+    halves[0].folder.mkdir(parents=True)
+    if role == "first":  # keys drawn here and now, on this machine alone (the root keys stay the fixture's)
+      fixture(["--seed", str(SEED), "--alone", "--both-ways", "--center", str(halves[0].folder),
+               "--merge", str(TOOL / "Tally.component"), "--central", str(TOOL / "Ledger.component"),
+               "--caller", str(TOOL / "Caller.component")])
+  elif role in ("center", "edge", "nodes"):
     for half in halves:
       fresh_copy(half)
     if role == "nodes":
@@ -301,8 +337,8 @@ def prepare_role(role, halves, nodes):
 
 def open_network(role, own, peer, nodes, programs):
   """The firewall rules of one part. `own` and `peer` are this machine's address and the other's, with their port bases."""
-  if role in ("center", "edge"):
-    open_gate(role, "in", own, peer[0], (peer[1],))
+  if role in ("center", "edge", *PAIRING):
+    open_gate(role, "in", own, peer[0], (peer[1],), programs)
   elif role == "nodes":
     for name, offset in INSTALLATIONS[role]:
       open_gate(role, f"in {name}", (own[0], own[1] + offset), peer[0], (peer[1], peer[1] + INSTALLATIONS["recover"][0][1]), programs)
@@ -333,9 +369,24 @@ def compare_changes(half):
   note("can make the recovery key's private half yet. Here both nodes are one machine, so they are not independent")
 
 
+def do_joined_step(role, half, installations, programs):
+  """Stops this machine's installation, has the tool add what the joined machine needs, and starts it again."""
+  if installations[0].stop() != 0:
+    raise Failure(f"the {half.name} did not stop as asked")
+  done = joined_step(half, "grant" if role == "first" else "start")
+  installations[0] = demonstrator.start(half, programs)
+  if not done:
+    note("nothing to do yet: on the first machine the other has to be a device of yours, and on the second the first's "
+         "grant has to have arrived. Wait a little and type it again")
+  elif role == "first":
+    note("granted. Wait ten seconds, then type start on the other machine")
+  else:
+    note("the program is started")
+
+
 def run(role, own, peer, nodes, is_unattended):
   ctypes.WinDLL("kernel32").AllocConsole()  # fails if there is a console, which is what stopping an installation needs
-  programs = PROGRAMS if role in ("center", "edge") else STAND_IN_PROGRAMS
+  programs = {"first": SIGNING_PROGRAMS, "join": PROGRAMS, "center": PROGRAMS, "edge": PROGRAMS}.get(role, STAND_IN_PROGRAMS)
   nodes = nodes or peer
   missing = [name for name in demonstrator.PROGRAMS if name != "Fixture.exe" and not (programs / name).exists()]
   if missing:
@@ -344,7 +395,8 @@ def run(role, own, peer, nodes, is_unattended):
   halves = []
   for name, offset in INSTALLATIONS[role]:
     address = (own[0], own[1] + offset)
-    halves.append(Half(name, address, peer if role in ("center", "edge", "backup") else None))
+    has_peer = role in ("center", "edge", "backup", *PAIRING)
+    halves.append(Half(name, address, peer if has_peer else None, role in PAIRING))
   remove_rules(role)  # what an earlier run left, if its window was closed
   for name, offset in INSTALLATIONS[role]:
     check_network((own[0], own[1] + offset), peer)
@@ -367,6 +419,10 @@ def run(role, own, peer, nodes, is_unattended):
       note(f"the center listens on {written(own)} for {written(peer)}. Now start the edge. Type stop when the edge is done")
     elif role == "edge":
       note(f'the link is cut. When the edge says "{demonstrator.OWED}", type restore, within two minutes')
+    elif role == "first":
+      note(f"this machine listens on {written(own)}. Now run join on the other, and add it on the screen. Then type grant")
+    elif role == "join":
+      note("add this machine to your devices on the screen. When it says it is one, wait for grant on the first, then type start")
     elif role == "nodes":
       note("the two storage nodes serve the center's device. Leave them running, and type stop when the recovery is done")
     if role == "backup":
@@ -375,8 +431,10 @@ def run(role, own, peer, nodes, is_unattended):
       finish_recovery(installations[0])
     elif is_unattended:
       watch_edge(installations[0], peer)
+    elif role in PAIRING:
+      attend(role, peer, {"grant" if role == "first" else "start": lambda: do_joined_step(role, halves[0], installations, programs)})
     else:
-      attend(role, peer)
+      attend(role, peer, {})
     if role == "center":
       note(f"the ledger was posted to {installations[0].count('ledger: posted')} time(s)")
     is_done = True

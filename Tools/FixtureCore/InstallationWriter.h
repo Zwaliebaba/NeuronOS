@@ -21,4 +21,8 @@ namespace Neuron::FixtureCore
 [[nodiscard]] std::expected<void, FixtureFault> WriteStore(Platform::Port& _port, std::span<const std::vector<std::uint8_t>> _records,
                                                            std::uint64_t _timeoutNanoseconds) noexcept;
 
+/// The same after whatever the store holds already, of a stopped installation: what a tool adds to it later.
+[[nodiscard]] std::expected<void, FixtureFault> AppendToStore(Platform::Port& _port, std::span<const std::vector<std::uint8_t>> _records,
+                                                              std::uint64_t _timeoutNanoseconds) noexcept;
+
 } // namespace Neuron::FixtureCore

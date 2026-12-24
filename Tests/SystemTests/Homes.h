@@ -23,6 +23,7 @@
 #include "Encoding/RuntimeBrokerCalls.h"
 #include "Encoding/StoreRecord.h"
 #include "Ipc/ChannelLink.h"
+#include "Tools/FixtureCore/JoinedSteps.h"
 #include "Tools/FixtureCore/FixtureKeys.h"
 #include "Tools/FixtureCore/StandInProgram.h"
 #include "Tools/FixtureCore/StandInScript.h"
@@ -417,6 +418,12 @@ public:
     return stepCount;
   }
   /// From its next start on, the stand-in for the screen runs there in the runtime's place.
+  /// The real runtime runs there from its next start.
+  void RemoveScreen(At _at)
+  {
+    m_hasScreen[Index(_at)] = false;
+    m_hasStandIn[Index(_at)] = false;
+  }
   void PutScreen(At _at)
   {
     m_hasScreen[Index(_at)] = true;
@@ -600,6 +607,19 @@ public:
       }
     }
     return entries;
+  }
+
+  /// What the fixture tool does with --joined, at a machine that is stopped.
+  [[nodiscard]] bool JoinedStepAt(At _at, FixtureCore::JoinedStep _step)
+  {
+    const auto process = m_simulation.Launch(m_machines[Index(_at)], "Fixture", "");
+    Platform::Port& port = m_simulation.PortOf(process);
+    const Bytes installation(HOME.begin(), HOME.end());
+    Assert::IsTrue(port.OpenInstallation(installation).has_value());
+    const DemonstratorComponents& components = Demonstrator();
+    const auto done = FixtureCore::RunJoinedStep(port, _step, components.tally, components.caller, 30 * SECOND);
+    m_simulation.Crash(process);
+    return done.value_or(false);
   }
 
   [[nodiscard]] std::vector<Bytes> StoreRecordsOf(At _at) const

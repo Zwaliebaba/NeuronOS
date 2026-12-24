@@ -571,6 +571,7 @@ public:
     seat.Press("Your devices");
     seat.Press("Add a device");
     static_cast<void>(seat.Wanted<Views::OpenPairingWish>());
+    Assert::AreEqual(std::size_t{1}, ButtonsIn(seat.Look(), "Back").size(), L"there is a page before the broker answers");
     seat.workspace.pairing = Views::ShownPairing{.number = 98'765'432, .admitted = {}};
     Assert::IsTrue(TextIn(seat.Look()).contains("9876 5432"));
     // Going back to it opens no other one: the number would be a new one.
@@ -746,6 +747,18 @@ public:
     // While another one waits, choosing would drop it.
     seat.workspace.package.step = Views::PackageStep::Arrived;
     Assert::IsTrue(ButtonsIn(seat.Look(), "Go on with this one …").empty());
+  }
+
+  /// Two buttons for one host would be no picture at all, and the window would stay as it was.
+  TEST_METHOD(AHostWithTwoDecisionsInForceIsShownOnce)
+  {
+    Views::ShownObject object;
+    Views::AddHosting(object, {.host = Named(3), .expiresAtNanoseconds = 5, .isByApproval = true});
+    Views::AddHosting(object, {.host = Named(4), .expiresAtNanoseconds = 7});
+    Views::AddHosting(object, {.host = Named(3), .expiresAtNanoseconds = 9, .isByApproval = true});
+    Views::AddHosting(object, {.host = Named(3), .expiresAtNanoseconds = 6});
+    Assert::IsTrue(object.hostings == std::vector<Views::ShownHosting>{{.host = Named(3), .expiresAtNanoseconds = 9, .isByApproval = true},
+                                                                       {.host = Named(4), .expiresAtNanoseconds = 7}});
   }
 
   TEST_METHOD(AnAddressIsWrittenAsItIsTyped)

@@ -91,6 +91,8 @@ template <class Results, class Answer> [[nodiscard]] Results* DoneIn(std::option
     return "These are the keys of a device that is suspended. End the suspension instead.";
   case ServiceDetail::DeviceWasRemoved:
     return "These are the keys of a device that was removed, and it can’t come back with them.";
+  case ServiceDetail::DeviceHasTheseKeys:
+    return "That machine is one of your devices already.";
   case ServiceDetail::NoWrap:
     return "One of your devices has no key that this can be encrypted for.";
   default:
@@ -149,6 +151,7 @@ WorkspaceHost::WorkspaceHost(RootKeySigner* _signer) noexcept
     m_recoveryKey({.ask = [this](const Encoding::BackupRequest& _request, OnBackup _then) { AskBackup(_request, std::move(_then)); },
                    .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
                    .onChanged = [this] { Gather(); },
+                   .onKeysFound = [this] { m_reader.OnKeysFound(); },
                    .say =
                      [this](std::string _words, bool _isBad)
                    {
@@ -1139,8 +1142,8 @@ Views::ShownObject WorkspaceHost::ObjectAsShown(const Crypto::Hash256& _object) 
   {
     if (hosting.object == _object)
     {
-      shown.hostings.push_back(
-        {.host = hosting.host, .expiresAtNanoseconds = hosting.expiresAtNanoseconds, .isByApproval = hosting.approval.has_value()});
+      Views::AddHosting(
+        shown, {.host = hosting.host, .expiresAtNanoseconds = hosting.expiresAtNanoseconds, .isByApproval = hosting.approval.has_value()});
     }
   }
   AddStates(_object, shown.states);

@@ -170,6 +170,11 @@ private:
   /// Whether a device is in the line that decides, at any time, for whoever decided first.
   [[nodiscard]] bool IsInDecidingLine(const Crypto::Hash256& _firstDecider, const Crypto::Hash256& _device) const noexcept;
 
+  /// How the rules admit an item that is held at `_link` of its signer's chain. Where the working key it names is not
+  /// known, or did not sign that far, it is held or refused if it would be so under any working key, and else undecided.
+  [[nodiscard]] Rules::Admission AdmissionOf(const Encoding::SigningDevice& _signer, const Rules::ChainLink& _link,
+                                             std::span<const Crypto::Hash256> _position) const noexcept;
+
   /// The order of an inherited object, judged over the writes that are held. None where they have to be read first.
   [[nodiscard]] HeldOrder* JudgedOrderOf(const Crypto::Hash256& _object, const Crypto::Hash256& _firstDecider) const noexcept;
 

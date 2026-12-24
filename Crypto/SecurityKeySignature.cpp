@@ -1,9 +1,10 @@
 // Crypto/SecurityKeySignature.cpp
 //
-// The names of the flags and of the client data's members are those of Web Authentication, "Authenticator Data" and
-// "Client Data Used in WebAuthn Signatures". Everything here is public, and the time taken may say which check failed.
+// The names of the client data's members are those of Web Authentication, "Client Data Used in WebAuthn Signatures".
+// Everything here is public, and the time taken may say which check failed.
 #include "pch.h"
 #include "Crypto/SecurityKeySignature.h"
+#include "Crypto/AuthenticatorData.h"
 #include "Crypto/ConstantTime.h"
 #include "Crypto/EcdsaP256.h"
 #include "Crypto/Sha256.h"
@@ -21,14 +22,6 @@ namespace
 static_assert(SECURITY_KEY_PUBLIC_KEY_BYTES == ECDSA_P256_PUBLIC_KEY_BYTES + HASH256_BYTES);
 
 constexpr std::size_t SIZE_BYTES = 4;
-constexpr std::size_t FLAGS_OFFSET = 32;
-
-constexpr std::uint8_t FLAG_USER_PRESENT = 0x01;
-constexpr std::uint8_t FLAG_USER_VERIFIED = 0x04;
-constexpr std::uint8_t FLAG_BACKUP_ELIGIBLE = 0x08;
-constexpr std::uint8_t FLAG_BACKUP_STATE = 0x10;
-constexpr std::uint8_t FLAG_ATTESTED_CREDENTIAL = 0x40;
-constexpr std::uint8_t FLAG_EXTENSIONS = 0x80;
 
 // How every client data begins that asks an existing key for a signature. The order and the spelling are fixed by
 // WebAuthn's serialization, so that a verifier needs no reader of JSON.
@@ -37,25 +30,20 @@ constexpr std::string_view CLIENT_DATA_START = R"({"type":"webauthn.get","challe
 constexpr std::size_t CHALLENGE_CHARACTERS = 43;
 constexpr std::size_t CLIENT_DATA_PREFIX_BYTES = CLIENT_DATA_START.size() + CHALLENGE_CHARACTERS + 1;
 
-bool IsSet(std::uint8_t _flags, std::uint8_t _flag) noexcept
-{
-  return (_flags & _flag) != 0;
-}
-
 bool IsAuthenticatorData(std::span<const std::uint8_t> _bytes) noexcept
 {
   if (_bytes.size() < AUTHENTICATOR_DATA_BYTES_MIN || _bytes.size() > AUTHENTICATOR_DATA_BYTES_MAX)
   {
     return false;
   }
-  const std::uint8_t flags = _bytes[FLAGS_OFFSET];
+  const std::uint8_t flags = _bytes[AUTHENTICATOR_FLAGS_OFFSET];
   // A new key's data comes only with its making, and a key that can't be copied has no copy.
-  if (IsSet(flags, FLAG_ATTESTED_CREDENTIAL) || (IsSet(flags, FLAG_BACKUP_STATE) && !IsSet(flags, FLAG_BACKUP_ELIGIBLE)))
+  if (IsFlagSet(flags, FLAG_ATTESTED_CREDENTIAL) || IsCopyContradicted(flags))
   {
     return false;
   }
   // What an extension says is signed like the rest, and is not read.
-  return IsSet(flags, FLAG_EXTENSIONS) == (_bytes.size() > AUTHENTICATOR_DATA_BYTES_MIN);
+  return IsFlagSet(flags, FLAG_EXTENSIONS) == (_bytes.size() > AUTHENTICATOR_DATA_BYTES_MIN);
 }
 
 bool IsWellFormed(const SecurityKeySignatureParts& _parts) noexcept
@@ -175,10 +163,7 @@ SignatureFault VerifySecurityKeySignature(const PublicKeyView& _publicKey, const
   {
     return SignatureFault::Refused;
   }
-  const std::uint8_t flags = parts->authenticatorData[FLAGS_OFFSET];
-  _outUse = {.isTouched = IsSet(flags, FLAG_USER_PRESENT),
-             .isUserVerified = IsSet(flags, FLAG_USER_VERIFIED),
-             .isCopyable = IsSet(flags, FLAG_BACKUP_ELIGIBLE)};
+  _outUse = UseOf(parts->authenticatorData[AUTHENTICATOR_FLAGS_OFFSET]);
   return SignatureFault::None;
 }
 
