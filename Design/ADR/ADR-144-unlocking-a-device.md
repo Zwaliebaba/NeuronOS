@@ -59,8 +59,7 @@ the device and from nothing the device says:
 
 - **An interactive device never opens itself, whatever its role.** Your phone is a cache device and you sit at it. It
   may ask a home device for keys, so it is locked like any other.
-- **A home device never opens itself**, proposed here and asked of the owner, since it rules out a home server
-  without a screen. A home device holds every key of yours and hands keys to the others (ADR-072). One that opened
+- **A home device never opens itself** *(owner, 2026-12-24)*. That rules out a home server without a screen. A home device holds every key of yours and hands keys to the others (ADR-072). One that opened
   itself would be the one machine whose theft gives everything away, and it would stand in a house, not in a
   datacenter.
 - That leaves a node, and a cache device that nobody sits at. The broker refuses to make or to open a lock *by
@@ -162,9 +161,9 @@ record once the machine is a device.
   [Identity.md](../Identity.md#deferred): unlocking is no reason for a new one.
 
 **The chip's keys can be lost while the lock record is still there**: the chip was cleared, the main board was
-changed, or Windows's key store dropped them, which a repair of the broker's confinement may do (P36 decides how the
-broker reaches the store, and it is not settled). The lock page then says that this device's keys are gone, and does
-not call it a wrong PIN. Nothing brings them back: the device is removed and added again.
+changed, or Windows's key store dropped them. [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md), proposed, keeps
+the port from causing that itself. The lock page then says that this device's keys are gone, and does not call it a wrong
+PIN. Nothing brings them back: the device is removed and added again.
 
 Unlocking is one ask at a desk of its own (desk 8, by the owner's door of ADR-076): the kind and what was typed, or
 what the security key gave. The broker asks the chip once, opens the record, and wipes the PIN. It keeps the chip
@@ -261,8 +260,8 @@ can't open any of it, sign anything that counts, suspend a device or approve any
   bounds of its own, so such a device pushes out nobody. Without this the news would not arrive, because nobody makes
   a session with a device that is known to be suspended (ADR-074, ADR-124). On an unlocked device in a thief's hands
   the news is worth most, because the device locks. A thief who holds the device sees it too and learns that you
-  noticed. That is the price, as it was for telling a lifted device of its lift (D9). **Both halves are one question
-  to the owner, proposed here and not yet answered.**
+  noticed. That is the price, as it was for telling a lifted device of its lift (D9). The owner chose to
+  tell it *(2026-12-24)*.
 - **A device that was lifted while it was locked waits.** Its standing key rests on a working key from before the
   lift, so it gets no session, as ADR-074 has it. The lift reaches it at its own screen, or after you unlock it, when
   it comes as `Lifted` (ADR-124) and is certified anew.
@@ -319,7 +318,11 @@ appears in the clear. Sealing more of it under a key from the lock record is pos
    administrator after 4 wrong authorizations in 8 hours, by default. If that holds for our keys, four slips of the
    finger lock a device for a working day, also for the right PIN. Then the lock page must count and warn, or the
    limit has to be reached another way.
-4. **The confined broker reaches the chip at all** (open in P36).
+4. **A confined process reaches the chip at all.** [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md) proposes
+   one beside the broker, which shows it the authorization with each ask and which ends at a lock too.
+   It also changes two ways in: for kind 1 the broker blinds the lock's point, so that this process never sees the
+   secret that opens the lock, and for kind 2 the security key has a credential of its own for unlocking, whose ID and
+   public key stand in the lock.
 
 5. **Whoever reads the disk can't set the chip's count back.** The count is reset at once with the TPM's lockout
    authorization. Microsoft's documents contradict each other on whether Windows keeps it on the disk: *Change the
@@ -377,7 +380,7 @@ Microsoft's documentation, read on 2026-12-24. Nine and a half years is half a m
 
 ## What this forecloses
 
-- A home device without a screen, if the owner agrees.
+- A home device without a screen.
 - Making a device of today's a locked one without adding it again.
 - A device that works for you while you are away from it. What must go on runs on a node.
 - Reading the lock state from the log, in any rule.

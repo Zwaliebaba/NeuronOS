@@ -110,7 +110,8 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   through `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` and nothing else. Its process and thread objects
   carry a DACL that leaves out its own AppContainer SID, so that one instance cannot open another
   through the SID the two share (below).
-- **The launcher is the one unconfined process, and it stays running.** It starts the services and
+- **The launcher is the one unconfined process, and it stays running** (a second, for one question to a
+  security key, is proposed in [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md)). It starts the services and
   the instances, holds the jobs, and reports each process's end. Microsoft documents that a job's
   completion-port messages are not guaranteed to arrive, so the port does not rely on them. It
   learns that a process ended by waiting on the process's handle, and posts that to its queue as
