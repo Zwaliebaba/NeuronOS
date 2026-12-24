@@ -276,7 +276,10 @@ defended against from outside.
   alone ([ADR-145](ADR/ADR-145-reaching-a-security-key-through-windows.md)). A port is the one place
   a platform's own headers are included.
 - **On Windows, the oldest it supports is Windows 11 and Windows Server 2022** *(owner's
-  decision; ADR-025)*.
+  decision; ADR-025)*. A security key can't be used at a machine with Windows Server 2022,
+  because its WebAuthn is too old
+  ([ADR-145](ADR/ADR-145-reaching-a-security-key-through-windows.md#which-windows-can)). A node
+  needs none. A person who sits at such a machine does what takes a security key at another one.
 - **It is built and run on x86_64 and arm64** *(owner's decision; ADR-016,
   [ADR-139](ADR/ADR-139-arm64-is-built-and-run.md))*. No code is expected to depend on the processor;
   if some must, that is an ADR. ADR-139 says what is not shown on arm64.
