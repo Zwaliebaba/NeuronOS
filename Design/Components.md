@@ -1402,13 +1402,16 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
 
 - **What is done at a change of P-code's version with results that were waiting to be checked.**
 - **The evidence that comes with an outcome**: how it is laid out and where `calli` puts it.
-- **The verifier's rules**, written so that each can be tested.
-- **The rest of floating point**: the routines an app's library provides, such as rounding to a
-  whole number.
-- **The attributes each macro expands to** for NeuronCore's compiler, and what else the compiler
-  knows beyond a header.
-- **The interfaces NeuronCore offers** to components.
-- **What the compiler does with C the standard leaves undefined.**
+- **More interfaces for NeuronCore to offer** to components. The first are the headers in `Apps/Nc`: the
+  console, a program's start, an active object's own state and kept calls, watching an object, and a view
+  ([ADR-061](ADR/ADR-061-what-an-instance-is-provided.md), [ADR-068](ADR/ADR-068-what-an-active-object-is-handed.md),
+  [ADR-107](ADR/ADR-107-how-neuroncore-asks-you.md)). Creating an object and passing a handle have none.
 - **Optimization** in the compiler, and translating P-code to the machine's own instructions.
-- **Debugging** an app.
+- **Debugging** an app, beyond the names and source lines that stand beside a component
+  ([ADR-098](ADR/ADR-098-names-and-source-lines.md)).
 - **Upgrades**: a new version of one component of an app while the others stay.
+
+Decided since: the verifier's rules ([ADR-004](ADR/ADR-004-what-the-verifier-refuses.md)), the library's
+floating point ([ADR-021](ADR/ADR-021-stage-2b-library.md), [ADR-024](ADR/ADR-024-stage-3b-library.md)),
+and in [Compiler.md](Compiler.md) the attributes the macros expand to and what the compiler does with C that
+the standard leaves undefined.

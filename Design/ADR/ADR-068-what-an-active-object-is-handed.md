@@ -1,6 +1,6 @@
 # ADR-068 — What an active object and its caller are handed
 
-**Status:** in force in the headers. The runtime service does not serve these interfaces yet. The
+**Status:** in force in the code. The runtime service serves these interfaces ([ADR-061](ADR-061-what-an-instance-is-provided.md)). The
 owner asked on 2026-12-22 for the whole design to be built without stopping for each choice, so what
 is settled here beyond the design was decided while building and can be challenged.
 

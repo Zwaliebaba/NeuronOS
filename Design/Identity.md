@@ -603,8 +603,6 @@ The first design does **not** defend against:
 
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
-- **The rules as code, and the harness that runs them** against every ordering, with its checked
-  counterexamples. This is the next design step.
 - **Algorithms.** The signature schemes, the hash and the key-wrapping scheme. These are ADRs, and
   the code is written in-house to AGENTS.md R15. The choice is not free: a security key and a TPM
   each sign only with the schemes, and over the formats, that they were built for. What every
@@ -631,11 +629,12 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   everything. And a security key has no display: it signs the event that the device it is plugged
   into shows you, which rests on that device's platform being honest
   ([Platform.md](Platform.md#what-is-trusted)).
-- **Finding your devices, and the session between them** — see *Networking* in
-  [Vision.md](Vision.md#open-topics).
-- **Machines that are not in your key-event log.** How untrusted compute, a storage node and a mock
-  are told who you are, and how each checks a capability of yours
-  ([Vision.md](Vision.md#open-topics)).
+- **Finding your devices** — see *Networking* in [Vision.md](Vision.md#open-topics). The session between
+  them is [ADR-052](ADR/ADR-052-datagrams-and-the-session.md) and
+  [ADR-074](ADR/ADR-074-who-is-at-each-end-of-a-session.md).
+- **Machines that are not in your key-event log.** How untrusted compute and a mock are told who you
+  are, and how each checks a capability of yours ([Vision.md](Vision.md#open-topics)). For a storage
+  node that is [ADR-082](ADR/ADR-082-the-storage-node-and-who-may-use-it.md).
 - **Time and lifetimes.** Token lifetimes, renewal intervals, the freshness period, how often a
   device makes its clock's reading durable, how clocks are kept trustworthy, and a freshness rule
   that holds against two devices vouching for each other.

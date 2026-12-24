@@ -1,7 +1,9 @@
 # ADR-083 — The backup, and coming back from total loss
 
 **Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-23.
-This first part is about how a backup is written. The part about coming back is added with the code that does it.
+Its first part is about how a backup is written, the second about coming back. Where it says that a link has no kind
+yet, [ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md) has given it one. Where it says that this was built on
+Linux only, CI has since built it with MSVC and run it on Windows, between installations on one machine.
 
 ## Context
 

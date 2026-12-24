@@ -2,7 +2,8 @@
 
 **Status:** first design, agreed with the owner; last changed 2026-12-20. It covers the scope set
 in [Vision.md](Vision.md#scope-of-the-first-design), and the other design documents build on it.
-The contract for the first stage, and how Windows provides it, is ADR-025 (2026-12-20).
+The contract for the first stage, and how Windows provides it, is ADR-025 (2026-12-20). How much of
+it is built is in [Status.md](Status.md).
 
 Entries marked *(follows)* were not asked as separate questions; they are consequences of a decision
 above them. They are written down so that they can be challenged.
@@ -219,8 +220,9 @@ before the IPC and the first port are written, because it changes what the launc
   address. It is made from the port's randomness when the gate starts and is never stored. It is
   not a key of yours and proves nothing about you.
 - **The first stage has the gate as a process from the start** *(follows)*. That stage's session
-  has no encryption ([ActiveObjects.md](ActiveObjects.md#what-the-first-stage-is-made-of)), so
-  there the gate sees what it carries, and the stub says so.
+  was to have no encryption ([ActiveObjects.md](ActiveObjects.md#what-the-first-stage-is-made-of)).
+  It has had it since [ADR-074](ADR/ADR-074-who-is-at-each-end-of-a-session.md), so the gate can't
+  read what it carries there either.
 
 ## Sealed from the platform
 

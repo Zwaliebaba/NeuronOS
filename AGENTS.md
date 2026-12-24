@@ -4,7 +4,7 @@ Operating instructions for every agent (and human) writing code in this reposito
 
 This repository is **NeuronCore**, a greenfield computing layer written in C++23, and a hobby project with one developer. It is internet-native, and it is not an operating system: a runtime, an object store and an identity broker run as ordinary, confined processes on the operating system a machine already has — the **platform** — above one narrow interface that is implemented once per platform. **For now it runs on Windows only**, and it is built with MSVC through MSBuild, from a Visual Studio solution. Apps are P-code: C compiled by a compiler that is written here. This file is about **how code is written here** — naming, layout, build settings and the standing rules of the codebase. What the system *is* belongs in [`Design/Vision.md`](Design/Vision.md) and the design documents that follow it.
 
-**The tree is young.** It holds the solution, the first projects ([§2](#2-repository-shape)) and the checkers, and little code yet. Nothing below is a target to migrate towards; it describes the code as it must be written from the first line. There is no legacy here and nothing is grandfathered, so a whole-tree run of any checker comes back clean, by conformance.
+**The tree is young.** It holds the tools, the services and their tests ([§2](#2-repository-shape)); how much of the design they carry out is in [`Design/Status.md`](Design/Status.md). Nothing below is a target to migrate towards; it describes the code as it must be written from the first line. There is no legacy here and nothing is grandfathered, so a whole-tree run of any checker comes back clean, by conformance.
 
 **Where these rules come from.** The naming, formatting and build rules are those of two sibling C++ repositories: `Nomad-Commander`, which is greenfield like this one and is the closer model, and `Outpost.Warzone`, where the formatter and linter settings were measured against roughly 223,000 lines. Engine code is meant to read the same in all three. Those trees are Windows games. **None of their design, decisions or plan came across.** A decision taken there binds nothing here.
 
@@ -177,7 +177,7 @@ A tag and its typedef are one name (`typedef struct NcResult NcResult;`), every 
 
 ## 2. Repository shape
 
-These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)), the platform contract with the first rows of its Windows port ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)), and the first app, which ncc builds ([ADR-027](Design/ADR/ADR-027-building-an-app.md)), and the services with the libraries under them, not all of them written yet ([ADR-042](Design/ADR/ADR-042-the-libraries-under-the-services.md), [ADR-064](Design/ADR/ADR-064-the-placement-stub.md)), and the rules for authority and commitment with their harness ([ADR-032](Design/ADR/ADR-032-the-rules-for-authority-and-commitment.md)), and a simulated platform to test services on ([ADR-045](Design/ADR/ADR-045-a-simulated-platform.md)), and the library that draws what a view hands over ([ADR-120](Design/ADR/ADR-120-what-a-view-hands-over-to-be-drawn.md)).
+These are the standing constraints any layout has to satisfy. They follow from the architecture in `Design/Vision.md`. The projects that exist so far are the P-code runtime's core, the writer of a component, the assembler and the compiler, ncc, with what they need, and the fuzz targets ([ADR-001](Design/ADR/ADR-001-the-first-projects.md), [ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md), [ADR-012](Design/ADR/ADR-012-ncc-stage-one.md), [ADR-022](Design/ADR/ADR-022-fuzzing-the-component-reader.md)), the platform contract with the first rows of its Windows port ([ADR-025](Design/ADR/ADR-025-the-platform-contract.md)), and the first app, which ncc builds ([ADR-027](Design/ADR/ADR-027-building-an-app.md)), and the services with the libraries under them ([ADR-042](Design/ADR/ADR-042-the-libraries-under-the-services.md), [ADR-064](Design/ADR/ADR-064-the-placement-stub.md)), and the rules for authority and commitment with their harness ([ADR-032](Design/ADR/ADR-032-the-rules-for-authority-and-commitment.md)), and a simulated platform to test services on ([ADR-045](Design/ADR/ADR-045-a-simulated-platform.md)), and the library that draws what a view hands over ([ADR-120](Design/ADR/ADR-120-what-a-view-hands-over-to-be-drawn.md)).
 
 ```
 CoreLibrary             ← routines that know no layer
@@ -211,7 +211,8 @@ Ipc                     ← references Platform, PCode, CoreLibrary: the IPC bet
 Tools/                  ← development tools and what only they and the tests use, which never ship
 ├── SimulatedPlatform   ← references Platform, CoreLibrary: the platform contract simulated in one process (ADR-045)
 ├── FixtureCore         ← references RuntimeServiceCore and what it needs: test fixtures' core, which publishes an app
-│   └── Fixture         ← its front, an executable
+│   ├── Fixture         ← its front, an executable
+│   └── StandIn         ← a test program that takes the runtime's place in the two-machine test (Design/Demonstrator.md)
 ├── ComponentWriter     ← references PCode, Crypto, CoreLibrary: parts in, a component's bytes out
 │   ├── Assembler       ← references ComponentWriter, PCode, Crypto, CoreLibrary: the assembler's core
 │   │   └── Pasm        ← the assembler's front, an executable
@@ -489,7 +490,7 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 | Job | Steps |
 |---|---|
-| **Windows**, **Debug\|x64** | `CheckProjectFiles.py` → build the solution → each app's component is there (ADR-027) → `vstest.console.exe` over every test suite |
+| **Windows**, **Debug\|x64** | `CheckProjectFiles.py` → build the solution → each app's component is there (ADR-027) → `vstest.console.exe` over every test suite → the demonstrator → the two-machine package for ARM64, and the rehearsal of the two-machine test |
 | **Windows**, **Debug\|ARM64** | build the solution on an ARM64 runner → the ARM64 ncc makes each app's component byte for byte as the x64 ncc does → the suites whose result can differ by processor → the demonstrator → the two-machine rehearsal → build `CryptoTests` in `Release` and run it (ADR-139) |
 | **Windows**, **clang-tidy** | `RunClangTidy.py` over the whole tree; it builds nothing |
 | **Windows**, **Asan\|x64**, run as three jobs | build the solution in `Asan`, one project at a time → `vstest.console.exe` over each test suite in turn: the suites named in `SLOW_SUITES` in one job, those in `BROKER_SUITES` in a second, every other suite in the third, which then builds `Crypto` unoptimized and runs `CryptoTests` once more (ADR-141) |
@@ -503,7 +504,7 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 The Windows job runs on the Visual Studio 2026 image, named outright as `windows-2025-vs2026` and not as `windows-latest`, which moves. That fixes the Visual Studio release and not the update: MSVC still moves with the weekly image, and the job prints what it got. The two checkers are pinned, because each changes its answers between releases: `CLANG_TIDY_VERSION` and `LLVM_VERSION` in the workflow are the numbers, and a developer installs the same ones.
 
-**Every step that has something to run blocks, and a step whose input does not exist yet is skipped, not faked.** The solution and the three scripts exist, so none of today's steps is guarded. A step added before its input exists — the first system test — is guarded on the file it needs and starts gating the moment that file lands. Such a guard is the only concession: nothing is `continue-on-error`, and a script that exists and fails still fails the build. Remove a guard once its input is permanently there, not before, and never add one to get past a red build.
+**Every step that has something to run blocks, and a step whose input does not exist yet is skipped, not faked.** None of today's steps is guarded. A step added before its input exists is guarded on the file it needs and starts gating the moment that file lands. Such a guard is the only concession: nothing is `continue-on-error`, and a script that exists and fails still fails the build. Remove a guard once its input is permanently there, not before, and never add one to get past a red build.
 
 **CI is the only build an agent in a Linux container gets** (§3). Push, and read the Windows job before you claim anything about the code.
 

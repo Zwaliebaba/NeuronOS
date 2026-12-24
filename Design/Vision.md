@@ -126,8 +126,9 @@ between NeuronCore and the platform, which is implemented once per platform
 Not decided. Listed so that nobody mistakes silence for a decision. Each one is the owner's to
 settle, and gets written down before code depends on it.
 
-**The next design step** is to write the rules that decide authority and commitment as code, and
-to run them against every ordering: identity events with their cuts and heirs, freshness, key
+**The rules that decide authority and commitment are written as code**, with the harness that runs
+them ([ADR-032](ADR/ADR-032-the-rules-for-authority-and-commitment.md)). What was asked of them is to
+run against every ordering: identity events with their cuts and heirs, freshness, key
 epochs, the status of a write, and retries under intents. The rules are C functions that keep no
 state, with no clock and no I/O in their signatures, and they are the same functions the first
 stage of the prototype links, so the prototype runs them as they stand. A harness enumerates every
@@ -240,19 +241,24 @@ another notation may be added beside it, and is not required.
 - **Storing data on one machine** — how the object store lays data out in the stores its port
   gives it. The stores only grow, and one durable step is one appended record
   ([Objects.md](Objects.md#durability)); the durability order and the intent rule in AGENTS.md R22
-  both rest on that. Still open: the layout inside a store, how a cache device makes room, and
-  what each platform needs for a flush to be durable.
+  both rest on that. Decided since: the layout
+  ([ADR-054](ADR/ADR-054-what-the-object-store-keeps.md)), how a cache device makes room
+  ([ADR-117](ADR/ADR-117-what-a-cache-device-keeps.md)), and what Windows needs for a flush to be
+  durable ([ADR-035](ADR/ADR-035-byte-stores-on-windows.md)). Still open: repairing a damaged store.
 - **Hardware keys** — how the device key is made and used through each platform's key hardware,
   how a security key is reached, and what a machine without key hardware does
   ([Platform.md](Platform.md#deferred)). Time and randomness come from the platform, through the
   port.
-- **P-code and the compiler** — the list of instructions, the component format, the verifier's
-  rules, and the compiler that turns C into P-code ([Components.md](Components.md#deferred)). The
-  compiler is the largest single piece of work in the project.
-- **Machines that are not in your key-event log** — how untrusted compute, a storage node and a mock
-  are told who you are, and how each checks a capability of yours.
-- **Display and input** — how a view draws and takes input, now that NeuronCore draws everything
-  itself on a surface the port provides *(owner's decision, 2026-12-22)*, and
-  accessibility ([Workspace.md](Workspace.md#deferred), [Platform.md](Platform.md#deferred)).
+- **P-code and the compiler** — optimization, debugging, and upgrading one component of an app
+  ([Components.md](Components.md#deferred)). The instructions, the component format, the verifier's
+  rules and the compiler are decided and built ([Compiler.md](Compiler.md)).
+- **Machines that are not in your key-event log** — how untrusted compute and a mock are told who you
+  are, and how each checks a capability of yours. A storage node is settled
+  ([ADR-082](ADR/ADR-082-the-storage-node-and-who-may-use-it.md)).
+- **Display and input** — accessibility, and text that is composed. That NeuronCore draws everything
+  itself on a surface the port provides is the *owner's decision, 2026-12-22*, and how a view draws
+  and takes input is settled ([ADR-120](ADR/ADR-120-what-a-view-hands-over-to-be-drawn.md),
+  [ADR-122](ADR/ADR-122-a-window-keys-and-the-pointer.md)). What is left is in
+  [Workspace.md](Workspace.md#deferred) and [Platform.md](Platform.md#deferred).
 - **More than one person** — sharing with other people, trust between owners, isolation between
   them, and federation ([Identity.md](Identity.md#deferred)).

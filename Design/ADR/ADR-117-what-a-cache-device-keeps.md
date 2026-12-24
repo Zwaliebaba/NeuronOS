@@ -97,8 +97,9 @@ the epoch's key for this device, either in the record or in a grant.
 
 ## What this leaves open
 
-- **Nobody states pinned tasks yet.** The tasks are in `WorkspaceCore` (ADR-087), which is not on `main`. The runtime then
-  states them, passes the state on to the screen, and asks the broker for the missing keys. Until then a cache device's
+- **Nobody states pinned tasks yet.** The tasks are in `WorkspaceCore`
+  ([ADR-087](ADR-087-the-workspace-as-merge-objects.md)). The runtime is to state them, pass the state on to the
+  screen, and ask the broker for the missing keys. Until then a cache device's
   store takes no chunk but those that are read, and drops nothing.
 - **Synced says more than it did.** That a change reached a phone says that the phone knows of it, and not that its content is
   there. *Not yet synced* should be shown over home devices, which is the runtime's to do.

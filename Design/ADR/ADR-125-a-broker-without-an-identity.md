@@ -5,7 +5,7 @@
 ## Context
 
 The identity broker read its device keys when it started and ended where the store held none
-([ADR-050](ADR-050-the-identity-broker.md)). So a machine could become a device only by a tool that wrote keys into
+([ADR-050](ADR-050-what-the-broker-checks-and-signs.md)). So a machine could become a device only by a tool that wrote keys into
 its store beforehand, and those keys were known to the tool. A device that joins by a pairing code, and a machine you
 restore your backup to, start with an empty store ([ADR-076](ADR-076-the-owners-door.md), "Pairing by code";
 Design/Objects.md, "Off-site backup").
