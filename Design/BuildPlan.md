@@ -39,8 +39,8 @@ was so when its package was planned, so *today* there is that day. This table is
 |---|---|
 | On `main`, whole | P01 to P22, P25, P27, P28, P30 to P35, P39, P40, P42 to P46, P48, P51, P53, P55, P56, P59 |
 | On `main` in part | P24, without pinning from the runtime. P26, whose package still carries both installations made in advance (D19), and which has no steps to suspend, lift, remove and unlock. P36, its signature format alone. P37, its first part. P41, without the runtime's half, so nothing is forgotten yet. P50, without the numbers for a total loss, beginning a recovery and the page of the recovery key. P58, its first half. P57, its decision (ADR-142) and a test of the door it rests on |
-| In an open pull request | P29, without a screen. P24's pinning. P26's run without copied installations (D19) |
-| Built, and waiting for its place | P23. The rest of P37 |
+| In an open pull request | P24's pinning. P26's run without copied installations (D19) |
+| Built, and waiting for its place | P23. P29, without a screen. The rest of P37 |
 | Begun | P36, on hardware. P49, of which only the counting of days is built |
 | Designed, and not begun in code | P61 |
 | Not begun | P38, P47, P52, P54, P60 |
