@@ -92,6 +92,7 @@ struct Owner
   [[nodiscard]] std::vector<Encoding::OwnerAnswer> Ask(Side _side, const std::vector<Encoding::IdentityRequest>& _requests)
   {
     std::vector<Bytes> records;
+    records.reserve(_requests.size());
     for (const Encoding::IdentityRequest& request : _requests)
     {
       records.push_back(
