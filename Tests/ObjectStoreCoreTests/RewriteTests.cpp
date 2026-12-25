@@ -880,6 +880,13 @@ public:
        RuntimeToStore{Encoding::ForgetIntents{.forgottenThroughSeconds = 2, .intents = {}, .values = {}}}},
       {.waitsForEach = true});
     Assert::IsTrue(machine.RunUntilAnswered());
+    const auto resultsOf = [](const Encoding::RuntimeToStoreAnswer& _answer)
+    { return _answer.results.has_value() ? &*_answer.results : nullptr; };
+    const auto forgotThrough = [&resultsOf](const Encoding::RuntimeToStoreAnswer& _answer) -> std::optional<std::uint64_t>
+    {
+      const auto* forgotten = std::get_if<Encoding::IntentsForgotten>(resultsOf(_answer));
+      return forgotten != nullptr ? std::optional(forgotten->forgottenThroughSeconds) : std::nullopt;
+    };
     const auto& answers = machine.Told().runtimeAnswers;
     Assert::AreEqual(std::size_t{10}, answers.size());
     Assert::IsFalse(machine.Told().storeExitStatus.has_value());
@@ -893,15 +900,14 @@ public:
                    answers[4].detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::IntentNotEnded));
     Assert::AreEqual(std::size_t{3}, listed(answers[5]).intents.size());
     Assert::AreEqual(std::uint64_t{0}, listed(answers[5]).forgottenThroughSeconds);
-    Assert::IsTrue(answers[6].results.has_value() &&
-                   std::get<Encoding::IntentsForgotten>(*answers[6].results) == Encoding::IntentsForgotten{.forgottenThroughSeconds = 4});
+    Assert::IsTrue(forgotThrough(answers[6]) == std::optional<std::uint64_t>(4));
     Assert::IsTrue(listed(answers[7]) ==
                    Encoding::ServedIntentsListed{.forgottenThroughSeconds = 4,
                                                  .intents = {{.intent = Name(0x73), .endsAtNanoseconds = 9 * SECOND_NANOSECONDS}},
                                                  .isLast = true});
-    Assert::IsTrue(answers[8].results.has_value() && !std::get<Encoding::KeptValueRead>(*answers[8].results).bytes.has_value());
-    Assert::IsTrue(answers[9].results.has_value() &&
-                   std::get<Encoding::IntentsForgotten>(*answers[9].results) == Encoding::IntentsForgotten{.forgottenThroughSeconds = 4});
+    const auto* read = std::get_if<Encoding::KeptValueRead>(resultsOf(answers[8]));
+    Assert::IsTrue(read != nullptr && !read->bytes.has_value());
+    Assert::IsTrue(forgotThrough(answers[9]) == std::optional<std::uint64_t>(4));
 
     // What the call forgot is gone from a store that is opened again, and the mark is there.
     machine.SwitchOff();

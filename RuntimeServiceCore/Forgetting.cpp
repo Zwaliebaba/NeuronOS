@@ -238,7 +238,7 @@ void RuntimeCore::StartForgetting() noexcept
     EndForgetting(m_settings.forgetEveryNanoseconds);
     return;
   }
-  m_forgetting.emplace();
+  m_forgetting = ForgettingPass{};
   m_forgetting->bySeconds = nowSeconds - staysSeconds;
   ListServedToForget(std::nullopt);
 }
