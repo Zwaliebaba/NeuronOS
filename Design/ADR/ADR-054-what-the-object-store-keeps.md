@@ -97,9 +97,9 @@ where the first does not stand before it.
 
 - **A store only grows.** Values that were replaced, items that nothing names and the pieces a crash cut off stay, until
   the store is copied to a new one without them and removed (ADR-114).
-- **No served intent is forgotten yet.** Its end is the broker's to judge, against a time the store does not have
-  (`Rules/Intent.h`). The store can forget one and keeps the latest end it forgot durably (ADR-115), but nothing asks it
-  to.
+- **A served intent is forgotten when the runtime says so.** Its end is judged against the broker's time, which the store
+  does not have (`Rules/Intent.h`). The runtime asks once a day, thirty days after the end and the skew, and the store
+  keeps the latest end it forgot durably (ADR-115).
 
 ## How it was tested
 

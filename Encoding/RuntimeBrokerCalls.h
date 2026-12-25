@@ -254,6 +254,9 @@ struct EpochFound
 struct KeepingKeyFound
 {
   SecretKeyBytes key{}; // a secret, as an epoch's key is
+  /// What the broker takes the time to be, as with every call it hands over (ServeCall). The runtime has asked for the
+  /// key before it does anything, so it has a time before it judges or forgets anything. Never zero.
+  std::uint64_t timeNanoseconds = 0;
 
   bool operator==(const KeepingKeyFound&) const = default;
 };
@@ -295,6 +298,9 @@ struct ServeCall
   bool isBoundHere = true;
   std::vector<GrantedCapability> passedHandles;
   std::vector<std::uint8_t> values;
+  /// What the broker took the time to be when it handed the call over: never behind its time floor (ADR-115). The runtime
+  /// judges the end of the intent by it, and not by a clock of its own. Never zero.
+  std::uint64_t timeNanoseconds = 0;
 
   bool operator==(const ServeCall&) const = default;
 };
