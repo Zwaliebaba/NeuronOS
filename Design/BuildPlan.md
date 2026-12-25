@@ -1,6 +1,6 @@
 # The build plan
 
-**As of:** 2026-12-24, with `main` at `7971dac`. It was first written on 2026-12-22 against commit
+**As of:** 2026-12-25, with `main` at `5b0af6e`. It was first written on 2026-12-22 against commit
 `50aa0f1`, and packages were added since. This document says in what order the rest
 of the design is built, what can be built at the same time, and what finishes each piece. It decides
 nothing about what NeuronCore is: where it and a design document differ, the design document is
@@ -35,16 +35,49 @@ sync, with no keys or installations copied between them. Then come steps that su
 unlock the recovery key. System tests show all of these on simulated machines only. A row in the tables below says what
 was so when its package was planned, so *today* there is that day. This table is what counts:
 
-| State on 2026-12-25 | Packages |
+| State on 2026-12-25, 02:20 UTC | Packages |
 |---|---|
 | On `main`, whole | P01 to P22, P24, P25, P27, P28, P31 to P35, P39, P40, P42 to P46, P48, P51, P53, P55, P56, P58, P59 |
 | On `main` in part | P26: the run in which one machine joins the other by short numbers waits for the owner (D19), and the steps to suspend, lift, remove and unlock are to come. P36, its signature format and the process that asks a security key. P37, its first part. P41, without the runtime's half, so nothing is forgotten yet. P50, whose screen lacks the numbers for a total loss and beginning a recovery. P57, without the button and the question on the screen |
-| In an open pull request | P30. P41's runtime half. The screens of P57 and the rest of P37. The trial for P62 |
-| Built, and waiting for its place | P23 |
-| Begun | P29. P61. P36, on hardware. P49, of which only the counting of days is built |
+| In an open pull request | P30 (174). P41's runtime half (184). The screens of P57 and more of P37 (183). The trial for P62 (182, a draft) |
+| Built, not on `main` | P29 and P23. The rest of P37, which replaces a root key, and the rest of P50. P36's broker, which makes a root key on a security key and asks it for a signature |
+| Begun | P61, about two thirds. P36's keys inside a TPM. P49, of which only the counting of days is built |
 | Not begun | P38, P47, P52, P54, P60 |
 
 [Status.md](Status.md) says what is built, part by part.
+
+### Paused on 2026-12-25
+
+The owner paused the work. Until they say to go on, no package starts and no code is merged. What is not on `main`:
+
+| What | Where | What it still needs |
+|---|---|---|
+| P30 | PR 174, `claude/project-thread-fj57g9` | The security review has passed it. Green CI, and `main`'s table in this file |
+| P41, the runtime's half | PR 184, `claude/project-thread-wsrhel` | Green CI. MSVC builds it there for the first time |
+| P57's button and question, the view of an app, your machines | PR 183, `claude/project-thread-jnpoq4` | Green CI |
+| P62, the trial | Draft PR 182, `claude/project-thread-8iacjs` | ADR 147, written from what the trial's Debug jobs log. Only then a change to the port |
+| P29 | `claude/project-thread-5gw8gx`, which holds P30 too | The security review has passed it. `main` merged in after P30, then its own pull request. MSVC has not built it |
+| P23 | `claude/project-thread-11y7e5` | Fitting to today's `main`, which is far ahead of it, then a new look by the security review. It keeps the security keys' algorithm in the list of accepted ones |
+| P36, the broker's side | No branch: a patch in the project's files, `hardware/p36-broker-asks-for-root-keys.patch` | The security review, and P23 before it. Then the runtime's side |
+| P37, replacing a root key and approving again first. P50, the numbers for a total loss and coming back | No branch: bundles in the project's files, under `screen/` | P29 before them. The review has passed P50's part |
+| P61 | `claude/project-thread-ne1s6g` | `main` merged in, stopping as a way to lock, the lock page, a PIN and a security key as ways in, and a last security review. Its only lock today opens by a secret that everybody knows, so it protects nothing yet. It merges after M2 |
+| P49, the counting of days | Two commits, b426148 and a3e5cfe, which `main` holds and took back again. They are to be cherry-picked anew | P41's runtime half. The dropping itself waits for P47 |
+
+**The order to go on in:**
+
+1. **Look at `main` itself.** Four changes met there for the first time (143, 170, 178 and 179). Eight of the eleven jobs of
+   run 51699592599 passed. The three with ASan were still running at the pause.
+2. **Merge what is open and green:** 183, 174 and 184. 183 goes first if the phone test in `ScreenTests` fails on `main`,
+   since it holds the fix: a task that reaches a device just before its key stays shut.
+3. **Then one after another:** P29, P37's replacing of a root key, and P50's last pages. Beside them P23, and P36's broker side after it.
+4. **P47 can start**, since all it waited for is on `main`. P62's ADR can be written too, and P61 goes on in its branch.
+5. **After the owner's first run:** P26's second run, with suspend, lift, remove and unlock, which ends at M2. After M2
+   come P61's merge, P38, P52 and P54. P60 follows P36, P50 and P61.
+
+**What waits for the owner,** and can be done during the pause: the first run on two machines, with the steps fixed to commit
+aa431d08 (H1). The output of the small TPM test, which P36 needs before it keeps a key in the chip. Two security keys (H2).
+And one choice: the timing test of the content cipher fails on some AMD processors, because of the effect in HKDF that the
+owner let pass for HKDF alone. Until they choose, such a job is run again once.
 
 ## The shape every package builds to
 
