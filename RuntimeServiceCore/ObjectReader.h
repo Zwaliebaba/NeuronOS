@@ -114,8 +114,9 @@ private:
     bool isBusy = false;
     bool isNew = false; // something changed that the document doesn't have yet
     std::uint64_t retryAtNanoseconds = 0;
-    std::uint64_t keysAtNanoseconds = 0;     // when what had no key is asked for again
-    std::uint64_t keysWaitedNanoseconds = 0; // before the last time
+    std::uint64_t keysAtNanoseconds = 0;      // when what had no key is asked for again
+    std::uint64_t keysWaitedNanoseconds = 0;  // before the last time
+    std::vector<Crypto::Hash256> epochsToAsk; // again, one after the other; the first is being asked for
     std::deque<PendingWrite> writes;
   };
 
@@ -123,6 +124,10 @@ private:
   void Fail(const Crypto::Hash256& _object) noexcept;
   /// Nobody gave the key of this epoch now, so what waits for it isn't read either.
   void GiveUpEpoch(Entry& _entry, const Crypto::Hash256& _epoch) noexcept;
+  /// Asks again for the epochs that had no key, beside whatever else is done for the object: a key that never comes holds
+  /// up neither what can be read nor what is written.
+  void AskForEpochs(const Crypto::Hash256& _object) noexcept;
+  void WaitForKeys(Entry& _entry) noexcept;
   /// True where something had no key.
   static bool AskAgainForKeys(Entry& _entry) noexcept;
   void ReadCreation(const Crypto::Hash256& _object) noexcept;
