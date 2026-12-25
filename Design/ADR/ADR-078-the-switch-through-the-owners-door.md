@@ -56,9 +56,10 @@ nothing in the broker or in the store.
 one committed to, the root key named was none in the past the switch names, or the switch would be void for another
 reason. The person learns that before they take a key out of a safe.
 
-**Approvals are not listed apart.** An approval is given by a root key, and ends when that key does (proposed in
-[ADR-041](ADR-041-a-touch-for-sensitive-approvals.md)). The answer lists the root keys that end, which says which
-approvals go. Tasks and approvals are another package's records and are not on this package's base.
+**Approvals are not listed apart.** An approval is given by a root key and is in force only while that key is a root
+key ([ADR-086](ADR-086-where-what-you-decide-about-a-task-lives.md)). The answer lists the root keys that end, which
+says which approvals go: every one that such a key gave. They are kept for each task by the device that decides it,
+so no one device can list them all.
 
 **The preview is this device's view, and says how old it is.** `isViewFresh` is false when the device has not read
 another device's log to its end lately ([ADR-050](ADR-050-what-the-broker-checks-and-signs.md)). An event this device does not
@@ -170,4 +171,4 @@ On Linux with g++ 13 under AddressSanitizer and UndefinedBehaviorSanitizer, not 
 
 - A switch that is prepared on one device and taken on another without the new root keys present.
 - A fallback key that is typed into, or kept by, any process but the one that holds the window.
-- A preview that lists approvals by name, until tasks and approvals are on the same base.
+- A preview that lists approvals by name. It lists the root keys whose approvals end.

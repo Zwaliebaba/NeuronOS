@@ -379,19 +379,23 @@ bool IdentityDesk::LeavesSigners(const Encoding::AcceptedAlgorithms& _algorithms
   const LocalIdentity& identity = m_parts.identity;
   const Encoding::WorkingKeyCertificate* certificate = identity.log.FindCertificate(identity.signer->Name().certificate);
   const Encoding::AddDevice* self = identity.log.FindDevice(identity.Self());
-  // This device signs with its working key, and is handed keys that are wrapped for its unwrapping key.
+  // This device signs with its working key, proves which machine it is with its device key, and is handed keys that
+  // are wrapped for its unwrapping key.
   if (certificate == nullptr || self == nullptr || !AreAllIn(certificate->workingKeys, _algorithms.signing) ||
-      !AreAllIn(self->unwrappingKeys, _algorithms.wrapping))
+      !AreAllIn(self->signingKeys, _algorithms.signing) || !AreAllIn(self->unwrappingKeys, _algorithms.wrapping))
   {
     return false;
   }
-  // Any one root key acts alone, so one that can still sign is enough.
-  return std::ranges::any_of(RootKeysOf(identity.log.Judged()),
-                             [&](const Crypto::Hash256& _key)
-                             {
-                               const Encoding::KeyGroup* group = identity.log.FindRootKey(_key);
-                               return group != nullptr && AreAllIn(*group, _algorithms.signing);
-                             });
+  // What a root key approves counts only while its algorithms are accepted, and a storage node takes its permit only
+  // then. A root key that the list leaves out would still sign key events and could no longer undo a total loss, so
+  // every root key that stands has to be inside the list. Whoever means to drop an algorithm replaces the key first.
+  const std::vector<Crypto::Hash256> rootKeys = RootKeysOf(identity.log.Judged());
+  return !rootKeys.empty() && std::ranges::all_of(rootKeys,
+                                                  [&](const Crypto::Hash256& _key)
+                                                  {
+                                                    const Encoding::KeyGroup* group = identity.log.FindRootKey(_key);
+                                                    return group != nullptr && AreAllIn(*group, _algorithms.signing);
+                                                  });
 }
 
 // ── A switch, for the fallback key and a root key to sign ──

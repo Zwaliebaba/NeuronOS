@@ -619,7 +619,7 @@ public:
     Assert::IsFalse(seat.Store().isBroken);
   }
 
-  TEST_METHOD(AListThatLocksOutThisDeviceOrEveryRootKeyIsNotPrepared)
+  TEST_METHOD(AListThatLocksOutThisDeviceOrARootKeyIsNotPrepared)
   {
     Seat seat(CENTER);
     seat.Start();

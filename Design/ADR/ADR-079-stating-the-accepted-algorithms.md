@@ -21,8 +21,9 @@ handed in with a plain submit.
 
 ### What the list governs, and what it does not
 
-**The list governs what a device's working key signs and how keys are wrapped for a device.** A token, a call, a
-change, a session proof and a working-key certificate's key are checked against it where they are checked today, and
+**The list governs everything that is signed outside the key-event log, and how keys are wrapped for a device.** What
+a device's working key signs — a token, a call, a change — the device key in a session's proof, and what a root key
+signs that is no key event — an approval, a backup's permit — are checked against it where they are checked today, and
 so is the wrapping of an epoch's key.
 
 **It does not govern the signatures on key events.** A root key's algorithm, a device key's and the fallback key's
@@ -34,16 +35,17 @@ else. A root key of an algorithm that no longer holds is replaced, or switched a
 
 ### A list that locks out is not prepared
 
-**The desk refuses to prepare a list under which this device could sign nothing, or no root key could**, with detail
-224 `AlgorithmsLockOut`. It prepares a list only when all three hold:
+**The desk refuses to prepare a list under which this device could sign nothing, or under which a root key that
+stands could approve nothing**, with detail 224 `AlgorithmsLockOut`. It prepares a list only when all three hold:
 
-- every key of this device's working key group is of a signing algorithm in the list;
+- every key of this device's working key group and of its device key group is of a signing algorithm in the list;
 - every key of this device's unwrapping key group is of a wrapping algorithm in the list;
-- at least one root key, as the log stands, has every key of its group in the list's signing algorithms. One is
-  enough, because any one root key acts alone.
+- every root key, as the log stands, has every key of its group in the list's signing algorithms.
 
-The third is there although the list does not govern a root key's signature: a list that names no algorithm a root
-key has says that the person means to stop trusting it, and the way to do that is to replace the key first.
+The third is there because a root key outside the list still signs key events, and nothing it approves counts: it
+marks no task, approves no node to host, and no storage node takes its permit, so a total loss could not be undone
+with it. One root key inside the list is not enough, because the other may be the one that is left. Whoever means to
+stop trusting a root key's algorithm replaces the key first, and states the list after.
 
 **Like the door's other refusals, this binds this door only.** It is not a rule of the log. A list that arrives by
 sync is judged by the rules alone and takes effect.
@@ -75,11 +77,13 @@ of yours and keeps running.
 
 - **Only Ed25519 working keys and one wrapping algorithm are built**, so a list that moves a household to another
   algorithm can't be acted on yet. The check and the refusal are what this package adds.
+- **No test has a root key of a second algorithm**, so the refusal is tested only with a list that leaves out both
+  root keys.
 - **The desk checks this device and the root keys, not the other devices.** A list can lock out another device of
   yours that this one can't speak for. The preview of a switch has no counterpart here.
 - **No test has a second signing algorithm for a working key**, because none exists.
 
 ## What this forecloses
 
-- Turning off a root key's or the fallback key's algorithm by a list.
+- Turning off what a root key's or the fallback key's signature does in the key-event log by a list.
 - A device that goes on signing under an algorithm its own log no longer accepts.
