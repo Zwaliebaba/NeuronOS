@@ -212,7 +212,8 @@ found, from when each backup is, and which device was suspended. A write that is
   part is gone, that a suspension was perhaps not yours. It needs no root key, as the broker's own rule has it.
 - What was found stays on the device's card afterwards.
 - The page then says what is left to do: remove the lost devices, and give this one a storage node of its own.
-- **Beginning to come back is not on the screen.** It waits for the numbers of ADR-131 that you write down, which are not built.
+- **Beginning to come back is not on the screen.** The broker can do it by the numbers of
+  [ADR-131](ADR-131-introducing-a-storage-node.md) that you write down, and no page shows or asks for them yet.
 
 ## What it leaves
 

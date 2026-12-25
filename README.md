@@ -2,7 +2,7 @@
 
 NeuronCore is a layer that runs on Windows and gives your machines one identity, one set of objects and one
 workspace. NeuronOS is the name of this repository and of the window you see. It is a hobby project, it is being
-built, and **it is not ready for real data**.
+built, and **it is not ready for real data**. The work is paused since 2026-12-25.
 
 | You want to | Read |
 |---|---|

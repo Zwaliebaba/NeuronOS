@@ -1,8 +1,9 @@
 # The manual
 
-**As of:** 2026-12-24, for what is on `main`. This is for whoever runs NeuronCore, not for whoever builds it. It says
-what you can do today and where the steps are. The steps themselves are in [Demonstrator.md](Demonstrator.md), and only
-there. A change that lets you do something new, or changes how, updates this page.
+**As of:** 2026-12-25, for what is on `main`. The work is paused since then. This is for whoever runs NeuronCore, not
+for whoever builds it. It says what you can do today and where the steps are. The steps themselves are in
+[Demonstrator.md](Demonstrator.md), and only there. A change that lets you do something new, or changes how, updates
+this page.
 
 ## Before you start
 
@@ -23,7 +24,8 @@ You can't yet set up an installation of your own, with keys of your own. The scr
 | You want to | How | What has been run |
 |---|---|---|
 | See two installations work on one PC, with the network cut and back | [On one PC](#on-one-pc) | In CI, without a keyboard |
-| Do the same between two PCs, x64 or ARM64 | [On two PCs](#on-two-pcs) | In CI, both halves on one machine. Never between two. The test is paused since 2026-12-25 |
+| Let an empty second PC join the first, by numbers you type, and see both write | [On two PCs](#on-two-pcs) | In CI both windows start, and nobody types into them. The typing has run on simulated machines only |
+| See two PCs work with the network cut and back, x64 or ARM64 | [On two PCs](#on-two-pcs) | In CI, both halves on one machine. Never between two |
 | Back up, lose every device, and come back | [Backup and recovery](#backup-and-recovery) | The same |
 | Look at the workspace in a window | [The screen](#the-screen) | In CI on a simulated display. Nobody has sat at a real one |
 
@@ -55,29 +57,35 @@ This is the one to start with: it needs no second machine, and it shows whether 
 
 ## On two PCs
 
-There are two ways, both under [On two machines](Demonstrator.md#on-two-machines). Start with
-[the one that copies nothing](Demonstrator.md#two-machines-that-share-only-the-programs): each PC builds the programs,
-draws its own keys, and the second joins the first by its address and short numbers that you type at both screens. Its
-pairing screens have never run in a real window. In the older way you make a package on the first PC, copy it to the
-second, and start one half on each. It also shows the cut link, and backup and recovery start from it.
+There are two runs. **Start with the first.** It is the one that shows the product as you would use it.
+
+1. [Two machines that share only the programs](Demonstrator.md#two-machines-that-share-only-the-programs). Each PC builds
+   the software itself. The second starts empty and becomes a device of yours by an address and short numbers that you
+   type at both windows, within five minutes. A test program signs in place of the security key.
+2. [With copied installations](Demonstrator.md#with-copied-installations). You make a package on the first PC, copy it to
+   the second, and start one half on each. It shows the network cut and back, and
+   [backup and recovery](#backup-and-recovery) starts from it.
+
+For both:
 
 - **The first PC is x64. The second may be x64 or ARM64**, such as a Snapdragon laptop. An ARM64 PC needs ARM64
-  programs: the x64 programs do not start there. In the older way they come in the package that `--arm64` makes, and
-  the second PC needs Python and nothing else.
+  programs: the x64 ones do not start there. In the first run it builds them itself, with Visual Studio. In the second
+  it gets the package that `--arm64` makes, and needs Python and nothing else.
 - **`--address` is always the machine you are typing on, and `--peer` the other one.** The commands on the two PCs are
   each other's mirror. The addresses in the steps are examples: `ipconfig` prints yours.
 - **`--peer` is where to look first, and no more.** Each device keeps where it last saw your other devices and tells
   them where it saw the rest, so a device that has met the others once finds them again without it, and three devices
   find each other when only one of them was given an address. Nothing finds a machine on your network by itself.
-- **Start the center first**, and the edge once the center says so.
+- **Start the first PC first** (the center, in the second run), and the other once it says so.
 - **A long silence is normal.** Windows can take a minute or more over the firewall rules, and longer on ARM64. The
   script says afterwards how long it took.
 
 ## Backup and recovery
 
-Do the steps for two PCs first, to the end. Then follow [Backup and recovery](Demonstrator.md#backup-and-recovery).
-The second PC plays two storage nodes, and the first backs up to them. The step `recover` then **deletes the center and
-the edge in the package on the first PC**. That is the loss it simulates, and it touches nothing else of yours.
+Do the second run for two PCs first, [with copied installations](Demonstrator.md#with-copied-installations), to the end.
+Then follow [Backup and recovery](Demonstrator.md#backup-and-recovery). The second PC plays two storage nodes, and the
+first backs up to them. The step `recover` then **deletes the center and the edge in the package on the first PC**. That
+is the loss it simulates, and it touches nothing else of yours.
 
 It shows that your changes come back. It does not show that you can open everything:
 [What recovery does not do](Demonstrator.md#what-recovery-does-not-do).
@@ -99,9 +107,9 @@ The center runs alone here, so whatever waits for the edge stays *not yet synced
 
 | In the window | You can |
 |---|---|
-| **Your tasks**, on the left | Type what you want to get done and press *Add*. Open a task to change its goal, mark it finished or sensitive, name what belongs to it, or say which device runs it. A new task is sensitive |
+| **Your tasks**, on the left | Type what you want to get done and press *Add*. Open a task to change its goal, mark it finished or sensitive, name what belongs to it, or say which device runs it. A new task is sensitive. An unfinished one says whether it is ready offline: whether this device has all it needs to open it alone |
 | **Names** | See every name you gave. A name you gave to two things while your devices were apart is shown with both, until you choose |
-| **Your devices** | See and name your devices, and suspend another one. The card of the device you sit at leads to *Its backup*: how old the last one is, what failed and the storage nodes it goes to. There you can press *Back up now*, add a storage node or stop using one. *Add a device* is on the page too. Both need a second machine: [Add a machine](#add-a-machine) |
+| **Your devices** | See and name your devices, and suspend another one. The card of the device you sit at leads to *Its backup*: how old the last one is, what failed and the storage nodes it goes to. There you can press *Back up now*, add a storage node or stop using one. The page of the recovery key says which root keys can open your work after a loss; opening and locking it take a root key. *Add a device* is on the page too. A storage node or a device needs a second machine: [Add a machine](#add-a-machine) |
 
 - **What takes a root key can't be approved yet**: adding or removing a device, ending a suspension, and marking a task
   not sensitive. So **a device you suspend stays suspended, and a task you mark sensitive stays sensitive**, until you
@@ -114,9 +122,9 @@ The center runs alone here, so whatever waits for the edge stays *not yet synced
 ### Add a machine
 
 An installation whose folder is empty is no device of yours yet, and its window shows a page of its own. There it can
-become a storage node or one of your devices. For joining a second PC as one of your devices, the written steps
-are [here](Demonstrator.md#two-machines-that-share-only-the-programs). There are none for a storage node, and both have
-run on simulated machines only. This is what the two screens ask:
+become a storage node or one of your devices. To try the second, follow [the first run on two PCs](#on-two-pcs). There
+are no written steps for a storage node. The typing has run on simulated machines only. This is what the two screens
+ask:
 
 | | At the new machine | At your device |
 |---|---|---|
@@ -127,8 +135,9 @@ run on simulated machines only. This is what the two screens ask:
   something else answered.
 - **The storage node asks how much room your device gets.** It can't read what it keeps. The backup itself and the note
   of which backup was the latest go to two different machines.
-- **A storage node can be added today. A device only in the two-machine test**: the last step takes a root key, and
-  only the test's signing program stands in for one. Elsewhere your device shows everything up to that step.
+- **The last step of adding a device takes a root key.** In the first run on two PCs a test program signs for it. With
+  the ordinary programs, as in the steps above, your device shows everything up to that step and can't go on. A storage
+  node takes no root key.
 - **A machine that was removed, or suspended, is recognized.** End a suspension on *Your devices*. A removed machine
   comes back only as another one, after *Make new keys* on its page. Both wait for a root key too.
 - **After a loss, coming back can't be begun in the window yet.** A device that came back shows what was found, and only
@@ -161,10 +170,12 @@ profile for each confined program, and nothing removes those yet.
 
 ## What you can't do yet
 
-- Set up an installation with keys of your own, add a device, or come back after losing every device, without the test
-  tools.
+- Set up an installation with keys of your own, add or remove a device, or come back after losing every device, without
+  the test tools.
 - Use a security key, or the chip in your PC, for your keys.
-- Bring in an app, or open one other than those the test tools put in.
+- Bring in an app, or open one other than those the test tools put in. The programs for it are there, and the button is
+  not.
+- Lock NeuronCore with a PIN. Whoever sits at a device that runs can read what is on it.
 - Bring in files from Windows, such as photos, or take files out.
 - Run it on anything but Windows.
 
