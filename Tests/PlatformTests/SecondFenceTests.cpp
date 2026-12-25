@@ -82,6 +82,7 @@ enum class Restricted : std::uint8_t
 {
   No,
   WritingToOwn,    // for writing: the account or this logon
+  WritingToAll,    // for writing: the account, this logon or Everyone, as Windows holds its own write-restricted services
   WritingToNobody, // for writing: a name that stands on no list
   AllToOwn,        // for anything: the account or this logon
 };
@@ -91,7 +92,8 @@ struct Fence
   const char* name = "";
   Denied denied = Denied::None;
   Restricted restricted = Restricted::No;
-  bool isHelped = false; // the first thread begins with the token of a process without this fence
+  bool isHelped = false;   // the first thread begins with the token of a process without this fence
+  bool isOrdinary = false; // first made the token of an account that is no administrator, as the runner's is not
 };
 
 constexpr std::array FENCES{
@@ -109,6 +111,15 @@ constexpr std::array FENCES{
   Fence{.name = "all groups, helped", .denied = Denied::AllButLogon, .isHelped = true},
   Fence{.name = "all own, helped", .restricted = Restricted::AllToOwn, .isHelped = true},
   Fence{.name = "all groups, all own, helped", .denied = Denied::AllButLogon, .restricted = Restricted::AllToOwn, .isHelped = true},
+  Fence{.name = "writing own, helped", .restricted = Restricted::WritingToOwn, .isHelped = true},
+  Fence{.name = "writing nobody, helped", .restricted = Restricted::WritingToNobody, .isHelped = true},
+  Fence{.name = "writing own and Everyone", .restricted = Restricted::WritingToAll},
+  Fence{.name = "ordinary", .isOrdinary = true},
+  Fence{.name = "ordinary, Users", .denied = Denied::Users, .isOrdinary = true},
+  Fence{.name = "ordinary, Users, helped", .denied = Denied::Users, .isHelped = true, .isOrdinary = true},
+  Fence{.name = "ordinary, writing own", .restricted = Restricted::WritingToOwn, .isOrdinary = true},
+  Fence{.name = "ordinary, writing own, helped", .restricted = Restricted::WritingToOwn, .isHelped = true, .isOrdinary = true},
+  Fence{.name = "ordinary, writing own and Everyone", .restricted = Restricted::WritingToAll, .isOrdinary = true},
 };
 
 std::string Utf8(const std::filesystem::path& _path)
@@ -182,8 +193,9 @@ class Account
 public:
   Account()
   {
+    constexpr DWORD ACCESS = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT;
     HANDLE token = nullptr;
-    Assert::IsTrue(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY, &token) != FALSE);
+    Assert::IsTrue(OpenProcessToken(GetCurrentProcess(), ACCESS, &token) != FALSE);
     m_token.reset(token);
     m_user = OfToken(token, TokenUser);
     m_groups = OfToken(token, TokenGroups);
@@ -233,9 +245,13 @@ public:
       {
         restricting.push_back({.Sid = logon, .Attributes = 0});
       }
+      if (_fence.restricted == Restricted::WritingToAll)
+      {
+        restricting.push_back({.Sid = everyone.get(), .Attributes = 0});
+      }
     }
-    const bool isForWriting = _fence.restricted == Restricted::WritingToNobody || _fence.restricted == Restricted::WritingToOwn;
-    return Copy(isForWriting ? DWORD{WRITE_RESTRICTED} : 0u, denied, restricting);
+    const bool isForWriting = _fence.restricted != Restricted::No && _fence.restricted != Restricted::AllToOwn;
+    return Copy(isForWriting ? DWORD{WRITE_RESTRICTED} : 0u, _fence.isOrdinary, denied, restricting);
   }
 
   /// The token that a helped thread begins with. Windows lets a process behind restricting names act only as one that has
@@ -255,19 +271,33 @@ public:
         }
       }
     }
-    return Copy(0, {}, restricting);
+    return Copy(0, _fence.isOrdinary, {}, restricting);
   }
 
 private:
-  [[nodiscard]] OwnedHandle Copy(DWORD _flags, std::vector<SID_AND_ATTRIBUTES> _denied, std::vector<SID_AND_ATTRIBUTES> _restricting) const
+  /// An ordinary account's copy is made as the port makes its lowered token (ADR-146).
+  [[nodiscard]] OwnedHandle Copy(DWORD _flags, bool _isOrdinary, std::vector<SID_AND_ATTRIBUTES> _denied,
+                                 std::vector<SID_AND_ATTRIBUTES> _restricting) const
   {
+    const OwnedLocal administrators = SidOf(L"S-1-5-32-544");
+    const OwnedLocal medium = SidOf(L"S-1-16-8192");
+    if (_isOrdinary)
+    {
+      _denied.push_back({.Sid = administrators.get(), .Attributes = 0});
+    }
     HANDLE copy = nullptr;
-    if (CreateRestrictedToken(m_token.get(), _flags, static_cast<DWORD>(_denied.size()), _denied.data(), 0, nullptr,
-                              static_cast<DWORD>(_restricting.size()), _restricting.data(), &copy) == FALSE)
+    if (CreateRestrictedToken(m_token.get(), _flags | (_isOrdinary ? DWORD{LUA_TOKEN} : 0u), static_cast<DWORD>(_denied.size()),
+                              _denied.data(), 0, nullptr, static_cast<DWORD>(_restricting.size()), _restricting.data(), &copy) == FALSE)
     {
       return nullptr;
     }
-    return OwnedHandle(copy);
+    OwnedHandle owned(copy);
+    TOKEN_MANDATORY_LABEL label{{medium.get(), SE_GROUP_INTEGRITY}};
+    if (_isOrdinary && SetTokenInformation(copy, TokenIntegrityLevel, &label, sizeof(label) + GetLengthSid(medium.get())) == FALSE)
+    {
+      return nullptr;
+    }
+    return owned;
   }
 
   OwnedHandle m_token;
@@ -543,7 +573,7 @@ public:
     const std::unique_ptr<void, decltype(&FreeSid)> container(derived, &FreeSid);
     const Account account;
     const Targets targets(account, TextOf(container.get()));
-    for (const std::string_view name : {"Users", "writing own", "all own"})
+    for (const std::string_view name : {"ordinary", "ordinary, Users", "writing own and Everyone", "ordinary, writing own and Everyone"})
     {
       const auto fence = std::ranges::find(FENCES, name, [](const Fence& _fence) { return std::string_view(_fence.name); });
       Assert::IsTrue(fence != FENCES.end());
