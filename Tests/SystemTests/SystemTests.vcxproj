@@ -141,6 +141,7 @@
     <ClCompile Include="CrashTests.cpp" />
     <ClCompile Include="DemonstratorTests.cpp" />
     <ClCompile Include="JoinedMachineTests.cpp" />
+    <ClCompile Include="LargeContentTests.cpp" />
     <ClCompile Include="LifecycleTests.cpp" />
     <ClCompile Include="LookUpTests.cpp" />
     <ClCompile Include="NewMachineTests.cpp" />

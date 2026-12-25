@@ -58,6 +58,9 @@ inline const Crypto::Hash256 HELPER_INTERFACE = NameOf(3, 5);
 inline const Crypto::Hash256 EPOCH = NameOf(4, 1);
 /// The keys the broker of these tests hands out: one for the one epoch, and the device's keeping key.
 inline const Encoding::SecretKeyBytes EPOCH_KEY = NameOf(4, 2);
+/// The epoch that takes its place once a device was removed.
+inline const Crypto::Hash256 LATER_EPOCH = NameOf(4, 4);
+inline const Encoding::SecretKeyBytes LATER_EPOCH_KEY = NameOf(4, 5);
 inline const Encoding::SecretKeyBytes KEEPING_KEY = NameOf(4, 3);
 
 /// Content as the device of these tests seals it in the one epoch, and back.
@@ -72,6 +75,7 @@ OpenedRecord(const std::map<Crypto::Hash256, std::vector<std::uint8_t>>& _kept, 
   return {.console = NameOf(5, 1),
           .counter = NameOf(5, 2),
           .value = NameOf(5, 3),
+          .content = NameOf(5, 9),
           .keeper = NameOf(5, 4),
           .kept = NameOf(5, 5),
           .watch = NameOf(5, 6),
@@ -85,6 +89,7 @@ inline constexpr std::uint64_t COUNTER_HANDLE = 2;
 inline constexpr std::uint64_t KEEPER_HANDLE = 3;
 inline constexpr std::uint64_t CONSOLE_HANDLE = 4;
 inline constexpr std::uint64_t VALUE_HANDLE = 1; // of the vault's component
+inline constexpr std::uint64_t CONTENT_HANDLE = 2;
 inline constexpr std::uint64_t WATCH_HANDLE = 1; // of the caller's component, as Apps/Caller imports them
 inline constexpr std::uint64_t CALLER_TALLY_HANDLE = 2;
 inline constexpr std::uint64_t CALLER_CONSOLE_HANDLE = 3;
@@ -217,6 +222,10 @@ inline const Crypto::Hash256 DECOY = DECOY_CREATION.name;
     shape.interfaces = {
       InterfaceShape{
         PCode::InterfaceRole::Imported, provided.value, PCode::LinkKind::Fused, {PCode::OperationKind::Read, PCode::OperationKind::Write}},
+      InterfaceShape{PCode::InterfaceRole::Imported,
+                     provided.content,
+                     PCode::LinkKind::Fused,
+                     {PCode::OperationKind::Read, PCode::OperationKind::Read, PCode::OperationKind::Write}},
       InterfaceShape{PCode::InterfaceRole::Exported, VAULT_INTERFACE, PCode::LinkKind::Splittable, writeThenRead},
     };
     return shape;
@@ -405,8 +414,12 @@ public:
   std::set<std::uint64_t> lostLocalReplies;                   // served, while the answer never comes back
   std::set<std::uint64_t> lateLocalSends;                     // on their way for so long that nobody waits for the answer any more
   std::vector<Encoding::ServeCall> localCalls;                // every one, in order
-  std::uint32_t epochEndedCount = 0; // how many commits of a version the broker refuses because the epoch has ended
-  bool isReadKeyRefused = false;     // the broker has no wrap of an epoch's key for this device, and nobody gives one
+  std::uint32_t epochEndedCount = 0;              // how many commits of a version the broker refuses because the epoch has ended
+  bool hasLaterEpoch = false;                     // objects are written under the later epoch from now on, and under the first no more
+  std::uint64_t commitsBeforeLaterEpoch = 0;      // it begins at this commit of a version, where it is not zero
+  std::set<Crypto::Hash256> droppedChunks;        // a cache device's store let these go, and fetches one again when it is read
+  std::map<Crypto::Hash256, std::uint64_t> reads; // how often each chunk was read
+  bool isReadKeyRefused = false;                  // the broker has no wrap of an epoch's key for this device, and nobody gives one
   std::uint64_t readKeyAskCount = 0;
   App tallyApp;
   App vaultApp;

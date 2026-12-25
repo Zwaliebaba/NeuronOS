@@ -15,7 +15,7 @@ as ncc reads them. The runtime knows each by the hash of its description.
 
 ## Decision
 
-- **The runtime stands behind eight interfaces**, and knows them by hash
+- **The runtime stands behind nine interfaces**, and knows them by hash
   (`RuntimeServiceCore::StandardInterfaces`):
 
   | Interface | Operations | Hash |
@@ -23,18 +23,19 @@ as ncc reads them. The runtime knows each by the hash of its description.
   | `NcConsole` | `Write(stream, bytes)` | `16bf47db…6857` |
   | `NcCounter` | `Add(int64)` write, `Read(out int64)` read | `ca69f6d4…fa2a` |
   | `NcValue` | `Read(out bytes)` read, `Write(bytes)` write | `5a284d47…4456` |
+  | `NcContent` | `Size(out count)` read, `Read(offset, out bytes)` read, `Replace(offset, removed, bytes)` write ([ADR-126](ADR-126-large-content-from-an-app.md)) | `a259d8a1…08e8` |
   | `NcKeeper` | `Keep(waitNanoseconds, token)` write | `3e94e570…3bf5` |
   | `NcKept` | `Resolved(token, outcome, detail)` write, exported by the component | `e95cbfb3…18b6` |
   | `NcWatch` | `Next(waitNanoseconds, afterVersion, out state)` read, for a started program | `e0af5de0…cd12` |
   | `NcView` | `Show(waitNanoseconds, list)` read, `Next(waitNanoseconds, out event, out text)` read, for a program that is a view ([ADR-107](ADR-107-how-neuroncore-asks-you.md)) | `e002f408…4adb` |
   | `NcProgram` | `Run(arguments, out status)` write, exported by a started program | `1af73968…ccea` |
 
-- **An import is bound by what it is.** One of the four the runtime provides leads to the runtime.
+- **An import is bound by what it is.** One of the five the runtime provides leads to the runtime.
   Any other import goes by the app's links ([ADR-097](ADR-097-starting-an-app.md)), which replaced
   the rule that stood here: an import took the next capability the object held. An import that fits
   neither, and the call is *rejected* before anything runs.
-- **`NcCounter` is for an object that merges, `NcValue` for one that a single device decides.** The
-  other one is not bound for that object.
+- **`NcCounter` is for an object that merges, `NcValue` and `NcContent` for one that a single device decides.** The
+  others are not bound for that object.
 - **The call is entered at the component's export of the interface the object is bound to**, and a
   delivery (ADR-060) at its export of `NcKept`.
 - **`NcCounter`.** `Add` is staged and saturates. `Read` is the sum over every admitted version plus

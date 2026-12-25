@@ -453,6 +453,8 @@ std::vector<std::uint8_t> World::ServeStore(const Encoding::RuntimeToStore& _req
   {
     if (const auto found = chunks.find(item->name); found != chunks.end() && item->kind == Encoding::StoredItemKind::Chunk)
     {
+      ++reads[item->name];
+      droppedChunks.erase(item->name);
       done(Encoding::ItemRead{.bytes = found->second});
     }
   }
@@ -460,6 +462,7 @@ std::vector<std::uint8_t> World::ServeStore(const Encoding::RuntimeToStore& _req
   {
     const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Chunk, keep->chunk);
     chunks[name] = keep->chunk;
+    droppedChunks.erase(name);
     done(Encoding::ChunkKept{.name = name});
   }
   else if (const auto* commit = std::get_if<Encoding::CommitKeptValues>(&_request))
@@ -649,13 +652,14 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
   else if (const auto* find = std::get_if<Encoding::FindEpoch>(&_request))
   {
     readKeyAskCount += find->epoch ? 1 : 0;
-    if (find->epoch && (isReadKeyRefused || *find->epoch != EPOCH))
+    const bool isLater = find->epoch ? *find->epoch == LATER_EPOCH : hasLaterEpoch;
+    if (find->epoch && (isReadKeyRefused || (!isLater && *find->epoch != EPOCH)))
     {
       answer = Refused<Encoding::RuntimeToBrokerAnswer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::NoWrap);
     }
     else
     {
-      done(Encoding::EpochFound{.epoch = EPOCH, .writer = EDGE, .key = EPOCH_KEY});
+      done(Encoding::EpochFound{.epoch = isLater ? LATER_EPOCH : EPOCH, .writer = EDGE, .key = isLater ? LATER_EPOCH_KEY : EPOCH_KEY});
     }
   }
   else if (const auto* owner = std::get_if<Encoding::OwnerAsks>(&_request))
@@ -682,13 +686,19 @@ Encoding::RuntimeToBrokerAnswer World::Commit(const Encoding::CommitVersion& _co
 {
   using Answer = Encoding::RuntimeToBrokerAnswer;
   ++commitCount;
-  if (epochEndedCount != 0)
+  hasLaterEpoch = hasLaterEpoch || commitCount == commitsBeforeLaterEpoch;
+  const Crypto::Hash256& writable = hasLaterEpoch ? LATER_EPOCH : EPOCH;
+  const bool isWritable = std::ranges::all_of(_commit.chunks, [&writable](const Encoding::ManifestChunk& _chunk)
+                                              { return _chunk.epoch == writable && _chunk.writer == EDGE; });
+  if (epochEndedCount != 0 || !isWritable)
   {
-    --epochEndedCount;
+    epochEndedCount -= epochEndedCount != 0 ? 1 : 0;
     return Refused<Answer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::EpochEnded);
   }
   const auto found = objects.find(_commit.object);
-  if (found == objects.end() || _commit.chunks.empty() || !chunks.contains(_commit.chunks[0].address))
+  const bool isHere = std::ranges::all_of(_commit.chunks, [this](const Encoding::ManifestChunk& _chunk)
+                                          { return chunks.contains(_chunk.address) && !droppedChunks.contains(_chunk.address); });
+  if (found == objects.end() || _commit.chunks.empty() || !isHere)
   {
     return Refused<Answer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::ChunkMissing);
   }

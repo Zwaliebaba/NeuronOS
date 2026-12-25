@@ -23,6 +23,7 @@
 #include "Ipc/Frame.h"
 #include "RuntimeServiceCore/AppLoading.h"
 #include "RuntimeServiceCore/ContentSeal.h"
+#include "RuntimeServiceCore/LargeContent.h"
 #include "RuntimeServiceCore/PlacementKnowledge.h"
 #include "RuntimeServiceCore/PlacementPlan.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
@@ -67,6 +68,7 @@ struct ProvidedInterfaces
   Crypto::Hash256 console{};
   Crypto::Hash256 counter{};
   Crypto::Hash256 value{};
+  Crypto::Hash256 content{};
   Crypto::Hash256 keeper{};
   Crypto::Hash256 kept{};    // exported by a component, and called by the runtime
   Crypto::Hash256 watch{};   // for a program the installation starts
@@ -114,6 +116,10 @@ struct RuntimeSettings
   std::uint64_t deliveryNanoseconds = std::uint64_t{30} * 1'000'000'000;
   /// The end of the intents under which a program the installation starts writes, counted from the first send of each.
   std::uint64_t programEndNanoseconds = std::uint64_t{24} * 3600 * 1'000'000'000;
+  /// How much an activation's changes to a large content may take in memory before some of it is sealed and stored.
+  std::uint64_t openContentBytesMax = std::uint64_t{8} * 1024 * 1024;
+  /// Where a large content is cut, which only a test has otherwise.
+  Crypto::CutBounds cutBounds = {};
 };
 
 /// A call the runtime makes. Its answer or its end comes back with the tag.
@@ -304,7 +310,10 @@ private:
     ForgetListServed,
     ForgetListKept,
     ForgetReadKept,
-    Forget
+    Forget,
+    ReadPieceEpoch,
+    ReadPiece,
+    FetchPiece
   };
 
   struct Waiting
@@ -335,6 +344,9 @@ private:
   struct ValueBinding
   {
   };
+  struct ContentBinding
+  {
+  };
   struct KeeperBinding
   {
   };
@@ -358,22 +370,28 @@ private:
   {
     std::vector<ViewEvent> events; // never many, and a deque may throw when it is moved
   };
-  using Binding = std::variant<ConsoleBinding, CounterBinding, ValueBinding, KeeperBinding, RemoteBinding, WatchBinding, ViewBinding>;
+  using Binding =
+    std::variant<ConsoleBinding, CounterBinding, ValueBinding, ContentBinding, KeeperBinding, RemoteBinding, WatchBinding, ViewBinding>;
 
   /// The object's content as the activation started from it.
   struct StartContent
   {
     std::int64_t counter = 0;
     std::vector<std::uint8_t> value;
+    bool isLarge = false;              // it is in pieces, and `value` has nothing
+    std::optional<LargeContent> large; // until the activation takes it over
   };
 
   /// What is being read to work a base out.
   struct ContentReading
   {
     std::uint64_t nextChange = 0;
+    std::uint64_t firstChange = 0;                 // of those looked through now
+    std::uint64_t endChange = 0;                   // and the one after their last
     std::vector<Encoding::StoredVersion> versions; // those read and not yet judged or summed
     std::vector<Encoding::ManifestChunk> chunks;   // of admitted versions, still to read, in order
     std::size_t nextChunk = 0;
+    std::vector<Encoding::ManifestChunk> pieces; // of a large content, whose layout is the one chunk that is read
     bool isLast = false;
     StartContent base;
   };
@@ -455,6 +473,11 @@ private:
     std::uint64_t watchChangeCount = 0;
     std::optional<StartContent> base;
     std::optional<ContentReading> reading;
+    std::optional<LargeContent> content; // once NcContent was used
+    bool isContentChanged = false;
+    std::optional<Encoding::ManifestChunk> wantedPiece; // of `content`, while it is being read
+    std::vector<Encoding::ManifestChunk> toFetch;       // pieces of it that the store may have dropped
+    bool hasFetched = false;
     StoredAnswer answer;
     Encoding::EpochFound epoch;  // the epoch and the writer the content was sealed under; never the key
     bool hasSealedAgain = false; // the epoch ended once between the sealing and the commit
@@ -552,8 +575,12 @@ private:
   void OnEntered(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
   void Stopped(Serving& _serving, bool _isFault) noexcept;
   void Commit(Serving& _serving) noexcept;
+  /// Whether it has a new content for its object.
+  [[nodiscard]] static bool HasStaged(const Serving& _serving) noexcept;
   void Seal(Serving& _serving) noexcept;
-  void CommitVersion(Serving& _serving, const Crypto::Hash256& _chunk) noexcept;
+  void SealWhole(Serving& _serving) noexcept;
+  void FailToSeal(Serving& _serving) noexcept;
+  void CommitVersion(Serving& _serving, std::vector<Encoding::ManifestChunk> _chunks, std::uint32_t _contentVersion) noexcept;
   void OnCommitted(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
   void AnswerFromStored(Serving& _serving, std::span<const std::uint8_t> _reply, const Crypto::Hash256& _fingerprint) noexcept;
   void Finish(Serving& _serving, StoredAnswer _answer) noexcept;
@@ -573,6 +600,18 @@ private:
   void FlushConsole(Serving& _serving) noexcept;
   void CounterCall(Serving& _serving) noexcept;
   void ValueCall(Serving& _serving) noexcept;
+  void ContentCall(Serving& _serving) noexcept;
+  void ReplaceContent(Serving& _serving) noexcept;
+
+  // ── Large content, also after the instance is done with it (RuntimeServiceCore/AppContent.cpp) ──
+  /// Goes on with whatever a piece was read or a chunk was stored for.
+  void ContinueContent(Serving& _serving) noexcept;
+  void AskPiece(Serving& _serving, const Encoding::ManifestChunk& _named) noexcept;
+  /// Asks for what the step needs. True when it needs nothing.
+  [[nodiscard]] bool TakeStep(Serving& _serving, LargeContent::Step _step) noexcept;
+  void FailContent(Serving& _serving, PCode::Outcome _outcome) noexcept;
+  void FetchPieces(Serving& _serving) noexcept;
+  void HandleContent(Serving& _serving, What _what, std::span<const std::uint8_t> _record) noexcept;
   void KeeperCall(Serving& _serving) noexcept;
   void RemoteCall(Serving& _serving) noexcept;
   void SendRemote(Serving& _serving) noexcept;
@@ -599,6 +638,8 @@ private:
   void WakeWatchersOfKept() noexcept;
   [[nodiscard]] std::uint32_t KeptCountOf(const Crypto::Hash256& _object) const noexcept;
   void ReadBase(Serving& _serving) noexcept;
+  /// Where one device decides, the last admitted version is the content, so the changes are looked through from the end.
+  [[nodiscard]] static bool LookFurtherBack(ContentReading& _reading) noexcept;
   void ContinueBase(Serving& _serving) noexcept;
 
   // ── Kept intents ──
@@ -639,6 +680,7 @@ private:
   std::optional<KeepingSeal> m_keeping;                   // from the broker, once after the start
   std::uint64_t m_keyAskAtNanoseconds = Ipc::NO_DEADLINE; // when it is asked for again
   EpochKeys m_epochKeys;
+  SealedAnew m_sealedAnew;
   PlacementKnowledge m_knowledge;
   KnownManifests m_manifests;
   PlacementsExplained m_placements;

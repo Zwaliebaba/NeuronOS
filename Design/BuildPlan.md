@@ -39,10 +39,10 @@ was so when its package was planned, so *today* there is that day. This table is
 |---|---|
 | On `main`, whole | P01 to P22, P24, P25, P27, P28, P31 to P35, P39, P40, P42 to P46, P48, P51, P53, P55, P56, P58, P59 |
 | On `main` in part | P26: the run in which one machine joins the other by short numbers waits for the owner (D19), and the steps to suspend, lift, remove and unlock are to come. P36, its signature format and the process that asks a security key. P37, its first part. P41, without the runtime's half, so nothing is forgotten yet. P50, whose screen lacks the numbers for a total loss and beginning a recovery. P57, without the button and the question on the screen |
-| In an open pull request | P30 (174). P41's runtime half (184). The screens of P57 and more of P37 (183). The trial for P62 (182, a draft). The timing test's change (190) |
+| In an open pull request | P47. P30 (174). P41's runtime half (184). The screens of P57 and more of P37 (183). The trial for P62 (182, a draft). The timing test's change (190) |
 | Built, not on `main` | P29 and P23. The rest of P37, which replaces a root key, and the rest of P50. P36's broker, which makes a root key on a security key and asks it for a signature |
 | Begun | P61, about two thirds. P36's keys inside a TPM. P49, of which only the counting of days is built |
-| Not begun | P38, P47, P52, P54, P60 |
+| Not begun | P38, P52, P54, P60 |
 
 [Status.md](Status.md) says what is built, part by part.
 
@@ -72,7 +72,8 @@ another Claude account too, is in [Restarting.md](Restarting.md). What is not on
    first if the phone test in `ScreenTests` fails on `main`, since it holds the fix: a task that reaches a device just
    before its key stays shut.
 3. **Then one after another:** P29, P37's replacing of a root key, and P50's last pages. Beside them P23, and P36's broker side after it.
-4. **P47 can start**, since all it waited for is on `main`. P62's ADR can be written too, and P61 goes on in its branch.
+4. **P47 is built** and in an open pull request ([ADR-126](ADR/ADR-126-large-content-from-an-app.md),
+   [ADR-127](ADR/ADR-127-an-edit-names-what-it-did-not-touch.md)). P62's ADR can be written too, and P61 goes on in its branch.
 5. **After the owner's first run:** P26's second run, with suspend, lift, remove and unlock, which ends at M2. After M2
    come P61's merge, P38, P52 and P54. P60 follows P36, P50 and P61.
 
