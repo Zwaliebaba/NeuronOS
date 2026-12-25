@@ -115,9 +115,9 @@ None of these starts a component, and nothing is written or sent.
 - **An app with more than 4096 versions is refused**, those that count for nothing among them. A node
   that hosts the app could fill it up with changes that are refused. So could it with any object that
   merges, and the answer is to suspend the node.
-- **There is no tool that publishes** into an installation that runs, and none that countersigns. The
-  library for both is here. The fixture tool publishes the demonstrator, and the workspace (P27, P37)
-  is where a person will do it.
+- **There was no tool that publishes** into an installation that runs. Since [ADR-142](ADR-142-bringing-in-an-app.md) an
+  app comes in by a door that a person opens, and is published after a yes; the button and the question are not on the
+  screen yet. The fixture tool publishes the demonstrator.
 - **A stolen device at which you sat can publish until it is suspended.** It can also stop an app, with
   a version that follows only the creation: nothing stands in one line with it until the device is
   suspended with a cut below that version, or until you publish one that follows both.
