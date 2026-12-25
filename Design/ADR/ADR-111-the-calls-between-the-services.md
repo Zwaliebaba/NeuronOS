@@ -158,7 +158,7 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 | 6 Judge changes | a list of changes | view; for each: 1 admitted, 2 held, 3 refused, 4 not yet |
 | 7 Await a device | device, name | none |
 | 8 Find an epoch | object, name; optionally the epoch's name | its record, name; this device, name; the key, 32 bytes |
-| 9 Find the keeping key | nothing | the key, 32 bytes |
+| 9 Find the keeping key | nothing | the key, 32 bytes; the broker's time, nanoseconds, never zero ([ADR-115](ADR-115-forgetting-served-intents.md)) |
 | 10 The owner asks | a request, bytes that the runtime doesn't read, at most 4 MiB and 16 | the answer, as unread and as large |
 | 11 Commit a creation | the creation, as in a change; kept values | optionally the change's link, whose hash is the object's name; refusal ([ADR-107](ADR-107-how-neuroncore-asks-you.md)) |
 
@@ -166,7 +166,7 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 
 | Call | Request | Results |
 |---|---|---|
-| 1 Serve a call | the caller's device, name; caller, principal; granted; interface, name; operation; purpose; evidence; fingerprint, name; whether the intent is bound to this device, flag, unset with a retry or a lookup only; a list of granted; values | work owed, flag; passed capabilities; values |
+| 1 Serve a call | the caller's device, name; caller, principal; granted; interface, name; operation; purpose; evidence; fingerprint, name; whether the intent is bound to this device, flag, unset with a retry or a lookup only; a list of granted; values; the broker's time, nanoseconds, never zero | work owed, flag; passed capabilities; values |
 | 2 The view changed | view, eight bytes | none |
 
 **Runtime to store**
@@ -185,6 +185,8 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
 | 10 List objects | object type, four bytes; optionally the name to start after | names, in ascending order; last, flag |
 | 11 State what is pinned | a list of tasks, the one that matters most first: task, name; its objects, names; how much they may take, eight bytes; how much everything else may, eight bytes | nothing. It takes the place of what was stated before ([ADR-117](ADR-117-what-a-cache-device-keeps.md)) |
 | 12 Read whether a task is ready offline | task, name | 1 ready, 2 arriving, 3 key missing, 4 over budget or 5 unknown; how many items it needs and how many are ready, eight bytes each; a list of at most 64 missing keys: object, name; epoch, name |
+| 13 List served intents that have ended | ended by, seconds; after, optional name | the mark, seconds; a list of intents: name; end, nanoseconds; last, flag. With zero seconds none is listed and the answer is the mark ([ADR-115](ADR-115-forgetting-served-intents.md)) |
+| 14 Forget intents | the mark, seconds; intents, names in ascending order; kept values, names in ascending order; at most 4096 of each | the mark as it is afterwards, seconds |
 
 **Store to runtime**
 

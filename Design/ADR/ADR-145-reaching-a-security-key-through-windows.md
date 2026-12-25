@@ -1,7 +1,8 @@
 # ADR-145 — Reaching a security key through Windows
 
 **Status:** the exception and its limit are the owner's decision of 2026-12-24. How P36 holds to them, below, is an
-engineering decision and **not yet reviewed by the owner**. Nothing here is built, and no security key was used.
+engineering decision and **not yet reviewed by the owner**. The port can ask since then, from a process of its own
+([ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md)). No security key was used.
 
 ## Context
 

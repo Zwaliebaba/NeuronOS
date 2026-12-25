@@ -403,10 +403,12 @@ std::vector<Views::ShownView> WorkspaceHost::ViewsIn(const Views::ShownTask& _ta
           fitting.push_back({.object = object.object, .app = object.binding.app});
         }
       }
+      const std::optional<std::uint32_t> exporter = need.exporter;
+      const bool canBeMade = exporter && self != nullptr && _task.isDecidedHere &&
+                             ObjectFor(*manifest, app, *exporter, need.shape.hash, _task.task, self->device, interfaces);
       view.needs.push_back({.shape = need.shape,
-                            .isOwn = need.exporter.has_value(),
-                            .canBeMade = self != nullptr && _task.isDecidedHere && need.exporter &&
-                                         ObjectFor(*manifest, app, *need.exporter, need.shape.hash, _task.task, self->device, interfaces),
+                            .isOwn = exporter.has_value(),
+                            .canBeMade = canBeMade,
                             .isBeingMade = m_madeForViews.contains({_task.task, app, need.shape.hash}),
                             .fitting = std::move(fitting),
                             .object = need.object});

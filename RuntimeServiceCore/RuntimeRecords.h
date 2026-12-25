@@ -77,6 +77,9 @@ struct ActivationRecord
   /// What was answered, where no version of the object holds it. That the intent never happens is an answer too, and
   /// then the record may be of an activation that never started (ADR-116).
   std::optional<StoredAnswer> answer;
+  /// The end of the intent that is served, by which the record may be forgotten one day (ADR-115). Zero where it has
+  /// none: a program the installation starts, whose record is never forgotten.
+  std::uint64_t endsAtNanoseconds = 0;
 
   bool operator==(const ActivationRecord&) const = default;
 };

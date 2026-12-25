@@ -78,9 +78,19 @@ public:
     return WALL_START + m_now - m_putBack;
   }
 
+  /// The time the broker gives with each call it hands over. The rig stands for the broker, whose time is this machine's
+  /// clock, and that is put back only where a test lowers the floor.
+  [[nodiscard]] std::uint64_t BrokerNanoseconds() const noexcept
+  {
+    return WallNanoseconds();
+  }
+
   static constexpr std::uint64_t WALL_START = std::uint64_t{1'800'000'000} * ONE_SECOND;
 
 private:
+  /// A call as the broker hands it over: with its time, where the test gave none.
+  [[nodiscard]] Encoding::ServeCall AtBrokersTime(Encoding::ServeCall _call) const;
+
   struct ToWorld
   {
     RuntimeServiceCore::OutgoingCall call;

@@ -75,7 +75,8 @@ std::string FindDifferenceIn(void (*_leak)(OneByte&))
                             .secretBytes = 1,
                             .load = [&state](std::span<const std::uint8_t> _secret) { state.secret = _secret[0]; },
                             .run = [&state, _leak] { _leak(state); },
-                            .special = {}};
+                            .special = {},
+                            .keysHkdfWithItsSecret = false};
   // The sanitizer's build takes thousands of steps for a loop of 200.
   StepLog first(std::size_t{1} << 16u);
   StepLog other(std::size_t{1} << 16u);

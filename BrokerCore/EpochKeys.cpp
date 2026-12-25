@@ -110,6 +110,7 @@ void EpochKeys::Serve(Ipc::IncomingCallId _call, const Encoding::FindKeepingKey&
     return;
   }
   std::ranges::copy(m_parts.identity.unwrapper->KeepingKey().View(), found->key.begin());
+  found->timeNanoseconds = m_parts.identity.clock.NowNanoseconds();
   Answer(m_parts.runtime, _call, answer);
   Crypto::SecureWipeObject(found->key);
 }

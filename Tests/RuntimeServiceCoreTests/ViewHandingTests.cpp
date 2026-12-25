@@ -33,7 +33,7 @@ template <class Result> [[nodiscard]] auto Held(Result _result)
   return *std::move(_result);
 }
 
-[[nodiscard]] ViewObject ObjectOf(std::uint32_t _number, const Crypto::Hash256& _app, std::uint8_t _component)
+[[nodiscard]] ViewObject ObjectOf(std::uint8_t _number, const Crypto::Hash256& _app, std::uint8_t _component)
 {
   return {.object = NameOf(40, _number),
           .binding = {.app = _app, .component = ComponentName(_component), .exportedInterface = TALLY_INTERFACE}};
