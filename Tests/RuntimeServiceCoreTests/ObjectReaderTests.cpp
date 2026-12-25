@@ -6,6 +6,7 @@
 #include "RuntimeServiceCore/CallBook.h"
 #include "RuntimeServiceCore/ObjectReader.h"
 #include "RuntimeServiceCore/RecoveryKeyDesk.h"
+#include "RuntimeServiceCore/TaskPinning.h"
 #include "Tests/RuntimeServiceCoreTests/World.h"
 #include "WorkspaceCore/Entries.h"
 #include "WorkspaceCore/PlacementChoices.h"
@@ -96,6 +97,51 @@ public:
     // All is read, so nothing is asked again.
     reader.OnKeysFound();
     Assert::IsTrue(calls.TakeOutputs().empty());
+  }
+
+  TEST_METHOD(AChangeThatCameBeforeItsKeyIsReadWithoutBeingToldOf)
+  {
+    World world;
+    world.AddObject(WORKSPACE_CREATION);
+    WorkspaceCore::MergeDocument document(WORKSPACE_CREATION.name);
+    for (const Crypto::Hash256& object : {TALLY, VAULT})
+    {
+      WorkspaceCore::Edit edit;
+      Assert::IsTrue(WorkspaceCore::ChooseMachine(edit, object, CENTRAL));
+      const auto written = document.Write(edit);
+      Assert::IsTrue(written.has_value());
+      world.WriteObject(WORKSPACE_CREATION.name, written ? written->content : std::vector<std::uint8_t>{});
+    }
+    RuntimeServiceCore::CallBook calls;
+    RuntimeServiceCore::ObjectReader reader(calls, [](const Crypto::Hash256&) {});
+    std::uint64_t now = 1;
+    calls.SetNow({.monotonicNanoseconds = now, .wallNanoseconds = 0});
+    const auto pass = [&](std::uint64_t _nanoseconds)
+    {
+      now += _nanoseconds;
+      calls.SetNow({.monotonicNanoseconds = now, .wallNanoseconds = 0});
+      reader.OnTime();
+      Run(world, calls);
+    };
+    world.isReadKeyRefused = true;
+    reader.Open(WORKSPACE_CREATION.name, RuntimeServiceCore::ReadContent::Yes);
+    Run(world, calls);
+    Assert::AreEqual(std::uint64_t{1}, world.readKeyAskCount, L"two changes of one epoch are asked for once");
+
+    // Less and less often, and soon again once another device is there.
+    pass(reader.NextDeadlineNanoseconds() - now - 1);
+    Assert::AreEqual(std::uint64_t{1}, world.readKeyAskCount);
+    pass(1);
+    Assert::AreEqual(std::uint64_t{2}, world.readKeyAskCount);
+    Assert::AreEqual(now + 2 * RuntimeServiceCore::KEY_ASK_NANOSECONDS_MIN, reader.NextDeadlineNanoseconds());
+    reader.OnDeviceHeard();
+    Assert::AreEqual(now + RuntimeServiceCore::KEY_ASK_NANOSECONDS_MIN, reader.NextDeadlineNanoseconds());
+
+    world.isReadKeyRefused = false;
+    pass(RuntimeServiceCore::KEY_ASK_NANOSECONDS_MIN);
+    const WorkspaceCore::MergeDocument* read = reader.DocumentOf(WORKSPACE_CREATION.name);
+    Assert::IsTrue(read != nullptr && WorkspaceCore::ObjectsWithAChoice(*read).size() == 2);
+    Assert::IsTrue(reader.NextDeadlineNanoseconds() > now + RuntimeServiceCore::KEY_ASK_NANOSECONDS_MAX);
   }
 
   TEST_METHOD(KeysAreFoundWhenTheRecoveryKeyOpensAndWhenItHasLookedThroughTheEpochs)

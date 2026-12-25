@@ -291,6 +291,7 @@ void WorkspaceHost::OnNotice(Neighbor _from, std::span<const std::uint8_t> _reco
   {
     AskSyncAgain(object);
     m_pinning.OnDeviceHeard(); // only another device's word changes who has what
+    m_reader.OnDeviceHeard();
   }
 }
 
