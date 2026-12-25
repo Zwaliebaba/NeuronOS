@@ -14,6 +14,7 @@
 
 #include "Crypto/Hash256.h"
 #include "Encoding/BackupBook.h"
+#include "Encoding/RecoveryNumbers.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/Keys.h"
 #include "Encoding/PeerAddress.h"
@@ -94,14 +95,29 @@ struct AskBackUpNow
 
 // ── Coming back from total loss (ADR-083) ──
 
-/// At a machine without an identity: begin to come back as a device of this identity, from these nodes. Nothing is
-/// sent yet. The answer is a permission for each node, which the root key has to sign before the node shows anything.
+/// A storage node as the person wrote it down: where it is, and the number of its keys (ADR-131).
+struct SoughtNode
+{
+  PeerAddress address;
+  NodeNumber number;
+
+  bool operator==(const SoughtNode&) const = default;
+};
+
+/// At a machine without an identity: begin to come back as a device of the identity of this number, from the nodes at
+/// these addresses (ADR-131). The machine looks for each node, takes only one whose keys give the number, shows it that
+/// it knows the identity number and is told the name of the identity, which it holds against that number itself. Then
+/// it writes a permission for each node, which a root key has to sign before the node shows anything of a backup.
+/// Which root key is not asked: the signatures that come back say it.
+///
+/// The answer comes at once and has no permission while the nodes are looked for. The same request again says how it
+/// stands: it has the permissions once every node was found. Where it failed, AskRecoveryState says why, and the same
+/// request begins again.
 struct AskBeginRecovery
 {
-  Crypto::Hash256 identity{};
-  Crypto::Hash256 rootKey{}; // NameOf the root key that will sign
-  NamedNode backup;          // its role is Backup
-  std::optional<NamedNode> checkpoint;
+  IdentityNumber identity;
+  SoughtNode backup;
+  std::optional<SoughtNode> checkpoint;
 
   bool operator==(const AskBeginRecovery&) const = default;
 };
@@ -218,10 +234,18 @@ struct AskConfirmNode
   bool operator==(const AskConfirmNode&) const = default;
 };
 
-using BackupRequest =
-  std::variant<AskServeMachine, AskStopServing, AskServed, AskNameNode, AskForgetNode, AskBackupState, AskBackUpNow, AskBeginRecovery,
-               AskReadBackup, AskRecoveryState, AskRecover, AskContinueFromBackup, AskRecoveryKeyState, AskUnlockRecoveryKey,
-               AskLockRecoveryKey, AskForgetRecoveryKey, AskOpenIntroduction, AskTypeIntroductionCode, AskIntroduceNode, AskConfirmNode>;
+/// Ends a recovery the person does not go on with, at a machine without an identity: whatever was found, read or
+/// waited for is forgotten, and the machine is free to begin again, to join or to serve. Answered with RecoveryState.
+/// Once the machine is keeping what makes it a device, nothing stops it and the answer is busy.
+struct AskStopRecovery
+{
+  bool operator==(const AskStopRecovery&) const = default;
+};
+
+using BackupRequest = std::variant<AskServeMachine, AskStopServing, AskServed, AskNameNode, AskForgetNode, AskBackupState, AskBackUpNow,
+                                   AskBeginRecovery, AskReadBackup, AskRecoveryState, AskRecover, AskContinueFromBackup,
+                                   AskRecoveryKeyState, AskUnlockRecoveryKey, AskLockRecoveryKey, AskForgetRecoveryKey, AskOpenIntroduction,
+                                   AskTypeIntroductionCode, AskIntroduceNode, AskConfirmNode, AskStopRecovery>;
 
 struct ServingChanged
 {
@@ -232,6 +256,10 @@ struct ServedListed
 {
   KeyGroup nodeKeys;
   ServedMachines served;
+  /// How many bytes of its room each machine has used, in the order of `served.machines`. A machine that never stored
+  /// anything has none: it may be one whose introduction was not finished, and can be taken off the list (ADR-131).
+  /// Empty beside a list that is not: the node's store could not say just now, and nothing is known of any machine.
+  std::vector<std::uint64_t> usedBytes;
 
   bool operator==(const ServedListed&) const = default;
 };
@@ -261,13 +289,18 @@ enum class BackupTrouble : std::uint8_t
   Damaged,     // what the node gave back is not what it was sent
   TooLarge,    // there are more objects than one manifest holds
   StoreFailed, // this device's own store did not answer
-  Changing     // the device wrote while the backup was made: the next one is tried soon
+  Changing,    // the device wrote while the backup was made: the next one is tried soon
+  /// At a recovery: whoever answered at an address is not the node of the number that was typed, or what it named is
+  /// not the identity of the number that was typed. Nothing of the person's was sent to it.
+  NotYourNode
 };
 
 /// What a screen shows of the backup. The age is from `doneAtNanoseconds` to now. A backup holds every object, name and
 /// approval; it does not hold intents this device has served, what is running, or drafts.
 struct BackupState
 {
+  /// The name of the identity this device is of. A screen shows its number beside the nodes' (ADR-131).
+  Crypto::Hash256 identity{};
   std::vector<NamedNode> nodes;
   BackupStanding standing = BackupStanding::NoNode;
   BackupTrouble trouble = BackupTrouble::None;
@@ -289,10 +322,15 @@ struct BackupBegun
 inline constexpr std::size_t RECOVERY_PERMITS_MAX = 2;
 inline constexpr std::size_t RECOVERY_DEVICES_MAX = 64;
 
-/// The permissions to sign: BackupPermit records. The root key signs NameOfBackupPermit of each.
+/// The permissions to sign: BackupPermit records. The root key signs NameOfBackupPermit of each. None while the nodes
+/// are still looked for, or when that failed.
 struct RecoveryBegun
 {
   std::vector<std::vector<std::uint8_t>> permits;
+  /// With the permissions: the public halves of the identity's root keys as the nodes named them, each once, at most
+  /// RECOVERY_ROOT_KEYS_MAX for each node. Nothing rests on them. A security key does not say which key it signed with, so whoever
+  /// holds its signature tries it against each of these to name the key in the signature's record (ADR-146).
+  std::vector<KeyGroup> rootKeys;
 
   bool operator==(const RecoveryBegun&) const = default;
 };
@@ -306,7 +344,8 @@ enum class RecoveryStage : std::uint8_t
   Adopting,          // the machine is becoming a device, and starts again
   Restoring,         // the device is taking what the backup holds
   Done,              // everything the backup holds is here
-  Failed             // it ended early: `trouble` says why, and it can be begun again
+  Failed,            // it ended early: `trouble` says why, and it can be begun again
+  FindingNodes       // the nodes are looked for by their addresses and numbers (ADR-131); the permissions come after
 };
 
 /// A device whose backup was found.
@@ -345,6 +384,10 @@ struct RecoveryState
   /// More such records came than this device keeps: the lock that opens may be among those left out. It takes more
   /// lost devices with locks than a household has.
   bool areLocksCut = false;
+  /// Where the nodes were looked for and that failed: which of the two it was. A page that offers to leave the
+  /// checkpoint out says at that moment what that means: nobody then notices when the backup is an old one, and whoever
+  /// stands between this machine and the checkpoint can bring that about (ADR-131).
+  std::optional<NodeRole> troubleAt;
 
   bool operator==(const RecoveryState&) const = default;
 };
