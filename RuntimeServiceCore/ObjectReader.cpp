@@ -6,6 +6,7 @@
 #include "Encoding/ServiceAnswer.h"
 #include "Ipc/Frame.h"
 #include "PCode/Outcome.h"
+#include "RuntimeServiceCore/TaskPinning.h"
 
 #include <algorithm>
 #include <limits>
@@ -111,16 +112,150 @@ void ObjectReader::OnViewChanged() noexcept
   }
 }
 
-void ObjectReader::OnTime() noexcept
+bool ObjectReader::AskAgainForKeys(Entry& _entry) noexcept
 {
-  std::vector<Crypto::Hash256> due;
+  _entry.keysAtNanoseconds = 0;
+  bool hadNone = false;
+  for (HeldChange& change : _entry.changes)
+  {
+    if (std::exchange(change.hasNoKey, false))
+    {
+      change.isUnreadable = false;
+      hadNone = true;
+    }
+  }
+  _entry.isNew = _entry.isNew || hadNone;
+  return hadNone;
+}
+
+void ObjectReader::OnKeysFound() noexcept
+{
+  std::vector<Crypto::Hash256> objects;
   for (auto& [object, entry] : m_entries)
   {
-    if (entry.retryAtNanoseconds != 0 && entry.retryAtNanoseconds <= m_calls.Now().monotonicNanoseconds)
+    entry.keysWaitedNanoseconds = 0;
+    if (AskAgainForKeys(entry))
+    {
+      objects.push_back(object);
+    }
+  }
+  for (const Crypto::Hash256& object : objects)
+  {
+    Pump(object);
+  }
+}
+
+void ObjectReader::OnDeviceHeard() noexcept
+{
+  for (auto& [object, entry] : m_entries)
+  {
+    if (entry.keysAtNanoseconds != 0)
+    {
+      entry.keysAtNanoseconds = entry.keysAtNanoseconds - entry.keysWaitedNanoseconds + KEY_ASK_NANOSECONDS_MIN;
+      entry.keysWaitedNanoseconds = KEY_ASK_NANOSECONDS_MIN;
+    }
+  }
+}
+
+void ObjectReader::GiveUpEpoch(Entry& _entry, const Crypto::Hash256& _epoch) noexcept
+{
+  for (HeldChange& change : _entry.changes)
+  {
+    if (!change.isUnreadable && change.readChunks < change.chunks.size() && change.chunks[change.readChunks].epoch == _epoch)
+    {
+      change.isUnreadable = true;
+      change.hasNoKey = true;
+    }
+  }
+  _entry.isNew = true;
+  WaitForKeys(_entry);
+}
+
+void ObjectReader::WaitForKeys(Entry& _entry) noexcept
+{
+  if (_entry.keysAtNanoseconds == 0 && _entry.epochsToAsk.empty())
+  {
+    _entry.keysWaitedNanoseconds = std::clamp(2 * _entry.keysWaitedNanoseconds, KEY_ASK_NANOSECONDS_MIN, KEY_ASK_NANOSECONDS_MAX);
+    _entry.keysAtNanoseconds = m_calls.Now().monotonicNanoseconds + _entry.keysWaitedNanoseconds;
+  }
+}
+
+void ObjectReader::AskForEpochs(const Crypto::Hash256& _object) noexcept
+{
+  m_calls.AskBroker(Encoding::FindEpoch{.object = _object, .epoch = Find(_object)->epochsToAsk.front()},
+                    [this, _object](std::optional<Encoding::RuntimeToBrokerAnswer>&& _answer)
+                    {
+                      Entry* entry = Find(_object);
+                      if (entry == nullptr || entry->epochsToAsk.empty())
+                      {
+                        return; // dropped meanwhile
+                      }
+                      const Crypto::Hash256 epoch = entry->epochsToAsk.front();
+                      entry->epochsToAsk.erase(entry->epochsToAsk.begin());
+                      const auto* found = DoneIn<Encoding::EpochFound>(_answer);
+                      const bool isFound = found != nullptr && found->epoch == epoch;
+                      if (isFound)
+                      {
+                        m_keys.Keep(found->epoch, found->key);
+                      }
+                      bool isLacking = false;
+                      for (HeldChange& change : entry->changes)
+                      {
+                        if (isFound && change.hasNoKey && change.chunks[change.readChunks].epoch == epoch)
+                        {
+                          change.hasNoKey = false;
+                          change.isUnreadable = false;
+                          entry->isNew = true;
+                        }
+                        isLacking = isLacking || change.hasNoKey;
+                      }
+                      if (!entry->epochsToAsk.empty())
+                      {
+                        AskForEpochs(_object);
+                      }
+                      else if (isLacking)
+                      {
+                        WaitForKeys(*entry);
+                      }
+                      Pump(_object);
+                    });
+}
+
+void ObjectReader::OnTime() noexcept
+{
+  const std::uint64_t now = m_calls.Now().monotonicNanoseconds;
+  std::vector<Crypto::Hash256> due;
+  std::vector<Crypto::Hash256> lacking;
+  for (auto& [object, entry] : m_entries)
+  {
+    const bool isRetried = entry.retryAtNanoseconds != 0 && entry.retryAtNanoseconds <= now;
+    if (isRetried)
     {
       entry.retryAtNanoseconds = 0;
+    }
+    if (isRetried)
+    {
       due.push_back(object);
     }
+    if (entry.keysAtNanoseconds != 0 && entry.keysAtNanoseconds <= now)
+    {
+      entry.keysAtNanoseconds = 0;
+      for (const HeldChange& change : entry.changes)
+      {
+        if (change.hasNoKey && std::ranges::find(entry.epochsToAsk, change.chunks[change.readChunks].epoch) == entry.epochsToAsk.end())
+        {
+          entry.epochsToAsk.push_back(change.chunks[change.readChunks].epoch);
+        }
+      }
+      if (!entry.epochsToAsk.empty())
+      {
+        lacking.push_back(object);
+      }
+    }
+  }
+  for (const Crypto::Hash256& object : lacking)
+  {
+    AskForEpochs(object);
   }
   for (const Crypto::Hash256& object : due)
   {
@@ -134,6 +269,7 @@ std::uint64_t ObjectReader::NextDeadlineNanoseconds() const noexcept
   for (const auto& [object, entry] : m_entries)
   {
     next = entry.retryAtNanoseconds == 0 ? next : std::min(next, entry.retryAtNanoseconds);
+    next = entry.keysAtNanoseconds == 0 ? next : std::min(next, entry.keysAtNanoseconds);
   }
   return next;
 }
@@ -344,7 +480,7 @@ void ObjectReader::ReadChunk(const Crypto::Hash256& _object, Entry& _entry, std:
   if (m_keys.Find(named.epoch) == nullptr)
   {
     m_calls.AskBroker(Encoding::FindEpoch{.object = _object, .epoch = named.epoch},
-                      [this, _object, _change, giveUp](std::optional<Encoding::RuntimeToBrokerAnswer>&& _answer)
+                      [this, _object, epoch = named.epoch](std::optional<Encoding::RuntimeToBrokerAnswer>&& _answer)
                       {
                         Entry* entry = Find(_object);
                         if (entry == nullptr || !_answer)
@@ -355,12 +491,12 @@ void ObjectReader::ReadChunk(const Crypto::Hash256& _object, Entry& _entry, std:
                         if (auto* found = DoneIn<Encoding::EpochFound>(_answer))
                         {
                           m_keys.Keep(found->epoch, found->key);
-                          entry->isBusy = false;
                         }
                         else
                         {
-                          giveUp(*entry, _change, false);
+                          GiveUpEpoch(*entry, epoch);
                         }
+                        entry->isBusy = false;
                         Pump(_object);
                       });
     return;

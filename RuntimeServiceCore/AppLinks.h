@@ -1,18 +1,22 @@
 // RuntimeServiceCore/AppLinks.h
 //
-// The links of an app held against what its components declare (Design/Components.md, "What is not in the file";
-// ADR-097), and which of its components run together. Both sides use it: whoever publishes an app, so that a mistake
-// shows at once, and the runtime, which takes nobody's word for it.
+// The links of an app held against what its manifest says that its components import and export (Design/Components.md,
+// "What is not in the file"; ADR-097), and which of its components run together. Both sides use it: whoever publishes an
+// app, so that a mistake shows at once, and the runtime at every start.
+//
+// Nothing here reads a component. Whether each one is what the manifest says of it is for the instance that runs it, and
+// no code of an app runs before that (ADR-142).
 #pragma once
 
 #include "Crypto/Hash256.h"
 #include "Encoding/AppManifest.h"
-#include "RuntimeServiceCore/ComponentShape.h"
+#include "PCode/ComponentShape.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace Neuron::RuntimeServiceCore
@@ -25,18 +29,22 @@ enum class LinkFault : std::uint8_t
   NotExported,      // the exporter has no export of it
   KindDiffers,      // the interface declares another kind of link than the manifest gives
   ImportWithoutEnd, // an import across a fused link that no link names, and that NeuronCore does not provide
-  NeedsDiffer       // the manifest gives a component another size of memory than it has itself
+  InterfaceDiffers  // two components say different things of one interface, or one says of NeuronCore's what is not so
 };
 
-/// Checks every link and every import of the app, and what the manifest says that each component needs (`CheckNeeds`). `_shapes` holds one shape for each component of the manifest, in its
-/// order, and `_provided` the interfaces that NeuronCore stands behind. An import across a splittable link may be without
-/// a link: it leads out of the app, to an object the app is handed.
-[[nodiscard]] LinkFault CheckLinks(const Encoding::AppManifest& _manifest, std::span<const ComponentShape> _shapes,
-                                   std::span<const Crypto::Hash256> _provided) noexcept;
+/// Checks every link and every import of the app. `_known` holds the interfaces that NeuronCore stands behind, in the
+/// role that a component has them in. An import across a splittable link may be without a link: it leads out of the app,
+/// to an object the app is handed.
+///
+/// A name of an interface covers the kind of its link and of each operation, so what is said of one name has to be the
+/// same everywhere. Otherwise a manifest could call a write a read.
+[[nodiscard]] LinkFault CheckLinks(const Encoding::AppManifest& _manifest, std::span<const PCode::InterfaceShape> _known) noexcept;
 
-/// Whether the manifest says of each component what the component says itself. `_shapes` is of the builds for this build's
-/// version of P-code, in the manifest's order. A component says nothing of hardware, so that is not held against it.
-[[nodiscard]] LinkFault CheckNeeds(const Encoding::AppManifest& _manifest, std::span<const ComponentShape> _shapes) noexcept;
+/// The build of a component for this build's version of P-code, or null where it has none.
+[[nodiscard]] const Encoding::ComponentBuild* BuildToRun(const Encoding::AppComponent& _component) noexcept;
+
+/// What the manifest says of one build, as its instance is told.
+[[nodiscard]] PCode::ComponentShape ShapeOf(const Encoding::AppComponent& _component, const Encoding::ComponentBuild& _build) noexcept;
 
 /// What a machine must have to run an instance: what all of its components need together.
 /// R8: a public aggregate, so plain fields.
@@ -62,7 +70,7 @@ struct ComponentNeeds
 [[nodiscard]] std::vector<std::uint32_t> FusedGroupOf(const Encoding::AppManifest& _manifest, std::uint32_t _entry) noexcept;
 
 /// The place of an interface in a component's list, or nothing where the component does not list it in that role.
-[[nodiscard]] std::optional<std::uint32_t> FindInterface(const ComponentShape& _shape, PCode::InterfaceRole _role,
+[[nodiscard]] std::optional<std::uint32_t> FindInterface(const Encoding::AppComponent& _component, PCode::InterfaceRole _role,
                                                          const Crypto::Hash256& _hash) noexcept;
 
 /// One component to publish: the bytes of its one build, its shape, and the hardware it needs, in ascending order.
@@ -70,14 +78,24 @@ struct ComponentNeeds
 struct ComponentToPublish
 {
   std::span<const std::uint8_t> file;
-  ComponentShape shape;
+  PCode::ComponentShape shape;
   std::vector<Encoding::HardwareKind> hardware = {};
 };
 
-/// The manifest of an app of these components, each with a build for this build's version of P-code. A link is made for
-/// every import that exactly one of them exports, unless NeuronCore provides it. The components of the manifest are in
-/// the order of their hashes: `_outOrder` says which of `_components` each one is.
-[[nodiscard]] Encoding::AppManifest DescribeApp(std::uint64_t _version, std::span<const ComponentToPublish> _components,
-                                                std::span<const Crypto::Hash256> _provided, std::vector<std::size_t>& _outOrder) noexcept;
+/// What a manifest says of the app as a whole.
+/// R8: a public aggregate, so plain fields.
+struct AppLabel
+{
+  std::string name;
+  Crypto::Hash256 mark{};
+  std::uint64_t version = 0;
+};
+
+/// The manifest of an app of these components, each with a build for this build's version of P-code, and of no
+/// publisher. A link is made for every import that exactly one of them exports, unless NeuronCore provides it. The
+/// components of the manifest are in the order of their hashes: `_outOrder` says which of `_components` each one is.
+[[nodiscard]] Encoding::AppManifest DescribeApp(const AppLabel& _label, std::span<const ComponentToPublish> _components,
+                                                std::span<const PCode::InterfaceShape> _known,
+                                                std::vector<std::size_t>& _outOrder) noexcept;
 
 } // namespace Neuron::RuntimeServiceCore

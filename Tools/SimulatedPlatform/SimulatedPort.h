@@ -16,6 +16,7 @@
 #include "Tools/SimulatedPlatform/Schedule.h"
 #include "Tools/SimulatedPlatform/SimulatedChannel.h"
 #include "Tools/SimulatedPlatform/SimulatedNetwork.h"
+#include "Tools/SimulatedPlatform/SimulatedSecurityKey.h"
 #include "Tools/SimulatedPlatform/SimulatedStore.h"
 #include "Tools/SimulatedPlatform/SimulatedWindow.h"
 
@@ -91,6 +92,9 @@ public:
   StartProcess(const Platform::ProcessStart& _start) noexcept override;
   void StopProcess(Platform::ProcessId _process) noexcept override;
 
+  [[nodiscard]] std::expected<Platform::ChannelId, Platform::PortFault> OpenDoor() noexcept override;
+  [[nodiscard]] std::expected<Platform::ChannelId, Platform::PortFault> EnterDoor() noexcept override;
+
   [[nodiscard]] std::expected<Platform::SocketId, Platform::PortFault> OpenUdp(const Platform::UdpAddress& _bind) noexcept override;
   [[nodiscard]] std::expected<void, Platform::PortFault> SendDatagram(Platform::SocketId _socket, const Platform::UdpAddress& _to,
                                                                       std::span<const std::uint8_t> _bytes) noexcept override;
@@ -109,6 +113,9 @@ public:
   [[nodiscard]] std::expected<void, Platform::PortFault> ShowFrame(Platform::WindowId _window, const Platform::Frame& _frame,
                                                                    const Platform::PixelRectangle& _changed) noexcept override;
   void CloseWindow(Platform::WindowId _window) noexcept override;
+
+  [[nodiscard]] std::expected<void, Platform::PortFault> AskSecurityKey(const Platform::SecurityKeyQuestion& _question) noexcept override;
+  void GiveUpSecurityKey() noexcept override;
 
   [[nodiscard]] std::expected<void, Platform::PortFault> WriteLine(std::string_view _text) noexcept override;
 
@@ -157,6 +164,7 @@ private:
   ProcessNumber m_number;
   MachineNumber m_machine;
   std::string m_programName;
+  std::uint32_t m_place = 0;
   std::uint64_t m_monotonicStartNanoseconds = 0;
   SeededNumbers m_random;
 
@@ -210,6 +218,12 @@ private:
 
   std::shared_ptr<SimulatedWindow> m_window;
   std::uint32_t m_lastWindow = 0;
+
+  /// Ends the question with this, which the process hears of after a while.
+  void ReplySecurityKey(SecurityKeyReply _reply, DelayRange _delay) noexcept;
+
+  std::optional<AskedSecurityKey> m_securityKey;
+  bool m_isSecurityKeyReplied = false;
 
   std::deque<std::string> m_consoleLines;
   std::size_t m_consoleBytes = 0;

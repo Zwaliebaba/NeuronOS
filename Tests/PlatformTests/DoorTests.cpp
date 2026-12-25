@@ -2,8 +2,8 @@
 //
 // What ADR-142 takes for granted about Windows, tried before anything is built on it: that a confined process can wait on
 // a pipe that was made for it and that nobody has opened yet, that it can't act as whoever then opens it, and who can't
-// open it. No door is in the port yet. The suite makes the pipe itself, as the launcher would, and puts the server's end
-// into Tests/PortProbe.
+// open it. There the suite makes the pipe itself, as the port does, and puts the server's end into Tests/PortProbe. Then
+// the port's own door, as Tests/SimulatedPlatformTests/DoorTests.cpp has it too.
 #include "pch.h"
 
 #include "Platform/OpenPort.h"
@@ -17,6 +17,7 @@
 #include <charconv>
 #include <cstdint>
 #include <exception>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -127,14 +128,10 @@ std::wstring DoorName(std::wstring_view _test)
   return std::format(L"\\\\.\\pipe\\NeuronCoreDoorTests.{}.{}", GetCurrentProcessId(), _test);
 }
 
-/// The door as ADR-142 describes it: for this account, which is also its owner; with a label of medium integrity that bars
-/// anything lower from reading and from writing; the first and only instance; and for this machine alone.
-OwnedHandle MakeDoor(const std::wstring& _name)
+OwnedHandle MakePipe(const std::wstring& _name, const std::wstring& _security)
 {
-  const std::wstring sid = AccountSid();
-  const std::wstring text = std::format(L"O:{}D:P(A;;0x{:x};;;{})S:(ML;;NWNR;;;ME)", sid, CLIENT_RIGHTS, sid);
   PSECURITY_DESCRIPTOR descriptor = nullptr;
-  Assert::IsTrue(ConvertStringSecurityDescriptorToSecurityDescriptorW(text.c_str(), SDDL_REVISION_1, &descriptor, nullptr) != FALSE);
+  Assert::IsTrue(ConvertStringSecurityDescriptorToSecurityDescriptorW(_security.c_str(), SDDL_REVISION_1, &descriptor, nullptr) != FALSE);
   SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
   const HANDLE pipe = CreateNamedPipeW(_name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
                                        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, PIPE_BYTES,
@@ -146,6 +143,14 @@ OwnedHandle MakeDoor(const std::wstring& _name)
   return OwnedHandle(pipe);
 }
 
+/// The door as ADR-142 describes it: for this account, which is also its owner; with a label of medium integrity that bars
+/// anything lower from reading and from writing; the first and only instance; and for this machine alone.
+OwnedHandle MakeDoor(const std::wstring& _name)
+{
+  const std::wstring sid = AccountSid();
+  return MakePipe(_name, std::format(L"O:{}D:P(A;;0x{:x};;;{})S:(ML;;NWNR;;;ME)", sid, CLIENT_RIGHTS, sid));
+}
+
 /// ERROR_SUCCESS where the pipe was opened, and then _outPipe holds it.
 DWORD OpenDoor(const std::wstring& _name, DWORD _access, DWORD _security, OwnedHandle& _outPipe)
 {
@@ -153,6 +158,39 @@ DWORD OpenDoor(const std::wstring& _name, DWORD _access, DWORD _security, OwnedH
   const DWORD error = pipe == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
   _outPipe = Owned(pipe);
   return error;
+}
+
+/// A port with this suite's installation open.
+std::unique_ptr<Platform::Port> OpenLauncher()
+{
+  auto opened = Platform::OpenPort();
+  Assert::IsTrue(opened.has_value());
+  Assert::IsTrue((*opened)->OpenInstallation(Bytes(Utf8(InstallationFolder()))).has_value());
+  return std::move(*opened);
+}
+
+void ExpectFault(const std::expected<Platform::ChannelId, Platform::PortFault>& _result, Platform::PortFault _fault)
+{
+  Assert::IsFalse(_result.has_value());
+  Assert::AreEqual(static_cast<std::uint32_t>(_fault), static_cast<std::uint32_t>(_result.error()));
+}
+
+/// The name the port gives the door of this suite's installation: a hash of the folder's whole path as Windows says it.
+std::wstring PortsDoorName()
+{
+  const OwnedHandle folder = Owned(CreateFileW(InstallationFolder().c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                               nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+  Assert::IsNotNull(folder.get());
+  std::array<wchar_t, 1024> path{};
+  const DWORD length = GetFinalPathNameByHandleW(folder.get(), path.data(), static_cast<DWORD>(path.size()), FILE_NAME_NORMALIZED);
+  Assert::IsTrue(length > 0 && length < path.size());
+  std::uint64_t tag = 0xcbf2'9ce4'8422'2325u;
+  for (const std::uint8_t byte : std::span(reinterpret_cast<const std::uint8_t*>(path.data()), length * sizeof(wchar_t)))
+  {
+    tag ^= byte;
+    tag *= 0x0000'0100'0000'01b3u;
+  }
+  return std::format(L"\\\\.\\pipe\\NeuronCoreDoor-{:016x}", tag);
 }
 
 /// The probe, started confined, and what it said.
@@ -282,6 +320,96 @@ public:
     Logger::WriteMessage(("without the flags: act " + acted.act + ", file " + acted.file + "\n").c_str());
   }
 
+  DOOR_TEST_METHOD(OneProgramComesThroughThePortsDoorToAConfinedProcess)
+  {
+    const auto port = OpenLauncher();
+    ExpectFault(port->EnterDoor(), Platform::PortFault::Closed);
+    const auto door = port->OpenDoor();
+    Assert::IsTrue(door.has_value());
+    const auto pair = port->CreateChannelPair();
+    Assert::IsTrue(pair.has_value());
+    const std::array handed{pair->second, *door};
+    const auto process =
+      port->StartProcess({.program = "PortProbe", .channels = handed, .startupBytes = Bytes("doorkeeper"), .grants = {}});
+    Assert::IsTrue(process.has_value());
+    // Only once it waits at the door is this what is asked: that it hears of somebody who comes later.
+    Assert::AreEqual(std::string("ready"), NextMessage(*port, pair->first));
+    Sleep(200);
+    const auto inside = port->EnterDoor();
+    Assert::IsTrue(inside.has_value());
+    ExpectFault(port->EnterDoor(), Platform::PortFault::Closed);
+    ExpectFault(port->OpenDoor(), Platform::PortFault::Denied);
+    for (const std::string_view text : {"the size", "a piece", "another"})
+    {
+      Assert::IsTrue(port->Send(*inside, Bytes(text)).has_value());
+      Assert::AreEqual(std::string(text), NextMessage(*port, *inside));
+    }
+    port->CloseChannel(*inside);
+    Assert::AreEqual(std::string("gone"), NextMessage(*port, pair->first));
+    port->CloseChannel(pair->first);
+  }
+
+  TEST_METHOD(WhatIsSentAtOnceIsThereWhenTheDoorsHolderFirstWaits)
+  {
+    const auto port = OpenLauncher();
+    const auto door = port->OpenDoor();
+    Assert::IsTrue(door.has_value());
+    const auto inside = port->EnterDoor();
+    Assert::IsTrue(inside.has_value());
+    Assert::IsTrue(port->Send(*inside, Bytes("early")).has_value());
+    Assert::AreEqual(std::string("early"), NextMessage(*port, *door));
+    Assert::IsTrue(port->Send(*door, Bytes("word")).has_value());
+    Assert::AreEqual(std::string("word"), NextMessage(*port, *inside));
+  }
+
+  TEST_METHOD(ADoorIsOneOfAKindAndGoneOnceItIsClosed)
+  {
+    const auto port = OpenLauncher();
+    const auto first = port->OpenDoor();
+    Assert::IsTrue(first.has_value());
+    ExpectFault(port->OpenDoor(), Platform::PortFault::Denied);
+    port->CloseChannel(*first);
+    ExpectFault(port->EnterDoor(), Platform::PortFault::Closed);
+
+    // One that somebody waits at closes too, and nothing can be sent where nobody came.
+    const auto second = port->OpenDoor();
+    Assert::IsTrue(second.has_value());
+    Assert::IsTrue(std::holds_alternative<Platform::TimedOut>(port->Wait(port->MonotonicNanoseconds() + 50'000'000)));
+    Assert::IsFalse(port->Send(*second, Bytes("nobody")).has_value());
+    port->CloseChannel(*second);
+    Assert::IsTrue(std::holds_alternative<Platform::TimedOut>(port->Wait(port->MonotonicNanoseconds() + 50'000'000)));
+    ExpectFault(port->EnterDoor(), Platform::PortFault::Closed);
+    Assert::IsTrue(port->OpenDoor().has_value());
+  }
+
+  TEST_METHOD(ThePortsDoorRefusesWhomTheSuitesDoes)
+  {
+    const auto port = OpenLauncher();
+    Assert::IsTrue(port->OpenDoor().has_value());
+    ExpectRefused(PortsDoorName(), [] { return ImpersonateAnonymousToken(GetCurrentThread()); });
+    const OwnedHandle low = LowToken();
+    ExpectRefused(PortsDoorName(), [&low] { return SetThreadToken(nullptr, low.get()); });
+    Assert::IsTrue(port->EnterDoor().has_value());
+  }
+
+  /// A program of low integrity can make a pipe by the door's name while there is no door.
+  TEST_METHOD(NobodyGoesThroughADoorThatIsWithinReachOfLowIntegrity)
+  {
+    const auto port = OpenLauncher();
+    for (const wchar_t* const label : {L"LW", L"ME"})
+    {
+      const std::wstring sid = AccountSid();
+      const OwnedHandle made = MakePipe(PortsDoorName(), std::format(L"O:{}D:P(A;;GA;;;{})S:(ML;;NW;;;{})", sid, sid, label));
+      ExpectFault(port->OpenDoor(), Platform::PortFault::Denied);
+      const auto inside = port->EnterDoor();
+      Assert::AreEqual(std::wstring_view(label) == L"ME", inside.has_value());
+      if (!inside)
+        ExpectFault(inside, Platform::PortFault::Denied);
+      else
+        port->CloseChannel(*inside);
+    }
+  }
+
   DOOR_TEST_METHOD(AnotherConfinedProcessCanNotOpenADoor)
   {
     const std::wstring name = DoorName(L"Confined");
@@ -296,20 +424,7 @@ public:
   {
     const std::wstring name = DoorName(L"Low");
     const OwnedHandle door = MakeDoor(name);
-    HANDLE opened = nullptr;
-    Assert::IsTrue(OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &opened) != FALSE);
-    const OwnedHandle own(opened);
-    Assert::IsTrue(DuplicateTokenEx(own.get(), TOKEN_IMPERSONATE | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT, nullptr, SecurityImpersonation,
-                                    TokenImpersonation, &opened) != FALSE);
-    const OwnedHandle low(opened);
-    PSID sid = nullptr;
-    Assert::IsTrue(ConvertStringSidToSidW(L"S-1-16-4096", &sid) != FALSE);
-    TOKEN_MANDATORY_LABEL label{};
-    label.Label.Attributes = SE_GROUP_INTEGRITY;
-    label.Label.Sid = sid;
-    const BOOL lowered = SetTokenInformation(low.get(), TokenIntegrityLevel, &label, sizeof(label) + GetLengthSid(sid));
-    LocalFree(sid);
-    Assert::IsTrue(lowered != FALSE);
+    const OwnedHandle low = LowToken();
 
     const auto become = [&low] { return SetThreadToken(nullptr, low.get()); };
     ExpectRefused(name, become);
@@ -382,6 +497,35 @@ public:
   }
 
 private:
+  static std::string NextMessage(Platform::Port& _port, Platform::ChannelId _channel)
+  {
+    const Platform::Event event = _port.Wait(_port.MonotonicNanoseconds() + DOOR_WAIT_NANOSECONDS);
+    const auto* const message = std::get_if<Platform::MessageArrived>(&event);
+    Assert::IsNotNull(message, std::format(L"event {} came", event.index()).c_str());
+    Assert::IsTrue(message->channel == _channel);
+    return {reinterpret_cast<const char*>(message->bytes.data()), message->bytes.size()};
+  }
+
+  /// This account's token, lowered as a browser's or a sandbox's is.
+  static OwnedHandle LowToken()
+  {
+    HANDLE opened = nullptr;
+    Assert::IsTrue(OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &opened) != FALSE);
+    const OwnedHandle own(opened);
+    Assert::IsTrue(DuplicateTokenEx(own.get(), TOKEN_IMPERSONATE | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT, nullptr, SecurityImpersonation,
+                                    TokenImpersonation, &opened) != FALSE);
+    OwnedHandle low(opened);
+    PSID sid = nullptr;
+    Assert::IsTrue(ConvertStringSidToSidW(L"S-1-16-4096", &sid) != FALSE);
+    TOKEN_MANDATORY_LABEL label{};
+    label.Label.Attributes = SE_GROUP_INTEGRITY;
+    label.Label.Sid = sid;
+    const BOOL lowered = SetTokenInformation(low.get(), TokenIntegrityLevel, &label, sizeof(label) + GetLengthSid(sid));
+    LocalFree(sid);
+    Assert::IsTrue(lowered != FALSE);
+    return low;
+  }
+
   static void StartOnce()
   {
     Probe probe("echo");

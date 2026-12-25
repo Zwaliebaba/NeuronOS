@@ -23,9 +23,11 @@
 #include "Platform/UdpAddress.h"
 #include "Tools/SimulatedPlatform/Choices.h"
 #include "Tools/SimulatedPlatform/Schedule.h"
+#include "Tools/SimulatedPlatform/SimulatedChannel.h"
 #include "Tools/SimulatedPlatform/SimulatedClock.h"
 #include "Tools/SimulatedPlatform/SimulatedNetwork.h"
 #include "Tools/SimulatedPlatform/SimulatedPort.h"
+#include "Tools/SimulatedPlatform/SimulatedSecurityKey.h"
 #include "Tools/SimulatedPlatform/SimulatedStore.h"
 #include "Tools/SimulatedPlatform/SimulatedWindow.h"
 
@@ -61,6 +63,8 @@ struct SimulationSettings
   LinkSettings link = {}; // between any two machines, unless SetLink says otherwise
   StoreSettings store = {};
   WindowSettings window = {};
+  DelayRange securityKeyReply{1'000'000, 100'000'000};           // from what came of a question to the process's event
+  DelayRange securityKeyGiveUp{1'000'000, 500'000'000};          // from GiveUpSecurityKey to the event
   std::uint64_t regionBytesMax = std::uint64_t{1} << 30u;        // for one process; beyond it the machine has no more
   std::int64_t wallClockNanoseconds = 1'800'000'000'000'000'000; // at the start, on every machine
 };
@@ -87,6 +91,7 @@ struct ConsoleLine
 struct SimulatedInstallation
 {
   std::map<std::string, SimulatedStoreContents> stores;
+  std::weak_ptr<SimulatedChannel> door; // its first end is inside; the last one that was opened, whatever became of it
 };
 
 class Simulation
@@ -125,6 +130,9 @@ public:
   /// The status a process ended with, or nothing while it runs.
   [[nodiscard]] std::optional<std::uint32_t> ExitStatus(ProcessNumber _process) const noexcept;
 
+  /// The place a process was started in, or 0 (Platform/ProcessStart.h).
+  [[nodiscard]] std::uint32_t PlaceOf(ProcessNumber _process) const noexcept;
+
   // ── What goes wrong ──
 
   /// Ends a process at once, as a fault in it does, and with it every process it started. Between turns only: a program
@@ -161,6 +169,14 @@ public:
 
   /// The window a process has open, or none. What a test does with it is what a person does there.
   [[nodiscard]] SimulatedWindow* WindowOf(ProcessNumber _process) noexcept;
+
+  // ── The person at a security key ──
+
+  /// What a process has asked a security key, or none. It is gone once the process has heard what came of it.
+  [[nodiscard]] const AskedSecurityKey* SecurityKeyQuestionOf(ProcessNumber _process) noexcept;
+
+  /// Ends the question a process has asked, unless something ended it already.
+  void ReplySecurityKey(ProcessNumber _process, SecurityKeyReply _reply) noexcept;
 
   // ── Running ──
 

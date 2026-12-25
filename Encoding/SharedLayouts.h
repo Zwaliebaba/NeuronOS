@@ -15,6 +15,7 @@
 #include "Encoding/RegionName.h"
 #include "Encoding/SigningChain.h"
 #include "Encoding/Token.h"
+#include "PCode/ComponentShape.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -266,6 +267,44 @@ void DescribeNumbers(Archive& _archive, Numbers& _numbers, std::size_t _minCount
                   _archive.Require(previous < static_cast<std::uint8_t>(_number), EncodingFault::NotInOrder);
                   previous = static_cast<std::uint8_t>(_number);
                 });
+}
+
+template <> struct LastNumber<PCode::InterfaceRole>
+{
+  static constexpr PCode::InterfaceRole VALUE = PCode::InterfaceRole::Named;
+};
+
+template <> struct LastNumber<PCode::LinkKind>
+{
+  static constexpr PCode::LinkKind VALUE = PCode::LinkKind::Splittable;
+};
+
+template <> struct LastNumber<PCode::OperationKind>
+{
+  static constexpr PCode::OperationKind VALUE = PCode::OperationKind::Write;
+};
+
+/// The interfaces of a component's shape, in the order the component lists them.
+template <class Archive>
+void DescribeInterfaces(Archive& _archive, typename Archive::template Field<std::vector<PCode::InterfaceShape>>& _interfaces) noexcept
+{
+  _archive.List(_interfaces, 0, PCode::SHAPE_INTERFACES_MAX,
+                [&_archive](auto& _entry)
+                {
+                  _archive.Enumerated(_entry.role);
+                  DescribeName(_archive, _entry.hash);
+                  _archive.Enumerated(_entry.linkKind);
+                  _archive.List(_entry.operations, 0, PCode::SHAPE_OPERATIONS_MAX,
+                                [&_archive](auto& _operation) { _archive.Enumerated(_operation); });
+                });
+}
+
+/// A whole shape: the interfaces, and what the component takes of memory.
+template <class Archive> void DescribeShape(Archive& _archive, typename Archive::template Field<PCode::ComponentShape>& _shape) noexcept
+{
+  DescribeInterfaces(_archive, _shape.interfaces);
+  _archive.U64(_shape.memoryBytes);
+  _archive.U64(_shape.frameSlotCount);
 }
 
 } // namespace Neuron::Encoding

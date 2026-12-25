@@ -24,9 +24,10 @@
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 #include "RuntimeServiceCore/AppLinks.h"
-#include "RuntimeServiceCore/AppPublication.h"
+#include "AppPackage/AppPublication.h"
 #include "RuntimeServiceCore/ContentSeal.h"
 #include "RuntimeServiceCore/RuntimeCore.h"
+#include "Runtime/ComponentShape.h"
 #include "Tools/FixtureCore/ComponentInterface.h"
 
 #include <algorithm>
@@ -208,10 +209,6 @@ CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names,
     {
       handed.emplace_back(Encoding::ConsoleImport{});
     }
-    else if (imported.name == "NcView")
-    {
-      handed.emplace_back(Encoding::ViewImport{});
-    }
     else if (imported.name == "NcWatch")
     {
       handed.emplace_back(Encoding::WatchImport{.object = _names.mergeObject});
@@ -244,24 +241,24 @@ CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names,
   components.reserve(files.size());
   for (const std::span<const std::uint8_t> file : files)
   {
-    auto shape = RuntimeServiceCore::ReadComponentShape(file);
+    auto shape = Runtime::ReadComponentShape(file);
     if (!shape)
     {
       return std::unexpected(FixtureFault::ComponentRefused);
     }
     components.push_back({.file = file, .shape = std::move(*shape)});
   }
-  const std::vector<Crypto::Hash256> provided = RuntimeServiceCore::ImportableInterfaces(RuntimeServiceCore::StandardInterfaces());
+  const std::vector<PCode::InterfaceShape> known = RuntimeServiceCore::KnownInterfaces(RuntimeServiceCore::StandardInterfaces());
   std::vector<std::size_t> order;
-  Encoding::AppManifest manifest = RuntimeServiceCore::DescribeApp(1, components, provided, order);
-  std::vector<RuntimeServiceCore::ComponentShape> shapes;
+  Encoding::AppManifest manifest = RuntimeServiceCore::DescribeApp(
+    {.name = "Demonstrator", .mark = FixtureSecret(_input.seed, "the app's mark"), .version = 1}, components, known, order);
   std::vector<std::span<const std::uint8_t>> builds;
+  builds.reserve(order.size());
   for (const std::size_t place : order)
   {
-    shapes.push_back(components[place].shape);
     builds.push_back(components[place].file);
   }
-  if (RuntimeServiceCore::CheckLinks(manifest, shapes, provided) != RuntimeServiceCore::LinkFault::None)
+  if (RuntimeServiceCore::CheckLinks(manifest, known) != RuntimeServiceCore::LinkFault::None)
   {
     return std::unexpected(FixtureFault::ComponentRefused);
   }
@@ -270,7 +267,7 @@ CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names,
     // No component exports what it imports, so the importer itself is always a wrong end.
     manifest.links.front().exporter = manifest.links.front().importer;
   }
-  auto contents = RuntimeServiceCore::ComposePublication(manifest, std::nullopt, builds);
+  auto contents = AppPackage::ComposePublication(manifest, std::nullopt, builds);
   if (!contents)
   {
     return std::unexpected(FixtureFault::NotEncoded);
@@ -352,10 +349,11 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                                              .unwrappingKeys = centerUnwrapping.group}});
   if (hasEdge)
   {
+    const Encoding::DeviceRole ownedRole = _input.isEdgeCache ? Encoding::DeviceRole::Cache : Encoding::DeviceRole::Home;
     names.edgeDevice =
       addEvent({.restsOn = {names.identity},
                 .hadSeen = {names.centerDevice},
-                .body = Encoding::AddDevice{.role = _input.isEdgeHome ? Encoding::DeviceRole::Home : Encoding::DeviceRole::Node,
+                .body = Encoding::AddDevice{.role = _input.isEdgeHome ? ownedRole : Encoding::DeviceRole::Node,
                                             .nodePlace = _input.isEdgeHome ? std::nullopt : std::optional(Encoding::NodePlace::OnPremises),
                                             .isInteractive = _input.isEdgeHome,
                                             .signingKeys = edgeKey.group,
@@ -611,7 +609,10 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                                           .value = builder.Take(Encoding::WriteStartedPrograms(programs))}});
       return {};
     };
-    if (hasEdge)
+    const auto asked = ImportsOf(_input.callerComponent);
+    // A view is no program that starts by itself. It is found in what the app published, once a person opens it (ADR-128).
+    const bool isView = asked && std::ranges::contains(*asked, "NcView", &ImportedInterface::name);
+    if (hasEdge && !isView)
     {
       if (auto started = startCaller(edge, names.edgeDevice, names.callerToken, _input.isBothWays ? "second" : ""); !started)
       {
@@ -621,7 +622,9 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
     if (_input.isBothWays || _input.isEdgeHome)
     {
       const Crypto::Hash256 centerToken = token({.kind = Encoding::PrincipalKind::Device, .name = names.centerDevice}, names.mergeObject);
-      if (auto started = startCaller(center, names.centerDevice, centerToken, _input.isBothWays ? "first" : ""); !started)
+      if (auto started = isView ? std::expected<void, FixtureFault>{}
+                                : startCaller(center, names.centerDevice, centerToken, _input.isBothWays ? "first" : "");
+          !started)
       {
         return std::unexpected(started.error());
       }

@@ -21,14 +21,17 @@
 #include "Encoding/RuntimeScreenCalls.h"
 #include "Encoding/TaskRequests.h"
 #include "RuntimeServiceCore/AppFrame.h"
+#include "RuntimeServiceCore/AppShelf.h"
 #include "RuntimeServiceCore/CallBook.h"
 #include "RuntimeServiceCore/DeviceAdding.h"
 #include "RuntimeServiceCore/MachineDesk.h"
 #include "RuntimeServiceCore/ObjectReader.h"
+#include "RuntimeServiceCore/PackageDesk.h"
 #include "RuntimeServiceCore/PlacementKnowledge.h"
 #include "RuntimeServiceCore/RecoveryKeyDesk.h"
 #include "RuntimeServiceCore/RootKeySigner.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
+#include "RuntimeServiceCore/TaskPinning.h"
 #include "Views/QuestionView.h"
 #include "Views/ShownWorkspace.h"
 #include "Views/WorkspaceView.h"
@@ -75,18 +78,38 @@ public:
   void OnKeptIntents(std::span<const KeptIntentRecord* const> _records) noexcept;
 
   /// The apps whose view can be opened on this device.
-  void OnAppsWithViews(std::vector<Crypto::Hash256> _apps) noexcept;
+  /// What the core is to open: with it, the objects of the task as they are known now, and what the person chose.
+  [[nodiscard]] ViewToOpen DescribeView(const OpenViewCommand& _command) const noexcept;
   void OnViewShown(ViewShown _shown) noexcept;
   void OnViewEnded(const ViewEnded& _ended) noexcept;
   /// What the core is to do with the view of an app, in order. Taken once, after TakeOutputs.
   [[nodiscard]] std::vector<ViewCommand> TakeViewCommands() noexcept;
 
+  // ── Bringing in an app (PackageDesk.h) ──
+
+  void BringInApp(const Crypto::Hash256& _task, const Moment& _now) noexcept;
+  void DropPackage(const Moment& _now) noexcept;
+  void PickAppOfPackage(const std::optional<Crypto::Hash256>& _app, const Moment& _now) noexcept;
+  void ApprovePackage(const Views::PackageFacts& _asked, const Moment& _now) noexcept;
+  void OfferVersion(const Crypto::Hash256& _app, const Crypto::Hash256& _change, const Crypto::Hash256& _task, const Moment& _now) noexcept;
+  [[nodiscard]] const Views::ShownPackage& Package() const noexcept;
+
+  /// The processes that it had the launcher start. Each has a number with WORKSPACE_INSTANCE in it.
+  [[nodiscard]] ProcessKind WaitsFor(std::uint64_t _process) const noexcept;
+  void OnProcessChannel(std::uint64_t _process, const Moment& _now) noexcept;
+  void OnIntakeMessage(std::uint64_t _process, std::span<const std::uint8_t> _message, const Moment& _now) noexcept;
+  void OnProcessGone(std::uint64_t _process, const Moment& _now) noexcept;
+
   /// What the workspace says about where work runs, each time that is something else. Taken once.
   [[nodiscard]] std::optional<PlacementKnowledge> TakePlacementKnowledge() noexcept;
+  /// Looks up why the last call to each object on the screen went where it did, which `_of` answers. Null for none.
+  void OnPlacements(const std::function<const PlacementExplained*(const Crypto::Hash256&)>& _of) noexcept;
   /// Writes this into the description of your machines, as a person says it, and makes one where there is none yet.
   void DescribeMachines(WorkspaceCore::Edit _edit, const Moment& _now) noexcept;
   /// Your choice of the machine that an object's work goes to, or, without one, that it is left to the ranking again.
   void ChooseMachine(const Crypto::Hash256& _object, const std::optional<Crypto::Hash256>& _machine, const Moment& _now) noexcept;
+  /// Your weights, on every device of yours, or none for the scheduler's default.
+  void SetWeights(const std::optional<Encoding::RankingWeights>& _weights, const Moment& _now) noexcept;
   /// How far devices are from this one, in microseconds there and back. It is written into the description of your
   /// machines where it is far from what stands there.
   void OnMeasuredLatencies(const std::map<Crypto::Hash256, std::uint64_t>& _latencies, const Moment& _now) noexcept;
@@ -151,6 +174,12 @@ private:
   void OnObject(const Crypto::Hash256& _object) noexcept;
   /// Opens what the documents name, drops what they no longer do, and puts together what is shown.
   void Gather() noexcept;
+  /// The workspace itself, and every task of these that is not finished, with all it takes to go on with it here. Nothing
+  /// while no workspace was read. The bodies are those of each task.
+  [[nodiscard]] std::vector<TaskToPin> ToPin(const Views::ShownWorkspace& _shown,
+                                             const std::map<Crypto::Hash256, std::vector<Crypto::Hash256>>& _bodies) const noexcept;
+  /// Whether an unfinished task could be gone on with here when no other device can be reached.
+  void AddOfflineState(Views::ShownTask& _task, const std::vector<Crypto::Hash256>& _bodies) const noexcept;
   void AddStates(const Crypto::Hash256& _object, std::vector<Views::ShownState>& _outStates) noexcept;
   [[nodiscard]] Views::ShownObject ObjectAsShown(const Crypto::Hash256& _object) noexcept;
   /// Whether it is a device of yours that is no node. A node makes no task and no workspace for you.
@@ -158,6 +187,26 @@ private:
   [[nodiscard]] const Encoding::KnownDevice* ThisDevice() const noexcept;
   /// Whether an object was made by a device of your hands, as the broker judged it.
   [[nodiscard]] bool IsMadeByYourHands(const Crypto::Hash256& _object) const noexcept;
+  /// The objects on this device that were made for an app, as far as a task has them.
+  void ShowPackage() noexcept;
+  /// Asks the person about the package that is here.
+  void AskAboutPackage() noexcept;
+  [[nodiscard]] std::vector<Views::PackageObject> ObjectsOfApp(const Crypto::Hash256& _app) const noexcept;
+  /// What the workspaces say of an object that is called, and why its last call went where it did.
+  void AddPlacement(Views::ShownObject& _outObject, std::span<const Crypto::Hash256> _workspaces) const noexcept;
+  /// What the description of your machines says of one, if it is known whole.
+  [[nodiscard]] Views::ShownDescription DescriptionOf(const Crypto::Hash256& _device,
+                                                      std::span<const Crypto::Hash256> _workspaces) const noexcept;
+  void Describe(const Views::DescribeWish& _wish) noexcept;
+  /// The active objects among those a task owns, as their creations have them.
+  [[nodiscard]] std::vector<ViewObject> ActiveObjectsOf(const Views::ShownTask& _task) const noexcept;
+  [[nodiscard]] const ViewChoices& ChoicesFor(const Crypto::Hash256& _task, const Crypto::Hash256& _app) const noexcept;
+  /// The views that the apps of a task have.
+  [[nodiscard]] std::vector<Views::ShownView> ViewsIn(const Views::ShownTask& _task) const noexcept;
+  void PickForView(const Views::PickForViewWish& _wish) noexcept;
+  void MakeForView(const Views::MakeForViewWish& _wish) noexcept;
+  /// An app that was published here for the first time joins its task.
+  void ListApp(const Crypto::Hash256& _app, const Crypto::Hash256& _task, bool _isNew) noexcept;
   /// How much of an object is known here, once it was opened.
   [[nodiscard]] KnowledgeState StateOf(const Crypto::Hash256& _object) const noexcept;
   /// The object that describes your machines, as the workspaces name it.
@@ -210,10 +259,17 @@ private:
   CallBook m_calls;
   MachineDesk m_machine;
   DeviceAdding m_adding;
+  PackageDesk m_packages;
+  AppShelf m_shelf;
   ObjectReader m_reader;
+  TaskPinning m_pinning;
   Views::WorkspaceView m_view;
   AppFrame m_app;
-  std::vector<Crypto::Hash256> m_appsWithViews;
+  std::map<Crypto::Hash256, Views::ShownPlacement> m_placements; // of the objects on the screen
+  /// What the person chose for the view of an app, by the task and the app. It is kept until the runtime ends (ADR-128).
+  std::map<std::pair<Crypto::Hash256, Crypto::Hash256>, ViewChoices> m_viewChoices;
+  /// The task, the app and the interface of each object that is being made for a view, until one is there.
+  std::set<std::tuple<Crypto::Hash256, Crypto::Hash256, Crypto::Hash256>> m_madeForViews;
   Views::ShownWorkspace m_shown;
   Views::Room m_room;
 
@@ -261,6 +317,7 @@ private:
   bool m_isIntroducing = false;                // a question about it is under way
   std::uint64_t m_introduceAtNanoseconds = 0;
   std::uint64_t m_retryAtNanoseconds = 0;
+  bool m_isOfflineStateNew = false; // a task stands another way than what is shown
 };
 
 } // namespace Neuron::RuntimeServiceCore

@@ -3,6 +3,7 @@
 #include "RuntimeServiceCore/ResultCheck.h"
 #include "Encoding/OutsideMessages.h"
 #include "PCode/CallAttempt.h"
+#include "PCode/ComponentShape.h"
 #include "PCode/InterfaceEncoding.h"
 #include "PCode/Outcome.h"
 
@@ -12,19 +13,15 @@
 namespace Neuron::RuntimeServiceCore
 {
 
-std::optional<ResultCheck> ResultCheck::Make(Encoding::CheckResult _asked, ShapeReader _readShape) noexcept
+std::optional<ResultCheck> ResultCheck::Make(Encoding::CheckResult _asked) noexcept
 {
-  const auto shape = _readShape(_asked.component);
-  if (!shape)
-  {
-    return std::nullopt;
-  }
   ResultCheck check;
   Encoding::InstanceMember member;
+  member.shape = std::exchange(_asked.shape, {});
   bool isExported = false;
-  for (std::size_t index = 0; index < shape->interfaces.size(); ++index)
+  for (std::size_t index = 0; index < member.shape.interfaces.size(); ++index)
   {
-    const InterfaceShape& entry = shape->interfaces[index];
+    const PCode::InterfaceShape& entry = member.shape.interfaces[index];
     if (entry.role == PCode::InterfaceRole::Imported)
     {
       // The number of the handle says which interface it is of, and nothing else.
@@ -43,9 +40,9 @@ std::optional<ResultCheck> ResultCheck::Make(Encoding::CheckResult _asked, Shape
     return std::nullopt;
   }
   member.component = std::exchange(_asked.component, {});
+  check.m_start.memoryBytesMax = member.shape.memoryBytes;
+  check.m_start.frameSlotCountMax = member.shape.frameSlotCount;
   check.m_start.members.push_back(std::move(member));
-  check.m_start.memoryBytesMax = shape->memoryBytes;
-  check.m_start.frameSlotCountMax = shape->frameSlotCount;
   check.m_start.receivedHandleCountMax = 0;
   check.m_asked = std::move(_asked);
   return check;

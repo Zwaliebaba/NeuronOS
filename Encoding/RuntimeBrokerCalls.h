@@ -22,6 +22,7 @@
 #include "Encoding/ServiceParts.h"
 #include "Encoding/SigningChain.h"
 #include "Encoding/Token.h"
+#include "PCode/ComponentShape.h"
 
 #include <array>
 #include <cstddef>
@@ -159,7 +160,8 @@ struct OwnerAsks
 
 /// Creates an object, which has no content yet. The broker makes the change, whose hash is the object's name. Nothing is
 /// created that this device could not write: a merge object, or one that this device decides or writes. A task is always
-/// decided by one device. No active object is created this way, since a binding comes with an app (Encoding/Change.h).
+/// decided by one device. An active object is made for a task and is bound to an app that is known here. That its
+/// component is one the app published is judged whenever it is run (ADR-097), not here.
 struct CommitCreation
 {
   CreateObject creation;
@@ -268,6 +270,9 @@ struct EpochFound
 struct KeepingKeyFound
 {
   SecretKeyBytes key{}; // a secret, as an epoch's key is
+  /// What the broker takes the time to be, as with every call it hands over (ServeCall). The runtime has asked for the
+  /// key before it does anything, so it has a time before it judges or forgets anything. Never zero.
+  std::uint64_t timeNanoseconds = 0;
 
   bool operator==(const KeepingKeyFound&) const = default;
 };
@@ -314,6 +319,9 @@ struct ServeCall
   bool isBoundHere = true;
   std::vector<GrantedCapability> passedHandles;
   std::vector<std::uint8_t> values;
+  /// What the broker took the time to be when it handed the call over: never behind its time floor (ADR-115). The runtime
+  /// judges the end of the intent by it, and not by a clock of its own. Never zero.
+  std::uint64_t timeNanoseconds = 0;
 
   bool operator==(const ServeCall&) const = default;
 };
@@ -333,6 +341,7 @@ struct ViewChanged
 struct CheckResult
 {
   std::vector<std::uint8_t> component;
+  PCode::ComponentShape shape; // as the order had it; only the instance holds the component against it (ADR-142)
   Crypto::Hash256 interfaceHash{};
   std::uint32_t operation = 0;
   std::vector<std::uint8_t> values;

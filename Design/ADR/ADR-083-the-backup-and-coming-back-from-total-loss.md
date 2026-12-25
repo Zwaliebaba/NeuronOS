@@ -102,10 +102,13 @@ Whoever shows "backed up" must not say it of those.
 
 *Not yet reviewed by the owner.*
 
-Every device is lost. The person has a root key, and the addresses and keys of the storage nodes.
+Every device is lost. The person has a root key, and what they wrote down: the number of the identity, and each
+storage node's address and number ([ADR-131](ADR-131-introducing-a-storage-node.md), which replaced naming the identity
+and the nodes' keys in full).
 
 **A machine without an identity becomes a device again** (`BrokerCore/Recovering.h`). At its backup desk the person
-names the identity, the root key and the nodes. The machine writes one permission to read for each node (ADR-082):
+types the numbers and the addresses. The machine finds each node, is told the identity's name and its root keys by a
+node it showed the identity number to, and writes one permission to read for each node (ADR-082):
 for its own keys, at that node, for three days. The root key signs them somewhere else. With them the machine reads
 the identity's key events at the nodes and judges them by the identity's name alone, so a node can hold events back
 and can add none. It then writes the event that adds its own keys as a home device, the root key signs that too, and
@@ -227,7 +230,7 @@ new device as heir. The recovery's state lists them. A lost device that turns up
 
 ## What this forecloses, and what is open
 
-- **Not built by the Windows compiler and never run on two machines.** g++ with sanitizers on Linux only.
+- **Never run on two machines.** CI builds it on Windows and runs it between installations on one machine.
 - An item is held in memory whole while it is sent, at most 16 MiB (a node's largest item).
 - A manifest names every object's heads and must fit in 16 MiB: about 65,536 objects. More than that fails as "too
   large". Splitting the manifest is the way on.

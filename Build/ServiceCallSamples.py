@@ -69,12 +69,14 @@ def refused(outcome, detail, results=None):
 
 
 def runtime_and_instance():
-  member = sized(b"\x01\x02\x03") + listed([u8(1) + u32(1) + u32(2), u8(2) + u32(0) + u64(7)])
+  # A shape: the role, the name, the kind of the link and of each operation; then the memory and the frame slots.
+  shape = listed([u8(1) + name(0x73) + u8(1) + listed([u8(2), u8(1)])]) + u64(4096) + u64(64)
+  member = sized(b"\x01\x02\x03") + shape + listed([u8(1) + u32(1) + u32(2), u8(2) + u32(0) + u64(7)])
   handles = listed([u32(0) + u64(9) + u8(1)])
   returned = u8(1) + u8(DONE) + u32(0) + listed([u64(9)]) + VALUES
   return {
     ("RuntimeToInstance", False): {
-      "StartInstance": request(1, listed([member, sized(b"\x04") + listed([])]) + listed([name(0x71) + u64(4096)])
+      "StartInstance": request(1, listed([member, sized(b"\x04") + listed([]) + u64(0) + u64(0) + listed([])]) + listed([name(0x71) + u64(4096)])
                                + u64(1 << 26) + u64(1 << 20) + u32(256)),
       "EnterInstance": request(2, u32(1) + u32(2) + u32(3) + handles + VALUES),
     },
@@ -134,7 +136,7 @@ def runtime_and_broker():
       "ChangesJudged": done(6, u64(6) + listed([u8(1), u8(2), u8(3), u8(4)])),
       "DeviceReached": done(7),
       "EpochFound": done(8, name(0xA2) + name(0x11) + bytes([0xE5]) * 32),
-      "KeepingKeyFound": done(9, bytes([0xE6]) * 32),
+      "KeepingKeyFound": done(9, bytes([0xE6]) * 32 + u64(START)),
       "OwnerAnswered": done(10, sized(b"\x38")),
       "ObjectCreated": done(11, optional(link(8, 0x48)) + NOT_REFUSED),
       "ReadAllowed": done(12),
@@ -142,10 +144,11 @@ def runtime_and_broker():
     },
     ("BrokerToRuntime", False): {
       "ServeCall": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + RETRY + u8(1) + name(0x78) + YES + listed([GRANTED])
-                           + VALUES),
-      "ServeLookUp": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + LOOK_UP + u8(1) + name(0x78) + NO + listed([]) + VALUES),
+                           + VALUES + u64(START)),
+      "ServeLookUp": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + LOOK_UP + u8(1) + name(0x78) + NO + listed([]) + VALUES
+                             + u64(START)),
       "ViewChanged": request(2, u64(7)),
-      "CheckResult": request(3, sized(b"\x51\x52") + name(0x71) + u32(5) + VALUES
+      "CheckResult": request(3, sized(b"\x51\x52") + listed([u8(2) + name(0x71) + u8(2) + listed([u8(1)])]) + u64(4096) + u64(64) + name(0x71) + u32(5) + VALUES
                              + listed([name(0x74) + u32(6) + sized(b"\x01") + u8(DONE) + u32(0) + sized(b"\x02")])
                              + u8(REJECTED) + u32(256) + sized(b"\x03")),
     },
@@ -175,6 +178,9 @@ def runtime_and_store():
       "StatePinned": request(11, listed([name(0x71) + listed([name(0x61), name(0x68)]), name(0x72) + listed([])]) + u64(1 << 30)
                              + u64(1 << 28)),
       "ReadOfflineState": request(12, name(0x71)),
+      "ReadForgottenThrough": request(13, u64(0) + NO),
+      "ListServedIntents": request(13, u64(1700000900) + optional(name(0x72))),
+      "ForgetIntents": request(14, u64(1700000900) + listed([name(0x72), name(0x73)]) + listed([name(0x03)])),
     },
     ("RuntimeToStore", True): {
       "ObjectRead": done(1, sized(b"\x31") + listed([name(0x61), name(0x62)]) + u64(4)),
@@ -191,6 +197,8 @@ def runtime_and_store():
       "PinnedStated": done(11),
       "ReadyOfflineRead": done(12, u8(1) + u64(7) + u64(7) + listed([])),
       "KeyMissingOfflineRead": done(12, u8(3) + u64(7) + u64(7) + listed([name(0x68) + name(0xA2)])),
+      "ServedIntentsListed": done(13, u64(1700000000) + listed([name(0x72) + u64(1700000900 * 10**9)]) + YES),
+      "IntentsForgotten": done(14, u64(1700000900)),
     },
     ("StoreToRuntime", False): {"ObjectChanged": request(1, name(0x68) + u64(5)),
                                 "SyncStateChanged": request(2, name(0x68)),

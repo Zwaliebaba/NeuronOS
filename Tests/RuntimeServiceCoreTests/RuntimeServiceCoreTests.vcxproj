@@ -142,7 +142,10 @@
     <ClCompile Include="BlobSealTests.cpp" />
     <ClCompile Include="ReviewHeldTests.cpp" />
     <ClCompile Include="CrashTests.cpp" />
+    <ClCompile Include="ForgettingTests.cpp" />
     <ClCompile Include="LookUpTests.cpp" />
+    <ClCompile Include="ObjectReaderTests.cpp" />
+    <ClCompile Include="PackageDeskTests.cpp" />
     <ClCompile Include="PlacementTests.cpp" />
     <ClCompile Include="ProgramTests.cpp" />
     <ClCompile Include="RecordTests.cpp" />
@@ -151,6 +154,8 @@
     <ClCompile Include="ResultCheckTests.cpp" />
     <ClCompile Include="ServedCallTests.cpp" />
     <ClCompile Include="SimulatedTests.cpp" />
+    <ClCompile Include="TaskPinningTests.cpp" />
+    <ClCompile Include="ViewHandingTests.cpp" />
     <ClCompile Include="World.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -170,6 +175,9 @@
     <ProjectReference Include="..\..\Tools\ComponentWriter\ComponentWriter.vcxproj">
       <Project>{39DCD668-A884-48BD-B6A1-B45EA1F77A8E}</Project>
     </ProjectReference>
+    <ProjectReference Include="..\..\AppPackage\AppPackage.vcxproj">
+      <Project>{0D97DFD6-0AAF-4A89-A454-4253EC61A171}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\..\RuntimeServiceCore\RuntimeServiceCore.vcxproj">
       <Project>{40B0A0B5-0CAE-41C4-B64A-6C3D9CC2EFCF}</Project>
     </ProjectReference>
@@ -187,9 +195,6 @@
     </ProjectReference>
     <ProjectReference Include="..\..\Rules\Rules.vcxproj">
       <Project>{4E6197D1-1F9A-4FD6-BF16-7E9EA861837A}</Project>
-    </ProjectReference>
-    <ProjectReference Include="..\..\Runtime\Runtime.vcxproj">
-      <Project>{D95C76B0-0D95-4F6E-8B75-6271DD7356CB}</Project>
     </ProjectReference>
     <ProjectReference Include="..\..\Merge\Merge.vcxproj">
       <Project>{4FBACDF0-1A72-4E5A-B9BB-96243E75B9F7}</Project>

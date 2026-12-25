@@ -130,8 +130,8 @@ absent, not whole or read, and whether the needs were known. The runtime keeps t
 - **Only active objects are placed.** A program that is started from an app runs where it is started.
 - **Nothing offers a machine that is not yours as a candidate.** The scheduler rules on one (ADR-093), and no app's order
   asks for one yet.
-- **No screen shows the explanation** or takes a choice, a weight or a description (P37). The runtime has the functions
-  that such a screen calls, and until then nothing in the product writes any of it but latency.
+- **Your weights for work that starts on battery** can't be set on the screen: it sets those that count for every state
+  ([ADR-107](ADR-107-how-neuroncore-asks-you.md)).
 
 ## What was checked
 

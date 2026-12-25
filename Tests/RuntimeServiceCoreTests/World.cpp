@@ -31,16 +31,34 @@ AppToPublish MakeApp(const std::vector<std::vector<std::uint8_t>>& _files, std::
   components.reserve(_files.size());
   for (const std::vector<std::uint8_t>& file : _files)
   {
-    components.push_back({.file = file, .shape = ReadTestShape(file).value_or(RuntimeServiceCore::ComponentShape{})});
+    components.push_back({.file = file, .shape = ReadTestShape(file).value_or(PCode::ComponentShape{})});
   }
   std::vector<std::size_t> order;
   AppToPublish app;
-  app.manifest = RuntimeServiceCore::DescribeApp(_version, components, RuntimeServiceCore::ImportableInterfaces(TestInterfaces()), order);
+  app.manifest = RuntimeServiceCore::DescribeApp({.name = "The tests' app", .mark = NameOf(6, 1), .version = _version}, components,
+                                                 RuntimeServiceCore::KnownInterfaces(TestInterfaces()), order);
   for (const std::size_t place : order)
   {
     app.files.push_back(_files[place]);
   }
   return app;
+}
+
+Encoding::RuntimeToInstanceAnswer AnswerToStart(const Encoding::StartInstance& _start) noexcept
+{
+  for (const Encoding::InstanceMember& member : _start.members)
+  {
+    const auto shape = ReadTestShape(member.component);
+    if (!shape)
+    {
+      return Refused<Encoding::RuntimeToInstanceAnswer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::None);
+    }
+    if (*shape != member.shape)
+    {
+      return Refused<Encoding::RuntimeToInstanceAnswer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::ShapeDiffers);
+    }
+  }
+  return {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::InstanceStarted{}};
 }
 
 World::World() noexcept
@@ -171,6 +189,27 @@ Crypto::Hash256 World::PublishContents(const std::vector<std::vector<std::uint8_
                                        std::uint32_t _contentVersion)
 {
   return CommitContents(APP, Encoding::APP_OBJECT_TYPE, _contents, std::move(_follows), _contentVersion);
+}
+
+void World::Republish(const Crypto::Hash256& _app)
+{
+  CopyVersion(_app, _app);
+}
+
+void World::CopyVersion(const Crypto::Hash256& _from, const Crypto::Hash256& _to)
+{
+  const auto last = Encoding::ReadManifest(objects[_from].versions.back().manifest);
+  if (last)
+  {
+    Encoding::CommitVersion commit;
+    commit.object = _to;
+    commit.follows = objects[_to].heads;
+    commit.objectType = last->objectType;
+    commit.contentVersion = last->contentVersion;
+    commit.chunks = last->chunks;
+    Disregard(Commit(commit));
+    --commitCount;
+  }
 }
 
 Crypto::Hash256 World::WriteObject(const Crypto::Hash256& _object, std::span<const std::uint8_t> _content, std::uint32_t _contentVersion)
@@ -369,6 +408,18 @@ std::vector<std::uint8_t> World::ServeLauncher(const Encoding::LauncherCall& _ca
   return Encoding::WriteLauncherAnswer(answer).value_or(std::vector<std::uint8_t>{});
 }
 
+namespace
+{
+
+/// The second by which an intent has ended: its end rounded up, as the store takes it.
+[[nodiscard]] std::uint64_t EndSecondsOf(std::uint64_t _endsAtNanoseconds) noexcept
+{
+  constexpr std::uint64_t SECOND = 1'000'000'000;
+  return _endsAtNanoseconds / SECOND + (_endsAtNanoseconds % SECOND == 0 ? 0 : 1);
+}
+
+} // namespace
+
 std::vector<std::uint8_t> World::ServeStore(const Encoding::RuntimeToStore& _request) noexcept
 {
   using Answer = Encoding::RuntimeToStoreAnswer;
@@ -426,6 +477,44 @@ std::vector<std::uint8_t> World::ServeStore(const Encoding::RuntimeToStore& _req
   {
     const auto found = served.find(intent->intent);
     done(Encoding::ServedIntentRead{.served = found == served.end() ? std::nullopt : std::optional(found->second)});
+  }
+  else if (const auto* ended = std::get_if<Encoding::ListServedIntents>(&_request))
+  {
+    Encoding::ServedIntentsListed listed{.forgottenThroughSeconds = forgottenThroughSeconds, .intents = {}, .isLast = false};
+    // Two at a time, as the kept values are listed, so that every pass over them is made in pages.
+    auto next = ended->after ? served.upper_bound(*ended->after) : served.begin();
+    for (; next != served.end() && listed.intents.size() < 2; ++next)
+    {
+      if (EndSecondsOf(next->second.endsAtNanoseconds) <= ended->endedBySeconds)
+      {
+        listed.intents.push_back({.intent = next->first, .endsAtNanoseconds = next->second.endsAtNanoseconds});
+      }
+    }
+    listed.isLast = next == served.end();
+    done(std::move(listed));
+  }
+  else if (const auto* forget = std::get_if<Encoding::ForgetIntents>(&_request))
+  {
+    // As the store judges it (ADR-115): every intent named has ended by the mark, or nothing goes.
+    ++forgetCount;
+    const bool isCovered = std::ranges::all_of(forget->intents,
+                                               [this, forget](const Crypto::Hash256& _intent)
+                                               {
+                                                 const auto found = served.find(_intent);
+                                                 return found == served.end() ||
+                                                        EndSecondsOf(found->second.endsAtNanoseconds) <= forget->forgottenThroughSeconds;
+                                               });
+    if (isCovered)
+    {
+      std::ranges::for_each(forget->intents, [this](const Crypto::Hash256& _intent) { served.erase(_intent); });
+      std::ranges::for_each(forget->values, [this](const Crypto::Hash256& _name) { kept.erase(_name); });
+      forgottenThroughSeconds = std::max(forgottenThroughSeconds, forget->forgottenThroughSeconds);
+      done(Encoding::IntentsForgotten{.forgottenThroughSeconds = forgottenThroughSeconds});
+    }
+    else
+    {
+      answer = Refused<Answer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::IntentNotEnded);
+    }
   }
   else if (const auto* value = std::get_if<Encoding::ReadKeptValue>(&_request))
   {
@@ -532,6 +621,13 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
   {
     answer = Commit(*commit);
   }
+  else if (const auto* create = std::get_if<Encoding::CommitCreation>(&_request))
+  {
+    // Told apart by their number alone, which none of the tests' own creations has.
+    const Creation creation = CreationOf(static_cast<std::uint8_t>(++createdCount + 200), create->creation);
+    AddObject(creation);
+    done(Encoding::ObjectCreated{.change = Encoding::ItemLink{.number = createdCount, .hash = creation.name}, .refusal = {}});
+  }
   else if (const auto* judge = std::get_if<Encoding::JudgeChanges>(&_request))
   {
     Encoding::ChangesJudged judged{.view = 1, .verdicts = {}};
@@ -590,7 +686,7 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
   }
   else if (std::holds_alternative<Encoding::FindKeepingKey>(_request))
   {
-    done(Encoding::KeepingKeyFound{.key = KEEPING_KEY});
+    done(Encoding::KeepingKeyFound{.key = KEEPING_KEY, .timeNanoseconds = brokerNanoseconds});
   }
   return Encoding::WriteRuntimeToBrokerAnswer(answer).value_or(std::vector<std::uint8_t>{});
 }

@@ -162,9 +162,8 @@ private:
       if (const auto* start = std::get_if<Encoding::StartInstance>(&*request))
       {
         instance.fake.component = start->members.empty() || start->members[0].component.empty() ? 0 : start->members[0].component[0];
-        Disregard(_calls.Answer(_arrived.call, Encoding::WriteRuntimeToInstanceAnswer(
-                                                 {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::InstanceStarted{}})
-                                                 .value_or(std::vector<std::uint8_t>{})));
+        Disregard(_calls.Answer(_arrived.call,
+                                Encoding::WriteRuntimeToInstanceAnswer(AnswerToStart(*start)).value_or(std::vector<std::uint8_t>{})));
       }
       else if (const auto* enter = std::get_if<Encoding::EnterInstance>(&*request))
       {
@@ -177,6 +176,10 @@ private:
         StepInstance(_key.second);
       }
       return;
+    }
+    if (const std::int64_t wall = m_port.WallClockNanoseconds(); wall > 0)
+    {
+      m_world.brokerNanoseconds = static_cast<std::uint64_t>(wall);
     }
     auto answer = m_world.Serve(_key.first, _arrived.record);
     if (!answer)
@@ -215,7 +218,11 @@ private:
       while (!m_desk.toServe.empty())
       {
         const Desk::Request& request = m_desk.toServe.front();
-        const auto called = broker->second->Calls().Call(Encoding::WriteBrokerToRuntime(request.call).value_or(std::vector<std::uint8_t>{}),
+        // This program stands for the broker, which hands a call over with its time.
+        Encoding::ServeCall serve = request.call;
+        const std::int64_t wall = m_port.WallClockNanoseconds();
+        serve.timeNanoseconds = serve.timeNanoseconds != 0 ? serve.timeNanoseconds : (wall > 0 ? static_cast<std::uint64_t>(wall) : 1);
+        const auto called = broker->second->Calls().Call(Encoding::WriteBrokerToRuntime(serve).value_or(std::vector<std::uint8_t>{}),
                                                          ANSWER_ROOM, m_port.MonotonicNanoseconds() + request.waitNanoseconds);
         // A channel that closed is the old runtime's, whose end this program is told of in a moment: the call waits for
         // the new one, as a caller's next attempt would, and does not use up an attempt for every turn until then.

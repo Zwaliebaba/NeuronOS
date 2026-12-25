@@ -49,6 +49,9 @@ changes, and nobody notices that a fuzzer has been starting from files its parse
 
   FontFuzz        the seeds are Build/FontSamples.py's: small font files with letters that are made up (ADR-132).
 
+  PackageFuzz     the seeds are packages whose components are bytes that nothing can run, made by write_packages below,
+                  and ComponentFuzz's components, each behind the byte that says which it is (ADR-142).
+
 SEED_TEXT is P-code's text form for what ncc does not write yet: an interface that names two others, handles lent and
 given, two of them in one run and an array of nothing else, a block and a counted array with runs of several kinds,
 splittable links and protocols over several states.
@@ -663,6 +666,7 @@ def write_runtime_records(_arguments, seeds):
     "00000000000d0100000000000000000000000000000000000000000000000000000000000101010200000000000000000000"
     "00000000000000000000000000000000000000010000b49376e2fa180002000000000000000d020000000000000000000000"
     "0000000000000000000000000000000000000100000000000000000001080e0000000101000000000103000000010203"
+    "0000b49376e2fa18"
     ),
     "KeptIntent": b"\0" + bytes.fromhex(
     "01000202010000000000000000000000000000000000000000000000000000000000010a0200000000000000000000000000"
@@ -786,6 +790,18 @@ def write_encoding_samples(_, seeds):
                                        + cose_key + extensions)
   for name, answer in answers.items():
     (seeds / f"SecurityKey{name}.record").write_bytes(bytes([record]) + answer)
+  # The records between the broker and SecurityKey have one size each, and room that is zero.
+  def room(value, size, size_bytes=1):
+    return len(value).to_bytes(size_bytes, "little") + value.ljust(size, b"\0")
+  answer = b"\x01\0\x01" + room(b"i" * 16, 255) + room(b"a" * 37, 1024, 2) + room(b"s" * 70, 72) + room(b"k" * 32, 32)
+  asks = {
+    "Make": b"\x01\0\x01\x03\x01" + b"o" * 32 + bytes(32) + b"\0" + bytes(8 * 256),
+    "Sign": b"\x01\0\x02\x01\0" + b"h" * 32 + bytes(32) + b"\x01" + room(b"i" * 16, 255) + bytes(7 * 256),
+    "Secret": b"\x01\0\x03\x02\x01" + b"s" * 32 + b"f" * 32 + b"\x01" + room(b"i" * 16, 255) + bytes(7 * 256),
+  }
+  for name, ask in asks.items():
+    (seeds / f"SecurityKeyAsk{name}.record").write_bytes(bytes([EncodingSamples.RECORDS.index("SecurityKeyAsk")]) + ask)
+  (seeds / "SecurityKeyAnswer.record").write_bytes(bytes([EncodingSamples.RECORDS.index("SecurityKeyAnswer")]) + answer)
   print(f"RunFuzz: {len(samples)} samples of the canonical encodings, two security key signatures and {len(answers)} other "
         "answers of a security key written")
   return True
@@ -891,6 +907,37 @@ def write_font_samples(_, seeds):
   return True
 
 
+def write_packages(arguments, seeds):
+  """Packages as AppPackage/PackageFile.h describes them, of one component and of two that are linked."""
+  samples = EncodingSamples
+  listed, sized, u8, u32, u64 = samples.listed, samples.sized, samples.u8, samples.u32, samples.u64
+  kind_component = 7  # Crypto/HashKind.h
+
+  def package(interfaces, links, files):
+    components = [(samples.hash_of(kind_component, data), listed(shapes), data) for shapes, data in zip(interfaces, files)]
+    described = [shapes + listed([u32(1) + number + listed([]) + u64(4096) + u64(64)]) for number, shapes, _ in components]
+    manifest = samples.VERSION + sized(b"A") + samples.name(0x41) + samples.optional(None) + u64(1) + listed(described) \
+      + listed(links)
+    publication = samples.VERSION + sized(manifest) + samples.optional(None) + listed([u64(len(data)) for data in files])
+    return u32(0x5041434E) + u32(len(publication)) + publication + b"".join(files)
+
+  # Components stand in a manifest in the order of their hashes.
+  first, second = sorted((b"first", b"second"), key=lambda data: samples.hash_of(kind_component, data))
+  shape = samples.name(0x42) + u8(2) + listed([u8(1)])
+  packages = {
+    "One": package([[]], [], [b"component"]),
+    "Two": package([[u8(1) + shape], [u8(2) + shape]], [u32(0) + samples.name(0x42) + u32(1) + u8(2)], [first, second]),
+  }
+  for name, data in packages.items():
+    (seeds / f"{name}.package").write_bytes(b"\0" + data)
+  components = compiled_components(arguments)
+  if components is None:
+    return False
+  for component in components:
+    (seeds / f"{component.stem}.packed").write_bytes(b"\1" + component.read_bytes())
+  return True
+
+
 # Target name -> how its seeds are made, from the arguments.
 SEED_MAKERS = {
   "CallValuesFuzz": make_calls,
@@ -909,6 +956,7 @@ SEED_MAKERS = {
   "RuntimeRecordsFuzz": write_runtime_records,
   "DrawingFuzz": write_drawing_samples,
   "FontFuzz": write_font_samples,
+  "PackageFuzz": write_packages,
 }
 
 

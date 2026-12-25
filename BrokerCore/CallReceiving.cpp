@@ -323,6 +323,8 @@ void CallReceiving::Serve(const std::shared_ptr<Received>& _received) noexcept
   const Crypto::Hash256& self = m_parts.identity.Self();
   serve.isBoundHere = (retry == nullptr || retry->boundTo == self) && (lookUp == nullptr || lookUp->boundTo == self);
   serve.values = std::move(call.values);
+  // The runtime judges the end of the intent by this device's time, which is the broker's to say (ADR-115).
+  serve.timeNanoseconds = m_parts.identity.clock.NowNanoseconds();
   auto record = Encoding::WriteBrokerToRuntime(std::move(serve));
   if (!record)
   {

@@ -135,7 +135,8 @@ public:
                     .view = 6, .verdicts = {ChangeVerdict::Admitted, ChangeVerdict::Held, ChangeVerdict::Refused, ChangeVerdict::NotYet}}));
     RequireAnswer(SAMPLE_DEVICE_REACHED, Done<Answer>(Encoding::DeviceReached{}));
     RequireAnswer(SAMPLE_EPOCH_FOUND, Done<Answer>(Encoding::EpochFound{.epoch = Name(0xA2), .writer = Name(0x11), .key = Name(0xE5)}));
-    RequireAnswer(SAMPLE_KEEPING_KEY_FOUND, Done<Answer>(Encoding::KeepingKeyFound{.key = Name(0xE6)}));
+    RequireAnswer(SAMPLE_KEEPING_KEY_FOUND,
+                  Done<Answer>(Encoding::KeepingKeyFound{.key = Name(0xE6), .timeNanoseconds = START_NANOSECONDS}));
     RequireAnswer(SAMPLE_OWNER_ANSWERED, Done<Answer>(Encoding::OwnerAnswered{.answer = {0x38}}));
     RequireAnswer(SAMPLE_READ_ALLOWED, Done<Answer>(Encoding::ReadAllowed{}));
     RequireAnswer(SAMPLE_OBJECT_CREATED, Done<Answer>(Encoding::ObjectCreated{.change = Link(8, 0x48), .refusal = {}}));
@@ -155,7 +156,8 @@ public:
                                    .fingerprint = Name(0x78),
                                    .isBoundHere = true,
                                    .passedHandles = {Granted()},
-                                   .values = SomeValues()};
+                                   .values = SomeValues(),
+                                   .timeNanoseconds = START_NANOSECONDS};
     RequireSample(SAMPLE_SERVE_CALL, Encoding::BrokerToRuntime{call}, Encoding::WriteBrokerToRuntime, Encoding::ReadBrokerToRuntime);
     Encoding::ServeCall lookUp = call;
     lookUp.purpose = Encoding::LookUp{.intent = Name(0x72), .endsAtNanoseconds = LATER_NANOSECONDS, .boundTo = Name(0x14)};
@@ -167,10 +169,15 @@ public:
     Assert::IsTrue(Encoding::WriteBrokerToRuntime(lookUp).has_value());
     lookUp.purpose = Encoding::FirstSend{.intent = Name(0x72), .endsAtNanoseconds = LATER_NANOSECONDS};
     RequireFault(EncodingFault::Contradiction, Encoding::WriteBrokerToRuntime(lookUp));
+    // A call comes with the broker's time: none is not a time before every end.
+    Encoding::ServeCall timeless = call;
+    timeless.timeNanoseconds = 0;
+    RequireFault(EncodingFault::TimeOutOfRange, Encoding::WriteBrokerToRuntime(timeless));
     RequireSample(SAMPLE_VIEW_CHANGED, Encoding::BrokerToRuntime{Encoding::ViewChanged{.view = 7}}, Encoding::WriteBrokerToRuntime,
                   Encoding::ReadBrokerToRuntime);
     const Encoding::CheckResult check{
       .component = {0x51, 0x52},
+      .shape = SampleShape(),
       .interfaceHash = Name(0x71),
       .operation = 5,
       .values = SomeValues(),
@@ -227,6 +234,8 @@ public:
   {
     Encoding::CommitCreation note = SampleNote();
     note.creation.binding = Encoding::ActiveBinding{.app = Name(1), .component = Name(2), .exportedInterface = Name(3)};
+    Assert::IsTrue(Encoding::WriteRuntimeToBroker(note).has_value());
+    note.creation.owningTask.reset();
     RequireFault(EncodingFault::Contradiction, Encoding::WriteRuntimeToBroker(note));
     Encoding::OwnerAsks asks;
     RequireFault(EncodingFault::SizeOutOfRange, Encoding::WriteRuntimeToBroker(asks));

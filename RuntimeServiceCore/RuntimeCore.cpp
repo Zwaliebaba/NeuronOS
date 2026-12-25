@@ -160,9 +160,19 @@ ProvidedInterfaces StandardInterfaces() noexcept
           .program = HashFromHex("1af73968d92e57d31af34dd090428ec60adfb79327315f127147ca6b2a58ccea")};
 }
 
-std::vector<Crypto::Hash256> ImportableInterfaces(const ProvidedInterfaces& _interfaces) noexcept
+std::vector<PCode::InterfaceShape> KnownInterfaces(const ProvidedInterfaces& _interfaces) noexcept
 {
-  return {_interfaces.console, _interfaces.counter, _interfaces.value, _interfaces.keeper, _interfaces.watch, _interfaces.view};
+  using enum PCode::InterfaceRole;
+  using enum PCode::LinkKind;
+  using enum PCode::OperationKind;
+  return {{.role = Imported, .hash = _interfaces.console, .linkKind = Fused, .operations = {Write}},
+          {.role = Imported, .hash = _interfaces.counter, .linkKind = Fused, .operations = {Write, Read}},
+          {.role = Imported, .hash = _interfaces.value, .linkKind = Fused, .operations = {Read, Write}},
+          {.role = Imported, .hash = _interfaces.keeper, .linkKind = Fused, .operations = {Write}},
+          {.role = Imported, .hash = _interfaces.watch, .linkKind = Splittable, .operations = {Read}},
+          {.role = Imported, .hash = _interfaces.view, .linkKind = Splittable, .operations = {Read, Read}},
+          {.role = Exported, .hash = _interfaces.kept, .linkKind = Fused, .operations = {Write}},
+          {.role = Exported, .hash = _interfaces.program, .linkKind = Fused, .operations = {Write}}};
 }
 
 RuntimeCore::RuntimeCore(const RuntimeSettings& _settings) noexcept
@@ -241,6 +251,10 @@ void RuntimeCore::Handle(std::uint64_t _tag, std::span<const std::uint8_t> _reco
     }
     return;
   }
+  if (TakeForForgetting(waiting, _record, _end))
+  {
+    return;
+  }
   // What the start reads is the start's, also where the record's intent was taken meanwhile.
   if (const auto kept = m_kept.find(waiting.kept); kept != m_kept.end() && waiting.what != What::ReadKept)
   {
@@ -272,17 +286,14 @@ void RuntimeCore::HandleStartup(What _what, const Crypto::Hash256& _name, std::s
     }
     m_keeping.emplace(found->key);
     Crypto::SecureWipeObject(found->key);
+    TakeBrokersTime(found->timeNanoseconds);
+    // Before anything else is asked of the store: it answers one caller in the order asked, so the mark is here before
+    // a record is, and no call is served without it.
+    AskMark();
     Ask(Neighbor::Store, 0, Encoding::WriteRuntimeToStore(Encoding::ListKeptValues{}), Ipc::NO_DEADLINE,
         {.what = What::ListKept, .serving = 0, .kept = {}});
     Ask(Neighbor::Store, 0, Encoding::WriteRuntimeToStore(Encoding::ReadKeptValue{.name = Encoding::STARTED_PROGRAMS_NAME}),
         Ipc::NO_DEADLINE, {.what = What::ReadPrograms, .serving = 0, .kept = {}});
-    for (const std::uint64_t early : std::exchange(m_early, {}))
-    {
-      if (Serving* const serving = ServingOf(early))
-      {
-        Admit(*serving);
-      }
-    }
     return;
   }
   const auto answer = Encoding::ReadRuntimeToStoreAnswer(_record);
@@ -322,12 +333,6 @@ void RuntimeCore::HandleStartup(What _what, const Crypto::Hash256& _name, std::s
     for (Encoding::StartedProgram& program : programs->programs)
     {
       ++number;
-      if (std::ranges::any_of(program.imports,
-                              [](const Encoding::ProgramImport& _import) { return std::holds_alternative<Encoding::ViewImport>(_import); }))
-      {
-        m_views.push_back({.number = number, .program = std::move(program)});
-        continue;
-      }
       const Crypto::Hash256 intent = ProgramIntent(program, number);
       StartProgram(number, intent, std::move(program));
     }
@@ -428,19 +433,6 @@ std::vector<Crypto::Hash256> RuntimeCore::TakeWrittenObjects() noexcept
   return std::exchange(m_writtenObjects, {});
 }
 
-std::vector<Crypto::Hash256> RuntimeCore::AppsWithViews() const noexcept
-{
-  std::vector<Crypto::Hash256> apps;
-  for (const ViewProgram& view : m_views)
-  {
-    if (!std::ranges::contains(apps, view.program.app))
-    {
-      apps.push_back(view.program.app);
-    }
-  }
-  return apps;
-}
-
 bool RuntimeCore::IsStopping() const noexcept
 {
   return m_isStopping;
@@ -470,7 +462,7 @@ RuntimeCore::Serving* RuntimeCore::ServingOfInstance(std::uint64_t _instance) no
 
 std::uint64_t RuntimeCore::NextDeadlineNanoseconds() const noexcept
 {
-  std::uint64_t next = m_keyAskAtNanoseconds;
+  std::uint64_t next = std::min({m_keyAskAtNanoseconds, m_markAskAtNanoseconds, m_forgetAtNanoseconds});
   for (const auto& [id, checking] : m_checks)
   {
     next = std::min(next, checking.deadlineNanoseconds);
@@ -504,6 +496,14 @@ void RuntimeCore::OnTime(const Moment& _now) noexcept
     AskKeepingKey();
   }
   EndLateChecks();
+  if (m_markAskAtNanoseconds <= m_now.monotonicNanoseconds)
+  {
+    AskMark();
+  }
+  if (m_forgetAtNanoseconds <= m_now.monotonicNanoseconds)
+  {
+    StartForgetting();
+  }
   std::vector<std::uint64_t> late;
   for (const auto& [id, serving] : m_servings)
   {
@@ -596,6 +596,10 @@ void RuntimeCore::OnCall(Neighbor _from, std::uint64_t _instance, std::uint64_t 
       answer(Encoding::WriteStoreToRuntimeAnswer({.results = Encoding::ObjectChangeTaken{}}));
       m_manifests.Forget(changed->object);
       WakeWatchers(changed->object);
+    }
+    else if (request && std::holds_alternative<Encoding::OfflineStateChanged>(*request))
+    {
+      answer(Encoding::WriteStoreToRuntimeAnswer({.results = Encoding::OfflineStateChangeTaken{}})); // the workspace's host acts on it
     }
     else
     {
@@ -719,6 +723,7 @@ void RuntimeCore::OnServeCall(std::uint64_t _call, std::uint64_t _deadlineNanose
     serving.intent = lookUp->intent;
     serving.endsAtNanoseconds = lookUp->endsAtNanoseconds;
   }
+  TakeBrokersTime(_request.timeNanoseconds);
   serving.call = std::move(_request);
   Enqueue(std::move(serving));
 }
@@ -731,6 +736,8 @@ void RuntimeCore::Enqueue(Serving _serving) noexcept
   {
     _serving.record.intent = *_serving.intent;
     _serving.record.fingerprint = _serving.call.fingerprint;
+    // A program the installation starts runs under the same intent at every start, and its record has no end.
+    _serving.record.endsAtNanoseconds = _serving.program ? 0 : _serving.endsAtNanoseconds;
   }
   Serving& serving = m_servings.emplace(id, std::move(_serving)).first->second;
   // A call across a splittable link states its deadline, or it is not entered (ADR-046, AGENTS.md R20).
@@ -744,10 +751,11 @@ void RuntimeCore::Enqueue(Serving _serving) noexcept
     FinishNone(serving, PCode::Outcome::Busy);
     return;
   }
-  if (!m_keeping)
+  if (!m_keeping || !m_isMarkRead)
   {
-    // The runtime has just started and does not have its keeping key yet, so it can read nothing it kept. The call
-    // waits for the key as it would wait for the object, and its deadline counts meanwhile.
+    // The runtime has just started and does not have its keeping key yet, so it can read nothing it kept, or it has
+    // not read from the store which intents it may have forgotten (ADR-115). The call waits for both as it would wait
+    // for the object, and its deadline counts meanwhile.
     if (m_early.size() >= EARLY_CALLS_MAX)
     {
       FinishNone(serving, PCode::Outcome::Busy);
@@ -821,7 +829,7 @@ void RuntimeCore::JudgeRecords(Serving& _serving) noexcept
   const Rules::IntentRequest request{.fingerprint = _serving.call.fingerprint,
                                      .endSeconds = _serving.endsAtNanoseconds / NANOSECONDS_PER_SECOND,
                                      .isMarkedRetry = std::holds_alternative<Encoding::Retry>(_serving.call.purpose)};
-  const Rules::ReceiverTime time{.nowSeconds = WallNanoseconds() / NANOSECONDS_PER_SECOND,
+  const Rules::ReceiverTime time{.nowSeconds = TimeNanoseconds() / NANOSECONDS_PER_SECOND,
                                  .longestEndSeconds = m_settings.longestEndSeconds,
                                  .forgottenThroughSeconds = m_settings.forgottenThroughSeconds};
   // The broker checked the caller's authority afresh before it handed the call over (ADR-111), and it says whether
@@ -907,7 +915,7 @@ void RuntimeCore::JudgeLookUp(Serving& _serving) noexcept
   trace.isOpen = HasSentOn(_serving.record) || m_hasLostTrack || m_unsettled.contains(intent) ||
                  std::ranges::any_of(m_servings, [&_serving, &intent](const auto& _entry)
                                      { return _entry.first != _serving.id && _entry.second.intent == intent; });
-  const Rules::ReceiverTime time{.nowSeconds = WallNanoseconds() / NANOSECONDS_PER_SECOND,
+  const Rules::ReceiverTime time{.nowSeconds = TimeNanoseconds() / NANOSECONDS_PER_SECOND,
                                  .longestEndSeconds = m_settings.longestEndSeconds,
                                  .forgottenThroughSeconds = m_settings.forgottenThroughSeconds};
   // The broker checked the caller's authority afresh, as for a retry (ADR-111).
@@ -1009,8 +1017,16 @@ void RuntimeCore::ReadObject(Serving& _serving) noexcept
 void RuntimeCore::Prepare(Serving& _serving) noexcept
 {
   _serving.stage = Stage::Preparing;
-  _serving.app.emplace(_serving.binding.app, _serving.binding.component, m_settings.readShape, ImportableInterfaces(m_settings.interfaces),
-                       m_epochKeys);
+  if (_serving.view)
+  {
+    _serving.app.emplace(
+      _serving.binding.app, _serving.view->version, [interfaces = m_settings.interfaces](const Encoding::AppManifest& _manifest)
+      { return ViewOf(_manifest, interfaces); }, KnownInterfaces(m_settings.interfaces), m_epochKeys);
+  }
+  else
+  {
+    _serving.app.emplace(_serving.binding.app, _serving.binding.component, KnownInterfaces(m_settings.interfaces), m_epochKeys);
+  }
   // Before the app is asked about, which may end the serving.
   Launch(_serving);
   ContinueApp(_serving);
@@ -1056,6 +1072,19 @@ void RuntimeCore::ContinueApp(Serving& _serving) noexcept
   }
   if (const LoadedApp* const app = _serving.app->Loaded())
   {
+    if (_serving.view && !_serving.view->isNode)
+    {
+      HandToView(_serving);
+      return;
+    }
+    if (_serving.view)
+    {
+      // A node has no right to an object by itself, and needs what it was given. Any other device would only lose by it: a
+      // token can allow less than the device may.
+      AskFor(_serving, Neighbor::Broker, Encoding::WriteRuntimeToBroker(Encoding::FindCapabilities{.holder = _serving.call.caller}),
+             What::Capabilities);
+      return;
+    }
     ListTargets(_serving, *app);
     ReadNextTarget(_serving);
   }
@@ -1065,10 +1094,10 @@ void RuntimeCore::ListTargets(Serving& _serving, const LoadedApp& _app) noexcept
 {
   // Only what an import can lead to is looked at, and most components have no such import.
   bool hasRemote = false;
-  for (const std::uint32_t member : FusedGroupOf(_app.manifest, _app.entry))
+  for (const std::uint32_t member : _app.members)
   {
-    hasRemote = hasRemote || std::ranges::any_of(_app.shapes[member].interfaces,
-                                                 [this](const InterfaceShape& _entry)
+    hasRemote = hasRemote || std::ranges::any_of(_app.manifest.components[member].interfaces,
+                                                 [this](const PCode::InterfaceShape& _entry)
                                                  {
                                                    return _entry.role == PCode::InterfaceRole::Imported &&
                                                           _entry.linkKind == PCode::LinkKind::Splittable &&
@@ -1136,7 +1165,8 @@ bool RuntimeCore::LeadsTo(const Serving& _serving, const LoadedApp& _app, const 
 }
 
 std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindProgramImport(const Serving& _serving, const LoadedApp& _app,
-                                                                                  std::uint32_t _component, const InterfaceShape& _import,
+                                                                                  std::uint32_t _component,
+                                                                                  const PCode::InterfaceShape& _import,
                                                                                   const Encoding::ProgramImport& _handed) const noexcept
 {
   // The record says what each import is. Whether it fits is checked here.
@@ -1148,11 +1178,6 @@ std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindProgramImpor
       watch != nullptr && _import.hash == m_settings.interfaces.watch && _import.linkKind == PCode::LinkKind::Splittable)
   {
     return WatchBinding{.object = watch->object, .version = 0, .changeCount = 0, .isNotYetSynced = false, .pendingCount = 0};
-  }
-  if (std::holds_alternative<Encoding::ViewImport>(_handed) && _import.hash == m_settings.interfaces.view &&
-      _import.linkKind == PCode::LinkKind::Splittable)
-  {
-    return ViewBinding{.events = _serving.eventsBefore};
   }
   const auto* object = std::get_if<Encoding::ActiveObjectImport>(&_handed);
   if (object == nullptr || _import.hash != object->interfaceHash || _import.linkKind != PCode::LinkKind::Splittable)
@@ -1167,7 +1192,7 @@ std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindProgramImpor
 }
 
 std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindImport(const Serving& _serving, const LoadedApp& _app,
-                                                                           std::uint32_t _component, const InterfaceShape& _import,
+                                                                           std::uint32_t _component, const PCode::InterfaceShape& _import,
                                                                            std::size_t& _nextGranted) const noexcept
 {
   const Encoding::AppLink* const link = FindLink(_app.manifest, _component, _import.hash);
@@ -1210,7 +1235,7 @@ std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindImport(const
   return std::unexpected(link != nullptr ? PCode::Detail::LinkMismatch : PCode::Detail::WrongInterface);
 }
 
-PCode::Detail RuntimeCore::FindExport(Serving& _serving, const ComponentShape& _entry) noexcept
+PCode::Detail RuntimeCore::FindExport(Serving& _serving, const Encoding::AppComponent& _entry) noexcept
 {
   const Crypto::Hash256 wanted = _serving.program ? m_settings.interfaces.program
                                                   : (_serving.delivered ? m_settings.interfaces.kept : _serving.binding.exportedInterface);
@@ -1232,22 +1257,25 @@ PCode::Detail RuntimeCore::FindExport(Serving& _serving, const ComponentShape& _
 
 PCode::Detail RuntimeCore::BindInstance(Serving& _serving, const LoadedApp& _app, Encoding::StartInstance& _outStart) noexcept
 {
-  if (const PCode::Detail detail = FindExport(_serving, _app.shapes[_app.entry]); detail != PCode::Detail::None)
+  if (const PCode::Detail detail = FindExport(_serving, _app.manifest.components[_app.members.front()]); detail != PCode::Detail::None)
   {
     return detail;
   }
-  const std::vector<std::uint32_t> group = FusedGroupOf(_app.manifest, _app.entry);
-  if (group.size() > Encoding::INSTANCE_MEMBERS_MAX)
-  {
-    return PCode::Detail::TooLarge;
-  }
+  const std::vector<std::uint32_t>& group = _app.members;
   std::map<Crypto::Hash256, std::size_t> nextGranted; // for each interface, where to look on among what was granted
   std::size_t nextHanded = 0;
-  for (const std::uint32_t component : group)
+  for (std::size_t index = 0; index < group.size(); ++index)
   {
-    const ComponentShape& shape = _app.shapes[component];
+    const std::uint32_t component = group[index];
+    const Encoding::AppComponent& described = _app.manifest.components[component];
+    const Encoding::ComponentBuild* const build = BuildToRun(described);
+    if (build == nullptr)
+    {
+      return PCode::Detail::NotPublished; // loading saw to it that there is one
+    }
+    const PCode::ComponentShape shape = ShapeOf(described, *build);
     Encoding::InstanceMember member;
-    for (const InterfaceShape& entry : shape.interfaces)
+    for (const PCode::InterfaceShape& entry : shape.interfaces)
     {
       if (entry.role != PCode::InterfaceRole::Imported)
       {
@@ -1258,7 +1286,7 @@ PCode::Detail RuntimeCore::BindInstance(Serving& _serving, const LoadedApp& _app
       {
         // Both are there: the group holds whatever a fused link leads to, and the links were checked.
         const auto place = static_cast<std::uint32_t>(std::ranges::find(group, link->exporter) - group.begin());
-        const auto exported = FindInterface(_app.shapes[link->exporter], PCode::InterfaceRole::Exported, entry.hash);
+        const auto exported = FindInterface(_app.manifest.components[link->exporter], PCode::InterfaceRole::Exported, entry.hash);
         if (!exported)
         {
           return PCode::Detail::LinkMismatch;
@@ -1270,6 +1298,10 @@ PCode::Detail RuntimeCore::BindInstance(Serving& _serving, const LoadedApp& _app
       if (!_serving.program)
       {
         binding = BindImport(_serving, _app, component, entry, nextGranted[entry.hash]);
+      }
+      else if (_serving.view && link == nullptr && entry.hash == m_settings.interfaces.view)
+      {
+        binding = ViewBinding{.events = _serving.eventsBefore};
       }
       else if (nextHanded < _serving.program->imports.size())
       {
@@ -1284,13 +1316,14 @@ PCode::Detail RuntimeCore::BindInstance(Serving& _serving, const LoadedApp& _app
                                                            .handle = _serving.handles.size()});
       _outStart.provided.push_back({.interfaceHash = entry.hash, .messageBytesMax = MESSAGE_BYTES_MAX});
     }
-    member.component = _app.components[component];
-    _outStart.members.push_back(std::move(member));
+    member.component = _app.files[index];
     // Every component has a memory of its own, and frame slots of its own that the instance holds to one ceiling.
     _outStart.memoryBytesMax = shape.memoryBytes > std::numeric_limits<std::uint64_t>::max() - _outStart.memoryBytesMax
                                  ? std::numeric_limits<std::uint64_t>::max()
                                  : _outStart.memoryBytesMax + shape.memoryBytes;
     _outStart.frameSlotCountMax = std::max(_outStart.frameSlotCountMax, shape.frameSlotCount);
+    member.shape = shape;
+    _outStart.members.push_back(std::move(member));
   }
   // A record that hands more than the program asks for was made for another program.
   return _serving.program && nextHanded != _serving.program->imports.size() ? PCode::Detail::WrongInterface : PCode::Detail::None;
@@ -1300,7 +1333,7 @@ void RuntimeCore::StartInstanceIfReady(Serving& _serving) noexcept
 {
   const LoadedApp* const app = _serving.app ? _serving.app->Loaded() : nullptr;
   if (_serving.stage != Stage::Preparing || !_serving.isLaunched || !_serving.hasChannel || app == nullptr ||
-      _serving.nextTarget < _serving.targets.size())
+      (_serving.view && !_serving.isHanded) || _serving.nextTarget < _serving.targets.size())
   {
     return;
   }
@@ -1618,7 +1651,7 @@ void RuntimeCore::Finish(Serving& _serving, StoredAnswer _answer) noexcept
   if (isProgram)
   {
     // Nobody called it, so the console is told how it ended (Design/ActiveObjects.md, "What the first stage is made of").
-    const std::string name = "program " + std::to_string(_serving.programNumber);
+    const std::string name = _serving.view ? "the view of an app" : "program " + std::to_string(_serving.programNumber);
     if (isDone && _answer.values.size() >= 4)
     {
       m_outputs.emplace_back(
@@ -1634,7 +1667,7 @@ void RuntimeCore::Finish(Serving& _serving, StoredAnswer _answer) noexcept
   if (id == m_openView)
   {
     m_openView = 0;
-    m_outputs.emplace_back(ViewEnded{_serving.binding.app});
+    m_outputs.emplace_back(ViewEnded{.app = _serving.binding.app, .outcome = _answer.outcome, .detail = _answer.detail});
   }
   const bool isPlain = !isProgram && _serving.programNumber == 0;
   LeaveUnsettledWhatIsOut(_serving);
@@ -1762,6 +1795,11 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
       return;
     }
     _serving.granted = found->capabilities;
+    if (_serving.view)
+    {
+      HandToView(_serving);
+      return;
+    }
     break;
   }
   case What::App:
@@ -1829,8 +1867,14 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
     return;
   }
   case What::InstanceStart:
-    if (!DoneResultsOf<Encoding::InstanceStarted>(Encoding::ReadRuntimeToInstanceAnswer(_record)))
+    if (const auto started = Encoding::ReadRuntimeToInstanceAnswer(_record); !DoneResultsOf<Encoding::InstanceStarted>(started))
     {
+      if (started && started->detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::ShapeDiffers))
+      {
+        // The manifest says something of a component that is not so. Nothing of the app ran.
+        FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::LinkMismatch));
+        return;
+      }
       FinishNone(_serving, PCode::Outcome::NotCommitted, DetailNumber(PCode::Detail::Faulted));
       return;
     }
@@ -2091,6 +2135,11 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
   case What::CheckLaunch: // HandleCheck
   case What::CheckStart:
   case What::CheckEnter:
+  case What::ReadMark:
+  case What::ForgetListServed:
+  case What::ForgetListKept:
+  case What::ForgetReadKept:
+  case What::Forget:
     return;
   case What::WatchAllowed:
   case What::WatchObject:
@@ -2524,7 +2573,7 @@ void RuntimeCore::SendRemote(Serving& _serving) noexcept
   // object the broker reads it from the creation.
   if (_serving.program)
   {
-    send.task = _serving.programTask ? _serving.programTask : _serving.task;
+    send.task = _serving.view ? std::optional(_serving.view->task) : _serving.task;
   }
   send.receiver = receiver;
   send.capability = remote.capability;
@@ -2558,7 +2607,7 @@ void RuntimeCore::SendRemote(Serving& _serving) noexcept
           std::ranges::upper_bound(_serving.record.sent, callOut.request.callNumber, {}, &SentNote::callNumber), SentNote{});
       }
       // Nobody waits for a program with a deadline, and it may run for longer than its writes may stay open.
-      const std::uint64_t end = _serving.program ? After(WallNanoseconds(), m_settings.programEndNanoseconds) : _serving.endsAtNanoseconds;
+      const std::uint64_t end = _serving.program ? After(TimeNanoseconds(), m_settings.programEndNanoseconds) : _serving.endsAtNanoseconds;
       *found = {.callNumber = callOut.request.callNumber,
                 .fingerprint = callOut.fingerprint,
                 .receiver = receiver,
@@ -2747,7 +2796,7 @@ void RuntimeCore::Pump(Kept& _kept) noexcept
   if (_kept.record.wasSent)
   {
     // It was sent, or a run that ended can't be sure: it stays with its receiver, and is marked (Rules/Intent.h).
-    const Rules::CallerStep step = Rules::NextStep({.wasSent = true}, WallNanoseconds() / NANOSECONDS_PER_SECOND,
+    const Rules::CallerStep step = Rules::NextStep({.wasSent = true}, TimeNanoseconds() / NANOSECONDS_PER_SECOND,
                                                    _kept.record.endsAtNanoseconds / NANOSECONDS_PER_SECOND);
     if (step == Rules::CallerStep::NeedsChecking)
     {
@@ -2792,7 +2841,7 @@ void RuntimeCore::SendKept(Kept& _kept) noexcept
   {
     _kept.sending.receiver = send.receiver;
     _kept.sending.wasSent = true;
-    _kept.sending.endsAtNanoseconds = After(WallNanoseconds(), m_settings.keptEndNanoseconds);
+    _kept.sending.endsAtNanoseconds = After(TimeNanoseconds(), m_settings.keptEndNanoseconds);
     send.purpose = Encoding::FirstSend{.intent = _kept.record.intent, .endsAtNanoseconds = _kept.sending.endsAtNanoseconds};
     send.kept.push_back({.name = name, .bytes = SealedRecord(name, _kept.sending)});
   }
@@ -2823,7 +2872,7 @@ void RuntimeCore::Deliver(Kept& _kept) noexcept
   serving.deadlineNanoseconds = After(m_now.monotonicNanoseconds, m_settings.deliveryNanoseconds);
   serving.object = _kept.record.object;
   serving.intent = DeliveryIntent(_kept.record.intent);
-  serving.endsAtNanoseconds = After(WallNanoseconds(), m_settings.keptEndNanoseconds);
+  serving.endsAtNanoseconds = After(TimeNanoseconds(), m_settings.keptEndNanoseconds);
   serving.call.caller = {.kind = Encoding::PrincipalKind::ActiveObject, .name = _kept.record.object};
   serving.call.capability.capability.object = _kept.record.object;
   serving.call.operation = KEPT_RESOLVED;

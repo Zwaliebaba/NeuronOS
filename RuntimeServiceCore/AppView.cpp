@@ -2,6 +2,7 @@
 //
 // What the runtime does for Apps/Nc/NcView.h: the view of an app, which a person opens, uses and closes (ADR-107).
 #include "pch.h"
+#include "Crypto/HashKind.h"
 #include "RuntimeServiceCore/RuntimeCore.h"
 #include "Encoding/RuntimeScreenCalls.h"
 #include "RuntimeServiceCore/CallParts.h"
@@ -26,27 +27,68 @@ constexpr std::size_t VIEW_EVENTS_MAX = 256;
 
 } // namespace
 
-void RuntimeCore::OpenView(const Crypto::Hash256& _app, const Crypto::Hash256& _task, std::int32_t _widthSteps, std::int32_t _heightSteps,
-                           const Moment& _now) noexcept
+void RuntimeCore::OpenView(ViewToOpen _view, const Moment& _now) noexcept
 {
   CloseView(_now);
-  const auto view = std::ranges::find(m_views, _app, [](const ViewProgram& _view) { return _view.program.app; });
-  if (view == m_views.end() || !m_keeping)
+  if (!m_keeping)
   {
-    m_outputs.emplace_back(ViewEnded{_app});
+    m_outputs.emplace_back(ViewEnded{.app = _view.app, .outcome = PCode::Outcome::Busy, .detail = 0});
     return;
   }
   // Another run each time, and never the one before taken up again: what the person did then is over. So it can't write
-  // under the IDs the last one wrote under, as a program that is started again does.
-  const Crypto::Hash256 intent = Encoding::DeriveIntent(ProgramIntent(view->program, view->number), WallNanoseconds());
-  Encoding::StartedProgram program = view->program;
+  // under the IDs the last one wrote under, as a program that is started again does. The two names together are longer than
+  // what DeriveIntent hashes, and shorter than any record of a program.
+  std::vector<std::uint8_t> names(_view.app.begin(), _view.app.end());
+  names.insert(names.end(), _view.task.begin(), _view.task.end());
+  const Crypto::Hash256 intent = Encoding::DeriveIntent(Crypto::HashOf(Crypto::HashKind::Intent, names), WallNanoseconds());
+  // Which component it is, and what it is handed, is known once the app is read.
+  Encoding::StartedProgram program{.component = {},
+                                   .app = _view.app,
+                                   .holder = {.kind = Encoding::PrincipalKind::Device, .name = _view.device},
+                                   .arguments = {},
+                                   .imports = {}};
   m_openView = m_lastServing + 1; // it may have ended before the next line
-  if (Serving* const serving = ServingOf(StartProgram(view->number, intent, std::move(program))))
+  if (Serving* const serving = ServingOf(StartProgram(0, intent, std::move(program))))
   {
-    serving->programTask = _task;
-    AddViewEvent(*serving, {.kind = ViewEventKind::Room, .across = _widthSteps, .down = _heightSteps});
+    const ViewEvent room{.kind = ViewEventKind::Room, .across = _view.widthSteps, .down = _view.heightSteps};
+    serving->view = std::move(_view);
+    AddViewEvent(*serving, room);
   }
   Settle();
+}
+
+void RuntimeCore::HandToView(Serving& _serving) noexcept
+{
+  const LoadedApp* const app = _serving.app ? _serving.app->Loaded() : nullptr;
+  if (app == nullptr || !_serving.program || !_serving.view)
+  {
+    return;
+  }
+  const auto plan = PlanView(app->manifest, _serving.binding.app, _serving.view->objects, _serving.view->chosen, m_settings.interfaces);
+  auto imports = plan ? ImportsOfView(app->manifest, *plan, m_settings.interfaces) : std::nullopt;
+  if (!imports)
+  {
+    FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::WrongInterface));
+    return;
+  }
+  for (Encoding::ProgramImport& import : *imports)
+  {
+    auto* const object = std::get_if<Encoding::ActiveObjectImport>(&import);
+    const auto granted =
+      object == nullptr
+        ? _serving.granted.end()
+        : std::ranges::find_if(
+            _serving.granted, [object](const Encoding::GrantedCapability& _granted)
+            { return _granted.capability.object == object->capability.object && (_granted.rights & Encoding::RIGHT_INVOKE) != 0; });
+    if (granted != _serving.granted.end())
+    {
+      object->capability = granted->capability;
+    }
+  }
+  _serving.program->imports = *std::move(imports);
+  _serving.isHanded = true;
+  ListTargets(_serving, *app);
+  ReadNextTarget(_serving);
 }
 
 void RuntimeCore::CloseView(const Moment& _now) noexcept

@@ -11,6 +11,7 @@
 #include "Encoding/Credentials.h"
 #include "Encoding/OutsideMessages.h"
 #include "Encoding/SigningChain.h"
+#include "PCode/ComponentShape.h"
 #include "Rules/DecidedOrder.h"
 
 #include <algorithm>
@@ -25,6 +26,23 @@ namespace
 /// The runtime answers a check with yes or no.
 constexpr std::uint32_t CHECK_ANSWER_BYTES_MAX = 4096;
 
+/// Whether the order asks for a run that a result can come of, as far as its terms say. Whether the component is of the
+/// shape in them shows only in an instance (ADR-142).
+[[nodiscard]] bool AsksForARun(const Encoding::EffectOrder& _order) noexcept
+{
+  if (_order.interfaceHash != Encoding::RunInterface() || _order.fields.size() != Encoding::RUN_FIELD_COUNT)
+  {
+    return false;
+  }
+  const auto terms = Encoding::ReadRunTerms(_order.fields[Encoding::RUN_TERMS_FIELD].bytes);
+  return terms && std::ranges::any_of(terms->shape.interfaces,
+                                      [&terms](const PCode::InterfaceShape& _one)
+                                      {
+                                        return _one.role == PCode::InterfaceRole::Exported && _one.hash == terms->interfaceHash &&
+                                               terms->operation < _one.operations.size();
+                                      });
+}
+
 /// Whether any answer to an order that sends data can be the evidence that was asked for (ADR-092). No secure hardware is
 /// accepted yet, and only what a component computed can be run again.
 [[nodiscard]] bool CanBeMet(Encoding::EvidencePolicy _policy, const Encoding::EffectOrder& _order) noexcept
@@ -34,7 +52,7 @@ constexpr std::uint32_t CHECK_ANSWER_BYTES_MAX = 4096;
   case Encoding::EvidencePolicy::Signed:
     return true;
   case Encoding::EvidencePolicy::Yours:
-    return _order.interfaceHash == Encoding::RunInterface();
+    return AsksForARun(_order);
   case Encoding::EvidencePolicy::Attested:
     break;
   }
@@ -432,6 +450,7 @@ void CallSending::CheckResult(const std::shared_ptr<Sending>& _sending, OutsideA
   }
   auto record = Encoding::WriteBrokerToRuntime(Encoding::BrokerToRuntime{Encoding::CheckResult{
     .component = fields[Encoding::RUN_COMPONENT_FIELD].bytes,
+    .shape = terms->shape,
     .interfaceHash = terms->interfaceHash,
     .operation = terms->operation,
     .values = fields[Encoding::RUN_VALUES_FIELD].bytes,

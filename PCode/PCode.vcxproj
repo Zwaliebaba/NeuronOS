@@ -89,6 +89,8 @@
       <PrecompiledHeader>Use</PrecompiledHeader>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
       <FloatingPointModel>Precise</FloatingPointModel>
+      <!-- Without Edit and Continue, so that SecurityKey.exe can be linked whole: see its project file. -->
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <PreprocessorDefinitions>_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(SolutionDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -160,6 +162,7 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="CallAttempt.h" />
     <ClInclude Include="ComponentFile.h" />
+    <ClInclude Include="ComponentShape.h" />
     <ClInclude Include="Fault.h" />
     <ClInclude Include="Instruction.h" />
     <ClInclude Include="InterfaceDescription.h" />

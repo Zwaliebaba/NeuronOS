@@ -173,10 +173,25 @@ public:
 
   TEST_METHOD(TheTermsOfARunAreTheKnownBytes)
   {
-    Encoding::RunTerms terms{.interfaceHash = Name(0x71), .operation = 5, .answeredThere = {Name(0x74), Name(0x75)}};
+    Encoding::RunTerms terms{
+      .interfaceHash = Name(0x71), .operation = 5, .answeredThere = {Name(0x74), Name(0x75)}, .shape = SampleShape()};
     RequireSample(SAMPLE_RUN_TERMS, terms, Encoding::WriteRunTerms, Encoding::ReadRunTerms);
     std::ranges::reverse(terms.answeredThere);
     RequireFault(EncodingFault::NotInOrder, Encoding::WriteRunTerms(terms));
+    // The largest shape there is has room, beside the most interfaces that a machine may answer.
+    terms.answeredThere.clear();
+    for (std::uint8_t fill = 1; fill <= Encoding::ANSWERED_INTERFACES_MAX; ++fill)
+    {
+      terms.answeredThere.push_back(Name(fill));
+    }
+    const PCode::InterfaceShape largest{.role = PCode::InterfaceRole::Imported,
+                                        .hash = Name(0x73),
+                                        .linkKind = PCode::LinkKind::Fused,
+                                        .operations = std::vector(PCode::SHAPE_OPERATIONS_MAX, PCode::OperationKind::Write)};
+    terms.shape.interfaces.assign(PCode::SHAPE_INTERFACES_MAX, largest);
+    const auto written = Encoding::WriteRunTerms(terms);
+    Assert::IsTrue(written.has_value());
+    Assert::IsTrue(Encoding::ReadRunTerms(*written) == terms);
     Assert::IsTrue(Encoding::RunInterface() != Crypto::Hash256{});
   }
 

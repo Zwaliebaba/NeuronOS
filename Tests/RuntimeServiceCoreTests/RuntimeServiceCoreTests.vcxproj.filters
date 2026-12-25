@@ -7,7 +7,10 @@
     <ClCompile Include="BlobSealTests.cpp" />
     <ClCompile Include="ReviewHeldTests.cpp" />
     <ClCompile Include="CrashTests.cpp" />
+    <ClCompile Include="ForgettingTests.cpp" />
     <ClCompile Include="LookUpTests.cpp" />
+    <ClCompile Include="ObjectReaderTests.cpp" />
+    <ClCompile Include="PackageDeskTests.cpp" />
     <ClCompile Include="PlacementTests.cpp" />
     <ClCompile Include="ProgramTests.cpp" />
     <ClCompile Include="RecordTests.cpp" />
@@ -16,6 +19,8 @@
     <ClCompile Include="ResultCheckTests.cpp" />
     <ClCompile Include="ServedCallTests.cpp" />
     <ClCompile Include="SimulatedTests.cpp" />
+    <ClCompile Include="TaskPinningTests.cpp" />
+    <ClCompile Include="ViewHandingTests.cpp" />
     <ClCompile Include="World.cpp" />
   </ItemGroup>
   <ItemGroup>

@@ -227,9 +227,10 @@ struct ReadCreation
   bool operator==(const ReadCreation&) const = default;
 };
 
-/// A key grant that another device made for this one. It is on that device's chain, which sync brings, so nothing of it
-/// is committed here: the store keeps it beside the epoch it names, and holds nothing by it. *Rejected* with NotHere where
-/// the store does not hold that epoch.
+/// A key grant that another device made for this one, and that the broker has opened. It is on that device's chain, which
+/// sync brings, so nothing of it is committed here: the store keeps it beside the epoch it names, and holds nothing by it.
+/// From then on the store counts it as a key, for as long as it is open, so one that is held already is said again after a
+/// start (ADR-117). *Rejected* with NotHere where the store does not hold that epoch.
 struct KeepKeyGrant
 {
   std::vector<std::uint8_t> grant;

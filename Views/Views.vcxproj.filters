@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <ClCompile Include="AppParts.cpp" />
     <ClCompile Include="JoiningPages.cpp" />
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="ListMaker.cpp" />
     <ClCompile Include="MachinePage.cpp" />
     <ClCompile Include="NameWords.cpp" />
+    <ClCompile Include="PlacementParts.cpp" />
     <ClCompile Include="QuestionView.cpp" />
     <ClCompile Include="RecoveryKeyPage.cpp" />
     <ClCompile Include="ShownWorkspace.cpp" />
@@ -19,6 +21,7 @@
     <ClInclude Include="PageParts.h" />
     <ClInclude Include="QuestionView.h" />
     <ClInclude Include="ShownWorkspace.h" />
+    <ClInclude Include="ShownPackage.h" />
     <ClInclude Include="SigningText.h" />
     <ClInclude Include="WorkspaceView.h" />
   </ItemGroup>

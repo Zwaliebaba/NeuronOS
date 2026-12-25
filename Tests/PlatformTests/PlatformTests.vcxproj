@@ -144,11 +144,13 @@
     <ClCompile Include="ProcessTests.cpp" />
     <ClCompile Include="UdpTests.cpp" />
     <ClCompile Include="WindowTests.cpp" />
+    <ClCompile Include="SecurityKeyTests.cpp" />
     <ClCompile Include="StoreLogTests.cpp" />
     <ClCompile Include="StoreTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="RegistryReach.h" />
     <ClInclude Include="SimulatedDisk.h" />
     <ClInclude Include="StoreContract.h" />
     <ClInclude Include="WindowContract.h" />

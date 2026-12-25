@@ -15,6 +15,7 @@
 #include <realtimeapiset.h>
 #include <sddl.h>
 #include <userenv.h>
+#include <werapi.h>
 
 #include <algorithm>
 #include <array>
@@ -48,7 +49,8 @@ enum class CompletionKey : ULONG_PTR
   StoreEnded = 7,    // a store that was closed has let go of its file: posted by its thread, with its number
   Socket = 8,        // a socket's receive or send finished: the platform's own completion
   Window = 9,        // a window has an event: posted by either thread, with its number
-  WindowEnded = 10   // a window's thread has ended: posted by it, with the window's number
+  WindowEnded = 10,  // a window's thread has ended: posted by it, with the window's number
+  SecurityKey = 11   // the question to a security key has ended: posted by its thread
 };
 
 constexpr std::uint64_t NANOSECONDS_PER_INTERRUPT_UNIT = 100;
@@ -67,20 +69,28 @@ constexpr std::size_t PIPE_NAME_RANDOM_BYTES = 16;
 constexpr std::uint64_t CHANNEL_DRAIN_NANOSECONDS_MAX = 10'000'000'000;
 constexpr DWORD CHANNEL_DRAIN_POLL_MILLISECONDS = 100;
 constexpr std::wstring_view PIPE_NAME_PREFIX = L"\\\\.\\pipe\\NeuronCore-";
+// A door's name is this and the hash of the installation's whole path, so that whoever names the same folder finds it.
+constexpr std::wstring_view DOOR_NAME_PREFIX = L"\\\\.\\pipe\\NeuronCoreDoor-";
+// What whoever comes through a door needs and no more: to read, to write, to choose how it reads, and to see whose the
+// pipe is. GENERIC_WRITE would hold FILE_APPEND_DATA as well, which on a pipe is the right to make another instance.
+constexpr ACCESS_MASK DOOR_ACCESS =
+  FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE;
 
 // The installation is named by a folder's path, as UTF-8, of at most this many bytes.
 constexpr std::size_t INSTALLATION_BYTES_MAX = 1024;
-// The start-up record: its version, whether the process receives channels, how many it was handed and how many start-up
-// bytes follow, and how many bytes name the store directory, each a little-endian u32; then each channel's handle
+// The start-up record: its version, whether the process receives channels and whether it may ask a security key, how many
+// channels it was handed, how many start-up bytes follow, how many bytes name the store directory, and the platform's
+// number of the process at whose window a security key is asked, each a little-endian u32; then each channel's handle
 // value, as a u32; then the start-up bytes; then the store directory's path as UTF-8, empty for a process not granted
 // storage. Windows keeps a handle's value in 32 bits so that two processes of different widths can share it, so a u32
 // holds every one.
-constexpr std::uint32_t STARTUP_RECORD_VERSION = 2;
-constexpr std::size_t STARTUP_RECORD_HEADER_BYTES = 20;
+constexpr std::uint32_t STARTUP_RECORD_VERSION = 3;
+constexpr std::size_t STARTUP_RECORD_HEADER_BYTES = 24;
 constexpr std::size_t STORE_DIRECTORY_BYTES_MAX = 4096;
 constexpr std::size_t STARTUP_RECORD_BYTES_MAX =
   STARTUP_RECORD_HEADER_BYTES + (4 * STARTUP_CHANNEL_COUNT_MAX) + STARTUP_BYTES_MAX + STORE_DIRECTORY_BYTES_MAX;
 constexpr std::uint32_t STARTUP_RECEIVES_CHANNELS = 1;
+constexpr std::uint32_t STARTUP_ASKS_SECURITY_KEYS = 2;
 // A channel handed in later: its handle value as a u32, a zero u32, and the label as a u64, little-endian.
 constexpr std::size_t HANDED_CHANNEL_BYTES = 16;
 // A child reads its record before anything else, and the launcher has written it before the child runs: this long is
@@ -89,10 +99,17 @@ constexpr DWORD STARTUP_READ_MILLISECONDS = 10'000;
 // The variable through which a child learns its start-up pipe's handle. A process without it was started by a person.
 constexpr const wchar_t* STARTUP_VARIABLE = L"NEURONCORE_STARTUP";
 constexpr std::wstring_view CONTAINER_NAME_PREFIX = L"NeuronCore.";
-// Where Windows keeps a registry key for each AppContainer that has a profile, as SetNamedSecurityInfo names it.
+// Where Windows keeps registry keys for each AppContainer that has a profile, as SetNamedSecurityInfo names them: one by its
+// name and one by its SID. Each has a key below it for AppContainers that this one makes, with a list of its own.
 constexpr std::wstring_view PROFILE_KEYS =
   L"CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Storage\\";
+constexpr std::wstring_view PROFILE_NAME_KEYS =
+  L"CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings\\";
+constexpr std::wstring_view PROFILE_CHILDREN = L"\\Children";
 constexpr std::wstring_view PROGRAM_SUFFIX = L".exe";
+// What every process of a program that has places holds, followed by the program's name: the program's executable admits
+// this one capability, and nothing else does (ADR-142).
+constexpr std::wstring_view PROGRAM_CAPABILITY_PREFIX = L"neuronCore";
 // What a process ended by StopProcess exits with.
 constexpr UINT STOP_EXIT_STATUS = 1;
 // A program's own access to its executable: what loading and running it needs, and nothing more.
@@ -112,6 +129,14 @@ constexpr std::size_t CLOSING_WINDOW_COUNT_MAX = 8;
 constexpr DWORD DISPLAY_LIMITS = JOB_OBJECT_UILIMIT_READCLIPBOARD | JOB_OBJECT_UILIMIT_WRITECLIPBOARD |
                                  JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS | JOB_OBJECT_UILIMIT_GLOBALATOMS |
                                  JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_EXITWINDOWS;
+
+// What a process outside an AppContainer gives up as it starts: input methods and hooks, code made at run time, and
+// libraries from another machine, from where low integrity can write, or from a folder before Windows's own (ADR-146).
+constexpr DWORD64 UNCONFINED_MITIGATIONS = PROCESS_CREATION_MITIGATION_POLICY_EXTENSION_POINT_DISABLE_ALWAYS_ON |
+                                           PROCESS_CREATION_MITIGATION_POLICY_PROHIBIT_DYNAMIC_CODE_ALWAYS_ON |
+                                           PROCESS_CREATION_MITIGATION_POLICY_IMAGE_LOAD_NO_REMOTE_ALWAYS_ON |
+                                           PROCESS_CREATION_MITIGATION_POLICY_IMAGE_LOAD_NO_LOW_LABEL_ALWAYS_ON |
+                                           PROCESS_CREATION_MITIGATION_POLICY_IMAGE_LOAD_PREFER_SYSTEM32_ALWAYS_ON;
 
 // The request to stop arrives on a thread of the platform's, which reaches the open port only through these. They are
 // written by Open and by the destructor, and read by the handler, always under g_stopLock.
@@ -187,6 +212,20 @@ public:
     return true;
   }
 
+  /// For what other programs can find by its name. It belongs to this account also where the process was started as
+  /// administrator, and nothing of lower integrity than an ordinary program may even read it: Windows bars only writing
+  /// by default.
+  [[nodiscard]] bool BuildForDoor(ACCESS_MASK _access) noexcept
+  {
+    DWORD labelBytes = static_cast<DWORD>(m_medium.size());
+    return Build(_access) && CreateWellKnownSid(WinMediumLabelSid, nullptr, m_medium.data(), &labelBytes) != FALSE &&
+           InitializeAcl(&m_label.acl, sizeof(m_label), ACL_REVISION) != FALSE &&
+           AddMandatoryAce(&m_label.acl, ACL_REVISION, 0, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP | SYSTEM_MANDATORY_LABEL_NO_READ_UP,
+                           m_medium.data()) != FALSE &&
+           SetSecurityDescriptorOwner(&m_descriptor, m_user.token.User.Sid, FALSE) != FALSE &&
+           SetSecurityDescriptorSacl(&m_descriptor, TRUE, &m_label.acl, FALSE) != FALSE;
+  }
+
   [[nodiscard]] SECURITY_ATTRIBUTES* Attributes() noexcept
   {
     return &m_attributes;
@@ -194,6 +233,10 @@ public:
   [[nodiscard]] PACL Dacl() noexcept
   {
     return &m_acl.acl;
+  }
+  [[nodiscard]] PSID Account() noexcept
+  {
+    return m_user.token.User.Sid;
   }
 
 private:
@@ -212,6 +255,8 @@ private:
 
   User m_user{};
   OneEntryAcl m_acl{};
+  OneEntryAcl m_label{};
+  std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> m_medium{};
   SECURITY_DESCRIPTOR m_descriptor{};
   SECURITY_ATTRIBUTES m_attributes{};
 };
@@ -344,7 +389,7 @@ std::wstring StoreFileName(std::string_view _name)
   return file + L".ncstore";
 }
 
-/// An installation's name for the AppContainers of its programs: 64-bit FNV-1a of the bytes it was named by. It keeps
+/// An installation's name for the AppContainers of its programs, and for its door: 64-bit FNV-1a of the bytes it was named by. It keeps
 /// two installations' programs apart, and is not a defence against anyone: whoever could choose a colliding name already
 /// runs as the account both belong to.
 std::uint64_t InstallationTag(std::span<const std::uint8_t> _installation) noexcept
@@ -388,9 +433,9 @@ std::optional<std::wstring> ProgramDirectory()
   return path;
 }
 
-/// Gives the AppContainer read and execute on a program's executable, unless an entry already does. The program
-/// cannot load its own image without it, and no other AppContainer gains anything (ADR-025).
-bool GrantProgram(std::wstring& _path, PSID _container) noexcept
+/// Gives an AppContainer, or every process with a capability, read and execute on a program's executable, unless an entry
+/// already does. The program cannot load its own image without it, and nobody else gains anything (ADR-025).
+bool GrantProgram(std::wstring& _path, PSID _holder) noexcept
 {
   PACL dacl = nullptr;
   PSECURITY_DESCRIPTOR descriptor = nullptr;
@@ -404,7 +449,7 @@ bool GrantProgram(std::wstring& _path, PSID _container) noexcept
     if (GetAce(dacl, index, &entry) == FALSE || static_cast<const ACE_HEADER*>(entry)->AceType != ACCESS_ALLOWED_ACE_TYPE)
       continue;
     auto* const allowed = static_cast<ACCESS_ALLOWED_ACE*>(entry);
-    granted = EqualSid(&allowed->SidStart, _container) != FALSE && (allowed->Mask & PROGRAM_ACCESS) == PROGRAM_ACCESS;
+    granted = EqualSid(&allowed->SidStart, _holder) != FALSE && (allowed->Mask & PROGRAM_ACCESS) == PROGRAM_ACCESS;
   }
   bool written = granted;
   if (!granted)
@@ -415,7 +460,7 @@ bool GrantProgram(std::wstring& _path, PSID _container) noexcept
     access.grfInheritance = NO_INHERITANCE;
     access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
     access.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
-    access.Trustee.ptstrName = static_cast<LPWSTR>(_container);
+    access.Trustee.ptstrName = static_cast<LPWSTR>(_holder);
     PACL updated = nullptr;
     if (SetEntriesInAclW(1, &access, dacl, &updated) == ERROR_SUCCESS)
     {
@@ -550,22 +595,34 @@ bool CloseProfileFolder(const ProfileFunctions& _functions, PSID _container) noe
   return true;
 }
 
-/// The profile's key in the registry, as the functions for security name it.
-std::wstring ProfileKey(const std::wstring& _containerName)
+/// A key of a profile, as the functions for security name it.
+struct ProfileKey
 {
-  return std::wstring(PROFILE_KEYS) + _containerName;
+  std::wstring path;
+  bool mayBeMissing = false;
+};
+
+/// The keys that Windows lets the AppContainer write to when it makes the profile. The two for AppContainers of its own may
+/// be missing, because the AppContainer can't make one: it can't write to the keys they are in.
+std::array<ProfileKey, 3> ProfileKeysOf(const std::wstring& _containerName, std::wstring_view _container)
+{
+  const std::wstring own = std::wstring(PROFILE_KEYS) + _containerName;
+  std::wstring named(PROFILE_NAME_KEYS);
+  named += _container;
+  named += PROFILE_CHILDREN;
+  return {ProfileKey{.path = own}, ProfileKey{.path = own + std::wstring(PROFILE_CHILDREN), .mayBeMissing = true},
+          ProfileKey{.path = std::move(named), .mayBeMissing = true}};
 }
 
-/// Whether CloseProfileKey closed the key of this profile before: its list is protected and has the one entry. The key of a
-/// profile that was just made is not closed, nor is one from before the port closed them, and one that is not there is not
-/// either.
-bool IsProfileKeyClosed(const std::wstring& _containerName) noexcept
+/// Whether CloseProfileKeys closed this key before: its list is protected and has the one entry.
+bool IsProfileKeyClosed(const ProfileKey& _key) noexcept
 {
   PACL dacl = nullptr;
   PSECURITY_DESCRIPTOR descriptor = nullptr;
-  if (GetNamedSecurityInfoW(ProfileKey(_containerName).c_str(), SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl,
-                            nullptr, &descriptor) != ERROR_SUCCESS)
-    return false;
+  const DWORD read =
+    GetNamedSecurityInfoW(_key.path.c_str(), SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &descriptor);
+  if (read != ERROR_SUCCESS)
+    return read == ERROR_FILE_NOT_FOUND && _key.mayBeMissing;
   SECURITY_DESCRIPTOR_CONTROL control = 0;
   DWORD revision = 0;
   const bool isClosed = GetSecurityDescriptorControl(descriptor, &control, &revision) != FALSE && (control & SE_DACL_PROTECTED) != 0 &&
@@ -574,79 +631,115 @@ bool IsProfileKeyClosed(const std::wstring& _containerName) noexcept
   return isClosed;
 }
 
-/// Takes the AppContainer's access away from its profile's registry key as well, which Windows also grants it, for the same
-/// reason. GetAppContainerRegistryLocation is refused inside these processes, but the key opens by its path to whoever asks
-/// the kernel for it (ADR-025). Where Windows keeps the key is not documented, so one that is not found may lie open
-/// somewhere else, and that is a failure.
-bool CloseProfileKey(const std::wstring& _containerName) noexcept
+/// Whether nothing of a profile that was deleted is left. A key that a broken program made there can have a list that shuts
+/// the account out too, and may then outlive the profile; one that can't be looked at is one that is there.
+bool IsProfileKeyGone(const ProfileKey& _key) noexcept
+{
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  const DWORD read =
+    GetNamedSecurityInfoW(_key.path.c_str(), SE_REGISTRY_KEY, OWNER_SECURITY_INFORMATION, nullptr, nullptr, nullptr, nullptr, &descriptor);
+  if (read == ERROR_SUCCESS)
+    LocalFree(descriptor);
+  return read == ERROR_FILE_NOT_FOUND;
+}
+
+/// Takes the AppContainer's access away from its profile's registry keys as well, which Windows also grants it, for the same
+/// reason. GetAppContainerRegistryLocation is refused inside these processes, but a key opens by its path to whoever asks
+/// the kernel for it (ADR-025). Where Windows keeps them is not documented, so where the profile's own is not found it may
+/// lie open somewhere else, and that is a failure.
+bool CloseProfileKeys(std::span<ProfileKey> _keys) noexcept
 {
   OwnerOnlySecurity security;
   if (!security.Build(KEY_ALL_ACCESS, CONTAINER_INHERIT_ACE))
     return false;
-  return SetNamedSecurityInfoW(ProfileKey(_containerName).data(), SE_REGISTRY_KEY,
-                               DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, security.Dacl(),
-                               nullptr) == ERROR_SUCCESS;
+  for (ProfileKey& key : _keys)
+  {
+    const DWORD set =
+      SetNamedSecurityInfoW(key.path.data(), SE_REGISTRY_KEY, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr,
+                            nullptr, security.Dacl(), nullptr);
+    if (set != ERROR_SUCCESS && !(set == ERROR_FILE_NOT_FOUND && key.mayBeMissing))
+      return false;
+  }
+  return true;
 }
 
-/// The capabilities a process granted the network holds (ADR-037): to talk UDP to the internet and to a private
-/// network, and to read what the registry gives every less privileged AppContainer with that capability, without which
-/// the platform's socket library does not start.
-class NetworkCapabilities
+/// The capabilities a process holds: none, unless it was granted the network or has a place (ADR-037, ADR-142).
+class Capabilities
 {
 public:
-  NetworkCapabilities() noexcept = default;
-  NetworkCapabilities(const NetworkCapabilities&) = delete;
-  NetworkCapabilities& operator=(const NetworkCapabilities&) = delete;
-  NetworkCapabilities(NetworkCapabilities&&) = delete;
-  NetworkCapabilities& operator=(NetworkCapabilities&&) = delete;
-  ~NetworkCapabilities()
+  Capabilities() noexcept = default;
+  Capabilities(const Capabilities&) = delete;
+  Capabilities& operator=(const Capabilities&) = delete;
+  Capabilities(Capabilities&&) = delete;
+  Capabilities& operator=(Capabilities&&) = delete;
+  ~Capabilities()
   {
-    for (DWORD index = 0; index < m_groupCount; ++index)
-      LocalFree(m_groups[index]);
-    for (DWORD index = 0; index < m_namedCount; ++index)
-      LocalFree(m_named[index]);
-    LocalFree(static_cast<void*>(m_groups));
-    LocalFree(static_cast<void*>(m_named));
+    for (const Derived& derived : m_derived)
+    {
+      for (DWORD index = 0; index < derived.groupCount; ++index)
+        LocalFree(derived.groups[index]);
+      for (DWORD index = 0; index < derived.namedCount; ++index)
+        LocalFree(derived.named[index]);
+      LocalFree(static_cast<void*>(derived.groups));
+      LocalFree(static_cast<void*>(derived.named));
+    }
   }
 
-  [[nodiscard]] bool Build() noexcept
+  /// To talk UDP to the internet and to a private network, and to read what the registry gives every less privileged
+  /// AppContainer with that capability, without which the platform's socket library does not start.
+  [[nodiscard]] bool AddNetwork() noexcept
   {
-    // Found when a launcher needs it, as the profile functions are.
-    const HMODULE kernelBase = GetModuleHandleW(L"kernelbase.dll");
-    if (kernelBase == nullptr)
-      return false;
-    const auto derive =
-      reinterpret_cast<decltype(&DeriveCapabilitySidsFromName)>(GetProcAddress(kernelBase, "DeriveCapabilitySidsFromName"));
-    if (derive == nullptr || derive(L"registryRead", &m_groups, &m_groupCount, &m_named, &m_namedCount) == FALSE || m_namedCount == 0)
-      return false;
-
     DWORD internetBytes = static_cast<DWORD>(m_internet.size());
     DWORD privateBytes = static_cast<DWORD>(m_private.size());
     if (CreateWellKnownSid(WinCapabilityInternetClientServerSid, nullptr, m_internet.data(), &internetBytes) == FALSE ||
         CreateWellKnownSid(WinCapabilityPrivateNetworkClientServerSid, nullptr, m_private.data(), &privateBytes) == FALSE)
       return false;
-    m_capabilities = {SID_AND_ATTRIBUTES{m_internet.data(), SE_GROUP_ENABLED}, SID_AND_ATTRIBUTES{m_private.data(), SE_GROUP_ENABLED},
-                      SID_AND_ATTRIBUTES{m_named[0], SE_GROUP_ENABLED}};
-    return true;
+    m_held.push_back({m_internet.data(), SE_GROUP_ENABLED});
+    m_held.push_back({m_private.data(), SE_GROUP_ENABLED});
+    return AddNamed(L"registryRead") != nullptr;
+  }
+
+  /// The capability's SID, which lives as long as this does, or null.
+  [[nodiscard]] PSID AddNamed(const std::wstring& _name) noexcept
+  {
+    // Found when a launcher needs it, as the profile functions are.
+    const HMODULE kernelBase = GetModuleHandleW(L"kernelbase.dll");
+    if (kernelBase == nullptr)
+      return nullptr;
+    const auto derive =
+      reinterpret_cast<decltype(&DeriveCapabilitySidsFromName)>(GetProcAddress(kernelBase, "DeriveCapabilitySidsFromName"));
+    Derived derived{};
+    if (derive == nullptr || derive(_name.c_str(), &derived.groups, &derived.groupCount, &derived.named, &derived.namedCount) == FALSE)
+      return nullptr;
+    m_derived.push_back(derived);
+    if (derived.namedCount == 0)
+      return nullptr;
+    m_held.push_back({derived.named[0], SE_GROUP_ENABLED});
+    return derived.named[0];
   }
 
   [[nodiscard]] SID_AND_ATTRIBUTES* Data() noexcept
   {
-    return m_capabilities.data();
+    return m_held.empty() ? nullptr : m_held.data();
   }
   [[nodiscard]] DWORD Count() const noexcept
   {
-    return static_cast<DWORD>(m_capabilities.size());
+    return static_cast<DWORD>(m_held.size());
   }
 
 private:
+  struct Derived
+  {
+    PSID* groups = nullptr;
+    PSID* named = nullptr;
+    DWORD groupCount = 0;
+    DWORD namedCount = 0;
+  };
+
   std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> m_internet{};
   std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> m_private{};
-  PSID* m_groups = nullptr;
-  PSID* m_named = nullptr;
-  DWORD m_groupCount = 0;
-  DWORD m_namedCount = 0;
-  std::array<SID_AND_ATTRIBUTES, 3> m_capabilities{};
+  std::vector<Derived> m_derived;
+  std::vector<SID_AND_ATTRIBUTES> m_held;
 };
 
 /// The two ends of a new pipe: the first made it, and the second opened it at once. Neither is inheritable, and
@@ -687,6 +780,49 @@ std::expected<std::pair<HANDLE, HANDLE>, PortFault> CreatePipePair() noexcept
     return std::unexpected(PortFault::Failed);
   }
   return std::pair{first, second};
+}
+
+/// The name of an installation's door, by its folder's whole path.
+std::wstring DoorName(const std::wstring& _installationPath)
+{
+  return std::wstring(DOOR_NAME_PREFIX) +
+         Hex(InstallationTag({reinterpret_cast<const std::uint8_t*>(_installationPath.data()), _installationPath.size() * sizeof(wchar_t)}),
+             16);
+}
+
+/// Whether a pipe this process opened by its name is this account's, and closed to programs that are trusted less than an
+/// ordinary one, which could have made it to be sent what was meant for NeuronCore.
+bool IsOwnDoor(HANDLE _pipe) noexcept
+{
+  OwnerOnlySecurity own;
+  std::array<std::uint32_t, 256> room{};
+  auto* const descriptor = static_cast<PSECURITY_DESCRIPTOR>(room.data());
+  DWORD neededBytes = 0;
+  if (!own.Build(0) || GetKernelObjectSecurity(_pipe, OWNER_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION, descriptor, sizeof(room),
+                                               &neededBytes) == FALSE)
+    return false;
+  PSID owner = nullptr;
+  BOOL isDefaulted = FALSE;
+  if (GetSecurityDescriptorOwner(descriptor, &owner, &isDefaulted) == FALSE || owner == nullptr || EqualSid(owner, own.Account()) == FALSE)
+    return false;
+
+  // Without a label it is as an ordinary program's.
+  BOOL isPresent = FALSE;
+  PACL labels = nullptr;
+  if (GetSecurityDescriptorSacl(descriptor, &isPresent, &labels, &isDefaulted) == FALSE)
+    return false;
+  for (DWORD index = 0; isPresent != FALSE && labels != nullptr && index < labels->AceCount; ++index)
+  {
+    void* entry = nullptr;
+    if (GetAce(labels, index, &entry) == FALSE)
+      return false;
+    if (static_cast<const ACE_HEADER*>(entry)->AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE)
+      continue;
+    PSID const label = &static_cast<SYSTEM_MANDATORY_LABEL_ACE*>(entry)->SidStart;
+    if (*GetSidSubAuthority(label, *GetSidSubAuthorityCount(label) - 1u) < SECURITY_MANDATORY_MEDIUM_RID)
+      return false;
+  }
+  return true;
 }
 
 /// What follows the program's name on this process's command line, as UTF-8: what the person who started it gave.
@@ -784,6 +920,98 @@ private:
   LPPROC_THREAD_ATTRIBUTE_LIST m_list = nullptr;
 };
 
+/// The AppContainer of a program, made if it isn't there, and closed to what runs in it. Who may read its
+/// executable is the AppContainer, or for a place a capability that all places of the program hold.
+std::expected<void, PortFault> PrepareContainer(const std::wstring& _name, const std::wstring& _program, std::wstring& _path,
+                                                const ProcessStart& _start, UniqueSid& _container, Capabilities& _held) noexcept
+{
+  const ProfileFunctions profiles;
+  if (!profiles.Found())
+    return std::unexpected(PortFault::Failed);
+  LPWSTR containerText = nullptr;
+  if (FAILED(profiles.derive(_name.c_str(), _container.Out())) || ConvertSidToStringSidW(_container.Get(), &containerText) == FALSE)
+    return std::unexpected(PortFault::Failed);
+  std::array<ProfileKey, 3> profileKeys = ProfileKeysOf(_name, containerText);
+  LocalFree(containerText);
+  // Windows starts a process in an AppContainer only once the AppContainer has a profile, which is made the first time
+  // and found by its name after that. One whose keys the port has not closed was open to what ran in it, which may have left
+  // a key with a list of its own there: it is deleted and made anew, once, as is one whose key is gone.
+  const auto make = [&profiles, &_name]
+  {
+    UniqueSid same;
+    return profiles.create(_name.c_str(), _name.c_str(), L"NeuronCore", nullptr, 0, same.Out());
+  };
+  HRESULT made = make();
+  if (made == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
+  {
+    if (std::ranges::all_of(profileKeys, IsProfileKeyClosed))
+    {
+      made = S_OK;
+    }
+    else
+    {
+      static_cast<void>(profiles.remove(_name.c_str()));
+      if (!std::ranges::all_of(profileKeys, IsProfileKeyGone))
+        return std::unexpected(PortFault::Failed);
+      made = make();
+    }
+  }
+  if (FAILED(made))
+    return std::unexpected(PortFault::Failed);
+  // The executable's list has one entry for all places of a program: an entry for each would fill the list, which Windows
+  // holds to 64 KiB, after a few installations.
+  if (_start.grants.network && !_held.AddNetwork())
+    return std::unexpected(PortFault::Failed);
+  const PSID reader = _start.place == 0 ? _container.Get() : _held.AddNamed(std::wstring(PROGRAM_CAPABILITY_PREFIX) + _program);
+  if (reader == nullptr || !CloseProfileFolder(profiles, _container.Get()) || !CloseProfileKeys(profileKeys) ||
+      !GrantProgram(_path, reader))
+    return std::unexpected(PortFault::Failed);
+  return {};
+}
+
+/// This process's own token with less in it: no privileges, no administrator, and the integrity of a person's ordinary
+/// programs, whatever the launcher was started with (ADR-146).
+class LoweredToken
+{
+public:
+  LoweredToken() noexcept = default;
+  LoweredToken(const LoweredToken&) = delete;
+  LoweredToken& operator=(const LoweredToken&) = delete;
+  LoweredToken(LoweredToken&&) = delete;
+  LoweredToken& operator=(LoweredToken&&) = delete;
+  ~LoweredToken()
+  {
+    if (m_token != nullptr)
+      CloseHandle(m_token);
+  }
+
+  [[nodiscard]] bool Build() noexcept
+  {
+    std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> administrators{};
+    std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> medium{};
+    auto administratorsBytes = static_cast<DWORD>(administrators.size());
+    auto mediumBytes = static_cast<DWORD>(medium.size());
+    HANDLE own = nullptr;
+    if (CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, administrators.data(), &administratorsBytes) == FALSE ||
+        CreateWellKnownSid(WinMediumLabelSid, nullptr, medium.data(), &mediumBytes) == FALSE ||
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT, &own) == FALSE)
+      return false;
+    SID_AND_ATTRIBUTES denied{administrators.data(), 0};
+    // As a LUA token it loses the other groups of administrators too, and what it makes is the person's and not theirs.
+    const BOOL made = CreateRestrictedToken(own, DISABLE_MAX_PRIVILEGE | LUA_TOKEN, 1, &denied, 0, nullptr, 0, nullptr, &m_token);
+    CloseHandle(own);
+    TOKEN_MANDATORY_LABEL label{{medium.data(), SE_GROUP_INTEGRITY}};
+    return made != FALSE && SetTokenInformation(m_token, TokenIntegrityLevel, &label, sizeof(label) + mediumBytes) != FALSE;
+  }
+  [[nodiscard]] HANDLE Get() const noexcept
+  {
+    return m_token;
+  }
+
+private:
+  HANDLE m_token = nullptr;
+};
+
 } // namespace
 
 std::expected<std::unique_ptr<Port>, PortFault> OpenPort() noexcept
@@ -870,6 +1098,7 @@ WindowsPort::~WindowsPort()
   }
 
   EndProcesses();
+  m_securityKey.reset();
   m_window.reset();
   m_closingWindows.clear();
   EndStores();
@@ -892,6 +1121,8 @@ Event WindowsPort::Wait(std::uint64_t _deadlineNanoseconds) noexcept
   ResumeSockets();
   if (const auto store = m_stores.find(std::exchange(m_deliveredStore, 0)); store != m_stores.end())
     store->second->Resume();
+  if (std::exchange(m_isSecurityKeyDelivered, false))
+    m_securityKey.reset();
   StartFreshReads();
   for (;;)
   {
@@ -953,6 +1184,10 @@ Event WindowsPort::Wait(std::uint64_t _deadlineNanoseconds) noexcept
         std::erase_if(m_closingWindows, [&](const std::unique_ptr<WindowsWindow>& _window)
                       { return static_cast<std::uint32_t>(_window->Id()) == transferred; });
         break;
+      case CompletionKey::SecurityKey:
+        // One question at a time, and it is kept until it has said this.
+        m_isSecurityKeyDelivered = true;
+        return m_securityKey->Answer();
       case CompletionKey::Channel:
       case CompletionKey::ChannelBroken:
       case CompletionKey::Socket:
@@ -1063,6 +1298,8 @@ std::expected<void, PortFault> WindowsPort::Send(ChannelId _channel, std::span<c
   const auto found = m_channels.find(static_cast<std::uint32_t>(_channel));
   if (found == m_channels.end() || found->second->role != EndRole::Channel || _bytes.size() > CHANNEL_MESSAGE_BYTES_MAX)
     return std::unexpected(PortFault::Invalid);
+  if (found->second->connecting)
+    return std::unexpected(PortFault::Closed);
   return Queue(*found->second, _bytes);
 }
 
@@ -1132,10 +1369,29 @@ std::expected<void, PortFault> WindowsPort::OpenInstallation(std::span<const std
 std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart& _start) noexcept
 {
   if (!m_installationOpen || !IsName(_start.program, PROGRAM_NAME_BYTES_MAX) || _start.channels.size() > STARTUP_CHANNEL_COUNT_MAX ||
-      _start.startupBytes.size() > STARTUP_BYTES_MAX)
+      _start.startupBytes.size() > STARTUP_BYTES_MAX || _start.place > PROCESS_PLACE_MAX)
+    return std::unexpected(PortFault::Invalid);
+  // A record is kept until the end of its process has been told, and Windows says that a process has ended only once
+  // everything it held is closed.
+  if (_start.place != 0 &&
+      std::ranges::any_of(m_processes, [&_start](const auto& _process)
+                          { return _process.second->place == _start.place && _process.second->program == _start.program; }))
     return std::unexpected(PortFault::Invalid);
   if (m_lastProcess == std::numeric_limits<std::uint32_t>::max() || m_lastChannel == std::numeric_limits<std::uint32_t>::max())
     return std::unexpected(PortFault::Exhausted);
+
+  // One that asks a security key is told at whose window, and is granted nothing else.
+  const bool asksSecurityKeys = _start.grants.securityKeys;
+  const ProcessGrants& grants = _start.grants;
+  HANDLE askingAt = nullptr;
+  if (_start.askingAt)
+  {
+    const auto shown = m_processes.find(static_cast<std::uint32_t>(*_start.askingAt));
+    askingAt = shown == m_processes.end() ? nullptr : shown->second->process;
+  }
+  if (asksSecurityKeys != _start.askingAt.has_value() || asksSecurityKeys != (askingAt != nullptr) ||
+      (asksSecurityKeys && (grants.network || grants.storage || grants.receivesChannels || grants.display)))
+    return std::unexpected(PortFault::Invalid);
 
   // Every channel handed over is an end of this process that it has not used, named once.
   std::vector<std::uint32_t> handed;
@@ -1158,33 +1414,18 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
     return std::unexpected(PortFault::Invalid);
 
-  // The program's AppContainer: its own for each program of each installation (ADR-025).
-  const std::wstring containerName = std::wstring(CONTAINER_NAME_PREFIX) + Hex(m_installationTag, 16) + L"." + program;
+  // The process's AppContainer: one for each program of each installation, and one more for each place (ADR-025, ADR-142).
+  // Windows takes a name of 64 characters, and the longest program in the last place has as many.
+  std::wstring containerName = std::wstring(CONTAINER_NAME_PREFIX) + Hex(m_installationTag, 16) + L"." + program;
+  if (_start.place != 0)
+    containerName += L"." + std::to_wstring(_start.place);
   UniqueSid container;
-  const ProfileFunctions profiles;
-  if (!profiles.Found())
-    return std::unexpected(PortFault::Failed);
-  // Windows starts a process in an AppContainer only once the AppContainer has a profile, which is made the first time
-  // and found by its name after that. One whose key the port has not closed was open to what ran in it, which may have left
-  // a key with a list of its own there: it is deleted and made anew, once, as is one whose key is gone.
-  HRESULT made = profiles.create(containerName.c_str(), containerName.c_str(), L"NeuronCore", nullptr, 0, container.Out());
-  if (made == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
+  Capabilities held;
+  if (!asksSecurityKeys)
   {
-    if (IsProfileKeyClosed(containerName))
-    {
-      made = profiles.derive(containerName.c_str(), container.Out());
-    }
-    else
-    {
-      // Whether it is gone shows in whether it can be made.
-      static_cast<void>(profiles.remove(containerName.c_str()));
-      made = profiles.create(containerName.c_str(), containerName.c_str(), L"NeuronCore", nullptr, 0, container.Out());
-    }
+    if (const auto ready = PrepareContainer(containerName, program, path, _start, container, held); !ready)
+      return std::unexpected(ready.error());
   }
-  if (FAILED(made))
-    return std::unexpected(PortFault::Failed);
-  if (!CloseProfileFolder(profiles, container.Get()) || !CloseProfileKey(containerName) || !GrantProgram(path, container.Get()))
-    return std::unexpected(PortFault::Failed);
 
   // The installation's stores are reached by a program started with the storage grant, and by no other.
   std::string storeDirectory;
@@ -1197,7 +1438,8 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
       return std::unexpected(PortFault::Failed);
   }
   std::wstring stores = m_installationPath + std::wstring(STORE_DIRECTORY);
-  if (GetFileAttributesW(stores.c_str()) != INVALID_FILE_ATTRIBUTES && !SetStoreAccess(stores, container.Get(), _start.grants.storage))
+  if (!asksSecurityKeys && GetFileAttributesW(stores.c_str()) != INVALID_FILE_ATTRIBUTES &&
+      !SetStoreAccess(stores, container.Get(), _start.grants.storage))
     return std::unexpected(PortFault::Failed);
 
   // The start-up pipe: the launcher keeps the first end, and the process is handed the second.
@@ -1237,10 +1479,11 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   const HANDLE childStartup = inherit(startupPipes->second);
   std::vector<std::uint8_t> record;
   PutU32(record, STARTUP_RECORD_VERSION);
-  PutU32(record, _start.grants.receivesChannels ? STARTUP_RECEIVES_CHANNELS : 0u);
+  PutU32(record, (grants.receivesChannels ? STARTUP_RECEIVES_CHANNELS : 0u) | (asksSecurityKeys ? STARTUP_ASKS_SECURITY_KEYS : 0u));
   PutU32(record, static_cast<std::uint32_t>(handed.size()));
   PutU32(record, static_cast<std::uint32_t>(_start.startupBytes.size()));
   PutU32(record, static_cast<std::uint32_t>(storeDirectory.size()));
+  PutU32(record, asksSecurityKeys ? GetProcessId(askingAt) : 0u);
   bool inheritedAll = childStartup != nullptr;
   for (const std::uint32_t number : handed)
   {
@@ -1250,9 +1493,9 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   }
   record.insert(record.end(), _start.startupBytes.begin(), _start.startupBytes.end());
   record.insert(record.end(), storeDirectory.begin(), storeDirectory.end());
-  // The launcher's console output, if it has one, is every process's (ADR-025).
+  // The launcher's console output, if it has one, is every confined process's (ADR-025).
   const HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
-  const HANDLE childOutput = output == nullptr || output == INVALID_HANDLE_VALUE ? nullptr : inherit(output);
+  const HANDLE childOutput = output == nullptr || output == INVALID_HANDLE_VALUE || asksSecurityKeys ? nullptr : inherit(output);
 
   // The environment, sorted by name as Windows keeps one: where the start-up pipe is; where Windows is, which parts of
   // the platform's own code look for; and the folders Windows moves into the AppContainer's profile, which it fails
@@ -1280,29 +1523,29 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   const UINT systemLength = GetSystemDirectoryW(systemDirectory.data(), static_cast<UINT>(systemDirectory.size()));
 
   // Confinement: a less privileged AppContainer, its job, no child process of its own, and only the handles listed.
-  // It holds no capability unless it was granted the network.
-  SECURITY_CAPABILITIES capabilities{container.Get(), nullptr, 0, 0};
-  NetworkCapabilities network;
-  const bool networkBuilt = !_start.grants.network || network.Build();
-  if (_start.grants.network && networkBuilt)
-  {
-    capabilities.Capabilities = network.Data();
-    capabilities.CapabilityCount = network.Count();
-  }
+  // A place's one capability opens the program's executable and nothing else.
+  SECURITY_CAPABILITIES capabilities{container.Get(), held.Data(), held.Count(), 0};
   DWORD lessPrivileged = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
   DWORD childPolicy = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
   // Without the display, none of what windows, keys and the pointer are made of in Windows's kernel. With it, no code of
   // other programs that Windows would load into whatever has a window.
   DWORD64 mitigations = _start.grants.display ? PROCESS_CREATION_MITIGATION_POLICY_EXTENSION_POINT_DISABLE_ALWAYS_ON
                                               : PROCESS_CREATION_MITIGATION_POLICY_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON;
+  // Windows lets no process in an AppContainer ask a security key. So this one isn't in one, and gives up what it can
+  // (ADR-146).
+  LoweredToken lowered;
+  if (asksSecurityKeys)
+    mitigations = UNCONFINED_MITIGATIONS;
   HANDLE jobs = job;
   AttributeList processAttributes(6);
   OwnerOnlySecurity processSecurity;
   OwnerOnlySecurity threadSecurity;
   const bool prepared =
-    networkBuilt && inheritedAll && systemLength > 0 && systemLength < systemDirectory.size() &&
-    processAttributes.Set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities, sizeof(capabilities)) &&
-    processAttributes.Set(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &lessPrivileged, sizeof(lessPrivileged)) &&
+    inheritedAll && systemLength > 0 && systemLength < systemDirectory.size() &&
+    (asksSecurityKeys
+       ? lowered.Build()
+       : processAttributes.Set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities, sizeof(capabilities)) &&
+           processAttributes.Set(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &lessPrivileged, sizeof(lessPrivileged))) &&
     processAttributes.Set(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &childPolicy, sizeof(childPolicy)) &&
     processAttributes.Set(PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &mitigations, sizeof(mitigations)) &&
     processAttributes.Set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, static_cast<void*>(inherited.data()), inherited.size() * sizeof(HANDLE)) &&
@@ -1319,10 +1562,15 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   PROCESS_INFORMATION created{};
   // Detached, so that it has no console of its own: a console's host is a process Windows starts in the program's job,
   // which allows it neither a second process nor a child (ADR-025).
-  const BOOL started =
-    prepared && CreateProcessW(path.c_str(), commandLine.data(), processSecurity.Attributes(), threadSecurity.Attributes(), TRUE,
-                               EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS,
-                               environment.data(), systemDirectory.data(), &startupInfo.StartupInfo, &created) != FALSE;
+  constexpr DWORD CREATION = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS;
+  BOOL started = FALSE;
+  if (prepared && asksSecurityKeys)
+    started =
+      CreateProcessAsUserW(lowered.Get(), path.c_str(), commandLine.data(), processSecurity.Attributes(), threadSecurity.Attributes(), TRUE,
+                           CREATION, environment.data(), systemDirectory.data(), &startupInfo.StartupInfo, &created);
+  else if (prepared)
+    started = CreateProcessW(path.c_str(), commandLine.data(), processSecurity.Attributes(), threadSecurity.Attributes(), TRUE, CREATION,
+                             environment.data(), systemDirectory.data(), &startupInfo.StartupInfo, &created);
   const DWORD startError = started ? ERROR_SUCCESS : GetLastError();
   for (const HANDLE copy : inherited)
     CloseHandle(copy);
@@ -1339,7 +1587,11 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   process->completionPort = m_completionPort;
   process->process = created.hProcess;
   process->job = job;
-  if (Queue(*startup, record).has_value() &&
+  process->program = _start.program;
+  process->place = _start.place;
+  const bool isHeld = !asksSecurityKeys || DuplicateHandle(GetCurrentProcess(), askingAt, GetCurrentProcess(), &process->askingAt, 0, FALSE,
+                                                           DUPLICATE_SAME_ACCESS) != FALSE;
+  if (isHeld && Queue(*startup, record).has_value() &&
       RegisterWaitForSingleObject(&process->wait, created.hProcess, &WindowsPort::ProcessEndedCallback, process.get(), INFINITE,
                                   WT_EXECUTEONLYONCE) != FALSE &&
       ResumeThread(created.hThread) != static_cast<DWORD>(-1))
@@ -1364,6 +1616,8 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   const DWORD error = GetLastError();
   if (process->wait != nullptr)
     UnregisterWaitEx(process->wait, INVALID_HANDLE_VALUE);
+  if (process->askingAt != nullptr)
+    CloseHandle(process->askingAt);
   TerminateJobObject(job, STOP_EXIT_STATUS);
   CloseHandle(created.hThread);
   CloseHandle(created.hProcess);
@@ -1377,6 +1631,52 @@ void WindowsPort::StopProcess(ProcessId _process) noexcept
   const auto found = m_processes.find(static_cast<std::uint32_t>(_process));
   if (found != m_processes.end())
     TerminateJobObject(found->second->job, STOP_EXIT_STATUS);
+}
+
+// ── The door ──
+
+std::expected<ChannelId, PortFault> WindowsPort::OpenDoor() noexcept
+{
+  if (!m_installationOpen)
+    return std::unexpected(PortFault::Invalid);
+  if (m_lastChannel == std::numeric_limits<std::uint32_t>::max())
+    return std::unexpected(PortFault::Exhausted);
+  OwnerOnlySecurity security;
+  if (!security.BuildForDoor(DOOR_ACCESS))
+    return std::unexpected(PortFault::Failed);
+  const HANDLE pipe =
+    CreateNamedPipeW(DoorName(m_installationPath).c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                     PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, PIPE_BUFFER_BYTES,
+                     PIPE_BUFFER_BYTES, 0, security.Attributes());
+  if (pipe == INVALID_HANDLE_VALUE)
+  {
+    const DWORD error = GetLastError();
+    return std::unexpected(error == ERROR_PIPE_BUSY ? PortFault::Denied : FaultOf(error));
+  }
+  return AddEnd(pipe, EndRole::Channel)->id;
+}
+
+std::expected<ChannelId, PortFault> WindowsPort::EnterDoor() noexcept
+{
+  if (!m_installationOpen)
+    return std::unexpected(PortFault::Invalid);
+  if (m_lastChannel == std::numeric_limits<std::uint32_t>::max())
+    return std::unexpected(PortFault::Exhausted);
+  // Whoever reads at the other end may be anybody by now: it learns nothing of who came, and can't act as them.
+  const HANDLE pipe = CreateFileW(DoorName(m_installationPath).c_str(), DOOR_ACCESS, 0, nullptr, OPEN_EXISTING,
+                                  FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS, nullptr);
+  if (pipe == INVALID_HANDLE_VALUE)
+  {
+    const DWORD error = GetLastError();
+    return std::unexpected(error == ERROR_FILE_NOT_FOUND || error == ERROR_PIPE_BUSY ? PortFault::Closed : FaultOf(error));
+  }
+  DWORD mode = PIPE_READMODE_MESSAGE;
+  if (!IsOwnDoor(pipe) || SetNamedPipeHandleState(pipe, &mode, nullptr, nullptr) == FALSE)
+  {
+    CloseHandle(pipe);
+    return std::unexpected(PortFault::Denied);
+  }
+  return AddEnd(pipe, EndRole::Channel)->id;
 }
 
 // ── Network ──
@@ -1622,6 +1922,29 @@ std::optional<Event> WindowsPort::OnWindow(std::uint32_t _window) noexcept
   return event;
 }
 
+// ── Security keys ──
+
+std::expected<void, PortFault> WindowsPort::AskSecurityKey(const SecurityKeyQuestion& _question) noexcept
+{
+  if (!m_asksSecurityKeys)
+    return std::unexpected(PortFault::Denied);
+  if (!IsSecurityKeyQuestion(_question))
+    return std::unexpected(PortFault::Invalid);
+  if (m_securityKey != nullptr)
+    return std::unexpected(PortFault::Exhausted);
+  auto asked = WindowsSecurityKey::Ask(_question, m_askingAt, m_completionPort, static_cast<ULONG_PTR>(CompletionKey::SecurityKey));
+  if (!asked)
+    return std::unexpected(asked.error());
+  m_securityKey = std::move(*asked);
+  return {};
+}
+
+void WindowsPort::GiveUpSecurityKey() noexcept
+{
+  if (m_securityKey != nullptr)
+    m_securityKey->GiveUp();
+}
+
 // ── IPC, inside the port ──
 
 std::optional<Event> WindowsPort::OnChannelCompleted(ChannelOperation& _operation, DWORD _transferredBytes, DWORD _error) noexcept
@@ -1635,19 +1958,25 @@ std::optional<Event> WindowsPort::OnChannelCompleted(ChannelOperation& _operatio
 std::optional<Event> WindowsPort::OnReadCompleted(ChannelEnd& _end, DWORD _transferredBytes, DWORD _error) noexcept
 {
   _end.reading = false;
+  const bool wasConnecting = std::exchange(_end.connecting, false);
   if (_end.closing)
   {
     FinishIfDone(_end);
     return std::nullopt;
   }
 
+  if (wasConnecting && _error == ERROR_SUCCESS)
+  {
+    PostRead(_end);
+    return std::nullopt;
+  }
   if (_error == ERROR_SUCCESS)
   {
     _end.receivedBytes += _transferredBytes;
     if (_end.role == EndRole::StartupFromLauncher)
     {
       auto event = OnHandedIn(std::span<const std::uint8_t>(_end.received.data(), _end.receivedBytes));
-      _end.receivedBytes = 0;
+      ForgetReceived(_end);
       PostRead(_end);
       return event;
     }
@@ -1819,6 +2148,8 @@ std::optional<Event> WindowsPort::OnProcessEnded(std::uint32_t _process) noexcep
   GetExitCodeProcess(process.process, &status);
   CloseHandle(process.process);
   CloseHandle(process.job);
+  if (process.askingAt != nullptr)
+    CloseHandle(process.askingAt);
   if (process.startupEnd != 0)
     CloseEnd(process.startupEnd);
   const ProcessId id = process.id;
@@ -1843,6 +2174,8 @@ void WindowsPort::EndProcesses() noexcept
       UnregisterWaitEx(process->wait, INVALID_HANDLE_VALUE);
     CloseHandle(process->job);
     CloseHandle(process->process);
+    if (process->askingAt != nullptr)
+      CloseHandle(process->askingAt);
   }
   m_processes.clear();
 }
@@ -1920,6 +2253,15 @@ std::expected<void, PortFault> WindowsPort::ReadStartup() noexcept
   const auto storeDirectory = startup.subspan(startupBytes);
   if (auto directory = Widen({reinterpret_cast<const char*>(storeDirectory.data()), storeDirectory.size()}))
     m_storeDirectory = std::move(*directory);
+  if ((GetU32(bytes, 4) & STARTUP_ASKS_SECURITY_KEYS) != 0)
+  {
+    m_asksSecurityKeys = true;
+    m_askingAt = GetU32(bytes, 20);
+    // This process may come to hold a secret, so nothing is reported of an ordinary fault. A fast fail, such as an abort,
+    // is reported all the same, and then without the heap, where every copy of the secret is.
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    static_cast<void>(WerSetFlags(WER_FAULT_REPORTING_FLAG_NOHEAP));
+  }
   if ((GetU32(bytes, 4) & STARTUP_RECEIVES_CHANNELS) != 0)
   {
     if (AddEnd(pipe, EndRole::StartupFromLauncher) == nullptr)
@@ -1932,25 +2274,42 @@ std::expected<void, PortFault> WindowsPort::ReadStartup() noexcept
   return {};
 }
 
+void WindowsPort::ForgetReceived(ChannelEnd& _end) noexcept
+{
+  // After a large message the end goes back to holding what an ordinary one needs.
+  if (_end.received.size() != CHANNEL_READ_BYTES)
+    _end.received = WipedBytes(CHANNEL_READ_BYTES);
+  else
+    SecureZeroMemory(_end.received.data(), _end.receivedBytes);
+  _end.receivedBytes = 0;
+}
+
 void WindowsPort::PostRead(ChannelEnd& _end) noexcept
 {
   _end.readStarted = true;
-  if (_end.receivedBytes == 0 && _end.received.size() != CHANNEL_READ_BYTES)
-  {
-    // A large message has been delivered: the end goes back to holding what an ordinary one needs.
-    _end.received.resize(CHANNEL_READ_BYTES);
-    _end.received.shrink_to_fit();
-  }
-  static_cast<OVERLAPPED&>(_end.read) = OVERLAPPED{};
   _end.reading = true;
   const auto roomBytes = static_cast<DWORD>(_end.received.size() - _end.receivedBytes);
-  if (Associate(_end))
+  // Twice at most: somebody may come through a door between the read that finds nobody and the wait for them.
+  for (int attempt = 0; attempt < 2 && Associate(_end); ++attempt)
   {
+    static_cast<OVERLAPPED&>(_end.read) = OVERLAPPED{};
     if (ReadFile(_end.pipe, _end.received.data() + _end.receivedBytes, roomBytes, nullptr, &_end.read) != FALSE)
       return;
-    const DWORD error = GetLastError();
+    DWORD error = GetLastError();
     if (error == ERROR_IO_PENDING || error == ERROR_MORE_DATA)
       return; // a completion follows, as it does for a read that finished at once
+    if (error != ERROR_PIPE_LISTENING || _end.peerGone)
+      break;
+    static_cast<OVERLAPPED&>(_end.read) = OVERLAPPED{};
+    error = ConnectNamedPipe(_end.pipe, &_end.read) != FALSE ? ERROR_IO_PENDING : GetLastError();
+    if (error == ERROR_IO_PENDING)
+    {
+      _end.connecting = true;
+      return;
+    }
+    // They are there, or were and left what they sent.
+    if (error != ERROR_PIPE_CONNECTED && error != ERROR_NO_DATA)
+      break;
   }
   // A read that failed at once has no completion. The port posts one, so that the end learns it the one way it learns
   // everything about its reads.
@@ -1960,7 +2319,7 @@ void WindowsPort::PostRead(ChannelEnd& _end) noexcept
 
 void WindowsPort::PostWrite(ChannelEnd& _end) noexcept
 {
-  const std::vector<std::uint8_t>& message = _end.outgoing.front();
+  const WipedBytes& message = _end.outgoing.front();
   static_cast<OVERLAPPED&>(_end.write) = OVERLAPPED{};
   _end.writing = true;
   if (Associate(_end) && (WriteFile(_end.pipe, message.data(), static_cast<DWORD>(message.size()), nullptr, &_end.write) != FALSE ||
@@ -1982,7 +2341,7 @@ void WindowsPort::ResumeDelivered() noexcept
   if (found == m_channels.end())
     return;
   ChannelEnd& end = *found->second;
-  end.receivedBytes = 0;
+  ForgetReceived(end);
   if (!end.peerGone)
   {
     PostRead(end);

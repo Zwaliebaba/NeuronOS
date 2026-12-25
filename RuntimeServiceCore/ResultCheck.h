@@ -9,7 +9,6 @@
 
 #include "Encoding/RuntimeBrokerCalls.h"
 #include "Encoding/RuntimeInstanceCalls.h"
-#include "RuntimeServiceCore/ComponentShape.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -21,8 +20,10 @@ namespace Neuron::RuntimeServiceCore
 class ResultCheck
 {
 public:
-  /// None where the component can give no such result at all: it does not verify, or exports no such operation.
-  [[nodiscard]] static std::optional<ResultCheck> Make(Encoding::CheckResult _asked, ShapeReader _readShape) noexcept;
+  /// None where a component of this shape can give no such result at all, since it exports no such operation. Whether the
+  /// component is of that shape, or a component at all, the instance finds out before anything runs, and never the runtime,
+  /// which holds the content keys (ADR-142).
+  [[nodiscard]] static std::optional<ResultCheck> Make(Encoding::CheckResult _asked) noexcept;
 
   /// The one member of the instance that runs it. Asked for once, before the entry.
   [[nodiscard]] Encoding::StartInstance TakeStart() noexcept;

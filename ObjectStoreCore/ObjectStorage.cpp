@@ -561,6 +561,27 @@ bool ObjectStorage::IsRecordDurable(std::uint64_t _record) const noexcept
   return _record <= m_durableCount;
 }
 
+void ObjectStorage::NoteOpenedGrant(const Crypto::Hash256& _grant, const Crypto::Hash256& _epoch, const Crypto::Hash256& _keyGroup) noexcept
+{
+  m_openedGrants.insert_or_assign(std::pair(_epoch, _keyGroup), _grant);
+}
+
+std::size_t ObjectStorage::OpenedGrantCount() const noexcept
+{
+  return m_openedGrants.size();
+}
+
+const Crypto::Hash256* ObjectStorage::FindGrantThatOpens(const Crypto::Hash256& _epoch, const Crypto::Hash256& _keyGroup,
+                                                         const Crypto::Hash256& _self) const noexcept
+{
+  if (const Crypto::Hash256* own = m_index.FindGrantBy(_epoch, _keyGroup, _self))
+  {
+    return own;
+  }
+  const auto opened = m_openedGrants.find(std::pair(_epoch, _keyGroup));
+  return opened == m_openedGrants.end() ? nullptr : &opened->second;
+}
+
 std::uint64_t ObjectStorage::StoreBytes() const noexcept
 {
   return m_storeBytes;

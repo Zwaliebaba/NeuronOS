@@ -59,6 +59,48 @@ std::string LinesOf(const Views::QuestionText& _text)
   return all;
 }
 
+/// A calendar is here, and what its imports are for is known.
+Views::ShownWorkspace WithApps()
+{
+  Views::ShownWorkspace workspace = SmallWorkspace();
+  workspace.interfaces = {{.hash = Named(81), .use = Views::InterfaceUse::Console}};
+  workspace.apps = {{.app = Named(60),
+                     .versions = {{.change = Named(63),
+                                   .number = Named(62),
+                                   .name = "Calendar",
+                                   .publisher = Encoding::AppPublisher{.keys = Named(70), .name = "Quay"},
+                                   .version = 3,
+                                   .isNewest = true,
+                                   .isByMaker = true,
+                                   .imports = {}}},
+                     .isByStranger = false}};
+  return workspace;
+}
+
+/// The next version of it, as it stands in the question.
+Views::PackageFacts VersionOfCalendar()
+{
+  Views::PackageFacts facts;
+  facts.number = Named(64);
+  facts.manifest.name = "Calendar";
+  facts.manifest.version = 4;
+  const Encoding::AppPublisher quay{.keys = Named(70), .name = "Quay"};
+  facts.manifest.publisher = quay;
+  facts.isPublisherKnown = true;
+  facts.knownPublishers = {quay};
+  facts.knownApps = {{.app = Named(60), .names = {"Calendar"}}, {.app = Named(61), .names = {"Clock"}}};
+  facts.app = Named(60);
+  facts.follows = {Named(63)};
+  facts.before = {{.change = Named(63), .number = Named(62), .name = "Calendar", .version = 3}};
+  facts.imports = {
+    {.shape = {.hash = Named(71), .linkKind = PCode::LinkKind::Splittable, .operations = {PCode::OperationKind::Write}},
+     .isNeuronCores = false,
+     .isNew = true},
+    {.shape = {.hash = Named(81), .linkKind = PCode::LinkKind::Fused, .operations = {PCode::OperationKind::Write}}, .isNeuronCores = true}};
+  facts.objects = {{.object = Named(20), .task = Named(10), .isTaskSensitive = true, .mayRunOnNode = false}};
+  return facts;
+}
+
 /// A question on a screen that can read it, unless told otherwise.
 struct Asked
 {
@@ -314,6 +356,122 @@ public:
     Assert::IsTrue(says(50, Views::LongWords(Named(50))) && says(50, "makes no backup") && !says(50, "latest"));
     Assert::IsTrue(says(51, "latest") && !says(51, "makes no backup"));
     Assert::IsTrue(says(52, "no longer has it"));
+  }
+
+  TEST_METHOD(TheQuestionAboutAnAppSaysAllThatAYesIsTo)
+  {
+    const Views::ShownWorkspace workspace = WithApps();
+    const Views::PackageFacts facts = VersionOfCalendar();
+    const auto linesOf = [&workspace](const Views::PackageFacts& _facts) { return LinesOf(Held(Views::TextOfPackage(_facts, workspace))); };
+    const std::string said = linesOf(facts);
+    for (const Crypto::Hash256& named : {facts.number, Named(60), Named(62), Named(70), Named(20), Named(71)})
+      Assert::IsTrue(said.contains(Views::LongWords(named)), L"something that a yes is to is not said");
+    Assert::IsTrue(said.contains("“Calendar”") && said.contains("“Quay”") && said.contains("published something with this key before"));
+    Assert::IsTrue(said.contains("Asks for what it didn’t before: To call another app’s object") &&
+                   said.contains("Asks for: To write text on the console"));
+    Assert::IsTrue(said.contains("Everything that the objects you made for this app may reach"));
+
+    // Another value is another text, field by field.
+    std::vector<Views::PackageFacts> others(14, facts);
+    others[0].number = Named(99);
+    others[1].manifest.name = "Kalender";
+    others[2].manifest.version = 9;
+    others[3].manifest.publisher = Encoding::AppPublisher{.keys = Named(70), .name = "Quai"};
+    others[4].isPublisherKnown = false;
+    others[5].isLowerThanYours = true;
+    others[6].before.clear();
+    others[7].imports.pop_back();
+    others[8].objects.clear();
+    others[9].unreadAppCount = 2;
+    others[10].objects.front().mayRunOnNode = true;
+    others[11].bearsMarkOf = {{.app = Named(61), .name = "Clock", .publisher = {}, .version = 1}};
+    others[12].knownApps[1].names.emplace_back("Calendar");
+    others[13].objects.push_back({.object = Named(21), .task = Named(10), .isRead = false});
+    for (const Views::PackageFacts& other : others)
+      Assert::AreNotEqual(said, linesOf(other));
+  }
+
+  TEST_METHOD(AnAppThatNobodySignedSaysSoFirst)
+  {
+    Views::PackageFacts facts = VersionOfCalendar();
+    facts.app.reset();
+    facts.before.clear();
+    facts.objects.clear();
+    facts.manifest.publisher.reset();
+    facts.task = Named(10);
+    const Views::QuestionText text = Held(Views::TextOfPackage(facts, WithApps()));
+    Assert::IsTrue(text.lines.front().isWarning && text.lines.front().text.contains("Nobody signed this"));
+    Assert::IsTrue(LinesOf(text).contains("Nothing yet") && LinesOf(text).contains(Views::LongWords(Named(10))));
+    // It has the name of one that is here and is another app.
+    Assert::IsTrue(LinesOf(text).contains("Another app of yours calls itself the same"));
+  }
+
+  TEST_METHOD(APublisherThatLooksLikeOneYouKnowIsToldFromIt)
+  {
+    Views::PackageFacts facts = VersionOfCalendar();
+    facts.isPublisherKnown = false;
+    facts.manifest.publisher = Encoding::AppPublisher{.keys = Named(72), .name = "QUAY"};
+    Assert::IsTrue(
+      LinesOf(Held(Views::TextOfPackage(facts, WithApps()))).contains("This is not the publisher you know that calls itself “Quay”"));
+    facts = VersionOfCalendar();
+    facts.manifest.publisher = Encoding::AppPublisher{.keys = Named(70), .name = "Harbour"};
+    Assert::IsTrue(LinesOf(Held(Views::TextOfPackage(facts, WithApps()))).contains("called itself “Quay” before"));
+  }
+
+  TEST_METHOD(WhatNeuronCoreHasNoWordsForIsNotAsked)
+  {
+    Views::PackageFacts facts = VersionOfCalendar();
+    facts.imports.push_back({.shape = {.hash = Named(98), .operations = {}}, .isNeuronCores = true});
+    Assert::IsFalse(Views::TextOfPackage(facts, WithApps()).has_value());
+  }
+
+  TEST_METHOD(APublisherWithoutAnAppHereIsSaidToHaveNone)
+  {
+    Views::PackageFacts facts = VersionOfCalendar();
+    facts.isPublisherKnown = false;
+    facts.manifest.publisher = Encoding::AppPublisher{.keys = Named(72), .name = "Dock"};
+    const std::string said = LinesOf(Held(Views::TextOfPackage(facts, WithApps())));
+    Assert::IsTrue(said.contains("None of the apps you have is by this publisher") && !said.contains("_publisher"));
+  }
+
+  TEST_METHOD(ASensitiveTaskPastTheEighthObjectIsNotPassedOver)
+  {
+    Views::PackageFacts facts = VersionOfCalendar();
+    facts.objects.assign(40, {.object = Named(20), .task = Named(10), .isTaskSensitive = false, .mayRunOnNode = false});
+    std::fill_n(facts.objects.begin(), 8, Views::PackageObject{.object = Named(20), .task = Named(10), .isTaskSensitive = true});
+    const std::string eight = LinesOf(Held(Views::TextOfPackage(facts, WithApps())));
+    std::fill_n(facts.objects.begin(), 30, Views::PackageObject{.object = Named(20), .task = Named(10), .isTaskSensitive = true});
+    Assert::AreNotEqual(eight, LinesOf(Held(Views::TextOfPackage(facts, WithApps()))));
+  }
+
+  TEST_METHOD(ThatAnUnsignedVersionIsOneOnlyByYourOwnWordIsSaid)
+  {
+    Views::PackageFacts facts = VersionOfCalendar();
+    facts.manifest.publisher.reset();
+    facts.candidates = {{.app = Named(60), .name = "Calendar", .publisher = {}, .version = 3}};
+    const std::string said = LinesOf(Held(Views::TextOfPackage(facts, WithApps())));
+    Assert::IsTrue(said.contains("You said"), L"it says that this is a version of that app as if anything showed it");
+  }
+
+  TEST_METHOD(ObjectsThatCanNotBeReadAreCountedAndNotNamed)
+  {
+    Views::PackageFacts facts = VersionOfCalendar();
+    facts.objects = {{.object = Named(21), .task = Named(10), .isRead = false}, {.object = Named(22), .task = Named(10), .isRead = false}};
+    const std::string said = LinesOf(Held(Views::TextOfPackage(facts, WithApps())));
+    Assert::IsTrue(said.contains("Of the objects in your tasks, 2 can’t be read here now"));
+    Assert::IsTrue(said.contains("No object that this device knows of") && !said.contains(Views::LongWords(Named(21))));
+  }
+
+  TEST_METHOD(TheLongestQuestionAboutAnAppCanBeRead)
+  {
+    Views::PackageFacts facts = VersionOfCalendar();
+    facts.imports.assign(32, facts.imports.front());
+    facts.objects.assign(40, facts.objects.front());
+    facts.bearsMarkOf.assign(9, {.app = Named(61), .name = std::string(128, 'W'), .publisher = {}, .version = 1});
+    facts.manifest.name = std::string(128, 'W');
+    facts.manifest.publisher = Encoding::AppPublisher{.keys = Named(70), .name = std::string(128, 'W')};
+    facts.before.assign(6, {.change = Named(63), .number = Named(62), .name = std::string(128, 'W'), .version = 3});
+    ExpectEveryPageWhole(Held(Views::TextOfPackage(facts, WithApps())), WithApps(), ScreenCore::MakeShippedFonts());
   }
 };
 

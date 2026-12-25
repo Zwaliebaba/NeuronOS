@@ -26,6 +26,7 @@
     <ClCompile Include="P256AgreementTests.cpp" />
     <ClCompile Include="SecurityKeySignatureTests.cpp" />
     <ClCompile Include="SecurityKeyAnswerTests.cpp" />
+    <ClCompile Include="SecurityKeyQuestionTests.cpp" />
     <ClCompile Include="HashBasedSigningKeyTests.cpp" />
     <ClCompile Include="PlatformComparisonTests.cpp" />
     <ClCompile Include="PlatformCrypto.cpp" />
@@ -53,5 +54,6 @@
     <ClInclude Include="WycheproofEcdsaP256.h" />
     <ClInclude Include="WycheproofP256Agreement.h" />
     <ClInclude Include="WycheproofEcdsaP256Der.h" />
+    <ClInclude Include="KnownP256Key.h" />
   </ItemGroup>
 </Project>

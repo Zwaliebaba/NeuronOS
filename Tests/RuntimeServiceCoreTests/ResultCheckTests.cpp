@@ -6,7 +6,9 @@
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/RuntimeBrokerCalls.h"
 #include "Encoding/RuntimeInstanceCalls.h"
+#include "PCode/ComponentShape.h"
 #include "Runtime/Component.h"
+#include "Runtime/ComponentShape.h"
 #include "Runtime/Instance.h"
 #include "RuntimeServiceCore/RuntimeCore.h"
 #include "Tests/RuntimeServiceCoreTests/World.h"
@@ -70,6 +72,7 @@ public:
     Assert::IsTrue(verified.has_value());
     model = verified->Interfaces()[0].hash;
     job = verified->Interfaces()[1].hash;
+    shape = Runtime::ShapeOf(*verified);
     // Whatever the runtime stands behind for an app, the component imports it: were a check served as an app's call is,
     // it would reach the console, a counter, a value or another object here.
     RuntimeServiceCore::RuntimeSettings settings;
@@ -84,6 +87,7 @@ public:
   [[nodiscard]] CheckResult Adding(std::uint64_t _first, std::uint64_t _second, std::uint64_t _sum) const
   {
     return {.component = component,
+            .shape = shape,
             .interfaceHash = job,
             .operation = OutsideMock::ADD,
             .values = TwoNumbers(_first, _second),
@@ -96,6 +100,7 @@ public:
   [[nodiscard]] CheckResult Asking(std::uint64_t _question, std::uint64_t _answer) const
   {
     return {.component = component,
+            .shape = shape,
             .interfaceHash = job,
             .operation = OutsideMock::ASK,
             .values = Bytes64(_question),
@@ -165,6 +170,7 @@ public:
   }
 
   std::vector<std::uint8_t> component;
+  PCode::ComponentShape shape; // as the manifest of its app would say it
   Crypto::Hash256 model{};
   Crypto::Hash256 job{};
   std::map<std::uint64_t, std::optional<bool>> verdicts;
@@ -250,7 +256,14 @@ private:
     if (const auto* start = std::get_if<Encoding::StartInstance>(&*read))
     {
       Assert::AreEqual(std::size_t{1}, start->members.size());
-      of.components.push_back(*Runtime::Component::Verify(start->members[0].component));
+      // As an instance's process does it (InstanceCore/InstanceProgram.cpp).
+      auto verified = Runtime::Component::Verify(start->members[0].component);
+      if (!verified || Runtime::ShapeOf(*verified) != start->members[0].shape)
+      {
+        Reply(_call.tag, {.outcome = Outcome::Rejected, .detail = 0, .results = std::nullopt});
+        return;
+      }
+      of.components.push_back(std::move(*verified));
       of.memory.resize(static_cast<std::size_t>(of.components[0].Header().memoryBytes));
       for (const Encoding::InstanceImport& entry : start->members[0].imports)
       {
@@ -409,15 +422,35 @@ public:
   {
     Checker checker;
     CheckResult asked = checker.Adding(1, 2, 3);
-    asked.component.back() ^= 1U;
-    Assert::IsTrue(checker.Check(asked) == false);
-    asked = checker.Adding(1, 2, 3);
     asked.interfaceHash = checker.model; // which it imports
     Assert::IsTrue(checker.Check(asked) == false);
     asked = checker.Adding(1, 2, 3);
     asked.operation = 3;
     Assert::IsTrue(checker.Check(asked) == false);
     Assert::AreEqual(std::size_t{0}, checker.launchCount, L"a process was started for nothing");
+  }
+
+  /// The runtime holds the content keys, so it takes no component apart (ADR-142). It goes by the shape it is told, and what
+  /// is not of that shape runs nowhere.
+  TEST_METHOD(WhatIsNotOfItsShapeIsNotRun)
+  {
+    Checker checker;
+    CheckResult asked = checker.Adding(1, 2, 3);
+    asked.component.back() ^= 1U;
+    Assert::IsFalse(checker.Check(asked).has_value(), L"what is no component gave a result");
+    asked = checker.Adding(1, 2, 3);
+    asked.shape.memoryBytes *= 2;
+    Assert::IsFalse(checker.Check(asked).has_value());
+    asked = checker.Adding(1, 2, 3);
+    asked.shape.interfaces.front().hash = checker.job;
+    Assert::IsFalse(checker.Check(asked).has_value());
+    asked = checker.Adding(1, 2, 3);
+    asked.shape.interfaces.back().operations.push_back(PCode::OperationKind::Read); // so that there is a fourth
+    asked.operation = 3;
+    Assert::IsFalse(checker.Check(asked).has_value());
+    Assert::AreEqual(std::size_t{4}, checker.launchCount, L"only an instance can tell");
+    Assert::IsTrue(checker.running.empty(), L"an instance was left running");
+    Assert::IsTrue(checker.Check(checker.Adding(1, 2, 3)) == true);
   }
 
   TEST_METHOD(ACheckThatCouldNotBeMadeSaysSo)
@@ -495,6 +528,7 @@ public:
         return;
       }
       CheckResult asked{.component = checker.component,
+                        .shape = checker.shape,
                         .interfaceHash = checker.job,
                         .operation = OutsideMock::ASK,
                         .values = Bytes64(first),

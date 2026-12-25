@@ -238,6 +238,35 @@ public:
     }
   }
 
+  /// The order says the component's shape, and the runtime gets it with the result, since it takes no component apart.
+  TEST_METHOD(AComponentThatIsNotOfItsShapeGivesNoResult)
+  {
+    const Travellers travellers;
+    Computing computing(travellers);
+    Abroad& abroad = computing.abroad;
+    abroad.policy = EvidencePolicy::Yours;
+    Expect(Outcome::Done, 0, abroad.Run(computing.job, ADD, Numbers({1, 2})));
+    Job lying = computing.job;
+    lying.shape.memoryBytes *= 2;
+    auto answer = abroad.Run(lying, ADD, Numbers({1, 2}));
+    Expect(Outcome::NotTrusted, DetailOf(ServiceDetail::EvidenceFails), answer);
+    ExpectNoResult(answer);
+
+    // Where the terms alone say that no result can come of it, nothing leaves.
+    const std::size_t received = computing.Mock().Received().size();
+    lying = computing.job;
+    std::erase_if(lying.shape.interfaces, [](const PCode::InterfaceShape& _one) { return _one.role == PCode::InterfaceRole::Exported; });
+    for (const auto& sent : {abroad.Run(lying, ADD, Numbers({1, 2})), abroad.Run(computing.job, 1000, Numbers({1, 2})),
+                             abroad.SendData({{.number = Encoding::RUN_COMPONENT_FIELD, .bytes = computing.job.component},
+                                              {.number = Encoding::RUN_TERMS_FIELD, .bytes = {1, 2, 3}},
+                                              {.number = Encoding::RUN_VALUES_FIELD, .bytes = Numbers({1, 2})}})})
+    {
+      Expect(Outcome::NotTrusted, DetailOf(ServiceDetail::EvidenceFails), sent);
+      ExpectNoResult(sent);
+    }
+    Assert::AreEqual(received, computing.Mock().Received().size());
+  }
+
   TEST_METHOD(WhatWentWrongThereIsSaidOfDataToo)
   {
     const Travellers travellers;

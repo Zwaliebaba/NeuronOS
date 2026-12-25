@@ -121,11 +121,12 @@ void RuntimeCore::OnWatchAnswer(Serving& _serving, What _what, std::span<const s
       return;
     }
     // The store counts a device as lacking a change until that device's own store said it holds it, this one included
-    // (ADR-111). What is asked is whether the others have what is here.
+    // (ADR-111). What is asked is whether the other home devices have what is here: a cache device says that it knows of a
+    // change, and not that it has its content (ADR-117).
     Encoding::ReadSyncState read{.object = watch->object, .devices = {}};
     for (const Encoding::HostCandidate& host : found->hosts)
     {
-      if (!host.isThisDevice)
+      if (!host.isThisDevice && host.role == Encoding::DeviceRole::Home)
       {
         read.devices.push_back(host.device);
       }

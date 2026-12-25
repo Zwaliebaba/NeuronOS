@@ -68,6 +68,13 @@ private:
   std::int32_t m_width;
 };
 
+/// Without the spaces around it.
+[[nodiscard]] inline std::string Trimmed(std::string_view _text) noexcept
+{
+  const std::size_t first = _text.find_first_not_of(' ');
+  return first == std::string_view::npos ? std::string() : std::string(_text.substr(first, _text.find_last_not_of(' ') - first + 1));
+}
+
 /// A number of so many digits as it is read out, in two halves: "012 345".
 [[nodiscard]] inline std::string DigitWords(std::uint32_t _number, std::size_t _count) noexcept
 {

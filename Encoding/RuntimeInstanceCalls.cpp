@@ -26,6 +26,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<InstanceMember>& _member) noexcept
 {
   DescribeRecordBytes(_archive, _member.component, SERVICE_RECORD_BYTES_MAX);
+  DescribeShape(_archive, _member.shape);
   _archive.List(_member.imports, 0, SERVICE_LIST_MAX, [&_archive](auto& _import) { DescribeChoice(_archive, _import); });
 }
 

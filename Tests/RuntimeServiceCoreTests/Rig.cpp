@@ -18,7 +18,6 @@ Rig::Rig(World& _world, RuntimeServiceCore::RuntimeSettings _settings)
     m_settings(_settings)
 {
   m_settings.interfaces = TestInterfaces();
-  m_settings.readShape = ReadTestShape;
   StartCore();
 }
 
@@ -62,6 +61,15 @@ void Rig::Crash()
   StartCore();
 }
 
+Encoding::ServeCall Rig::AtBrokersTime(Encoding::ServeCall _call) const
+{
+  if (_call.timeNanoseconds == 0)
+  {
+    _call.timeNanoseconds = BrokerNanoseconds();
+  }
+  return _call;
+}
+
 std::uint64_t Rig::Serve(const Encoding::ServeCall& _call, std::uint64_t _waitNanoseconds)
 {
   const std::uint64_t call = ++m_lastCall;
@@ -70,7 +78,7 @@ std::uint64_t Rig::Serve(const Encoding::ServeCall& _call, std::uint64_t _waitNa
                                   .instance = 0,
                                   .call = call,
                                   .deadlineNanoseconds = m_now + _waitNanoseconds,
-                                  .record = Encoding::WriteBrokerToRuntime(_call).value_or(std::vector<std::uint8_t>{})});
+                                  .record = Encoding::WriteBrokerToRuntime(AtBrokersTime(_call)).value_or(std::vector<std::uint8_t>{})});
   return call;
 }
 
@@ -83,9 +91,18 @@ void Rig::TellFromStore(const Encoding::StoreToRuntime& _told)
                                   .record = Encoding::WriteStoreToRuntime(_told).value_or(std::vector<std::uint8_t>{})});
 }
 
-void Rig::OpenView(const Crypto::Hash256& _app, const Crypto::Hash256& _task)
+void Rig::OpenView(const Crypto::Hash256& _app, const Crypto::Hash256& _task, const Crypto::Hash256& _version)
 {
-  m_core->OpenView(_app, _task, 600 * 64, 340 * 64, Moment());
+  m_core->OpenView({.app = _app,
+                    .task = _task,
+                    .version = _version,
+                    .device = EDGE,
+                    .isNode = false,
+                    .objects = {{.object = TALLY, .binding = TALLY_CREATION.created.binding.value_or(Encoding::ActiveBinding{})}},
+                    .chosen = {},
+                    .widthSteps = 600 * 64,
+                    .heightSteps = 340 * 64},
+                   Moment());
   Drain();
 }
 
@@ -204,10 +221,8 @@ void Rig::ToInstance(const RuntimeServiceCore::OutgoingCall& _call)
   {
     m_world.started.push_back(*start);
     instance.fake.component = start->members.empty() || start->members[0].component.empty() ? 0 : start->members[0].component[0];
-    m_queue.emplace_back(AnswerToCore{.tag = _call.tag,
-                                      .record = Encoding::WriteRuntimeToInstanceAnswer(
-                                                  {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::InstanceStarted{}})
-                                                  .value_or(std::vector<std::uint8_t>{})});
+    m_queue.emplace_back(AnswerToCore{
+      .tag = _call.tag, .record = Encoding::WriteRuntimeToInstanceAnswer(AnswerToStart(*start)).value_or(std::vector<std::uint8_t>{})});
     return;
   }
   instance.enterTag = _call.tag;
@@ -290,7 +305,7 @@ void Rig::Take(Item _item)
                           .instance = 0,
                           .call = number,
                           .deadlineNanoseconds = isLate ? m_now + lateNanoseconds + 10 * ONE_SECOND : call.deadlineNanoseconds,
-                          .record = Encoding::WriteBrokerToRuntime(*local).value_or(std::vector<std::uint8_t>{})};
+                          .record = Encoding::WriteBrokerToRuntime(AtBrokersTime(*local)).value_or(std::vector<std::uint8_t>{})};
         if (isLate || m_world.lostLocalReplies.contains(m_world.localSendCount))
         {
           m_unanswered[call.tag] = call.deadlineNanoseconds;
@@ -321,6 +336,7 @@ void Rig::Take(Item _item)
       const auto request = Encoding::ReadRuntimeToBroker(call.record);
       isLate = request && std::holds_alternative<Encoding::SendCall>(*request) && m_world.lateSends.contains(m_world.sendCount + 1);
     }
+    m_world.brokerNanoseconds = BrokerNanoseconds();
     auto answer = m_world.Serve(call.to, call.record);
     if (isLate)
     {

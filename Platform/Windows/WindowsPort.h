@@ -15,8 +15,10 @@
 #include "Platform/ProcessStart.h"
 #include "Platform/UdpAddress.h"
 #include "Platform/Windows/UserFunctions.h"
+#include "Platform/Windows/WindowsSecurityKey.h"
 #include "Platform/Windows/WindowsStore.h"
 #include "Platform/Windows/WindowsWindow.h"
+#include "Platform/Windows/WipedBytes.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -70,6 +72,9 @@ public:
   [[nodiscard]] std::expected<ProcessId, PortFault> StartProcess(const ProcessStart& _start) noexcept override;
   void StopProcess(ProcessId _process) noexcept override;
 
+  [[nodiscard]] std::expected<ChannelId, PortFault> OpenDoor() noexcept override;
+  [[nodiscard]] std::expected<ChannelId, PortFault> EnterDoor() noexcept override;
+
   [[nodiscard]] std::expected<SocketId, PortFault> OpenUdp(const UdpAddress& _bind) noexcept override;
   [[nodiscard]] std::expected<void, PortFault> SendDatagram(SocketId _socket, const UdpAddress& _to,
                                                             std::span<const std::uint8_t> _bytes) noexcept override;
@@ -86,6 +91,9 @@ public:
   [[nodiscard]] std::expected<void, PortFault> ShowFrame(WindowId _window, const Frame& _frame,
                                                          const PixelRectangle& _changed) noexcept override;
   void CloseWindow(WindowId _window) noexcept override;
+
+  [[nodiscard]] std::expected<void, PortFault> AskSecurityKey(const SecurityKeyQuestion& _question) noexcept override;
+  void GiveUpSecurityKey() noexcept override;
 
   [[nodiscard]] std::expected<void, PortFault> WriteLine(std::string_view _text) noexcept override;
 
@@ -126,7 +134,8 @@ private:
   /// yet taken, of which the front one is being written. An end that was closed stays until what it was sending is
   /// sent and its operations have finished, because the platform writes into them until then. An end is tied to this
   /// process's completion port, and read from, only once this process uses it: until then it can still be handed to
-  /// another process, which ties it to its own.
+  /// another process, which ties it to its own. What it holds of a message is wiped once the message is delivered,
+  /// written or lost (ADR-146).
   struct ChannelEnd
   {
     ChannelId id{};
@@ -138,10 +147,11 @@ private:
     bool readStarted = false;
     bool sent = false;
     bool reading = false;
+    bool connecting = false; // the read in flight is for a door that nobody came through yet, and brings no bytes
     bool writing = false;
-    std::vector<std::uint8_t> received;
+    WipedBytes received;
     std::size_t receivedBytes = 0;
-    std::deque<std::vector<std::uint8_t>> outgoing;
+    std::deque<WipedBytes> outgoing;
     std::size_t outgoingBytes = 0;
     bool toldFull = false;
     bool peerGone = false;
@@ -156,7 +166,10 @@ private:
     HANDLE process = nullptr;
     HANDLE job = nullptr;
     HANDLE wait = nullptr;
+    HANDLE askingAt = nullptr;    // held so that its number names no other process while this one looks for its window
     std::uint32_t startupEnd = 0; // the launcher's end of the start-up pipe, while channels may still be handed in
+    std::string program;
+    std::uint32_t place = 0;
   };
 
   [[nodiscard]] std::expected<void, PortFault> ReadStartup() noexcept;
@@ -166,6 +179,7 @@ private:
   [[nodiscard]] UdpSocket* SocketOfOperation(const OVERLAPPED& _overlapped) noexcept;
   void ResumeSockets() noexcept;
   [[nodiscard]] bool Associate(ChannelEnd& _end) noexcept;
+  static void ForgetReceived(ChannelEnd& _end) noexcept;
   [[nodiscard]] std::expected<void, PortFault> Queue(ChannelEnd& _end, std::span<const std::uint8_t> _bytes) noexcept;
   void CloseEnd(std::uint32_t _channel) noexcept;
   void StartFreshReads() noexcept;
@@ -244,6 +258,13 @@ private:
   std::unique_ptr<WindowsWindow> m_window;
   std::vector<std::unique_ptr<WindowsWindow>> m_closingWindows;
   std::uint32_t m_lastWindow = 0;
+
+  // Whether this process may ask a security key, and at the window of which process; and the question it has asked, until
+  // the Wait after the one that returned its answer.
+  bool m_asksSecurityKeys = false;
+  DWORD m_askingAt = 0;
+  std::unique_ptr<WindowsSecurityKey> m_securityKey;
+  bool m_isSecurityKeyDelivered = false;
 
   // The console's queue, shared with the writer thread and touched only under m_consoleLock. The writer takes lines
   // from the front, and posts ConsoleWritable to the completion port once a writer that was told Full has room again.

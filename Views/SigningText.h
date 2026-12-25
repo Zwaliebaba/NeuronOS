@@ -51,6 +51,10 @@ struct QuestionText
 [[nodiscard]] std::optional<QuestionText> TextOfApproval(std::span<const std::uint8_t> _approval,
                                                          const ShownWorkspace& _workspace) noexcept;
 
+/// Publishing what a package holds (ADR-142): every word is from the bytes that would be published, or from what this
+/// device knows. Nothing where it asks for something that this build has no words for.
+[[nodiscard]] std::optional<QuestionText> TextOfPackage(const PackageFacts& _facts, const ShownWorkspace& _workspace) noexcept;
+
 /// What takes a press and no root key, because it only takes something away.
 [[nodiscard]] QuestionText TextOfSuspension(const Encoding::AskSuspend& _request, const ShownWorkspace& _workspace) noexcept;
 [[nodiscard]] QuestionText TextOfStop(const Encoding::StopHosting& _request, const ShownWorkspace& _workspace) noexcept;

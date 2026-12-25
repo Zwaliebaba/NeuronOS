@@ -54,6 +54,8 @@ struct FixtureInput
   /// The edge is a second home device that someone sits at. For the test of two screens alone: no demonstrator is so.
   /// The caller, if one is given, is then on both.
   bool isEdgeHome = false;
+  /// Beside the last one: that second device is a cache device, such as a phone. For tests alone too.
+  bool isEdgeCache = false;
   /// The central machine starts the caller too, so that each machine writes and the other receives the write.
   bool isBothWays = false;
   /// The central machine is the only one: the edge is a machine that joins it later by a code, with keys it draws itself

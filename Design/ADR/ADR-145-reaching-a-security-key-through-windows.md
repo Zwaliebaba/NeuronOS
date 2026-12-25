@@ -1,7 +1,8 @@
 # ADR-145 — Reaching a security key through Windows
 
 **Status:** the exception and its limit are the owner's decision of 2026-12-24. How P36 holds to them, below, is an
-engineering decision and **not yet reviewed by the owner**. Nothing here is built, and no security key was used.
+engineering decision and **not yet reviewed by the owner**. The port can ask since then, from a process of its own
+([ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md)). No security key was used.
 
 ## Context
 
@@ -35,8 +36,9 @@ P36 holds to that as follows.
   approval: a fixed text, by [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md). Once checked, that
   signature is thrown away.
 - **What the key is given is our own hash** of the identity, the recovery key, the root key and the salt (ADR-136).
-  Windows would hash it once more, as the web does, unless it is told not to. P36 fixes one of the two, since a lock
-  made one way doesn't open the other way.
+  Windows would hash it once more, as the web does, unless it is told not to. **It is told not to**: the salt reaches the
+  key as we made it. A browser's extra hash keeps web sites apart from other programs that use the key, and a name of our
+  own does that here. A lock made one way doesn't open the other way, so this never changes after the first real lock.
 - **The secret goes into our own key derivation at once**, and the port wipes its copy and the one Windows gave it.
 - **A version of Windows that can't do this is an error that says so.** The secret needs version 4 of the functions, and
   saying which way the answer came needs version 6. *Which Windows can*, below, says who has them. There is no way back
@@ -88,6 +90,11 @@ CI has no security key. There it is tested that an answer from anything but USB 
 Windows without the functions are each refused, with an error of its own. That a real key signs in ADR-104's format, and
 that it gives the same secret twice and another one for another salt, is shown on the owner's machine
 ([BuildPlan.md](../BuildPlan.md), H2).
+
+**Before the first real lock, a real key has to show that the salt reaches it raw.** Nothing else would notice if it
+didn't, until another version of Windows or another program had to open a lock. A secret asked for raw, with
+SHA-256("WebAuthn PRF", a zero byte, *s*) for the salt, must be the one that Windows gives for *s* when it hashes. Asked
+for raw with *s* itself, it must be another.
 
 What the functions do was read in Microsoft's documentation and its published `webauthn.h` on 2026-12-24. That raw CTAP
 needs administrator rights is from Yubico's technical manual. What was run is under *Which Windows can*.
