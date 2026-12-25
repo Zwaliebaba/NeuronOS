@@ -165,6 +165,7 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_START_PLACEMENT, SERVICE_START},
   Sample{SAMPLE_LAUNCH_INSTANCE, LAUNCHER_CALL},
   Sample{SAMPLE_END_INSTANCE, LAUNCHER_CALL},
+  Sample{SAMPLE_LAUNCH_INTAKE, LAUNCHER_CALL},
   Sample{SAMPLE_NUMBER_IN_USE, ReadAndWrite<Encoding::ReadLauncherAnswer, Encoding::WriteLauncherAnswer>},
   Sample{SAMPLE_STOP_SERVICE, SERVICE_CALL},
   Sample{SAMPLE_KEYS_OF_DEVICE, ReadAndWrite<Encoding::ReadDeviceKeys, Encoding::WriteDeviceKeys>},

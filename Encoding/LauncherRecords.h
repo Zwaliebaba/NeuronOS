@@ -1,11 +1,11 @@
 // Encoding/LauncherRecords.h
 //
-// What the launcher tells the services and they tell it (ADR-056): the bytes a service is started with, the two
+// What the launcher tells the services and they tell it (ADR-056): the bytes a service is started with, the three
 // things the runtime asks of the launcher and the two things the launcher asks of a service. Calls between services
 // are not here, and an app never sees any of this.
 //
 // The launcher is the one process that is not confined, so what it reads is as small as it can be: a call to it is
-// always LAUNCHER_CALL_BYTES long, and holds which of two things is asked and one number.
+// always LAUNCHER_CALL_BYTES long, and holds which of three things is asked and one number.
 #pragma once
 
 #include "Encoding/EncodingFault.h"
@@ -111,7 +111,16 @@ struct EndInstance
   bool operator==(const EndInstance&) const = default;
 };
 
-using LauncherCall = std::variant<LaunchInstance, EndInstance>;
+/// Open the installation's door and start Intake at it, with a channel labelled with this number (ADR-142). The number is
+/// one of the instances', and the process ends and is reported as an instance is.
+struct LaunchIntake
+{
+  std::uint64_t instance = 0;
+
+  bool operator==(const LaunchIntake&) const = default;
+};
+
+using LauncherCall = std::variant<LaunchInstance, EndInstance, LaunchIntake>;
 
 enum class LauncherAnswer : std::uint8_t
 {
@@ -123,7 +132,13 @@ enum class LauncherAnswer : std::uint8_t
   /// The platform did not start it. Nothing is left of it.
   NotStarted = 4,
   /// No instance has this number. If one had, InstanceProcessEnded is on its way.
-  NoSuchInstance = 5
+  NoSuchInstance = 5,
+  /// Nobody sits at this machine, so it has no door.
+  NoDoor = 6,
+  /// A door is open, or was a moment ago.
+  TooSoon = 7,
+  /// Another program has the door's name. No door was opened.
+  NameTaken = 8
 };
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteLauncherCall(const LauncherCall& _call) noexcept;

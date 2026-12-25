@@ -24,7 +24,7 @@ template <> struct LastNumber<InstallationProcess>
 
 template <> struct LastNumber<LauncherAnswer>
 {
-  static constexpr LauncherAnswer VALUE = LauncherAnswer::NoSuchInstance;
+  static constexpr LauncherAnswer VALUE = LauncherAnswer::NameTaken;
 };
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NetworkAddress>& _address) noexcept
@@ -74,6 +74,11 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<EndInstance>& _stop) noexcept
 {
   DescribeInstance(_archive, _stop.instance);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<LaunchIntake>& _start) noexcept
+{
+  DescribeInstance(_archive, _start.instance);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<InstanceProcessEnded>& _ended) noexcept
