@@ -224,8 +224,10 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   lets the AppContainer write, so closing the key above it changes nothing there. A test that holds every key of the
   account against a confined process's token found them, and it now fails for any other. A profile that was deleted
   has to be gone with all three, or the start fails.
-  **In the machine's own part of the registry a confined process can write where Windows lets every AppContainer
-  write**, and the port can't close that, because it takes an administrator. On the CI runners that is
+  **In the machine's own part of the registry an AppContainer alone lets a process write where Windows lets every
+  AppContainer write**, and the port can't close such a key, because that takes an administrator. Since
+  [ADR-147](ADR-147-a-second-fence-around-a-confined-process.md) a second fence keeps confined processes from it, unless
+  the key also names *Everyone*, the account or its logon. On the CI runners the only such key is
   `PlayReady\Troubleshooter`, below `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion`, and once more for 32-bit
   programs. Another PC can have other such keys, since drivers and programs bring their own. What that gives away:
   - **It is a way past the gate.** A process that was broken into can leave content there, and another program on that
@@ -236,9 +238,8 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   - **It can be filled.** The key is in the whole machine's registry, and the limits of the job don't count what is
     written there. How far Windows lets that go was not measured.
 
-  That key admits the account as one of the PC's users, and the container as one of all containers. A process needs
-  both, so a restricted token that no longer counts as one of the users might close it and most of its kind at once.
-  That was not tried.
+  That key admits the account as one of the PC's users, and the container as one of all containers. A token that no longer
+  counts as one of the users was tried first and starts no program. What does work is in ADR-147.
 
   Removing profiles belongs with installing, which is deferred. The hash names the container; it is not a
   defence, and two installations whose hashes collide would share their programs' SIDs.

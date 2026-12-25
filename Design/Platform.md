@@ -169,14 +169,16 @@ by keeping each process to what it was handed.
   that leaves the machine still passes the broker, which is where the egress check is made
   ([Execution.md](Execution.md#egress)). The object store's process holds the storage, as
   ciphertext, and the runtime's process holds the content key of each object an instance has open
-  ([What NeuronCore is on a machine](#what-neuroncore-is-on-a-machine)). **On Windows there is a way around this for a
-  process that was broken into**: it can write to registry keys that Windows leaves open to every confined process, and
-  another program on that PC could send on what it finds there
-  ([ADR-025](ADR/ADR-025-the-platform-contract.md)).
+  ([What NeuronCore is on a machine](#what-neuroncore-is-on-a-machine)). **On Windows an AppContainer
+  alone leaves a way around this for a process that was broken into**: registry keys that Windows leaves open to every
+  confined process, where another program on that PC could find something and send it on. A second fence closes those that
+  were found. A key that a PC's own programs opened to *Everyone* and every AppContainer stays open
+  ([ADR-147](ADR/ADR-147-a-second-fence-around-a-confined-process.md)).
 - **Only the screen's process has a window, and so sees what you type.** Every other is kept from windows and
   keys altogether ([ADR-123](ADR/ADR-123-who-holds-the-window.md)).
 - **The port does the confining**, with what its platform offers: on Windows a less privileged
-  AppContainer, in a job of its own, for every process but the launcher (ADR-025); on Linux seccomp
+  AppContainer with a token that may write to less (ADR-147), in a job of its own, for every process but the launcher
+  (ADR-025); on Linux seccomp
   and Landlock, when that port is written. Each port's ADR says what its mechanism stops and what
   it does not.
 - **The launcher is not confined** *(follows)*. It starts every other process, the instances

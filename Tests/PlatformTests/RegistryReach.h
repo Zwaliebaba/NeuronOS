@@ -40,15 +40,10 @@ public:
 
   /// The token of the one process of this program that the suite started and that runs now.
   explicit RegistryReach(std::wstring_view _program)
-    : RegistryReach(ChildNamed(_program).get())
   {
-  }
-
-  /// The token of this process, which need not have begun.
-  explicit RegistryReach(HANDLE _process)
-  {
+    const Handle process = ChildNamed(_program);
     HANDLE token = nullptr;
-    Assert::IsTrue(OpenProcessToken(_process, TOKEN_QUERY | TOKEN_DUPLICATE, &token) != FALSE, L"the process's token");
+    Assert::IsTrue(OpenProcessToken(process.get(), TOKEN_QUERY | TOKEN_DUPLICATE, &token) != FALSE, L"the process's token");
     const Handle own(token);
     HANDLE asked = nullptr; // AccessCheck takes only a token that a thread could act with
     Assert::IsTrue(DuplicateToken(own.get(), SecurityIdentification, &asked) != FALSE, L"a copy of the token");

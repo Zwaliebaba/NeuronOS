@@ -11,6 +11,8 @@
 #include "Tests/PlatformTests/StoreContract.h"
 
 #include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
 
 #include <algorithm>
 #include <array>
@@ -599,6 +601,31 @@ public:
     const Probe probe = StartProbe(*port, "store\nchunks", false);
     const auto report = NextReport(*port, probe);
     Assert::IsTrue(report == std::format("refused {}", static_cast<std::uint32_t>(Platform::PortFault::Denied)));
+    EndProbe(*port, probe);
+  }
+
+  /// A folder at the root of a disk admits the account only as one of those who signed in. What a confined process writes
+  /// has to admit the account by name, so the port adds that (ADR-147).
+  PROBE_TEST_METHOD(AStoreIsWrittenWhereTheAccountIsAdmittedOnlyAsOneOfAGroup)
+  {
+    const auto installation = EmptyInstallation(L"OfAGroup");
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    Assert::IsTrue(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1301bf;;;AU)",
+                                                                        SDDL_REVISION_1, &descriptor, nullptr) != FALSE);
+    PACL list = nullptr;
+    BOOL isPresent = FALSE;
+    BOOL isDefault = FALSE;
+    std::wstring folder = installation.wstring();
+    const bool isSet = GetSecurityDescriptorDacl(descriptor, &isPresent, &list, &isDefault) != FALSE &&
+                       SetNamedSecurityInfoW(folder.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                             nullptr, nullptr, list, nullptr) == ERROR_SUCCESS;
+    LocalFree(descriptor);
+    Assert::IsTrue(isSet, L"the folder's list");
+    auto port = OpenIn(installation);
+    port->CloseStore(OpenWhole(*port, "chunks").id);
+    const Probe probe = StartProbe(*port, "reach\n" + Utf8(installation / L"Stores"), true);
+    Assert::AreEqual(std::string("read allowed"), NextReport(*port, probe).value_or("no report"));
+    Assert::AreEqual(std::string("write allowed"), NextReport(*port, probe).value_or("no report"));
     EndProbe(*port, probe);
   }
 };

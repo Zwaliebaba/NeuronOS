@@ -436,9 +436,9 @@ public:
   }
 
   /// Where in the registry a confined process could leave something for whoever runs in its place after it (ADR-142), with
-  /// what the gate is granted too. The probe then tries each key that is found. What the machine's own part holds is written
-  /// down and not asserted, because it follows from what is installed. In the account's part there must be none but the one
-  /// that is opened here on purpose, without which an empty list would say nothing.
+  /// what the gate is granted too. The probe then tries each key that is found. There must be none but the one that is
+  /// opened here on purpose, without which an empty list would say nothing. It names Everyone. A second one admits the PC's
+  /// users and every AppContainer, as Windows's own do, and the second fence keeps the process from writing there (ADR-147).
   PROBE_TEST_METHOD(WhereInTheRegistryAConfinedProcessMayWrite)
   {
     constexpr std::uint64_t WALK_MILLISECONDS_MAX = 60'000;
@@ -455,6 +455,17 @@ public:
     LocalFree(everybody);
     Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, making);
     RegCloseKey(made);
+    const std::wstring ofUsers = open + L"Users";
+    PSECURITY_DESCRIPTOR users = nullptr;
+    Assert::IsTrue(
+      ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;KA;;;BA)(A;;KA;;;BU)(A;;KA;;;AC)(A;;KA;;;S-1-15-2-2)S:(ML;;NW;;;LW)",
+                                                           SDDL_REVISION_1, &users, nullptr) != FALSE);
+    attributes.lpSecurityDescriptor = users;
+    const LSTATUS makingUsers =
+      RegCreateKeyExW(HKEY_CURRENT_USER, ofUsers.c_str(), 0, nullptr, REG_OPTION_VOLATILE, KEY_READ, &attributes, &made, nullptr);
+    LocalFree(users);
+    Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, makingUsers);
+    RegCloseKey(made);
 
     for (const bool isGate : {false, true})
     {
@@ -468,7 +479,6 @@ public:
       const std::uint64_t until = GetTickCount64() + WALK_MILLISECONDS_MAX;
       // Both hives of the account are among the users', each under a name of its own.
       reach.Walk(HKEY_USERS, L"\\Registry\\User", L"", until);
-      const std::size_t ofTheAccounts = reach.Found().size();
       Assert::IsFalse(reach.IsCutShort(), L"every key of an account was looked at");
       reach.Walk(HKEY_LOCAL_MACHINE, L"\\Registry\\Machine", L"SOFTWARE", until);
       reach.Walk(HKEY_LOCAL_MACHINE, L"\\Registry\\Machine", L"SYSTEM", until);
@@ -479,25 +489,31 @@ public:
                                        reach.KeyCount(), reach.UnreadCount(), reach.IsCutShort() ? ", and more it had no time for" : "")
                              .c_str());
       bool isOpenOneFound = false;
-      bool isOnlyOneOfTheAccounts = true;
-      for (std::size_t index = 0; index < reach.Found().size(); ++index)
+      bool isOnlyOne = true;
+      std::string keyOfUsers;
+      for (const ReachedKey& key : reach.Found())
       {
-        const ReachedKey& key = reach.Found()[index];
         Logger::WriteMessage(std::format(L"  {} {:#x} {}\n", key.path, key.rights, key.list).c_str());
         const std::vector<std::string> tried = Tried(*port, "storage\n" + Utf8(std::filesystem::path(key.path)), isGate);
         if (key.path.ends_with(name)) // the walk spells the key above it as Windows does, which differs from one machine to the next
         {
           isOpenOneFound = true;
           Assert::IsTrue(std::ranges::contains(tried, "writing allowed"), L"what is said of a key is what the kernel does");
+          keyOfUsers = Utf8(std::filesystem::path(key.path)) + "Users";
         }
         else
         {
-          isOnlyOneOfTheAccounts = isOnlyOneOfTheAccounts && index >= ofTheAccounts;
+          isOnlyOne = false;
         }
       }
       Assert::IsTrue(isOpenOneFound, L"the key that admits it is found");
-      Assert::IsTrue(isOnlyOneOfTheAccounts, L"no other key of an account lets it leave something");
+      Assert::IsTrue(isOnlyOne, L"no other key lets it leave something");
+      const std::vector<std::string> refused = Tried(*port, "storage\n" + keyOfUsers, isGate);
+      Assert::IsTrue(std::ranges::contains(refused, "reading allowed"), L"the key of the PC's users is there");
+      for (const std::string_view what : {"writing", "making", "changing"})
+        Assert::IsTrue(std::ranges::contains(refused, std::format("{} refused {}", what, 0xC000'0022u)), L"and only for reading");
     }
+    Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, RegDeleteKeyW(HKEY_CURRENT_USER, ofUsers.c_str()));
     Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, RegDeleteKeyW(HKEY_CURRENT_USER, open.c_str()));
   }
 

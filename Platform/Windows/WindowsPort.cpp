@@ -473,35 +473,70 @@ bool GrantProgram(std::wstring& _path, PSID _holder) noexcept
   return written;
 }
 
+/// What a token says of one thing, or nothing if it doesn't.
+std::vector<std::uint8_t> Told(HANDLE _token, TOKEN_INFORMATION_CLASS _what)
+{
+  DWORD sizeBytes = 0;
+  static_cast<void>(GetTokenInformation(_token, _what, nullptr, 0, &sizeBytes));
+  std::vector<std::uint8_t> bytes(sizeBytes);
+  if (sizeBytes == 0 || GetTokenInformation(_token, _what, bytes.data(), sizeBytes, &sizeBytes) == FALSE)
+    return {};
+  return bytes;
+}
+
 /// Gives a program's AppContainer the store directory and what is in it, or takes it away (ADR-035). An entry is the
 /// program's and not one process's, so a program that was once granted storage has to lose it when it is started
 /// without. An entry that is already as it should be is left alone, because writing one visits every store's file.
-bool SetStoreAccess(std::wstring& _directory, PSID _container, bool _isGranted) noexcept
+bool SetStoreAccess(std::wstring& _directory, PSID _container, bool _isGranted)
 {
+  // What the process writes must also admit the account by its own name (ADR-147), and a folder may have admitted it only as
+  // one of a group.
+  std::vector<std::uint8_t> user;
+  HANDLE token = nullptr;
+  if (_isGranted && OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token) != FALSE)
+  {
+    user = Told(token, TokenUser);
+    CloseHandle(token);
+  }
+  if (_isGranted && user.empty())
+    return false;
+  const PSID account = user.empty() ? nullptr : reinterpret_cast<const TOKEN_USER*>(user.data())->User.Sid;
+
   PACL dacl = nullptr;
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   if (GetNamedSecurityInfoW(_directory.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &descriptor) !=
       ERROR_SUCCESS)
     return false;
   bool isPresent = false;
-  for (DWORD index = 0; dacl != nullptr && index < dacl->AceCount && !isPresent; ++index)
+  bool isAccountPresent = false;
+  for (DWORD index = 0; dacl != nullptr && index < dacl->AceCount; ++index)
   {
     void* entry = nullptr;
-    if (GetAce(dacl, index, &entry) != FALSE && static_cast<const ACE_HEADER*>(entry)->AceType == ACCESS_ALLOWED_ACE_TYPE)
-      isPresent = EqualSid(&static_cast<ACCESS_ALLOWED_ACE*>(entry)->SidStart, _container) != FALSE;
+    if (GetAce(dacl, index, &entry) == FALSE || static_cast<const ACE_HEADER*>(entry)->AceType != ACCESS_ALLOWED_ACE_TYPE)
+      continue;
+    const PSID named = &static_cast<ACCESS_ALLOWED_ACE*>(entry)->SidStart;
+    isPresent = isPresent || EqualSid(named, _container) != FALSE;
+    // Only an entry of the port's own counts: what is inherited from the folder above may allow less.
+    isAccountPresent = isAccountPresent || (account != nullptr && EqualSid(named, account) != FALSE &&
+                                            (static_cast<const ACE_HEADER*>(entry)->AceFlags & INHERITED_ACE) == 0);
   }
-  bool isDone = isPresent == _isGranted;
+  bool isDone = _isGranted ? isPresent && isAccountPresent : !isPresent;
   if (!isDone)
   {
-    EXPLICIT_ACCESS_W access{};
-    access.grfAccessPermissions = STORE_ACCESS;
-    access.grfAccessMode = _isGranted ? GRANT_ACCESS : REVOKE_ACCESS;
-    access.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
-    access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
-    access.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
-    access.Trustee.ptstrName = static_cast<LPWSTR>(_container);
+    std::array<EXPLICIT_ACCESS_W, 2> access{};
+    for (EXPLICIT_ACCESS_W& one : access)
+    {
+      one.grfAccessPermissions = STORE_ACCESS;
+      one.grfAccessMode = _isGranted ? GRANT_ACCESS : REVOKE_ACCESS;
+      one.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+      one.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    }
+    access[0].Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
+    access[0].Trustee.ptstrName = static_cast<LPWSTR>(_container);
+    access[1].Trustee.TrusteeType = TRUSTEE_IS_USER;
+    access[1].Trustee.ptstrName = static_cast<LPWSTR>(account);
     PACL updated = nullptr;
-    if (SetEntriesInAclW(1, &access, dacl, &updated) == ERROR_SUCCESS)
+    if (SetEntriesInAclW(_isGranted ? 2u : 1u, access.data(), dacl, &updated) == ERROR_SUCCESS)
     {
       isDone = SetNamedSecurityInfoW(_directory.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, updated, nullptr) ==
                ERROR_SUCCESS;
@@ -970,7 +1005,8 @@ std::expected<void, PortFault> PrepareContainer(const std::wstring& _name, const
 }
 
 /// This process's own token with less in it: no privileges, no administrator, and the integrity of a person's ordinary
-/// programs, whatever the launcher was started with (ADR-146).
+/// programs, whatever the launcher was started with (ADR-146). A confined process's is held to three names for writing as
+/// well (ADR-147).
 class LoweredToken
 {
 public:
@@ -985,7 +1021,44 @@ public:
       CloseHandle(m_token);
   }
 
+  /// For the process that asks a security key, which is in no AppContainer.
   [[nodiscard]] bool Build() noexcept
+  {
+    return BuildFrom(DISABLE_MAX_PRIVILEGE | LUA_TOKEN, {});
+  }
+
+  /// For a process in an AppContainer. What it writes to must also admit this account, this logon or Everyone by name, so
+  /// that a list which admits the PC's users and every AppContainer lets it read and no more.
+  [[nodiscard]] bool BuildConfined()
+  {
+    HANDLE own = nullptr;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &own) == FALSE)
+      return false;
+    const std::vector<std::uint8_t> user = Told(own, TokenUser);
+    const std::vector<std::uint8_t> groups = Told(own, TokenGroups);
+    CloseHandle(own);
+    std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> everyone{};
+    auto everyoneBytes = static_cast<DWORD>(everyone.size());
+    if (user.empty() || groups.empty() || CreateWellKnownSid(WinWorldSid, nullptr, everyone.data(), &everyoneBytes) == FALSE)
+      return false;
+    std::vector<SID_AND_ATTRIBUTES> writers{{reinterpret_cast<const TOKEN_USER*>(user.data())->User.Sid, 0}, {everyone.data(), 0}};
+    const auto* const held = reinterpret_cast<const TOKEN_GROUPS*>(groups.data());
+    for (const SID_AND_ATTRIBUTES& group : std::span(&held->Groups[0], held->GroupCount))
+    {
+      if ((group.Attributes & SE_GROUP_LOGON_ID) == SE_GROUP_LOGON_ID)
+        writers.push_back({group.Sid, 0});
+    }
+    return BuildFrom(LUA_TOKEN | WRITE_RESTRICTED, writers);
+  }
+  [[nodiscard]] HANDLE Get() const noexcept
+  {
+    return m_token;
+  }
+
+private:
+  static constexpr DWORD OWN_ACCESS = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT;
+
+  [[nodiscard]] bool BuildFrom(DWORD _flags, std::span<SID_AND_ATTRIBUTES> _writers) noexcept
   {
     std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> administrators{};
     std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> medium{};
@@ -994,21 +1067,17 @@ public:
     HANDLE own = nullptr;
     if (CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, administrators.data(), &administratorsBytes) == FALSE ||
         CreateWellKnownSid(WinMediumLabelSid, nullptr, medium.data(), &mediumBytes) == FALSE ||
-        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT, &own) == FALSE)
+        OpenProcessToken(GetCurrentProcess(), OWN_ACCESS, &own) == FALSE)
       return false;
     SID_AND_ATTRIBUTES denied{administrators.data(), 0};
     // As a LUA token it loses the other groups of administrators too, and what it makes is the person's and not theirs.
-    const BOOL made = CreateRestrictedToken(own, DISABLE_MAX_PRIVILEGE | LUA_TOKEN, 1, &denied, 0, nullptr, 0, nullptr, &m_token);
+    const BOOL made =
+      CreateRestrictedToken(own, _flags, 1, &denied, 0, nullptr, static_cast<DWORD>(_writers.size()), _writers.data(), &m_token);
     CloseHandle(own);
     TOKEN_MANDATORY_LABEL label{{medium.data(), SE_GROUP_INTEGRITY}};
     return made != FALSE && SetTokenInformation(m_token, TokenIntegrityLevel, &label, sizeof(label) + mediumBytes) != FALSE;
   }
-  [[nodiscard]] HANDLE Get() const noexcept
-  {
-    return m_token;
-  }
 
-private:
   HANDLE m_token = nullptr;
 };
 
@@ -1532,7 +1601,7 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   DWORD64 mitigations = _start.grants.display ? PROCESS_CREATION_MITIGATION_POLICY_EXTENSION_POINT_DISABLE_ALWAYS_ON
                                               : PROCESS_CREATION_MITIGATION_POLICY_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON;
   // Windows lets no process in an AppContainer ask a security key. So this one isn't in one, and gives up what it can
-  // (ADR-146).
+  // (ADR-146). One that is in an AppContainer is held to fewer names for writing beside it (ADR-147).
   LoweredToken lowered;
   if (asksSecurityKeys)
     mitigations = UNCONFINED_MITIGATIONS;
@@ -1544,7 +1613,8 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
     inheritedAll && systemLength > 0 && systemLength < systemDirectory.size() &&
     (asksSecurityKeys
        ? lowered.Build()
-       : processAttributes.Set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities, sizeof(capabilities)) &&
+       : lowered.BuildConfined() &&
+           processAttributes.Set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &capabilities, sizeof(capabilities)) &&
            processAttributes.Set(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, &lessPrivileged, sizeof(lessPrivileged))) &&
     processAttributes.Set(PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, &childPolicy, sizeof(childPolicy)) &&
     processAttributes.Set(PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, &mitigations, sizeof(mitigations)) &&
@@ -1564,13 +1634,10 @@ std::expected<ProcessId, PortFault> WindowsPort::StartProcess(const ProcessStart
   // which allows it neither a second process nor a child (ADR-025).
   constexpr DWORD CREATION = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | DETACHED_PROCESS;
   BOOL started = FALSE;
-  if (prepared && asksSecurityKeys)
+  if (prepared)
     started =
       CreateProcessAsUserW(lowered.Get(), path.c_str(), commandLine.data(), processSecurity.Attributes(), threadSecurity.Attributes(), TRUE,
                            CREATION, environment.data(), systemDirectory.data(), &startupInfo.StartupInfo, &created);
-  else if (prepared)
-    started = CreateProcessW(path.c_str(), commandLine.data(), processSecurity.Attributes(), threadSecurity.Attributes(), TRUE, CREATION,
-                             environment.data(), systemDirectory.data(), &startupInfo.StartupInfo, &created);
   const DWORD startError = started ? ERROR_SUCCESS : GetLastError();
   for (const HANDLE copy : inherited)
     CloseHandle(copy);
