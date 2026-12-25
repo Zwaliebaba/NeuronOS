@@ -7,6 +7,7 @@
     <ClCompile Include="LauncherTests.cpp" />
     <ClCompile Include="RealInstallationTests.cpp" />
     <ClCompile Include="RuntimeCallTests.cpp" />
+    <ClCompile Include="SecurityKeyStartTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />

@@ -67,21 +67,7 @@ public:
   /// The same for these records, after those it holds, under either of the store's names (ADR-114).
   void WriteToStore(std::string_view _name, const Records& _records)
   {
-    using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
-    m_simulation.AddProgram("ByHand", {});
-    Platform::Port& port = m_simulation.PortOf(m_simulation.Launch(m_machine, "ByHand", {}));
-    Assert::IsTrue(port.OpenInstallation(TextBytes(INSTALLATION)).has_value());
-    const auto store = port.OpenStore(_name);
-    Assert::IsTrue(store.has_value());
-    while (!std::holds_alternative<Platform::StoreOpened>(port.Wait(Platform::WAIT_FOREVER)))
-    {
-    }
-    for (const Bytes& record : _records)
-    {
-      Assert::IsTrue(port.Append(*store, record).has_value());
-    }
-    Assert::IsTrue(port.Flush(*store).has_value());
-    Assert::IsTrue(std::holds_alternative<Platform::StoreDurable>(port.Wait(Platform::WAIT_FOREVER)));
+    AppendByHand(m_simulation, m_machine, INSTALLATION, _name, _records);
     SwitchOff();
   }
 

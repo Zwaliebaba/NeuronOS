@@ -252,6 +252,39 @@ public:
       Assert::IsTrue(second.first != earlier && second.second != earlier);
   }
 
+  TEST_METHOD(ADeliveredMessageIsWipedByTheNextWait)
+  {
+    auto port = OpenChannelPort();
+    const auto pair = CreatePair(*port);
+    const auto sent = Pattern(1391, 5);
+    Assert::IsTrue(port->Send(pair.first, sent).has_value());
+    const Platform::Event event = NextEvent(*port);
+    const auto* message = std::get_if<Platform::MessageArrived>(&event);
+    Assert::IsNotNull(message);
+    Assert::IsTrue(std::ranges::equal(message->bytes, sent));
+
+    // The one look at a message's bytes after a Wait: an end keeps the buffer of an ordinary message, so they are still
+    // the port's own memory. A program must not rely on that.
+    const Platform::Event next = port->Wait(0);
+    Assert::IsTrue(std::holds_alternative<Platform::TimedOut>(next));
+    Assert::IsTrue(std::ranges::all_of(message->bytes, [](std::uint8_t _byte) { return _byte == 0; }));
+  }
+
+  TEST_METHOD(AnOrdinaryMessageFollowsALargeOne)
+  {
+    auto port = OpenChannelPort();
+    const auto pair = CreatePair(*port);
+    const auto large = Pattern(Platform::CHANNEL_MESSAGE_BYTES_MAX, 3);
+    const auto small = Pattern(100, 4);
+    for (int round = 0; round < 2; ++round)
+    {
+      Assert::IsTrue(port->Send(pair.first, large).has_value());
+      Assert::IsTrue(port->Send(pair.first, small).has_value());
+      Assert::IsTrue(NextMessage(*port, pair.second) == large);
+      Assert::IsTrue(NextMessage(*port, pair.second) == small);
+    }
+  }
+
   TEST_METHOD(APortClosedWithMessagesInFlightLetsGoOfEverything)
   {
     auto port = OpenChannelPort();

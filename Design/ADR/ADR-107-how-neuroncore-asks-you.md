@@ -128,7 +128,7 @@ your identity. A task says in the list how many it has. There is no page that li
 | Pending, with the host that owns the call | The object that kept the call | The runtime's records of kept calls, on the device that runs the object |
 | Needs checking | The object the call was made for | The same, until the object that made it was told. After that nothing keeps it, so what is said later is up to that object. Tests hold how it is drawn, not that record on its way |
 | Not confirmed; waiting for approval | Object, task | A test, until the effects journal is built (P28) |
-| Ready offline; not ready offline | Object, task | A test, until pinning is built (P24) |
+| Ready offline; not ready offline, with how many pieces are missing | Task that is not finished | The store ([ADR-117](ADR-117-what-a-cache-device-keeps.md)). Why it is not ready, such as a missing key, is not said |
 | Forked; wrong clock | Device | A test. The broker's answer about devices holds neither |
 | The backup's age; that the last try failed | This device | The broker's backup desk ([ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md)) |
 | What a restore is | Identity | A test, until coming back is on the screen (P50) |
