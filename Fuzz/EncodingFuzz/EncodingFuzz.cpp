@@ -43,6 +43,7 @@
 #include "Encoding/PeerMessages.h"
 #include "Encoding/RecoveryKeyLocks.h"
 #include "Encoding/RecoveryNote.h"
+#include "Encoding/RootKeyDesk.h"
 #include "Encoding/SecurityKeyRecords.h"
 #include "Encoding/ServedMachines.h"
 #include "Encoding/SessionCertificate.h"
@@ -190,7 +191,7 @@ void CheckSecurityKeySignature(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 75> CHECKS{
+constexpr std::array<Check, 78> CHECKS{
   CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
   CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
   CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
@@ -265,7 +266,10 @@ constexpr std::array<Check, 75> CHECKS{
   CheckRecord<Encoding::ReadJournalStart, Encoding::WriteJournalStart>,
   CheckRecord<Encoding::ReadToldLocks, Encoding::WriteToldLocks>,
   CheckRoomRecord<Encoding::SECURITY_KEY_ASK_BYTES, Encoding::ReadSecurityKeyAsk, Encoding::WriteSecurityKeyAsk>,
-  CheckRoomRecord<Encoding::SECURITY_KEY_ANSWER_BYTES, Encoding::ReadSecurityKeyAnswer, Encoding::WriteSecurityKeyAnswer>};
+  CheckRoomRecord<Encoding::SECURITY_KEY_ANSWER_BYTES, Encoding::ReadSecurityKeyAnswer, Encoding::WriteSecurityKeyAnswer>,
+  CheckRecord<Encoding::ReadRootKeyRequest, Encoding::WriteRootKeyRequest>,
+  CheckRecord<Encoding::ReadRootKeyResult, Encoding::WriteRootKeyResult>,
+  CheckRecord<Encoding::ReadRootKeyBook, Encoding::WriteRootKeyBook>};
 
 } // namespace
 } // namespace Neuron::EncodingFuzz

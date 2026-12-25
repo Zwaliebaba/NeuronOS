@@ -9,7 +9,7 @@ namespace Neuron::Encoding
 
 template <> struct LastNumber<OwnerDesk>
 {
-  static constexpr OwnerDesk VALUE = OwnerDesk::Backup;
+  static constexpr OwnerDesk VALUE = OwnerDesk::RootKeys;
 };
 
 template <> struct LastNumber<RecordVerdict>
