@@ -195,6 +195,8 @@
     <ClCompile Include="Recovering.cpp" />
     <ClCompile Include="Restoring.cpp" />
     <ClCompile Include="RecoveryKey.cpp" />
+    <ClCompile Include="SecurityKeyAsker.cpp" />
+    <ClCompile Include="SecurityKeyQuestion.cpp" />
     <ClCompile Include="RuntimeQuestions.cpp" />
     <ClCompile Include="ServingParts.cpp" />
     <ClCompile Include="SessionProofs.cpp" />
@@ -222,6 +224,8 @@
     <ClInclude Include="Recovering.h" />
     <ClInclude Include="Restoring.h" />
     <ClInclude Include="RecoveryKey.h" />
+    <ClInclude Include="SecurityKeyAsker.h" />
+    <ClInclude Include="SecurityKeyQuestion.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="ApprovalRules.h" />
     <ClInclude Include="Authority.h" />

@@ -160,7 +160,17 @@ public:
   [[nodiscard]] const std::optional<Crypto::Hash256>& IntroducedKeys() const noexcept;
   /// Why an answer to that dial was not taken, if one was not.
   [[nodiscard]] SessionProofs::NodeRefusal IntroductionRefusal() const noexcept;
-  /// Asks that machine. False when there is none, and then nothing follows.
+  /// At a machine without an identity: the address and the number of a storage node it looks for, or none when it
+  /// looks for none (ADR-131). Whoever answers that dial is taken only if its keys give the number, as a peer of the
+  /// same kind, from which nothing is taken. Setting it, either way, ends the session of a search before.
+  void SetSought(const std::optional<Encoding::PeerAddress>& _address, const Encoding::NodeNumber& _number) noexcept;
+  /// The keys of the node that answered and fits, or none before that.
+  [[nodiscard]] const std::optional<Encoding::KeyGroup>& SoughtKeys() const noexcept;
+  /// Somebody answered there whose keys do not give the number.
+  [[nodiscard]] bool WasAnotherSought() const noexcept;
+  /// Dials the machine of a search, and says whether a session with it stands. False when there is none to dial.
+  [[nodiscard]] bool ReachIntroduced(std::uint64_t _deadlineNanoseconds, OnReached&& _onReached) noexcept;
+  /// Asks the machine of an introduction or of a search. False when there is none, and then nothing follows.
   [[nodiscard]] bool AskIntroduced(std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds, OnEnded&& _onEnded) noexcept;
   void Answer(const Session::Exchange& _exchange, std::vector<std::uint8_t>&& _answer, std::uint64_t _deadlineNanoseconds) noexcept;
   /// Ends the connection something came over that its kind of peer may not ask. It is told nothing.

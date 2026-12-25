@@ -66,6 +66,10 @@ enum class HashKind : std::uint32_t
   IntroductionCommitment = 50,
   IntroductionCode = 51,
   IntroductionConfirmation = 52,
+  // What a person writes down for the day every device is lost, and what shows a node that a machine was given it.
+  IdentityNumber = 53, // over the name of an identity
+  NodeNumber = 54,     // over the name of a storage node's keys
+  RecoveryProof = 55,  // over the identity number, the name of the node's keys and the name of the asking machine's
   // How a locked device shows who it is (ADR-144). Nothing but a session accepts a signature over either.
   StandingCertificate = 62,     // what a working key signs for a standing key
   LockedSessionCertificate = 63 // what a standing key signs for a session key

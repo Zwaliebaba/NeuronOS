@@ -30,10 +30,10 @@
 namespace Neuron::BrokerCore
 {
 
-/// R8: a public aggregate, so plain fields. Its parts refer to each other, so it stays where it was made.
 /// How long after the answer about new keys the broker ends.
 inline constexpr std::uint64_t NEW_KEYS_END_NANOSECONDS = 100'000'000;
 
+/// R8: a public aggregate, so plain fields. Its parts refer to each other, so it stays where it was made.
 struct Joining
 {
   /// The port and the gate outlive this.

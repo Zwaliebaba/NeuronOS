@@ -111,6 +111,30 @@ void ObjectReader::OnViewChanged() noexcept
   }
 }
 
+void ObjectReader::OnKeysFound() noexcept
+{
+  std::vector<Crypto::Hash256> objects;
+  for (auto& [object, entry] : m_entries)
+  {
+    for (HeldChange& change : entry.changes)
+    {
+      if (std::exchange(change.hasNoKey, false))
+      {
+        change.isUnreadable = false;
+        entry.isNew = true;
+        if (objects.empty() || objects.back() != object)
+        {
+          objects.push_back(object);
+        }
+      }
+    }
+  }
+  for (const Crypto::Hash256& object : objects)
+  {
+    Pump(object);
+  }
+}
+
 void ObjectReader::OnTime() noexcept
 {
   std::vector<Crypto::Hash256> due;
@@ -359,6 +383,7 @@ void ObjectReader::ReadChunk(const Crypto::Hash256& _object, Entry& _entry, std:
                         }
                         else
                         {
+                          entry->changes[_change].hasNoKey = true;
                           giveUp(*entry, _change, false);
                         }
                         Pump(_object);
@@ -448,9 +473,11 @@ void ObjectReader::Build(const Crypto::Hash256& _object, Entry& _entry) noexcept
   }
   if (isWanted && _entry.document->WaitingCount() != 0)
   {
+    // One that can't be judged yet may stay so for good. It may have been held once, and a held change is among the heads
+    // that your next edit follows, so without this a lifted suspension would hide every edit you made since.
     for (const HeldChange& change : _entry.changes)
     {
-      if (change.verdict == Encoding::ChangeVerdict::Refused)
+      if (!CountsNow(change.verdict))
       {
         take(change, false);
       }

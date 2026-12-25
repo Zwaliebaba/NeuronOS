@@ -8,6 +8,7 @@
 #pragma once
 
 #include "Crypto/Hash256.h"
+#include "Encoding/ServedMachines.h"
 #include "Encoding/BackupMessages.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/ServiceParts.h"
@@ -89,8 +90,19 @@ struct NodeStoreReadLog
   bool operator==(const NodeStoreReadLog&) const = default;
 };
 
+/// How much of a holding's room each of these machines has used, for the node's person to see which never stored
+/// anything (ADR-131).
+struct NodeStoreUsed
+{
+  Crypto::Hash256 holding{};
+  std::vector<Crypto::Hash256> senders; // in ascending order, at most SERVED_MACHINES_MAX
+
+  bool operator==(const NodeStoreUsed&) const = default;
+};
+
 /// A call's kind is its place in this list, counted from 1.
-using NodeStoreCall = std::variant<NodeStoreHave, NodeStorePut, NodeStoreGet, NodeStoreList, NodeStoreKeepLog, NodeStoreReadLog>;
+using NodeStoreCall =
+  std::variant<NodeStoreHave, NodeStorePut, NodeStoreGet, NodeStoreList, NodeStoreKeepLog, NodeStoreReadLog, NodeStoreUsed>;
 
 struct NodeLogKept
 {
@@ -99,8 +111,17 @@ struct NodeLogKept
   bool operator==(const NodeLogKept&) const = default;
 };
 
+struct NodeUsedAnswer
+{
+  NodeStatus status = NodeStatus::Done;
+  std::vector<std::uint64_t> usedBytes; // of each sender, in the order they were asked
+
+  bool operator==(const NodeUsedAnswer&) const = default;
+};
+
 /// An answer's kind is its place in this list, counted from 1, and is that of its call.
-using NodeStoreAnswer = std::variant<NodeHaveAnswer, NodePutAnswer, NodeGetAnswer, NodeListAnswer, NodeLogKept, NodeLogReadAnswer>;
+using NodeStoreAnswer =
+  std::variant<NodeHaveAnswer, NodePutAnswer, NodeGetAnswer, NodeListAnswer, NodeLogKept, NodeLogReadAnswer, NodeUsedAnswer>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteNodeStoreCall(const NodeStoreCall& _call) noexcept;
 [[nodiscard]] std::expected<NodeStoreCall, EncodingFault> ReadNodeStoreCall(std::span<const std::uint8_t> _bytes) noexcept;

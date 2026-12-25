@@ -226,6 +226,17 @@ public:
     scene.Start();
     const auto listed = scene.Done<Encoding::ServedListed>(Encoding::AskServed{});
     Assert::IsTrue(listed.served.machines == std::vector{scene.Entry(LAPTOP)});
+    // The list says how much of its room the laptop has used, which is how one that never stored anything is noticed.
+    Assert::IsTrue(listed.usedBytes == std::vector<std::uint64_t>{Item().size()});
+    static_cast<void>(scene.Done<Encoding::ServingChanged>(Encoding::AskServeMachine{scene.Entry(EDGE)}));
+    auto both = scene.Done<Encoding::ServedListed>(Encoding::AskServed{});
+    Assert::AreEqual(std::size_t{2}, both.served.machines.size());
+    for (std::size_t place = 0; place != both.served.machines.size(); ++place)
+    {
+      const bool isLaptop = both.served.machines[place] == scene.Entry(LAPTOP);
+      Assert::AreEqual(isLaptop ? std::uint64_t{Item().size()} : std::uint64_t{0}, both.usedBytes[place]);
+    }
+    static_cast<void>(scene.Done<Encoding::ServingChanged>(Encoding::AskStopServing{scene.house.devices[EDGE].deviceKey.Name()}));
     const auto again = scene.Answered<Encoding::NodeGetAnswer>(Encoding::NodeGet{.item = Scene::Named(Item()), .offsetBytes = 0});
     Assert::IsTrue(again.status == NodeStatus::Done && again.bytes == Item());
 
@@ -308,7 +319,7 @@ public:
       const auto taken = scene.Answered<Encoding::NodePermitAnswer>(scene.Permit(key, {scene.house.rootKeys[0]}, MINUTE));
       Assert::IsTrue(taken.status == NodeStatus::Done);
     }
-    static_cast<void>(scene.machine.RunUntil([] { return false; }, MINUTE));
+    scene.machine.Wait(MINUTE);
     const TestKey owner(99);
     speakAs(owner);
     const auto shown = scene.Ask(scene.Permit(owner, {scene.house.rootKeys[0]}));

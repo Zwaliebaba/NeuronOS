@@ -25,7 +25,7 @@ The work passes three milestones:
 |---|---|---|
 | **M1** | The demonstrator's four steps ([ActiveObjects.md](ActiveObjects.md#the-demonstrator)) between two installations on one machine, in CI | P01 to P19, and P39 |
 | **M2** | The same on two machines, with real encryption, a real session and a device that can be suspended, removed and recovered from | P20 to P22, P24 to P26, P46, P48, P55, P56, the joining screens of P50 and the first half of P58 (D19) |
-| **M3** | The rest: the switch, tasks, agents, effects, untrusted compute, a screen, hardware keys, installing | P23, P27 to P38, P41, P42, P47, P49, P51 to P54, P57, P59 to P61, and the rest of P50 and P58 |
+| **M3** | The rest: the switch, tasks, agents, effects, untrusted compute, a screen, hardware keys, installing | P23, P27 to P38, P41, P42, P47, P49, P51 to P54, P57, P59 to P62, and the rest of P50 and P58 |
 
 ## Where it stands
 
@@ -37,13 +37,12 @@ was so when its package was planned, so *today* there is that day. This table is
 
 | State on 2026-12-24 | Packages |
 |---|---|
-| On `main`, whole | P01 to P22, P25, P27, P28, P31 to P35, P39, P40, P42 to P46, P48, P51, P53, P55, P56, P59 |
-| On `main` in part | P24, without pinning from the runtime. P26, whose package still carries both installations made in advance (D19), and which has no steps to suspend, lift, remove and unlock. P36, its signature format alone. P37, its first part. P41, without the runtime's half, so nothing is forgotten yet. P50, without the numbers for a total loss, beginning a recovery and the page of the recovery key. P58, its first half. P57, its decision (ADR-142) and a test of the door it rests on |
-| In an open pull request | P24's pinning. P26's run without copied installations (D19) |
+| On `main`, whole | P01 to P22, P24, P25, P27, P28, P31 to P35, P39, P40, P42 to P46, P48, P51, P53, P55, P56, P59 |
+| On `main` in part | P26: the run in which one machine joins the other by short numbers waits for the owner (D19), and the steps to suspend, lift, remove and unlock are to come. P36, its signature format alone. P37, its first part. P41, without the runtime's half, so nothing is forgotten yet. P50, without the numbers for a total loss and beginning a recovery. P58, its first half. P57, without the button and the question on the screen |
+| In an open pull request | P30. The second half of P58 |
 | Built, and waiting for its place | P23. The rest of P37 |
-| Begun | P29. P30. P36, on hardware. P49, of which only the counting of days is built |
-| Designed, and not begun in code | P61 |
-| Not begun | P38, P47, P52, P54, P60 |
+| Begun | P29. P61. P36, on hardware. P49, of which only the counting of days is built |
+| Not begun | P38, P47, P52, P54, P60, P62 |
 
 [Status.md](Status.md) says what is built, part by part.
 
@@ -203,6 +202,7 @@ These mostly own directories of their own, and run side by side where "Needs" al
 | **P59** | Three things the decision records promise and the code lacks, found on 2026-12-24: a test that holds the numbers in `Apps/Nc/Nc.h` to those in `PCode` ([ADR-001](ADR/ADR-001-the-first-projects.md)), a fuzz target for the printer of P-code ([ADR-005](ADR/ADR-005-the-text-form-as-the-assembler-reads-it.md)), and one shared build target for the apps ([ADR-027](ADR/ADR-027-building-an-app.md)) | — | Opus 5.6, in "Install and publish apps", with a pull request that comes anyway | A number that is changed, added or left out on either side fails the build or a test. Any bytes end in text or in a fault, and what is printed from a component that verifies assembles to the same bytes. The five apps import one file, and their components are byte for byte what they were |
 | **P60** | Your first device: a machine that makes a new identity. Found missing on 2026-12-24: only tests and the fixture tool write an inception event, so every way in that the screen has needs an identity that is there already. It makes the device's keys, takes the two root keys, makes the fallback key and the recovery key, and says what to write down. A root key is three credentials on one security key (ADR-146), so setting up two of them takes about twenty touches, and the page has to lead a person through them | P36, P50, P61 | **Fable 5.2** | By pressing and typing, an empty machine becomes the first device of a new identity, with two security keys, and a second machine joins it. A power cut at any step leaves either no identity or a whole one. No secret is shown or kept that [Identity.md](Identity.md) doesn't name. Reviewed for security. M2 doesn't need it: its first identity is the fixture's |
 | **P61** | You unlock a device, not only the device itself. The design says that device keys work only while the device is unlocked ([Identity.md](Identity.md)), and nothing builds that unlock: whoever gets a stolen device running can read what is on it until it is suspended. What you know or carry unlocks the keys themselves, on the device alone and with no server, and the chip limits the guesses. While locked, a device receives and stores encrypted data, and reads nothing and runs no task (D20). The design is [ADR-144](ADR/ADR-144-unlocking-a-device.md), which passed its attack review. The code gets one of its own. It is built with a test's lock first, and nobody relies on the PIN before it was tried on the owner's TPM. Devices from before it are added anew, since their keys were written open, so it merges after M2. The broker tells placement which devices are locked. What a device gave to a node must last while the device is locked for a night, so token lifetimes are settled here too | P50, P53, ADR 146, and P36 for the PIN | **Fable 5.2** | A copied disk, and a device that was started and not unlocked, give no content and sign no change, also after a power cut. A locked device still receives and stores what others wrote, and has it after the unlock. Wrong guesses are bounded by the chip. Other devices don't wait for a locked one to run a task, and work that a laptop placed on a node goes on through the night. Reviewed for security, and in before the first real identity. M2 doesn't need it |
+| **P62** | A second fence around every confined process on Windows. Each can write to one registry key of the whole machine, `PlayReady\Troubleshooter`, so one that was broken into can leave content there for another program to send on, past the gate. Found in the review of P57, which writes it into [ADR-025](ADR/ADR-025-the-platform-contract.md) as a limit. The first thing tried is a restricted token beside the AppContainer, in which *Users* and *Everyone* count for denying only. That it closes the key is concluded from the key's list and not measured. The same groups let a process read Windows's own libraries, so whether anything still starts is what the trial is for | P36, P57 | Opus 5.6 | A trial comes before any change to the port. Then every process that is confined starts and works with it, the gate's sockets, the `Screen`'s window and `Chip`'s keys included, on x64 and ARM64. The registry walk in `PlatformTests` finds nothing that a confined process can write but its own, in CI and on the owner's two machines. If the trial fails, ADR-147 says what was tried and what is left. Reviewed for security, and in before an app of a stranger runs for real. M2 doesn't need it |
 
 ## Who runs beside whom
 
@@ -222,7 +222,7 @@ number that is not used stays unused.
 | P03 | 044 | P09 | 051 |
 | P04 | 045 | P10 | 052 |
 | P05 | 046 | P11 | 054, 055 |
-| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111, P40 has 112 and 113, P41 has 114 and 115, P42 has 116, P24 has 117 as well, P37 has 128 as well, P43 has 118 and 119, P44 has 120 and 121, P45 has 122 and 123, P46 has 124 and 125, P47 has 126 and 127, P48 has 129, P49 has 130, P50 has 131, shared with P58, P44 has 132 as well, P51 has 133, P52 has 134 and 135, P25 has 136 as well, P53 has 137, P54 has 138, P55 has 139, P56 has 140. P57 has 142, P60 has 143, P61 has 144, P36 has 145 and 146 as well. 141 is for building `Crypto` optimized in the test configurations. The plan's own 041 is on approvals |
+| P06 | 047 | P12 to P38 | Two each, in order: 056 and 057 for P12, up to 108 and 109 for P38. P39 has 111, P40 has 112 and 113, P41 has 114 and 115, P42 has 116, P24 has 117 as well, P37 has 128 as well, P43 has 118 and 119, P44 has 120 and 121, P45 has 122 and 123, P46 has 124 and 125, P47 has 126 and 127, P48 has 129, P49 has 130, P50 has 131, shared with P58, P44 has 132 as well, P51 has 133, P52 has 134 and 135, P25 has 136 as well, P53 has 137, P54 has 138, P55 has 139, P56 has 140. P57 has 142, P60 has 143, P61 has 144, P36 has 145 and 146 as well, P62 has 147. 141 is for building `Crypto` optimized in the test configurations. The plan's own 041 is on approvals |
 
 **Merging, for every thread**
 

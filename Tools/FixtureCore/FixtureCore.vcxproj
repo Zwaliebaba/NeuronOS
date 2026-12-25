@@ -154,7 +154,9 @@
     <ClCompile Include="FixtureKeys.cpp" />
     <ClCompile Include="FixtureOptions.cpp" />
     <ClCompile Include="FixtureState.cpp" />
+    <ClCompile Include="IdentitySteps.cpp" />
     <ClCompile Include="InstallationWriter.cpp" />
+    <ClCompile Include="JoinedSteps.cpp" />
     <ClCompile Include="OwnerBox.cpp" />
     <ClCompile Include="StandInProgram.cpp" />
     <ClCompile Include="StandInScript.cpp" />
@@ -166,12 +168,17 @@
     <ClInclude Include="FixtureKeys.h" />
     <ClInclude Include="FixtureOptions.h" />
     <ClInclude Include="FixtureState.h" />
+    <ClInclude Include="IdentitySteps.h" />
     <ClInclude Include="InstallationWriter.h" />
+    <ClInclude Include="JoinedSteps.h" />
     <ClInclude Include="OwnerBox.h" />
     <ClInclude Include="StandInProgram.h" />
     <ClInclude Include="StandInScript.h" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\AppPackage\AppPackage.vcxproj">
+      <Project>{0D97DFD6-0AAF-4A89-A454-4253EC61A171}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\..\RuntimeServiceCore\RuntimeServiceCore.vcxproj">
       <Project>{40B0A0B5-0CAE-41C4-B64A-6C3D9CC2EFCF}</Project>
     </ProjectReference>

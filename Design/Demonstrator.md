@@ -127,6 +127,55 @@ whether they let the two gates reach each other, and whether the block rules cut
 **Only on a private network, between machines of your own.** Every key in the package is public: whoever can reach a
 gate can act as the other installation.
 
+### Two machines that share only the programs
+
+Nothing is copied between the machines. Each builds the software from the same commit, or gets the programs alone from
+the other. Each draws its own device keys. The second machine starts with no identity and joins the first by its address
+and short numbers that you type at both screens. The root keys are still the fixture's public ones: they stand for the
+security key a person carries.
+
+**What is not shown anywhere.** The pairing screens have never run in a real window: the system tests press and type at
+them on the simulated platform. CI starts both parts with their screens and can't type into them.
+
+On **each machine**, in the repository's folder, in Developer PowerShell. In the first line use the machine's own
+platform, `x64` or `ARM64`. The second builds the apps, which are built for x64 on both
+([ADR-027](ADR/ADR-027-building-an-app.md)).
+
+```powershell
+msbuild NeuronCore.slnx "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Screen;Tools\Fixture;Tools\StandIn;Tools\SigningRuntime" /p:Configuration=Debug /p:Platform=x64 /m
+msbuild NeuronCore.slnx "/t:Apps\Tally;Apps\Ledger;Apps\Caller" /p:Configuration=Debug /p:Platform=x64 /m
+python Build\PrepareInstallations.py
+```
+
+Then in the folder `TwoMachines`, in a PowerShell started as administrator:
+
+1. **First machine:** `python RunInstallation.py first --address 192.168.1.10 --peer 192.168.1.20`. It opens a window
+   and prints `> this machine listens on ...`, and its own program records an amount: `ledger: posted 1, total 1`.
+2. **Second machine:** `python RunInstallation.py join --address 192.168.1.20 --peer 192.168.1.10`. Its window says
+   *This machine is no device of yours yet*.
+3. On the first machine's window: **Your devices**, **Add a device**, **Begin**. It shows eight digits.
+4. On the second: **Make it one of my devices**, type the first machine's address (`192.168.1.10:4100`) and the eight
+   digits, **Ask it**. It shows a six-digit code.
+5. Type the code on the first machine, **Compare**. It shows a second number: type that on the second machine,
+   **Go on**.
+6. On the first machine choose **A device with all my work**, **Add it …**, and then **Add it** on the question that shows what gets signed. All of steps 3
+   to 6 has to fit in five minutes. The second window closes and opens again, and it prints
+   `This machine is a device of yours now.`
+7. Type `grant` in the first machine's console. It prints `> granted.` Wait ten seconds, then type `start` in the
+   second machine's console. It prints `> the program is started`.
+
+The second machine prints `caller: read: done, the tally is 1` (the first machine's write arrived),
+`caller: record: done, the tally is 2` and `program 1 ended with status 0`. The first prints
+`ledger: posted 1, total 2`: the second machine's write arrived. Type `stop` on the second, then on the first.
+
+The test tool does two things that no screen can do yet: it gives the joined machine the demonstrator's program and the
+capability to run it (`grant` and `start`). The first machine's identity also comes from the tool, since nothing on the
+screen makes a first identity.
+
+### With copied installations
+
+The older run, which also shows the cut link, and which backup and recovery below start from. It needs what follows.
+
 ### What you need
 
 - Two machines with Windows. The first is an x64 PC. The second is x64 or ARM64, and an ARM64 one needs the ARM64

@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "Views/WorkspaceView.h"
 
+#include "CoreLibrary/PlainText.h"
 #include "Encoding/AddressText.h"
 #include "Encoding/ServiceAnswer.h"
 #include "Drawing/Utf8.h"
@@ -343,7 +344,8 @@ void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace
     _maker.Line(words, 10, 7, _width - 36, task.isFinished ? TextLook{.sizeUnits = 15, .weight = 400, .color = Palette::QUIET} : BOLD);
     // The first thing that stands out on it. All of them are on the task itself.
     std::string under = task.isFinished ? "Finished" : task.isSensitive ? "Sensitive" : "Not sensitive";
-    std::size_t marked = task.states.size();
+    std::size_t marked =
+      task.states.size() - static_cast<std::size_t>(std::ranges::count(task.states, StateKind::ReadyOffline, &ShownState::kind));
     for (const ShownObject& object : task.objects)
     {
       marked += object.states.size();
@@ -375,7 +377,8 @@ void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace
   const std::int32_t footTop = m_room.height - foot + 8;
   _maker.Button({.control = Control::OpenNames}, "Names", 16, footTop, m_page == Page::Names ? ButtonLook::Main : ButtonLook::Plain);
   _maker.Button({.control = Control::OpenDevices}, "Your devices", 16, footTop + BUTTON_UNITS + 8,
-                m_page == Page::Devices || m_page == Page::Backup || m_page == Page::AddNode || m_page == Page::AddDevice
+                m_page == Page::Devices || m_page == Page::Backup || m_page == Page::AddNode || m_page == Page::AddDevice ||
+                    m_page == Page::RecoveryKey
                   ? ButtonLook::Main
                   : ButtonLook::Plain);
   if (isReadOnly)
@@ -424,6 +427,9 @@ void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace
     break;
   case Page::AddDevice:
     content = DrawAddDevice(_maker, _workspace, width);
+    break;
+  case Page::RecoveryKey:
+    content = DrawRecoveryKey(_maker, _workspace, width);
     break;
   case Page::Task:
     if (const ShownTask* task = m_task ? FindTask(_workspace, *m_task) : nullptr)
@@ -585,6 +591,7 @@ std::int32_t WorkspaceView::DrawTask(ListMaker& _maker, const ShownWorkspace& _w
     _maker.End();
     _outPicture.frameItem = m_numbers.NumberOf(frame);
     _outPicture.app = m_app;
+    _outPicture.task = _task.task;
     _outPicture.frame = {.width = _width, .height = FRAME_HEIGHT};
     y += FRAME_HEIGHT + GAP;
   }
@@ -818,6 +825,20 @@ std::int32_t WorkspaceView::DrawDevices(ListMaker& _maker, const ShownWorkspace&
       _maker.Line(LongWords(key), MARGIN, y, _width, TEXT);
       y += 24;
     }
+    if (_workspace.recoveryKey)
+    {
+      if (const std::size_t count = RootKeysWithoutLock(_workspace); count != 0)
+      {
+        y += _maker.Paragraph(Filled("{} of them can’t open your work after you lost every device: no lock of the recovery key is known "
+                                     "for it.",
+                                     {std::to_string(count)}),
+                              MARGIN, y, _width, {.sizeUnits = 14, .weight = 700, .color = Palette::DANGER}) +
+             8;
+      }
+      ButtonRow row(_maker, MARGIN, y, _width);
+      row.Add({.control = Control::OpenRecoveryKeyPage}, "The recovery key");
+      y = row.Below();
+    }
   }
   return y;
 }
@@ -955,10 +976,14 @@ std::int32_t WorkspaceView::DrawAddNode(ListMaker& _maker, const ShownWorkspace&
   if (introduction != nullptr)
   {
     // The answer that it was added can be lost on the way, and then the same question says only that it is over.
-    const bool isOnList =
-      introduction->standing.stage != NodeAskStage::Refused && _workspace.backup &&
-      std::ranges::any_of(_workspace.backup->nodes, [&](const ShownNode& _node)
-                          { return _node.address == introduction->asked.address && _node.role == introduction->asked.use; });
+    const bool isOnList = introduction->standing.stage != NodeAskStage::Refused && _workspace.backup &&
+                          std::ranges::any_of(_workspace.backup->nodes,
+                                              [&](const ShownNode& _node)
+                                              {
+                                                return _node.address == introduction->asked.address &&
+                                                       _node.role == introduction->asked.use && introduction->nodesBefore &&
+                                                       !std::ranges::contains(*introduction->nodesBefore, _node.node);
+                                              });
     if (isOnList)
     {
       y += _maker.Paragraph("It has ended, and the node at that address is on your list: nothing is left to be done.", MARGIN, y, _width,
@@ -1081,7 +1106,7 @@ bool WorkspaceView::TakeText(const std::vector<std::uint8_t>& _text) noexcept
 {
   TextField* field = FocusedField();
   const std::string text(_text.begin(), _text.end());
-  if (field == nullptr || !m_focus || !WorkspaceCore::IsPlainText(text))
+  if (field == nullptr || !m_focus || !CoreLibrary::IsPlainText(text))
   {
     return false;
   }
@@ -1302,6 +1327,18 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
     break;
   case Control::ContinueFromBackup:
     m_wish = ContinueFromBackupWish{};
+    break;
+  case Control::OpenRecoveryKeyPage:
+    open(Page::RecoveryKey);
+    break;
+  case Control::OpenRecoveryKey:
+    m_wish = OpenRecoveryKeyWish{.rootKey = _target.first};
+    break;
+  case Control::LockRecoveryKey:
+    m_wish = LockRecoveryKeyWish{.rootKey = _target.first};
+    break;
+  case Control::CloseRecoveryKey:
+    m_wish = CloseRecoveryKeyWish{};
     break;
   case Control::BackUpNow:
     m_wish = BackUpNowWish{};

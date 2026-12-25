@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <set>
 #include <utility>
@@ -13,16 +14,39 @@
 namespace Neuron::RuntimeServiceCore
 {
 
-std::optional<std::uint32_t> FindInterface(const ComponentShape& _shape, PCode::InterfaceRole _role, const Crypto::Hash256& _hash) noexcept
+namespace
 {
-  for (std::size_t index = 0; index < _shape.interfaces.size(); ++index)
+
+[[nodiscard]] bool IsKnownImport(std::span<const PCode::InterfaceShape> _known, const Crypto::Hash256& _hash) noexcept
+{
+  return std::ranges::any_of(_known, [&_hash](const PCode::InterfaceShape& _one)
+                             { return _one.role == PCode::InterfaceRole::Imported && _one.hash == _hash; });
+}
+
+} // namespace
+
+std::optional<std::uint32_t> FindInterface(const Encoding::AppComponent& _component, PCode::InterfaceRole _role,
+                                           const Crypto::Hash256& _hash) noexcept
+{
+  for (std::size_t index = 0; index < _component.interfaces.size(); ++index)
   {
-    if (_shape.interfaces[index].role == _role && _shape.interfaces[index].hash == _hash)
+    if (_component.interfaces[index].role == _role && _component.interfaces[index].hash == _hash)
     {
       return static_cast<std::uint32_t>(index);
     }
   }
   return std::nullopt;
+}
+
+const Encoding::ComponentBuild* BuildToRun(const Encoding::AppComponent& _component) noexcept
+{
+  const auto build = std::ranges::find(_component.builds, PCode::PCODE_VERSION, &Encoding::ComponentBuild::pcodeVersion);
+  return build == _component.builds.end() ? nullptr : &*build;
+}
+
+PCode::ComponentShape ShapeOf(const Encoding::AppComponent& _component, const Encoding::ComponentBuild& _build) noexcept
+{
+  return {.interfaces = _component.interfaces, .memoryBytes = _build.memoryBytes, .frameSlotCount = _build.frameSlotCount};
 }
 
 const Encoding::AppLink* FindLink(const Encoding::AppManifest& _manifest, std::uint32_t _importer,
@@ -33,57 +57,52 @@ const Encoding::AppLink* FindLink(const Encoding::AppManifest& _manifest, std::u
   return found == _manifest.links.end() ? nullptr : &*found;
 }
 
-LinkFault CheckLinks(const Encoding::AppManifest& _manifest, std::span<const ComponentShape> _shapes,
-                     std::span<const Crypto::Hash256> _provided) noexcept
+LinkFault CheckLinks(const Encoding::AppManifest& _manifest, std::span<const PCode::InterfaceShape> _known) noexcept
 {
+  // What is said of each name: by NeuronCore first, and then by whichever component comes first.
+  std::map<Crypto::Hash256, const PCode::InterfaceShape*> said;
+  for (const PCode::InterfaceShape& entry : _known)
+  {
+    said.emplace(entry.hash, &entry);
+  }
+  for (const Encoding::AppComponent& component : _manifest.components)
+  {
+    for (const PCode::InterfaceShape& entry : component.interfaces)
+    {
+      const PCode::InterfaceShape& first = *said.emplace(entry.hash, &entry).first->second;
+      if (first.linkKind != entry.linkKind || first.operations != entry.operations)
+      {
+        return LinkFault::InterfaceDiffers;
+      }
+    }
+  }
   for (const Encoding::AppLink& link : _manifest.links)
   {
     // The indexes are inside the manifest's list, which reading it saw to.
-    const auto import = link.importer < _shapes.size()
-                          ? FindInterface(_shapes[link.importer], PCode::InterfaceRole::Imported, link.interfaceHash)
-                          : std::nullopt;
-    if (!import)
+    if (link.importer >= _manifest.components.size() ||
+        !FindInterface(_manifest.components[link.importer], PCode::InterfaceRole::Imported, link.interfaceHash))
     {
       return LinkFault::NotImported;
     }
-    const auto exported = link.exporter < _shapes.size()
-                            ? FindInterface(_shapes[link.exporter], PCode::InterfaceRole::Exported, link.interfaceHash)
-                            : std::nullopt;
-    if (!exported)
+    if (link.exporter >= _manifest.components.size() ||
+        !FindInterface(_manifest.components[link.exporter], PCode::InterfaceRole::Exported, link.interfaceHash))
     {
       return LinkFault::NotExported;
     }
-    // One hash is one description, so the two agree with each other wherever one of them agrees. Both are looked at all
-    // the same: this is where it would show if they did not.
-    if (_shapes[link.importer].interfaces[*import].linkKind != link.kind ||
-        _shapes[link.exporter].interfaces[*exported].linkKind != link.kind)
+    if (said.at(link.interfaceHash)->linkKind != link.kind)
     {
       return LinkFault::KindDiffers;
     }
   }
-  for (std::size_t index = 0; index < _shapes.size(); ++index)
+  for (std::size_t index = 0; index < _manifest.components.size(); ++index)
   {
-    for (const InterfaceShape& entry : _shapes[index].interfaces)
+    for (const PCode::InterfaceShape& entry : _manifest.components[index].interfaces)
     {
       if (entry.role == PCode::InterfaceRole::Imported && entry.linkKind == PCode::LinkKind::Fused &&
-          FindLink(_manifest, static_cast<std::uint32_t>(index), entry.hash) == nullptr && !std::ranges::contains(_provided, entry.hash))
+          FindLink(_manifest, static_cast<std::uint32_t>(index), entry.hash) == nullptr && !IsKnownImport(_known, entry.hash))
       {
         return LinkFault::ImportWithoutEnd;
       }
-    }
-  }
-  return CheckNeeds(_manifest, _shapes);
-}
-
-LinkFault CheckNeeds(const Encoding::AppManifest& _manifest, std::span<const ComponentShape> _shapes) noexcept
-{
-  for (std::size_t index = 0; index < _manifest.components.size() && index < _shapes.size(); ++index)
-  {
-    const std::vector<Encoding::ComponentBuild>& builds = _manifest.components[index].builds;
-    const auto build = std::ranges::find(builds, PCode::PCODE_VERSION, &Encoding::ComponentBuild::pcodeVersion);
-    if (build != builds.end() && build->memoryBytes != _shapes[index].memoryBytes)
-    {
-      return LinkFault::NeedsDiffer;
     }
   }
   return LinkFault::None;
@@ -132,8 +151,8 @@ std::vector<std::uint32_t> FusedGroupOf(const Encoding::AppManifest& _manifest, 
   return group;
 }
 
-Encoding::AppManifest DescribeApp(std::uint64_t _version, std::span<const ComponentToPublish> _components,
-                                  std::span<const Crypto::Hash256> _provided, std::vector<std::size_t>& _outOrder) noexcept
+Encoding::AppManifest DescribeApp(const AppLabel& _label, std::span<const ComponentToPublish> _components,
+                                  std::span<const PCode::InterfaceShape> _known, std::vector<std::size_t>& _outOrder) noexcept
 {
   std::vector<Crypto::Hash256> names;
   names.reserve(_components.size());
@@ -146,28 +165,33 @@ Encoding::AppManifest DescribeApp(std::uint64_t _version, std::span<const Compon
   std::ranges::sort(_outOrder, {}, [&names](std::size_t _index) { return names[_index]; });
 
   Encoding::AppManifest manifest;
-  manifest.version = _version;
+  manifest.name = _label.name;
+  manifest.mark = _label.mark;
+  manifest.version = _label.version;
   for (const std::size_t place : _outOrder)
   {
-    manifest.components.push_back({.builds = {{.pcodeVersion = PCode::PCODE_VERSION,
+    const PCode::ComponentShape& shape = _components[place].shape;
+    manifest.components.push_back({.interfaces = shape.interfaces,
+                                   .builds = {{.pcodeVersion = PCode::PCODE_VERSION,
                                                .component = names[place],
                                                .hardware = _components[place].hardware,
-                                               .memoryBytes = _components[place].shape.memoryBytes}}});
+                                               .memoryBytes = shape.memoryBytes,
+                                               .frameSlotCount = shape.frameSlotCount}}});
   }
-  for (std::size_t importer = 0; importer < _outOrder.size(); ++importer)
+  for (std::size_t importer = 0; importer < manifest.components.size(); ++importer)
   {
-    for (const InterfaceShape& import : _components[_outOrder[importer]].shape.interfaces)
+    for (const PCode::InterfaceShape& import : manifest.components[importer].interfaces)
     {
-      if (import.role != PCode::InterfaceRole::Imported || std::ranges::contains(_provided, import.hash) ||
+      if (import.role != PCode::InterfaceRole::Imported || IsKnownImport(_known, import.hash) ||
           FindLink(manifest, static_cast<std::uint32_t>(importer), import.hash) != nullptr)
       {
         continue;
       }
       std::optional<std::uint32_t> only;
       std::size_t exporterCount = 0;
-      for (std::size_t exporter = 0; exporter < _outOrder.size(); ++exporter)
+      for (std::size_t exporter = 0; exporter < manifest.components.size(); ++exporter)
       {
-        if (FindInterface(_components[_outOrder[exporter]].shape, PCode::InterfaceRole::Exported, import.hash))
+        if (FindInterface(manifest.components[exporter], PCode::InterfaceRole::Exported, import.hash))
         {
           only = static_cast<std::uint32_t>(exporter);
           ++exporterCount;

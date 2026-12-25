@@ -83,10 +83,16 @@ template <class Results, class Answer> [[nodiscard]] Results* DoneIn(std::option
     return "Too much was decided about your devices for a new machine to take over in one go.";
   case ServiceDetail::ServesMachines:
     return "This machine stores for others. Stop serving them first.";
+  case ServiceDetail::RecoveryKeyNotOpened:
+    return "That key opens no lock that is here. The recovery key stays locked.";
+  case ServiceDetail::RecoveryKeyShut:
+    return "The recovery key is locked again. Open it first.";
   case ServiceDetail::DeviceIsSuspended:
     return "These are the keys of a device that is suspended. End the suspension instead.";
   case ServiceDetail::DeviceWasRemoved:
     return "These are the keys of a device that was removed, and it can’t come back with them.";
+  case ServiceDetail::DeviceHasTheseKeys:
+    return "That machine is one of your devices already.";
   case ServiceDetail::NoWrap:
     return "One of your devices has no key that this can be encrypted for.";
   case ServiceDetail::DeviceLocked:
@@ -127,7 +133,30 @@ WorkspaceHost::WorkspaceHost(RootKeySigner* _signer) noexcept
        .onChanged = [this] { Gather(); },
        .sayWrong = [this](std::string _words) { SayWrong(std::move(_words)); },
        .sayRefused = [this](const Encoding::OwnerAnswer& _answer) { SayRefused(_answer.outcome, _answer.detail); }}),
-    m_reader(m_calls, [this](const Crypto::Hash256& _object) { OnObject(_object); })
+    m_packages(m_calls, {.mayPublish =
+                           [this]
+                         {
+                           const Encoding::KnownDevice* const device = ThisDevice();
+                           return m_hasScreen && device != nullptr && device->role == Encoding::DeviceRole::Home && device->isInteractive;
+                         },
+                         .objectsOf = [this](const Crypto::Hash256& _app) { return ObjectsOfApp(_app); },
+                         .onChanged = [this] { m_isDirty = true; },
+                         .onPublished = [this](const Crypto::Hash256& _app, const Crypto::Hash256& _task, bool _isNew)
+                         { ListApp(_app, _task, _isNew); }}),
+    m_reader(m_calls, [this](const Crypto::Hash256& _object) { OnObject(_object); }),
+    m_pinning(m_calls, [this](const Crypto::Hash256&) { m_isOfflineStateNew = true; }),
+    m_recoveryKey({.ask = [this](const Encoding::BackupRequest& _request, OnBackup _then) { AskBackup(_request, std::move(_then)); },
+                   .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
+                   .onChanged = [this] { Gather(); },
+                   .onKeysFound = [this] { m_reader.OnKeysFound(); },
+                   .say =
+                     [this](std::string _words, bool _isBad)
+                   {
+                     m_view.Say(std::move(_words), _isBad);
+                     m_isDirty = true;
+                   },
+                   .sayRefused = [this](const Encoding::OwnerAnswer& _answer) { SayRefused(_answer.outcome, _answer.detail); }},
+                  _signer)
 {
 }
 
@@ -161,16 +190,22 @@ void WorkspaceHost::OnScreen(const Moment& _now) noexcept
   }
   AskHowBackupStands();
   AskHowRestoreStands();
+  if (!m_machine.Shown())
+  {
+    m_recoveryKey.Begin();
+  }
 }
 
 void WorkspaceHost::OnScreenGone() noexcept
 {
   m_hasScreen = false;
   m_backupAtNanoseconds = 0;
+  m_recoveryKey.Rest();
   // Nobody can see it any more, so it is not answered.
   m_question.reset();
   m_view.CloseApp();
-  m_app.Follow(std::nullopt, {}, m_lastPicture + 1);
+  m_app.Follow(std::nullopt, {}, {}, m_lastPicture + 1);
+  m_packages.Drop(); // nor pressed on, and no door stays open where nobody sees that it is
 }
 
 void WorkspaceHost::OnScreenCall(std::uint64_t _call, std::span<const std::uint8_t> _record, const Moment& _now) noexcept
@@ -226,6 +261,11 @@ void WorkspaceHost::OnNotice(Neighbor _from, std::span<const std::uint8_t> _reco
   {
     return;
   }
+  if (const auto* offline = std::get_if<Encoding::OfflineStateChanged>(&*request))
+  {
+    m_pinning.OnOfflineStateChanged(offline->task);
+    return;
+  }
   const auto* changed = std::get_if<Encoding::ObjectChanged>(&*request);
   const auto* synced = std::get_if<Encoding::SyncStateChanged>(&*request);
   if (changed == nullptr && synced == nullptr)
@@ -244,6 +284,7 @@ void WorkspaceHost::OnNotice(Neighbor _from, std::span<const std::uint8_t> _reco
   else
   {
     AskSyncAgain(object);
+    m_pinning.OnDeviceHeard(); // only another device's word changes who has what
   }
 }
 
@@ -314,8 +355,11 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
 {
   m_calls.SetNow(_now);
   m_reader.OnTime();
+  m_pinning.OnTime();
   m_machine.OnTime();
   m_adding.OnTime();
+  m_packages.OnTime();
+  m_recoveryKey.OnTime();
   if (m_restoreAtNanoseconds != 0 && m_restoreAtNanoseconds <= _now.monotonicNanoseconds)
   {
     AskHowRestoreStands();
@@ -343,9 +387,10 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
 
 std::uint64_t WorkspaceHost::NextDeadlineNanoseconds() const noexcept
 {
-  std::uint64_t next = m_reader.NextDeadlineNanoseconds();
-  for (const std::uint64_t at : {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds(),
-                                 m_adding.NextNanoseconds(), m_restoreAtNanoseconds})
+  std::uint64_t next = std::min(m_reader.NextDeadlineNanoseconds(), m_pinning.NextDeadlineNanoseconds());
+  for (const std::uint64_t at :
+       {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds(), m_adding.NextNanoseconds(),
+        m_packages.NextNanoseconds(), m_restoreAtNanoseconds, m_recoveryKey.NextNanoseconds()})
   {
     next = at == 0 ? next : std::min(next, at);
   }
@@ -354,8 +399,108 @@ std::uint64_t WorkspaceHost::NextDeadlineNanoseconds() const noexcept
 
 std::vector<Output> WorkspaceHost::TakeOutputs() noexcept
 {
+  if (std::exchange(m_isOfflineStateNew, false))
+  {
+    Gather();
+  }
   Show();
   return m_calls.TakeOutputs();
+}
+
+// ── Bringing in an app ──
+
+void WorkspaceHost::BringInApp(const Crypto::Hash256& _task, const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  m_packages.Open(_task);
+}
+
+void WorkspaceHost::DropPackage(const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  m_packages.Drop();
+}
+
+void WorkspaceHost::PickAppOfPackage(const std::optional<Crypto::Hash256>& _app, const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  m_packages.Pick(_app);
+}
+
+void WorkspaceHost::ApprovePackage(const Views::PackageFacts& _asked, const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  m_packages.Approve(_asked);
+}
+
+void WorkspaceHost::OfferVersion(const Crypto::Hash256& _app, const Crypto::Hash256& _change, const Crypto::Hash256& _task,
+                                 const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  m_packages.OfferStored(_app, _change, _task);
+}
+
+const Views::ShownPackage& WorkspaceHost::Package() const noexcept
+{
+  return m_packages.Shown();
+}
+
+ProcessKind WorkspaceHost::WaitsFor(std::uint64_t _process) const noexcept
+{
+  return m_packages.WaitsFor(_process);
+}
+
+void WorkspaceHost::OnProcessChannel(std::uint64_t _process, const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  m_packages.OnChannel(_process);
+}
+
+void WorkspaceHost::OnIntakeMessage(std::uint64_t _process, std::span<const std::uint8_t> _message, const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  m_packages.OnIntakeMessage(_process, _message);
+}
+
+void WorkspaceHost::OnProcessGone(std::uint64_t _process, const Moment& _now) noexcept
+{
+  m_calls.SetNow(_now);
+  m_packages.OnGone(_process);
+}
+
+std::vector<Views::PackageObject> WorkspaceHost::ObjectsOfApp(const Crypto::Hash256& _app) const noexcept
+{
+  std::vector<Views::PackageObject> objects;
+  for (const Views::ShownTask& task : m_shown.tasks)
+  {
+    for (const Views::ShownObject& object : task.objects)
+    {
+      const ReadObjectState* const state = m_reader.StateOf(object.object);
+      if (object.ownedBy || state == nullptr || !state->creation || !state->creation->binding || state->creation->binding->app != _app)
+      {
+        continue; // one that a task only refers to is named in its own
+      }
+      objects.push_back({.object = object.object,
+                         .task = task.task,
+                         .isTaskSensitive = task.isSensitive,
+                         .mayRunOnNode = std::ranges::any_of(object.hostings, &Views::ShownHosting::isByApproval)});
+    }
+  }
+  return objects;
+}
+
+void WorkspaceHost::ListApp(const Crypto::Hash256& _app, const Crypto::Hash256& _task, bool _isNew) noexcept
+{
+  if (_isNew)
+  {
+    WriteToTask(_task,
+                [&_app](WorkspaceCore::Edit& _edit)
+                {
+                  WorkspaceCore::AddOwnedObject(_edit, _app);
+                  WorkspaceCore::AddApp(_edit, _app);
+                  return true;
+                });
+  }
 }
 
 // ── What there is ──
@@ -431,6 +576,10 @@ void WorkspaceHost::AskDevices() noexcept
                 if (const auto* known = _result != nullptr ? std::get_if<Encoding::DevicesKnown>(_result) : nullptr)
                 {
                   m_machine.Forget();
+                  if (m_hasScreen)
+                  {
+                    m_recoveryKey.Begin(); // which root keys count may have changed
+                  }
                   const bool isOther = m_devices != *known;
                   m_devices = *known;
                   ListOnce();
@@ -590,7 +739,8 @@ void WorkspaceHost::GoOnIntroducing() noexcept
         if (confirmed == nullptr)
         {
           SayRefused(_answer.outcome, _answer.detail);
-          *m_introduction = {.asked = m_introduction->asked, .standing = {.stage = NodeAskStage::Ended}};
+          m_introduction->standing = {.stage = NodeAskStage::Ended};
+          m_introduction->isWaiting = false;
         }
         else if (confirmed->verdict == NodeConfirmation::Added)
         {
@@ -607,7 +757,8 @@ void WorkspaceHost::GoOnIntroducing() noexcept
         }
         else
         {
-          *m_introduction = {.asked = m_introduction->asked, .standing = {.stage = NodeAskStage::Ended}};
+          m_introduction->standing = {.stage = NodeAskStage::Ended};
+          m_introduction->isWaiting = false;
           AskHowBackupStands(); // the answer that it was added may be the one that was lost
         }
         Gather();
@@ -886,6 +1037,65 @@ std::vector<Crypto::Hash256> WorkspaceHost::BodiesOf(const Crypto::Hash256& _tas
   return bodies;
 }
 
+std::vector<TaskToPin> WorkspaceHost::ToPin(const Views::ShownWorkspace& _shown,
+                                            const std::map<Crypto::Hash256, std::vector<Crypto::Hash256>>& _bodies) const noexcept
+{
+  const std::vector<Crypto::Hash256> workspaces = Workspaces();
+  if (workspaces.empty())
+  {
+    return {};
+  }
+  // The workspace goes first: without it no task is found. With it something is stated also when every task is finished.
+  // The description of your machines goes with it: where work runs is decided from it, also while the devices are apart.
+  std::vector<TaskToPin> pinned{{.task = workspaces.front(), .objects = {workspaces.begin(), workspaces.end()}}};
+  if (const auto machines = MachinesObject(workspaces))
+  {
+    pinned.front().objects.insert(*machines);
+  }
+  for (const Views::ShownTask& task : _shown.tasks)
+  {
+    if (task.isFinished)
+    {
+      continue;
+    }
+    TaskToPin one{.task = task.task, .objects = {task.task}};
+    if (const auto bodies = _bodies.find(task.task); bodies != _bodies.end())
+    {
+      one.objects.insert(bodies->second.begin(), bodies->second.end());
+    }
+    for (const Views::ShownObject& object : task.objects)
+    {
+      one.objects.insert(object.object);
+    }
+    one.objects.insert(task.apps.begin(), task.apps.end());
+    pinned.push_back(std::move(one));
+  }
+  return pinned;
+}
+
+void WorkspaceHost::AddOfflineState(Views::ShownTask& _task, const std::vector<Crypto::Hash256>& _bodies) const noexcept
+{
+  const Encoding::OfflineStateRead* read = _task.isFinished ? nullptr : m_pinning.StateOf(_task.task);
+  if (read == nullptr)
+  {
+    return;
+  }
+  // The store knows of the objects that were named to it. What a body names that can't be read here, nobody does.
+  const bool isAllNamed = std::ranges::all_of(_bodies,
+                                              [this](const Crypto::Hash256& _body)
+                                              {
+                                                const ReadObjectState* state = m_reader.StateOf(_body);
+                                                return state != nullptr && state->isRead && state->creation &&
+                                                       state->unreadableCount == 0 && state->missingCount == 0;
+                                              });
+  if (read->state == Encoding::OfflineState::Ready && isAllNamed)
+  {
+    _task.states.push_back({.kind = StateKind::ReadyOffline});
+    return;
+  }
+  _task.states.push_back({.kind = StateKind::NotReadyOffline, .count = read->neededCount - std::min(read->neededCount, read->readyCount)});
+}
+
 void WorkspaceHost::AddStates(const Crypto::Hash256& _object, std::vector<ShownState>& _outStates) noexcept
 {
   const auto add = [&_outStates](const ShownState& _state)
@@ -960,8 +1170,8 @@ Views::ShownObject WorkspaceHost::ObjectAsShown(const Crypto::Hash256& _object) 
   {
     if (hosting.object == _object)
     {
-      shown.hostings.push_back(
-        {.host = hosting.host, .expiresAtNanoseconds = hosting.expiresAtNanoseconds, .isByApproval = hosting.approval.has_value()});
+      Views::AddHosting(
+        shown, {.host = hosting.host, .expiresAtNanoseconds = hosting.expiresAtNanoseconds, .isByApproval = hosting.approval.has_value()});
     }
   }
   AddStates(_object, shown.states);
@@ -975,6 +1185,7 @@ void WorkspaceHost::Gather() noexcept
   shown.machine = m_machine.Shown();
   shown.pairing = m_adding.Shown();
   shown.restore = m_restore;
+  shown.recoveryKey = m_recoveryKey.Shown();
   std::set<Crypto::Hash256> used = m_candidates;
   used.insert(m_foundTasks.begin(), m_foundTasks.end());
   std::map<Crypto::Hash256, ReadContent> wanted;
@@ -1090,6 +1301,7 @@ void WorkspaceHost::Gather() noexcept
       }
     }
     one.apps.assign(apps.begin(), apps.end());
+    AddOfflineState(one, bodies);
     shown.tasks.push_back(std::move(one));
   }
   // Open work first, then by its words, which is the same on every device.
@@ -1167,6 +1379,10 @@ void WorkspaceHost::Gather() noexcept
     wanted.insert_or_assign(*machines, ReadContent::Yes);
   }
   shown.isLoaded = m_shown.isLoaded || (m_isListed && m_devices && isEveryCandidateRead && isEveryBodyRead);
+  if (shown.isLoaded)
+  {
+    m_pinning.OnTasks(ToPin(shown, tasks));
+  }
   if (shown != m_shown)
   {
     m_shown = std::move(shown);
@@ -1608,6 +1824,17 @@ std::optional<Crypto::Hash256> WorkspaceHost::RootKeyToSignWith() noexcept
   return std::nullopt;
 }
 
+bool WorkspaceHost::HasRootKey(const Crypto::Hash256& _rootKey) noexcept
+{
+  if (m_signer != nullptr && std::ranges::contains(m_signer->Keys(), _rootKey))
+  {
+    return true;
+  }
+  m_view.Say(m_signer != nullptr ? "That root key is not here." : "This takes your security key, and this build can’t use one yet.", true);
+  m_isDirty = true;
+  return false;
+}
+
 void WorkspaceHost::PrepareEvent(const Encoding::KeyEventWish& _wish, Then _onDone) noexcept
 {
   const auto rootKey = RootKeyToSignWith();
@@ -1882,6 +2109,24 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   {
     AskBackup(Encoding::AskBackUpNow{}, finishBackup("A backup begins now."));
   }
+  else if (const auto* open = std::get_if<Views::OpenRecoveryKeyWish>(&_wish))
+  {
+    if (HasRootKey(open->rootKey))
+    {
+      Ask(Views::TextOfOpeningRecoveryKey(open->rootKey), [this, rootKey = open->rootKey] { m_recoveryKey.Open(rootKey); });
+    }
+  }
+  else if (const auto* lock = std::get_if<Views::LockRecoveryKeyWish>(&_wish))
+  {
+    if (HasRootKey(lock->rootKey))
+    {
+      Ask(Views::TextOfLockingRecoveryKey(lock->rootKey, m_shown), [this, rootKey = lock->rootKey] { m_recoveryKey.Lock(rootKey); });
+    }
+  }
+  else if (std::holds_alternative<Views::CloseRecoveryKeyWish>(_wish))
+  {
+    m_recoveryKey.Close();
+  }
   else if (std::holds_alternative<Views::ContinueFromBackupWish>(_wish) && m_restore)
   {
     Ask(Views::TextOfContinuing(*m_restore),
@@ -1905,7 +2150,11 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   }
   else if (const auto* introduce = std::get_if<Views::IntroduceNodeWish>(&_wish))
   {
-    m_introduction = Views::ShownIntroduction{.asked = introduce->asked};
+    m_introduction = Views::ShownIntroduction{.asked = introduce->asked, .nodesBefore = std::nullopt};
+    if (m_shown.backup)
+    {
+      std::ranges::transform(m_shown.backup->nodes, std::back_inserter(m_introduction->nodesBefore.emplace()), &Views::ShownNode::node);
+    }
     m_confirmation.reset();
     ++m_introductionCount;
     GoOnIntroducing();
@@ -2083,7 +2332,7 @@ void WorkspaceHost::Show() noexcept
       picture.workspace = std::move(drawn->list);
     }
   }
-  m_app.Follow(drawn->app, drawn->frame, picture.number);
+  m_app.Follow(drawn->app, drawn->task, drawn->frame, picture.number);
   if (drawn->app && drawn->frameItem)
   {
     std::string name = Views::NamesOf(m_shown, *drawn->app);

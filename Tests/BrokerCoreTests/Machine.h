@@ -25,6 +25,8 @@ class Machine
 {
 public:
   static constexpr std::uint64_t MINUTE = 60 * SECOND;
+  // How much of a quiet wait passes as any other time does, at its end.
+  static constexpr std::uint64_t QUIET_END_NANOSECONDS = 100'000'000;
 
   using MakeProgram = std::function<std::unique_ptr<Platform::Program>(Platform::Port&)>;
 
@@ -62,6 +64,34 @@ public:
   void CutPower()
   {
     m_simulation.CutPower(m_machine);
+  }
+
+  /// Lets this much time pass. The test asks nothing meanwhile, so what stands around the brokers looks for something
+  /// asked far less often, and the wait costs few steps. What was asked before goes on as it would. The last of the
+  /// time passes as any other does, so that whatever the test asks next is seen as soon as ever.
+  void Wait(std::uint64_t _nanoseconds)
+  {
+    static_cast<void>(StepsWhileWaiting(_nanoseconds));
+  }
+
+  /// The same, and how many steps the simulation took: what a broker that has turns without end shows in.
+  [[nodiscard]] std::uint64_t StepsWhileWaiting(std::uint64_t _nanoseconds)
+  {
+    std::uint64_t steps = 0;
+    const auto count = [&steps]
+    {
+      ++steps;
+      return false;
+    };
+    if (_nanoseconds > 2 * QUIET_END_NANOSECONDS)
+    {
+      around.isQuiet = true;
+      static_cast<void>(m_simulation.RunUntil(count, _nanoseconds - QUIET_END_NANOSECONDS));
+      around.isQuiet = false;
+      _nanoseconds = QUIET_END_NANOSECONDS;
+    }
+    static_cast<void>(m_simulation.RunUntil(count, _nanoseconds));
+    return steps;
   }
 
   /// Runs until something holds. Whether it came to that.

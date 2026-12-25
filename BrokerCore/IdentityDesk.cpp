@@ -160,16 +160,18 @@ void IdentityDesk::Prepare(const Encoding::AskPrepare& _asked, OnAnswer&& _onAns
 
   if (const auto* added = std::get_if<Encoding::AddDevice>(&_asked.wish))
   {
-    // Keys of a device that is suspended or was removed are no new machine's. Signed for again they would be a second
-    // device with the same keys: a suspension would end without the lift that says which of its work counts, and a
-    // removal would be undone for whoever holds a copy of those keys. The first ends by a lift, and the machine of the
-    // second comes back with new keys (the pairing desk's AskNewKeys).
-    const std::optional<KeysOwner> owner = OwnerOfKeys(identity.log, added->signingKeys, added->unwrappingKeys);
-    if (owner && owner->standing != Encoding::KeysStanding::Yours)
+    // Keys that a device has or had are no new machine's, however that device stands. Signed for again they would be
+    // a second device with the same keys. For a suspended device the suspension would end without the lift that says
+    // which of its work counts, and for a removed one the removal would be undone for whoever holds a copy of the
+    // keys. And of two accepted devices with the same keys, removing one would leave the machine in as the other: a
+    // machine says itself which device its certificate is for. A suspension ends by a lift, and the machine of a
+    // removed device comes back with new keys (the pairing desk's AskNewKeys).
+    if (const std::optional<KeysOwner> owner = OwnerOfKeys(identity.log, added->signingKeys, added->unwrappingKeys))
     {
-      _onAnswer(Refused(
-        Outcome::Rejected,
-        DetailOf(owner->standing == Encoding::KeysStanding::Removed ? ServiceDetail::DeviceWasRemoved : ServiceDetail::DeviceIsSuspended)));
+      const ServiceDetail detail = owner->standing == Encoding::KeysStanding::Removed     ? ServiceDetail::DeviceWasRemoved
+                                   : owner->standing == Encoding::KeysStanding::Suspended ? ServiceDetail::DeviceIsSuspended
+                                                                                          : ServiceDetail::DeviceHasTheseKeys;
+      _onAnswer(Refused(Outcome::Rejected, DetailOf(detail)));
       return;
     }
     PrepareWith(_asked.rootKey, Encoding::KeyEventBody{*added}, _onAnswer);

@@ -21,6 +21,12 @@ namespace
 /// R16: how often one turn looks again for what its own work brought. Each round takes what is there and no more.
 constexpr std::uint32_t ROUNDS_MAX = 64;
 
+/// Whether a process was started for the workspace, and not to serve a call of the core's.
+[[nodiscard]] bool IsOfTheWorkspace(std::uint64_t _process) noexcept
+{
+  return _process <= Encoding::INSTANCE_NUMBER_MAX && (_process & WORKSPACE_INSTANCE) != 0;
+}
+
 /// For a result that changes nothing here whichever way it went.
 template <class Result> void Disregard(const Result& /*result*/) noexcept {}
 
@@ -221,7 +227,19 @@ Platform::NextTurn RuntimeProgram::OnEvent(const Platform::Event& _event) noexce
       AddLink({Neighbor::Screen, 0}, handed->channel);
       m_workspace.OnScreen(Now());
     }
-    else if (handed->label != 0 && handed->label <= Encoding::INSTANCE_NUMBER_MAX && !m_isEnding && m_core.HasInstance(handed->label))
+    else if (IsOfTheWorkspace(handed->label) && !m_isEnding && m_workspace.WaitsFor(handed->label) != ProcessKind::None)
+    {
+      if (m_workspace.WaitsFor(handed->label) == ProcessKind::Intake)
+      {
+        m_intake = Intake{.process = handed->label, .channel = handed->channel}; // it speaks no calls (AppPackage/IntakeReport.h)
+      }
+      else
+      {
+        AddLink({Neighbor::Instance, handed->label}, handed->channel);
+      }
+      m_workspace.OnProcessChannel(handed->label, Now());
+    }
+    else if (handed->label != 0 && handed->label < WORKSPACE_INSTANCE && !m_isEnding && m_core.HasInstance(handed->label))
     {
       AddLink({Neighbor::Instance, handed->label}, handed->channel);
       m_core.OnInstanceChannel(handed->label, Now());
@@ -232,11 +250,37 @@ Platform::NextTurn RuntimeProgram::OnEvent(const Platform::Event& _event) noexce
       m_port.CloseChannel(handed->channel);
     }
   }
+  HandleIntake(_event);
   for (auto& [key, link] : m_links)
   {
     link.link->Handle(_event);
   }
   return EndTurn();
+}
+
+void RuntimeProgram::HandleIntake(const Platform::Event& _event) noexcept
+{
+  if (!m_intake)
+  {
+    return;
+  }
+  const Intake intake = *m_intake;
+  if (const auto* const message = std::get_if<Platform::MessageArrived>(&_event); message != nullptr && message->channel == intake.channel)
+  {
+    if (!m_isEnding)
+    {
+      m_workspace.OnIntakeMessage(intake.process, message->bytes, Now());
+    }
+  }
+  else if (const auto* const closed = std::get_if<Platform::ChannelClosed>(&_event); closed != nullptr && closed->channel == intake.channel)
+  {
+    m_port.CloseChannel(intake.channel);
+    m_intake.reset();
+    if (!m_isEnding)
+    {
+      m_workspace.OnProcessGone(intake.process, Now());
+    }
+  }
 }
 
 bool RuntimeProgram::TakeEvents() noexcept
@@ -313,7 +357,14 @@ bool RuntimeProgram::TakeEvents() noexcept
     DropLink(key);
     if (key.first == Neighbor::Instance && !m_isEnding)
     {
-      m_core.OnInstanceGone(key.second, Now());
+      if (IsOfTheWorkspace(key.second))
+      {
+        m_workspace.OnProcessGone(key.second, Now());
+      }
+      else
+      {
+        m_core.OnInstanceGone(key.second, Now());
+      }
     }
     if (key.first == Neighbor::Screen)
     {
@@ -418,7 +469,7 @@ bool RuntimeProgram::CarryOutViews() noexcept
   {
     if (const auto* open = std::get_if<OpenViewCommand>(&command))
     {
-      m_core.OpenView(open->app, open->widthSteps, open->heightSteps, Now());
+      m_core.OpenView(open->app, open->task, open->widthSteps, open->heightSteps, Now());
     }
     else if (auto* event = std::get_if<ViewEvent>(&command))
     {
@@ -477,6 +528,11 @@ bool RuntimeProgram::CarryOutputs() noexcept
     else if (const auto* dropped = std::get_if<InstanceDropped>(&output))
     {
       DropLink({Neighbor::Instance, dropped->instance});
+      if (m_intake && m_intake->process == dropped->instance)
+      {
+        m_port.CloseChannel(m_intake->channel);
+        m_intake.reset();
+      }
     }
     else if (auto* shown = std::get_if<ViewShown>(&output))
     {

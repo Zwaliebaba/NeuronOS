@@ -522,6 +522,16 @@ bool Joiner::HasEnded() const noexcept
   return m_hasEnded;
 }
 
+bool Joiner::EndUndecided() noexcept
+{
+  if (State().stage == Encoding::JoinStage::Confirmed)
+  {
+    return false;
+  }
+  GiveUp("This machine no longer asks to be added: it makes new keys.");
+  return true;
+}
+
 bool Joiner::IsUnderWay() const noexcept
 {
   return m_attempt.has_value() || m_hasEnded;

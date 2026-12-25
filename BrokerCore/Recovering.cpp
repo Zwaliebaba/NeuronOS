@@ -1,11 +1,14 @@
 // BrokerCore/Recovering.cpp
 #include "pch.h"
 #include "BrokerCore/Recovering.h"
+#include "BrokerCore/BackupEgress.h"
 #include "BrokerCore/Pairing.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/BackupMessages.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/KnownMachines.h"
+#include "Encoding/PeerMessages.h"
+#include "Encoding/RecoveryNumbers.h"
 #include "Encoding/RecoveryNote.h"
 #include "Encoding/ServiceAnswer.h"
 #include "Platform/Program.h"
@@ -25,6 +28,9 @@ using Encoding::BackupTrouble;
 using Encoding::OwnerAnswer;
 using Encoding::RecoveryStage;
 using PCode::Outcome;
+
+/// How long a storage node has to answer the dial that looks for it, and then to answer the proof.
+constexpr std::uint64_t NODE_SEEK_NANOSECONDS = std::uint64_t{20} * NANOSECONDS_PER_SECOND;
 
 [[nodiscard]] OwnerAnswer Refused(Outcome _outcome, std::uint32_t _detail) noexcept
 {
@@ -156,7 +162,7 @@ bool Recovering::IsAskedHere(const Encoding::BackupRequest& _request) noexcept
 {
   return std::holds_alternative<Encoding::AskBeginRecovery>(_request) || std::holds_alternative<Encoding::AskReadBackup>(_request) ||
          std::holds_alternative<Encoding::AskRecoveryState>(_request) || std::holds_alternative<Encoding::AskRecover>(_request) ||
-         std::holds_alternative<Encoding::AskContinueFromBackup>(_request);
+         std::holds_alternative<Encoding::AskContinueFromBackup>(_request) || std::holds_alternative<Encoding::AskStopRecovery>(_request);
 }
 
 bool Recovering::HasEnded() const noexcept
@@ -176,6 +182,7 @@ Encoding::RecoveryState Recovering::State() const noexcept
   {
     state.stage = m_attempt->stage;
     state.trouble = m_attempt->trouble;
+    state.troubleAt = m_attempt->stage == RecoveryStage::Failed ? m_attempt->troubleAt : std::nullopt;
     if (m_attempt->stage == RecoveryStage::AwaitingSignature)
     {
       state.addDevice = m_attempt->addDevice;
@@ -219,6 +226,21 @@ void Recovering::Ask(const Encoding::BackupRequest& _request, OnAnswer&& _onAnsw
   {
     Recover(*recover, std::move(_onAnswer));
   }
+  else if (std::holds_alternative<Encoding::AskStopRecovery>(_request))
+  {
+    // The person does not go on. Nothing was kept before the last step, so forgetting the attempt forgets all of it:
+    // the readers and their permissions go with it, an answer still on its way finds no attempt of its number, and
+    // nobody is looked for at any address. The machine is free again to begin anew, to join or to serve.
+    // One thing stays until the broker starts again, as after an attempt that failed: once the nodes were read, they
+    // are machines this one knows by their keys (NodeHost::KnowAlso). They get nothing by it: only the list of whom it
+    // serves lets a machine store or read here.
+    if (m_attempt)
+    {
+      m_attempt.reset();
+      m_sessions.SetSought(std::nullopt, {});
+    }
+    _onAnswer(Done(State()));
+  }
   else
   {
     // To go on from a backup as it is is asked of the device this machine becomes.
@@ -228,28 +250,199 @@ void Recovering::Ask(const Encoding::BackupRequest& _request, OnAnswer&& _onAnsw
 
 void Recovering::Begin(const Encoding::AskBeginRecovery& _asked, OnAnswer&& _onAnswer) noexcept
 {
-  // A machine that keeps other machines' backups stays that: a device's store is not a node's.
+  // A machine that keeps other machines' backups stays that: a device's store is not a node's. As for a join.
   if (m_node.IsNode())
   {
-    _onAnswer(Refused(Outcome::Rejected, static_cast<std::uint32_t>(Encoding::ServiceDetail::NobodySitsHere)));
+    _onAnswer(Refused(Outcome::Rejected, static_cast<std::uint32_t>(Encoding::ServiceDetail::ServesMachines)));
     return;
   }
-  Attempt attempt;
-  attempt.identity = _asked.identity;
-  attempt.rootKey = _asked.rootKey;
-  attempt.nodes.push_back(_asked.backup);
+  // The same request again asks how it stands. Only one that failed is begun again by it.
+  if (m_attempt && m_attempt->asked == _asked &&
+      (m_attempt->stage == RecoveryStage::FindingNodes || m_attempt->stage == RecoveryStage::AwaitingPermits))
+  {
+    _onAnswer(Done(Encoding::RecoveryBegun{
+      .permits = m_attempt->permits, .rootKeys = m_attempt->permits.empty() ? std::vector<Encoding::KeyGroup>{} : m_attempt->rootKeys}));
+    return;
+  }
+  // The checkpoint is somewhere else, or it says nothing the backup node does not.
+  if (_asked.checkpoint && (_asked.checkpoint->number == _asked.backup.number || _asked.checkpoint->address == _asked.backup.address))
+  {
+    _onAnswer(BadValue());
+    return;
+  }
+  // The one before it, if any, is over: its readers go, and with them every answer still on its way.
+  Attempt& attempt = m_attempt.emplace();
+  attempt.asked = _asked;
+  attempt.serial = ++m_attemptCount;
+  attempt.sought.push_back(_asked.backup);
   if (_asked.checkpoint)
   {
-    attempt.nodes.push_back(*_asked.checkpoint);
+    attempt.sought.push_back(*_asked.checkpoint);
   }
+  _onAnswer(Done(Encoding::RecoveryBegun{.permits = {}, .rootKeys = {}}));
+  Seek();
+}
+
+bool Recovering::IsSeeking(std::uint64_t _serial) const noexcept
+{
+  return m_attempt && m_attempt->serial == _serial && m_attempt->stage == RecoveryStage::FindingNodes;
+}
+
+void Recovering::FailSeeking(Encoding::BackupTrouble _trouble, std::string_view _why) noexcept
+{
+  m_sessions.SetSought(std::nullopt, {});
+  if (m_attempt)
+  {
+    // The backup node is looked for first, so with none found yet it is that one.
+    m_attempt->troubleAt = m_attempt->nodes.empty() ? Encoding::NodeRole::Backup : Encoding::NodeRole::Checkpoint;
+  }
+  Fail(_trouble, _why);
+}
+
+void Recovering::Seek() noexcept
+{
+  if (!m_attempt)
+  {
+    return;
+  }
+  Attempt& attempt = *m_attempt;
+  if (attempt.nodes.size() == attempt.sought.size())
+  {
+    m_sessions.SetSought(std::nullopt, {});
+    WritePermits();
+    return;
+  }
+  // One at a time: whoever answers this dial is taken only if its keys give this number, and otherwise is sent nothing.
+  const Encoding::SoughtNode& sought = attempt.sought[attempt.nodes.size()];
+  m_sessions.SetSought(sought.address, sought.number);
+  const std::uint64_t serial = attempt.serial;
+  const bool isAsked =
+    m_sessions.ReachIntroduced(m_port.MonotonicNanoseconds() + NODE_SEEK_NANOSECONDS,
+                               [this, serial](bool _isReached)
+                               {
+                                 if (!IsSeeking(serial))
+                                 {
+                                   return;
+                                 }
+                                 if (_isReached && m_sessions.SoughtKeys())
+                                 {
+                                   ShowProof(serial);
+                                 }
+                                 else if (m_sessions.WasAnotherSought())
+                                 {
+                                   FailSeeking(BackupTrouble::NotYourNode, "broker: at a storage node's address somebody else answers");
+                                 }
+                                 else
+                                 {
+                                   FailSeeking(BackupTrouble::Unreachable, "broker: a storage node does not answer");
+                                 }
+                               });
+  if (!isAsked)
+  {
+    FailSeeking(BackupTrouble::Unreachable, "broker: a storage node could not be dialled");
+  }
+}
+
+void Recovering::ShowProof(std::uint64_t _serial) noexcept
+{
+  // The number itself is never sent. The proof is of the keys this session is named by at both ends, so the node can
+  // pass it on to nobody, and a node that does not hold the identity learns nothing it can try numbers against but a
+  // hash of 120 bits it does not know.
+  const auto sought = m_sessions.SoughtKeys();
+  if (!m_attempt || !sought)
+  {
+    FailSeeking(BackupTrouble::Unreachable, "broker: the storage node that answered is gone");
+    return;
+  }
+  const Encoding::KeyGroup& keys = *sought;
+  const auto name = Encoding::NameOf(keys);
+  const Encoding::NodeRequest request = Encoding::NodeShowProof{
+    .proof = Encoding::RecoveryProofOf(m_attempt->asked.identity, name.value_or(Crypto::Hash256{}), m_signer.Name())};
+  auto bytes =
+    name && MayLeaveForRestore(request)
+      ? Encoding::WriteNodeRequest(request)
+      : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Contradiction));
+  auto record = bytes ? Encoding::WritePeerRequest(Encoding::PeerBackup{.request = std::move(*bytes)})
+                      : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(bytes.error()));
+  const bool isAsked =
+    record && m_sessions.AskIntroduced(
+                std::move(*record), m_port.MonotonicNanoseconds() + NODE_SEEK_NANOSECONDS,
+                [this, _serial, keys](Session::RequestOutcome _outcome, std::vector<std::uint8_t>&& _bytes)
+                {
+                  if (!IsSeeking(_serial))
+                  {
+                    return;
+                  }
+                  const auto answer =
+                    _outcome == Session::RequestOutcome::Answered
+                      ? Encoding::ReadPeerAnswer(_bytes)
+                      : std::expected<Encoding::PeerAnswer, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
+                  const auto* backup = answer ? std::get_if<Encoding::PeerBackupAnswer>(&*answer) : nullptr;
+                  const auto told =
+                    backup != nullptr
+                      ? Encoding::ReadNodeAnswer(backup->answer)
+                      : std::expected<Encoding::NodeAnswer, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
+                  const auto* named = told ? std::get_if<Encoding::NodeProofAnswer>(&*told) : nullptr;
+                  if (named == nullptr)
+                  {
+                    // A node says nothing to a machine whose proof fits no identity it stores for, as to any stranger.
+                    FailSeeking(BackupTrouble::Refused, "broker: a storage node does not hold the identity of that number");
+                    return;
+                  }
+                  TakeName(keys, *named);
+                });
+  if (!isAsked)
+  {
+    FailSeeking(BackupTrouble::Unreachable, "broker: a storage node could not be asked");
+  }
+}
+
+void Recovering::TakeName(const Encoding::KeyGroup& _keys, const Encoding::NodeProofAnswer& _named) noexcept
+{
+  if (!m_attempt)
+  {
+    return;
+  }
+  const Crypto::Hash256& identity = _named.identity;
+  // The node's word for the name is held against what the person wrote down, here and by nobody else. A node that
+  // names another identity, or two nodes that name two, lead nowhere.
+  Attempt& attempt = *m_attempt;
+  if (Encoding::IdentityNumberOf(identity) != attempt.asked.identity || (!attempt.nodes.empty() && attempt.identity != identity))
+  {
+    FailSeeking(BackupTrouble::NotYourNode, "broker: a storage node names an identity that is not of the number");
+    return;
+  }
+  attempt.identity = identity;
+  const bool isFirst = attempt.nodes.empty();
+  // Nothing here rests on the root keys a node names: they go to whoever holds a signature and has to place it.
+  for (const Encoding::KeyGroup& rootKey : _named.rootKeys)
+  {
+    if (std::ranges::find(attempt.rootKeys, rootKey) == attempt.rootKeys.end() &&
+        attempt.rootKeys.size() < Encoding::RECOVERY_PERMITS_MAX * Encoding::RECOVERY_ROOT_KEYS_MAX)
+    {
+      attempt.rootKeys.push_back(rootKey);
+    }
+  }
+  attempt.nodes.push_back({.keys = _keys,
+                           .address = attempt.sought[attempt.nodes.size()].address,
+                           .role = isFirst ? Encoding::NodeRole::Backup : Encoding::NodeRole::Checkpoint});
+  Seek();
+}
+
+void Recovering::WritePermits() noexcept
+{
+  if (!m_attempt)
+  {
+    return;
+  }
+  Attempt& attempt = *m_attempt;
   const std::uint64_t now = m_clock.NowNanoseconds();
   for (const Encoding::NamedNode& node : attempt.nodes)
   {
     const auto name = Encoding::NameOf(node.keys);
-    const bool isRole = node.role == (&node == &attempt.nodes.front() ? Encoding::NodeRole::Backup : Encoding::NodeRole::Checkpoint);
     auto permit =
-      name && isRole && *name != m_signer.Name()
-        ? Encoding::WriteBackupPermit({.identity = _asked.identity,
+      name && *name != m_signer.Name()
+        ? Encoding::WriteBackupPermit({.identity = attempt.identity,
                                        .node = *name,
                                        .reader = m_signer.Name(),
                                        .issuedAtNanoseconds = now,
@@ -258,19 +451,13 @@ void Recovering::Begin(const Encoding::AskBeginRecovery& _asked, OnAnswer&& _onA
         : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Contradiction));
     if (!permit)
     {
-      _onAnswer(BadValue());
+      attempt.permits.clear();
+      Fail(BackupTrouble::NotYourNode, "broker: no permission can be written for a storage node");
       return;
     }
     attempt.permits.push_back(std::move(*permit));
   }
-  if (attempt.nodes.size() == 2 && attempt.nodes[0].keys == attempt.nodes[1].keys)
-  {
-    _onAnswer(BadValue()); // the checkpoint is somewhere else, or it says nothing the backup node does not
-    return;
-  }
-  // The one before it, if any, is over: its readers go, and with them every answer still on its way.
-  m_attempt.emplace(std::move(attempt));
-  _onAnswer(Done(Encoding::RecoveryBegun{.permits = m_attempt->permits}));
+  attempt.stage = RecoveryStage::AwaitingPermits;
 }
 
 void Recovering::Read(const Encoding::AskReadBackup& _asked, OnAnswer&& _onAnswer) noexcept
@@ -360,10 +547,26 @@ void Recovering::Prepare() noexcept
   Attempt& attempt = *m_attempt;
   // Judged here, by the identity the person named and by nothing a node says.
   SettledLog settled = SettleLog(attempt.identity, attempt.events);
+  // Which root key it is was not asked: it is the one whose signature let the backup node show this log. A record of
+  // signatures names each group that signed, and the first of them that this log knows as a root key is it.
+  attempt.rootKey = {};
+  const auto signatures =
+    attempt.readers.empty()
+      ? std::expected<Encoding::SignatureRecord, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated))
+      : Encoding::ReadSignatureRecord(attempt.readers.front()->Node().permit.signatures);
+  if (signatures)
+  {
+    const auto signer = std::ranges::find_if(signatures->groups, [&settled](const Encoding::GroupSignature& _group)
+                                             { return settled.log->FindRootKey(_group.keyGroup) != nullptr; });
+    if (signer != signatures->groups.end())
+    {
+      attempt.rootKey = signer->keyGroup;
+    }
+  }
   if (!settled.log->Judged().hasInception || settled.log->FindRootKey(attempt.rootKey) == nullptr)
   {
-    Fail(BackupTrouble::Damaged, "The backup was not read: what the storage node holds is not the log of the identity that was "
-                                 "named, or the root key that was named is none of its root keys.");
+    Fail(BackupTrouble::Damaged, "The backup was not read: what the storage node holds is not the log of the identity of that "
+                                 "number, or the key that signed the permission is none of its root keys.");
     return;
   }
   // Its lists come from the log as this machine will keep it, so it rests on nothing that is left out.

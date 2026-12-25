@@ -84,6 +84,8 @@ public:
   std::map<Hash256, Bytes> epochs;                     // the records, by name
   std::map<Hash256, std::vector<Hash256>> epochsOf;    // of each object, in the order they came
   std::map<std::pair<Hash256, Hash256>, Bytes> grants; // by epoch and key group
+  std::size_t grantsToldCount = 0;                     // how often the broker said that it opened one
+  bool refusesGrants = false;                          // says that it is busy, as while it is written anew
   std::vector<Encoding::DropKeyEvents> drops;          // as the broker asked for them, taken or not
   std::size_t commitCount = 0;
   /// What a storage node's store answers, in a test that has one (ADR-082).
@@ -425,6 +427,11 @@ private:
     {
       isBroken = true; // the broker keeps a grant it has opened, of an epoch it has read here
       return Rejected(Encoding::ServiceDetail::NotHere);
+    }
+    ++grantsToldCount;
+    if (refusesGrants)
+    {
+      return {.outcome = PCode::Outcome::Busy, .detail = 0, .results = std::nullopt};
     }
     grants[{grant->head.epoch, grant->reader.keyGroup}] = _asked.grant;
     return Done(Encoding::KeyGrantKept{});

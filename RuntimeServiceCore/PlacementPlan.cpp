@@ -122,7 +122,7 @@ std::optional<AppAsk> PlacementPlan::Next(std::uint64_t _nowNanoseconds) noexcep
     else
     {
       m_step = Step::App;
-      m_loading.emplace(m_binding->app, m_binding->component, nullptr, std::vector<Crypto::Hash256>{}, *m_keys, LoadUntil::Manifest);
+      m_loading.emplace(m_binding->app, m_binding->component, std::vector<PCode::InterfaceShape>{}, *m_keys, LoadUntil::Manifest);
     }
   }
   if (m_step == Step::App && m_binding && m_loading)

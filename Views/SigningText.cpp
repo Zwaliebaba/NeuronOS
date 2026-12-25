@@ -467,6 +467,42 @@ QuestionText TextOfContinuing(const Encoding::RecoveryState& _restore) noexcept
   return text;
 }
 
+QuestionText TextOfOpeningRecoveryKey(const Crypto::Hash256& _rootKey) noexcept
+{
+  return {.title = "Open the recovery key?",
+          .lines = {{.label = "With root key", .text = LongWords(_rootKey)},
+                    {.label = "This means",
+                     .text = "For an hour at most, this device can open everything that was encrypted for your devices, the lost ones "
+                             "too. It keeps the keys of what it opens."},
+                    {.label = "Look twice",
+                     .text = "Do it only at a device that is in your hands. You need it after losing devices, and to lock it for another "
+                             "root key.",
+                     .isWarning = true}},
+          .approveLabel = "Open it",
+          .isSigned = true};
+}
+
+QuestionText TextOfLockingRecoveryKey(const Crypto::Hash256& _rootKey, const ShownWorkspace& _workspace) noexcept
+{
+  QuestionText text{.title = "Lock the recovery key for this root key?",
+                    .lines = {{.label = "Root key", .text = LongWords(_rootKey)},
+                              {.label = "This means", .text = "After you lost every device, this root key can open your work again."}},
+                    .approveLabel = "Lock it",
+                    .isSigned = true};
+  const std::vector<Encoding::ShownLock> locks =
+    _workspace.recoveryKey ? _workspace.recoveryKey->locks : std::vector<Encoding::ShownLock>{};
+  const auto isOwn = [&](const Encoding::ShownLock& _lock) { return !_lock.ofDevice; };
+  if (std::ranges::any_of(locks, [&](const Encoding::ShownLock& _lock) { return isOwn(_lock) && _lock.rootKey == _rootKey; }))
+  {
+    text.lines.push_back({.label = "The lock it has here", .text = "Is replaced by the new one."});
+  }
+  if (std::ranges::any_of(locks, [&](const Encoding::ShownLock& _lock) { return isOwn(_lock) && !_lock.isOfRootKey; }))
+  {
+    text.lines.push_back({.label = "Locks of keys that are no root keys any more", .text = "Are left out from now on."});
+  }
+  return text;
+}
+
 QuestionText TextOfForgetting(const Encoding::AskForgetNode& _request, const ShownWorkspace& _workspace) noexcept
 {
   QuestionText text{.title = "Stop using a storage node?", .lines = {}, .approveLabel = "Stop using it", .isSigned = false};

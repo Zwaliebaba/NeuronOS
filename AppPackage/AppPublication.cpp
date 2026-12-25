@@ -1,6 +1,6 @@
-// RuntimeServiceCore/AppPublication.cpp
+// AppPackage/AppPublication.cpp
 #include "pch.h"
-#include "RuntimeServiceCore/AppPublication.h"
+#include "AppPackage/AppPublication.h"
 #include "Crypto/HashKind.h"
 #include "Crypto/Signature.h"
 #include "Encoding/Keys.h"
@@ -8,7 +8,7 @@
 #include <algorithm>
 #include <utility>
 
-namespace Neuron::RuntimeServiceCore
+namespace Neuron::AppPackage
 {
 
 namespace
@@ -58,7 +58,7 @@ namespace
 }
 
 [[nodiscard]] std::expected<CheckedPublication, PublicationFault> Check(const Encoding::AppPublication& _publication,
-                                                                        std::size_t _chunkCount) noexcept
+                                                                        std::size_t& _outChunkCount) noexcept
 {
   auto manifest = Encoding::ReadAppManifest(_publication.manifest);
   if (!manifest)
@@ -71,7 +71,7 @@ namespace
   }
   if (manifest->publisher && _publication.publisher)
   {
-    if (const auto fault = CheckPublisher(*manifest->publisher, _publication.manifest, *_publication.publisher))
+    if (const auto fault = CheckPublisher(manifest->publisher->keys, _publication.manifest, *_publication.publisher))
     {
       return std::unexpected(*fault);
     }
@@ -98,24 +98,55 @@ namespace
       nextChunk += chunkCount;
     }
   }
-  if (checked.builds.size() != _publication.buildSizes.size() || nextChunk != _chunkCount)
+  if (checked.builds.size() != _publication.buildSizes.size())
   {
     return std::unexpected(PublicationFault::Unreadable);
   }
+  _outChunkCount = nextChunk;
   return checked;
 }
 
 } // namespace
 
-std::expected<CheckedPublication, PublicationFault> ReadPublication(std::span<const std::uint8_t> _content,
-                                                                    std::size_t _chunkCount) noexcept
+std::expected<ReadManifest, PublicationFault> ReadPublication(std::span<const std::uint8_t> _content) noexcept
 {
-  const auto publication = Encoding::ReadAppPublication(_content);
+  auto publication = Encoding::ReadAppPublication(_content);
   if (!publication)
   {
     return std::unexpected(FaultOf(publication.error()));
   }
-  return Check(*publication, _chunkCount);
+  std::size_t chunkCount = 0;
+  auto checked = Check(*publication, chunkCount);
+  if (!checked)
+  {
+    return std::unexpected(checked.error());
+  }
+  return ReadManifest{.publication = std::move(*checked), .manifest = std::move(publication->manifest), .chunkCount = chunkCount};
+}
+
+std::expected<CheckedPublication, PublicationFault> ReadPublication(std::span<const std::uint8_t> _content,
+                                                                    std::size_t _chunkCount) noexcept
+{
+  auto read = ReadPublication(_content);
+  if (!read)
+  {
+    return std::unexpected(read.error());
+  }
+  if (read->chunkCount != _chunkCount)
+  {
+    return std::unexpected(PublicationFault::Unreadable);
+  }
+  return std::move(read->publication);
+}
+
+std::vector<std::span<const std::uint8_t>> PiecesOf(std::span<const std::uint8_t> _build) noexcept
+{
+  std::vector<std::span<const std::uint8_t>> pieces;
+  for (std::size_t offset = 0; offset < _build.size(); offset += Encoding::APP_PIECE_BYTES)
+  {
+    pieces.push_back(_build.subspan(offset, std::min(Encoding::APP_PIECE_BYTES, _build.size() - offset)));
+  }
+  return pieces;
 }
 
 std::expected<std::vector<std::vector<std::uint8_t>>, PublicationFault>
@@ -132,9 +163,8 @@ ComposePublication(const Encoding::AppManifest& _manifest, const std::optional<E
   for (const std::span<const std::uint8_t> build : _builds)
   {
     publication.buildSizes.push_back(build.size());
-    for (std::size_t offset = 0; offset < build.size(); offset += Encoding::APP_PIECE_BYTES)
+    for (const std::span<const std::uint8_t> piece : PiecesOf(build))
     {
-      const std::span<const std::uint8_t> piece = build.subspan(offset, std::min(build.size() - offset, Encoding::APP_PIECE_BYTES));
       contents.emplace_back(piece.begin(), piece.end());
     }
   }
@@ -143,7 +173,8 @@ ComposePublication(const Encoding::AppManifest& _manifest, const std::optional<E
   {
     return std::unexpected(PublicationFault::Unreadable);
   }
-  const auto checked = Check(publication, contents.size());
+  std::size_t chunkCount = 0;
+  const auto checked = Check(publication, chunkCount);
   if (!checked)
   {
     return std::unexpected(checked.error());
@@ -159,4 +190,4 @@ ComposePublication(const Encoding::AppManifest& _manifest, const std::optional<E
   return contents;
 }
 
-} // namespace Neuron::RuntimeServiceCore
+} // namespace Neuron::AppPackage

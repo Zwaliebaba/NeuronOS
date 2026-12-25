@@ -20,6 +20,7 @@
 #include "Crypto/Hash256.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/Keys.h"
+#include "Encoding/RecoveryNumbers.h"
 #include "Encoding/SessionCertificate.h"
 #include "Encoding/StandingCertificate.h"
 #include "Encoding/WorkingKeyCertificate.h"
@@ -122,6 +123,16 @@ public:
   /// What an answer to that dial was refused for, if any was since the asking began.
   [[nodiscard]] NodeRefusal IntroductionRefusal() const noexcept;
 
+  /// Whether this machine, which has no identity, looks for a storage node of which the person typed the number
+  /// (ADR-131; Encoding/RecoveryNumbers.h). While it does, whoever answers the one dial that asks for the introduced
+  /// peer is that peer, with the name of all zeros, if it holds the keys it shows and they give that number. Anybody
+  /// else there is no peer, and is sent nothing. Setting it, either way, forgets who answered before.
+  void SetSeeking(const std::optional<Encoding::NodeNumber>& _number) noexcept;
+  /// The keys of whoever answered that dial and fits the number, or none before that.
+  [[nodiscard]] const std::optional<Encoding::KeyGroup>& SoughtKeys() const noexcept;
+  /// Somebody answered that dial whose keys do not give the number: it is not the person's node.
+  [[nodiscard]] bool WasAnotherSought() const noexcept;
+
   [[nodiscard]] std::shared_ptr<const Session::OwnSessionKey> OwnKey() noexcept override;
   /// Goes by the log or the keys this machine was told, the clock and the proof alone. It does not ask that everything the
   /// working key's certificate cites is here, and keeps nothing of what it was shown: the key events and the certificate
@@ -172,6 +183,10 @@ private:
   bool m_isIntroducing = false;
   std::optional<Crypto::Hash256> m_introducedKeys; // whoever first answered the dial of the introduction
   NodeRefusal m_nodeRefusal = NodeRefusal::None;
+  std::optional<Encoding::NodeNumber> m_seeking; // the number of the node this machine looks for
+  std::optional<Encoding::KeyGroup> m_soughtKeys;
+  Crypto::Hash256 m_soughtName{}; // of those keys
+  bool m_wasAnotherSought = false;
   std::shared_ptr<const Session::OwnSessionKey> m_key;
   std::uint64_t m_madeNanoseconds = 0;     // by the monotonic clock
   std::uint64_t m_issuedAtNanoseconds = 0; // by the machine's time

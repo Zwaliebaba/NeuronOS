@@ -89,6 +89,8 @@
       <PrecompiledHeader>Use</PrecompiledHeader>
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
       <FloatingPointModel>Precise</FloatingPointModel>
+      <!-- Without Edit and Continue, so that SecurityKey.exe can be linked whole: see its project file. -->
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <PreprocessorDefinitions>_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(SolutionDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -152,6 +154,9 @@
     </ClCompile>
     <ClCompile Include="ByteReader.cpp" />
     <ClCompile Include="ByteWriter.cpp" />
+    <ClCompile Include="CommandLine.cpp" />
+    <ClCompile Include="DigitGroups.cpp" />
+    <ClCompile Include="PlainText.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
@@ -160,6 +165,9 @@
     <ClInclude Include="CheckedMath.h" />
     <ClInclude Include="LittleEndian.h" />
     <ClInclude Include="Machine.h" />
+    <ClInclude Include="CommandLine.h" />
+    <ClInclude Include="DigitGroups.h" />
+    <ClInclude Include="PlainText.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

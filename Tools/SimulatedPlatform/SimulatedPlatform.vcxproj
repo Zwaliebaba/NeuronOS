@@ -168,6 +168,7 @@
     <ClInclude Include="SimulatedClock.h" />
     <ClInclude Include="SimulatedNetwork.h" />
     <ClInclude Include="SimulatedPort.h" />
+    <ClInclude Include="SimulatedSecurityKey.h" />
     <ClInclude Include="SimulatedStore.h" />
     <ClInclude Include="SimulatedWindow.h" />
     <ClInclude Include="Simulation.h" />
