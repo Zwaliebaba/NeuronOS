@@ -19,6 +19,7 @@
 #include "BrokerCore/CallReceiving.h"
 #include "BrokerCore/CallSending.h"
 #include "BrokerCore/EpochKeys.h"
+#include "BrokerCore/IdentityDesk.h"
 #include "BrokerCore/IdentityReader.h"
 #include "BrokerCore/Joining.h"
 #include "Encoding/LockDesk.h"
@@ -124,6 +125,8 @@ private:
     IdentityView view; // told to nobody: the runtime of a locked device is asked nothing
     ServingParts parts;
     StoreQuestions storeQuestions;
+    IdentityDesk desk;        // of which a locked device serves one ask: an event that a root key signed is handed in
+    LiftCarrier lifts;        // which only receives here: what a device tells is taken as if it were handed in at the desk
     bool hasSaidNews = false; // that it is suspended or removed, which it was told while locked
   };
 
@@ -138,6 +141,9 @@ private:
   /// Serves what the person asks at the desk where the device is unlocked (ADR-144), which is served in every state.
   /// False, and nothing was answered, where the request is for another desk.
   [[nodiscard]] bool ServeLockDesk(Ipc::IncomingCallId _call, std::span<const std::uint8_t> _ownerRequest) noexcept;
+  /// A key event with its signatures, handed in at a locked device that reads its log. False when it is not that.
+  [[nodiscard]] bool ServeLockedIdentityDesk(Ipc::IncomingCallId _call, std::span<const std::uint8_t> _ownerRequest) noexcept;
+  void AnswerOwner(Ipc::IncomingCallId _call, const Encoding::OwnerAnswer& _answer) noexcept;
   [[nodiscard]] Encoding::LockStateShown LockState() const noexcept;
   [[nodiscard]] Platform::NextTurn EndTurn() noexcept;
   void TakeCalls() noexcept;

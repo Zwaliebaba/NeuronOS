@@ -628,6 +628,71 @@ public:
                    answer.detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::DeviceLocked));
   }
 
+  [[nodiscard]] static Encoding::OwnerAnswer AskIdentityDesk(Scene& _scene, const Encoding::IdentityRequest& _request)
+  {
+    const auto answer =
+      _scene.machine.Ask(0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest(
+                              {.desk = Encoding::OwnerDesk::Identity, .body = *Encoding::WriteIdentityRequest(_request)})});
+    Assert::IsTrue(answer.outcome == Outcome::Done, L"the identity's desk did not answer");
+    return *Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer);
+  }
+
+  TEST_METHOD(AnEventThatARootKeySignedIsHandedInAtALockedDevice)
+  {
+    // A lift is what lets a suspended device work again, and it is checked by the log alone. So a locked device that
+    // reads its log takes one at its screen, and has its store keep it (ADR-144). Here the event is a removal, which
+    // is taken the same way.
+    Scene scene;
+    StartLocked(scene);
+    const Hash256 center = scene.house.devices[CENTER].name;
+    const auto locked = static_cast<std::uint32_t>(Encoding::ServiceDetail::DeviceLocked);
+    Assert::IsTrue(AskLockDesk(scene, Unlocking(SecretOfTheTest())).outcome == Outcome::Done);
+    const Encoding::AskPrepare wish{.rootKey = scene.house.rootKeys[0].Name(),
+                                    .wish = Encoding::RemoveWish{.device = center, .isInherited = false, .keeps = {}}};
+    const Encoding::OwnerAnswer prepared = AskIdentityDesk(scene, wish);
+    Assert::IsTrue(prepared.outcome == Outcome::Done);
+    const auto removal = std::get<Encoding::EventPrepared>(*Encoding::ReadIdentityResult(prepared.body));
+    const Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, removal.event);
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.Store().brokerValues.contains(Encoding::KEPT_STANDING_KEYS); }));
+    scene.machine.CutPower();
+    scene.machine.Start();
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("It receives from your other devices"); }));
+    RequireLocked(scene);
+
+    // Nothing else of that desk is served: each of the others says or signs something of this device.
+    for (const Encoding::IdentityRequest& asked : {Encoding::IdentityRequest{wish}, Encoding::IdentityRequest{Encoding::AskSuspend{center}},
+                                                   Encoding::IdentityRequest{Encoding::AskDevices{}}})
+    {
+      const Encoding::OwnerAnswer answer = AskIdentityDesk(scene, asked);
+      Assert::IsTrue(answer.outcome == Outcome::Rejected && answer.detail == locked && answer.body.empty());
+    }
+    // An event that no root key signed is refused as at any device, and nothing is kept.
+    const auto commitCount = [&scene] { return scene.Store().events.size(); };
+    const std::size_t before = commitCount();
+    const Encoding::OwnerAnswer forged =
+      AskIdentityDesk(scene, Encoding::AskSubmit{{.record = removal.event, .signatures = scene.house.rootKeys[1].Sign(Filled(0x77))}});
+    Assert::IsTrue(forged.outcome == Outcome::Rejected);
+    Assert::AreEqual(before, commitCount());
+
+    const Encoding::OwnerAnswer submitted =
+      AskIdentityDesk(scene, Encoding::AskSubmit{{.record = removal.event, .signatures = scene.house.rootKeys[0].Sign(name)}});
+    Assert::IsTrue(submitted.outcome == Outcome::Done, L"a locked device did not take an event that a root key signed");
+    const auto taken = std::get<Encoding::EventSubmitted>(*Encoding::ReadIdentityResult(submitted.body));
+    Assert::IsTrue(taken.verdict == Encoding::RecordVerdict::Taken && taken.counts);
+    Assert::IsTrue(commitCount() > before, L"the store was not handed the event");
+    RequireLocked(scene);
+    Assert::IsFalse(scene.machine.At(0).exitStatus.has_value());
+
+    // Unlocked, it reads its log from the store, and the event is in it.
+    Assert::IsTrue(AskLockDesk(scene, Unlocking(SecretOfTheTest())).outcome == Outcome::Done);
+    const Encoding::OwnerAnswer known = AskIdentityDesk(scene, Encoding::AskDevices{});
+    Assert::IsTrue(known.outcome == Outcome::Done);
+    const auto devices = std::get<Encoding::DevicesKnown>(*Encoding::ReadIdentityResult(known.body));
+    const bool isRemoved = std::ranges::any_of(devices.devices, [&center](const Encoding::KnownDevice& _device)
+                                               { return _device.device == center && _device.isRemoved; });
+    Assert::IsTrue(isRemoved, L"what was handed in while locked was not there after the unlocking");
+  }
+
   TEST_METHOD(ALockedDeviceStopsWhenItIsAsked)
   {
     Scene scene;
@@ -709,8 +774,20 @@ public:
     Assert::AreEqual(std::size_t{1}, scene.Left().size());
     // A call is never sent to it: it has no working key to answer a device's session with.
     const auto call = scene.machine.Ask(0, scene.Send());
-    Assert::IsTrue(call.outcome != Outcome::Done, L"a call was sent to a locked device");
+    Assert::IsTrue(call.outcome == Outcome::Unreachable, L"a call was sent to a locked device");
+    Assert::AreEqual(static_cast<std::uint32_t>(Encoding::ServiceDetail::DeviceLocked), call.detail,
+                     L"the caller was not told that the device is locked");
     Assert::AreEqual(std::size_t{1}, scene.Left().size());
+    // Whoever waits for the device is told the same, and nobody plans work on it.
+    const auto awaited = scene.machine.Ask(0, Encoding::AwaitDevice{center}, 5 * SECOND);
+    Assert::IsTrue(awaited.outcome == Outcome::Unreachable &&
+                   awaited.detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::DeviceLocked));
+    const auto hosts = scene.machine.Ask(0, Encoding::FindHosts{scene.house.counter});
+    Assert::IsTrue(hosts.outcome == Outcome::Done);
+    for (const Encoding::HostCandidate& host : ResultOf<Encoding::HostsFound>(hosts).hosts)
+    {
+      Assert::IsTrue(host.isThisDevice || !host.isReachable, L"a locked device was offered as a place to run work");
+    }
   }
 
   TEST_METHOD(NobodyIsHereAsADeviceAndAsTheSameDeviceLocked)

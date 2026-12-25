@@ -323,6 +323,65 @@ public:
     Assert::IsTrue(own.outcome == PCode::Outcome::Done);
   }
 
+  // A locked device's store is handed nothing of what the device is told. So when a round of sync brings the store the
+  // same event later, or one that rests on it, the broker has to judge it by what the store holds. What it calls taken
+  // is kept, and a log that is kept with a gap or without a signature that holds can't be read at the next start.
+  TEST_METHOD(ReviewWhatALockedDeviceWasToldDoesNotStandForWhatItsStoreHolds)
+  {
+    Household house;
+    Machine machine(house, {EDGE}, true);
+    StoreStandIn& edge = machine.At(0).store;
+    PutUnderLock(edge, SecretOfTheTest());
+    const auto unlock = [&machine]
+    {
+      const Secret secret = SecretOfTheTest();
+      const auto answer = machine.Ask(0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest(
+                                           {.desk = Encoding::OwnerDesk::Lock,
+                                            .body = *Encoding::WriteLockRequest(Encoding::AskUnlock{
+                                              .kind = Encoding::DeviceLockKind::StandIn, .secret = {secret.begin(), secret.end()}})})});
+      return Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer)->outcome == PCode::Outcome::Done;
+    };
+    machine.Start();
+    Assert::IsTrue(machine.RunUntil([&machine] { return machine.HasSaid("this machine is locked"); }));
+    Assert::IsTrue(unlock());
+    Assert::IsTrue(machine.RunUntil([&edge] { return edge.brokerValues.contains(Encoding::KEPT_STANDING_KEYS); }));
+    machine.CutPower();
+    machine.Start();
+    Assert::IsTrue(machine.RunUntil([&machine] { return machine.HasSaid("It receives from your other devices"); }));
+
+    // The laptop, which somebody has taken over, tells the locked edge one event that a root key signed.
+    const SignedRecord first = house.RootEvent(
+      Encoding::RemoveDevice{.device = house.devices[CENTER].name, .cut = house.chains[CENTER].end, .heir = {}, .keeps = {}});
+    house.Show(first);
+    const SignedRecord second = house.RootEvent(
+      Encoding::NameHeir{.removedDevice = house.devices[CENTER].name, .heir = {.device = house.devices[LAPTOP].name, .start = {}}});
+    Assert::IsTrue(std::ranges::find(Encoding::ReadKeyEvent(second.record)->restsOn, NameOf(first)) !=
+                   Encoding::ReadKeyEvent(second.record)->restsOn.end());
+    Held(machine.around.stranger).alsoPeers = {PeerName{.kind = PeerKind::Locked, .name = house.devices[EDGE].name}};
+    const auto told = machine.AskAsStranger(0, *Encoding::WritePeerRequest(Encoding::PeerKeyEvents{{first}}),
+                                            PeerName{.kind = PeerKind::Locked, .name = house.devices[EDGE].name});
+    Assert::IsTrue(told.outcome == Session::RequestOutcome::Answered, L"the locked device took nothing");
+
+    // Then its round of sync gives the edge's store the next event and leaves out the first, which it lacks.
+    const auto verdictOf = [&machine](const SignedRecord& _event)
+    { return ResultOf<Encoding::KeyEventsTaken>(machine.AskAsStore(0, Encoding::TakeKeyEvents{{_event}})).verdicts.at(0); };
+    const bool isGapTaken = verdictOf(second) == Encoding::RecordVerdict::Taken;
+    // Or the first with a signature that is another event's.
+    const SignedRecord unsignedFirst{.record = first.record, .signatures = second.signatures};
+    const bool isUnsignedTaken = verdictOf(unsignedFirst) == Encoding::RecordVerdict::Taken;
+    // The store keeps what was called taken, and the device is unlocked.
+    if (isGapTaken)
+    {
+      edge.events.push_back(second);
+    }
+    Assert::IsTrue(unlock());
+    static_cast<void>(machine.RunUntil([] { return false; }, 10 * SECOND));
+    Assert::IsFalse(machine.At(0).exitStatus.has_value(), L"the device can't be started any more");
+    const bool isFirstHeld = std::ranges::find(edge.events, first) != edge.events.end();
+    Assert::IsTrue(isFirstHeld || !isGapTaken, L"an event was taken that rests on one the store lacks");
+    Assert::IsTrue(isFirstHeld || !isUnsignedTaken, L"an event was taken under a signature that does not hold");
+  }
+
   TEST_METHOD(ASuspensionOfAnotherDeviceOrOneThatNobodySignedIsPassedOver)
   {
     Household house;
@@ -332,19 +391,21 @@ public:
     const Hash256 self = house.devices[EDGE].name;
 
     // Of the laptop: it is nothing a device takes this way, however well it is signed.
-    BrokerCore::TakeOwnSuspension(*edge.identity, {.certificate = signedCertificate, .suspension = house.Suspension(CENTER, LAPTOP, {})});
+    static_cast<void>(BrokerCore::TakeOwnSuspension(
+      *edge.identity, {.certificate = signedCertificate, .suspension = house.Suspension(CENTER, LAPTOP, {})}));
     Assert::IsTrue(edge.identity->log.IsAccepted(house.devices[LAPTOP].name));
     // Of itself, with a signature that is another event's.
     SignedRecord forged = house.Suspension(CENTER, EDGE, {});
     forged.signatures = house.Suspension(CENTER, LAPTOP, {}).signatures;
-    BrokerCore::TakeOwnSuspension(*edge.identity, {.certificate = signedCertificate, .suspension = forged});
+    static_cast<void>(BrokerCore::TakeOwnSuspension(*edge.identity, {.certificate = signedCertificate, .suspension = forged}));
     Assert::IsTrue(edge.identity->log.IsAccepted(self));
     Assert::IsTrue(edge.identity->log.NewsOf(self).empty());
     // A root-signed event in its place is no suspension.
-    BrokerCore::TakeOwnSuspension(*edge.identity, {.certificate = signedCertificate, .suspension = house.events.back()});
+    static_cast<void>(BrokerCore::TakeOwnSuspension(*edge.identity, {.certificate = signedCertificate, .suspension = house.events.back()}));
     Assert::IsTrue(edge.identity->log.IsAccepted(self));
     // And the real one.
-    BrokerCore::TakeOwnSuspension(*edge.identity, {.certificate = signedCertificate, .suspension = house.Suspension(CENTER, EDGE, {})});
+    static_cast<void>(
+      BrokerCore::TakeOwnSuspension(*edge.identity, {.certificate = signedCertificate, .suspension = house.Suspension(CENTER, EDGE, {})}));
     Assert::IsFalse(edge.identity->log.IsAccepted(self));
     Assert::AreEqual(std::size_t{1}, edge.identity->log.NewsOf(self).size());
   }

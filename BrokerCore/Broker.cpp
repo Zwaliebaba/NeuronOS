@@ -193,7 +193,19 @@ Broker::LockedService::LockedService(Platform::Port& _port, Neighbor& _store, Ne
           .sessions = sessions,
           .watch = watch,
           .view = view},
-    storeQuestions(parts)
+    storeQuestions(parts),
+    desk(parts),
+    lifts(parts,
+          [this](Encoding::SignedRecord&& _event, LiftCarrier::OnDone&& _onDone)
+          {
+            auto body = Encoding::WriteIdentityRequest(Encoding::IdentityRequest{Encoding::AskSubmit{std::move(_event)}});
+            if (!body)
+            {
+              _onDone();
+              return;
+            }
+            desk.ServeLocked(*body, [onDone = std::move(_onDone)](Encoding::OwnerAnswer&&) { onDone(); });
+          })
 {
   StateHeirs(parts); // the store is told which device it is on, as at any start
   sessions.LoadAddresses(_addresses);
@@ -215,17 +227,19 @@ void Broker::LockedService::OnRequest(Session::RequestArrived&& _request) noexce
     }
   };
   // A device that holds this one's suspension or removal tells it so (ADR-144): key events that a root key signed, and
-  // a suspension with its certificate. The log in memory judges them, and the store is handed nothing: a locked device
-  // commits nothing. They are shown again whenever this device comes to one that holds them.
+  // a suspension with its certificate. The log judges them, and the store keeps what the log then holds, which takes
+  // no place on this device's chain. Only the suspension itself stays in memory, and is shown again whenever this
+  // device comes to one that holds it.
   if (auto* events = isOfADevice ? std::get_if<Encoding::PeerKeyEvents>(&*request) : nullptr)
   {
-    static_cast<void>(identity->log.TakeEvents(events->events));
-    answer(Encoding::PeerKeyEventsTaken{});
+    // As those a person hands in (finding 29): one by one, no suspension and no inception, and each kept by the store
+    // before the next is judged and before the answer goes.
+    lifts.Receive(std::move(*events), [answer] { answer(Encoding::PeerKeyEventsTaken{}); });
     return;
   }
   if (const auto* told = isOfADevice ? std::get_if<Encoding::PeerSuspension>(&*request) : nullptr)
   {
-    TakeOwnSuspension(*identity, *told);
+    TakeOwnSuspension(parts, *told);
     answer(Encoding::PeerSuspensionTaken{});
     return;
   }
@@ -314,7 +328,7 @@ void Broker::Service::OnRequest(Session::RequestArrived&& _request) noexcept
     // a device that has not heard, whose work is held by the cut either way (BrokerCore/OwnNews.h).
     if (parts.keepsStandingKey)
     {
-      TakeOwnSuspension(parts.identity, *told);
+      TakeOwnSuspension(parts, *told);
     }
     answer(Encoding::PeerSuspensionTaken{});
     return;
@@ -653,7 +667,10 @@ void Broker::TakeLockedCall(Neighbor& _neighbor, Ipc::CallArrived&& _call) noexc
   {
     auto request = Encoding::ReadRuntimeToBroker(_call.record);
     const auto* asked = request ? std::get_if<Encoding::OwnerAsks>(&*request) : nullptr;
-    const bool isServed = asked != nullptr && ServeLockDesk(_call.call, asked->request);
+    // Beside its own desk, a locked device that reads its log takes an event that a root key signed (ADR-144): a
+    // lift, which is what lets a suspended device work again, needs no key of the device to be checked.
+    const bool isServed =
+      asked != nullptr && (ServeLockDesk(_call.call, asked->request) || ServeLockedIdentityDesk(_call.call, asked->request));
     // The request may have held the secret of a way in (AGENTS.md R15).
     if (auto* owner = request ? std::get_if<Encoding::OwnerAsks>(&*request) : nullptr)
     {
@@ -747,14 +764,32 @@ bool Broker::ServeLockDesk(Ipc::IncomingCallId _call, std::span<const std::uint8
       answer = {.outcome = PCode::Outcome::Done, .detail = 0, .body = std::move(*body)};
     }
   }
+  AnswerOwner(_call, answer);
+  return true;
+}
+
+bool Broker::ServeLockedIdentityDesk(Ipc::IncomingCallId _call, std::span<const std::uint8_t> _ownerRequest) noexcept
+{
+  auto owner = Encoding::ReadOwnerRequest(_ownerRequest);
+  if (!owner || owner->desk != Encoding::OwnerDesk::Identity || !m_lockedService)
+  {
+    return false;
+  }
+  // The answer may come after the unlocking, from the part that served while locked, which stays until the broker
+  // ends. The broker outlives both.
+  m_lockedService->desk.ServeLocked(owner->body, [this, _call](Encoding::OwnerAnswer&& _answer) { AnswerOwner(_call, _answer); });
+  return true;
+}
+
+void Broker::AnswerOwner(Ipc::IncomingCallId _call, const Encoding::OwnerAnswer& _answer) noexcept
+{
   Encoding::RuntimeToBrokerAnswer answered{
     .outcome = PCode::Outcome::Rejected, .detail = DetailOf(PCode::Detail::ResultTooLarge), .results = {}};
-  if (auto bytes = Encoding::WriteOwnerAnswer(answer))
+  if (auto bytes = Encoding::WriteOwnerAnswer(_answer))
   {
     answered = {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::OwnerAnswered{std::move(*bytes)}};
   }
   Answer(*m_runtime, _call, answered);
-  return true;
 }
 
 Platform::NextTurn Broker::EndTurn() noexcept
@@ -782,6 +817,12 @@ Platform::NextTurn Broker::EndTurn() noexcept
     }
     m_lockedService->watch.Turn();
     m_lockedService->committer.Turn();
+    if (m_lockedService->committer.IsLost() && !m_store->IsClosed())
+    {
+      // An event that was handed in is acted on and may not be kept. It starts again, locked, with what the store holds.
+      Say("The identity broker stops: it does not know what became of its last commit, and starts again from the store.");
+      m_exitStatus = EXIT_LOST;
+    }
     if (!m_lockedService->hasSaidNews && !m_lockedService->identity->log.NewsOf(m_lockedService->identity->Self()).empty())
     {
       m_lockedService->hasSaidNews = true;

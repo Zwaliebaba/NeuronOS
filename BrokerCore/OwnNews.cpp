@@ -31,7 +31,7 @@ template <class Result> [[nodiscard]] std::optional<Result> ResultOf(CallResult&
 
 } // namespace
 
-void TakeOwnSuspension(LocalIdentity& _identity, const Encoding::PeerSuspension& _told) noexcept
+Encoding::Credentials TakeOwnSuspension(LocalIdentity& _identity, const Encoding::PeerSuspension& _told) noexcept
 {
   // Read before any signature is checked, only to see whether it is about this device: nothing else is done with what
   // was read here, and the log reads it again after the signature held.
@@ -39,12 +39,33 @@ void TakeOwnSuspension(LocalIdentity& _identity, const Encoding::PeerSuspension&
   const auto* suspension = event ? std::get_if<Encoding::SuspendDevice>(&event->body) : nullptr;
   if (suspension == nullptr || suspension->device != _identity.Self())
   {
-    return;
+    return {};
   }
-  // The certificate first: the suspension's signature is checked with the working key it names. What the log makes of
-  // either is its own to say, and shows in whether this device counts as suspended after.
-  static_cast<void>(_identity.log.TakeCertificate(_told.certificate.record, _told.certificate.signatures));
+  // The certificate first: the suspension's signature is checked with the working key it names. It goes the way of
+  // every credential, through the book, so that the store keeps what the log holds from now on (finding 30): the log
+  // says "taken" for a certificate it holds whatever signature comes with it later, and a store that then kept one
+  // with a bad signature would lose, at the next start, everything signed under it. What the log makes of either
+  // record is its own to say, and shows in whether this device counts as suspended after.
+  Encoding::Credentials certificate;
+  certificate.items.push_back({.kind = Encoding::CredentialKind::WorkingKeyCertificate,
+                               .item = _told.certificate.record,
+                               .signatures = _told.certificate.signatures});
+  CredentialBook::Taken taken = _identity.credentials.Take(certificate);
+  // The suspension alone stays in memory: it is an item of its signer's chain, which only sync brings with its place.
+  // Should the store be given it with a signature that is no good, the reader gives it up at the next start, and it
+  // is about this device alone.
   static_cast<void>(_identity.log.TakeEvents(std::span<const Encoding::SignedRecord>(&_told.suspension, 1)));
+  return std::move(taken.added);
+}
+
+void TakeOwnSuspension(ServingParts& _parts, const Encoding::PeerSuspension& _told) noexcept
+{
+  const std::uint64_t before = _parts.identity.log.Revision();
+  KeepCredentials(_parts, TakeOwnSuspension(_parts.identity, _told));
+  if (_parts.identity.log.Revision() != before)
+  {
+    OnKeyLogChanged(_parts); // the view, the sessions and the store's heirs follow the log (finding 31)
+  }
 }
 
 OwnNews::OwnNews(ServingParts& _parts) noexcept

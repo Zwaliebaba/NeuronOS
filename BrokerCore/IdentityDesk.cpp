@@ -123,6 +123,20 @@ void IdentityDesk::Serve(std::span<const std::uint8_t> _body, std::uint64_t /*_d
   }
 }
 
+void IdentityDesk::ServeLocked(std::span<const std::uint8_t> _body, OnAnswer&& _onAnswer) noexcept
+{
+  auto request = Encoding::ReadIdentityRequest(_body);
+  auto* submit = request ? std::get_if<Encoding::AskSubmit>(&*request) : nullptr;
+  if (submit == nullptr)
+  {
+    // Preparing an event says what this device has seen, a suspension is signed by it, and the list of devices is for
+    // whoever unlocked it.
+    _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::DeviceLocked)));
+    return;
+  }
+  Submit(std::move(*submit), std::move(_onAnswer));
+}
+
 // ── An event for a root key to sign ──
 
 void IdentityDesk::Prepare(const Encoding::AskPrepare& _asked, OnAnswer&& _onAnswer) noexcept

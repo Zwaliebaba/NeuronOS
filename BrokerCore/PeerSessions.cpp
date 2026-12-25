@@ -611,6 +611,11 @@ void PeerSessions::Tell(Session::SessionEvent&& _event) noexcept
   const auto note = [this](const Session::PeerName& _device, bool _isThere)
   {
     NoteDevice(_device, _isThere);
+    if (_isThere && _device.kind == Session::PeerKind::Locked)
+    {
+      // Here locked, it is not here as a device, whatever was heard of it before: nobody plans work on it (ADR-144).
+      m_there.erase({.kind = Session::PeerKind::Device, .name = _device.name});
+    }
     if (_isThere)
     {
       m_there.insert(_device);

@@ -152,6 +152,11 @@ public:
   [[nodiscard]] std::optional<Session::PeerName> OwnerOf(Session::HandshakeRole /*_role*/, const Crypto::SessionPublicKey& /*_sessionKey*/,
                                                          std::span<const std::uint8_t> _proof) noexcept override
   {
+    if (const auto locked = Encoding::ReadLockedSessionProof(_proof))
+    {
+      const auto shown = Encoding::ReadLockedSessionCertificate(locked->sessionCertificate);
+      return shown ? std::optional(Session::PeerName{.kind = Session::PeerKind::Locked, .name = shown->device}) : std::nullopt;
+    }
     const auto proof = Encoding::ReadSessionProof(_proof);
     if (proof && proof->workingKeyCertificate.empty())
     {

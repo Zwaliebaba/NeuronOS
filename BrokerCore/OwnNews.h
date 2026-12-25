@@ -33,7 +33,9 @@ namespace Neuron::BrokerCore
 
 /// A suspension that a device of yours sent. One of this device itself is shown to the log in memory, with the
 /// certificate it was signed under, and the log checks it as it checks every suspension. Any other is passed over.
-void TakeOwnSuspension(LocalIdentity& _identity, const Encoding::PeerSuspension& _told) noexcept;
+void TakeOwnSuspension(ServingParts& _parts, const Encoding::PeerSuspension& _told) noexcept;
+/// The same without the store: what the book took of the certificate and did not hold before, which has to be kept.
+[[nodiscard]] Encoding::Credentials TakeOwnSuspension(LocalIdentity& _identity, const Encoding::PeerSuspension& _told) noexcept;
 
 class OwnNews
 {

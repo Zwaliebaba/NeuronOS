@@ -33,6 +33,20 @@ void CallSending::End(const Sending& _sending, PCode::Outcome _outcome, std::uin
   Say(_sending, {.outcome = _outcome, .detail = _detail, .results = {}});
 }
 
+void CallSending::EndNotSent(const Sending& _sending) noexcept
+{
+  const Crypto::Hash256& receiver = _sending.asked.receiver;
+  if (m_parts.sessions.IsLockedThere(receiver))
+  {
+    // A call to a locked device is never sent (ADR-144): it has no key to answer a device's session with. The caller
+    // is told that the device is locked, which is not the same as gone.
+    End(_sending, PCode::Outcome::Unreachable, DetailOf(Encoding::ServiceDetail::DeviceLocked));
+    return;
+  }
+  // Away, and not tried again yet (ADR-140), or no room for one more request.
+  End(_sending, m_parts.sessions.IsAway(receiver) ? PCode::Outcome::Unreachable : PCode::Outcome::Busy);
+}
+
 std::optional<std::expected<void, std::uint32_t>> CallSending::Judge(const Encoding::SendCall& _asked, bool _isLast) noexcept
 {
   const LocalIdentity& identity = m_parts.identity;
@@ -384,6 +398,11 @@ void CallSending::Dispatch(const std::shared_ptr<Sending>& _sending) noexcept
     CommitAndSend(_sending);
     return;
   }
+  if (m_parts.sessions.IsLockedThere(_sending->asked.receiver))
+  {
+    EndNotSent(*_sending); // it is there, locked, and serves no call: nobody waits out the deadline to learn that
+    return;
+  }
   // Whether the receiver is there comes first, so that no number is spent on a call that can't leave.
   const bool isAsked = m_parts.sessions.Reach(_sending->asked.receiver, _sending->deadlineNanoseconds,
                                               [this, _sending](bool _isReached)
@@ -391,6 +410,10 @@ void CallSending::Dispatch(const std::shared_ptr<Sending>& _sending) noexcept
                                                 if (_isReached)
                                                 {
                                                   CommitAndSend(_sending);
+                                                }
+                                                else if (m_parts.sessions.IsLockedThere(_sending->asked.receiver))
+                                                {
+                                                  EndNotSent(*_sending); // it came meanwhile, locked
                                                 }
                                                 else
                                                 {
@@ -400,7 +423,7 @@ void CallSending::Dispatch(const std::shared_ptr<Sending>& _sending) noexcept
   if (!isAsked)
   {
     // Away, and not tried again yet (ADR-140), or no room for one more request.
-    End(*_sending, m_parts.sessions.IsAway(_sending->asked.receiver) ? PCode::Outcome::Unreachable : PCode::Outcome::Busy);
+    EndNotSent(*_sending);
   }
 }
 
@@ -532,7 +555,7 @@ void CallSending::Send(const std::shared_ptr<Sending>& _sending) noexcept
   if (!isAsked)
   {
     // A number that was given stays given. The runtime sends the intent again as a retry, or lets it go.
-    End(*_sending, m_parts.sessions.IsAway(_sending->asked.receiver) ? PCode::Outcome::Unreachable : PCode::Outcome::Busy);
+    EndNotSent(*_sending);
   }
 }
 

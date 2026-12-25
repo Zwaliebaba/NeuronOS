@@ -490,8 +490,17 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   its keys. A test runs two brokers through it, both ways, and one hands the broker forged standing keys.
   When the lock is opened, the part that served while locked gets no turn any more and its standing secret is wiped,
   and it stays in memory until the broker ends: the store may still answer what it asked (finding 28).
-  **Still to come here**: a call for a locked device is not yet answered with detail 86 to its caller, placement is
-  not told which devices are locked, and a root-signed key event can't be handed in at a locked device's desk.
+- **A device that is here locked is nowhere to send work.** A call for it ends at once as unreachable with detail 86,
+  and so does a wait for it (`AwaitDevice`): nobody waits out a deadline to learn that somebody has to unlock it
+  first. While it is here locked it does not count as reachable, whatever was heard of it before, so placement
+  ranks it as a device that is away. **Not yet**: the workspace does not show such a device as locked, which needs a
+  field in what the broker says of your machines and comes with the lock page.
+- **An event that a root key signed can be handed in at a locked device**, where that device reads its log, which
+  is after it was unlocked once. Of the identity's desk it serves that one ask (`IdentityDesk::ServeLocked`), and
+  every other with detail 86: preparing an event says what the device has seen, a suspension is signed by it, and
+  the list of devices is for whoever unlocked it. The event is judged by the log and kept by the store, in a commit
+  that takes no place on the chain, before the answer goes. A broker that can't tell what became of such a commit
+  ends and starts again locked. A device that was never unlocked reads no log and takes nothing.
   **Left as it is until after main** (finding 25, with the review's agreement): a device that locks does not tell the
   other end that its session as a device is over. The session layer ends a connection without a word, so the other
   end refuses the locked proof until that connection has been idle for five minutes. Nobody gains by those minutes.
@@ -503,10 +512,18 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   session is ended. A device that comes again within a minute is told nothing, then within two, and so on up to an
   hour. A device that only reads a backup tells nobody. The room for such sessions is their own: eight connections,
   one for each device.
-- **A device that is told locks once** (`BrokerCore/OwnNews.h`). A removal is a key event and is kept as one. A
+- **A device that is told locks once** (`BrokerCore/OwnNews.h`). A removal is a key event and is kept as one, locked
+  or not: what a device tells is taken one event after the other, as if it were handed in at the desk, and each is
+  kept by the store before the next is judged and before the answer goes. A
   suspension is shown to the log the broker holds in memory, which checks it as it checks every suspension, and only
-  if it names this device. The store is not handed it: a suspension is an item of its signer's chain and reaches a
-  store with that chain, which nobody sends a suspended device. So a broker that starts again knows of its
+  if it names this device. The certificate that comes with it goes through the book of credentials and is kept by
+  the store. The suspension itself is not: it is an item of its signer's chain and reaches a
+  store with that chain, which nobody sends a suspended device. **What the log holds and the store does not is that
+  one record and nothing else** (findings 29 and 30): the log says "taken" for a name it holds whatever signature
+  comes with it later, so anything else held in memory alone would let a device that was taken over have the store
+  keep what the next start refuses, and that device would never start again. A suspension that the store was given
+  with a signature that is no good is given up at the next start, and is about this device alone.
+  So a broker that starts again knows of its
   suspension only once it was told again. A device that a person unlocked then writes the names of the events into
   kept value 16 (`Encoding::NewsLockedFor`, 64 names, the oldest makes way), and when that is durable its broker ends
   with status 4, which starts it again locked. Where the list can't be read or kept it locks all the same. News
