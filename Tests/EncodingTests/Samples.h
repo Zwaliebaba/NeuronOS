@@ -769,6 +769,9 @@ inline constexpr std::string_view SAMPLE_END_INSTANCE =
 inline constexpr std::string_view SAMPLE_LAUNCH_INTAKE =
   "0100030900000000000000";
 
+inline constexpr std::string_view SAMPLE_ASK_SECURITY_KEY_PROCESS =
+  "0100040900000000000000";
+
 inline constexpr std::string_view SAMPLE_NUMBER_IN_USE =
   "010002";
 

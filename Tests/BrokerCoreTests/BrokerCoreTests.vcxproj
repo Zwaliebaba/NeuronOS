@@ -161,6 +161,8 @@
     <ClCompile Include="ReviewTests.cpp" />
     <ClCompile Include="ReceivedCallTests.cpp" />
     <ClCompile Include="RecoveryKeyTests.cpp" />
+    <ClCompile Include="SecurityKeyAskerTests.cpp" />
+    <ClCompile Include="SecurityKeyQuestionTests.cpp" />
     <ClCompile Include="ServiceTests.cpp" />
     <ClCompile Include="SessionProofsTests.cpp" />
     <ClCompile Include="SyncScopeTests.cpp" />
@@ -176,6 +178,7 @@
     <ClInclude Include="Household.h" />
     <ClInclude Include="HouseholdIdentity.h" />
     <ClInclude Include="Machine.h" />
+    <ClInclude Include="SecurityKeySays.h" />
     <ClInclude Include="NodeStoreStandIn.h" />
     <ClInclude Include="Abroad.h" />
     <ClInclude Include="StoreStandIn.h" />

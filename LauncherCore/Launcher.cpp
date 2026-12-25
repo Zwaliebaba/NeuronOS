@@ -1,6 +1,7 @@
 // LauncherCore/Launcher.cpp
 #include "pch.h"
 #include "LauncherCore/Launcher.h"
+#include "Encoding/SecurityKeyRecords.h"
 
 #include <algorithm>
 #include <string>
@@ -19,8 +20,26 @@ constexpr std::uint32_t RUNTIME_CALL_COUNT_MAX = 64;
 constexpr Ipc::Window RUNTIME_WINDOW{.callCountMax = RUNTIME_CALL_COUNT_MAX,
                                      .callBytesMax = RUNTIME_CALL_COUNT_MAX * Encoding::LAUNCHER_CALL_BYTES,
                                      .answerBytesMax = RUNTIME_CALL_COUNT_MAX * Encoding::LAUNCHER_ANSWER_BYTES};
+/// The broker asks for one process at a time.
+constexpr Ipc::Window BROKER_WINDOW{
+  .callCountMax = 1, .callBytesMax = Encoding::LAUNCHER_CALL_BYTES, .answerBytesMax = Encoding::LAUNCHER_ANSWER_BYTES};
 /// Nobody else may call the launcher.
 constexpr Ipc::Window NO_CALLS{};
+
+[[nodiscard]] Ipc::Window WindowFor(InstallationProcess _service) noexcept
+{
+  if (_service == InstallationProcess::RuntimeService)
+  {
+    return RUNTIME_WINDOW;
+  }
+  return _service == InstallationProcess::Broker ? BROKER_WINDOW : NO_CALLS;
+}
+
+/// Whose call this is to make: the broker's if it is about a security key, and otherwise the runtime's.
+[[nodiscard]] InstallationProcess CallerOf(const Encoding::LauncherCall& _call) noexcept
+{
+  return std::holds_alternative<Encoding::AskSecurityKeyProcess>(_call) ? InstallationProcess::Broker : InstallationProcess::RuntimeService;
+}
 
 [[nodiscard]] std::string_view NameOf(Platform::PortFault _fault) noexcept
 {
@@ -272,8 +291,7 @@ std::expected<void, Platform::PortFault> Launcher::StartService(std::size_t _ind
   }
   Service& service = m_services[_index];
   service.process = *process;
-  service.link = std::make_unique<Ipc::ChannelLink>(m_port, _launcherEnd,
-                                                    plan.service == InstallationProcess::RuntimeService ? RUNTIME_WINDOW : NO_CALLS);
+  service.link = std::make_unique<Ipc::ChannelLink>(m_port, _launcherEnd, WindowFor(plan.service));
   service.startedNanoseconds = m_port.MonotonicNanoseconds();
   service.replaceAtNanoseconds.reset();
   return {};
@@ -356,6 +374,12 @@ void Launcher::OnProcessEnded(const Platform::ProcessEnded& _ended) noexcept
       return;
     }
   }
+  if (m_securityKey == _ended.process)
+  {
+    m_securityKey.reset();
+    m_securityKeyLimit.OnEnded(_ended.exitStatus == Encoding::STATUS_SECURITY_KEY_ANSWERED, m_port.MonotonicNanoseconds());
+    return;
+  }
   const auto found = m_instances.find(_ended.process);
   if (found != m_instances.end())
   {
@@ -380,6 +404,10 @@ void Launcher::OnServiceEnded(std::size_t _index, std::uint32_t _exitStatus) noe
   if (plan.service == InstallationProcess::RuntimeService)
   {
     DropInstances();
+  }
+  if (plan.service == InstallationProcess::Screen)
+  {
+    EndSecurityKey();
   }
   if (m_phase == Phase::Stopping)
   {
@@ -435,6 +463,7 @@ void Launcher::RestartAll(std::uint64_t _delayNanoseconds) noexcept
   m_phase = Phase::Restarting;
   m_restartAtNanoseconds = m_port.MonotonicNanoseconds() + _delayNanoseconds;
   DropInstances();
+  EndSecurityKey();
   for (Service& service : m_services)
   {
     service.replaceAtNanoseconds.reset();
@@ -456,9 +485,18 @@ void Launcher::DropInstances() noexcept
   }
 }
 
+void Launcher::EndSecurityKey() noexcept
+{
+  if (m_securityKey)
+  {
+    m_port.StopProcess(*m_securityKey);
+  }
+}
+
 bool Launcher::NothingRuns() const noexcept
 {
-  return m_instances.empty() && std::ranges::none_of(m_services, [](const Service& _service) { return _service.process.has_value(); });
+  return m_instances.empty() && !m_securityKey &&
+         std::ranges::none_of(m_services, [](const Service& _service) { return _service.process.has_value(); });
 }
 
 // ── Calls ──
@@ -488,8 +526,8 @@ void Launcher::OnCallEvent(std::size_t _index, const Ipc::CallEvent& _event) noe
 {
   if (const auto* arrived = std::get_if<Ipc::CallArrived>(&_event))
   {
-    // Only the runtime has a window to call in.
-    OnRuntimeCall(_index, *arrived);
+    // Only the runtime and the broker have a window to call in.
+    OnCall(_index, *arrived);
   }
   else if (const auto* ended = std::get_if<Ipc::CallEnded>(&_event))
   {
@@ -522,10 +560,10 @@ void Launcher::OnCallEvent(std::size_t _index, const Ipc::CallEvent& _event) noe
   }
 }
 
-void Launcher::OnRuntimeCall(std::size_t _index, const Ipc::CallArrived& _arrived) noexcept
+void Launcher::OnCall(std::size_t _index, const Ipc::CallArrived& _arrived) noexcept
 {
   const auto call = Encoding::ReadLauncherCall(_arrived.record);
-  if (!call)
+  if (!call || CallerOf(*call) != m_plan.services[_index].service)
   {
     EndServiceFor(_index, "asked for something the launcher does not know");
     return;
@@ -542,6 +580,10 @@ void Launcher::OnRuntimeCall(std::size_t _index, const Ipc::CallArrived& _arrive
   else if (const auto* const intake = std::get_if<Encoding::LaunchIntake>(&*call))
   {
     answer = Carry(*intake);
+  }
+  else if (const auto* const ask = std::get_if<Encoding::AskSecurityKeyProcess>(&*call))
+  {
+    answer = Carry(*ask);
   }
   const auto bytes = Encoding::WriteLauncherAnswer(answer);
   // A caller that left no room for an answer of three bytes has a defect, or has been taken over.
@@ -663,6 +705,56 @@ Encoding::LauncherAnswer Launcher::Carry(const Encoding::EndInstance& _stop) noe
   return Encoding::LauncherAnswer::Done;
 }
 
+Encoding::LauncherAnswer Launcher::Carry(const Encoding::AskSecurityKeyProcess& _ask) noexcept
+{
+  using Encoding::LauncherAnswer;
+  const auto screen = m_services[IndexOf(InstallationProcess::Screen)].process;
+  const auto broker = m_services[IndexOf(InstallationProcess::Broker)].process;
+  if (!screen)
+  {
+    return LauncherAnswer::NoScreen;
+  }
+  if (m_securityKey)
+  {
+    return LauncherAnswer::TooMany;
+  }
+  if (m_phase != Phase::Running || !broker)
+  {
+    return LauncherAnswer::NotStarted;
+  }
+  const std::uint64_t now = m_port.MonotonicNanoseconds();
+  if (!m_securityKeyLimit.MayStart(now))
+  {
+    return LauncherAnswer::TooSoon;
+  }
+  const auto pair = m_port.CreateChannelPair();
+  if (!pair)
+  {
+    return LauncherAnswer::NotStarted;
+  }
+  // One that can't be started counts too. Otherwise a broker could have it tried without end.
+  m_securityKeyLimit.OnStarted(now);
+  const auto process = m_port.StartProcess({.program = m_plan.securityKeyProgram,
+                                            .channels = {&pair->first, 1},
+                                            .startupBytes = {},
+                                            .grants = {.securityKeys = true},
+                                            .askingAt = screen});
+  if (!process)
+  {
+    CloseAll({pair->first, pair->second});
+    Say({"the program that asks a security key could not be started: ", NameOf(process.error()), "."});
+    return LauncherAnswer::NotStarted;
+  }
+  m_securityKey = *process;
+  if (!m_port.HandChannel(pair->second, *broker, _ask.question))
+  {
+    m_port.CloseChannel(pair->second);
+    EndSecurityKey();
+    return LauncherAnswer::NotStarted;
+  }
+  return LauncherAnswer::Done;
+}
+
 std::uint32_t Launcher::FreePlace() const noexcept
 {
   std::array<bool, INSTANCE_COUNT_MAX> isTaken{};
@@ -725,6 +817,7 @@ void Launcher::BeginStop() noexcept
   m_phase = Phase::Stopping;
   m_stopDeadlineNanoseconds = m_port.MonotonicNanoseconds() + STOP_NANOSECONDS;
   m_stillToStop = SERVICE_COUNT;
+  EndSecurityKey();
   for (Service& service : m_services)
   {
     service.replaceAtNanoseconds.reset();

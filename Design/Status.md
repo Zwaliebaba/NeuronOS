@@ -59,7 +59,7 @@ key is a public test key, and what can be done without the test tools is little:
 | UDP | Built, with the network grant ([ADR-037](ADR/ADR-037-udp-on-windows.md)) |
 | Storage | Built ([ADR-035](ADR/ADR-035-byte-stores-on-windows.md), [ADR-112](ADR/ADR-112-a-damaged-store-is-refused.md), [ADR-113](ADR/ADR-113-reading-back-and-removing.md)) |
 | Display and input | Built ([ADR-122](ADR/ADR-122-a-window-keys-and-the-pointer.md)). `Screen` uses it |
-| Hardware keys | Not in the contract yet. What a TPM and a security key sign can be checked, and how Windows's key store may be used for a TPM is decided ([ADR-105](ADR/ADR-105-reaching-the-tpm-through-windows.md)). So is how its WebAuthn may be used for a security key ([ADR-145](ADR/ADR-145-reaching-a-security-key-through-windows.md)) |
+| Hardware keys | A TPM is not in the contract yet. What a TPM and a security key sign can be checked, and how Windows's key store may be used for a TPM is decided ([ADR-105](ADR/ADR-105-reaching-the-tpm-through-windows.md)). So is how its WebAuthn may be used for a security key ([ADR-145](ADR/ADR-145-reaching-a-security-key-through-windows.md)). The port can ask one, from a process of its own that the launcher starts for the broker ([ADR-146](ADR/ADR-146-who-reaches-the-chip-and-the-security-keys.md)), but the broker doesn't ask yet, and no real security key has answered |
 
 ## What is design only
 
