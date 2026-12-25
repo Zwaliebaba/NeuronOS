@@ -613,6 +613,10 @@ void RuntimeCore::OnCall(Neighbor _from, std::uint64_t _instance, std::uint64_t 
       m_manifests.Forget(changed->object);
       WakeWatchers(changed->object);
     }
+    else if (request && std::holds_alternative<Encoding::OfflineStateChanged>(*request))
+    {
+      answer(Encoding::WriteStoreToRuntimeAnswer({.results = Encoding::OfflineStateChangeTaken{}})); // the workspace's host acts on it
+    }
     else
     {
       answer(Encoding::WriteStoreToRuntimeAnswer({.outcome = PCode::Outcome::Rejected, .detail = 0, .results = std::nullopt}));

@@ -475,7 +475,7 @@ void StoreSync::FindSelf() noexcept
   }
   if (const auto group = Encoding::NameOf(added->unwrappingKeys))
   {
-    m_keeping.NoteUnwrappingGroup(*group);
+    m_keeping.NoteReader(*m_self, *group);
   }
   m_isSelfFound = true;
 }

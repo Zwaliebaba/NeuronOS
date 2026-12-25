@@ -111,6 +111,30 @@ void ObjectReader::OnViewChanged() noexcept
   }
 }
 
+void ObjectReader::OnKeysFound() noexcept
+{
+  std::vector<Crypto::Hash256> objects;
+  for (auto& [object, entry] : m_entries)
+  {
+    for (HeldChange& change : entry.changes)
+    {
+      if (std::exchange(change.hasNoKey, false))
+      {
+        change.isUnreadable = false;
+        entry.isNew = true;
+        if (objects.empty() || objects.back() != object)
+        {
+          objects.push_back(object);
+        }
+      }
+    }
+  }
+  for (const Crypto::Hash256& object : objects)
+  {
+    Pump(object);
+  }
+}
+
 void ObjectReader::OnTime() noexcept
 {
   std::vector<Crypto::Hash256> due;
@@ -359,6 +383,7 @@ void ObjectReader::ReadChunk(const Crypto::Hash256& _object, Entry& _entry, std:
                         }
                         else
                         {
+                          entry->changes[_change].hasNoKey = true;
                           giveUp(*entry, _change, false);
                         }
                         Pump(_object);

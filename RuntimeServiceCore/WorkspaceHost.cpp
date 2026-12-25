@@ -91,6 +91,8 @@ template <class Results, class Answer> [[nodiscard]] Results* DoneIn(std::option
     return "These are the keys of a device that is suspended. End the suspension instead.";
   case ServiceDetail::DeviceWasRemoved:
     return "These are the keys of a device that was removed, and it can’t come back with them.";
+  case ServiceDetail::DeviceHasTheseKeys:
+    return "That machine is one of your devices already.";
   case ServiceDetail::NoWrap:
     return "One of your devices has no key that this can be encrypted for.";
   default:
@@ -136,9 +138,11 @@ WorkspaceHost::WorkspaceHost(RootKeySigner* _signer) noexcept
                          .onPublished = [this](const Crypto::Hash256& _app, const Crypto::Hash256& _task, bool _isNew)
                          { ListApp(_app, _task, _isNew); }}),
     m_reader(m_calls, [this](const Crypto::Hash256& _object) { OnObject(_object); }),
+    m_pinning(m_calls, [this](const Crypto::Hash256&) { m_isOfflineStateNew = true; }),
     m_recoveryKey({.ask = [this](const Encoding::BackupRequest& _request, OnBackup _then) { AskBackup(_request, std::move(_then)); },
                    .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
                    .onChanged = [this] { Gather(); },
+                   .onKeysFound = [this] { m_reader.OnKeysFound(); },
                    .say =
                      [this](std::string _words, bool _isBad)
                    {
@@ -251,6 +255,11 @@ void WorkspaceHost::OnNotice(Neighbor _from, std::span<const std::uint8_t> _reco
   {
     return;
   }
+  if (const auto* offline = std::get_if<Encoding::OfflineStateChanged>(&*request))
+  {
+    m_pinning.OnOfflineStateChanged(offline->task);
+    return;
+  }
   const auto* changed = std::get_if<Encoding::ObjectChanged>(&*request);
   const auto* synced = std::get_if<Encoding::SyncStateChanged>(&*request);
   if (changed == nullptr && synced == nullptr)
@@ -269,6 +278,7 @@ void WorkspaceHost::OnNotice(Neighbor _from, std::span<const std::uint8_t> _reco
   else
   {
     AskSyncAgain(object);
+    m_pinning.OnDeviceHeard(); // only another device's word changes who has what
   }
 }
 
@@ -339,6 +349,7 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
 {
   m_calls.SetNow(_now);
   m_reader.OnTime();
+  m_pinning.OnTime();
   m_machine.OnTime();
   m_adding.OnTime();
   m_packages.OnTime();
@@ -370,7 +381,7 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
 
 std::uint64_t WorkspaceHost::NextDeadlineNanoseconds() const noexcept
 {
-  std::uint64_t next = m_reader.NextDeadlineNanoseconds();
+  std::uint64_t next = std::min(m_reader.NextDeadlineNanoseconds(), m_pinning.NextDeadlineNanoseconds());
   for (const std::uint64_t at :
        {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds(), m_adding.NextNanoseconds(),
         m_packages.NextNanoseconds(), m_restoreAtNanoseconds, m_recoveryKey.NextNanoseconds()})
@@ -382,6 +393,10 @@ std::uint64_t WorkspaceHost::NextDeadlineNanoseconds() const noexcept
 
 std::vector<Output> WorkspaceHost::TakeOutputs() noexcept
 {
+  if (std::exchange(m_isOfflineStateNew, false))
+  {
+    Gather();
+  }
   Show();
   return m_calls.TakeOutputs();
 }
@@ -1016,6 +1031,65 @@ std::vector<Crypto::Hash256> WorkspaceHost::BodiesOf(const Crypto::Hash256& _tas
   return bodies;
 }
 
+std::vector<TaskToPin> WorkspaceHost::ToPin(const Views::ShownWorkspace& _shown,
+                                            const std::map<Crypto::Hash256, std::vector<Crypto::Hash256>>& _bodies) const noexcept
+{
+  const std::vector<Crypto::Hash256> workspaces = Workspaces();
+  if (workspaces.empty())
+  {
+    return {};
+  }
+  // The workspace goes first: without it no task is found. With it something is stated also when every task is finished.
+  // The description of your machines goes with it: where work runs is decided from it, also while the devices are apart.
+  std::vector<TaskToPin> pinned{{.task = workspaces.front(), .objects = {workspaces.begin(), workspaces.end()}}};
+  if (const auto machines = MachinesObject(workspaces))
+  {
+    pinned.front().objects.insert(*machines);
+  }
+  for (const Views::ShownTask& task : _shown.tasks)
+  {
+    if (task.isFinished)
+    {
+      continue;
+    }
+    TaskToPin one{.task = task.task, .objects = {task.task}};
+    if (const auto bodies = _bodies.find(task.task); bodies != _bodies.end())
+    {
+      one.objects.insert(bodies->second.begin(), bodies->second.end());
+    }
+    for (const Views::ShownObject& object : task.objects)
+    {
+      one.objects.insert(object.object);
+    }
+    one.objects.insert(task.apps.begin(), task.apps.end());
+    pinned.push_back(std::move(one));
+  }
+  return pinned;
+}
+
+void WorkspaceHost::AddOfflineState(Views::ShownTask& _task, const std::vector<Crypto::Hash256>& _bodies) const noexcept
+{
+  const Encoding::OfflineStateRead* read = _task.isFinished ? nullptr : m_pinning.StateOf(_task.task);
+  if (read == nullptr)
+  {
+    return;
+  }
+  // The store knows of the objects that were named to it. What a body names that can't be read here, nobody does.
+  const bool isAllNamed = std::ranges::all_of(_bodies,
+                                              [this](const Crypto::Hash256& _body)
+                                              {
+                                                const ReadObjectState* state = m_reader.StateOf(_body);
+                                                return state != nullptr && state->isRead && state->creation &&
+                                                       state->unreadableCount == 0 && state->missingCount == 0;
+                                              });
+  if (read->state == Encoding::OfflineState::Ready && isAllNamed)
+  {
+    _task.states.push_back({.kind = StateKind::ReadyOffline});
+    return;
+  }
+  _task.states.push_back({.kind = StateKind::NotReadyOffline, .count = read->neededCount - std::min(read->neededCount, read->readyCount)});
+}
+
 void WorkspaceHost::AddStates(const Crypto::Hash256& _object, std::vector<ShownState>& _outStates) noexcept
 {
   const auto add = [&_outStates](const ShownState& _state)
@@ -1221,6 +1295,7 @@ void WorkspaceHost::Gather() noexcept
       }
     }
     one.apps.assign(apps.begin(), apps.end());
+    AddOfflineState(one, bodies);
     shown.tasks.push_back(std::move(one));
   }
   // Open work first, then by its words, which is the same on every device.
@@ -1298,6 +1373,10 @@ void WorkspaceHost::Gather() noexcept
     wanted.insert_or_assign(*machines, ReadContent::Yes);
   }
   shown.isLoaded = m_shown.isLoaded || (m_isListed && m_devices && isEveryCandidateRead && isEveryBodyRead);
+  if (shown.isLoaded)
+  {
+    m_pinning.OnTasks(ToPin(shown, tasks));
+  }
   if (shown != m_shown)
   {
     m_shown = std::move(shown);

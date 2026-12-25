@@ -135,6 +135,19 @@ public:
   /// How often the store became a new one while this process had it. Whenever it does, every item is in another place:
   /// a reading that was begun is of no use, and nothing of the new store has been read back.
   [[nodiscard]] std::uint64_t RewriteCount() const noexcept;
+
+  // ── Grants that open ──
+
+  /// The broker opened this grant, which is held. Known for as long as this process has the store, and not written: the
+  /// broker opens it again after a start (ADR-117).
+  void NoteOpenedGrant(const Crypto::Hash256& _grant, const Crypto::Hash256& _epoch, const Crypto::Hash256& _keyGroup) noexcept;
+  /// How many were noted, so that whoever goes by them sees that there is another.
+  [[nodiscard]] std::size_t OpenedGrantCount() const noexcept;
+  /// A grant that gives this device the key: one it signed itself, or else one its broker opened. That a grant is held says
+  /// nothing: whoever signed it may have wrapped anything (finding 46).
+  [[nodiscard]] const Crypto::Hash256* FindGrantThatOpens(const Crypto::Hash256& _epoch, const Crypto::Hash256& _keyGroup,
+                                                          const Crypto::Hash256& _self) const noexcept;
+
   /// How the last try went, once.
   [[nodiscard]] std::optional<RewriteReport> TakeRewriteReport() noexcept;
   /// What the records of the store come to, the ones not yet handed to the port among them.
@@ -295,7 +308,8 @@ private:
   std::string_view m_damagedName;
   bool m_isOtherWhole = false;
   StoreIndex m_index;
-  std::map<Crypto::Hash256, Crypto::Hash256> m_statedHeads; // by object
+  std::map<Crypto::Hash256, Crypto::Hash256> m_statedHeads;                              // by object
+  std::map<std::pair<Crypto::Hash256, Crypto::Hash256>, Crypto::Hash256> m_openedGrants; // by epoch and key group
   /// Both names, until one of them is the store.
   std::unique_ptr<std::array<OpeningSide, 2>> m_opening;
   /// A store that is being removed: the one that lost at opening, the old one, or a copy that was given up.

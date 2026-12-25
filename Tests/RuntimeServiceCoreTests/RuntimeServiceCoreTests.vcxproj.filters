@@ -8,6 +8,7 @@
     <ClCompile Include="ReviewHeldTests.cpp" />
     <ClCompile Include="CrashTests.cpp" />
     <ClCompile Include="LookUpTests.cpp" />
+    <ClCompile Include="ObjectReaderTests.cpp" />
     <ClCompile Include="PackageDeskTests.cpp" />
     <ClCompile Include="PlacementTests.cpp" />
     <ClCompile Include="ProgramTests.cpp" />
@@ -17,6 +18,7 @@
     <ClCompile Include="ResultCheckTests.cpp" />
     <ClCompile Include="ServedCallTests.cpp" />
     <ClCompile Include="SimulatedTests.cpp" />
+    <ClCompile Include="TaskPinningTests.cpp" />
     <ClCompile Include="World.cpp" />
   </ItemGroup>
   <ItemGroup>

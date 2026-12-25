@@ -178,6 +178,7 @@
     <ClCompile Include="RuntimeCore.cpp" />
     <ClCompile Include="RuntimeProgram.cpp" />
     <ClCompile Include="RuntimeRecords.cpp" />
+    <ClCompile Include="TaskPinning.cpp" />
     <ClCompile Include="WorkspaceHost.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -205,6 +206,7 @@
     <ClInclude Include="RuntimeCore.h" />
     <ClInclude Include="RuntimeProgram.h" />
     <ClInclude Include="RuntimeRecords.h" />
+    <ClInclude Include="TaskPinning.h" />
     <ClInclude Include="WorkspaceHost.h" />
   </ItemGroup>
   <ItemGroup>
