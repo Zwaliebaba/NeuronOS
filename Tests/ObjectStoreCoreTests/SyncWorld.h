@@ -380,6 +380,16 @@ public:
   }
 
   /// At whatever point it has reached. What is durable there must be whole.
+  /// Has a store that is switched off hold this item, which nobody gave it.
+  void PutItem(std::size_t _node, Encoding::ItemKind _kind, const Bytes& _item)
+  {
+    using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
+    const auto records = Encoding::WriteItem(_kind, _item);
+    Assert::IsTrue(!IsOn(_node) && records.has_value());
+    AppendByHand(m_simulation, m_nodes[_node].machine, INSTALLATION, Encoding::OBJECT_STORE_NAME, records.value_or(std::vector<Bytes>{}));
+    m_simulation.CutPower(m_nodes[_node].machine);
+  }
+
   void SwitchOff(std::size_t _node)
   {
     Node& node = m_nodes[_node];

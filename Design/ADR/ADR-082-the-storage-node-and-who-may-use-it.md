@@ -180,10 +180,10 @@ replacements of root keys and the accepted algorithms. It needs those to let a r
 
 ### Naming a node
 
-**You name a node at the screen of a home device, and it takes a click** (no screen offers it yet, which is P50's:
-until then only a test program asks) (the owner's door, desk 5): its address, its key, and whether it holds the backup
-or the checkpoint. Only what is named there is ever sent a backup, and the broker's check for what leaves goes by that
-list.
+**You name a node at the screen of a home device, and it takes a click** (the owner's door, desk 5): its address, its
+key, and whether it holds the backup or the checkpoint. The screen asks for the address and short numbers in place of
+the key ([ADR-131](ADR-131-introducing-a-storage-node.md)). Only what is named there is ever sent a backup, and the
+broker's check for what leaves goes by that list.
 
 - It takes no security key. What a named node gets is unreadable, and a home device that was taken over holds the
   keys already.
@@ -214,7 +214,8 @@ list.
 - **The session with a machine on no list** is a kind of peer of its own, `Reader` (`Session/PeerName.h`), beside those
   of [ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md).
 - A node signs no receipt. A device asks back what it stored instead.
-- A node's keeper sets the list with a tool, and there is no screen for it.
+- A node's keeper sets the list on the node's own screen ([ADR-107](ADR-107-how-neuroncore-asks-you.md)). A node
+  without a screen still needs a tool.
 - How often a device backs up, and the format of a backup manifest, are in
   [ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md) and the code beside it.
 - Seventy-two hours is a guess: long enough for a large restore over a slow line, short enough that a permission left

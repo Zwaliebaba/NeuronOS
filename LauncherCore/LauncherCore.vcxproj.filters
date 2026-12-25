@@ -11,5 +11,6 @@
     <ClInclude Include="Launcher.h" />
     <ClInclude Include="LauncherOptions.h" />
     <ClInclude Include="RestartDelay.h" />
+    <ClInclude Include="SecurityKeyLimit.h" />
   </ItemGroup>
 </Project>

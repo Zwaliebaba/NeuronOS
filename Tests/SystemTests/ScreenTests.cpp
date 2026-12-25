@@ -70,19 +70,30 @@ public:
   {
     return true;
   }
-  void Make(OnMade _onProgress) noexcept override
+  void Make(bool _isUnsureAllowed, OnMade _onProgress) noexcept override
   {
+    if (isUnsure && !_isUnsureAllowed)
+    {
+      _onProgress({.stage = Views::RootKeyStage::CannotTell}, nullptr);
+      return;
+    }
     if (isWaiting)
     {
       _onProgress({.stage = Views::RootKeyStage::Touch, .step = 1, .stepCount = 2}, nullptr);
     }
-    Begin([this, _onProgress] { m_keys.Make(_onProgress); });
+    Begin([this, _isUnsureAllowed, _onProgress] { m_keys.Make(_isUnsureAllowed, _onProgress); });
   }
   void Sign(const Crypto::Hash256& _rootKey, RuntimeServiceCore::SignedKind _kind, std::span<const std::uint8_t> _record,
             OnSigned _onProgress) noexcept override
   {
-    Begin([this, _rootKey, _kind, record = std::vector(_record.begin(), _record.end()), _onProgress]
-          { m_keys.Sign(_rootKey, _kind, record, _onProgress); });
+    if (const auto end = std::exchange(endsWith, std::nullopt))
+    {
+      _onProgress({.stage = *end}, nullptr);
+      return;
+    }
+    const bool isAnyRight = _kind == RuntimeServiceCore::SignedKind::BackupPermit;
+    Begin([this, key = isAnyRight ? kept.value_or(_rootKey) : _rootKey, _kind, record = std::vector(_record.begin(), _record.end()),
+           _onProgress] { m_keys.Sign(key, _kind, record, _onProgress); });
   }
   void GoOn() noexcept override {}
   void GiveUp() noexcept override
@@ -106,6 +117,9 @@ public:
   }
 
   bool isWaiting = false;
+  std::optional<Crypto::Hash256> kept{};         // the one that a person still has, which signs where any may
+  bool isUnsure = false;                         // whether a new key is on another security key than the rest
+  std::optional<Views::RootKeyStage> endsWith{}; // the next signing, without a signature
 
 private:
   void Begin(std::function<void()> _do)
@@ -125,7 +139,7 @@ private:
 };
 
 /// Two devices of yours with a screen, and on both the view, if there is one.
-FixtureCore::FixtureState TwoHomesWith(std::span<const std::uint8_t> _view)
+FixtureCore::FixtureState TwoHomesWith(std::span<const std::uint8_t> _view, bool _isEdgeCache = false)
 {
   const DemonstratorComponents& components = Demonstrator();
   const auto built = FixtureCore::BuildFixture({.seed = 1,
@@ -134,7 +148,8 @@ FixtureCore::FixtureState TwoHomesWith(std::span<const std::uint8_t> _view)
                                                 .centralComponent = components.ledger,
                                                 .callerComponent = _view,
                                                 .helperComponents = {},
-                                                .isEdgeHome = true});
+                                                .isEdgeHome = true,
+                                                .isEdgeCache = _isEdgeCache});
   Assert::IsTrue(built.has_value(), L"the fixture must build");
   return built ? *built : FixtureCore::FixtureState{};
 }
@@ -142,6 +157,13 @@ FixtureCore::FixtureState TwoHomesWith(std::span<const std::uint8_t> _view)
 const FixtureCore::FixtureState& TwoHomes()
 {
   static const FixtureCore::FixtureState STATE = TwoHomesWith({});
+  return STATE;
+}
+
+/// The second one is a phone.
+const FixtureCore::FixtureState& HomeAndCache()
+{
+  static const FixtureCore::FixtureState STATE = TwoHomesWith({}, true);
   return STATE;
 }
 
@@ -454,6 +476,19 @@ struct Desk
     pair.WriteRecords(Side::Newcomer, ServingTheCenter());
     pair.LaunchWithScreen(Side::Center);
     pair.Launch(Side::Edge);
+  }
+  struct WithPhone
+  {
+  };
+  /// Someone at each, and the edge is a cache device.
+  Desk(std::uint64_t _seed, WithPhone /*unused*/)
+    : keys(1),
+      pair(_seed, WithTallWindows(), HomeAndCache(), &keys)
+  {
+    for (const Side side : BOTH_SIDES)
+    {
+      pair.LaunchWithScreen(side);
+    }
   }
   explicit Desk(std::uint64_t _seed)
     : keys(1),
@@ -800,6 +835,70 @@ public:
     // The content is sealed, so what lists it is counted: two tasks, and the description.
     Assert::AreEqual(std::size_t{3}, desk.pair.WritesOf(Side::Center, *workspaces.begin()).size(), L"the workspace lists all three");
     Assert::IsTrue(desk.pair.ObjectsOfType(Side::Edge, WorkspaceCore::MACHINES_OBJECT_TYPE) == machines, L"the other device has the same");
+  }
+
+  TEST_METHOD(ATaskMadeAtHomeIsReadyOnThePhoneWhenTheLinkIsCut)
+  {
+    // ADR-117. Everything it needs is on the phone, and the phone says so by itself.
+    Desk desk(31, Desk::WithPhone{});
+    const auto awaitReady = [&desk](Side _side, std::string_view _goal)
+    {
+      desk.Press(_side, _goal); // its page takes the place of another task's
+      desk.AwaitGone(_side, "Active object");
+      desk.Await(_side, "Ready offline");
+    };
+    desk.CreateTask(Side::Center, "Book a trip to Lisbon");
+    awaitReady(Side::Center, "Book a trip to Lisbon");
+    awaitReady(Side::Edge, "Book a trip to Lisbon");
+    Assert::IsTrue(desk.pair.IsCacheStore(Side::Edge) && !desk.pair.IsCacheStore(Side::Center));
+
+    // Away from home, and switched off and on there: it opens, and still says that it is ready.
+    desk.pair.CutLink();
+    desk.pair.CutPower(Side::Edge);
+    desk.pair.Simulation().RunFor(SECOND);
+    desk.pair.LaunchWithScreen(Side::Edge);
+    awaitReady(Side::Edge, "Book a trip to Lisbon");
+
+    // What is made at home meanwhile is not there. Back home it comes.
+    desk.CreateTask(Side::Center, "Paint the fence");
+    desk.pair.Simulation().RunFor(20 * SECOND);
+    Assert::IsFalse(desk.Sees(Side::Edge, "Paint the fence"));
+    desk.pair.RestoreLink();
+    awaitReady(Side::Edge, "Paint the fence");
+
+    // One that is finished is kept for nobody.
+    desk.Press(Side::Edge, "Mark finished");
+    desk.Await(Side::Edge, "Open it again");
+    desk.AwaitGone(Side::Edge, "Ready offline");
+  }
+
+  TEST_METHOD(APhoneWhoseScreenIsOffGetsATaskReadyToo)
+  {
+    // ADR-117. Nobody looks at the phone until it is away from home.
+    Desk desk(32, Desk::WithPhone{});
+    desk.pair.CutPower(Side::Edge);
+    desk.pair.Launch(Side::Edge);
+    desk.CreateTask(Side::Center, "Book a trip to Lisbon");
+    const auto isReady = [&desk]
+    {
+      RuntimeServiceCore::RuntimeProgram* runtime = desk.pair.RuntimeAt(Side::Edge);
+      return runtime != nullptr &&
+             std::ranges::any_of(runtime->Workspace().Shown().tasks,
+                                 [](const Views::ShownTask& _task)
+                                 {
+                                   return std::ranges::any_of(_task.states, [](const auto& _state)
+                                                              { return _state.kind == Views::StateKind::ReadyOffline; });
+                                 });
+    };
+    Assert::IsTrue(desk.pair.Simulation().RunUntil(isReady, SEEN_NANOSECONDS_MAX), L"the task gets ready though nobody looks");
+    Assert::IsTrue(desk.pair.PictureAt(Side::Edge) == nullptr, L"there is no screen");
+
+    desk.pair.CutLink();
+    desk.pair.CutPower(Side::Edge);
+    desk.pair.LaunchWithScreen(Side::Edge);
+    desk.Press(Side::Edge, "Book a trip to Lisbon");
+    desk.AwaitGone(Side::Edge, "Active object");
+    desk.Await(Side::Edge, "Ready offline");
   }
 
   TEST_METHOD(ANameGivenApartIsShownWithBothItsThingsUntilOneIsChosen)
@@ -1331,10 +1430,13 @@ public:
     desk.Press(Side::Center, "Let it read …");
     desk.Await(Side::Center, "Let this machine read your backup?", ScreenLayer::Request);
     desk.Answer(Side::Center, "Let it read");
-    desk.Await(Side::Center, "Give it up");
+    desk.Await(Side::Center, "Any of them will do");
     desk.Press(Side::Center, "Stop");
     desk.keys.Touch();
     desk.keys.isWaiting = false;
+    // The key that is left needn't be the first one, and the event is for the one that signed.
+    const Crypto::Hash256 two = FixtureCore::RootKeyName(1, FixtureCore::FixtureRootKey::Two).value_or(Crypto::Hash256{});
+    desk.keys.kept = two;
     desk.Press(Side::Center, "Look for them");
     desk.Await(Side::Center, "Your storage node is found");
     desk.Press(Side::Center, "Let it read …");
@@ -1344,6 +1446,7 @@ public:
     desk.Press(Side::Center, "Add this machine …");
     desk.Await(Side::Center, "Add this machine to your identity?", ScreenLayer::Request);
     Assert::IsTrue(desk.Sees(Side::Center, identity.front(), ScreenLayer::Request), L"the question doesn't name what is on the paper");
+    Assert::IsTrue(desk.Sees(Side::Center, Views::LongWords(two), ScreenLayer::Request), L"another root key is to sign than the one here");
     desk.Answer(Side::Center, "Add it");
 
     // The window opens again as that of a device, which has the lost one's backup.
@@ -1447,9 +1550,7 @@ public:
     desk.Press(Side::Center, "Done");
     desk.Press(Side::Newcomer, "Stop");
     desk.Press(Side::Newcomer, "Make it one of my devices");
-    desk.Press(Side::Newcomer, "Make new keys");
-    desk.Await(Side::Newcomer, "goes on until its five minutes are over");
-    desk.pair.Simulation().RunFor(300 * SECOND);
+    // What was begun with the old keys never had its second number, so it ends with the wish and nobody waits.
     desk.Press(Side::Newcomer, "Make new keys");
     desk.AwaitGone(Side::Newcomer, "Make new keys");
     desk.MatchTheCode();
@@ -1621,7 +1722,11 @@ public:
 
     // Looking for the key takes as long as it takes, and what is given up does nothing, also when it is touched later.
     desk.keys.isWaiting = true;
+    desk.keys.isUnsure = true;
     desk.Press(Side::Center, "Make the new key");
+    desk.Await(Side::Center, "you lose both at once");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Center, "I’m sure, make it anyway");
     desk.Await(Side::Center, "This is step 1 of 2.");
     desk.keys.Touch();
     desk.Await(Side::Center, "Replace one of your root keys?", ScreenLayer::Request);
@@ -1637,7 +1742,12 @@ public:
     desk.keys.Touch();
     desk.pair.Simulation().RunFor(5 * SECOND);
     Assert::IsTrue(desk.Sees(Side::Center, "WHAT STOPS WITH IT"), L"a key that was given up signed after all");
+    // What was prepared is gone by the time the key signs, so it is prepared and asked about once more.
+    desk.keys.endsWith = Views::RootKeyStage::NotPrepared;
     desk.Press(Side::Center, "Replace the old key …");
+    desk.Await(Side::Center, "Replace one of your root keys?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Replace it");
+    desk.Await(Side::Center, "look at it once more");
     desk.Await(Side::Center, "Replace one of your root keys?", ScreenLayer::Request);
     desk.Answer(Side::Center, "Replace it");
     desk.Await(Side::Center, "Give it up");

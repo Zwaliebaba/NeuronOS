@@ -33,6 +33,7 @@
 #include "RuntimeServiceCore/RootKeyDesk.h"
 #include "RuntimeServiceCore/RootKeys.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
+#include "RuntimeServiceCore/TaskPinning.h"
 #include "Views/QuestionView.h"
 #include "Views/ShownWorkspace.h"
 #include "Views/WorkspaceView.h"
@@ -178,6 +179,12 @@ private:
   void OnObject(const Crypto::Hash256& _object) noexcept;
   /// Opens what the documents name, drops what they no longer do, and puts together what is shown.
   void Gather() noexcept;
+  /// The workspace itself, and every task of these that is not finished, with all it takes to go on with it here. Nothing
+  /// while no workspace was read. The bodies are those of each task.
+  [[nodiscard]] std::vector<TaskToPin> ToPin(const Views::ShownWorkspace& _shown,
+                                             const std::map<Crypto::Hash256, std::vector<Crypto::Hash256>>& _bodies) const noexcept;
+  /// Whether an unfinished task could be gone on with here when no other device can be reached.
+  void AddOfflineState(Views::ShownTask& _task, const std::vector<Crypto::Hash256>& _bodies) const noexcept;
   void AddStates(const Crypto::Hash256& _object, std::vector<Views::ShownState>& _outStates) noexcept;
   [[nodiscard]] Views::ShownObject ObjectAsShown(const Crypto::Hash256& _object) noexcept;
   /// Whether it is a device of yours that is no node. A node makes no task and no workspace for you.
@@ -239,7 +246,7 @@ private:
   /// Has an event put into words, asked about, signed and submitted. The last is called once it counts.
   void PrepareEvent(const Encoding::KeyEventWish& _wish, Then _onDone = {}) noexcept;
   void AskAboutEvent(const Crypto::Hash256& _rootKey, const std::vector<std::uint8_t>& _event, const Encoding::WhatRestsOn* _resting,
-                     Then _onDone) noexcept;
+                     Then _onDone, Then _again) noexcept;
   /// Asks for the root key's word that this machine may read the storage nodes, and hands it to the broker.
   void LetRead() noexcept;
   /// Has the permissions signed one after another. `_signed` are those that are.
@@ -252,7 +259,7 @@ private:
   /// Asks whether the key that was made takes the place of this one.
   void ReplaceRootKey(const Crypto::Hash256& _replaced) noexcept;
   /// `_notBy` is a root key that is about to go, so it is not asked for this.
-  void Approve(const Crypto::Hash256& _task, const Encoding::ApprovalBody& _body, Then _then,
+  void Approve(const Crypto::Hash256& _task, const Encoding::ApprovalBody& _body, const Then& _then,
                const std::optional<Crypto::Hash256>& _notBy = {}) noexcept;
   /// Approves with another root key what rests on one that is about to be replaced.
   void ApproveFirst(const Views::ApproveFirstWish& _wish) noexcept;
@@ -284,6 +291,7 @@ private:
   PackageDesk m_packages;
   AppShelf m_shelf;
   ObjectReader m_reader;
+  TaskPinning m_pinning;
   Views::WorkspaceView m_view;
   AppFrame m_app;
   std::map<Crypto::Hash256, Views::ShownPlacement> m_placements; // of the objects on the screen
@@ -343,6 +351,7 @@ private:
   bool m_isIntroducing = false;                // a question about it is under way
   std::uint64_t m_introduceAtNanoseconds = 0;
   std::uint64_t m_retryAtNanoseconds = 0;
+  bool m_isOfflineStateNew = false; // a task stands another way than what is shown
 };
 
 } // namespace Neuron::RuntimeServiceCore

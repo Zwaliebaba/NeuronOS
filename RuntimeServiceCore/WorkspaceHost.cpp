@@ -94,6 +94,8 @@ template <class Results, class Answer> [[nodiscard]] Results* DoneIn(std::option
     return "These are the keys of a device that is suspended. End the suspension instead.";
   case ServiceDetail::DeviceWasRemoved:
     return "These are the keys of a device that was removed, and it can’t come back with them.";
+  case ServiceDetail::DeviceHasTheseKeys:
+    return "That machine is one of your devices already.";
   case ServiceDetail::NoWrap:
     return "One of your devices has no key that this can be encrypted for.";
   default:
@@ -161,6 +163,7 @@ WorkspaceHost::WorkspaceHost(RootKeys* _rootKeys) noexcept
                          { ListApp(_app, _task, _isNew); }}),
     m_shelf(m_calls, [this] { Gather(); }),
     m_reader(m_calls, [this](const Crypto::Hash256& _object) { OnObject(_object); }),
+    m_pinning(m_calls, [this](const Crypto::Hash256&) { m_isOfflineStateNew = true; }),
     m_recoveryKey({.ask = [this](const Encoding::BackupRequest& _request, OnBackup _then) { AskBackup(_request, std::move(_then)); },
                    .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
                    .onChanged = [this] { Gather(); },
@@ -280,6 +283,11 @@ void WorkspaceHost::OnNotice(Neighbor _from, std::span<const std::uint8_t> _reco
   {
     return;
   }
+  if (const auto* offline = std::get_if<Encoding::OfflineStateChanged>(&*request))
+  {
+    m_pinning.OnOfflineStateChanged(offline->task);
+    return;
+  }
   const auto* changed = std::get_if<Encoding::ObjectChanged>(&*request);
   const auto* synced = std::get_if<Encoding::SyncStateChanged>(&*request);
   if (changed == nullptr && synced == nullptr)
@@ -298,6 +306,8 @@ void WorkspaceHost::OnNotice(Neighbor _from, std::span<const std::uint8_t> _reco
   else
   {
     AskSyncAgain(object);
+    m_pinning.OnDeviceHeard(); // only another device's word changes who has what
+    m_reader.OnDeviceHeard();
   }
 }
 
@@ -527,6 +537,7 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
 {
   m_calls.SetNow(_now);
   m_reader.OnTime();
+  m_pinning.OnTime();
   m_machine.OnTime();
   m_comingBack.OnTime();
   m_adding.OnTime();
@@ -560,7 +571,7 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
 
 std::uint64_t WorkspaceHost::NextDeadlineNanoseconds() const noexcept
 {
-  std::uint64_t next = m_reader.NextDeadlineNanoseconds();
+  std::uint64_t next = std::min(m_reader.NextDeadlineNanoseconds(), m_pinning.NextDeadlineNanoseconds());
   for (const std::uint64_t at : {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds(),
                                  m_comingBack.NextNanoseconds(), m_adding.NextNanoseconds(), m_packages.NextNanoseconds(),
                                  m_shelf.NextNanoseconds(), m_restoreAtNanoseconds, m_recoveryKey.NextNanoseconds()})
@@ -572,6 +583,10 @@ std::uint64_t WorkspaceHost::NextDeadlineNanoseconds() const noexcept
 
 std::vector<Output> WorkspaceHost::TakeOutputs() noexcept
 {
+  if (std::exchange(m_isOfflineStateNew, false))
+  {
+    Gather();
+  }
   Show();
   return m_calls.TakeOutputs();
 }
@@ -1274,6 +1289,65 @@ std::vector<Crypto::Hash256> WorkspaceHost::BodiesOf(const Crypto::Hash256& _tas
   return bodies;
 }
 
+std::vector<TaskToPin> WorkspaceHost::ToPin(const Views::ShownWorkspace& _shown,
+                                            const std::map<Crypto::Hash256, std::vector<Crypto::Hash256>>& _bodies) const noexcept
+{
+  const std::vector<Crypto::Hash256> workspaces = Workspaces();
+  if (workspaces.empty())
+  {
+    return {};
+  }
+  // The workspace goes first: without it no task is found. With it something is stated also when every task is finished.
+  // The description of your machines goes with it: where work runs is decided from it, also while the devices are apart.
+  std::vector<TaskToPin> pinned{{.task = workspaces.front(), .objects = {workspaces.begin(), workspaces.end()}}};
+  if (const auto machines = MachinesObject(workspaces))
+  {
+    pinned.front().objects.insert(*machines);
+  }
+  for (const Views::ShownTask& task : _shown.tasks)
+  {
+    if (task.isFinished)
+    {
+      continue;
+    }
+    TaskToPin one{.task = task.task, .objects = {task.task}};
+    if (const auto bodies = _bodies.find(task.task); bodies != _bodies.end())
+    {
+      one.objects.insert(bodies->second.begin(), bodies->second.end());
+    }
+    for (const Views::ShownObject& object : task.objects)
+    {
+      one.objects.insert(object.object);
+    }
+    one.objects.insert(task.apps.begin(), task.apps.end());
+    pinned.push_back(std::move(one));
+  }
+  return pinned;
+}
+
+void WorkspaceHost::AddOfflineState(Views::ShownTask& _task, const std::vector<Crypto::Hash256>& _bodies) const noexcept
+{
+  const Encoding::OfflineStateRead* read = _task.isFinished ? nullptr : m_pinning.StateOf(_task.task);
+  if (read == nullptr)
+  {
+    return;
+  }
+  // The store knows of the objects that were named to it. What a body names that can't be read here, nobody does.
+  const bool isAllNamed = std::ranges::all_of(_bodies,
+                                              [this](const Crypto::Hash256& _body)
+                                              {
+                                                const ReadObjectState* state = m_reader.StateOf(_body);
+                                                return state != nullptr && state->isRead && state->creation &&
+                                                       state->unreadableCount == 0 && state->missingCount == 0;
+                                              });
+  if (read->state == Encoding::OfflineState::Ready && isAllNamed)
+  {
+    _task.states.push_back({.kind = StateKind::ReadyOffline});
+    return;
+  }
+  _task.states.push_back({.kind = StateKind::NotReadyOffline, .count = read->neededCount - std::min(read->neededCount, read->readyCount)});
+}
+
 void WorkspaceHost::AddStates(const Crypto::Hash256& _object, std::vector<ShownState>& _outStates) noexcept
 {
   const auto add = [&_outStates](const ShownState& _state)
@@ -1439,6 +1513,7 @@ void WorkspaceHost::Gather() noexcept
     shown.newRootKey = made ? std::optional(*made) : std::nullopt;
   }
   shown.keyStep = m_keys.Shown();
+  shown.isNewKeyUnsure = m_keys.IsUnsure();
   shown.resting = m_resting;
   shown.waiting = m_waiting;
   const Views::WhatStops& waiting = m_waiting;
@@ -1605,6 +1680,7 @@ void WorkspaceHost::Gather() noexcept
       AddPlacement(object, workspaces);
     }
     one.apps.assign(apps.begin(), apps.end());
+    AddOfflineState(one, bodies);
     one.views = ViewsIn(one);
     for (const Views::ShownView& view : one.views)
     {
@@ -1698,6 +1774,10 @@ void WorkspaceHost::Gather() noexcept
     wanted.insert_or_assign(*machines, ReadContent::Yes);
   }
   shown.isLoaded = m_shown.isLoaded || (m_isListed && m_devices && isEveryCandidateRead && isEveryBodyRead);
+  if (shown.isLoaded)
+  {
+    m_pinning.OnTasks(ToPin(shown, tasks));
+  }
   if (shown != m_shown)
   {
     m_shown = std::move(shown);
@@ -2213,9 +2293,11 @@ void WorkspaceHost::PrepareEvent(const Encoding::KeyEventWish& _wish, Then _onDo
   {
     return;
   }
+  Then again = [this, _wish, _onDone] { PrepareEvent(_wish, _onDone); };
   AskIdentity(
     Encoding::AskPrepare{.rootKey = *rootKey, .wish = _wish},
-    [this, key = *rootKey, onDone = std::move(_onDone)](const Encoding::OwnerAnswer& _answer, const Encoding::IdentityResult* _result)
+    [this, key = *rootKey, onDone = std::move(_onDone), again = std::move(again)](const Encoding::OwnerAnswer& _answer,
+                                                                                  const Encoding::IdentityResult* _result)
     {
       const auto* prepared = _result != nullptr ? std::get_if<Encoding::EventPrepared>(_result) : nullptr;
       if (prepared == nullptr)
@@ -2227,16 +2309,16 @@ void WorkspaceHost::PrepareEvent(const Encoding::KeyEventWish& _wish, Then _onDo
       const auto* replaced = event ? std::get_if<Encoding::ReplaceRootKey>(&event->body) : nullptr;
       if (replaced == nullptr)
       {
-        AskAboutEvent(key, prepared->event, nullptr, onDone);
+        AskAboutEvent(key, prepared->event, nullptr, onDone, again);
         return;
       }
       // What stops with the key that the event itself names, as it is now.
       AskTask(Encoding::AskWhatRestsOn{.rootKey = replaced->removedKey},
-              [this, key, record = prepared->event, onDone](const Encoding::OwnerAnswer& _told, const Encoding::TaskAnswer* _what)
+              [this, key, record = prepared->event, onDone, again](const Encoding::OwnerAnswer& _told, const Encoding::TaskAnswer* _what)
               {
                 if (const auto* resting = _what != nullptr ? std::get_if<Encoding::WhatRestsOn>(_what) : nullptr)
                 {
-                  AskAboutEvent(key, record, resting, onDone);
+                  AskAboutEvent(key, record, resting, onDone, again);
                   return;
                 }
                 SayRefused(_told.outcome, _told.detail);
@@ -2245,7 +2327,7 @@ void WorkspaceHost::PrepareEvent(const Encoding::KeyEventWish& _wish, Then _onDo
 }
 
 void WorkspaceHost::AskAboutEvent(const Crypto::Hash256& _rootKey, const std::vector<std::uint8_t>& _event,
-                                  const Encoding::WhatRestsOn* _resting, Then _onDone) noexcept
+                                  const Encoding::WhatRestsOn* _resting, Then _onDone, Then _again) noexcept
 {
   auto text = Views::TextOfKeyEvent(_event, _rootKey, m_shown, _resting);
   if (!text)
@@ -2271,11 +2353,12 @@ void WorkspaceHost::AskAboutEvent(const Crypto::Hash256& _rootKey, const std::ve
     AskDevices();
   };
   Ask(*std::move(text),
-      [this, _rootKey, isReplacement = _resting != nullptr, event = _event, onSubmitted]
+      [this, _rootKey, isReplacement = _resting != nullptr, event = _event, onSubmitted, again = std::move(_again)]
       {
-        m_keys.Sign({.rootKey = _rootKey, .kind = SignedKind::KeyEvent, .hasOther = !isReplacement && UsableRootKeys().size() > 1}, event,
-                    [this, event, onSubmitted](const std::vector<std::uint8_t>& _signatures)
-                    { AskIdentity(Encoding::AskSubmit{.event = {.record = event, .signatures = _signatures}}, onSubmitted); });
+        m_keys.Sign(
+          {.rootKey = _rootKey, .kind = SignedKind::KeyEvent, .hasOther = !isReplacement && UsableRootKeys().size() > 1}, event,
+          [this, event, onSubmitted](const std::vector<std::uint8_t>& _signatures)
+          { AskIdentity(Encoding::AskSubmit{.event = {.record = event, .signatures = _signatures}}, onSubmitted); }, again);
       });
 }
 
@@ -2297,7 +2380,7 @@ void WorkspaceHost::LetRead() noexcept
   }
   // What is signed later is what the question was made from, whatever is asked for meanwhile.
   const std::vector<std::vector<std::uint8_t>> permits = m_comingBack.Permits();
-  auto text = Views::TextOfPermits(permits, *rootKey);
+  auto text = Views::TextOfPermits(permits);
   if (!text)
   {
     SayRefused(PCode::Outcome::Rejected, 0);
@@ -2312,17 +2395,25 @@ void WorkspaceHost::SignPermits(Crypto::Hash256 _rootKey, std::vector<std::vecto
 {
   if (_signed.size() >= _permits.size())
   {
-    m_comingBack.Read(std::move(_signed), _rootKey);
+    m_comingBack.Read(std::move(_signed));
     return;
   }
   const std::vector<std::uint8_t> permit = _permits[_signed.size()];
-  const RootKeyDesk::Signing signing{.rootKey = _rootKey, .kind = SignedKind::BackupPermit, .hasOther = UsableRootKeys().size() > 1};
+  // Whoever comes back may not know which of their root keys they still have.
+  const RootKeyDesk::Signing signing{
+    .rootKey = _rootKey, .kind = SignedKind::BackupPermit, .hasOther = false, .isAnyRight = _signed.empty()};
   m_keys.Sign(signing, permit,
-              [this, _rootKey, permits = std::move(_permits), done = std::move(_signed)](const std::vector<std::uint8_t>& _signatures)
+              [this, permits = std::move(_permits), done = std::move(_signed)](const std::vector<std::uint8_t>& _signatures)
               {
+                const auto signer = m_comingBack.SignerIn(_signatures);
+                if (!signer)
+                {
+                  SayWrong("What signed is none of the root keys that the storage node names. Nothing was read.");
+                  return;
+                }
                 std::vector<Encoding::NodeShowPermit> more = done;
                 more.push_back({.permit = permits[done.size()], .signatures = _signatures});
-                SignPermits(_rootKey, permits, std::move(more));
+                SignPermits(*signer, permits, std::move(more));
               });
 }
 
@@ -2371,7 +2462,7 @@ void WorkspaceHost::KeepWrittenDown(const std::vector<WorkspaceCore::WrittenDown
     });
 }
 
-void WorkspaceHost::Approve(const Crypto::Hash256& _task, const Encoding::ApprovalBody& _body, Then _then,
+void WorkspaceHost::Approve(const Crypto::Hash256& _task, const Encoding::ApprovalBody& _body, const Then& _then,
                             const std::optional<Crypto::Hash256>& _notBy) noexcept
 {
   const auto rootKey = RootKeyToSignWith(_notBy);
@@ -2387,42 +2478,45 @@ void WorkspaceHost::Approve(const Crypto::Hash256& _task, const Encoding::Approv
   }
   // The one other key there may be is the one that is about to go.
   const bool hasOther = !_notBy && UsableRootKeys().size() > 1;
-  AskTask(
-    Encoding::DraftApproval{.task = _task, .rootKey = *rootKey, .body = _body},
-    [this, key = *rootKey, hasOther, then = std::move(_then)](const Encoding::OwnerAnswer& _answer, const Encoding::TaskAnswer* _result)
-    {
-      const auto* drafted = _result != nullptr ? std::get_if<Encoding::ApprovalDrafted>(_result) : nullptr;
-      if (drafted == nullptr)
-      {
-        SayRefused(_answer.outcome, _answer.detail);
-        return;
-      }
-      auto text = Views::TextOfApproval(drafted->approval, m_shown);
-      if (!text)
-      {
-        SayRefused(PCode::Outcome::Rejected, 0);
-        return;
-      }
-      Ask(*std::move(text),
-          [this, key, hasOther, approval = drafted->approval, then]
+  AskTask(Encoding::DraftApproval{.task = _task, .rootKey = *rootKey, .body = _body},
+          [this, key = *rootKey, hasOther, then = _then,
+           again = Then([this, _task, _body, _then, _notBy] { Approve(_task, _body, _then, _notBy); })](
+            const Encoding::OwnerAnswer& _answer, const Encoding::TaskAnswer* _result)
           {
-            m_keys.Sign({.rootKey = key, .kind = SignedKind::Approval, .hasOther = hasOther}, approval,
-                        [this, approval, then](const std::vector<std::uint8_t>& _signatures)
-                        {
-                          AskTask(Encoding::GiveApproval{.approval = approval, .signatures = _signatures},
-                                  [this, then](const Encoding::OwnerAnswer& _given, const Encoding::TaskAnswer* _what)
-                                  {
-                                    if (_what == nullptr)
-                                    {
-                                      SayRefused(_given.outcome, _given.detail);
-                                      return;
-                                    }
-                                    AskAboutTasks();
-                                    then();
-                                  });
-                        });
+            const auto* drafted = _result != nullptr ? std::get_if<Encoding::ApprovalDrafted>(_result) : nullptr;
+            if (drafted == nullptr)
+            {
+              SayRefused(_answer.outcome, _answer.detail);
+              return;
+            }
+            auto text = Views::TextOfApproval(drafted->approval, m_shown);
+            if (!text)
+            {
+              SayRefused(PCode::Outcome::Rejected, 0);
+              return;
+            }
+            Ask(*std::move(text),
+                [this, key, hasOther, approval = drafted->approval, then, again]
+                {
+                  m_keys.Sign(
+                    {.rootKey = key, .kind = SignedKind::Approval, .hasOther = hasOther}, approval,
+                    [this, approval, then](const std::vector<std::uint8_t>& _signatures)
+                    {
+                      AskTask(Encoding::GiveApproval{.approval = approval, .signatures = _signatures},
+                              [this, then](const Encoding::OwnerAnswer& _given, const Encoding::TaskAnswer* _what)
+                              {
+                                if (_what == nullptr)
+                                {
+                                  SayRefused(_given.outcome, _given.detail);
+                                  return;
+                                }
+                                AskAboutTasks();
+                                then();
+                              });
+                    },
+                    again);
+                });
           });
-    });
 }
 
 void WorkspaceHost::ApproveFirst(const Views::ApproveFirstWish& _wish) noexcept
@@ -2713,13 +2807,13 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   }
   else if (const auto* made = std::get_if<Views::MakeRootKeyWish>(&_wish))
   {
-    m_keys.Make(
-      [this, replaced = made->replaced](const Encoding::KeyGroup& _made)
-      {
-        m_newRootKey = _made;
-        Gather();
-        ReplaceRootKey(replaced);
-      });
+    m_keys.Make(made->isUnsureAllowed,
+                [this, replaced = made->replaced](const Encoding::KeyGroup& _made)
+                {
+                  m_newRootKey = _made;
+                  Gather();
+                  ReplaceRootKey(replaced);
+                });
   }
   else if (const auto* replacing = std::get_if<Views::ReplaceRootKeyWish>(&_wish))
   {

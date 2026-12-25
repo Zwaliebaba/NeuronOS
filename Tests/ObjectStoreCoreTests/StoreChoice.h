@@ -8,6 +8,8 @@
 
 #include "Encoding/StoreRecord.h"
 #include "ObjectStoreCore/StoreIndex.h"
+#include "Platform/Event.h"
+#include "Platform/Port.h"
 #include "Tests/ObjectStoreCoreTests/StoreFixtures.h"
 #include "Tools/SimulatedPlatform/Simulation.h"
 
@@ -16,6 +18,7 @@
 #include <limits>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace Neuron::ObjectStoreCoreTests
@@ -85,6 +88,28 @@ struct TwoStores
   Assert::IsTrue(stores.isWhole[0] || stores.isWhole[1] || (stores.records[0].empty() && stores.records[1].empty()),
                  L"there are records and no whole store");
   return std::move(stores.records[stores.isWhole[1] ? 1 : 0]);
+}
+
+/// Appends these to a store of a machine on which nothing runs. The program that did it is left running, so the machine is to be
+/// switched off after this.
+inline void AppendByHand(SimulatedPlatform::Simulation& _simulation, SimulatedPlatform::MachineNumber _machine,
+                         std::string_view _installation, std::string_view _name, const std::vector<Bytes>& _records)
+{
+  using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
+  _simulation.AddProgram("ByHand", {});
+  Platform::Port& port = _simulation.PortOf(_simulation.Launch(_machine, "ByHand", {}));
+  Assert::IsTrue(port.OpenInstallation(TextBytes(_installation)).has_value());
+  const auto store = port.OpenStore(_name);
+  Assert::IsTrue(store.has_value());
+  while (!std::holds_alternative<Platform::StoreOpened>(port.Wait(Platform::WAIT_FOREVER)))
+  {
+  }
+  for (const Bytes& record : _records)
+  {
+    Assert::IsTrue(port.Append(*store, record).has_value());
+  }
+  Assert::IsTrue(port.Flush(*store).has_value());
+  Assert::IsTrue(std::holds_alternative<Platform::StoreDurable>(port.Wait(Platform::WAIT_FOREVER)));
 }
 
 } // namespace Neuron::ObjectStoreCoreTests

@@ -293,7 +293,7 @@ std::string_view TroubleWords(Encoding::BackupTrouble _trouble) noexcept
   case BackupTrouble::Changing:
     return "Something was written while the backup was made.";
   case BackupTrouble::NotYourNode:
-    return "What answered is not the storage node that was meant.";
+    return "What answers at a storage node’s address is not your node, or does not hold your identity.";
   }
   return "It is not known why.";
 }

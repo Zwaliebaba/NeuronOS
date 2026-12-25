@@ -17,7 +17,6 @@ namespace Neuron::Platform
 namespace
 {
 
-constexpr const wchar_t* WINDOW_CLASS = L"NeuronCoreWindow";
 // The messages the process's thread posts to the window.
 constexpr UINT FRAME_MESSAGE = WM_APP;
 constexpr UINT CLOSE_MESSAGE = WM_APP + 1;
@@ -240,10 +239,10 @@ bool WindowsWindow::Open() noexcept
   windowClass.lpfnWndProc = m_user.defaultProcedure;
   windowClass.hInstance = module;
   windowClass.hCursor = m_user.loadCursor(nullptr, IDC_ARROW);
-  windowClass.lpszClassName = WINDOW_CLASS;
+  windowClass.lpszClassName = PORT_WINDOW_CLASS;
   if (m_user.registerClass(&windowClass) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
     return false;
-  m_window = m_user.createWindow(0, WINDOW_CLASS, m_title.c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+  m_window = m_user.createWindow(0, PORT_WINDOW_CLASS, m_title.c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
                                  CW_USEDEFAULT, nullptr, nullptr, module, nullptr);
   if (m_window == nullptr)
     return false;

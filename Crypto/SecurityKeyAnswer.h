@@ -39,6 +39,9 @@ struct NewCredential
   std::array<std::uint8_t, SECURITY_KEY_PUBLIC_KEY_BYTES> publicKey{};
   /// 1 to CREDENTIAL_ID_BYTES_MAX bytes, inside the bytes that were read: whoever keeps the ID copies it.
   std::span<const std::uint8_t> id;
+  /// Whether the key says that it asks for the PIN when it isn't shown the ID, and that it was asked for nothing else:
+  /// credProtect at level 2 is the one extension, spelled as CTAP has it.
+  bool isKeptBehindPin = false;
 };
 
 /// The credential in the authenticator data of a new one, made for the name whose SHA-256 is `_nameHash`. Nothing when it
@@ -47,8 +50,8 @@ struct NewCredential
 ///
 /// None of this is signed, so it shows nothing until the credential has signed something fresh, with the PIN. Until then
 /// it goes into no log, no lock and no backup. A hostile key may give a credential twice, so the caller compares the ID and
-/// the key with all that it holds. What an extension says is not read, so whether the key gives secrets is found out by
-/// asking it for one.
+/// the key with all that it holds. Of what extensions say, only `isKeptBehindPin` is read. Whether the key gives secrets
+/// is found out by asking it for one.
 [[nodiscard]] std::optional<NewCredential> ReadNewCredential(std::span<const std::uint8_t> _authenticatorData,
                                                              const Hash256& _nameHash) noexcept;
 

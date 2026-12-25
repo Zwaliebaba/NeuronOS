@@ -56,7 +56,7 @@ public:
 
   void State(Encoding::StatePinned _pinned) noexcept;
   /// The key group that epochs' keys are wrapped for when they are for this device.
-  void NoteUnwrappingGroup(const Crypto::Hash256& _group) noexcept;
+  void NoteReader(const Crypto::Hash256& _self, const Crypto::Hash256& _group) noexcept;
   void NoteUse(const Crypto::Hash256& _object, std::uint64_t _nowNanoseconds) noexcept;
   /// Another device has shown something new, so more may give way.
   void NoteShown() noexcept;
@@ -98,6 +98,8 @@ private:
   void Look() noexcept;
   void MakeRoom(std::uint64_t _nowNanoseconds, const ShownNumbers& _shown) noexcept;
   [[nodiscard]] bool WasReadBack(const StoredItem& _item, const HeldItem& _held) const noexcept;
+  /// A grant that gives this device the key to an epoch, or none.
+  [[nodiscard]] const Crypto::Hash256* GrantOf(const Crypto::Hash256& _epoch) const noexcept;
   [[nodiscard]] bool HasKeyTo(const Crypto::Hash256& _epoch) const noexcept;
   /// The size of a chunk that is here, or that a device has said.
   [[nodiscard]] std::uint64_t BytesOf(const StoredItem& _item) const noexcept;
@@ -110,12 +112,14 @@ private:
   std::uint64_t m_pinnedBytesMax = 0;
   std::uint64_t m_recentBytesMax = 0;
   std::optional<Crypto::Hash256> m_unwrappingGroup;
+  Crypto::Hash256 m_self{}; // where the group is known
 
   // As of the last look.
   std::set<StoredItem> m_pinned; // what the tasks need that fit
   std::uint64_t m_pinnedHeldBytes = 0;
   std::set<StoredItem> m_toReadBack;
   std::uint64_t m_lookedReceipt = 0;
+  std::size_t m_lookedGrantCount = 0;
   bool m_awaitsDurable = false; // something is here that no read back would say anything about yet
   bool m_isDirty = false;
   std::uint64_t m_lookedNanoseconds = 0;

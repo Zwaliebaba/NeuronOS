@@ -281,6 +281,11 @@ merged nor dropped: your devices hold them aside and show them to you to accept 
   was everything signed under it, so a working key copied while the device was away signs nothing
   that counts. What lies between stays held, to be accepted by a later root-key event or
   left.
+- **Held does not wait for the working key.** A device that was taken over can sign a change that
+  names a working key nobody certified, or one of its own that never signed that far. Such a change
+  can't count, and above a cut it is held like any other, because being held gives it nothing. Only
+  where a key certified after a lift could still make it count does it wait for that key
+  ([ADR-050](ADR/ADR-050-what-the-broker-checks-and-signs.md#a-change-above-a-cut-is-held-whatever-working-key-it-names)).
 - **Your decision is an event too** *(follows)*. Accepting held work raises the cut to a link you
   choose, and takes a root key, because it gives back authority that a suspension or a removal took
   away. Discarding needs no event: the work stays above the cut. For an object that has passed to

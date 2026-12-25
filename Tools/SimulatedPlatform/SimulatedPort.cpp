@@ -330,6 +330,11 @@ std::expected<Platform::ProcessId, Platform::PortFault> SimulatedPort::StartProc
     if (end == nullptr || end->channel->Used(end->side) || std::find(_start.channels.begin(), channel, *channel) != channel)
       return std::unexpected(Platform::PortFault::Invalid);
   }
+  const Platform::ProcessGrants& grants = _start.grants;
+  if (grants.securityKeys != _start.askingAt.has_value() ||
+      (_start.askingAt && Find(m_children, static_cast<std::uint32_t>(*_start.askingAt)) == nullptr) ||
+      (grants.securityKeys && (grants.network || grants.storage || grants.receivesChannels || grants.display)))
+    return std::unexpected(Platform::PortFault::Invalid);
   // A child stays among these until its launcher has been told of its end.
   if (_start.place != 0 &&
       std::ranges::any_of(m_children, [&_start](const auto& _child)
@@ -501,7 +506,7 @@ void SimulatedPort::ForgetStore(Platform::StoreId _store) noexcept
   m_stores.erase(static_cast<std::uint32_t>(_store));
 }
 
-// ── Console ──
+// ── Display and input ──
 
 std::expected<Platform::WindowId, Platform::PortFault> SimulatedPort::OpenWindow(std::string_view _title) noexcept
 {
@@ -534,6 +539,76 @@ void SimulatedPort::CloseWindow(Platform::WindowId _window) noexcept
   m_window->Close();
   m_window.reset();
 }
+
+// ── Security keys ──
+
+std::expected<void, Platform::PortFault> SimulatedPort::AskSecurityKey(const Platform::SecurityKeyQuestion& _question) noexcept
+{
+  if (!m_grants.securityKeys)
+    return std::unexpected(Platform::PortFault::Denied);
+  if (m_exitStatus)
+    return std::unexpected(Platform::PortFault::Failed);
+  if (!Platform::IsSecurityKeyQuestion(_question))
+    return std::unexpected(Platform::PortFault::Invalid);
+  if (m_securityKey)
+    return std::unexpected(Platform::PortFault::Exhausted);
+  AskedSecurityKey asked{.task = _question.task,
+                         .name = std::string(_question.name),
+                         .title = std::string(_question.title),
+                         .clientData = {_question.clientData.begin(), _question.clientData.end()},
+                         .credentials = {},
+                         .number = {_question.number.begin(), _question.number.end()},
+                         .isPinRequired = _question.isPinRequired,
+                         .isDiscoverable = _question.isDiscoverable};
+  for (const std::span<const std::uint8_t> id : _question.credentials)
+    asked.credentials.emplace_back(id.begin(), id.end());
+  m_securityKey = std::move(asked);
+  m_isSecurityKeyReplied = false;
+  return {};
+}
+
+void SimulatedPort::GiveUpSecurityKey() noexcept
+{
+  if (!m_securityKey || m_securityKey->isGivenUp)
+    return;
+  m_securityKey->isGivenUp = true;
+  ReplySecurityKey({.outcome = Platform::SecurityKeyOutcome::GivenUp}, m_simulation.m_settings.securityKeyGiveUp);
+}
+
+void SimulatedPort::ReplySecurityKey(SecurityKeyReply _reply, DelayRange _delay) noexcept
+{
+  // The first to end it does, as with a person who touches the key while the question is being given up.
+  if (!m_securityKey || std::exchange(m_isSecurityKeyReplied, true))
+    return;
+  m_simulation.m_schedule.At(m_simulation.m_schedule.Later(_delay),
+                             [this, reply = std::move(_reply)]() noexcept
+                             {
+                               Arrive(
+                                 [this, reply]() noexcept -> std::optional<Platform::Event>
+                                 {
+                                   m_securityKey.reset();
+                                   // One run of bytes, as they are all the process's until its next wait.
+                                   std::vector<std::uint8_t> all = reply.credential;
+                                   for (const auto* part : {&reply.authenticatorData, &reply.signature, &reply.secret})
+                                     all.insert(all.end(), part->begin(), part->end());
+                                   std::span<const std::uint8_t> rest = Hold(std::move(all));
+                                   const auto take = [&rest](const std::vector<std::uint8_t>& _part) noexcept
+                                   {
+                                     const auto taken = rest.first(_part.size());
+                                     rest = rest.subspan(_part.size());
+                                     return taken;
+                                   };
+                                   Platform::SecurityKeyAnswered answered{.outcome = reply.outcome};
+                                   answered.credential = take(reply.credential);
+                                   answered.authenticatorData = take(reply.authenticatorData);
+                                   answered.signature = take(reply.signature);
+                                   answered.secret = take(reply.secret);
+                                   return answered;
+                                 });
+                             });
+}
+
+// ── Console ──
 
 std::expected<void, Platform::PortFault> SimulatedPort::WriteLine(std::string_view _text) noexcept
 {

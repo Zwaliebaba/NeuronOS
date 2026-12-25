@@ -225,14 +225,26 @@ void ComingBack::Take(const Encoding::RecoveryState& _state) noexcept
   }
 }
 
-void ComingBack::Read(std::vector<Encoding::NodeShowPermit> _permits, const Crypto::Hash256& _rootKey) noexcept
+std::optional<Crypto::Hash256> ComingBack::SignerIn(std::span<const std::uint8_t> _signatures) const noexcept
+{
+  const auto record = Encoding::ReadSignatureRecord(_signatures);
+  if (!record)
+  {
+    return std::nullopt;
+  }
+  const auto signer = std::ranges::find_if(record->groups, [this](const Encoding::GroupSignature& _group)
+                                           { return std::ranges::contains(m_rootKeys, _group.keyGroup); });
+  return signer != record->groups.end() ? std::optional(signer->keyGroup) : std::nullopt;
+}
+
+void ComingBack::Read(std::vector<Encoding::NodeShowPermit> _permits) noexcept
 {
   // The key was looked for while somebody may have stopped this, or begun it anew.
   if (!m_shown || !std::ranges::equal(_permits, m_permits, {}, &Encoding::NodeShowPermit::permit))
   {
     return;
   }
-  m_signedWith = _rootKey;
+  m_signedWith = _permits.empty() ? Crypto::Hash256{} : SignerIn(_permits.front().signatures).value_or(Crypto::Hash256{});
   const auto permit = _permits.empty() ? std::unexpected(Encoding::EncodingFault{}) : Encoding::ReadBackupPermit(_permits.front().permit);
   m_identity = permit ? permit->identity : Crypto::Hash256{};
   m_host.ask(Encoding::AskReadBackup{.permits = std::move(_permits)},

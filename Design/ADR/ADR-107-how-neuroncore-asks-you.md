@@ -128,7 +128,7 @@ your identity. A task says in the list how many it has. There is no page that li
 | Pending, with the host that owns the call | The object that kept the call | The runtime's records of kept calls, on the device that runs the object |
 | Needs checking | The object the call was made for | The same, until the object that made it was told. After that nothing keeps it, so what is said later is up to that object. Tests hold how it is drawn, not that record on its way |
 | Not confirmed; waiting for approval | Object, task | A test, until the effects journal is built (P28) |
-| Ready offline; not ready offline | Object, task | A test, until pinning is built (P24) |
+| Ready offline; not ready offline, with how many pieces are missing | Task that is not finished | The store ([ADR-117](ADR-117-what-a-cache-device-keeps.md)). Why it is not ready, such as a missing key, is not said |
 | Forked; wrong clock | Device | A test. The broker's answer about devices holds neither |
 | The backup's age; that the last try failed | This device | The broker's backup desk ([ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md)) |
 | What a restore is | Identity | A test, until coming back is on the screen (P50) |
@@ -192,6 +192,9 @@ warns where there is none: with that key alone, your work can't be opened after 
 
 - **Opening it and locking it are questions**, each with the root key that is taken. The device that opens it then opens
   what was meant for the lost ones, for an hour at most, and the page counts what it still can't open.
+- **What had no key is read again as soon as the recovery key is open**, and once more when the broker has looked through
+  the epochs. It is also asked for again by itself, ten seconds later and then less and less often, since a change can
+  come before its key. Until 2026-12-24 a task stayed shut until the runtime started again, although the broker could open it.
 - **A lock that another device brought isn't called good.** Nobody signs a lock, so whether it opens shows only here, when
   it is opened. Where more than one stands for a root key, they are tried one after another.
 - **The secret of a lock comes from what signs with a root key** (`RootKeys`), which also draws the salt of a new one.
@@ -245,6 +248,13 @@ makes or signs with one answers later, step by step (`RuntimeServiceCore/RootKey
 - **The other root key may be the one you have here.** What is signed names its key, so *I have the other one here* drops
   the first, and the next question is for the other one, until the runtime ends. When a root key is replaced there is no
   such choice.
+- **A new root key belongs on a security key of its own.** Where a root key of yours was not there to compare, and this
+  device doesn't know it, the page says that you could lose both at once, and makes the key only if you say that you are
+  sure.
+- **What can't be signed any more is asked about anew.** Whoever signs may have forgotten what it prepared. Then it is
+  prepared again, and the question comes again too, since the bytes are others.
+- **An entry that nothing uses may be left on the security key** when making one fails. It is said, so that you can delete
+  it there.
 - **You can't approve the same thing with both keys here**, so what a key approved can't be moved to the other one before it
   is replaced. It stops, and is approved again afterwards.
 
@@ -326,6 +336,8 @@ found, from when each backup is, and which device was suspended. A write that is
   then notices an old backup, and whoever blocks that node may want just that.
 - **The root keys that can sign are the node's word.** So a refused signature is not blamed on the security key: the page
   says that the node may be at fault. Each node takes its own permission, asked for one after the other.
+- **Any of your root keys lets the machine read.** Who lost everything may not know which one they still have, so none is
+  named. The one that signed has to sign the event that adds the machine too.
 - **What is signed is what the question was made from**, and both questions name the identity by the number on the paper.
   The event that adds the machine names only what it rests on, so there the identity is the one of the permissions.
 - **It can be stopped until the machine is made a device.** What was typed is forgotten then, and a key that is touched

@@ -20,7 +20,8 @@
 //      the backup is (Encoding/RecoveryNote.h), in the way a machine that joins does (BrokerCore/Adopting.h), and the
 //      broker starts again as a device that only reads until the backup is judged (BrokerCore/Restoring.h).
 //
-// AskStopRecovery ends it at any time before the third step keeps anything, and the machine is as it was before.
+// AskStopRecovery ends it at any time before the third step keeps anything. The machine is then as it was before, but
+// that it still knows the nodes it read by their keys until its broker starts again, which gives them nothing.
 //
 // All of it is in memory until the third step: a power cut before then loses a conversation and no more. The third step
 // is the store's commits, in parts, and one that was cut short is begun again from the first step and skips what is held.

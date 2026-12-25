@@ -58,6 +58,8 @@ struct InstallationPlan
   std::array<ServicePlan, SERVICE_COUNT> services;
   /// An instance is granted nothing.
   std::string_view instanceProgram;
+  /// The process that asks a security key is granted that alone (ADR-146).
+  std::string_view securityKeyProgram;
   /// Nor is what reads a package that somebody brings, which has the door besides (ADR-142).
   std::string_view intakeProgram;
 };
@@ -97,6 +99,7 @@ inline constexpr InstallationPlan NEURONCORE_PLAN{
      .isForAPerson = true},
   }},
   .instanceProgram = "Instance",
+  .securityKeyProgram = "SecurityKey",
   .intakeProgram = "Intake",
 };
 

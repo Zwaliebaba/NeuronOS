@@ -447,6 +447,26 @@ public:
                    L"devices that never run cost the others a quarter more work, or more");
   }
 
+  TEST_METHOD(AJoinedMachineRunsTheDemonstratorsCallerWithWhatTheCenterGivesIt)
+  {
+    Joining joining;
+    joining.StartAfterTheDemonstrator();
+    Homes& homes = joining.homes;
+    static_cast<void>(joining.Join());
+    joining.RequireBothSync();
+    homes.Stop(At::Center);
+    Assert::IsTrue(homes.JoinedStepAt(At::Center, FixtureCore::JoinedStep::Grant), L"the center could not grant");
+    homes.RemoveScreen(At::Center);
+    homes.Launch(At::Center);
+    homes.Wait(60 * SECOND); // the grant reaches the new device
+    homes.Stop(At::Newcomer);
+    Assert::IsTrue(homes.JoinedStepAt(At::Newcomer, FixtureCore::JoinedStep::StartCaller), L"the grant did not reach the new device");
+    homes.RemoveScreen(At::Newcomer);
+    homes.Launch(At::Newcomer);
+    homes.RequireSaid(At::Newcomer, "program 1 ended with status 0", 200 * SECOND);
+    Assert::IsTrue(!homes.LinesOf(At::Center, "ledger: posted 1, total 2").empty(), L"the center did not post the new device's entry");
+  }
+
   TEST_METHOD(AnEmptyInstallationJoinsTheCenterByACodeAndSyncsBothWays)
   {
     Joining joining;

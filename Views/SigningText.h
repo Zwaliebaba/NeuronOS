@@ -60,8 +60,7 @@ struct QuestionText
 
 /// The permissions that a root key is to sign so that this machine may read the storage nodes (ADR-082). Nothing where one
 /// can't be read, or where they are not all for one machine and one identity.
-[[nodiscard]] std::optional<QuestionText> TextOfPermits(std::span<const std::vector<std::uint8_t>> _permits,
-                                                        const Crypto::Hash256& _rootKey) noexcept;
+[[nodiscard]] std::optional<QuestionText> TextOfPermits(std::span<const std::vector<std::uint8_t>> _permits) noexcept;
 
 /// Publishing what a package holds (ADR-142): every word is from the bytes that would be published, or from what this
 /// device knows. Nothing where it asks for something that this build has no words for.

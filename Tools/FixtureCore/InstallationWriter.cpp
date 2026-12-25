@@ -28,10 +28,8 @@ namespace
   return _port.Flush(_store).has_value();
 }
 
-} // namespace
-
-std::expected<void, FixtureFault> WriteStore(Platform::Port& _port, std::span<const std::vector<std::uint8_t>> _records,
-                                             std::uint64_t _timeoutNanoseconds) noexcept
+[[nodiscard]] std::expected<void, FixtureFault> Put(Platform::Port& _port, std::span<const std::vector<std::uint8_t>> _records,
+                                                    bool _isToBeEmpty, std::uint64_t _timeoutNanoseconds) noexcept
 {
   const auto store = _port.OpenStore(Encoding::OBJECT_STORE_NAME);
   if (!store)
@@ -45,12 +43,14 @@ std::expected<void, FixtureFault> WriteStore(Platform::Port& _port, std::span<co
   };
 
   std::size_t next = 0;
+  std::uint64_t held = 0;
   while (true)
   {
     const Platform::Event event = _port.Wait(_port.MonotonicNanoseconds() + _timeoutNanoseconds);
     if (const auto* opened = std::get_if<Platform::StoreOpened>(&event))
     {
-      if (opened->recordCount != 0)
+      held = opened->recordCount;
+      if (_isToBeEmpty && held != 0)
       {
         return fail(FixtureFault::StoreNotEmpty);
       }
@@ -68,7 +68,7 @@ std::expected<void, FixtureFault> WriteStore(Platform::Port& _port, std::span<co
     }
     else if (const auto* durable = std::get_if<Platform::StoreDurable>(&event))
     {
-      if (next == _records.size() && durable->recordCount >= _records.size())
+      if (next == _records.size() && durable->recordCount >= held + _records.size())
       {
         _port.CloseStore(*store);
         return {};
@@ -85,6 +85,20 @@ std::expected<void, FixtureFault> WriteStore(Platform::Port& _port, std::span<co
     }
     // A record that is read says that the store is not empty, which StoreOpened counts.
   }
+}
+
+} // namespace
+
+std::expected<void, FixtureFault> WriteStore(Platform::Port& _port, std::span<const std::vector<std::uint8_t>> _records,
+                                             std::uint64_t _timeoutNanoseconds) noexcept
+{
+  return Put(_port, _records, true, _timeoutNanoseconds);
+}
+
+std::expected<void, FixtureFault> AppendToStore(Platform::Port& _port, std::span<const std::vector<std::uint8_t>> _records,
+                                                std::uint64_t _timeoutNanoseconds) noexcept
+{
+  return Put(_port, _records, false, _timeoutNanoseconds);
 }
 
 } // namespace Neuron::FixtureCore

@@ -48,7 +48,7 @@ void ContentKeeping::State(Encoding::StatePinned _pinned) noexcept
   m_lookedNanoseconds = 0;
 }
 
-void ContentKeeping::NoteUnwrappingGroup(const Crypto::Hash256& _group) noexcept
+void ContentKeeping::NoteReader(const Crypto::Hash256& _self, const Crypto::Hash256& _group) noexcept
 {
   if (m_unwrappingGroup != _group)
   {
@@ -57,6 +57,7 @@ void ContentKeeping::NoteUnwrappingGroup(const Crypto::Hash256& _group) noexcept
     m_isDirty = true;
   }
   m_unwrappingGroup = _group;
+  m_self = _self;
 }
 
 void ContentKeeping::NoteUse(const Crypto::Hash256& _object, std::uint64_t _nowNanoseconds) noexcept
@@ -74,8 +75,8 @@ void ContentKeeping::NoteShown() noexcept
 
 bool ContentKeeping::IsStale() const noexcept
 {
-  return m_isStated &&
-         (m_isDirty || m_lookedReceipt != m_storage.Receipt() || m_awaitsDurable || m_rewriteCount != m_storage.RewriteCount());
+  return m_isStated && (m_isDirty || m_lookedReceipt != m_storage.Receipt() || m_lookedGrantCount != m_storage.OpenedGrantCount() ||
+                        m_awaitsDurable || m_rewriteCount != m_storage.RewriteCount());
 }
 
 std::uint64_t ContentKeeping::NextLookNanoseconds() const noexcept
@@ -174,13 +175,9 @@ ContentKeeping::Needs ContentKeeping::NeedsOf(const Encoding::PinnedTask& _task)
 
 void ContentKeeping::AddGrants(Needs& _needs) const noexcept
 {
-  if (!m_unwrappingGroup)
-  {
-    return;
-  }
   for (const auto& [epoch, object] : _needs.epochs)
   {
-    const Crypto::Hash256* grant = m_epochsForThis.contains(epoch) ? nullptr : m_storage.Index().FindGrant(epoch, *m_unwrappingGroup);
+    const Crypto::Hash256* grant = m_epochsForThis.contains(epoch) ? nullptr : GrantOf(epoch);
     if (grant != nullptr)
     {
       _needs.items.try_emplace(StoredItem{ItemKind::KeyGrant, *grant}, NeededItem{});
@@ -188,9 +185,14 @@ void ContentKeeping::AddGrants(Needs& _needs) const noexcept
   }
 }
 
+const Crypto::Hash256* ContentKeeping::GrantOf(const Crypto::Hash256& _epoch) const noexcept
+{
+  return m_unwrappingGroup ? m_storage.FindGrantThatOpens(_epoch, *m_unwrappingGroup, m_self) : nullptr;
+}
+
 bool ContentKeeping::HasKeyTo(const Crypto::Hash256& _epoch) const noexcept
 {
-  return m_epochsForThis.contains(_epoch) || (m_unwrappingGroup && m_storage.Index().FindGrant(_epoch, *m_unwrappingGroup) != nullptr);
+  return m_epochsForThis.contains(_epoch) || GrantOf(_epoch) != nullptr;
 }
 
 bool ContentKeeping::WasReadBack(const StoredItem& _item, const HeldItem& _held) const noexcept
@@ -230,6 +232,7 @@ void ContentKeeping::Look() noexcept
   m_isDirty = false;
   m_awaitsDurable = false;
   m_lookedReceipt = m_storage.Receipt();
+  m_lookedGrantCount = m_storage.OpenedGrantCount();
   m_pinned.clear();
   m_toReadBack.clear();
   std::map<Crypto::Hash256, std::uint32_t> sizes; // of the chunks that are needed, here or not

@@ -91,7 +91,9 @@ nothing that is stored. The owner has since decided that it is
   the owner of NeuronCore.
 - **To ask a key for a signature, a machine may need the key's credential ID**, which isn't in these
   97 bytes, because no verifier needs it. Either the root keys are made *discoverable*, which needs no
-  ID, or the ID is kept beside them. P36 decides.
+  ID, or the ID is kept beside them. Decided in
+  [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md#signing-without-an-id): the one that signs is
+  discoverable, and its ID is kept too.
 - **An extension's answer would be stored with the signature.** The recovery secret (`hmac-secret`) is
   asked for in a use of its own, and never together with an event's signature.
 - **A security key that signs with Ed25519** would be another number.

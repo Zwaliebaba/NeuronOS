@@ -781,7 +781,7 @@ QuestionText TextOfLockingRecoveryKey(const Crypto::Hash256& _rootKey, const Sho
   return text;
 }
 
-std::optional<QuestionText> TextOfPermits(std::span<const std::vector<std::uint8_t>> _permits, const Crypto::Hash256& _rootKey) noexcept
+std::optional<QuestionText> TextOfPermits(std::span<const std::vector<std::uint8_t>> _permits) noexcept
 {
   QuestionText text{.title = "Let this machine read your backup?", .lines = {}, .approveLabel = "Let it read", .isSigned = true};
   std::optional<Encoding::BackupPermit> first;
@@ -811,7 +811,7 @@ std::optional<QuestionText> TextOfPermits(std::span<const std::vector<std::uint8
   text.lines.push_back({.label = "This means",
                         .text = "It gets all that your lost devices stored there. What was encrypted for them alone opens with the "
                                 "recovery key, later."});
-  text.lines.push_back(KeyLine(_rootKey));
+  text.lines.push_back({.label = "Signed with", .text = "Any of your root keys, whichever you still have."});
   return text;
 }
 

@@ -10,13 +10,14 @@
 // and nothing of them shows.
 //
 // Every row is here for every process, and confinement decides what a process can use: a call the process was not
-// granted fails Denied. Hardware keys come with a design of their own.
+// granted fails Denied. The TPM comes with a design of its own.
 #pragma once
 
 #include "Platform/Event.h"
 #include "Platform/Identifiers.h"
 #include "Platform/PortFault.h"
 #include "Platform/ProcessStart.h"
+#include "Platform/SecurityKey.h"
 #include "Platform/UdpAddress.h"
 
 #include <cstddef>
@@ -260,6 +261,17 @@ public:
 
   /// Closes a window, and nothing more is heard of it.
   virtual void CloseWindow(WindowId _window) noexcept = 0;
+
+  // ── Security keys ──
+
+  /// Asks a security key one thing (ADR-145). The platform asks the person for the PIN and the touch, in a window of its
+  /// own. SecurityKeyAnswered follows, whatever comes of it. It may take as long as the person does, so the caller gives up
+  /// when it has waited enough. One question at a time: Exhausted while there is one. A process that was not granted
+  /// security keys is Denied.
+  [[nodiscard]] virtual std::expected<void, PortFault> AskSecurityKey(const SecurityKeyQuestion& _question) noexcept = 0;
+
+  /// Asks the platform to end the question. SecurityKeyAnswered still follows, but the platform may take its time.
+  virtual void GiveUpSecurityKey() noexcept = 0;
 
   // ── Console ──
 

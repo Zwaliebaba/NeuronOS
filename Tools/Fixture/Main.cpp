@@ -101,7 +101,8 @@ void Say(std::string_view _what, std::string_view _subject = {})
   return true;
 }
 
-/// Leaves the stand-in's script in a stopped installation, or lists the changes its store holds (Design/Demonstrator.md).
+/// Leaves the stand-in's script in a stopped installation, lists the changes its store holds, or does one of the
+/// identity steps (Design/Demonstrator.md).
 [[nodiscard]] int RunForStandIn(const Neuron::FixtureCore::StandInOptions& _options)
 {
   const auto port = Neuron::Platform::OpenPort();
@@ -113,7 +114,7 @@ void Say(std::string_view _what, std::string_view _subject = {})
     Say("can't open the installation, whose folder has to exist:", _options.installationFolder);
     return EXIT_NOT_RUN;
   }
-  if (!_options.role)
+  if (!_options.role && !_options.step && !_options.joined)
   {
     const auto names = Neuron::FixtureCore::ReadChangeNames(**port, STORE_TIMEOUT_NANOSECONDS);
     if (!names)
@@ -129,6 +130,28 @@ void Say(std::string_view _what, std::string_view _subject = {})
       }
       std::printf("\n");
     }
+    return EXIT_DONE;
+  }
+  if (_options.joined)
+  {
+    const auto merge = ReadFile(_options.mergeComponent);
+    const auto caller = ReadFile(_options.callerComponent);
+    if (!merge || !caller)
+    {
+      return EXIT_NOT_RUN;
+    }
+    const auto isDone = Neuron::FixtureCore::RunJoinedStep(**port, *_options.joined, *merge, *caller, STORE_TIMEOUT_NANOSECONDS);
+    if (!isDone)
+    {
+      Say("can't use the object store of", _options.installationFolder);
+      return EXIT_NOT_RUN;
+    }
+    if (!*isDone)
+    {
+      std::printf("Fixture: the installation does not hold yet what this step reads.\n");
+      return EXIT_REFUSED;
+    }
+    std::printf("Fixture: done. THE KEYS ARE PUBLIC: for tests only.\n");
     return EXIT_DONE;
   }
   const auto mergeComponent = ReadFile(_options.mergeComponent);
@@ -150,6 +173,23 @@ void Say(std::string_view _what, std::string_view _subject = {})
   {
     Say("the starting state could not be made again");
     return EXIT_REFUSED;
+  }
+  if (_options.step)
+  {
+    const auto isDone =
+      Neuron::FixtureCore::RunIdentityStep(**port, *_options.step, _options.seed, state->names.edgeDevice, STORE_TIMEOUT_NANOSECONDS);
+    if (!isDone)
+    {
+      Say("can't use the owner's boxes of", _options.installationFolder);
+      return EXIT_NOT_RUN;
+    }
+    if (!*isDone)
+    {
+      std::printf("Fixture: the identity broker has not done what was asked of it.\n");
+      return EXIT_REFUSED;
+    }
+    std::printf("Fixture: done. THE KEYS ARE PUBLIC: for tests only.\n");
+    return EXIT_DONE;
   }
   const auto script = Neuron::FixtureCore::MakeStandInScript({.role = *_options.role,
                                                               .seed = _options.seed,
@@ -213,13 +253,28 @@ int main()
   }
 
   const std::uint64_t issuedAtSeconds = options->issuedAtSeconds != 0 ? options->issuedAtSeconds : clockSeconds;
+  // The center alone has keys of its own, drawn now: the machine that joins it draws its own too.
+  std::optional<Neuron::FixtureCore::FixtureSeed> centerOnlySeed;
+  if (options->isAlone)
+  {
+    const auto port = Neuron::Platform::OpenPort();
+    Neuron::FixtureCore::FixtureSeed drawn = 0;
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): a number filled byte by byte
+    if (!port || !(*port)->FillRandom({reinterpret_cast<std::uint8_t*>(&drawn), sizeof(drawn)}))
+    {
+      Say("can't draw the center's keys");
+      return EXIT_NOT_RUN;
+    }
+    centerOnlySeed = drawn;
+  }
   const auto state = Neuron::FixtureCore::BuildFixture({.seed = options->seed,
                                                         .issuedAtSeconds = issuedAtSeconds,
                                                         .mergeComponent = *mergeComponent,
                                                         .centralComponent = *centralComponent,
                                                         .callerComponent = *callerComponent,
                                                         .helperComponents = {},
-                                                        .isBothWays = options->isBothWays});
+                                                        .isBothWays = options->isBothWays,
+                                                        .centerOnlySeed = centerOnlySeed});
   if (!state)
   {
     const bool isComponent = state.error() == FixtureFault::ComponentRefused;
@@ -227,11 +282,12 @@ int main()
                     : "the time can't be written in a record");
     return isComponent ? EXIT_REFUSED : EXIT_NOT_RUN;
   }
-  if (!WriteInstallation(options->centerFolder, state->centerRecords) || !WriteInstallation(options->edgeFolder, state->edgeRecords))
+  if (!WriteInstallation(options->centerFolder, state->centerRecords) ||
+      (!options->isAlone && !WriteInstallation(options->edgeFolder, state->edgeRecords)))
   {
     return EXIT_NOT_RUN;
   }
-  std::printf("Fixture: wrote both installations, seed %llu, time %llu. THE KEYS ARE PUBLIC: for tests only.\n",
+  std::printf("Fixture: wrote the installation(s), seed %llu, time %llu. THE KEYS ARE PUBLIC: for tests only.\n",
               static_cast<unsigned long long>(options->seed), static_cast<unsigned long long>(issuedAtSeconds));
   return EXIT_DONE;
 }

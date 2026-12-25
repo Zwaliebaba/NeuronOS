@@ -42,6 +42,7 @@ question and compare, with no library brought in and none shipped.
 | ML-KEM-768 | The same: the public key made from a seed, a secret sent each way, and what a changed ciphertext gives |
 | X-Wing | Put together from Windows's ML-KEM, X25519, SHAKE256 and SHA3-256 |
 | ECDSA on P-256 | Windows signs and both check |
+| Agreement on P-256, and its blinding | Windows makes the keys, and the public key and the secret are compared. Then Windows agrees with a blinded point, and what is unblinded is compared with its own agreement ([ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md)) |
 | Ed25519 | **The public key only.** Windows has no Ed25519. Its curve is X25519's in other coordinates, so Windows can hash the seed and multiply its own base point, and RFC 7748 gives the way from one point to the other |
 
 **Windows has none of these**, so nothing here holds them to it:

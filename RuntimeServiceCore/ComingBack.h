@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -46,12 +47,14 @@ public:
   [[nodiscard]] const std::vector<std::vector<std::uint8_t>>& Permits() const noexcept;
   /// The names of the identity's root keys, by the word of the nodes. Nothing rests on it but which key is asked for.
   [[nodiscard]] const std::vector<Crypto::Hash256>& RootKeys() const noexcept;
-  /// `_permits` as they were handed out, each with the signatures of that root key over it.
-  void Read(std::vector<Encoding::NodeShowPermit> _permits, const Crypto::Hash256& _rootKey) noexcept;
+  /// Which of those root keys is in this record of signatures. Whichever the person has may sign the permissions.
+  [[nodiscard]] std::optional<Crypto::Hash256> SignerIn(std::span<const std::uint8_t> _signatures) const noexcept;
+  /// `_permits` as they were handed out, each with the signatures of a root key over it.
+  void Read(std::vector<Encoding::NodeShowPermit> _permits) noexcept;
 
   /// The event that adds this machine, while it waits for a signature. Else empty.
   [[nodiscard]] const std::vector<std::uint8_t>& AddDevice() const noexcept;
-  /// The root key that signed the permissions. The event names it, so no other one can sign that.
+  /// The root key that signed the first permission, by which the broker makes the event. The event names it, so no other one can sign that.
   [[nodiscard]] const Crypto::Hash256& SignedWith() const noexcept;
   /// The identity that those permissions were for.
   [[nodiscard]] const Crypto::Hash256& Identity() const noexcept;

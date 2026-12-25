@@ -8,6 +8,7 @@
 #include "CppUnitTest.h"
 
 #include <windows.h>
+#include <sddl.h>
 #include <tlhelp32.h>
 
 #include <cstdint>
@@ -24,6 +25,13 @@ namespace Neuron::PlatformTests
 
 /// To set a value, to make a key below, to delete it, and to change who may do so.
 inline constexpr ACCESS_MASK CHANGING_RIGHTS = KEY_SET_VALUE | KEY_CREATE_SUB_KEY | DELETE | WRITE_DAC | WRITE_OWNER;
+
+struct ReachedKey
+{
+  std::wstring path; // as the kernel names it
+  ACCESS_MASK rights = 0;
+  std::wstring list; // who else may do what there
+};
 
 class RegistryReach
 {
@@ -46,9 +54,10 @@ public:
                    L"the process is confined");
   }
 
-  /// Holds every key below this one against the token, until the time is over.
-  void Walk(HKEY _root, const std::wstring& _path, std::uint64_t _untilMilliseconds)
+  /// Holds every key below this one against the token, until the time is over. `_name` is what the kernel calls the root.
+  void Walk(HKEY _root, std::wstring_view _name, const std::wstring& _path, std::uint64_t _untilMilliseconds)
   {
+    m_rootName = _name;
     std::vector<std::wstring> toVisit{_path};
     while (!toVisit.empty())
     {
@@ -64,7 +73,7 @@ public:
   }
 
   /// The keys it could change, with the rights it has there.
-  [[nodiscard]] const std::vector<std::pair<std::wstring, ACCESS_MASK>>& Found() const noexcept
+  [[nodiscard]] const std::vector<ReachedKey>& Found() const noexcept
   {
     return m_found;
   }
@@ -97,18 +106,17 @@ private:
     const Handle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
     PROCESSENTRY32W entry{};
     entry.dwSize = sizeof(entry);
-    for (BOOL isThere = Process32FirstW(snapshot.get(), &entry); isThere != FALSE; isThere = Process32NextW(snapshot.get(), &entry))
+    Handle found;
+    for (BOOL isThere = Process32FirstW(snapshot.get(), &entry); isThere != FALSE && found == nullptr;
+         isThere = Process32NextW(snapshot.get(), &entry))
     {
       if (entry.th32ParentProcessID == GetCurrentProcessId() && _program == entry.szExeFile)
       {
-        if (HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID); process != nullptr)
-        {
-          return Handle(process);
-        }
+        found.reset(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID));
       }
     }
-    Assert::Fail(L"the process runs");
-    return {};
+    Assert::IsTrue(found != nullptr, L"the process runs");
+    return found;
   }
 
   void Visit(HKEY _root, const std::wstring& _path, std::vector<std::wstring>& _outBelow)
@@ -134,7 +142,7 @@ private:
     }
     else if ((*granted & CHANGING_RIGHTS) != 0)
     {
-      m_found.emplace_back(_path, *granted);
+      m_found.push_back({.path = m_rootName + L"\\" + _path, .rights = *granted, .list = ListOf(key)});
     }
     std::wstring name(256, L'\0');
     for (DWORD index = 0; canList; ++index)
@@ -147,6 +155,23 @@ private:
       _outBelow.push_back((_path.empty() ? std::wstring() : _path + L"\\") + name.substr(0, length));
     }
     RegCloseKey(key);
+  }
+
+  static std::wstring ListOf(HKEY _key)
+  {
+    constexpr SECURITY_INFORMATION SHOWN = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION;
+    DWORD size = 0;
+    static_cast<void>(RegGetKeySecurity(_key, SHOWN, nullptr, &size));
+    std::vector<std::uint8_t> descriptor(size);
+    LPWSTR text = nullptr;
+    if (size == 0 || RegGetKeySecurity(_key, SHOWN, descriptor.data(), &size) != ERROR_SUCCESS ||
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor.data(), SDDL_REVISION_1, SHOWN, &text, nullptr) == FALSE)
+    {
+      return L"unread";
+    }
+    std::wstring list(text);
+    LocalFree(text);
+    return list;
   }
 
   /// All that the token gets on a key. Most keys share a few descriptors, so each is asked about once.
@@ -187,7 +212,8 @@ private:
 
   Handle m_token;
   std::map<std::vector<std::uint8_t>, ACCESS_MASK> m_known;
-  std::vector<std::pair<std::wstring, ACCESS_MASK>> m_found;
+  std::vector<ReachedKey> m_found;
+  std::wstring m_rootName;
   std::size_t m_keyCount = 0;
   std::size_t m_unreadCount = 0;
   bool m_isCutShort = false;

@@ -61,7 +61,7 @@ public:
 
   [[nodiscard]] std::vector<Crypto::Hash256> Keys() const noexcept override;
   [[nodiscard]] bool IsStandIn() const noexcept override;
-  void Make(OnMade _onProgress) noexcept override;
+  void Make(bool _isUnsureAllowed, OnMade _onProgress) noexcept override;
   void Sign(const Crypto::Hash256& _rootKey, RuntimeServiceCore::SignedKind _kind, std::span<const std::uint8_t> _record,
             OnSigned _onProgress) noexcept override;
   void GoOn() noexcept override;

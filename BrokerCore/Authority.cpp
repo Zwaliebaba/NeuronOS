@@ -807,24 +807,16 @@ ChangeVerdict Authority::JudgeChainItem(const Encoding::SigningDevice& _signer, 
 {
   // The same steps as the first half of JudgeChange, for an item that names no object's authority.
   const Crypto::Hash256& device = _signer.device;
-  const Encoding::WorkingKeyCertificate* certificate = m_log.FindCertificate(_signer.certificate);
   const std::optional<Crypto::Hash256> held = m_chains.LinkAt(device, _place.number);
-  if (certificate == nullptr || !held)
+  if (!held)
   {
     return ChangeVerdict::NotYet;
   }
-  if (certificate->device != device || *held != Encoding::LinkOf(device, _place, _item.kind, _item.name))
+  if (*held != Encoding::LinkOf(device, _place, _item.kind, _item.name))
   {
     return ChangeVerdict::Refused;
   }
-  if (m_chains.SignedUpTo(device, _signer.certificate) < _place.number)
-  {
-    return ChangeVerdict::NotYet;
-  }
-  const std::vector<Rules::ChainItem> chain = m_chains.ItemsOf(device);
-  const Rules::SignedItem item{
-    .device = device, .link = {.number = _place.number, .hash = *held}, .cites = _position, .keyCertifiedAt = certificate->position};
-  switch (Rules::Admit(m_log.Judged(), chain, item))
+  switch (AdmissionOf(_signer, {.number = _place.number, .hash = *held}, _position))
   {
   case Rules::Admission::Admitted:
     return ChangeVerdict::Admitted;
@@ -836,6 +828,41 @@ ChangeVerdict Authority::JudgeChainItem(const Encoding::SigningDevice& _signer, 
     break;
   }
   return ChangeVerdict::NotYet;
+}
+
+Rules::Admission Authority::AdmissionOf(const Encoding::SigningDevice& _signer, const Rules::ChainLink& _link,
+                                        std::span<const Crypto::Hash256> _position) const noexcept
+{
+  const Crypto::Hash256& device = _signer.device;
+  const Encoding::WorkingKeyCertificate* certificate = m_log.FindCertificate(_signer.certificate);
+  if (certificate != nullptr && certificate->device != device)
+  {
+    return Rules::Admission::Refused;
+  }
+  const Rules::JudgedLog& log = m_log.Judged();
+  const std::vector<Rules::ChainItem> chain = m_chains.ItemsOf(device);
+  // A signature covers the links behind it that were made under the same working key (Design/Identity.md, "What a
+  // signature covers"), so another key's later signature does not vouch for this one's.
+  if (certificate != nullptr && m_chains.SignedUpTo(device, _signer.certificate) >= _link.number)
+  {
+    return Rules::Admit(log, chain, {.device = device, .link = _link, .cites = _position, .keyCertifiedAt = certificate->position});
+  }
+  // Which working key made it is not known, and may never be: a device that was taken over can name a certificate that
+  // nobody made, or one of its own that never signed this far. Its true key signed the chain above, or the link would
+  // not be held, so the item is the device's. The rules read a working key for one thing, which is whether it was
+  // certified after a lift. So the item is judged as if its key had been certified after every lift of the device,
+  // which is the most any key can bring. Held or refused then is so whatever the key is, and anything better waits
+  // for the key (ADR-050, "A change above a cut is held whatever working key it names").
+  std::vector<Crypto::Hash256> lifts;
+  for (const Rules::KeyEvent& event : log.events)
+  {
+    if (event.kind == Rules::KeyEventKind::Lift && event.subject == device)
+    {
+      lifts.push_back(event.id);
+    }
+  }
+  const Rules::Admission atMost = Rules::Admit(log, chain, {.device = device, .link = _link, .cites = _position, .keyCertifiedAt = lifts});
+  return atMost == Rules::Admission::Held || atMost == Rules::Admission::Refused ? atMost : Rules::Admission::Undecided;
 }
 
 std::expected<ChangeVerdict, Refusal> Authority::JudgeChange(std::span<const std::uint8_t> _change) const noexcept
@@ -874,30 +901,17 @@ std::expected<ChangeVerdict, Refusal> Authority::JudgeChange(std::span<const std
       return ChangeVerdict::Refused;
     }
   }
-  const Encoding::WorkingKeyCertificate* certificate = m_log.FindCertificate(change->signer.certificate);
   const std::optional<Crypto::Hash256> held = m_chains.LinkAt(device, change->place.number);
-  if (certificate == nullptr || !held)
+  if (!held)
   {
     return ChangeVerdict::NotYet;
   }
   const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, _change);
-  if (certificate->device != device || *held != Encoding::LinkOf(device, change->place, Encoding::LinkKind::Change, name))
+  if (*held != Encoding::LinkOf(device, change->place, Encoding::LinkKind::Change, name))
   {
     return ChangeVerdict::Refused;
   }
-  // A signature covers the links behind it that were made under the same working key (Design/Identity.md, "What a
-  // signature covers"), so another key's later signature does not vouch for this one's.
-  if (m_chains.SignedUpTo(device, change->signer.certificate) < change->place.number)
-  {
-    return ChangeVerdict::NotYet;
-  }
-
-  const std::vector<Rules::ChainItem> chain = m_chains.ItemsOf(device);
-  const Rules::SignedItem item{.device = device,
-                               .link = {.number = change->place.number, .hash = *held},
-                               .cites = change->position,
-                               .keyCertifiedAt = certificate->position};
-  const Rules::Admission admission = Rules::Admit(m_log.Judged(), chain, item);
+  const Rules::Admission admission = AdmissionOf(change->signer, {.number = change->place.number, .hash = *held}, change->position);
   if (admission == Rules::Admission::Refused)
   {
     return ChangeVerdict::Refused;

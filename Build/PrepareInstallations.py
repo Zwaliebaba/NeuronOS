@@ -10,7 +10,7 @@ script that runs a machine's part. It is copied whole to the other machine, whic
                                                       keyboard, from two copies of the zip; takes an administrator
   python Build\\PrepareInstallations.py --arm64       also TwoMachines-arm64.zip, the same installations with ARM64
                                                       programs, for an ARM64 machine. It needs them built:
-                                                      msbuild NeuronCore.slnx "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Tools\\Fixture;Tools\\StandIn" /p:Configuration=Debug /p:Platform=ARM64
+                                                      msbuild NeuronCore.slnx "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Tools\\Fixture;Tools\\StandIn;Tools\\SigningRuntime;Screen" /p:Configuration=Debug /p:Platform=ARM64
 
 EVERY KEY IN THE PACKAGE IS PUBLIC, and a Debug build may be copied only to machines of your own, to test it.
 
@@ -129,9 +129,10 @@ def pack_programs(output, built, components, runtime_folders):
       shutil.copyfile(library, folder / library.name)  # the bytes alone, not who may reach the original
     libraries.update(library.name for library in needed)
 
-  services = {name: built / name for name in demonstrator.PROGRAMS if name != "Fixture.exe"}
+  services = {name: built / name for name in demonstrator.PROGRAMS if name != "Fixture.exe"} | {"Screen.exe": built / "Screen.exe"}
   pack(output / installation.PROGRAMS.name, services)
   pack(output / installation.STAND_IN_PROGRAMS.name, services | {"RuntimeService.exe": built / "StandIn.exe"})
+  pack(output / installation.SIGNING_PROGRAMS.name, services | {"RuntimeService.exe": built / "SigningRuntime.exe"})
   pack(output / installation.TOOL.name,
        {"Fixture.exe": built / "Fixture.exe"} | {name: components / name for name in demonstrator.COMPONENTS})
   note(f"the programs load {len(libraries)} libraries from the package: {', '.join(sorted(libraries)) or 'none'}")
@@ -140,7 +141,7 @@ def pack_programs(output, built, components, runtime_folders):
 def prepare(configuration, output, is_arm64_too):
   platform = demonstrator.native_platform()
   built, components = demonstrator.build_folders(platform, configuration)
-  programs_needed = demonstrator.PROGRAMS + ("StandIn.exe",)
+  programs_needed = demonstrator.PROGRAMS + ("StandIn.exe", "SigningRuntime.exe", "Screen.exe")
   need(built, programs_needed)
   need(components, demonstrator.COMPONENTS)
   arm64_built = demonstrator.build_folders("ARM64", configuration)[0]
@@ -193,6 +194,7 @@ def prepare(configuration, output, is_arm64_too):
 # A part sets firewall rules before it starts anything and removes them after, each through a PowerShell of its own. On
 # some PCs each takes half a minute, so every wait for a part allows this much on top of what its programs may take.
 FIREWALL_SECONDS_MAX = 300
+SCREEN_SECONDS = 20  # long enough for a window that can't be made to have ended its process
 
 
 class Child:
@@ -276,6 +278,22 @@ def rehearse(archive):
         raise Failure("the center's part failed")
       if not any(line is not None and "the ledger was posted to 2 time(s)" in line for line in center.lines):
         raise Failure("the ledger was not posted to once for each machine's write")
+
+      # Two machines that joined nothing yet: each starts with its screen, the second as nobody's machine. Nothing can
+      # be typed into a window from here, so the joining itself is not rehearsed.
+      pairing = []
+      for folder, role, own, peer, said in ((folders[0], "first", center_side.own_port, edge_side.own_port, "Then type grant"),
+                                            (folders[1], "join", edge_side.own_port, center_side.own_port, "no device of anyone's yet")):
+        children.append(Child(folder, [role, "--address", f"127.0.0.1:{own}", "--peer", f"127.0.0.1:{peer}"]))
+        pairing.append(children[-1])
+        if not pairing[-1].wait_for(said, demonstrator.START_SECONDS_MAX + FIREWALL_SECONDS_MAX):
+          raise Failure(f"the part {role} did not come to \"{said}\"")
+      time.sleep(SCREEN_SECONDS)
+      for child in pairing:
+        if any(line is not None and "Launcher: the " in line and "ended with status" in line for line in child.lines):
+          raise Failure("a service did not stay up with its screen on")
+        if child.finish("stop") != 0:
+          raise Failure("a part with a screen did not stop as asked")
 
       # Backup and recovery. The first machine's gates go straight to the second's: nothing is cut here.
       first = f"127.0.0.1:{center_side.own_port}"

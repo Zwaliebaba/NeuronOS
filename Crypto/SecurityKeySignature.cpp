@@ -5,6 +5,7 @@
 #include "pch.h"
 #include "Crypto/SecurityKeySignature.h"
 #include "Crypto/AuthenticatorData.h"
+#include "Crypto/Base64Url.h"
 #include "Crypto/ConstantTime.h"
 #include "Crypto/EcdsaP256.h"
 #include "Crypto/Sha256.h"
@@ -23,11 +24,9 @@ static_assert(SECURITY_KEY_PUBLIC_KEY_BYTES == ECDSA_P256_PUBLIC_KEY_BYTES + HAS
 
 constexpr std::size_t SIZE_BYTES = 4;
 
-// How every client data begins that asks an existing key for a signature. The order and the spelling are fixed by
-// WebAuthn's serialization, so that a verifier needs no reader of JSON.
-constexpr std::string_view CLIENT_DATA_START = R"({"type":"webauthn.get","challenge":")";
 // 32 bytes in base64url, without padding.
-constexpr std::size_t CHALLENGE_CHARACTERS = 43;
+constexpr std::size_t CHALLENGE_CHARACTERS = Base64UrlCharacters(HASH256_BYTES);
+static_assert(CHALLENGE_CHARACTERS == 43);
 constexpr std::size_t CLIENT_DATA_PREFIX_BYTES = CLIENT_DATA_START.size() + CHALLENGE_CHARACTERS + 1;
 
 bool IsAuthenticatorData(std::span<const std::uint8_t> _bytes) noexcept
@@ -55,28 +54,10 @@ bool IsWellFormed(const SecurityKeySignatureParts& _parts) noexcept
 // The client data of a question about `_hash`, up to and with the quote that ends the challenge.
 std::array<std::uint8_t, CLIENT_DATA_PREFIX_BYTES> ClientDataPrefix(const Hash256& _hash) noexcept
 {
-  constexpr std::string_view BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
   std::array<std::uint8_t, CLIENT_DATA_PREFIX_BYTES> prefix{};
-  std::size_t end = 0;
-  for (const char character : CLIENT_DATA_START)
-  {
-    prefix[end++] = static_cast<std::uint8_t>(character);
-  }
-  std::uint32_t pending = 0;
-  std::uint32_t pendingBits = 0;
-  for (const std::uint8_t byte : _hash)
-  {
-    pending = ((pending << 8u) | byte) & 0xFFFFu;
-    pendingBits += 8;
-    while (pendingBits >= 6)
-    {
-      pendingBits -= 6;
-      prefix[end++] = static_cast<std::uint8_t>(BASE64URL[(pending >> pendingBits) & 0x3Fu]);
-    }
-  }
-  // 256 bits are 42 characters and four bits, which the last character holds above two zeros.
-  prefix[end++] = static_cast<std::uint8_t>(BASE64URL[(pending << (6 - pendingBits)) & 0x3Fu]);
-  prefix[end] = static_cast<std::uint8_t>('"');
+  std::ranges::transform(CLIENT_DATA_START, prefix.begin(), [](char _character) { return static_cast<std::uint8_t>(_character); });
+  WriteBase64Url(_hash, std::span(prefix).subspan<CLIENT_DATA_START.size(), CHALLENGE_CHARACTERS>());
+  prefix.back() = static_cast<std::uint8_t>('"');
   return prefix;
 }
 
@@ -94,18 +75,20 @@ std::array<std::uint8_t, SHA256_HASH_BYTES> SignedDigest(const SecurityKeySignat
 
 bool IsGenuine(std::span<const std::uint8_t> _publicKey, const Hash256& _hash, const SecurityKeySignatureParts& _parts) noexcept
 {
-  if (_publicKey.size() != SECURITY_KEY_PUBLIC_KEY_BYTES)
-  {
-    return false;
-  }
   const std::array<std::uint8_t, CLIENT_DATA_PREFIX_BYTES> prefix = ClientDataPrefix(_hash);
-  return ConstantTimeEqual(_parts.authenticatorData.first(HASH256_BYTES), _publicKey.last(HASH256_BYTES)) &&
-         ConstantTimeEqual(_parts.clientData.first(std::min(prefix.size(), _parts.clientData.size())), prefix) &&
-         VerifyEcdsaP256(_publicKey.first<ECDSA_P256_PUBLIC_KEY_BYTES>(), SignedDigest(_parts),
-                         _parts.ecdsa.first<ECDSA_P256_SIGNATURE_BYTES>());
+  return ConstantTimeEqual(_parts.clientData.first(std::min(prefix.size(), _parts.clientData.size())), prefix) &&
+         IsSignedBy(_publicKey, _parts);
 }
 
 } // namespace
+
+bool IsSignedBy(std::span<const std::uint8_t> _publicKey, const SecurityKeySignatureParts& _parts) noexcept
+{
+  return _publicKey.size() == SECURITY_KEY_PUBLIC_KEY_BYTES && IsWellFormed(_parts) &&
+         ConstantTimeEqual(_parts.authenticatorData.first(HASH256_BYTES), _publicKey.last(HASH256_BYTES)) &&
+         VerifyEcdsaP256(_publicKey.first<ECDSA_P256_PUBLIC_KEY_BYTES>(), SignedDigest(_parts),
+                         _parts.ecdsa.first<ECDSA_P256_SIGNATURE_BYTES>());
+}
 
 std::optional<SecurityKeySignatureParts> ReadSecurityKeySignature(std::span<const std::uint8_t> _signature) noexcept
 {

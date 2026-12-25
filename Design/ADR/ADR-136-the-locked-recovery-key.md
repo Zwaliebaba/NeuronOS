@@ -3,7 +3,9 @@
 **Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-23.
 The owner chose where the secret comes from (D13 in the build plan: a secret from the root security key). Everything
 else here is a choice of the build. **The format and the code have had no independent review of their cryptography.
-Until they have, this protects no real secret.**
+Until they have, this protects no real secret.** [ADR-137](ADR-137-locks-that-the-backup-proves.md) changed how a
+machine that comes back takes the locks, how they travel between home devices and what an opening wraps, and closes
+those points of "Open" below.
 
 ## Context
 

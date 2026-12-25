@@ -11,6 +11,7 @@
 #include "Crypto/Keccak.h"
 #include "Crypto/KeyWrap.h"
 #include "Crypto/MlKem768.h"
+#include "Crypto/P256Agreement.h"
 #include "Crypto/Sha256.h"
 #include "Crypto/Sha512.h"
 #include "Crypto/X25519.h"
@@ -183,6 +184,90 @@ SecretOperation MakeUnwrap()
           .special = {}};
 }
 
+// Any 32 bytes as a scalar of P-256: themselves when they are one, and else 1. Zeros and what is not below the order
+// are refused, and a refusal is allowed to show, so they are no secrets to compare the others with.
+std::array<std::uint8_t, Crypto::P256_SCALAR_BYTES> P256ScalarOf(std::span<const std::uint8_t> _secret)
+{
+  std::array<std::uint8_t, Crypto::P256_SCALAR_BYTES> scalar{};
+  std::ranges::copy(_secret.first<Crypto::P256_SCALAR_BYTES>(), scalar.begin());
+  if (!Crypto::IsP256Scalar(scalar))
+  {
+    scalar = {};
+    scalar.back() = 1;
+  }
+  return scalar;
+}
+
+// Any 32 bytes as a point of P-256: the public key of the scalar they make.
+std::array<std::uint8_t, Crypto::P256_POINT_BYTES> P256PointOf(std::span<const std::uint8_t> _secret)
+{
+  std::array<std::uint8_t, Crypto::P256_POINT_BYTES> point{};
+  Assert::IsTrue(Crypto::P256PublicKey(P256ScalarOf(_secret), point));
+  return point;
+}
+
+struct P256State
+{
+  std::array<std::uint8_t, Crypto::P256_SCALAR_BYTES> scalar{};
+  std::array<std::uint8_t, Crypto::P256_POINT_BYTES> point{};
+  std::array<std::uint8_t, Crypto::P256_SHARED_BYTES> blindedShared{};
+  std::array<std::uint8_t, Crypto::P256_POINT_BYTES> pointMade{};
+  Crypto::SecretBytes<Crypto::P256_SHARED_BYTES> shared;
+  bool isDone = false;
+};
+
+// Multiplying by a secret number takes millions of steps, so none of these has special secrets: each is run with
+// zeros, which stand for the scalar 1, and with random ones.
+void AddP256(std::vector<SecretOperation>& _operations)
+{
+  {
+    auto state = std::make_shared<P256State>();
+    _operations.push_back({.name = "P-256, the public key of a scalar",
+                           .secretBytes = Crypto::P256_SCALAR_BYTES,
+                           .load = [state](std::span<const std::uint8_t> _secret) { state->scalar = P256ScalarOf(_secret); },
+                           .run = [state] { state->isDone = Crypto::P256PublicKey(state->scalar, state->pointMade); },
+                           .special = {}});
+  }
+  {
+    auto state = std::make_shared<P256State>();
+    state->point = P256PointOf(CountingBytes<Crypto::P256_SCALAR_BYTES>(2));
+    _operations.push_back({.name = "P-256, agreeing",
+                           .secretBytes = Crypto::P256_SCALAR_BYTES,
+                           .load = [state](std::span<const std::uint8_t> _secret) { state->scalar = P256ScalarOf(_secret); },
+                           .run = [state] { state->isDone = Crypto::P256Agree(state->scalar, state->point, state->shared); },
+                           .special = {}});
+  }
+  {
+    // The point is the lock's, and as secret as the blinding.
+    auto state = std::make_shared<P256State>();
+    _operations.push_back({.name = "P-256, blinding a point",
+                           .secretBytes = 2 * Crypto::P256_SCALAR_BYTES,
+                           .load =
+                             [state](std::span<const std::uint8_t> _secret)
+                           {
+                             state->scalar = P256ScalarOf(_secret);
+                             state->point = P256PointOf(_secret.subspan(Crypto::P256_SCALAR_BYTES));
+                           },
+                           .run = [state] { state->isDone = Crypto::P256Blind(state->point, state->scalar, state->pointMade); },
+                           .special = {}});
+  }
+  {
+    // What comes back is the x of some point of the curve. One that is on none is refused, which is allowed to show.
+    auto state = std::make_shared<P256State>();
+    _operations.push_back({.name = "P-256, unblinding",
+                           .secretBytes = 2 * Crypto::P256_SCALAR_BYTES,
+                           .load =
+                             [state](std::span<const std::uint8_t> _secret)
+                           {
+                             state->scalar = P256ScalarOf(_secret);
+                             const auto point = P256PointOf(_secret.subspan(Crypto::P256_SCALAR_BYTES));
+                             std::copy_n(point.begin() + 1, state->blindedShared.size(), state->blindedShared.begin());
+                           },
+                           .run = [state] { state->isDone = Crypto::P256Unblind(state->blindedShared, state->scalar, state->shared); },
+                           .special = {}});
+  }
+}
+
 } // namespace
 
 std::vector<SecretOperation> MakeSecretOperations()
@@ -260,6 +345,7 @@ std::vector<SecretOperation> MakeSecretOperations()
                                                     output.template last<Crypto::MLKEM768_SHARED_BYTES>());
     }));
   operations.push_back(MakeDecapsulate());
+  AddP256(operations);
   // Wrapping is not here: it is encapsulating, X25519, SHAKE256 and sealing, joined by the code that unwrapping also uses.
   operations.push_back(MakeUnwrap());
   return operations;

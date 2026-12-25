@@ -82,6 +82,14 @@ by, and this device holds the key to every epoch in it.** It needs, for each of 
 version, and of any other its heads; of each version the manifest and every chunk; every epoch's record; and a wrap of
 the epoch's key for this device, either in the record or in a grant.
 
+**A grant counts only if this device signed it, or if its broker has opened it since the store was opened.** The store can't
+open a grant. One that another device signed may wrap anything, and one that came later would stand in front of the real one
+(finding 46 of the review of [ADR-137](ADR-137-locks-that-the-backup-proves.md)). The broker says that a grant opens by asking the store to keep it (call 9), which it does
+only after it opened it. After a start it says so again, the first time that each key is asked for. The store does not write
+this down. So a device that got its keys from others is *key missing* after a start until the runtime has asked for them. Its
+broker opens them from the store, and no other device is needed for that. When the broker reads an epoch, it
+is given the grant that counts, if there is one.
+
 | State | |
 |---|---|
 | 1 Ready | nothing is missing |
@@ -95,14 +103,41 @@ the epoch's key for this device, either in the record or in a grant.
 - **It is withdrawn by itself.** The state is worked out again whenever the store takes something, so a new version, or a drop,
   makes the task *arriving* until the rest is here. The runtime is told whenever a task becomes ready or stops being it.
 
+### What the runtime does with it
+
+`RuntimeServiceCore/TaskPinning` states the tasks and follows them. It is told which ones there are, and it is the same on
+every device, since a home device answers the same question.
+
+- **Nothing is stated before the workspace was read**, however long that takes, and an empty list never is.
+- **The workspace itself comes first, as if it were a task.** Without it no task is found, and with it there is something to
+  state when every task is finished, so that old content still gives way. The description of your machines
+  ([ADR-094](ADR-094-how-placement-chooses-and-says-why.md)) goes with it, because placement reads it while the devices are apart.
+- **A home or cache device does all this with or without a screen.** A node does it only where it has one.
+- **After it come the unfinished tasks in the order in which the screen lists them**, by their words. Nothing on a device says when
+  a task was last worked on, and this order a person can at least see: what stands last is the first that does not fit.
+- **A task's objects are** itself, its body, what the body owns and refers to, what may run for it, and its apps.
+- **It is not shown as ready while its body can't be read here to the end.** The store knows only of the objects that were
+  named to it, and such a body may name more.
+- **What is stated is stated again only when it differs**, and after five seconds if the store refused it.
+- **A task that needs more than 16,384 objects is left out whole**, and so is what comes after 1,024 tasks or 262,144 objects
+  together. Stated in part, it would be called ready with something missing.
+- **How a task stands is what the store said last.** If the store does not answer, nothing is said of the task, and not what
+  was true before. One that is on its way is looked at every ten seconds, for the counts.
+- **A missing key is asked for at most four at a time**: at once, after ten seconds, and then each time twice as long after,
+  up to ten minutes. When another device is heard from it is asked for again, but no sooner than ten seconds after the last
+  time. The key that the broker answers with is not used. The store keeps the grant, and only the store says that the key is here.
+- **The two sizes are 8 GiB for pinned tasks and 2 GiB for the rest. Both are guesses.** They are in one header, and the person
+  is to choose them later.
+
 ## What this leaves open
 
-- **Nobody states pinned tasks yet.** The tasks are in `WorkspaceCore`
-  ([ADR-087](ADR-087-the-workspace-as-merge-objects.md)). The runtime is to state them, pass the state on to the
-  screen, and ask the broker for the missing keys. Until then a cache device's
-  store takes no chunk but those that are read, and drops nothing.
+- **A wrap in an epoch's own record counts though nobody opened it.** Whoever began the epoch, a device that may write the object,
+  can put junk there and make a task look ready. The broker would have to name the epochs that it opened.
+- **A task whose key is missing says only that it is not ready.** The store names the missing keys, and the screen does not
+  say so.
+- **At most 4,096 objects are read for the screen**, and what is not read names no further objects.
 - **Synced says more than it did.** That a change reached a phone says that the phone knows of it, and not that its content is
-  there. *Not yet synced* is therefore shown over home devices, which the runtime does.
+  there. *Not yet synced* therefore goes by home devices, on the screen and for an app that watches an object.
 - **A version that is held for review.** Of an object that one device decides, the store needs the heads it knows. If the
   broker does not admit the newest, the version before it is what is shown, and this does not check that one.
 - **A home device that was suspended once does not count again after a lift**, for what gives way. That errs on the side of
@@ -120,6 +155,11 @@ the epoch's key for this device, either in the record or in a grant.
   phone is running out of room, which is often when it is away. The statement is what sync goes by already.
 - **Count an item as checked because it was hashed when it came.** Then a disk that wrote it wrong would be found on the train.
 
+- **Write down which grants were opened.** Then a task would be ready right after a start. It takes a new entry in the store's
+  log, and it would be an old word on something that the broker can check again in a moment.
+- **Have the device sign a grant for itself for each key it was given**, as a home device does after an unlock (ADR-137). It would put
+  an item for each epoch on a phone's chain, which every other device then takes.
+
 ## How it was tested
 
 On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer, on the simulated platform. MSVC runs in CI.
@@ -133,3 +173,8 @@ On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer, on the si
   object and the budget, and withdrawn when a new version comes. The power is cut at 24 places while chunks come and go.
 - `StoreRecordTests`, `RuntimeStoreCallsTests`, `BrokerStoreCallsTests`: the new entries and calls, the calls against the
   second writer.
+- `Tests/RuntimeServiceCoreTests/TaskPinningTests.cpp`: nothing is stated before there is something to state, the order, a
+  store that refuses, a task that is too large, a state that could not be read, and how often a key is asked for.
+- `Tests/SystemTests/ScreenTests.cpp`: a task made on a home device becomes ready on a cache device. The link is cut and the
+  cache device is switched off and on: the task opens, and is ready again. One made meanwhile comes when the link is back. A finished
+  one is ready no more.

@@ -36,6 +36,9 @@ struct WindowAnnouncement
   ULONG_PTR endedKey;  // a window that was closed is gone, and can be destroyed without waiting
 };
 
+/// The class of every window a port has, by which another port finds it (WindowsSecurityKey.h).
+inline constexpr const wchar_t* PORT_WINDOW_CLASS = L"NeuronCoreWindow";
+
 class WindowsWindow
 {
 public:

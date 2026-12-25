@@ -231,6 +231,9 @@ void Recovering::Ask(const Encoding::BackupRequest& _request, OnAnswer&& _onAnsw
     // The person does not go on. Nothing was kept before the last step, so forgetting the attempt forgets all of it:
     // the readers and their permissions go with it, an answer still on its way finds no attempt of its number, and
     // nobody is looked for at any address. The machine is free again to begin anew, to join or to serve.
+    // One thing stays until the broker starts again, as after an attempt that failed: once the nodes were read, they
+    // are machines this one knows by their keys (NodeHost::KnowAlso). They get nothing by it: only the list of whom it
+    // serves lets a machine store or read here.
     if (m_attempt)
     {
       m_attempt.reset();

@@ -292,6 +292,56 @@ public:
     Assert::IsFalse(home.HoldsEvent(Side::Edge, removal.record));
   }
 
+  TEST_METHOD(TheFixtureToolsStepsSuspendLiftAndRemoveTheOtherMachine)
+  {
+    // What Fixture.exe --identity leaves in a stopped center, carried out by its broker when it starts.
+    using Step = FixtureCore::IdentityStep;
+    Home home(5);
+    const auto take = [&](Step _step)
+    {
+      const auto done = home.pair.IdentityStep(Side::Center, _step);
+      Assert::IsTrue(done.has_value() && *done);
+      home.pair.Launch(Side::Center);
+      home.pair.Simulation().RunFor(10 * SECOND);
+      home.StopAt(Side::Center);
+      const auto checked = home.pair.IdentityStep(Side::Center, Step::Check);
+      Assert::IsTrue(checked.has_value() && *checked, L"the broker did not do what the tool left");
+    };
+    const auto suspended = [&] { return home.Done<Encoding::DevicesKnown>(home.Ask(Side::Center, {Encoding::AskDevices{}}).front()); };
+    take(Step::Suspend);
+    Assert::IsTrue(home.Known(suspended(), home.names.edgeDevice).isSuspended);
+    home.StopAt(Side::Center);
+    take(Step::PrepareLift);
+    take(Step::Submit);
+    Assert::IsFalse(home.Known(suspended(), home.names.edgeDevice).isSuspended);
+    home.StopAt(Side::Center);
+    take(Step::PrepareRemove);
+    take(Step::Submit);
+    Assert::IsTrue(home.Known(suspended(), home.names.edgeDevice).isRemoved);
+  }
+
+  TEST_METHOD(ALiftSubmittedAtOneMachineReachesTheSuspendedOneByItself)
+  {
+    // The two-machine test's order (Design/Demonstrator.md): the other machine keeps running all the way.
+    Home home(5);
+    const auto suspended = home.Ask(Side::Center, {Encoding::AskSuspend{.device = home.names.edgeDevice}});
+    Assert::IsTrue(suspended[0].outcome == PCode::Outcome::Done);
+    home.pair.Launch(Side::Edge);
+    home.pair.RequireSaid(Side::Edge, "the post is owed", CALLER_NANOSECONDS_MAX);
+    home.StopAt(Side::Center);
+    home.SignAndSubmit(Side::Center, Encoding::LiftWish{.device = home.names.edgeDevice, .accepted = Encoding::AcceptNothing{}},
+                       {Side::Center});
+    home.pair.RequireSaid(Side::Edge, "starts again under a new working key", CALLER_NANOSECONDS_MAX);
+    if (!home.pair.Simulation().RunUntil([&home] { return home.pair.IsReconciled(); }, CALLER_NANOSECONDS_MAX))
+    {
+      home.pair.Fail("after the lift the two did not come to hold the same");
+    }
+    Microsoft::VisualStudio::CppUnitTestFramework::Logger::WriteMessage(
+      std::format("writes at the center: {} merge, {} central\n", home.pair.WritesOf(Side::Center, home.names.mergeObject).size(),
+                  home.pair.WritesOf(Side::Center, home.names.centralObject).size())
+        .c_str());
+  }
+
   TEST_METHOD(TheStolenBag)
   {
     // A thief holds the device you sit at, and suspends the other with it. That is all it can do.

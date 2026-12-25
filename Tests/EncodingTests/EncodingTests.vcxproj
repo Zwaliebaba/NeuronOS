@@ -154,6 +154,7 @@
     <ClCompile Include="KnownMachinesTests.cpp" />
     <ClCompile Include="PeerMessagesTests.cpp" />
     <ClCompile Include="LauncherRecordsTests.cpp" />
+    <ClCompile Include="SecurityKeyRecordsTests.cpp" />
     <ClCompile Include="PieceAssemblyTests.cpp" />
     <ClCompile Include="RecoveryKeyLocksTests.cpp" />
     <ClCompile Include="RecoveryNumbersTests.cpp" />

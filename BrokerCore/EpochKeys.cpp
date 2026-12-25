@@ -184,6 +184,7 @@ const EpochKeys::Known* EpochKeys::Keep(const Crypto::Hash256& _epoch, Known&& _
   {
     m_known.clear();
     m_ungranted.clear();
+    m_untold.clear();
     m_writing.clear();
   }
   return &m_known.insert_or_assign(_epoch, std::move(_known)).first->second;
@@ -224,6 +225,11 @@ void EpochKeys::Open(const std::shared_ptr<Opening>& _opening) noexcept
   {
     if (known->second.object == _opening->object)
     {
+      if (const auto untold = m_untold.find(_opening->epoch); untold != m_untold.end())
+      {
+        TellOpened(_opening, std::vector(untold->second));
+        return;
+      }
       _opening->onOpened(&known->first, &known->second, {});
     }
     else
@@ -262,9 +268,12 @@ void EpochKeys::Take(const std::shared_ptr<Opening>& _opening, const Encoding::E
   {
     key = Encoding::OpenEpochKey(*context, record->head.keyCommitment, unwrapper.Key(), *own);
   }
+  bool isByOthersGrant = false;
   if (!key && !_read.grant.empty())
   {
     key = OpenGrant(*record, _opening->epoch, _read.grant);
+    const auto grant = Encoding::ReadKeyGrant(_read.grant);
+    isByOthersGrant = key && grant && grant->head.signer.device != m_parts.identity.Self();
   }
   // The devices it was wrapped for may all be gone. While the person holds the recovery key's private half open here,
   // the wrap that every epoch has for it is opened (ADR-136), and the device wraps the key for itself once it may write,
@@ -285,6 +294,12 @@ void EpochKeys::Take(const std::shared_ptr<Opening>& _opening, const Encoding::E
     {
       m_ungranted.insert(_opening->epoch);
       GrantToSelf(_opening->object, _opening->epoch);
+    }
+    if (isByOthersGrant)
+    {
+      // The store holds it, and can't know that it opens: it is told so once after each start.
+      TellOpened(_opening, std::vector(_read.grant));
+      return;
     }
     _opening->onOpened(&_opening->epoch, known, {});
     return;
@@ -379,10 +394,22 @@ void EpochKeys::TakeGrant(const std::shared_ptr<Opening>& _opening, std::vector<
     _opening->epoch,
     Known{
       .object = _opening->object, .record = std::move(_opening->record), .readers = {}, .areReadersKnown = false, .key = std::move(*key)}));
-  // The store keeps it, so that it is asked for once. Where that fails it is asked for again another time.
-  AskStore<Encoding::KeyGrantKept>(Encoding::KeepKeyGrant{std::move(_grant)},
-                                   [this, _opening](const Encoding::KeyGrantKept*, Failure)
+  // The store keeps it, so that no device has to be asked again.
+  TellOpened(_opening, std::move(_grant));
+}
+
+void EpochKeys::TellOpened(const std::shared_ptr<Opening>& _opening, std::vector<std::uint8_t>&& _grant) noexcept
+{
+  // Where the store does not take it, it is told again when the key is asked for next.
+  const Encoding::KeepKeyGrant keep{std::move(_grant)};
+  m_untold.insert_or_assign(_opening->epoch, keep.grant);
+  AskStore<Encoding::KeyGrantKept>(keep,
+                                   [this, _opening](const Encoding::KeyGrantKept* _kept, Failure)
                                    {
+                                     if (_kept != nullptr)
+                                     {
+                                       m_untold.erase(_opening->epoch);
+                                     }
                                      const auto known = m_known.find(_opening->epoch);
                                      if (known != m_known.end())
                                      {

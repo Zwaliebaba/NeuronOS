@@ -64,6 +64,8 @@ public:
                   Encoding::WriteLauncherCall, Encoding::ReadLauncherCall);
     RequireSample(SAMPLE_LAUNCH_INTAKE, Encoding::LauncherCall{Encoding::LaunchIntake{9}}, Encoding::WriteLauncherCall,
                   Encoding::ReadLauncherCall);
+    RequireSample(SAMPLE_ASK_SECURITY_KEY_PROCESS, Encoding::LauncherCall{Encoding::AskSecurityKeyProcess{9}}, Encoding::WriteLauncherCall,
+                  Encoding::ReadLauncherCall);
     RequireSample(SAMPLE_NUMBER_IN_USE, Encoding::LauncherAnswer::NumberInUse, Encoding::WriteLauncherAnswer, Encoding::ReadLauncherAnswer);
     RequireSample(SAMPLE_STOP_SERVICE, Encoding::ServiceCall{Encoding::StopService{}}, Encoding::WriteServiceCall,
                   Encoding::ReadServiceCall);
@@ -114,6 +116,7 @@ public:
     {
       RequireFault(EncodingFault::UnknownNumber, Encoding::WriteLauncherCall(Encoding::LaunchInstance{number}));
       RequireFault(EncodingFault::UnknownNumber, Encoding::WriteLauncherCall(Encoding::EndInstance{number}));
+      RequireFault(EncodingFault::UnknownNumber, Encoding::WriteLauncherCall(Encoding::AskSecurityKeyProcess{number}));
       RequireFault(EncodingFault::UnknownNumber, Encoding::WriteLauncherCall(Encoding::LaunchIntake{number}));
       RequireFault(EncodingFault::UnknownNumber,
                    Encoding::WriteServiceCall(Encoding::InstanceProcessEnded{.instance = number, .exitStatus = 0}));
@@ -126,6 +129,7 @@ public:
   {
     Assert::AreEqual(Encoding::LAUNCHER_CALL_BYTES, BytesOf(SAMPLE_LAUNCH_INSTANCE).size());
     Assert::AreEqual(Encoding::LAUNCHER_CALL_BYTES, BytesOf(SAMPLE_END_INSTANCE).size());
+    Assert::AreEqual(Encoding::LAUNCHER_CALL_BYTES, BytesOf(SAMPLE_ASK_SECURITY_KEY_PROCESS).size());
     Assert::AreEqual(Encoding::LAUNCHER_CALL_BYTES, BytesOf(SAMPLE_LAUNCH_INTAKE).size());
     Assert::AreEqual(Encoding::LAUNCHER_ANSWER_BYTES, BytesOf(SAMPLE_NUMBER_IN_USE).size());
     RequireFault(EncodingFault::TooLarge, Encoding::ReadLauncherCall(std::vector<std::uint8_t>(Encoding::LAUNCHER_RECORD_BYTES_MAX + 1)));

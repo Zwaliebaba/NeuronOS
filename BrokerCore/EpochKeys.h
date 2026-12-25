@@ -169,6 +169,8 @@ private:
   void AskNextPeer(const std::shared_ptr<Opening>& _opening) noexcept;
   void GrantToSelf(const Crypto::Hash256& _object, const Crypto::Hash256& _epoch) noexcept;
   void TakeGrant(const std::shared_ptr<Opening>& _opening, std::vector<std::uint8_t>&& _grant) noexcept;
+  /// Tells the store of a grant that this broker opened, so that it keeps it and counts it as a key (ADR-117). Then goes on.
+  void TellOpened(const std::shared_ptr<Opening>& _opening, std::vector<std::uint8_t>&& _grant) noexcept;
   const Known* Keep(const Crypto::Hash256& _epoch, Known&& _known) noexcept;
   [[nodiscard]] std::optional<Encoding::EpochKey> OpenGrant(const Encoding::EpochRecord& _record, const Crypto::Hash256& _epoch,
                                                             std::span<const std::uint8_t> _grant) const noexcept;
@@ -196,6 +198,8 @@ private:
   std::map<Crypto::Hash256, Known> m_known;                         // by the epoch's name
   std::map<Crypto::Hash256, Crypto::Hash256> m_writing;             // the epoch each object was last written under here
   std::set<std::pair<Crypto::Hash256, Crypto::Hash256>> m_granting; // an epoch and a device: a grant is being committed
+  /// Grants that opened an epoch of m_known and that the store has not taken yet: it was busy, or is being told.
+  std::map<Crypto::Hash256, std::vector<std::uint8_t>> m_untold;
   Look m_look;
   Left m_left;
   std::uint64_t m_lookNumber = 0;          // counts the looks, so that an answer for one that was given up finds nothing

@@ -752,7 +752,13 @@ public:
     Assert::IsTrue(ButtonsIn(seat.Look(), "Replace the old key …").empty(), L"there is no new key yet");
     seat.Press("Make the new key");
     Assert::IsTrue(seat.Wanted<Views::MakeRootKeyWish>().replaced == Named(91));
+    Assert::IsTrue(ButtonsIn(seat.Look(), "I’m sure, make it anyway").empty());
+    seat.workspace.isNewKeyUnsure = true;
+    Assert::IsTrue(TextIn(seat.Look()).contains("you lose both at once"));
+    seat.Press("I’m sure, make it anyway");
+    Assert::IsTrue(seat.Wanted<Views::MakeRootKeyWish>() == Views::MakeRootKeyWish{.replaced = Named(91), .isUnsureAllowed = true});
     seat.workspace.newRootKey = Named(92);
+    Assert::IsTrue(ButtonsIn(seat.Look(), "I’m sure, make it anyway").empty());
     seat.Press("Replace the old key …");
     Assert::IsTrue(seat.Wanted<Views::ReplaceRootKeyWish>().replaced == Named(91));
 
@@ -815,6 +821,13 @@ public:
     static_cast<void>(seat.Wanted<Views::GoOnWithKeyWish>());
     seat.Press("Give it up");
     static_cast<void>(seat.Wanted<Views::GiveUpKeyWish>());
+    seat.workspace.keyStep = Views::ShownKeyStep{};
+    Assert::IsTrue(TextIn(seat.Look()).contains("Any of them will do"));
+    // One of yours that the new one is compared with is named, in both steps.
+    seat.workspace.keyStep = Views::ShownKeyStep{.rootKey = Named(90), .isMaking = true, .stage = Views::RootKeyStage::SwapKeys};
+    Assert::IsTrue(TextIn(seat.Look()).contains("put in the one that holds your root key " + Views::ShortWords(Named(90))));
+    seat.workspace.keyStep->stage = Views::RootKeyStage::Touch;
+    Assert::IsTrue(TextIn(seat.Look()).contains("the new root key gets another one"));
     for (const Views::Room room : {Views::Room{1, 1}, {30, 2000}, {4000, 20}, {300, 300}})
     {
       seat.view.SetRoom(room);
@@ -1257,19 +1270,20 @@ public:
       Assert::IsTrue(bytes.has_value());
       return bytes.value_or(std::vector<std::uint8_t>{});
     };
-    const auto question = Held(Views::TextOfPermits(std::vector{permitOf(60, 61), permitOf(60, 62)}, Named(90)));
+    const auto question = Held(Views::TextOfPermits(std::vector{permitOf(60, 61), permitOf(60, 62)}));
     std::string text;
     for (const Views::QuestionLine& line : question.lines)
       text += line.text + "\n";
     Assert::IsTrue(question.isSigned);
     for (const std::string& words :
          {Encoding::WriteNumberText(Encoding::IdentityNumberOf(Named(60))), Encoding::WriteNumberText(Encoding::NodeNumberOf(Named(61))),
-          Encoding::WriteNumberText(Encoding::NodeNumberOf(Named(62))), Views::LongWords(Named(5)), Views::LongWords(Named(90))})
+          Encoding::WriteNumberText(Encoding::NodeNumberOf(Named(62))), Views::LongWords(Named(5)),
+          std::string("whichever you still have")})
       Assert::IsTrue(text.contains(words), L"the question doesn’t say it");
     // Two identities in one question, bytes that are no permission, and none at all.
-    Assert::IsFalse(Views::TextOfPermits(std::vector{permitOf(60, 61), permitOf(59, 62)}, Named(90)).has_value());
-    Assert::IsFalse(Views::TextOfPermits(std::vector<std::vector<std::uint8_t>>{{1, 2, 3}}, Named(90)).has_value());
-    Assert::IsFalse(Views::TextOfPermits({}, Named(90)).has_value());
+    Assert::IsFalse(Views::TextOfPermits(std::vector{permitOf(60, 61), permitOf(59, 62)}).has_value());
+    Assert::IsFalse(Views::TextOfPermits(std::vector<std::vector<std::uint8_t>>{{1, 2, 3}}).has_value());
+    Assert::IsFalse(Views::TextOfPermits({}).has_value());
   }
 };
 

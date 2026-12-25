@@ -132,6 +132,10 @@ struct Surroundings
   std::vector<std::unique_ptr<Installation>> installations;
   std::optional<Stranger> stranger;
   bool isBroken = false; // something was sent that does not read
+  /// The test asks nothing for now and only lets time pass (Machine::Wait). What stands around the brokers then looks
+  /// for something asked a hundred times less often: at five thousand looks a second, a simulated minute in which
+  /// nothing happens costs 300,000 steps. What a broker sends is an event and is taken at once all the same.
+  bool isQuiet = false;
   /// Called when something has left a broker for a runtime or for the other machine.
   std::function<void()> onLeft = [] {};
   /// Called with each batch of datagrams a broker has its gate send, and where to.
@@ -202,7 +206,8 @@ private:
   static constexpr std::size_t NEIGHBOR_COUNT = 4;
   static constexpr Ipc::Window WINDOW{.callCountMax = 256, .callBytesMax = Ipc::WINDOW_BYTES_MAX, .answerBytesMax = Ipc::WINDOW_BYTES_MAX};
   static constexpr std::uint32_t ANSWER_BYTES_MAX = std::uint32_t{4} << 20u;
-  static constexpr std::uint64_t POLL_NANOSECONDS = 200'000; // how soon it sees what the test asks
+  static constexpr std::uint64_t POLL_NANOSECONDS = 200'000;          // how soon it sees what the test asks
+  static constexpr std::uint64_t QUIET_POLL_NANOSECONDS = 20'000'000; // and while the test said that it asks nothing
 
   using OnAnswer = std::function<void(const Ipc::CallEvent&)>;
   struct Ends
@@ -278,7 +283,7 @@ private:
     {
       Deliver(datagram);
     }
-    std::uint64_t next = m_port.MonotonicNanoseconds() + POLL_NANOSECONDS;
+    std::uint64_t next = m_port.MonotonicNanoseconds() + (m_state.isQuiet ? QUIET_POLL_NANOSECONDS : POLL_NANOSECONDS);
     for (Ends& ends : m_ends)
     {
       for (const auto& link : ends.links)

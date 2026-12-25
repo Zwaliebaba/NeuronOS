@@ -498,7 +498,12 @@ private:
     return NotDone<BrokerToStoreAnswer>(OutcomeOf(StoreFault::SubjectMissing));
   }
   const auto name = _storage.KeepItem(Encoding::ItemKind::KeyGrant, std::move(_request.grant));
-  return name ? Done<BrokerToStoreAnswer>(Encoding::KeyGrantKept{}) : NotDone<BrokerToStoreAnswer>(OutcomeOf(name.error().fault));
+  if (!name)
+  {
+    return NotDone<BrokerToStoreAnswer>(OutcomeOf(name.error().fault));
+  }
+  _storage.NoteOpenedGrant(*name, grant->head.epoch, grant->reader.keyGroup);
+  return Done<BrokerToStoreAnswer>(Encoding::KeyGrantKept{});
 }
 
 [[nodiscard]] BrokerToStoreAnswer ForBroker(ObjectStorage& _storage, const Encoding::ListEpochs& _request) noexcept
@@ -548,10 +553,10 @@ private:
     return NotDone<BrokerToStoreAnswer>(Say(PCode::Outcome::Rejected, ServiceDetail::NotHere));
   }
   Encoding::EpochRead result{.record = CopyOrEmpty(_reading.Find(Encoding::ItemKind::EpochRecord, _request.epoch, *held)), .grant = {}};
-  // The asker's own grant before anybody else's: a grant that came later from another device, and may open nothing,
-  // never stands in front of the one a device made for itself (ADR-137, finding 46).
-  const Crypto::Hash256* own = index.FindGrantBy(_request.epoch, _request.keyGroup, _request.signedBy);
-  if (const Crypto::Hash256* grant = own != nullptr ? own : index.FindGrant(_request.epoch, _request.keyGroup))
+  // One that opens before any other: a grant that came later from another device, and may open nothing, never stands in
+  // front of the one a device made for itself, nor of one that its broker has opened (ADR-137, finding 46).
+  const Crypto::Hash256* opens = _storage.FindGrantThatOpens(_request.epoch, _request.keyGroup, _request.signedBy);
+  if (const Crypto::Hash256* grant = opens != nullptr ? opens : index.FindGrant(_request.epoch, _request.keyGroup))
   {
     if (const HeldItem* heldGrant = index.FindItem(Encoding::ItemKind::KeyGrant, *grant))
     {
