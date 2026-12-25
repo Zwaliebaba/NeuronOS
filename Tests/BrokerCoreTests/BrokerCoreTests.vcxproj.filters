@@ -28,6 +28,7 @@
     <ClCompile Include="ReviewTests.cpp" />
     <ClCompile Include="ReceivedCallTests.cpp" />
     <ClCompile Include="RecoveryKeyTests.cpp" />
+    <ClCompile Include="RootKeyMakerTests.cpp" />
     <ClCompile Include="SecurityKeyAskerTests.cpp" />
     <ClCompile Include="SecurityKeyQuestionTests.cpp" />
     <ClCompile Include="ServiceTests.cpp" />
