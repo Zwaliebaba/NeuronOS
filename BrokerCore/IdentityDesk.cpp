@@ -202,17 +202,19 @@ void IdentityDesk::Prepare(const Encoding::AskPrepare& _asked, OnAnswer&& _onAns
 {
   const LocalIdentity& identity = m_parts.identity;
   const Rules::JudgedLog& judged = identity.log.Judged();
-  // A device that is no device of yours any more prepares nothing: whoever sits at it is to learn that first.
-  if (!Rules::StandingOf(judged, identity.Self()).isYours)
-  {
-    _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::DeviceNotYours)));
-    return;
-  }
   // A switch is judged by its own past, in which its root key may be one that is none now, and it is what ends a
-  // contest (Design/Identity.md, "Concurrent identity events", rules 6 and 7).
+  // contest (Design/Identity.md, "Concurrent identity events", rules 6 and 7). It is prepared on a device that is no
+  // device of yours as well: a forged replacement of the root key that added your devices voids every one of them, and
+  // the switch that undoes the forgery has to be made somewhere (ADR-078).
   if (const auto* change = std::get_if<Encoding::SwitchWish>(&_asked.wish))
   {
     PrepareSwitch(_asked.rootKey, *change, _onAnswer);
+    return;
+  }
+  // A device that is no device of yours any more prepares nothing else: whoever sits at it is to learn that first.
+  if (!Rules::StandingOf(judged, identity.Self()).isYours)
+  {
+    _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::DeviceNotYours)));
     return;
   }
   // An event of a key that is no root key here would count for nothing, and whoever signs it should learn so now.
@@ -697,6 +699,7 @@ void IdentityDesk::ListEvents(const OnAnswer& _onAnswer) const noexcept
   Encoding::EventsKnown known;
   known.isContested = judged.isContested;
   // In ascending order of their names already. The kinds of the rules are in the order of the bodies of an event.
+  static_assert(static_cast<std::size_t>(Rules::KeyEventKind::RotateRecoveryKey) + 1 == std::variant_size_v<Encoding::KeyEventBody>);
   for (std::size_t index = 0; index < judged.events.size() && known.events.size() < Encoding::SWITCH_NAMES_MAX; ++index)
   {
     const Rules::KeyEvent& event = judged.events[index];

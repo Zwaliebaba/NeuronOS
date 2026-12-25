@@ -112,8 +112,14 @@ Nothing here is new machinery. The broker already acts on every change of the lo
   others (ADR-033).
 
 **A device whose own addition is void says so.** It writes one line on its console each time its log changes while
-that is so, and answers a request to prepare an event with detail 225 `DeviceNotYours`. It keeps running: it holds
-your data, and the person may want to add it again. When it starts the next time its signer does not open, because
+that is so, and answers a request to prepare any event but a switch with detail 225 `DeviceNotYours`. It keeps
+running: it holds your data, and the person may want to add it again.
+
+**Such a device still prepares and takes a switch.** A forgery can leave you no other: whoever holds one root key
+replaces the other and names nothing that key signed, and every device the replaced key added is void for good
+(rule 3). The switch that ends the forger's key then has to be made on a device that is none of yours. Preparing
+gives away nothing and changes nothing, and taking needs the fallback key and a root key, as everywhere. The
+security review of this package found the refusal in front of the switch, and moved it behind (2026-12-25). When it starts the next time its signer does not open, because
 the log names no such device, and the broker ends. It is added again with a new root key, as a new device with a new
 name.
 
@@ -147,7 +153,7 @@ On Linux with g++ 13 under AddressSanitizer and UndefinedBehaviorSanitizer, not 
   each other leave the identity contested with both in the store; a reader that is gone gets no new epoch; a device
   whose addition is void says so; and the power fails after every third step of taking a switch, after which the
   store holds the log before the switch or the log with it, and a restarted broker ends where an uninterrupted one
-  does.
+  does. A device that a forged replacement made void prepares and takes the switch that ends the forger's key.
 - `Tests/RulesTests`: a switch written the way the desk writes it undoes a forged replacement and what rests on it.
   The harness already orders switches with every other event of a root key.
 - `Tests/SystemTests/RootKeySwitchTests.cpp`: between two simulated installations, a forged node reaches both, the
@@ -159,6 +165,11 @@ On Linux with g++ 13 under AddressSanitizer and UndefinedBehaviorSanitizer, not 
 - **What a forged event had already made void for good stays void.** A forged replacement or removal voids what its
   key signed that it had not seen, and a store drops what is spent (ADR-033). A device that no longer holds such an
   event can't name it in the switch, so the switch does not bring it back. A device added that way is added again.
+- **After a forgery that voids every device, the switch ends the forger's root key and gives no device back.** The
+  additions are dropped, so the switch can't name them. The device that made the switch is still none of yours: it
+  prepares no addition, makes no session, so the switch does not leave it by sync, and it does not start again. How
+  a first device is added to an identity that has root keys and no device is not built. It belongs with coming back
+  from a total loss (P50), and is the owner's to decide.
 - **An event this device has not heard of is void after the switch**, yours or not. The preview can't list it.
 - **`notYours` holds 2,048 names.** A forger who adds more events than that is undone by leaving out the event their
   authority rests on, not each event.

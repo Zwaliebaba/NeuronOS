@@ -540,6 +540,45 @@ public:
     Assert::IsFalse(seat.machine.At(0).exitStatus.has_value());
   }
 
+  TEST_METHOD(ASwitchIsPreparedOnADeviceThatAForgeryMadeVoid)
+  {
+    // Whoever holds the second root key replaces the first and names nothing the first signed. The first added every
+    // device, so each addition is void for good and no device is a device of yours.
+    const TestKey forgers(66);
+    Seat seat(CENTER);
+    Encoding::KeyEvent event = seat.house.author->WithLists(
+      {.restsOn = {},
+       .hadSeen = {},
+       .body = Encoding::ReplaceRootKey{.removedKey = seat.house.rootKeys[0].Name(), .addedKey = forgers.Group()}},
+      seat.house.rootKeys[1].Name());
+    event.hadSeen.clear();
+    const Encoding::SignedRecord forged = seat.house.RootSigned(event, seat.house.rootKeys[1]);
+    const Hash256 replacement = NameOfEvent(forged.record);
+    seat.Start();
+    const auto taken = seat.machine.AskAsStore(0, Encoding::TakeKeyEvents{{forged}});
+    Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(taken).verdicts == std::vector{RecordVerdict::Taken});
+    seat.Store().events.push_back(forged);
+    Assert::IsTrue(seat.machine.HasSaid("no longer a device of yours"));
+    Assert::IsFalse(seat.Knows(seat.house.devices[CENTER].name));
+    Assert::IsTrue(std::ranges::contains(seat.Devices().rootKeys, forgers.Name()));
+    seat.Refuses(Encoding::AskPrepare{.rootKey = seat.house.rootKeys[1].Name(), .wish = Encoding::LowerTimeFloor{WALL_START}},
+                 DetailOf(ServiceDetail::DeviceNotYours));
+
+    // The switch is the one event such a device still prepares, signed by the root key that the forgery replaced. It
+    // ends the forger's key. The devices do not come back: what was void for good is not held any more.
+    const Encoding::SwitchPrepared prepared = seat.Switch(WishFor({replacement}), 0);
+    Assert::IsTrue(prepared.rootKeysEnded == Sorted({forgers.Name(), seat.house.rootKeys[1].Name()}));
+    Assert::IsTrue(prepared.eventsVoided == std::vector{replacement});
+    Assert::IsTrue(prepared.devicesLost.empty() && prepared.devicesBack.empty());
+    Assert::IsTrue(seat.Devices().rootKeys == prepared.rootKeys);
+    Assert::IsFalse(seat.Knows(seat.house.devices[CENTER].name));
+    Assert::IsFalse(seat.StoreHolds(replacement));
+    Assert::IsTrue(seat.StoreHolds(NameOfEvent(prepared.event)));
+    seat.Refuses(Encoding::AskPrepare{.rootKey = TestKey(NEW_ROOT_ONE).Name(), .wish = Encoding::LowerTimeFloor{WALL_START}},
+                 DetailOf(ServiceDetail::DeviceNotYours));
+    Assert::IsFalse(seat.Store().isBroken);
+  }
+
   TEST_METHOD(ThePowerFailsWhileASwitchIsTaken)
   {
     // After every third step the power fails: each is a place where it may, and a run of all takes three times as
