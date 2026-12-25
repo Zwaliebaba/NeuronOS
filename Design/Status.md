@@ -80,8 +80,9 @@ Most of each design document is built by now, as far as the rows above say. This
 
 Its first stage, on one machine, is built and runs in CI ([Demonstrator.md](Demonstrator.md)). Its
 second stage is the same on two machines. The package and the steps for that are there
-([On two machines](Demonstrator.md#on-two-machines)), and what is missing is a run between two real
-ones. [BuildPlan.md](BuildPlan.md) says what follows.
+([On two machines](Demonstrator.md#on-two-machines)), where the second machine can join the first by short numbers,
+with nothing copied between them. What is missing is a run between two real ones, and the steps that suspend, lift
+and remove a device and unlock the recovery key. Work on the two-machine test is paused since 2026-12-25. [BuildPlan.md](BuildPlan.md) says what follows.
 
 ## Waiting for the owner
 
