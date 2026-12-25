@@ -465,8 +465,8 @@ public:
   TEST_METHOD(TheLongestQuestionAboutAnAppCanBeRead)
   {
     Views::PackageFacts facts = VersionOfCalendar();
-    facts.imports.assign(32, facts.imports.front());
-    facts.objects.assign(40, facts.objects.front());
+    facts.imports.assign(32, Views::PackageImport(facts.imports.front()));
+    facts.objects.assign(40, Views::PackageObject(facts.objects.front()));
     facts.bearsMarkOf.assign(9, {.app = Named(61), .name = std::string(128, 'W'), .publisher = {}, .version = 1});
     facts.manifest.name = std::string(128, 'W');
     facts.manifest.publisher = Encoding::AppPublisher{.keys = Named(70), .name = std::string(128, 'W')};
