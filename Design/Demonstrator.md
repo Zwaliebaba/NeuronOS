@@ -129,6 +129,11 @@ gate can act as the other installation.
 
 ### Two machines that share only the programs
 
+**Where this stands (2026-12-25).** The work on the two-machine test is paused. These steps are ready for a first run, and
+nobody has reported one. They were given out with commit `aa431d084c1d6bd4cf4c55cf7bd68c3efc7886e4`, which all of CI's
+Windows jobs passed on. Suspending, lifting and removing a device and unlocking the recovery key are not part of them
+yet. A second set of steps will add those.
+
 Nothing is copied between the machines. Each builds the software from the same commit, or gets the programs alone from
 the other. Each draws its own device keys. The second machine starts with no identity and joins the first by its address
 and short numbers that you type at both screens. The root keys are still the fixture's public ones: they stand for the

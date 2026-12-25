@@ -23,7 +23,7 @@ You can't yet set up an installation of your own, with keys of your own. The scr
 | You want to | How | What has been run |
 |---|---|---|
 | See two installations work on one PC, with the network cut and back | [On one PC](#on-one-pc) | In CI, without a keyboard |
-| Do the same between two PCs, x64 or ARM64 | [On two PCs](#on-two-pcs) | In CI, both halves on one machine. Never between two |
+| Do the same between two PCs, x64 or ARM64 | [On two PCs](#on-two-pcs) | In CI, both halves on one machine. Never between two. The test is paused since 2026-12-25 |
 | Back up, lose every device, and come back | [Backup and recovery](#backup-and-recovery) | The same |
 | Look at the workspace in a window | [The screen](#the-screen) | In CI on a simulated display. Nobody has sat at a real one |
 
@@ -55,11 +55,15 @@ This is the one to start with: it needs no second machine, and it shows whether 
 
 ## On two PCs
 
-Follow [On two machines](Demonstrator.md#on-two-machines). You make a package on the first PC, copy it to the second,
-and start one half on each.
+There are two ways, both under [On two machines](Demonstrator.md#on-two-machines). Start with
+[the one that copies nothing](Demonstrator.md#two-machines-that-share-only-the-programs): each PC builds the programs,
+draws its own keys, and the second joins the first by its address and short numbers that you type at both screens. Its
+pairing screens have never run in a real window. In the older way you make a package on the first PC, copy it to the
+second, and start one half on each. It also shows the cut link, and backup and recovery start from it.
 
-- **The first PC is x64. The second may be x64 or ARM64**, such as a Snapdragon laptop. An ARM64 PC needs the package
-  that `--arm64` makes: the x64 programs do not start there. The second PC needs Python and nothing else.
+- **The first PC is x64. The second may be x64 or ARM64**, such as a Snapdragon laptop. An ARM64 PC needs ARM64
+  programs: the x64 programs do not start there. In the older way they come in the package that `--arm64` makes, and
+  the second PC needs Python and nothing else.
 - **`--address` is always the machine you are typing on, and `--peer` the other one.** The commands on the two PCs are
   each other's mirror. The addresses in the steps are examples: `ipconfig` prints yours.
 - **`--peer` is where to look first, and no more.** Each device keeps where it last saw your other devices and tells
@@ -110,8 +114,9 @@ The center runs alone here, so whatever waits for the edge stays *not yet synced
 ### Add a machine
 
 An installation whose folder is empty is no device of yours yet, and its window shows a page of its own. There it can
-become a storage node or one of your devices. **There are no written steps for starting one on a second PC yet**, and
-this has run on simulated machines only. This is what the two screens ask:
+become a storage node or one of your devices. For joining a second PC as one of your devices, the written steps
+are [here](Demonstrator.md#two-machines-that-share-only-the-programs). There are none for a storage node, and both have
+run on simulated machines only. This is what the two screens ask:
 
 | | At the new machine | At your device |
 |---|---|---|
@@ -122,8 +127,8 @@ this has run on simulated machines only. This is what the two screens ask:
   something else answered.
 - **The storage node asks how much room your device gets.** It can't read what it keeps. The backup itself and the note
   of which backup was the latest go to two different machines.
-- **A storage node can be added today. A device can't**: your device shows everything up to the last step, which takes a
-  root key.
+- **A storage node can be added today. A device only in the two-machine test**: the last step takes a root key, and
+  only the test's signing program stands in for one. Elsewhere your device shows everything up to that step.
 - **A machine that was removed, or suspended, is recognized.** End a suspension on *Your devices*. A removed machine
   comes back only as another one, after *Make new keys* on its page. Both wait for a root key too.
 - **After a loss, coming back can't be begun in the window yet.** A device that came back shows what was found, and only
