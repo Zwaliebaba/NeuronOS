@@ -159,6 +159,36 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                 });
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ListServedIntents>& _list) noexcept
+{
+  _archive.U64(_list.endedBySeconds);
+  _archive.Optional(_list.after, [&_archive](auto& _name) { DescribeName(_archive, _name); });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ForgetIntents>& _forget) noexcept
+{
+  _archive.U64(_forget.forgottenThroughSeconds);
+  DescribeNames(_archive, _forget.intents, 0, FORGOTTEN_NAMES_MAX);
+  DescribeNames(_archive, _forget.values, 0, FORGOTTEN_NAMES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ServedIntentsListed>& _listed) noexcept
+{
+  _archive.U64(_listed.forgottenThroughSeconds);
+  _archive.List(_listed.intents, 0, SERVICE_LIST_MAX,
+                [&_archive](auto& _intent)
+                {
+                  DescribeName(_archive, _intent.intent);
+                  DescribeTime(_archive, _intent.endsAtNanoseconds);
+                });
+  _archive.Flag(_listed.isLast);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<IntentsForgotten>& _forgotten) noexcept
+{
+  _archive.U64(_forgotten.forgottenThroughSeconds);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SyncStateChanged>& _changed) noexcept
 {
   DescribeName(_archive, _changed.object);
