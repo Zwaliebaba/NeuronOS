@@ -25,6 +25,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   Describe(_archive, _listed.nodeKeys);
   Describe(_archive, _listed.served);
+  _archive.List(_listed.usedBytes, 0, SERVED_MACHINES_MAX, [&_archive](auto& _bytes) { _archive.U64(_bytes); });
+  _archive.Require(_listed.usedBytes.empty() || _listed.usedBytes.size() == _listed.served.machines.size(), EncodingFault::Contradiction);
 }
 
 template <> struct LastNumber<BackupStanding>
@@ -34,7 +36,7 @@ template <> struct LastNumber<BackupStanding>
 
 template <> struct LastNumber<BackupTrouble>
 {
-  static constexpr BackupTrouble VALUE = BackupTrouble::Changing;
+  static constexpr BackupTrouble VALUE = BackupTrouble::NotYourNode;
 };
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskNameNode>& _asked) noexcept
@@ -57,6 +59,7 @@ template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackupState>& _state) noexcept
 {
+  DescribeName(_archive, _state.identity);
   DescribeNamedNodes(_archive, _state.nodes);
   _archive.Enumerated(_state.standing);
   _archive.Enumerated(_state.trouble);
@@ -96,7 +99,7 @@ template <> struct LastNumber<BackupVerdict>
 
 template <> struct LastNumber<RecoveryStage>
 {
-  static constexpr RecoveryStage VALUE = RecoveryStage::Failed;
+  static constexpr RecoveryStage VALUE = RecoveryStage::FindingNodes;
 };
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<RecoveryNode>& _node) noexcept
@@ -147,14 +150,29 @@ std::expected<RecoveryNote, EncodingFault> ReadRecoveryNote(std::span<const std:
   return ReadRecord<RecoveryNote>(_bytes, RECOVERY_NOTE_VERSION, RECOVERY_NOTE_BYTES_MAX);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SoughtNode>& _node) noexcept
+{
+  for (auto& octet : _node.address.ipv6)
+  {
+    _archive.U8(octet);
+  }
+  _archive.U16(_node.address.portNumber);
+  _archive.Require(_node.address.portNumber != 0, EncodingFault::Contradiction);
+  for (auto& byte : _node.number.bytes)
+  {
+    _archive.U8(byte);
+  }
+  _archive.Require((_node.number.bytes.back() & 1U) == 0, EncodingFault::Contradiction); // it has 95 bits
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskBeginRecovery>& _asked) noexcept
 {
-  DescribeName(_archive, _asked.identity);
-  DescribeName(_archive, _asked.rootKey);
+  for (auto& byte : _asked.identity.bytes)
+  {
+    _archive.U8(byte);
+  }
   Describe(_archive, _asked.backup);
   _archive.Optional(_asked.checkpoint, [&_archive](auto& _node) { Describe(_archive, _node); });
-  _archive.Require(_asked.backup.role == NodeRole::Backup && (!_asked.checkpoint || _asked.checkpoint->role == NodeRole::Checkpoint),
-                   EncodingFault::Contradiction);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskReadBackup>& _asked) noexcept
@@ -175,8 +193,10 @@ template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<RecoveryBegun>& _begun) noexcept
 {
-  _archive.List(_begun.permits, 1, RECOVERY_PERMITS_MAX,
+  _archive.List(_begun.permits, 0, RECOVERY_PERMITS_MAX,
                 [&_archive](auto& _permit) { DescribeRecordBytes(_archive, _permit, BACKUP_PERMIT_BYTES_MAX); });
+  _archive.List(_begun.rootKeys, 0, RECOVERY_PERMITS_MAX * RECOVERY_ROOT_KEYS_MAX, [&_archive](auto& _key) { Describe(_archive, _key); });
+  _archive.Require(!_begun.permits.empty() || _begun.rootKeys.empty(), EncodingFault::Contradiction);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<RecoveryState>& _state) noexcept
@@ -205,6 +225,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.U32(_state.lockRecordCount);
   _archive.Require(_state.lockRecordCount <= RESTORED_LOCK_RECORDS_MAX, EncodingFault::SizeOutOfRange);
   _archive.Flag(_state.areLocksCut);
+  _archive.Optional(_state.troubleAt, [&_archive](auto& _role) { _archive.Enumerated(_role); });
+  _archive.Require(!_state.troubleAt || _state.stage == RecoveryStage::Failed, EncodingFault::Contradiction);
 }
 
 template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskRecoveryKeyState>& /*_asked*/) noexcept {}
@@ -294,6 +316,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Require(_asked.number < INTRODUCTION_NUMBER_END, EncodingFault::UnknownNumber);
   _archive.Enumerated(_asked.use);
 }
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskStopRecovery>& /*_asked*/) noexcept {}
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskConfirmNode>& _asked) noexcept
 {
