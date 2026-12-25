@@ -97,6 +97,30 @@ code, or instructions no program may use.
 **An ordinary fill with zeros is dropped.** MSVC left all 32 bytes of a secret on the stack when it was
 cleared with `std::array::fill`, and none when a `SecretBytes` was destroyed.
 
+**Multiplying on P-256, since 2026-12-24.** The four operations of `Crypto/P256Agreement.h` are in the list: the
+public key of a scalar, agreeing, blinding a point and unblinding
+([ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md)). Each is run with zeros, which stand for the scalar 1, and with one random secret, because a run is millions of steps;
+the job's limit went from 30 to 40 minutes for them. Before CI saw them they were run in the container under
+Valgrind's memcheck with the secrets marked as undefined, which reports every branch and every address that depends on
+one: built by g++ 13.3 and by clang 18.1, at `-O2` and at `-O3`, each operation has exactly one such branch, the last
+one, on whether the answer was taken or refused. That is the one thing the design lets show. On ARM64 their time is
+measured and their steps are not recorded, as for every other primitive: nothing here says that MSVC's code for ARM64
+has no such branch.
+
+On CI, 2026-12-24, Release|x64, on a Xeon Platinum 8573C: **no step of the four depended on its secret, and no time
+did.** The largest |t| of the twelve rounds was 1.6.
+
+| Operation | Instructions | Mean cycles |
+|---|---|---|
+| P-256, the public key of a scalar | 7,000,962 | 1,230,000 |
+| P-256, agreeing | 7,006,093 | 1,240,000 |
+| P-256, blinding a point | 7,005,960 | 1,230,000 |
+| P-256, unblinding | 7,906,373 | 1,380,000 |
+
+They are the longest runs that are recorded, at less than half of what the recorder has room for. The step that tests
+the cryptography in Release took 8 minutes 49 seconds with them, against 2 minutes 53 before, and the whole job 32
+minutes.
+
 ## What it doesn't show
 
 - **Other processors.** Our code runs the same instructions on every x64 processor, though the C runtime's

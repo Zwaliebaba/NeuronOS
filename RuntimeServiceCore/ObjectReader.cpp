@@ -6,6 +6,7 @@
 #include "Encoding/ServiceAnswer.h"
 #include "Ipc/Frame.h"
 #include "PCode/Outcome.h"
+#include "RuntimeServiceCore/TaskPinning.h"
 
 #include <algorithm>
 #include <limits>
@@ -111,14 +112,83 @@ void ObjectReader::OnViewChanged() noexcept
   }
 }
 
+bool ObjectReader::AskAgainForKeys(Entry& _entry) noexcept
+{
+  _entry.keysAtNanoseconds = 0;
+  bool hadNone = false;
+  for (HeldChange& change : _entry.changes)
+  {
+    if (std::exchange(change.hasNoKey, false))
+    {
+      change.isUnreadable = false;
+      hadNone = true;
+    }
+  }
+  _entry.isNew = _entry.isNew || hadNone;
+  return hadNone;
+}
+
+void ObjectReader::OnKeysFound() noexcept
+{
+  std::vector<Crypto::Hash256> objects;
+  for (auto& [object, entry] : m_entries)
+  {
+    entry.keysWaitedNanoseconds = 0;
+    if (AskAgainForKeys(entry))
+    {
+      objects.push_back(object);
+    }
+  }
+  for (const Crypto::Hash256& object : objects)
+  {
+    Pump(object);
+  }
+}
+
+void ObjectReader::OnDeviceHeard() noexcept
+{
+  for (auto& [object, entry] : m_entries)
+  {
+    if (entry.keysAtNanoseconds != 0)
+    {
+      entry.keysAtNanoseconds = entry.keysAtNanoseconds - entry.keysWaitedNanoseconds + KEY_ASK_NANOSECONDS_MIN;
+      entry.keysWaitedNanoseconds = KEY_ASK_NANOSECONDS_MIN;
+    }
+  }
+}
+
+void ObjectReader::GiveUpEpoch(Entry& _entry, const Crypto::Hash256& _epoch) noexcept
+{
+  for (HeldChange& change : _entry.changes)
+  {
+    if (!change.isUnreadable && change.readChunks < change.chunks.size() && change.chunks[change.readChunks].epoch == _epoch)
+    {
+      change.isUnreadable = true;
+      change.hasNoKey = true;
+    }
+  }
+  _entry.isNew = true;
+  if (_entry.keysAtNanoseconds == 0)
+  {
+    _entry.keysWaitedNanoseconds = std::clamp(2 * _entry.keysWaitedNanoseconds, KEY_ASK_NANOSECONDS_MIN, KEY_ASK_NANOSECONDS_MAX);
+    _entry.keysAtNanoseconds = m_calls.Now().monotonicNanoseconds + _entry.keysWaitedNanoseconds;
+  }
+}
+
 void ObjectReader::OnTime() noexcept
 {
+  const std::uint64_t now = m_calls.Now().monotonicNanoseconds;
   std::vector<Crypto::Hash256> due;
   for (auto& [object, entry] : m_entries)
   {
-    if (entry.retryAtNanoseconds != 0 && entry.retryAtNanoseconds <= m_calls.Now().monotonicNanoseconds)
+    const bool isRetried = entry.retryAtNanoseconds != 0 && entry.retryAtNanoseconds <= now;
+    if (isRetried)
     {
       entry.retryAtNanoseconds = 0;
+    }
+    const bool isAskedAgain = entry.keysAtNanoseconds != 0 && entry.keysAtNanoseconds <= now && AskAgainForKeys(entry);
+    if (isRetried || isAskedAgain)
+    {
       due.push_back(object);
     }
   }
@@ -134,6 +204,7 @@ std::uint64_t ObjectReader::NextDeadlineNanoseconds() const noexcept
   for (const auto& [object, entry] : m_entries)
   {
     next = entry.retryAtNanoseconds == 0 ? next : std::min(next, entry.retryAtNanoseconds);
+    next = entry.keysAtNanoseconds == 0 ? next : std::min(next, entry.keysAtNanoseconds);
   }
   return next;
 }
@@ -344,7 +415,7 @@ void ObjectReader::ReadChunk(const Crypto::Hash256& _object, Entry& _entry, std:
   if (m_keys.Find(named.epoch) == nullptr)
   {
     m_calls.AskBroker(Encoding::FindEpoch{.object = _object, .epoch = named.epoch},
-                      [this, _object, _change, giveUp](std::optional<Encoding::RuntimeToBrokerAnswer>&& _answer)
+                      [this, _object, epoch = named.epoch](std::optional<Encoding::RuntimeToBrokerAnswer>&& _answer)
                       {
                         Entry* entry = Find(_object);
                         if (entry == nullptr || !_answer)
@@ -355,12 +426,12 @@ void ObjectReader::ReadChunk(const Crypto::Hash256& _object, Entry& _entry, std:
                         if (auto* found = DoneIn<Encoding::EpochFound>(_answer))
                         {
                           m_keys.Keep(found->epoch, found->key);
-                          entry->isBusy = false;
                         }
                         else
                         {
-                          giveUp(*entry, _change, false);
+                          GiveUpEpoch(*entry, epoch);
                         }
+                        entry->isBusy = false;
                         Pump(_object);
                       });
     return;
@@ -448,9 +519,11 @@ void ObjectReader::Build(const Crypto::Hash256& _object, Entry& _entry) noexcept
   }
   if (isWanted && _entry.document->WaitingCount() != 0)
   {
+    // One that can't be judged yet may stay so for good. It may have been held once, and a held change is among the heads
+    // that your next edit follows, so without this a lifted suspension would hide every edit you made since.
     for (const HeldChange& change : _entry.changes)
     {
-      if (change.verdict == Encoding::ChangeVerdict::Refused)
+      if (!CountsNow(change.verdict))
       {
         take(change, false);
       }

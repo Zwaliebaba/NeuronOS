@@ -67,4 +67,15 @@ struct PlatformEcdsaSignature
 [[nodiscard]] bool VerifyEcdsaP256OnPlatform(std::span<const std::uint8_t> _publicKey, std::span<const std::uint8_t> _digest,
                                              std::span<const std::uint8_t> _signature);
 
+/// A key on P-256 for agreeing: the private number, and the public key's x and y, 32 bytes each, big-endian.
+struct PlatformP256Key
+{
+  Bytes privateKey;
+  Bytes publicKey;
+};
+/// A new one, which Windows made.
+[[nodiscard]] PlatformP256Key MakeP256KeyOnPlatform();
+/// The x that `_key` and the point `_peerPublicKey`, an x and a y, agree on.
+[[nodiscard]] Bytes P256AgreeOnPlatform(const PlatformP256Key& _key, std::span<const std::uint8_t> _peerPublicKey);
+
 } // namespace Neuron::CryptoTests

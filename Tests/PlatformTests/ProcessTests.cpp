@@ -13,6 +13,7 @@
 #include <windows.h>
 #include <sddl.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -435,12 +436,14 @@ public:
   }
 
   /// Where in the registry a confined process could leave something for whoever runs in its place after it (ADR-142), with
-  /// what the gate is granted too. What is found is written down and not asserted: it follows from what is installed. What
-  /// is asserted is that a key which admits confined processes is found, without which an empty list would say nothing.
+  /// what the gate is granted too. The probe then tries each key that is found. What the machine's own part holds is written
+  /// down and not asserted, because it follows from what is installed. In the account's part there must be none but the one
+  /// that is opened here on purpose, without which an empty list would say nothing.
   PROBE_TEST_METHOD(WhereInTheRegistryAConfinedProcessMayWrite)
   {
     constexpr std::uint64_t WALK_MILLISECONDS_MAX = 60'000;
-    const std::wstring open = std::format(L"Software\\NeuronCorePlatformTests{}", GetCurrentProcessId());
+    const std::wstring name = std::format(L"NeuronCorePlatformTests{}", GetCurrentProcessId());
+    const std::wstring open = L"Software\\" + name;
     PSECURITY_DESCRIPTOR everybody = nullptr;
     // The account, and every AppContainer, the less privileged ones too, with the label that lets them write.
     Assert::IsTrue(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;KA;;;WD)(A;;KA;;;AC)(A;;KA;;;S-1-15-2-2)S:(ML;;NW;;;LW)",
@@ -463,9 +466,12 @@ public:
       WaitUntil(*port, heard, [&] { return !heard.messages[pair.first].empty(); });
       RegistryReach reach(L"PortProbe.exe");
       const std::uint64_t until = GetTickCount64() + WALK_MILLISECONDS_MAX;
-      reach.Walk(HKEY_USERS, L"", until); // both hives of the account are here, each under a name of its own
+      // Both hives of the account are among the users', each under a name of its own.
+      reach.Walk(HKEY_USERS, L"\\Registry\\User", L"", until);
       const std::size_t ofTheAccounts = reach.Found().size();
-      reach.Walk(HKEY_LOCAL_MACHINE, L"SOFTWARE", until);
+      Assert::IsFalse(reach.IsCutShort(), L"every key of an account was looked at");
+      reach.Walk(HKEY_LOCAL_MACHINE, L"\\Registry\\Machine", L"SOFTWARE", until);
+      reach.Walk(HKEY_LOCAL_MACHINE, L"\\Registry\\Machine", L"SYSTEM", until);
       port->CloseChannel(pair.first);
       WaitUntil(*port, heard, [&] { return heard.ended.contains(process); });
 
@@ -473,19 +479,45 @@ public:
                                        reach.KeyCount(), reach.UnreadCount(), reach.IsCutShort() ? ", and more it had no time for" : "")
                              .c_str());
       bool isOpenOneFound = false;
+      bool isOnlyOneOfTheAccounts = true;
       for (std::size_t index = 0; index < reach.Found().size(); ++index)
       {
-        const auto& [path, rights] = reach.Found()[index];
-        isOpenOneFound = isOpenOneFound || path.ends_with(open);
-        Logger::WriteMessage(
-          std::format(L"  {}\\{} {:#x}\n", index < ofTheAccounts ? L"HKEY_USERS" : L"HKEY_LOCAL_MACHINE", path, rights).c_str());
+        const ReachedKey& key = reach.Found()[index];
+        Logger::WriteMessage(std::format(L"  {} {:#x} {}\n", key.path, key.rights, key.list).c_str());
+        const std::vector<std::string> tried = Tried(*port, "storage\n" + Utf8(std::filesystem::path(key.path)), isGate);
+        if (key.path.ends_with(name)) // the walk spells the key above it as Windows does, which differs from one machine to the next
+        {
+          isOpenOneFound = true;
+          Assert::IsTrue(std::ranges::contains(tried, "writing allowed"), L"what is said of a key is what the kernel does");
+        }
+        else
+        {
+          isOnlyOneOfTheAccounts = isOnlyOneOfTheAccounts && index >= ofTheAccounts;
+        }
       }
       Assert::IsTrue(isOpenOneFound, L"the key that admits it is found");
+      Assert::IsTrue(isOnlyOneOfTheAccounts, L"no other key of an account lets it leave something");
     }
     Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, RegDeleteKeyW(HKEY_CURRENT_USER, open.c_str()));
   }
 
 private:
+  /// All that a probe reports until it is done.
+  static std::vector<std::string> Tried(Platform::Port& _port, std::string_view _startup, bool _network)
+  {
+    const auto pair = CreatePair(_port);
+    const std::array handed{pair.second};
+    const auto process = StartProbe(_port, _startup, handed, false, _network);
+    Heard heard;
+    std::vector<std::string>& reports = heard.messages[pair.first];
+    WaitUntil(_port, heard, [&] { return (!reports.empty() && reports.back() == "done") || heard.ended.contains(process); });
+    _port.CloseChannel(pair.first);
+    WaitUntil(_port, heard, [&] { return heard.ended.contains(process); });
+    for (const std::string& report : reports)
+      Logger::WriteMessage(("    PortProbe: " + report + "\n").c_str());
+    return reports;
+  }
+
   /// A probe in a place that made its two objects and tried what it was given, and stays until it is stopped.
   class NamedProbe
   {

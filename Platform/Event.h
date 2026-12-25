@@ -8,6 +8,7 @@
 #include "Platform/Identifiers.h"
 #include "Platform/Input.h"
 #include "Platform/PortFault.h"
+#include "Platform/SecurityKey.h"
 #include "Platform/UdpAddress.h"
 
 #include <cstdint>
@@ -213,6 +214,17 @@ struct InputLost
   WindowId window;
 };
 
+/// The question to a security key has ended. What the key said comes with Answered alone: always its authenticator data, and
+/// for a signature the ID of the credential and the signature besides, with the secret where one was asked for.
+struct SecurityKeyAnswered
+{
+  SecurityKeyOutcome outcome;
+  std::span<const std::uint8_t> credential{};
+  std::span<const std::uint8_t> authenticatorData{};
+  std::span<const std::uint8_t> signature{}; // in DER
+  std::span<const std::uint8_t> secret{};
+};
+
 /// A process this process started has ended, with the low 32 bits of its exit status.
 struct ProcessEnded
 {
@@ -220,9 +232,9 @@ struct ProcessEnded
   std::uint32_t exitStatus;
 };
 
-using Event =
-  std::variant<TimedOut, StopAsked, MessageArrived, ChannelWritable, ChannelClosed, ChannelHandedIn, ConsoleWritable, DatagramArrived,
-               SocketWritable, RecordRead, StoreOpened, StoreDurable, StoreWritable, StoreFailed, ProcessEnded, RecordRefused, StoreRemoved,
-               WindowChanged, WindowCloseAsked, FrameShown, WindowFailed, KeyChanged, TextEntered, PointerChanged, WheelTurned, InputLost>;
+using Event = std::variant<TimedOut, StopAsked, MessageArrived, ChannelWritable, ChannelClosed, ChannelHandedIn, ConsoleWritable,
+                           DatagramArrived, SocketWritable, RecordRead, StoreOpened, StoreDurable, StoreWritable, StoreFailed, ProcessEnded,
+                           RecordRefused, StoreRemoved, WindowChanged, WindowCloseAsked, FrameShown, WindowFailed, KeyChanged, TextEntered,
+                           PointerChanged, WheelTurned, InputLost, SecurityKeyAnswered>;
 
 } // namespace Neuron::Platform

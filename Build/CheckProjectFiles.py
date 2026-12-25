@@ -99,6 +99,7 @@ PROJECTS = {
   "GateCore": "GateCore",
   "PlacementCore": "PlacementCore",
   "ScreenCore": "ScreenCore",
+  "SecurityKeyCore": "SecurityKeyCore",
   "BrokerCore": "BrokerCore",
   "ObjectStoreCore": "ObjectStoreCore",
   "RuntimeServiceCore": "RuntimeServiceCore",
@@ -124,6 +125,7 @@ PROJECTS = {
   "Gate": "Gate",
   "Placement": "Placement",
   "Screen": "Screen",
+  "SecurityKey": "SecurityKey",
   "Broker": "Broker",
   "ObjectStore": "ObjectStore",
   "RuntimeService": "RuntimeService",
@@ -133,6 +135,7 @@ PROJECTS = {
   "Fixture": "Tools/Fixture",
   "Pack": "Tools/Pack",
   "StandIn": "Tools/StandIn",
+  "SigningRuntime": "Tools/SigningRuntime",
   "CoreLibraryTests": "Tests/CoreLibraryTests",
   "CryptoTests": "Tests/CryptoTests",
   "PCodeTests": "Tests/PCodeTests",
@@ -157,6 +160,7 @@ PROJECTS = {
   "GateCoreTests": "Tests/GateCoreTests",
   "PlacementCoreTests": "Tests/PlacementCoreTests",
   "ScreenCoreTests": "Tests/ScreenCoreTests",
+  "SecurityKeyCoreTests": "Tests/SecurityKeyCoreTests",
   "BrokerCoreTests": "Tests/BrokerCoreTests",
   "ObjectStoreCoreTests": "Tests/ObjectStoreCoreTests",
   "RuntimeServiceCoreTests": "Tests/RuntimeServiceCoreTests",
@@ -195,7 +199,7 @@ TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
 # (ADR-025). It is an application, so it has no Asan.
 TEST_PROGRAM_PROJECTS = {"PortProbe", "LauncherProbe"}
 TOOL_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(TOOLS_DIRECTORY + "/")}
-APPLICATION_PROJECTS = {"Pasm", "Ncc", "PortProbe", "LauncherProbe", "Launcher", "Gate", "Placement", "Screen", "Broker", "ObjectStore", "RuntimeService", "Instance", "Fixture", "StandIn", "Intake", "HandIn", "Pack"}
+APPLICATION_PROJECTS = {"Pasm", "Ncc", "PortProbe", "LauncherProbe", "Launcher", "Gate", "Placement", "Screen", "SecurityKey", "Broker", "ObjectStore", "RuntimeService", "Instance", "Fixture", "StandIn", "SigningRuntime", "Intake", "HandIn", "Pack"}
 # A fuzz target is an executable of its own in Fuzz/, built in the Fuzz configuration and in nothing else (ADR-022).
 FUZZ_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(FUZZ_DIRECTORY + "/")}
 # An app is C that ncc compiles into a component: a Utility project in Apps/ that MSVC compiles nothing in, built in
@@ -309,6 +313,8 @@ ALLOWED_DEPENDENCIES = {
   "PlacementCoreTests": {"PlacementCore", "WorkspaceCore", "Merge", "SimulatedPlatform", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ScreenCore": {"Drawing", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ScreenCoreTests": {"ScreenCore", "SimulatedPlatform", "Drawing", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "SecurityKeyCore": {"Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "SecurityKeyCoreTests": {"SecurityKeyCore", "SimulatedPlatform", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # The broker reads what object stores say to each other in one case: a device that came back from a backup answers
   # its own store's sync for a lost device from what a storage node holds (ADR-083). Otherwise it carries it unread.
   "BrokerCore": {"Rules", "Session", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
@@ -336,6 +342,7 @@ ALLOWED_DEPENDENCIES = {
   "Gate": {"GateCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Placement": {"PlacementCore", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Screen": {"ScreenCore", "Drawing", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "SecurityKey": {"SecurityKeyCore", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "Broker": {"BrokerCore", "Rules", "Session", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStore": {"ObjectStoreCore", "Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "RuntimeService": {"AppPackage", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
@@ -347,6 +354,8 @@ ALLOWED_DEPENDENCIES = {
   "Pack": {"PackCore", "AppPackage", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # The test program that takes the runtime's place in the two-machine test (Design/Demonstrator.md).
   "StandIn": {"AppPackage", "FixtureCore", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  # The runtime's service with the fixture's root keys as signer, for the two-machine test.
+  "SigningRuntime": {"AppPackage", "FixtureCore", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # An app references the compiler that builds it, and nothing else: its C links nothing of NeuronCore (ADR-027).
   "Hello": {APP_COMPILER},
   "Board": {APP_COMPILER},
@@ -471,6 +480,8 @@ IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # R11: the losing half of each spelling family, matched inside identifiers, case-insensitively.
 BANNED_SPELLINGS = ("colour", "initialise", "serialise", "normalise", "quantise", "synchronise", "behaviour",
                     "neighbour", "centre", "grey", "cancelled", "licence")
+# What Windows's own headers call something is the SDK's spelling, whatever family it is of.
+SDK_NAMES = {"ERROR_CANCELLED", "NTE_USER_CANCELLED"}
 
 # Identifiers the Windows headers have already taken, as OBJECT-LIKE MACROS that expand to nothing or to another
 # keyword. A local or a field with one of these names does not fail to compile -- it VANISHES, and the error lands a
@@ -1116,6 +1127,8 @@ def check_r2_r11_in_file(path, location, checks_r2, sees_windows, findings):
                      line_of(text, offset))
   for match in IDENTIFIER.finditer(text):
     name = match.group(0)
+    if name in SDK_NAMES:
+      continue
     lowered = name.lower()
     for spelling in BANNED_SPELLINGS:
       if spelling in lowered:
