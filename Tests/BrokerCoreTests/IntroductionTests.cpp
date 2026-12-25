@@ -575,9 +575,8 @@ public:
     { return scene.AskOnce(NODE, Encoding::OwnerDesk::Pairing, *Encoding::WritePairingRequest(_request)); };
     const Encoding::AskJoin join{.address = AddressAt(CENTER), .number = 12'345'678};
     const Encoding::AskBeginRecovery recovery{
-      .identity = scene.house.identity,
-      .rootKey = scene.house.rootKeys[0].Name(),
-      .backup = {.keys = scene.attacker.Group(), .address = AddressAt(ELSEWHERE), .role = NodeRole::Backup},
+      .identity = Encoding::IdentityNumberOf(scene.house.identity),
+      .backup = {.address = AddressAt(ELSEWHERE), .number = Encoding::NodeNumberOf(scene.attacker.Name())},
       .checkpoint = std::nullopt};
 
     // An introduction is open: neither a join nor a recovery begins.
@@ -598,9 +597,8 @@ public:
     Scene scene;
     scene.Start();
     const Encoding::AskBeginRecovery recovery{
-      .identity = scene.house.identity,
-      .rootKey = scene.house.rootKeys[0].Name(),
-      .backup = {.keys = scene.attacker.Group(), .address = AddressAt(ELSEWHERE), .role = NodeRole::Backup},
+      .identity = Encoding::IdentityNumberOf(scene.house.identity),
+      .backup = {.address = AddressAt(ELSEWHERE), .number = Encoding::NodeNumberOf(scene.attacker.Name())},
       .checkpoint = std::nullopt};
     Assert::IsTrue(scene.AskDesk(NODE, recovery).outcome == Outcome::Done);
     Assert::IsTrue(scene.AskDeskOnce(NODE, Encoding::AskOpenIntroduction{}).outcome == Outcome::Busy);
@@ -742,9 +740,8 @@ public:
                     *Encoding::WritePairingRequest(Encoding::AskJoin{.address = AddressAt(CENTER), .number = 12'345'678}));
     Assert::IsTrue(join.outcome != Outcome::Done, L"a machine that can't say whom it serves joins");
     const Encoding::AskBeginRecovery recovery{
-      .identity = scene.house.identity,
-      .rootKey = scene.house.rootKeys[0].Name(),
-      .backup = {.keys = scene.attacker.Group(), .address = AddressAt(ELSEWHERE), .role = NodeRole::Backup},
+      .identity = Encoding::IdentityNumberOf(scene.house.identity),
+      .backup = {.address = AddressAt(ELSEWHERE), .number = Encoding::NodeNumberOf(scene.attacker.Name())},
       .checkpoint = std::nullopt};
     Assert::IsTrue(scene.AskDeskOnce(NODE, recovery).outcome != Outcome::Done, L"and it comes back from a backup");
   }
@@ -784,6 +781,8 @@ public:
     static_cast<void>(scene.AskDeskOnce(NODE, Encoding::AskTypeIntroductionCode{.code = code, .roomBytes = std::nullopt}));
     static_cast<void>(scene.AskDeskOnce(NODE, Encoding::AskTypeIntroductionCode{.code = code, .roomBytes = ROOM_BYTES}));
     Assert::AreEqual(std::size_t{1}, scene.Served().size(), L"a removed device is on the list, and the node said it holds no log");
+    // The store says nothing here, so the list is shown without the used room, and is shown all the same.
+    Assert::IsTrue(scene.Done<Encoding::ServedListed>(NODE, Encoding::AskServed{}).usedBytes.empty());
   }
 };
 

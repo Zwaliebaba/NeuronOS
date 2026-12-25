@@ -232,14 +232,36 @@ struct Scene
     return state;
   }
 
-  /// The first two steps of a recovery at the newcomer: the permissions, signed by `_key`, and the reading of the nodes.
+  /// A node as the person wrote it down: its address and the number of its keys.
+  [[nodiscard]] Encoding::SoughtNode Sought(std::size_t _place) const
+  {
+    const Encoding::NamedNode named = Named(_place, NodeRole::Backup);
+    return {.address = named.address, .number = Encoding::NodeNumberOf(Held(Encoding::NameOf(named.keys)))};
+  }
+  [[nodiscard]] Encoding::AskBeginRecovery BeginRequest(const Hash256& _identity) const
+  {
+    return {.identity = Encoding::IdentityNumberOf(_identity), .backup = Sought(BACKUP_NODE), .checkpoint = Sought(CHECKPOINT_NODE)};
+  }
+  /// How the search for the nodes ended, once it has.
+  [[nodiscard]] Encoding::RecoveryState RecoveryAfterFinding()
+  {
+    Encoding::RecoveryState state = Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{});
+    for (int attempt = 0; attempt < 600 && state.stage == Encoding::RecoveryStage::FindingNodes; ++attempt)
+    {
+      Wait(SECOND / 10);
+      state = Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{});
+    }
+    return state;
+  }
+
+  /// The first two steps of a recovery at the newcomer: the nodes are found by what the person wrote down, the
+  /// permissions are signed by `_key`, and the reading of the nodes begins.
   void BeginRecovery(const TestKey& _key, const Hash256& _identity)
   {
-    const auto begun =
-      Done<Encoding::RecoveryBegun>(NEWCOMER, Encoding::AskBeginRecovery{.identity = _identity,
-                                                                         .rootKey = house.rootKeys[0].Name(),
-                                                                         .backup = Named(BACKUP_NODE, NodeRole::Backup),
-                                                                         .checkpoint = Named(CHECKPOINT_NODE, NodeRole::Checkpoint)});
+    const Encoding::AskBeginRecovery request = BeginRequest(_identity);
+    Assert::IsTrue(Done<Encoding::RecoveryBegun>(NEWCOMER, request).permits.empty(), L"permissions before a node was found");
+    Assert::IsTrue(RecoveryAfterFinding().stage == Encoding::RecoveryStage::AwaitingPermits, L"the nodes were not found");
+    const auto begun = Done<Encoding::RecoveryBegun>(NEWCOMER, request);
     Assert::AreEqual(std::size_t{2}, begun.permits.size());
     Encoding::AskReadBackup read;
     for (const Bytes& permit : begun.permits)
