@@ -29,6 +29,9 @@ struct SecretOperation
   std::function<void()> run;
   /// Secrets worth trying beside random ones, because an operation could treat them in another way.
   std::vector<Bytes> special;
+  /// Whether the secret is the key of an HKDF, whose time follows a few bits of its key on some processors although
+  /// its steps don't (ADR-101). The timing test reports that there and doesn't fail. Nothing else may claim it.
+  bool keysHkdfWithItsSecret = false;
 };
 
 [[nodiscard]] std::vector<SecretOperation> MakeSecretOperations();
