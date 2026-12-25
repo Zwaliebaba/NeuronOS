@@ -21,6 +21,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -54,6 +55,13 @@ public:
   AppLoading(const Crypto::Hash256& _app, const Crypto::Hash256& _component, std::vector<PCode::InterfaceShape> _known, EpochKeys& _keys,
              LoadUntil _until = LoadUntil::Everything) noexcept;
 
+  /// Which component is to run, by the manifest of the version that counts. None where that has none.
+  using ChooseComponent = std::function<std::optional<std::uint32_t>(const Encoding::AppManifest&)>;
+  /// Loads what `_choose` says, of the version `_change` alone. Where another counts here by now it answers *busy*, since
+  /// what was looked at before is no longer what would run.
+  AppLoading(const Crypto::Hash256& _app, const Crypto::Hash256& _change, ChooseComponent _choose,
+             std::vector<PCode::InterfaceShape> _known, EpochKeys& _keys) noexcept;
+
   /// The next question. Nothing while one is open, and nothing once it ended.
   [[nodiscard]] std::optional<AppAsk> Next() noexcept;
 
@@ -79,7 +87,9 @@ private:
   void NextVersion() noexcept;
   void Refuse(PCode::Outcome _outcome, PCode::Detail _detail = PCode::Detail::None) noexcept;
 
-  Crypto::Hash256 m_component;
+  Crypto::Hash256 m_component{};
+  ChooseComponent m_choose;
+  Crypto::Hash256 m_change{}; // the version it chooses in
   std::vector<PCode::InterfaceShape> m_known;
   LoadUntil m_until;
 

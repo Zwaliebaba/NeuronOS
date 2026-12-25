@@ -106,7 +106,8 @@ struct Tones
   return _control == Control::NewTaskField || _control == Control::GoalField || _control == Control::NameField ||
          _control == Control::NodeAddressField || _control == Control::NodeNumberField || _control == Control::NodeConfirmationField ||
          _control == Control::DeviceCodeField || _control == Control::RoomField || _control == Control::JoinAddressField ||
-         _control == Control::JoinNumberField || _control == Control::SecondNumberField || _control == Control::JoinCodeField;
+         _control == Control::JoinNumberField || _control == Control::SecondNumberField || _control == Control::JoinCodeField ||
+         _control == Control::RegionField || _control == Control::CostField;
 }
 
 /// What is typed into a field is done with this, so that Enter does it too.
@@ -134,6 +135,10 @@ struct Tones
     return Control::BringSecondNumber;
   case Control::JoinCodeField:
     return Control::TypeJoinCode;
+  case Control::RegionField:
+    return Control::SaveRegion;
+  case Control::CostField:
+    return Control::SaveCost;
   default:
     return Control::SaveName;
   }
@@ -186,12 +191,6 @@ struct Tones
 [[nodiscard]] bool MayHost(const ShownDevice& _device) noexcept
 {
   return !_device.isRemoved && !_device.isSuspended;
-}
-
-[[nodiscard]] std::string Trimmed(std::string_view _text) noexcept
-{
-  const std::size_t first = _text.find_first_not_of(' ');
-  return first == std::string_view::npos ? std::string() : std::string(_text.substr(first, _text.find_last_not_of(' ') - first + 1));
 }
 
 } // namespace
@@ -357,6 +356,10 @@ void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace
     {
       under += Filled(" · {} to look at", {std::to_string(marked)});
     }
+    if (_workspace.package.step == PackageStep::Arrived && _workspace.package.task == task.task)
+    {
+      under = "An app waits for you";
+    }
     _maker.Line(under, 10, 28, _width - 36, QUIET);
     if (m_focus == target)
     {
@@ -379,8 +382,8 @@ void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace
   const std::int32_t footTop = m_room.height - foot + 8;
   _maker.Button({.control = Control::OpenNames}, "Names", 16, footTop, m_page == Page::Names ? ButtonLook::Main : ButtonLook::Plain);
   _maker.Button({.control = Control::OpenDevices}, "Your devices", 16, footTop + BUTTON_UNITS + 8,
-                m_page == Page::Devices || m_page == Page::Backup || m_page == Page::AddNode || m_page == Page::AddDevice ||
-                    m_page == Page::RecoveryKey
+                m_page == Page::Devices || m_page == Page::Description || m_page == Page::Backup || m_page == Page::AddNode ||
+                    m_page == Page::AddDevice || m_page == Page::RecoveryKey
                   ? ButtonLook::Main
                   : ButtonLook::Plain);
   if (isReadOnly)
@@ -418,6 +421,13 @@ void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace
   case Page::Devices:
     content = DrawDevices(_maker, _workspace, width);
     break;
+  case Page::Description:
+  {
+    // Where the device is gone meanwhile, the list of them.
+    const ShownDevice* const described = m_described ? FindDevice(_workspace, *m_described) : nullptr;
+    content = described != nullptr ? DrawDescription(_maker, _workspace, *described, width) : DrawDevices(_maker, _workspace, width);
+    break;
+  }
   case Page::Backup:
     content = DrawBackup(_maker, _workspace, width);
     break;
@@ -563,30 +573,10 @@ std::int32_t WorkspaceView::DrawTask(ListMaker& _maker, const ShownWorkspace& _w
   y = row.Below() + 12;
 
   // Before the objects: what someone opens a task for is mostly in here, and a frame below them is out of sight.
-  if (!_task.apps.empty())
+  y = DrawApps(_maker, _workspace, _task, y, _width);
+  if (const ShownView* open = m_app ? FindView(_task, *m_app) : nullptr; open != nullptr && CanBeOpened(*open))
   {
-    _maker.Line("APPS", MARGIN, y, _width, SECTION);
-    y += 24;
-    ButtonRow apps(_maker, MARGIN, y, _width);
-    for (const Crypto::Hash256& app : _task.apps)
-    {
-      const std::string names = NamesOf(_workspace, app);
-      const std::string words = names.empty() ? Filled("App {}", {ShortWords(app)}) : names;
-      if (!std::ranges::contains(_workspace.appsToOpen, app))
-      {
-        _maker.Line(words, MARGIN, y, _width, TEXT);
-        y += 24;
-        continue;
-      }
-      const bool isOpen = m_app == app;
-      apps.Add({.control = isOpen ? Control::CloseApp : Control::OpenApp, .first = app, .second = _task.task},
-               Filled("{} {}", {isOpen ? "Close" : "Open", words}));
-    }
-    y = std::max(y, apps.Below());
-  }
-  if (m_app && std::ranges::contains(_task.apps, *m_app) && std::ranges::contains(_workspace.appsToOpen, *m_app))
-  {
-    const Target frame{.control = Control::AppFrame, .first = *m_app, .second = _task.task};
+    const Target frame{.control = Control::AppFrame, .first = open->app, .second = _task.task};
     _maker.Fill(Units(MARGIN, y, _width, FRAME_HEIGHT), 0, Palette::CARD);
     _maker.Border(Units(MARGIN - 1, y - 1, _width + 2, FRAME_HEIGHT + 2), 0, Palette::QUIET);
     _maker.Begin(frame, Units(MARGIN, y, _width, FRAME_HEIGHT), Plain(Drawing::Role::Group, "An app", ItemState::CLIPS));
@@ -647,6 +637,7 @@ std::int32_t WorkspaceView::DrawObject(ListMaker& _maker, const ShownWorkspace& 
     }
     y += BUTTON_UNITS + 6;
   }
+  y = DrawPlacement(_maker, _workspace, _object, y, inside);
   const std::int32_t naming = DrawNaming(_maker, _workspace, _object.object, y, _width);
   y += naming;
   ButtonRow row(_maker, CARD_PADDING, y, inside);
@@ -773,6 +764,11 @@ std::int32_t WorkspaceView::DrawDevices(ListMaker& _maker, const ShownWorkspace&
     _maker.Line(Filled("{}{}", {RoleWords(device), hasName ? Filled(" · {}", {ShortWords(device.device)}) : ""}), CARD_PADDING, inner,
                 inside, QUIET);
     inner += LineHeight(QUIET.sizeUnits) + 8;
+    if (const std::string described = DescriptionWords(device.description); !described.empty())
+    {
+      _maker.Line(described, CARD_PADDING, inner, inside, QUIET);
+      inner += LineHeight(QUIET.sizeUnits) + 8;
+    }
     inner += DrawStates(_maker, _workspace, device.states, CARD_PADDING, inner, inside);
     const std::int32_t naming = DrawNaming(_maker, _workspace, device.device, inner, _width);
     inner += naming;
@@ -780,6 +776,10 @@ std::int32_t WorkspaceView::DrawDevices(ListMaker& _maker, const ShownWorkspace&
     if (naming == 0)
     {
       row.Add({.control = Control::StartNaming, .first = device.device}, hasName ? "Names …" : "Give it a name");
+    }
+    if (!device.isRemoved)
+    {
+      row.Add({.control = Control::OpenDescription, .first = device.device}, "What is known of it");
     }
     if (device.isThisDevice && _workspace.restore)
     {
@@ -842,7 +842,7 @@ std::int32_t WorkspaceView::DrawDevices(ListMaker& _maker, const ShownWorkspace&
       y = row.Below();
     }
   }
-  return y;
+  return DrawWeights(_maker, _workspace, y + 8, _width);
 }
 
 std::int32_t WorkspaceView::DrawBackup(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept
@@ -1306,7 +1306,7 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
     m_main.at = 0;
   };
   m_words.clear();
-  if (ActOnJoining(_target.control, _workspace))
+  if (ActOnJoining(_target.control, _workspace) || ActOnPackage(_target) || ActOnPlacement(_target, _workspace))
   {
     return;
   }
@@ -1560,6 +1560,26 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
   case Control::UseAsRentedNode:
   case Control::AddDevice:
   case Control::EndPairing:
+  case Control::BringInApp:
+  case Control::DropPackage:
+  case Control::LookAtPackage:
+  case Control::PickApp:
+  case Control::PickNewApp:
+  case Control::OfferVersion:
+  case Control::PickForView:
+  case Control::MakeForView:
+  case Control::Prefer:
+  case Control::PreferNone:
+  case Control::OpenDescription:
+  case Control::RegionField:
+  case Control::SaveRegion:
+  case Control::KeepRegion:
+  case Control::CostField:
+  case Control::SaveCost:
+  case Control::KeepCost:
+  case Control::SetEnergy:
+  case Control::SetWeight:
+  case Control::UsualWeights:
   case Control::AppFrame:
   case Control::Approve:
   case Control::Decline:

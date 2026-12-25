@@ -73,8 +73,9 @@ holds the guess to the letters there are, and `Screen` checks the question itsel
 - **The runtime reads the workspace as it reads an app's object**, with the broker's verdict on every change. Nothing that
   isn't admitted is shown as if it were.
 - **It creates objects through a new call to the broker**, `CommitCreation`, which makes the change, signs and commits it.
-  The broker creates nothing this device could not write: a merge object, or one this device decides. It creates no active
-  object this way, since a binding comes with an app.
+  The broker creates nothing this device could not write: a merge object, or one this device decides. An active
+  object it creates only for a task, bound to an app that is known here
+  ([ADR-128](ADR-128-the-view-of-an-app-you-publish.md)).
 - **The first workspace is made at the first thing that has to be put in one**, and not at start. A device that has just
   been added would otherwise make a second before it has heard of the first.
 - **There can still be two, made apart.** All are shown as one. What is new goes to one that every device picks alike: one
@@ -92,9 +93,9 @@ holds the guess to the letters there are, and `Screen` checks the question itsel
 long as it is told to. `Apps/Nc/NcDraw.h` writes a list in C. `Apps/Board` is the first app with a view: it shows the
 demonstrator's tally and records one more.
 
-- **A view is a program that is started when you open its app**, and not when the runtime starts. It is one that is handed
-  `NcView` in the installation's record of programs (`Encoding/StartedPrograms.h`), so what it may reach is in that record
-  like any program's. **Each opening is a run of its own**, with an intent of its own: it doesn't take up the writes of the
+- **A view is a program that is started when you open its app**, and not when the runtime starts. It is found in what the
+  app published, and what it may reach is worked out from there and from the task
+  ([ADR-128](ADR-128-the-view-of-an-app-you-publish.md)). **Each opening is a run of its own**, with an intent of its own: it doesn't take up the writes of the
   last one, as a program that is started again does ([ADR-060](ADR-060-the-runtime-service.md)). What a view has to keep
   is in objects.
 - **One view is open at a time, in the task it belongs to.** Opening another task closes it. Every call it makes states
@@ -192,7 +193,8 @@ warns where there is none: with that key alone, your work can't be opened after 
 - **Opening it and locking it are questions**, each with the root key that is taken. The device that opens it then opens
   what was meant for the lost ones, for an hour at most, and the page counts what it still can't open.
 - **What had no key is read again as soon as the recovery key is open**, and once more when the broker has looked through
-  the epochs. Until 2026-12-24 a task stayed shut until the runtime started again, although the broker could open it.
+  the epochs. It is also asked for again by itself, ten seconds later and then less and less often, since a change can
+  come before its key. Until 2026-12-24 a task stayed shut until the runtime started again, although the broker could open it.
 - **A lock that another device brought isn't called good.** Nobody signs a lock, so whether it opens shows only here, when
   it is opened. Where more than one stands for a root key, they are tried one after another.
 - **The secret of a lock comes from what signs with a root key** (`RootKeySigner`), which also draws the salt of a new one.
@@ -201,6 +203,52 @@ warns where there is none: with that key alone, your work can't be opened after 
   nothing gives a secret yet. A security key's goes from what asks the key to the broker, never through the runtime
   ([ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md)). Each lock that is tried then costs a PIN and a touch, so
   the page will have to say before each further one that the last didn't open, and which device brought the next.
+
+### Bringing in an app
+
+*Added by package P57.* The button *Bring in an app* stands in each task, at a home device that you sit at. What became
+of the door ([ADR-142](ADR-142-bringing-in-an-app.md)) is said in the task where it was pressed, and the list of tasks
+says where an app waits.
+
+- **The question opens when you press on what waits.** *Not now* leaves the package there until its hour is over. *Drop it*
+  is the no, and needs no question.
+- **What the maker says is said to be the maker's word**: an app "calls itself" something. The button that opens an app
+  has the name that you gave it, or its number.
+- **What an app asks for is said in words.** Each interface that NeuronCore provides has its own sentence. For one without
+  a sentence there is no question, and so no yes. An import that leads to another app says whether it can change things
+  there, and the interface's number.
+- **At most eight of the objects are named** in which a new version will run, those in sensitive tasks and those that a
+  node may run first. Of the rest it says how many there are, how many of them are in sensitive tasks and how many a
+  node may run. Objects that can't be read here are counted too, because they may be made for the app.
+- **What the question compares with is in the facts that you say yes to**: the names of the apps you have, and the
+  publishers. A publisher is known by an app of theirs, and not by a version that somebody else put beside another
+  maker's: a device that was taken over can write such a one.
+- **Where nobody signed a version, only your word ties it to the app**, and the question says that.
+- **Two versions that were published apart stand below each other**, with what one asks for and the other doesn't. One that
+  is not by the app's maker says so and has no button.
+- **The version before can be published again** with a button beside the app. Why an app that was published doesn't start is
+  not on the screen yet.
+
+### Where work runs
+
+*Added by package P37's second part. Not yet reviewed by the owner.* What placement went by and what it decided
+([ADR-094](ADR-094-how-placement-chooses-and-says-why.md), [ADR-095](ADR-095-the-description-of-your-machines.md)). **None of
+it lets a machine run anything**, and the page says so. That stays a decision with its own button and, for a node, its
+own question.
+
+- **Each machine has a page of what is known of it.** What was measured stands apart from what you typed in: its region,
+  what it costs for an hour, and its power. What nobody said is "Not known". What several devices typed apart is all
+  shown and said not to count, until you keep one or type another.
+- **On an object stands why its last call from this device went where it did**: the machine that came first, and the one
+  thing that put it before the next. Below that stands each machine that was left out, with every reason. Where no
+  machine fits it says that the call went nowhere. It is this device's own last call: another device may have had another
+  reason, and one that made no call says nothing.
+- **You prefer a machine among those that may run the object.** Where the one you preferred may no longer, the card says
+  that others do it. An object that another task owns is preferred there.
+- **What counts is set in four amounts**, not at all, a little, more and most, for each of the four things, below the list
+  of your devices. The first press starts from the usual weights (6, 1, 1, 1). They hold for all your devices, on battery
+  too, where the usual ones would count power more.
+- None of this asks a question. It can be undone by a press, and it only orders machines that were allowed already.
 
 ### A device that came back from a backup
 
@@ -212,7 +260,8 @@ found, from when each backup is, and which device was suspended. A write that is
   part is gone, that a suspension was perhaps not yours. It needs no root key, as the broker's own rule has it.
 - What was found stays on the device's card afterwards.
 - The page then says what is left to do: remove the lost devices, and give this one a storage node of its own.
-- **Beginning to come back is not on the screen.** It waits for the numbers of ADR-131 that you write down, which are not built.
+- **Beginning to come back is not on the screen.** The broker can do it by the numbers of
+  [ADR-131](ADR-131-introducing-a-storage-node.md) that you write down, and no page shows or asks for them yet.
 
 ## What it leaves
 
@@ -220,9 +269,6 @@ found, from when each backup is, and which device was suspended. A write that is
   elsewhere already. The view follows the broker, and shows nothing as decided because it was just asked for.
 - **Another program of your account** can open a window that looks like this one. NeuronCore can't stop that on Windows.
 - Lifting asks whether all of the work or none of it counts. Choosing up to where is not in the view.
-- **Only a view that is in the record of programs can be opened**, and only the fixture tool writes that record. Opening the
-  view of any app you publish needs a way to say in its manifest which component is the view, and to give it what it may
-  reach. One component is one or the other here, a view or the work, and an app has both.
 - **A state that comes or goes above the frame moves it.** A press that was under way then counts for nothing, because its
   release is on something else.
 - The state of your own screen, what is open and where, is not kept yet (`DeviceScreen` of ADR-087).

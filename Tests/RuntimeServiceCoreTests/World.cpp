@@ -409,6 +409,18 @@ std::vector<std::uint8_t> World::ServeLauncher(const Encoding::LauncherCall& _ca
   return Encoding::WriteLauncherAnswer(answer).value_or(std::vector<std::uint8_t>{});
 }
 
+namespace
+{
+
+/// The second by which an intent has ended: its end rounded up, as the store takes it.
+[[nodiscard]] std::uint64_t EndSecondsOf(std::uint64_t _endsAtNanoseconds) noexcept
+{
+  constexpr std::uint64_t SECOND = 1'000'000'000;
+  return _endsAtNanoseconds / SECOND + (_endsAtNanoseconds % SECOND == 0 ? 0 : 1);
+}
+
+} // namespace
+
 std::vector<std::uint8_t> World::ServeStore(const Encoding::RuntimeToStore& _request) noexcept
 {
   using Answer = Encoding::RuntimeToStoreAnswer;
@@ -466,6 +478,44 @@ std::vector<std::uint8_t> World::ServeStore(const Encoding::RuntimeToStore& _req
   {
     const auto found = served.find(intent->intent);
     done(Encoding::ServedIntentRead{.served = found == served.end() ? std::nullopt : std::optional(found->second)});
+  }
+  else if (const auto* ended = std::get_if<Encoding::ListServedIntents>(&_request))
+  {
+    Encoding::ServedIntentsListed listed{.forgottenThroughSeconds = forgottenThroughSeconds, .intents = {}, .isLast = false};
+    // Two at a time, as the kept values are listed, so that every pass over them is made in pages.
+    auto next = ended->after ? served.upper_bound(*ended->after) : served.begin();
+    for (; next != served.end() && listed.intents.size() < 2; ++next)
+    {
+      if (EndSecondsOf(next->second.endsAtNanoseconds) <= ended->endedBySeconds)
+      {
+        listed.intents.push_back({.intent = next->first, .endsAtNanoseconds = next->second.endsAtNanoseconds});
+      }
+    }
+    listed.isLast = next == served.end();
+    done(std::move(listed));
+  }
+  else if (const auto* forget = std::get_if<Encoding::ForgetIntents>(&_request))
+  {
+    // As the store judges it (ADR-115): every intent named has ended by the mark, or nothing goes.
+    ++forgetCount;
+    const bool isCovered = std::ranges::all_of(forget->intents,
+                                               [this, forget](const Crypto::Hash256& _intent)
+                                               {
+                                                 const auto found = served.find(_intent);
+                                                 return found == served.end() ||
+                                                        EndSecondsOf(found->second.endsAtNanoseconds) <= forget->forgottenThroughSeconds;
+                                               });
+    if (isCovered)
+    {
+      std::ranges::for_each(forget->intents, [this](const Crypto::Hash256& _intent) { served.erase(_intent); });
+      std::ranges::for_each(forget->values, [this](const Crypto::Hash256& _name) { kept.erase(_name); });
+      forgottenThroughSeconds = std::max(forgottenThroughSeconds, forget->forgottenThroughSeconds);
+      done(Encoding::IntentsForgotten{.forgottenThroughSeconds = forgottenThroughSeconds});
+    }
+    else
+    {
+      answer = Refused<Answer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::IntentNotEnded);
+    }
   }
   else if (const auto* value = std::get_if<Encoding::ReadKeptValue>(&_request))
   {
@@ -624,7 +674,7 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
   }
   else if (std::holds_alternative<Encoding::FindKeepingKey>(_request))
   {
-    done(Encoding::KeepingKeyFound{.key = KEEPING_KEY});
+    done(Encoding::KeepingKeyFound{.key = KEEPING_KEY, .timeNanoseconds = brokerNanoseconds});
   }
   return Encoding::WriteRuntimeToBrokerAnswer(answer).value_or(std::vector<std::uint8_t>{});
 }

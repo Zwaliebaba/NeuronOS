@@ -120,8 +120,8 @@ meet. This ADR does. What an instance is handed is in
 **A program the installation starts**
 
 - **A runtime that starts reads the kept value `STARTED_PROGRAMS_NAME`** and starts each entry of it
-  (`Encoding/StartedPrograms.h`), but a view, which starts when its app is opened
-  ([ADR-107](ADR-107-how-neuroncore-asks-you.md)). In the first stage the fixture tool writes it, for
+  (`Encoding/StartedPrograms.h`). A view is not in it, and starts when its app is opened
+  ([ADR-128](ADR-128-the-view-of-an-app-you-publish.md)). In the first stage the fixture tool writes it, for
   the demonstrator's caller. No record, and nothing is started. A record that can't be read, and the
   console says so.
 - **A program runs as an activation does, without an object.** It gets a fresh instance of its

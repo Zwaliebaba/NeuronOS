@@ -9,12 +9,14 @@
     <ClCompile Include="AppKeeper.cpp" />
     <ClCompile Include="AppLinks.cpp" />
     <ClCompile Include="AppLoading.cpp" />
+    <ClCompile Include="AppShelf.cpp" />
     <ClCompile Include="PackageDesk.cpp" />
     <ClCompile Include="PackageFacts.cpp" />
     <ClCompile Include="AppSurvey.cpp" />
     <ClCompile Include="AppValue.cpp" />
     <ClCompile Include="AppVersions.cpp" />
     <ClCompile Include="AppView.cpp" />
+    <ClCompile Include="Forgetting.cpp" />
     <ClCompile Include="AppWatch.cpp" />
     <ClCompile Include="BlobSeal.cpp" />
     <ClCompile Include="CallBook.cpp" />
@@ -31,6 +33,7 @@
     <ClCompile Include="RuntimeProgram.cpp" />
     <ClCompile Include="RuntimeRecords.cpp" />
     <ClCompile Include="TaskPinning.cpp" />
+    <ClCompile Include="ViewHanding.cpp" />
     <ClCompile Include="WorkspaceHost.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -39,6 +42,7 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="AppLinks.h" />
     <ClInclude Include="AppLoading.h" />
+    <ClInclude Include="AppShelf.h" />
     <ClInclude Include="PackageDesk.h" />
     <ClInclude Include="PackageFacts.h" />
     <ClInclude Include="AppSurvey.h" />
@@ -59,6 +63,7 @@
     <ClInclude Include="RuntimeProgram.h" />
     <ClInclude Include="RuntimeRecords.h" />
     <ClInclude Include="TaskPinning.h" />
+    <ClInclude Include="ViewHanding.h" />
     <ClInclude Include="WorkspaceHost.h" />
   </ItemGroup>
 </Project>
