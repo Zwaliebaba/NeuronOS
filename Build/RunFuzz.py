@@ -790,6 +790,18 @@ def write_encoding_samples(_, seeds):
                                        + cose_key + extensions)
   for name, answer in answers.items():
     (seeds / f"SecurityKey{name}.record").write_bytes(bytes([record]) + answer)
+  # The records between the broker and SecurityKey have one size each, and room that is zero.
+  def room(value, size, size_bytes=1):
+    return len(value).to_bytes(size_bytes, "little") + value.ljust(size, b"\0")
+  answer = b"\x01\0\x01" + room(b"i" * 16, 255) + room(b"a" * 37, 1024, 2) + room(b"s" * 70, 72) + room(b"k" * 32, 32)
+  asks = {
+    "Make": b"\x01\0\x01\x03\x01" + b"o" * 32 + bytes(32) + b"\0" + bytes(8 * 256),
+    "Sign": b"\x01\0\x02\x01\0" + b"h" * 32 + bytes(32) + b"\x01" + room(b"i" * 16, 255) + bytes(7 * 256),
+    "Secret": b"\x01\0\x03\x02\x01" + b"s" * 32 + b"f" * 32 + b"\x01" + room(b"i" * 16, 255) + bytes(7 * 256),
+  }
+  for name, ask in asks.items():
+    (seeds / f"SecurityKeyAsk{name}.record").write_bytes(bytes([EncodingSamples.RECORDS.index("SecurityKeyAsk")]) + ask)
+  (seeds / "SecurityKeyAnswer.record").write_bytes(bytes([EncodingSamples.RECORDS.index("SecurityKeyAnswer")]) + answer)
   print(f"RunFuzz: {len(samples)} samples of the canonical encodings, two security key signatures and {len(answers)} other "
         "answers of a security key written")
   return True
