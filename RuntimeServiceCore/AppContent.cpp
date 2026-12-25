@@ -118,6 +118,10 @@ void RuntimeCore::ContentCall(Serving& _serving) noexcept
 
 void RuntimeCore::ReplaceContent(Serving& _serving) noexcept
 {
+  if (!_serving.callOut || !_serving.content)
+  {
+    return;
+  }
   LargeContent& content = *_serving.content;
   const std::vector<std::uint8_t>& values = _serving.callOut->request.values;
   const std::uint64_t offset = U64At(values, 0);
@@ -164,7 +168,7 @@ void RuntimeCore::ContinueContent(Serving& _serving) noexcept
     ContinueCallOut(_serving);
     return;
   }
-  if (_serving.stage == Stage::Sealing && TakeStep(_serving, _serving.content->SealAll(m_sealedAnew)))
+  if (_serving.stage == Stage::Sealing && _serving.content && TakeStep(_serving, _serving.content->SealAll(m_sealedAnew)))
   {
     CommitVersion(_serving, _serving.content->Chunks(), LARGE_CONTENT_VERSION);
   }
@@ -224,6 +228,10 @@ void RuntimeCore::FailContent(Serving& _serving, PCode::Outcome _outcome) noexce
 
 void RuntimeCore::FetchPieces(Serving& _serving) noexcept
 {
+  if (!_serving.content)
+  {
+    return;
+  }
   if (_serving.toFetch.empty())
   {
     CommitVersion(_serving, _serving.content->Chunks(), LARGE_CONTENT_VERSION);

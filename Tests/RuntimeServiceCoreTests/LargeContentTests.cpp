@@ -36,7 +36,7 @@ using RuntimeServiceCore::LargeContent;
 constexpr Crypto::CutBounds SMALL{.pieceBytesMin = 1'024, .pieceBytesMax = 16'383, .odds = 4'096};
 constexpr std::size_t UNIT = 4'096;
 
-[[nodiscard]] Crypto::Hash256 Filled(std::uint8_t _byte)
+[[nodiscard]] Crypto::Hash256 Filled(std::uint8_t _byte) noexcept
 {
   Crypto::Hash256 name{};
   name.fill(_byte);
@@ -221,10 +221,9 @@ private:
 {
   const Encoding::ManifestChunk& first = _chunks.front();
   auto layout = RuntimeServiceCore::OpenLayout(KeyOfEpoch(first.epoch), first.epoch, first.writer, _store.chunks.at(first.address));
-  Assert::IsTrue(layout.has_value());
-  auto content = LargeContent::FromLayout(std::move(*layout), std::span<const Encoding::ManifestChunk>(_chunks).subspan(1), SMALL);
+  auto content = LargeContent::FromLayout(Require(std::move(layout)), std::span<const Encoding::ManifestChunk>(_chunks).subspan(1), SMALL);
   Assert::IsTrue(content.has_value());
-  return std::move(*content);
+  return content ? std::move(*content) : LargeContent({}, SMALL);
 }
 
 [[nodiscard]] Chunks Stored(Store& _store, const Bytes& _content, const Writer& _writer = {})
@@ -409,8 +408,8 @@ public:
     Assert::IsFalse(RuntimeServiceCore::OpenContent(KeyOf(1), epoch, SELF, layout).has_value());
     // A manifest that names more pieces than the layout has, or fewer.
     auto read = RuntimeServiceCore::OpenLayout(KeyOf(1), epoch, SELF, layout);
-    Assert::IsTrue(read.has_value());
-    Assert::IsFalse(LargeContent::FromLayout(std::move(*read), std::span<const Encoding::ManifestChunk>(chunks), SMALL).has_value());
+    Assert::IsFalse(
+      LargeContent::FromLayout(Require(std::move(read)), std::span<const Encoding::ManifestChunk>(chunks), SMALL).has_value());
   }
 
   TEST_METHOD(ALayoutThatDoesNotAddUpIsRefused)

@@ -1565,7 +1565,7 @@ void RuntimeCore::OnCommitted(Serving& _serving, std::span<const std::uint8_t> _
     }
     if (answer && answer->outcome == PCode::Outcome::Rejected &&
         answer->detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::ChunkMissing) && _serving.isContentChanged &&
-        !_serving.hasFetched)
+        !_serving.hasFetched && _serving.content)
     {
       // A cache device drops content that was not used of late (ADR-117), and nobody read the pieces beside the edit.
       _serving.hasFetched = true;
@@ -2703,7 +2703,7 @@ void RuntimeCore::OnRemoteAnswered(Serving& _serving, std::span<const std::uint8
 
 void RuntimeCore::ReadBase(Serving& _serving) noexcept
 {
-  ContentReading& reading = _serving.reading.emplace();
+  ContentReading reading;
   reading.firstChange = _serving.record.startChangeCount;
   reading.endChange = _serving.record.startChangeCount;
   if (!std::holds_alternative<Encoding::DecidedByOneDevice>(_serving.creation.mode))
@@ -2714,6 +2714,7 @@ void RuntimeCore::ReadBase(Serving& _serving) noexcept
   {
     static_cast<void>(LookFurtherBack(reading));
   }
+  _serving.reading = std::move(reading);
   ContinueBase(_serving);
 }
 

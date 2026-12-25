@@ -405,6 +405,10 @@ LargeContent::Step LargeContent::Next(const SealedAnew& _anew, bool _isAll) noex
 
 std::optional<LargeContent::Step> LargeContent::CutOpen(std::size_t _part, bool _isEnd) noexcept
 {
+  if (!m_cut)
+  {
+    return CannotSettle{};
+  }
   std::vector<std::uint8_t>& open = m_parts[_part].open;
   const std::uint64_t held = open.size();
   // One byte more than there are, which decides nothing: the cut is certain unless it falls behind that byte.
@@ -450,6 +454,10 @@ std::optional<LargeContent::Step> LargeContent::CutOpen(std::size_t _part, bool 
 
 LargeContent::Step LargeContent::SealPaddingOrLayout() noexcept
 {
+  if (!m_cut || !m_cutSecret || !m_writerKey)
+  {
+    return CannotSettle{};
+  }
   std::uint64_t pieceBytes = 0;
   for (const Part& part : m_parts)
   {
@@ -490,7 +498,7 @@ LargeContent::Step LargeContent::SealPaddingOrLayout() noexcept
 
 LargeContent::Step LargeContent::SealPart(std::span<const std::uint8_t> _piece, const Pending& _pending) noexcept
 {
-  auto chunk = SealPiece(*m_writerKey, _piece);
+  auto chunk = m_writerKey ? SealPiece(*m_writerKey, _piece) : std::nullopt;
   if (!chunk)
   {
     return CannotSettle{};
@@ -504,7 +512,7 @@ bool LargeContent::AppendPadding(std::vector<std::uint8_t>& _bytes, std::uint64_
   // It is drawn in blocks of 64 bytes, and the first of them may begin before the offset.
   const std::uint64_t within = _offsetBytes % 64;
   std::vector<std::uint8_t> padding(static_cast<std::size_t>(within + _byteCount));
-  if (!m_cut->Pad(_offsetBytes - within, padding))
+  if (!m_cut || !m_cut->Pad(_offsetBytes - within, padding))
   {
     return false;
   }
@@ -518,7 +526,8 @@ void LargeContent::OnKept(const Crypto::Hash256& _name, SealedAnew& _anew) noexc
   {
     return;
   }
-  const Pending pending = *std::exchange(m_pending, std::nullopt);
+  const Pending pending = *m_pending;
+  m_pending.reset();
   const Encoding::ManifestChunk chunk{.address = _name, .epoch = m_epoch, .writer = m_writer};
   if (!pending.part)
   {
