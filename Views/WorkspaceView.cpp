@@ -344,7 +344,8 @@ void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace
     _maker.Line(words, 10, 7, _width - 36, task.isFinished ? TextLook{.sizeUnits = 15, .weight = 400, .color = Palette::QUIET} : BOLD);
     // The first thing that stands out on it. All of them are on the task itself.
     std::string under = task.isFinished ? "Finished" : task.isSensitive ? "Sensitive" : "Not sensitive";
-    std::size_t marked = task.states.size();
+    std::size_t marked =
+      task.states.size() - static_cast<std::size_t>(std::ranges::count(task.states, StateKind::ReadyOffline, &ShownState::kind));
     for (const ShownObject& object : task.objects)
     {
       marked += object.states.size();

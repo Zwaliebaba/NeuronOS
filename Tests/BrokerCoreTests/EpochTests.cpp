@@ -453,6 +453,50 @@ public:
     Assert::AreEqual(before + 1, center.Number(), L"a second grant was signed");
   }
 
+  TEST_METHOD(TheStoreIsToldOfEveryGrantThatOpenedSinceTheStart)
+  {
+    // The store counts another device's grant as a key only once this broker has opened it (finding 46), and forgets that
+    // when it ends.
+    MadeEpoch made;
+    Household house = Prepared(
+      [&made](Household& _house)
+      {
+        made = MakeEpoch(_house, CENTER, _house.counter, {CENTER});
+        _house.Extend(CENTER, made.name, Encoding::LinkKind::EpochRecord);
+      });
+    const Credential hosting = house.Hosting(CENTER, house.counter, EDGE, house.task);
+    Machine machine(house, {EDGE, CENTER});
+    for (const std::size_t place : {std::size_t{0}, std::size_t{1}})
+    {
+      machine.At(place).store.credentials.push_back(hosting);
+      static_cast<void>(machine.At(place).store.TakeEpoch(made.record));
+    }
+    machine.Start();
+    machine.ReadLogOf(1, house.devices[LAPTOP].name);
+    StoreStandIn& edge = machine.At(0).store;
+    const auto ask = [&]
+    {
+      const auto found = machine.Ask(0, Encoding::FindEpoch{.object = house.counter, .epoch = made.name});
+      Assert::IsTrue(Of(ResultOf<Encoding::EpochFound>(found).key) == made.key);
+    };
+    ask();
+    Assert::AreEqual(std::size_t{1}, edge.grantsToldCount);
+    ask();
+    Assert::AreEqual(std::size_t{1}, edge.grantsToldCount, L"it was told of the same one twice");
+
+    machine.CutPower();
+    machine.At(0).runtimeAsked.clear();
+    edge.refusesGrants = true;
+    machine.Start();
+    ask();
+    Assert::AreEqual(std::size_t{2}, edge.grantsToldCount, L"the store was not told after the start");
+    // It did not take it, and the key was handed out all the same. The next question tells it again.
+    edge.refusesGrants = false;
+    ask();
+    ask();
+    Assert::AreEqual(std::size_t{3}, edge.grantsToldCount);
+  }
+
   TEST_METHOD(AKeyIsWrappedAgainOnlyForWhoMayRead)
   {
     // The test plays the edge, and asks the center.
