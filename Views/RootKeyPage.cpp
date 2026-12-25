@@ -139,7 +139,16 @@ enum class ApproveFirst : std::uint8_t
   std::string words;
   if (_step.stage == RootKeyStage::SwapKeys)
   {
-    words = "Take the security key out that is in now, and put the other one in.";
+    words = _step.rootKey ? Filled("Take the security key out that is in now, and put in the one that holds your root key {}.",
+                                   {ShortWords(*_step.rootKey)})
+                          : "Take the security key out that is in now, and put the other one in.";
+  }
+  else if (_step.rootKey && _step.isMaking)
+  {
+    words =
+      Filled("Put in the security key that holds your root key {}, and touch it. This device doesn’t know it yet, and has to see that "
+             "the new root key gets another one.",
+             {ShortWords(*_step.rootKey)});
   }
   else if (_step.rootKey)
   {
@@ -273,6 +282,12 @@ std::int32_t WorkspaceView::DrawRootKey(ListMaker& _maker, const ShownWorkspace&
   else
   {
     say("It is made first, on a security key that holds none of your root keys. That alone changes nothing.", TEXT);
+    if (_workspace.isNewKeyUnsure)
+    {
+      say("It was not made: one of your root keys was not here to compare, and this device doesn’t know it. If the new one gets the same "
+          "security key, you lose both at once. Go on only if you are sure that it is another one.",
+          BAD);
+    }
   }
   ButtonRow row(_maker, MARGIN, y, _width);
   if (!_workspace.keyStep) // else what is to be done stands below the page
@@ -283,6 +298,10 @@ std::int32_t WorkspaceView::DrawRootKey(ListMaker& _maker, const ShownWorkspace&
     }
     row.Add({.control = Control::MakeRootKey, .first = _rootKey}, _workspace.newRootKey ? "Make another one" : "Make the new key",
             _workspace.newRootKey ? ButtonLook::Plain : ButtonLook::Main);
+    if (_workspace.isNewKeyUnsure && !_workspace.newRootKey)
+    {
+      row.Add({.control = Control::MakeRootKeyAnyway, .first = _rootKey}, "I’m sure, make it anyway");
+    }
   }
   row.Add({.control = Control::OpenDevices, .number = 1}, "Back");
   return row.Below();
@@ -301,6 +320,9 @@ bool WorkspaceView::ActOnRootKey(const Target& _target) noexcept
     return true;
   case Control::MakeRootKey:
     m_wish = MakeRootKeyWish{.replaced = _target.first};
+    return true;
+  case Control::MakeRootKeyAnyway:
+    m_wish = MakeRootKeyWish{.replaced = _target.first, .isUnsureAllowed = true};
     return true;
   case Control::ReplaceRootKey:
     m_wish = ReplaceRootKeyWish{.replaced = _target.first};

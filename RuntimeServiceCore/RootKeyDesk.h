@@ -46,9 +46,13 @@ public:
   /// What the person is to do, while something waits for a key.
   [[nodiscard]] const std::optional<Views::ShownKeyStep>& Shown() const noexcept;
 
-  void Make(std::function<void(const Encoding::KeyGroup&)> _onMade) noexcept;
-  void Sign(const Signing& _signing, std::span<const std::uint8_t> _record,
-            std::function<void(const std::vector<std::uint8_t>&)> _onSigned) noexcept;
+  /// Whether the last making ended because nobody could say that the new key is on another security key than yours.
+  [[nodiscard]] bool IsUnsure() const noexcept;
+
+  void Make(bool _isUnsureAllowed, std::function<void(const Encoding::KeyGroup&)> _onMade) noexcept;
+  /// `_onNotPrepared` prepares the same anew and asks the person again: the bytes they said yes to can't be signed any more.
+  void Sign(const Signing& _signing, std::span<const std::uint8_t> _record, std::function<void(const std::vector<std::uint8_t>&)> _onSigned,
+            std::function<void()> _onNotPrepared = {}) noexcept;
   void GoOn() noexcept;
   void GiveUp() noexcept;
 
@@ -61,6 +65,8 @@ private:
   RootKeys* m_keys;
   std::optional<Views::ShownKeyStep> m_shown;
   std::uint64_t m_try = 0;
+  bool m_isUnsure = false;
+  bool m_mayLeaveEntry = false;                                            // as was said last in this try
   std::shared_ptr<const bool> m_life = std::make_shared<const bool>(true); // what is answered later sees that this is gone
 };
 

@@ -33,6 +33,8 @@ struct RootKeyProgress
   Views::RootKeyStage stage = Views::RootKeyStage::Touch;
   std::uint32_t step = 0; // of so many: a new key takes several touches
   std::uint32_t stepCount = 0;
+  std::optional<Crypto::Hash256> rootKey{}; // while a new one is made: one of yours that has to be put in first, or now
+  bool mayLeaveEntry = false;               // the security key may hold an entry for the new one, which nothing will use
 };
 
 /// What opens or makes one lock of the recovery key (Encoding/RecoveryKeyLocks.h). Whoever takes it wipes the secret.
@@ -61,8 +63,9 @@ public:
   // One of the two runs at a time. It says how it goes, as often as that changes and maybe before the call returns, and
   // nothing more after a stage that ends it.
 
-  /// Makes a root key on a security key that holds none of yours. Nothing of yours knows the new one yet.
-  virtual void Make(OnMade _onProgress) noexcept = 0;
+  /// Makes a root key on a security key that holds none of yours. Nothing of yours knows the new one yet. Where that can't
+  /// be told it ends with CannotTell, unless the person was asked and `_isUnsureAllowed`.
+  virtual void Make(bool _isUnsureAllowed, OnMade _onProgress) noexcept = 0;
   /// Signs a prepared event or a drafted approval. The whole record goes in and not its name, so that whoever signs can
   /// hold it against what was prepared.
   virtual void Sign(const Crypto::Hash256& _rootKey, SignedKind _kind, std::span<const std::uint8_t> _record,

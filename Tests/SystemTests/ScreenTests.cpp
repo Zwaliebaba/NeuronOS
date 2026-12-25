@@ -69,17 +69,27 @@ public:
   {
     return true;
   }
-  void Make(OnMade _onProgress) noexcept override
+  void Make(bool _isUnsureAllowed, OnMade _onProgress) noexcept override
   {
+    if (isUnsure && !_isUnsureAllowed)
+    {
+      _onProgress({.stage = Views::RootKeyStage::CannotTell}, nullptr);
+      return;
+    }
     if (isWaiting)
     {
       _onProgress({.stage = Views::RootKeyStage::Touch, .step = 1, .stepCount = 2}, nullptr);
     }
-    Begin([this, _onProgress] { m_keys.Make(_onProgress); });
+    Begin([this, _isUnsureAllowed, _onProgress] { m_keys.Make(_isUnsureAllowed, _onProgress); });
   }
   void Sign(const Crypto::Hash256& _rootKey, RuntimeServiceCore::SignedKind _kind, std::span<const std::uint8_t> _record,
             OnSigned _onProgress) noexcept override
   {
+    if (const auto end = std::exchange(endsWith, std::nullopt))
+    {
+      _onProgress({.stage = *end}, nullptr);
+      return;
+    }
     Begin([this, _rootKey, _kind, record = std::vector(_record.begin(), _record.end()), _onProgress]
           { m_keys.Sign(_rootKey, _kind, record, _onProgress); });
   }
@@ -105,6 +115,8 @@ public:
   }
 
   bool isWaiting = false;
+  bool isUnsure = false;                         // whether a new key is on another security key than the rest
+  std::optional<Views::RootKeyStage> endsWith{}; // the next signing, without a signature
 
 private:
   void Begin(std::function<void()> _do)
@@ -1579,7 +1591,11 @@ public:
 
     // Looking for the key takes as long as it takes, and what is given up does nothing, also when it is touched later.
     desk.keys.isWaiting = true;
+    desk.keys.isUnsure = true;
     desk.Press(Side::Center, "Make the new key");
+    desk.Await(Side::Center, "you lose both at once");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Center, "I’m sure, make it anyway");
     desk.Await(Side::Center, "This is step 1 of 2.");
     desk.keys.Touch();
     desk.Await(Side::Center, "Replace one of your root keys?", ScreenLayer::Request);
@@ -1595,7 +1611,12 @@ public:
     desk.keys.Touch();
     desk.pair.Simulation().RunFor(5 * SECOND);
     Assert::IsTrue(desk.Sees(Side::Center, "WHAT STOPS WITH IT"), L"a key that was given up signed after all");
+    // What was prepared is gone by the time the key signs, so it is prepared and asked about once more.
+    desk.keys.endsWith = Views::RootKeyStage::NotPrepared;
     desk.Press(Side::Center, "Replace the old key …");
+    desk.Await(Side::Center, "Replace one of your root keys?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Replace it");
+    desk.Await(Side::Center, "look at it once more");
     desk.Await(Side::Center, "Replace one of your root keys?", ScreenLayer::Request);
     desk.Answer(Side::Center, "Replace it");
     desk.Await(Side::Center, "Give it up");

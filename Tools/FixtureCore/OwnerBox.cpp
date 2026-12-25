@@ -196,7 +196,7 @@ std::optional<FixtureRootKey> FixtureRootKeys::Find(const Crypto::Hash256& _root
   return std::nullopt;
 }
 
-void FixtureRootKeys::Make(OnMade _onProgress) noexcept
+void FixtureRootKeys::Make(bool /*isUnsureAllowed*/, OnMade _onProgress) noexcept
 {
   if (std::exchange(m_isThirdMade, true))
   {

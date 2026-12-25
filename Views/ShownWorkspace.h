@@ -293,6 +293,7 @@ struct ShownWorkspace
   std::vector<Crypto::Hash256> rootKeys;
   std::optional<Crypto::Hash256> newRootKey; // made here, and none of yours yet
   std::optional<ShownKeyStep> keyStep;       // while something waits for a security key
+  bool isNewKeyUnsure = false;               // it wasn't made, since it could be on the security key of another one
   std::optional<ShownResting> resting;       // on the key that was looked at last
   WhatStops waiting;                         // for another approval, because its root key counts no more
   std::vector<ShownState> identityStates;

@@ -248,6 +248,13 @@ makes or signs with one answers later, step by step (`RuntimeServiceCore/RootKey
 - **The other root key may be the one you have here.** What is signed names its key, so *I have the other one here* drops
   the first, and the next question is for the other one, until the runtime ends. When a root key is replaced there is no
   such choice.
+- **A new root key belongs on a security key of its own.** Where a root key of yours was not there to compare, and this
+  device doesn't know it, the page says that you could lose both at once, and makes the key only if you say that you are
+  sure.
+- **What can't be signed any more is asked about anew.** Whoever signs may have forgotten what it prepared. Then it is
+  prepared again, and the question comes again too, since the bytes are others.
+- **An entry that nothing uses may be left on the security key** when making one fails. It is said, so that you can delete
+  it there.
 - **You can't approve the same thing with both keys here**, so what a key approved can't be moved to the other one before it
   is replaced. It stops, and is approved again afterwards.
 

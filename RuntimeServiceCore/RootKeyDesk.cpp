@@ -26,12 +26,31 @@ using Views::RootKeyStage;
     return "A security key can’t be asked here. Nothing was done.";
   case RootKeyStage::TooSoon:
     return "Your security keys were asked too often. Nothing was done: try it again later.";
+  case RootKeyStage::KeyFull:
+    return "That security key has no room for another key. Nothing was done: delete an entry on it that you don’t need, or take "
+           "another one.";
+  case RootKeyStage::CannotTell:
+    return "The new key was not made: it could be on a security key that already holds a root key of yours.";
+  case RootKeyStage::NotPrepared:
+    return "What you said yes to has to be prepared anew. Nothing was signed: look at it once more.";
+  case RootKeyStage::OtherKey:
+    return "That security key doesn’t hold the root key that was asked for. Nothing was done: try it again with the right one.";
   case RootKeyStage::Touch:
   case RootKeyStage::SwapKeys:
   case RootKeyStage::Done:
     break;
   }
   return "The key gave nothing that can be used. Nothing was done.";
+}
+
+[[nodiscard]] std::string EndText(RootKeyStage _stage, bool _mayLeaveEntry) noexcept
+{
+  std::string words(EndWords(_stage));
+  if (_mayLeaveEntry)
+  {
+    words += " An entry of today for NeuronCore may be left on the security key. Nothing uses it, so you can delete it there.";
+  }
+  return words;
 }
 
 } // namespace
@@ -70,9 +89,16 @@ const std::optional<Views::ShownKeyStep>& RootKeyDesk::Shown() const noexcept
   return m_shown;
 }
 
+bool RootKeyDesk::IsUnsure() const noexcept
+{
+  return m_isUnsure;
+}
+
 std::uint64_t RootKeyDesk::Begin(const Views::ShownKeyStep& _step) noexcept
 {
   m_shown = _step;
+  m_isUnsure = false;
+  m_mayLeaveEntry = false;
   m_host.onChanged();
   return ++m_try;
 }
@@ -83,43 +109,49 @@ bool RootKeyDesk::Take(std::uint64_t _try, const RootKeyProgress& _progress, boo
   {
     return false;
   }
+  m_mayLeaveEntry = _progress.mayLeaveEntry;
   if (_progress.stage == RootKeyStage::Touch || _progress.stage == RootKeyStage::SwapKeys)
   {
     m_shown->stage = _progress.stage;
     m_shown->step = _progress.step;
     m_shown->stepCount = _progress.stepCount;
+    if (m_shown->isMaking)
+    {
+      m_shown->rootKey = _progress.rootKey;
+    }
     m_host.onChanged();
     return false;
   }
+  m_isUnsure = m_shown->isMaking && _progress.stage == RootKeyStage::CannotTell;
   m_shown.reset();
   m_host.onChanged();
   if (_progress.stage == RootKeyStage::Done && _hasResult)
   {
     return true;
   }
-  m_host.say(std::string(EndWords(_progress.stage)), true);
+  m_host.say(EndText(_progress.stage, m_mayLeaveEntry), true);
   return false;
 }
 
-void RootKeyDesk::Make(std::function<void(const Encoding::KeyGroup&)> _onMade) noexcept
+void RootKeyDesk::Make(bool _isUnsureAllowed, std::function<void(const Encoding::KeyGroup&)> _onMade) noexcept
 {
   if (!IsReady())
   {
     return;
   }
-  m_keys->Make(
-    [this, life = std::weak_ptr(m_life), number = Begin({}), onMade = std::move(_onMade)](const RootKeyProgress& _progress,
-                                                                                          const Encoding::KeyGroup* _made)
-    {
-      if (!life.expired() && Take(number, _progress, _made != nullptr))
-      {
-        onMade(*_made);
-      }
-    });
+  m_keys->Make(_isUnsureAllowed,
+               [this, life = std::weak_ptr(m_life), number = Begin({.rootKey = std::nullopt, .isMaking = true}),
+                onMade = std::move(_onMade)](const RootKeyProgress& _progress, const Encoding::KeyGroup* _made)
+               {
+                 if (!life.expired() && Take(number, _progress, _made != nullptr))
+                 {
+                   onMade(*_made);
+                 }
+               });
 }
 
 void RootKeyDesk::Sign(const Signing& _signing, std::span<const std::uint8_t> _record,
-                       std::function<void(const std::vector<std::uint8_t>&)> _onSigned) noexcept
+                       std::function<void(const std::vector<std::uint8_t>&)> _onSigned, std::function<void()> _onNotPrepared) noexcept
 {
   if (!IsReady())
   {
@@ -127,11 +159,21 @@ void RootKeyDesk::Sign(const Signing& _signing, std::span<const std::uint8_t> _r
   }
   m_keys->Sign(_signing.rootKey, _signing.kind, _record,
                [this, life = std::weak_ptr(m_life), number = Begin({.rootKey = _signing.rootKey, .hasOther = _signing.hasOther}),
-                onSigned = std::move(_onSigned)](const RootKeyProgress& _progress, const std::vector<std::uint8_t>* _signatures)
+                onSigned = std::move(_onSigned),
+                onNotPrepared = std::move(_onNotPrepared)](const RootKeyProgress& _progress, const std::vector<std::uint8_t>* _signatures)
                {
-                 if (!life.expired() && Take(number, _progress, _signatures != nullptr))
+                 if (life.expired())
+                 {
+                   return;
+                 }
+                 const bool isAsked = number == m_try && m_shown.has_value();
+                 if (Take(number, _progress, _signatures != nullptr))
                  {
                    onSigned(*_signatures);
+                 }
+                 else if (isAsked && _progress.stage == RootKeyStage::NotPrepared && onNotPrepared)
+                 {
+                   onNotPrepared();
                  }
                });
 }
@@ -156,7 +198,7 @@ void RootKeyDesk::GiveUp() noexcept
   ++m_try;
   m_shown.reset();
   m_host.onChanged();
-  m_host.say(std::string(EndWords(RootKeyStage::NotAnswered)), false);
+  m_host.say(EndText(RootKeyStage::NotAnswered, m_mayLeaveEntry), false);
   m_keys->GiveUp();
 }
 

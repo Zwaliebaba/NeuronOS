@@ -220,6 +220,7 @@ struct LookAtRootKeyWish
 struct MakeRootKeyWish
 {
   Crypto::Hash256 replaced{};
+  bool isUnsureAllowed = false; // even where it may be on the security key of another one
   bool operator==(const MakeRootKeyWish&) const = default;
 };
 /// Ask that about the one that was made already.

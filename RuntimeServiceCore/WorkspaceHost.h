@@ -245,11 +245,11 @@ private:
   /// Has an event put into words, asked about, signed and submitted. The last is called once it counts.
   void PrepareEvent(const Encoding::KeyEventWish& _wish, Then _onDone = {}) noexcept;
   void AskAboutEvent(const Crypto::Hash256& _rootKey, const std::vector<std::uint8_t>& _event, const Encoding::WhatRestsOn* _resting,
-                     Then _onDone) noexcept;
+                     Then _onDone, Then _again) noexcept;
   /// Asks whether the key that was made takes the place of this one.
   void ReplaceRootKey(const Crypto::Hash256& _replaced) noexcept;
   /// `_notBy` is a root key that is about to go, so it is not asked for this.
-  void Approve(const Crypto::Hash256& _task, const Encoding::ApprovalBody& _body, Then _then,
+  void Approve(const Crypto::Hash256& _task, const Encoding::ApprovalBody& _body, const Then& _then,
                const std::optional<Crypto::Hash256>& _notBy = {}) noexcept;
   /// Approves with another root key what rests on one that is about to be replaced.
   void ApproveFirst(const Views::ApproveFirstWish& _wish) noexcept;

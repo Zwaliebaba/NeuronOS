@@ -111,8 +111,9 @@ enum class Control : std::uint8_t
   OpenRecoveryKey, // with the root key `first`
   LockRecoveryKey, // for the root key `first`
   CloseRecoveryKey,
-  OpenRootKey, // the page that replaces the root key `first`, for this and the next two
+  OpenRootKey, // the page that replaces the root key `first`, for this and the next three
   MakeRootKey,
+  MakeRootKeyAnyway, // though it may be on the security key of another one
   ReplaceRootKey,
   ApproveTaskFirst, // the task `first` stays not sensitive, by another root key than the one that is to be replaced
   ApproveRunFirst,  // the object `first` goes on at the node `second`, the same way

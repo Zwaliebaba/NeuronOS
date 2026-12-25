@@ -743,7 +743,13 @@ public:
     Assert::IsTrue(ButtonsIn(seat.Look(), "Replace the old key …").empty(), L"there is no new key yet");
     seat.Press("Make the new key");
     Assert::IsTrue(seat.Wanted<Views::MakeRootKeyWish>().replaced == Named(91));
+    Assert::IsTrue(ButtonsIn(seat.Look(), "I’m sure, make it anyway").empty());
+    seat.workspace.isNewKeyUnsure = true;
+    Assert::IsTrue(TextIn(seat.Look()).contains("you lose both at once"));
+    seat.Press("I’m sure, make it anyway");
+    Assert::IsTrue(seat.Wanted<Views::MakeRootKeyWish>() == Views::MakeRootKeyWish{.replaced = Named(91), .isUnsureAllowed = true});
     seat.workspace.newRootKey = Named(92);
+    Assert::IsTrue(ButtonsIn(seat.Look(), "I’m sure, make it anyway").empty());
     seat.Press("Replace the old key …");
     Assert::IsTrue(seat.Wanted<Views::ReplaceRootKeyWish>().replaced == Named(91));
 
@@ -806,6 +812,11 @@ public:
     static_cast<void>(seat.Wanted<Views::GoOnWithKeyWish>());
     seat.Press("Give it up");
     static_cast<void>(seat.Wanted<Views::GiveUpKeyWish>());
+    // One of yours that the new one is compared with is named, in both steps.
+    seat.workspace.keyStep = Views::ShownKeyStep{.rootKey = Named(90), .isMaking = true, .stage = Views::RootKeyStage::SwapKeys};
+    Assert::IsTrue(TextIn(seat.Look()).contains("put in the one that holds your root key " + Views::ShortWords(Named(90))));
+    seat.workspace.keyStep->stage = Views::RootKeyStage::Touch;
+    Assert::IsTrue(TextIn(seat.Look()).contains("the new root key gets another one"));
     for (const Views::Room room : {Views::Room{1, 1}, {30, 2000}, {4000, 20}, {300, 300}})
     {
       seat.view.SetRoom(room);
