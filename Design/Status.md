@@ -74,13 +74,13 @@ The order to go on in is in [BuildPlan.md](BuildPlan.md#paused-on-2026-12-25).
 | What | Where it is | What is missing |
 |---|---|---|
 | Untrusted compute and outside systems, as mocks: evidence, running a result again to check it, looking an outcome up, limits to regions (P30) | [PR 174](https://github.com/Zwaliebaba/NeuronOS/pull/174) | CI and the merge |
-| On the screen: bringing in an app, the view of an app you brought in, and describing your machines and choosing where work runs (P57, P37) | [PR 183](https://github.com/Zwaliebaba/NeuronOS/pull/183) | CI and the merge |
+| On the screen: bringing in an app, the view of an app you brought in, and describing your machines and choosing where work runs (P57, P37) | [PR 183](https://github.com/Zwaliebaba/NeuronOS/pull/183) | **CI is red**: no Windows build passes, because of one number conversion in a test, `ViewHandingTests.cpp:38`. Then the merge |
 | The runtime forgets the records of calls that ended long ago (P41) | [PR 184](https://github.com/Zwaliebaba/NeuronOS/pull/184) | CI and the merge |
 | A trial of a second fence around every confined process (P62) | [PR 182](https://github.com/Zwaliebaba/NeuronOS/pull/182), a draft | In its first run no kind of token both closed the hole and let a program start. A second run, and ADR-147. The port is unchanged |
 | Agents, stopping them, and the audit trail (P29) | Branch `claude/project-thread-5gw8gx` | It follows PR 174. A pull request, its first build on Windows, and a screen for it |
-| Unlocking a device, and a locked one that receives and reads nothing (P61, [ADR-144](ADR/ADR-144-unlocking-a-device.md)) | Branch `claude/project-thread-ne1s6g` | Its only lock opens by a secret that everybody knows, so it protects nothing yet. The PIN, the page, locking again, and a review of the rest |
-| The broker asks a security key for a root key's signature (P36, [ADR-146](ADR/ADR-146-who-reaches-the-chip-and-the-security-keys.md)) | A patch in the project's files, `hardware/` | Its review, the runtime's side, and a real security key. The chip is not begun |
-| The switch to new root keys with the fallback key (P23) | Branch `claude/project-thread-11y7e5` | Fitting it to `main`, and a pull request |
+| Unlocking a device, and a locked one that receives and reads nothing (P61, [ADR-144](ADR/ADR-144-unlocking-a-device.md)) | Branch `claude/project-thread-ne1s6g` | Its only lock opens by a secret that everybody knows, so it protects nothing yet. The PIN, the page and locking again. The fix of the last review findings is unreviewed, only part of the tests ran on Linux after `main` was taken in, and it was never built on Windows |
+| The broker asks a security key for a root key's signature (P36, [ADR-146](ADR/ADR-146-who-reaches-the-chip-and-the-security-keys.md)) | Branch `claude/project-thread-k42gmc` | Two review findings of medium weight, a whole run of the broker's tests, a first build on Windows, the runtime's side, and a real security key. The chip is not begun |
+| The switch to new root keys with the fallback key (P23) | Branch `claude/project-thread-11y7e5` | It is fitted to `main`, and its last small change was never built. The broker, fixture and system tests in full, the security review, a first build on Windows, and a pull request |
 | Replacing a root key, and writing down the numbers and coming back with them, on the screen (P37, P50) | Bundles in the project's files, `screen/` | They follow PR 183 and P29 |
 
 ## What is design only

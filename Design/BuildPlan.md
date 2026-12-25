@@ -54,21 +54,22 @@ The owner paused the work. Until they say to go on, no package starts and no cod
 |---|---|---|
 | P30 | PR 174, `claude/project-thread-fj57g9` | The security review has passed it. Green CI, and `main`'s table in this file |
 | P41, the runtime's half | PR 184, `claude/project-thread-wsrhel` | Green CI. MSVC builds it there for the first time |
-| P57's button and question, the view of an app, your machines | PR 183, `claude/project-thread-jnpoq4` | Green CI |
+| P57's button and question, the view of an app, your machines | PR 183, `claude/project-thread-jnpoq4` | CI is red: no Windows build passes, because of one number conversion in a test, `Tests/RuntimeServiceCoreTests/ViewHandingTests.cpp:38` |
 | P62, the trial | Draft PR 182, `claude/project-thread-8iacjs` | ADR 147, written from what the trial's Debug jobs log. Only then a change to the port |
 | P29 | `claude/project-thread-5gw8gx`, which holds P30 too | The security review has passed it. `main` merged in after P30, then its own pull request. MSVC has not built it |
-| P23 | `claude/project-thread-11y7e5` | Fitting to today's `main`, which is far ahead of it, then a new look by the security review. It keeps the security keys' algorithm in the list of accepted ones |
-| P36, the broker's side | No branch: a patch in the project's files, `hardware/p36-broker-asks-for-root-keys.patch` | The security review, and P23 before it. Then the runtime's side |
+| P23 | `claude/project-thread-11y7e5` | It is fitted to `main` (b4f367a3), and its last small change was never built. The broker, fixture and system tests have not finished on it, the security review is to come, and MSVC has not built it. It keeps the security keys' algorithm in the list of accepted ones |
+| P36, the broker's side | `claude/project-thread-k42gmc` | Two medium findings of the security review (45 and 46), a whole run of `BrokerCoreTests`, and P23 before it. MSVC has not built it. Its kept value 16 becomes 17, since P61 has 16. Then the runtime's side |
 | P37, replacing a root key and approving again first. P50, the numbers for a total loss and coming back | No branch: bundles in the project's files, under `screen/` | P29 before them. The review has passed P50's part |
-| P61 | `claude/project-thread-ne1s6g` | `main` merged in, stopping as a way to lock, the lock page, a PIN and a security key as ways in, and a last security review. Its only lock today opens by a secret that everybody knows, so it protects nothing yet. It merges after M2 |
+| P61 | `claude/project-thread-ne1s6g` | `main` is merged in, and only part of the tests ran on that, on Linux. The review of the fix for findings 29 to 31. Stopping as a way to lock, the lock page, a PIN and a security key as ways in, and a last security review. MSVC has not built it. Its only lock today opens by a secret that everybody knows, so it protects nothing yet. It merges after M2 |
 | P49, the counting of days | Two commits, b426148 and a3e5cfe, which `main` holds and took back again. They are to be cherry-picked anew | P41's runtime half. The dropping itself waits for P47 |
 
 **The order to go on in:**
 
 1. **Look at `main` itself.** Four changes met there for the first time (143, 170, 178 and 179). Eight of the eleven jobs of
    run 51699592599 passed. The three with ASan were still running at the pause.
-2. **Merge what is open and green:** 183, 174 and 184. 183 goes first if the phone test in `ScreenTests` fails on `main`,
-   since it holds the fix: a task that reaches a device just before its key stays shut.
+2. **Merge what is open, once green:** 183, after its one conversion is fixed, 174 and 184. 183 goes first if the phone
+   test in `ScreenTests` fails on `main`, since it holds the fix: a task that reaches a device just before its key stays
+   shut.
 3. **Then one after another:** P29, P37's replacing of a root key, and P50's last pages. Beside them P23, and P36's broker side after it.
 4. **P47 can start**, since all it waited for is on `main`. P62's ADR can be written too, and P61 goes on in its branch.
 5. **After the owner's first run:** P26's second run, with suspend, lift, remove and unlock, which ends at M2. After M2
