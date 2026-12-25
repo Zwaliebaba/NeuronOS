@@ -238,6 +238,19 @@ SimulatedWindow* Simulation::WindowOf(ProcessNumber _process) noexcept
   return ProcessOf(_process).m_window.get();
 }
 
+const AskedSecurityKey* Simulation::SecurityKeyQuestionOf(ProcessNumber _process) noexcept
+{
+  const auto& asked = ProcessOf(_process).m_securityKey;
+  return asked ? &*asked : nullptr;
+}
+
+void Simulation::ReplySecurityKey(ProcessNumber _process, SecurityKeyReply _reply) noexcept
+{
+  SimulatedPort& process = ProcessOf(_process);
+  Require(process.m_securityKey.has_value());
+  process.ReplySecurityKey(std::move(_reply), m_settings.securityKeyReply);
+}
+
 void Simulation::DamageRecord(MachineNumber _machine, std::string_view _installation, std::string_view _store,
                               std::uint64_t _record) noexcept
 {
@@ -397,6 +410,8 @@ template <typename T> void Simulation::FoldKind(const T* _said) noexcept
     Fold(NumberOf(_said->fault));
   if constexpr (requires { _said->recordCount; })
     Fold(_said->recordCount);
+  if constexpr (requires { _said->outcome; })
+    Fold(NumberOf(_said->outcome));
   if constexpr (requires { _said->exitStatus; })
     Fold(_said->exitStatus);
   if constexpr (requires { _said->window; })

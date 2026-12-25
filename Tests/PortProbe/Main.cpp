@@ -14,6 +14,8 @@
 //                each time, until something stops it; or report "refused <fault>" if the port would not open it
 //   display      open a window and show a frame in it, and report both and what the job forbids; or, if the port refuses,
 //                try Windows itself for a window and for a key, and report that
+//   ask          report what it gave up as it started, ask a security key for a signature with a credential that no key has,
+//                give up after three seconds, and report what came of it (ADR-146)
 //   reach <path> try to read and to write in the folder, and report each answer
 //   door <path>  report its process's number, take the value of a pipe's handle that was put into it, wait for somebody to
 //                open that pipe, read one message, and then try to act as whoever opened it: report whether that can be
@@ -279,6 +281,126 @@ int Display(Port& _port)
   Report(_port, report, "limits 0x" + digits.substr(0, static_cast<std::size_t>(written.ptr - digits.data())));
   Report(_port, report, "done");
   return AwaitClose(_port, report);
+}
+
+/// The number of something that Windows says of this process's own token.
+template <typename T> DWORD Look(HANDLE _token, TOKEN_INFORMATION_CLASS _what, T& _answer)
+{
+  DWORD sizeBytes = 0;
+  return GetTokenInformation(_token, _what, &_answer, sizeof(_answer), &sizeBytes) != FALSE ? ERROR_SUCCESS : GetLastError();
+}
+
+/// What a process that isn't in an AppContainer gave up as it started.
+bool ReportGivenUp(Port& _port, ChannelId _report)
+{
+  HANDLE token = nullptr;
+  if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token) == FALSE)
+    return false;
+  DWORD isContained = 1;
+  struct
+  {
+    TOKEN_MANDATORY_LABEL label;
+    std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> sid;
+  } integrity{};
+  struct
+  {
+    TOKEN_PRIVILEGES held;
+    std::array<LUID_AND_ATTRIBUTES, 64> more;
+  } privileges{};
+  struct
+  {
+    TOKEN_USER person;
+    std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> sid;
+  } user{};
+  struct
+  {
+    TOKEN_OWNER made;
+    std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> sid;
+  } owner{};
+  const bool isAnswered = Look(token, TokenIsAppContainer, isContained) == ERROR_SUCCESS &&
+                          Look(token, TokenIntegrityLevel, integrity) == ERROR_SUCCESS &&
+                          Look(token, TokenPrivileges, privileges) == ERROR_SUCCESS && Look(token, TokenUser, user) == ERROR_SUCCESS &&
+                          Look(token, TokenOwner, owner) == ERROR_SUCCESS;
+  CloseHandle(token);
+  std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> administrators{};
+  auto sidBytes = static_cast<DWORD>(administrators.size());
+  BOOL isAdministrator = TRUE;
+  if (!isAnswered || CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, administrators.data(), &sidBytes) == FALSE ||
+      CheckTokenMembership(nullptr, administrators.data(), &isAdministrator) == FALSE)
+    return false;
+  Report(_port, _report, isContained != 0 ? "container yes" : "container no");
+  Report(_port, _report, isAdministrator != FALSE ? "administrator yes" : "administrator no");
+  Report(_port, _report, EqualSid(user.person.User.Sid, owner.made.Owner) != FALSE ? "owner itself" : "owner another");
+  const PSID level = integrity.label.Label.Sid;
+  std::array<char, 16> digits{};
+  const auto written = std::to_chars(digits.data(), digits.data() + digits.size(),
+                                     *GetSidSubAuthority(level, static_cast<DWORD>(*GetSidSubAuthorityCount(level) - 1)), 16);
+  Report(_port, _report, "integrity 0x" + std::string(digits.data(), written.ptr));
+  Report(_port, _report, "privileges " + std::to_string(privileges.held.PrivilegeCount));
+
+  std::wstring commandLine = L"cmd.exe /c exit 0";
+  STARTUPINFOW startup{};
+  startup.cb = sizeof(startup);
+  PROCESS_INFORMATION child{};
+  const BOOL started =
+    CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &child);
+  Report(_port, _report, "process " + Outcome(started != FALSE, GetLastError()));
+  if (started != FALSE)
+  {
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
+  }
+  void* const code = VirtualAlloc(nullptr, 1, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+  // Refused by an error of its own, which says that confinement refused it.
+  const DWORD codeError = GetLastError();
+  Report(_port, _report, "code " + Outcome(code != nullptr, codeError == ERROR_DYNAMIC_CODE_BLOCKED ? ERROR_ACCESS_DENIED : codeError));
+  if (code != nullptr)
+    VirtualFree(code, 0, MEM_RELEASE);
+  return true;
+}
+
+int AskKey(Port& _port)
+{
+  constexpr std::uint64_t LEFT_ASKING_NANOSECONDS = 3'000'000'000;
+  const ChannelId report = _port.StartupChannels()[0];
+  if (!ReportGivenUp(_port, report))
+    return MISUSED_STATUS;
+  const std::vector<std::uint8_t> id(32, 0x5A);
+  const std::array<std::span<const std::uint8_t>, 1> named{id};
+  const auto asked = _port.AskSecurityKey(
+    {.task = Neuron::Platform::SecurityKeyTask::Sign,
+     .name = "trial.invalid",
+     .title = "PortProbe",
+     .clientData = Bytes(R"({"type":"webauthn.get","challenge":"AAAA","origin":"https://trial.invalid","crossOrigin":false})"),
+     .credentials = named,
+     .number = {},
+     .isPinRequired = true});
+  if (!asked)
+  {
+    Report(_port, report, "refused " + std::to_string(static_cast<std::uint32_t>(asked.error())));
+    Report(_port, report, "done");
+    return AwaitClose(_port, report);
+  }
+  std::uint64_t deadline = _port.MonotonicNanoseconds() + LEFT_ASKING_NANOSECONDS;
+  bool isGivenUp = false;
+  for (;;)
+  {
+    const auto event = _port.Wait(deadline);
+    if (const auto* answered = std::get_if<Neuron::Platform::SecurityKeyAnswered>(&event))
+    {
+      Report(_port, report, "ended " + std::to_string(static_cast<std::uint32_t>(answered->outcome)));
+      Report(_port, report, "done");
+      return AwaitClose(_port, report);
+    }
+    if (!std::holds_alternative<Neuron::Platform::TimedOut>(event))
+      continue;
+    if (isGivenUp)
+      return FORGOTTEN_STATUS;
+    isGivenUp = true;
+    Report(_port, report, "still asked");
+    _port.GiveUpSecurityKey();
+    deadline = _port.MonotonicNanoseconds() + (PROBE_WAIT_NANOSECONDS / 4);
+  }
 }
 
 int AwaitHanded(Port& _port)
@@ -740,6 +862,8 @@ int Run()
     return Network(port);
   if (mode == "display" && hasChannel)
     return Display(port);
+  if (mode == "ask" && hasChannel)
+    return AskKey(port);
   if (mode == "store" && hasChannel && lines.size() > 1)
     return WriteStore(port, lines[1]);
   if (mode == "reach" && hasChannel && lines.size() > 1)

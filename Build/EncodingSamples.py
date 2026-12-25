@@ -50,7 +50,8 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "ServedMachines", "BackupRequest", "BackupResult",
            "BackupRecord", "BackupHead", "BackupQuestion", "BackupAnswer", "BackupBook", "RecoveryNote",
            "RecoveryKeyLocks",
-           "EffectOrder", "ExportDecision", "ExportPermit", "EffectApproval", "JournalEntry", "SpendingTotal", "JournalStart", "ToldLocks"]
+           "EffectOrder", "ExportDecision", "ExportPermit", "EffectApproval", "JournalEntry", "SpendingTotal", "JournalStart",
+           "ToldLocks", "SecurityKeyAsk", "SecurityKeyAnswer"]
 
 
 def u8(value):
@@ -324,6 +325,7 @@ def launcher_records():
     ("LaunchInstance", "LauncherCall", VERSION + u8(1) + u64(1)),
     ("EndInstance", "LauncherCall", VERSION + u8(2) + u64(2**63 - 1)),
     ("LaunchIntake", "LauncherCall", VERSION + u8(3) + u64(9)),
+    ("AskSecurityKeyProcess", "LauncherCall", VERSION + u8(4) + u64(9)),
     ("NumberInUse", "LauncherAnswer", VERSION + u8(2)),
     ("StopService", "ServiceCall", VERSION + u8(1)),
     ("InstanceProcessEnded", "ServiceCall", VERSION + u8(2) + u64(7) + u32(0xC0000005)),

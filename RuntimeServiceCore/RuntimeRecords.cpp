@@ -74,6 +74,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                   numberAfter = _note.callNumber + 1;
                 });
   _archive.Optional(_record.answer, [&_archive](auto& _answer) { Describe(_archive, _answer); });
+  _archive.U64(_record.endsAtNanoseconds);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<KeptIntentRecord>& _record) noexcept

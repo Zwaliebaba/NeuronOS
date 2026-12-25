@@ -127,7 +127,7 @@ your identity. A task says in the list how many it has. There is no page that li
 | Pending, with the host that owns the call | The object that kept the call | The runtime's records of kept calls, on the device that runs the object |
 | Needs checking | The object the call was made for | The same, until the object that made it was told. After that nothing keeps it, so what is said later is up to that object. Tests hold how it is drawn, not that record on its way |
 | Not confirmed; waiting for approval | Object, task | A test, until the effects journal is built (P28) |
-| Ready offline; not ready offline | Object, task | A test, until pinning is built (P24) |
+| Ready offline; not ready offline, with how many pieces are missing | Task that is not finished | The store ([ADR-117](ADR-117-what-a-cache-device-keeps.md)). Why it is not ready, such as a missing key, is not said |
 | Forked; wrong clock | Device | A test. The broker's answer about devices holds neither |
 | The backup's age; that the last try failed | This device | The broker's backup desk ([ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md)) |
 | What a restore is | Identity | A test, until coming back is on the screen (P50) |
@@ -191,6 +191,8 @@ warns where there is none: with that key alone, your work can't be opened after 
 
 - **Opening it and locking it are questions**, each with the root key that is taken. The device that opens it then opens
   what was meant for the lost ones, for an hour at most, and the page counts what it still can't open.
+- **What had no key is read again as soon as the recovery key is open**, and once more when the broker has looked through
+  the epochs. Until 2026-12-24 a task stayed shut until the runtime started again, although the broker could open it.
 - **A lock that another device brought isn't called good.** Nobody signs a lock, so whether it opens shows only here, when
   it is opened. Where more than one stands for a root key, they are tried one after another.
 - **The secret of a lock comes from what signs with a root key** (`RootKeySigner`), which also draws the salt of a new one.
@@ -210,7 +212,8 @@ found, from when each backup is, and which device was suspended. A write that is
   part is gone, that a suspension was perhaps not yours. It needs no root key, as the broker's own rule has it.
 - What was found stays on the device's card afterwards.
 - The page then says what is left to do: remove the lost devices, and give this one a storage node of its own.
-- **Beginning to come back is not on the screen.** It waits for the numbers of ADR-131 that you write down, which are not built.
+- **Beginning to come back is not on the screen.** The broker can do it by the numbers of
+  [ADR-131](ADR-131-introducing-a-storage-node.md) that you write down, and no page shows or asks for them yet.
 
 ## What it leaves
 

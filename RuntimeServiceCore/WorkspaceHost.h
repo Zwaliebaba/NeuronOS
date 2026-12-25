@@ -30,6 +30,7 @@
 #include "RuntimeServiceCore/RecoveryKeyDesk.h"
 #include "RuntimeServiceCore/RootKeySigner.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
+#include "RuntimeServiceCore/TaskPinning.h"
 #include "Views/QuestionView.h"
 #include "Views/ShownWorkspace.h"
 #include "Views/WorkspaceView.h"
@@ -167,6 +168,12 @@ private:
   void OnObject(const Crypto::Hash256& _object) noexcept;
   /// Opens what the documents name, drops what they no longer do, and puts together what is shown.
   void Gather() noexcept;
+  /// The workspace itself, and every task of these that is not finished, with all it takes to go on with it here. Nothing
+  /// while no workspace was read. The bodies are those of each task.
+  [[nodiscard]] std::vector<TaskToPin> ToPin(const Views::ShownWorkspace& _shown,
+                                             const std::map<Crypto::Hash256, std::vector<Crypto::Hash256>>& _bodies) const noexcept;
+  /// Whether an unfinished task could be gone on with here when no other device can be reached.
+  void AddOfflineState(Views::ShownTask& _task, const std::vector<Crypto::Hash256>& _bodies) const noexcept;
   void AddStates(const Crypto::Hash256& _object, std::vector<Views::ShownState>& _outStates) noexcept;
   [[nodiscard]] Views::ShownObject ObjectAsShown(const Crypto::Hash256& _object) noexcept;
   /// Whether it is a device of yours that is no node. A node makes no task and no workspace for you.
@@ -232,6 +239,7 @@ private:
   DeviceAdding m_adding;
   PackageDesk m_packages;
   ObjectReader m_reader;
+  TaskPinning m_pinning;
   Views::WorkspaceView m_view;
   AppFrame m_app;
   std::vector<Crypto::Hash256> m_appsWithViews;
@@ -282,6 +290,7 @@ private:
   bool m_isIntroducing = false;                // a question about it is under way
   std::uint64_t m_introduceAtNanoseconds = 0;
   std::uint64_t m_retryAtNanoseconds = 0;
+  bool m_isOfflineStateNew = false; // a task stands another way than what is shown
 };
 
 } // namespace Neuron::RuntimeServiceCore

@@ -156,9 +156,13 @@ build shows it depends on where its code came to lie: one build failed in 14 of 
 the next in none of 30. One hash or one HMAC alone never showed it. No change to our code is known to
 remove it, and none could be judged, because a build that shows nothing proves nothing.
 
-So on AMD's family 19h, and for HKDF alone, the timing test prints that it saw a difference and doesn't
-fail (Stefan, 2026-12-23). The steps are still compared there, and every other primitive still fails
-there. Somebody who can time many derivations with one key on such a machine may learn those bits. This is
+So on AMD's family 19h the timing test prints that it saw a difference and doesn't fail, for HKDF
+(Stefan, 2026-12-23) and for an operation whose secret is the key of an HKDF (Stefan, 2026-12-25). Such an
+operation is marked where it is made, in `SecretOperations.cpp`; today that is the content cipher, sealing
+and opening, whose writer key is one HKDF of the epoch key. On an EPYC 9V74 its sealing showed the same 5
+cycles, in 10,600, in a run where HKDF showed 6 and ChaCha20-Poly1305 alone none. That it is the same
+effect is read from the code and that log, not shown by an experiment. The steps are still compared
+there, and every other primitive still fails there. Somebody who can time many derivations with one key on such a machine may learn those bits. This is
 for the independent review to look at before a real secret is derived on such a machine.
 
 ### SHA-3 on Intel's Xeon 8370C

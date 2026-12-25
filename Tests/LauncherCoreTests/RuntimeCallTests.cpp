@@ -357,7 +357,8 @@ public:
       {},
       {1, 0, 1},
       {2, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0},    // another version
-      {1, 0, 4, 1, 0, 0, 0, 0, 0, 0, 0},    // a fourth thing to ask
+      {1, 0, 4, 1, 0, 0, 0, 0, 0, 0, 0},    // what only the broker may ask
+      {1, 0, 5, 1, 0, 0, 0, 0, 0, 0, 0},    // a fifth thing to ask
       {1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0},    // no number
       {1, 0, 1, 5, 0, 0, 0, 0, 0, 0, 0x80}, // the label of a service's channel
     };

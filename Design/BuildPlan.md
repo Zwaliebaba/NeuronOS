@@ -1,6 +1,6 @@
 # The build plan
 
-**As of:** 2026-12-24, with `main` at `7971dac`. It was first written on 2026-12-22 against commit
+**As of:** 2026-12-25, with `main` at `5b0af6e`. It was first written on 2026-12-22 against commit
 `50aa0f1`, and packages were added since. This document says in what order the rest
 of the design is built, what can be built at the same time, and what finishes each piece. It decides
 nothing about what NeuronCore is: where it and a design document differ, the design document is
@@ -35,16 +35,51 @@ sync, with no keys or installations copied between them. Then come steps that su
 unlock the recovery key. System tests show all of these on simulated machines only. A row in the tables below says what
 was so when its package was planned, so *today* there is that day. This table is what counts:
 
-| State on 2026-12-24 | Packages |
+| State on 2026-12-25, 02:20 UTC | Packages |
 |---|---|
-| On `main`, whole | P01 to P22, P25, P27, P28, P31 to P35, P39, P40, P42 to P46, P48, P51, P53, P55, P56, P59 |
-| On `main` in part | P24, without pinning from the runtime. P26: the run in which one machine joins the other by short numbers waits for the owner (D19), and the steps to suspend, lift, remove and unlock are to come. P36, its signature format alone. P37, its first part. P41, without the runtime's half, so nothing is forgotten yet. P50, without the numbers for a total loss and beginning a recovery. P58, its first half. P57, without the button and the question on the screen |
-| In an open pull request | P24's pinning. P30. P36's process that asks a security key. The second half of P58 |
-| Built, and waiting for its place | P23. The rest of P37 |
-| Begun | P29. P61. P36, on hardware. P49, of which only the counting of days is built |
-| Not begun | P38, P47, P52, P54, P60, P62 |
+| On `main`, whole | P01 to P22, P24, P25, P27, P28, P31 to P35, P39, P40, P42 to P46, P48, P51, P53, P55, P56, P58, P59 |
+| On `main` in part | P26: the run in which one machine joins the other by short numbers waits for the owner (D19), and the steps to suspend, lift, remove and unlock are to come. P36, its signature format and the process that asks a security key. P37, its first part. P41, without the runtime's half, so nothing is forgotten yet. P50, whose screen lacks the numbers for a total loss and beginning a recovery. P57, without the button and the question on the screen |
+| In an open pull request | P30 (174). P41's runtime half (184). The screens of P57 and more of P37 (183). The trial for P62 (182, a draft). The timing test's change (190) |
+| Built, not on `main` | P29 and P23. The rest of P37, which replaces a root key, and the rest of P50. P36's broker, which makes a root key on a security key and asks it for a signature |
+| Begun | P61, about two thirds. P36's keys inside a TPM. P49, of which only the counting of days is built |
+| Not begun | P38, P47, P52, P54, P60 |
 
 [Status.md](Status.md) says what is built, part by part.
+
+### Paused on 2026-12-25
+
+The owner paused the work. Until they say to go on, no package starts and no code is merged. How to take it up again, on
+another Claude account too, is in [Restarting.md](Restarting.md). What is not on `main`:
+
+| What | Where | What it still needs |
+|---|---|---|
+| P30 | PR 174, `claude/project-thread-fj57g9` | The security review has passed it. Green CI, and `main`'s table in this file |
+| P41, the runtime's half | PR 184, `claude/project-thread-wsrhel` | Green CI. MSVC builds it there for the first time |
+| P57's button and question, the view of an app, your machines | PR 183, `claude/project-thread-jnpoq4` | CI is red: no Windows build passes, because of one number conversion in a test, `Tests/RuntimeServiceCoreTests/ViewHandingTests.cpp:38` |
+| P62, the trial | Draft PR 182, `claude/project-thread-8iacjs` | ADR 147, written from what the trial's Debug jobs log. Only then a change to the port |
+| P29 | `claude/project-thread-5gw8gx`, which holds P30 too | The security review has passed it. `main` merged in after P30, then its own pull request. MSVC has not built it |
+| P23 | `claude/project-thread-11y7e5` | It is fitted to `main` (b4f367a3), and its last small change was never built. The broker, fixture and system tests have not finished on it, the security review is to come, and MSVC has not built it. It keeps the security keys' algorithm in the list of accepted ones |
+| P36, the broker's side | `claude/project-thread-k42gmc` | Two medium findings of the security review (45 and 46), a whole run of `BrokerCoreTests`, and P23 before it. MSVC has not built it. Its kept value 16 becomes 17, since P61 has 16. Then the runtime's side |
+| P37, replacing a root key and approving again first. P50, the numbers for a total loss and coming back | No branch: [two bundles in the handover package](Restarting.md#going-on-with-the-open-work), under `screen/` | P29 before them. The review has passed an earlier state of both. What was added since is unreviewed |
+| P61 | `claude/project-thread-ne1s6g` | `main` is merged in, and only part of the tests ran on that, on Linux. The review of the fix for findings 29 to 31. Stopping as a way to lock, the lock page, a PIN and a security key as ways in, and a last security review. MSVC has not built it. Its only lock today opens by a secret that everybody knows, so it protects nothing yet. It merges after M2 |
+| P49, the counting of days | Two commits, b426148 and a3e5cfe, which `main` holds and took back again. They are to be cherry-picked anew | P41's runtime half. The dropping itself waits for P47 |
+
+**The order to go on in:**
+
+1. **`main` itself is sound.** Four changes met there for the first time (143, 170, 178 and 179), and all eleven jobs of
+   run 51699592599 passed.
+2. **Merge what is open, once green:** 183, after its one conversion is fixed, 174, 184 and 190, the timing test. 183 goes
+   first if the phone test in `ScreenTests` fails on `main`, since it holds the fix: a task that reaches a device just
+   before its key stays shut.
+3. **Then one after another:** P29, P37's replacing of a root key, and P50's last pages. Beside them P23, and P36's broker side after it.
+4. **P47 can start**, since all it waited for is on `main`. P62's ADR can be written too, and P61 goes on in its branch.
+5. **After the owner's first run:** P26's second run, with suspend, lift, remove and unlock, which ends at M2. After M2
+   come P61's merge, P38, P52 and P54. P60 follows P36, P50 and P61.
+
+**What waits for the owner,** and can be done during the pause: the first run on two machines, with the steps fixed to commit
+aa431d08 (H1). The output of the small TPM test, which P36 needs before it keeps a key in the chip. Two security keys (H2).
+The timing test of the content cipher, which fails on some AMD processors because of the effect in HKDF, waits no longer:
+the owner chose on 2026-12-25 that it is only reported wherever HKDF is inside. That is PR 190.
 
 ## The shape every package builds to
 
@@ -200,7 +235,7 @@ These mostly own directories of their own, and run side by side where "Needs" al
 | **P57** | Bringing in, publishing and approving an app. The library is there ([ADR-096](ADR/ADR-096-publishing-an-app.md)), and only the fixture tool uses it, so today nobody can put an app of their own into a running installation. It first decides how a package gets in, since NeuronCore is sealed from Windows's files (D16). It also changes [ADR-097](ADR/ADR-097-starting-an-app.md): the manifest says what each component imports and exports, and only an instance takes a component apart, never the runtime, which holds the content keys | P28, P32, P37 | Opus 5.6 | By pressing and typing, a package made by our compiler is handed in, approved on one device and runs on two. Nothing of it runs before that. A component that breaks the reader has an instance and nothing more. A package by another publisher, or by none, never becomes a version of an app you have. The question names the publisher, says when one looks like another you know, and shows what the app asks for that its last version did not. A damaged package or a flood of them costs a bounded amount. Reviewed for security. M2 doesn't need it |
 | **P58** | A storage node and a device are introduced by an address and short numbers, as in pairing, and after a fire a node is found by its address and the numbers that you wrote down (D18). Today both sides take the other's whole public keys, which nobody types | P53, P56 | Fable 5.2 | Between whole installations, a node and a device that know nothing of each other are introduced, and a machine in the middle gets nowhere. An empty machine comes back from the addresses, the numbers and a root key's signature. A false node is refused. Reviewed for security. M2 needs the first half, which introduces the nodes that its backup goes to (D19). It doesn't need the second, the numbers for after a fire: there the machine that is lost and comes back is the same one, and the test keeps the nodes' keys on it |
 | **P59** | Three things the decision records promise and the code lacks, found on 2026-12-24: a test that holds the numbers in `Apps/Nc/Nc.h` to those in `PCode` ([ADR-001](ADR/ADR-001-the-first-projects.md)), a fuzz target for the printer of P-code ([ADR-005](ADR/ADR-005-the-text-form-as-the-assembler-reads-it.md)), and one shared build target for the apps ([ADR-027](ADR/ADR-027-building-an-app.md)) | — | Opus 5.6, in "Install and publish apps", with a pull request that comes anyway | A number that is changed, added or left out on either side fails the build or a test. Any bytes end in text or in a fault, and what is printed from a component that verifies assembles to the same bytes. The five apps import one file, and their components are byte for byte what they were |
-| **P60** | Your first device: a machine that makes a new identity. Found missing on 2026-12-24: only tests and the fixture tool write an inception event, so every way in that the screen has needs an identity that is there already. It makes the device's keys, takes the two root keys, makes the fallback key and the recovery key, and says what to write down. A root key is three credentials on one security key (ADR-146), so setting up two of them takes about twenty touches, and the page has to lead a person through them | P36, P50, P61 | **Fable 5.2** | By pressing and typing, an empty machine becomes the first device of a new identity, with two security keys, and a second machine joins it. A power cut at any step leaves either no identity or a whole one. No secret is shown or kept that [Identity.md](Identity.md) doesn't name. Reviewed for security. M2 doesn't need it: its first identity is the fixture's |
+| **P60** | Your first device: a machine that makes a new identity. Found missing on 2026-12-24: only tests and the fixture tool write an inception event, so every way in that the screen has needs an identity that is there already. It makes the device's keys, takes the two root keys, makes the fallback key and the recovery key, and says what to write down. A root key is three credentials on one security key (ADR-146), so setting up two of them takes about twenty touches, and the page has to lead a person through them. Its list of accepted algorithms holds the security keys' (number 4) from the start. Without that an approval by such a key doesn't count and no storage node takes its permit, so a total loss could not be undone | P36, P50, P61 | **Fable 5.2** | By pressing and typing, an empty machine becomes the first device of a new identity, with two security keys, and a second machine joins it. A power cut at any step leaves either no identity or a whole one. No secret is shown or kept that [Identity.md](Identity.md) doesn't name. Reviewed for security. M2 doesn't need it: its first identity is the fixture's |
 | **P61** | You unlock a device, not only the device itself. The design says that device keys work only while the device is unlocked ([Identity.md](Identity.md)), and nothing builds that unlock: whoever gets a stolen device running can read what is on it until it is suspended. What you know or carry unlocks the keys themselves, on the device alone and with no server, and the chip limits the guesses. While locked, a device receives and stores encrypted data, and reads nothing and runs no task (D20). The design is [ADR-144](ADR/ADR-144-unlocking-a-device.md), which passed its attack review. The code gets one of its own. It is built with a test's lock first, and nobody relies on the PIN before it was tried on the owner's TPM. Devices from before it are added anew, since their keys were written open, so it merges after M2. The broker tells placement which devices are locked. What a device gave to a node must last while the device is locked for a night, so token lifetimes are settled here too | P50, P53, ADR 146, and P36 for the PIN | **Fable 5.2** | A copied disk, and a device that was started and not unlocked, give no content and sign no change, also after a power cut. A locked device still receives and stores what others wrote, and has it after the unlock. Wrong guesses are bounded by the chip. Other devices don't wait for a locked one to run a task, and work that a laptop placed on a node goes on through the night. Reviewed for security, and in before the first real identity. M2 doesn't need it |
 | **P62** | A second fence around every confined process on Windows. Each can write to one registry key of the whole machine, `PlayReady\Troubleshooter`, so one that was broken into can leave content there for another program to send on, past the gate. Found in the review of P57, which writes it into [ADR-025](ADR/ADR-025-the-platform-contract.md) as a limit. The first thing tried is a restricted token beside the AppContainer, in which *Users* and *Everyone* count for denying only. That it closes the key is concluded from the key's list and not measured. The same groups let a process read Windows's own libraries, so whether anything still starts is what the trial is for | P36, P57 | Opus 5.6 | A trial comes before any change to the port. Then every process that is confined starts and works with it, the gate's sockets, the `Screen`'s window and `Chip`'s keys included, on x64 and ARM64. The registry walk in `PlatformTests` finds nothing that a confined process can write but its own, in CI and on the owner's two machines. If the trial fails, ADR-147 says what was tried and what is left. Reviewed for security, and in before an app of a stranger runs for real. M2 doesn't need it |
 

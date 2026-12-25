@@ -225,6 +225,29 @@ public:
     Assert::IsTrue(IsRead(std::span(withExtension).first(keyEnd + 1)));
   }
 
+  /// Written by hand from CTAP's text, and never said by a real key.
+  TEST_METHOD(OneExtensionInOneSpellingKeepsACredentialBehindThePin)
+  {
+    const auto isKept = [](const std::string& _extensionsInHex)
+    {
+      Bytes data = PlainCredential();
+      const Bytes extensions = BytesFromHex(_extensionsInHex);
+      data.insert(data.end(), extensions.begin(), extensions.end());
+      data[FLAGS_OFFSET] = extensions.empty() ? 0x45 : 0xC5;
+      const auto credential = Crypto::ReadNewCredential(data, NAME_HASH);
+      Assert::IsTrue(credential.has_value());
+      return credential && credential->isKeptBehindPin;
+    };
+    Assert::IsTrue(isKept("a16b6372656450726f7465637402"));
+    Assert::IsFalse(isKept(""), L"no extension");
+    Assert::IsFalse(isKept("a16b6372656450726f7465637401"), L"a touch alone");
+    Assert::IsFalse(isKept("a16b6372656450726f7465637403"), L"the PIN always");
+    Assert::IsFalse(isKept("a16b6372656450726f746563741802"), L"another spelling of 2");
+    Assert::IsFalse(isKept("a16b6372656450726f746563740200"), L"something behind it");
+    Assert::IsFalse(isKept("a26b6372656450726f74656374026b686d61632d736563726574f5"), L"a second extension");
+    Assert::IsFalse(isKept("a16b686d61632d736563726574f5"), L"another extension");
+  }
+
   TEST_METHOD(AnIdHasACeiling)
   {
     const auto withId = [](std::size_t _idBytes)
