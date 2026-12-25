@@ -23,6 +23,8 @@
 #include "BrokerCore/Joining.h"
 #include "Encoding/LockDesk.h"
 #include "BrokerCore/LiftCarrier.h"
+#include "BrokerCore/NewsCarrier.h"
+#include "BrokerCore/OwnNews.h"
 #include "BrokerCore/ObjectCreations.h"
 #include "BrokerCore/OwnerDoor.h"
 #include "BrokerCore/Introducing.h"
@@ -54,6 +56,7 @@ inline constexpr std::uint32_t EXIT_STOPPED = 0;     // it was asked to
 inline constexpr std::uint32_t EXIT_NOT_STARTED = 1; // its start or its identity is not one it can serve with
 inline constexpr std::uint32_t EXIT_LOST = 2;        // it no longer knows where its signing chain ends
 inline constexpr std::uint32_t EXIT_RENEWED = 3;     // it has a new working key or has become a device, and starts again to serve as that
+inline constexpr std::uint32_t EXIT_LOCKED = 4;      // it learned that it is suspended or removed, and starts again locked (ADR-144)
 
 class Broker final : public Platform::Program
 {
@@ -97,6 +100,8 @@ private:
     RecoveryKey recoveryKey;
     DeviceIntroduction introduction;
     LiftCarrier lifts;
+    NewsCarrier news;
+    OwnNews ownNews;
     TaskDecisions tasks;
   };
 
@@ -119,6 +124,7 @@ private:
     IdentityView view; // told to nobody: the runtime of a locked device is asked nothing
     ServingParts parts;
     StoreQuestions storeQuestions;
+    bool hasSaidNews = false; // that it is suspended or removed, which it was told while locked
   };
 
   void TakeChannel(const Platform::ChannelHandedIn& _handed) noexcept;
@@ -153,9 +159,10 @@ private:
   std::unique_ptr<Neighbor> m_store;
   std::unique_ptr<Neighbor> m_runtime;
   std::unique_ptr<IdentityReader> m_reader;
-  std::unique_ptr<Service> m_service;             // there once the identity has been read
-  std::unique_ptr<LockedService> m_lockedService; // there while a device that kept a standing key is locked
-  std::unique_ptr<Joining> m_joining;             // in its place where the store holds no identity
+  std::unique_ptr<Service> m_service;                  // there once the identity has been read
+  std::unique_ptr<LockedService> m_lockedService;      // there while a device that kept a standing key is locked
+  std::unique_ptr<LockedService> m_endedLockedService; // which answers of the store still find after the unlocking
+  std::unique_ptr<Joining> m_joining;                  // in its place where the store holds no identity
   // Locked (ADR-144): the machine's keys are under a lock that waits for a secret. The broker has no key. It signs
   // nothing, reads nothing a session brings, and answers the desk that unlocks it alone.
   bool m_isLocked = false;

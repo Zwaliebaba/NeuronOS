@@ -12,6 +12,7 @@
 #include "Platform/Port.h"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -23,6 +24,21 @@ namespace Neuron::BrokerCore
 /// anyway, and a thief is told nothing longer than it holds. None where the device has no working key that counts
 /// now, where a key could not be drawn, or where nothing could be signed.
 [[nodiscard]] std::optional<std::vector<std::uint8_t>> MakeStandingKeys(Platform::Port& _port, const LocalIdentity& _identity) noexcept;
+
+/// The working key a standing key rests on, where it is not the one the identity signs with now: the one a renewal
+/// is about to keep (BrokerCore/KeyRenewal.h). `sign` gives the SignatureRecord of that working key over a hash.
+struct StandingSigner
+{
+  Encoding::SigningDevice name; // the device, and the certificate of that working key
+  const Encoding::KeyGroup& workingKeys;
+  const Encoding::KeyGroup& deviceKeys;
+  std::uint64_t nowNanoseconds = 0;
+  std::uint64_t workingExpiresAtNanoseconds = 0;
+  std::function<std::vector<std::uint8_t>(const Crypto::Hash256&)> sign;
+};
+
+/// The same under a working key that is named so. It judges nothing: whoever calls it knows that the key counts.
+[[nodiscard]] std::optional<std::vector<std::uint8_t>> MakeStandingKeysUnder(Platform::Port& _port, const StandingSigner& _signer) noexcept;
 
 /// How long an unlocked device keeps one standing key before it makes the next: half of what the key counts for, so
 /// that a device which is locked at any moment still receives for as long again.

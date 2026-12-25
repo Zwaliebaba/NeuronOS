@@ -90,6 +90,8 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
             }
             door.Ask(*request, Ipc::NO_DEADLINE, [onDone = std::move(_onDone)](Encoding::OwnerAnswer&&) { onDone(); });
           }),
+    news(parts),
+    ownNews(parts),
     tasks(parts)
 {
   parts.epochs = &epochs;
@@ -204,7 +206,30 @@ void Broker::LockedService::OnRequest(Session::RequestArrived&& _request) noexce
   // A device of yours asks a round of sync, and nothing else is taken from anybody. It has proved its working key,
   // so the store is told that what it states counts.
   auto request = Encoding::ReadPeerRequest(_request.request);
-  auto* sync = request && _request.peer.kind == Session::PeerKind::Device ? std::get_if<Encoding::PeerSync>(&*request) : nullptr;
+  const bool isOfADevice = request && _request.peer.kind == Session::PeerKind::Device;
+  const auto answer = [this, exchange = _request.exchange](const Encoding::PeerAnswer& _answer)
+  {
+    if (auto record = Encoding::WritePeerAnswer(_answer))
+    {
+      sessions.Answer(exchange, std::move(*record), parts.port.MonotonicNanoseconds() + 60 * NANOSECONDS_PER_SECOND);
+    }
+  };
+  // A device that holds this one's suspension or removal tells it so (ADR-144): key events that a root key signed, and
+  // a suspension with its certificate. The log in memory judges them, and the store is handed nothing: a locked device
+  // commits nothing. They are shown again whenever this device comes to one that holds them.
+  if (auto* events = isOfADevice ? std::get_if<Encoding::PeerKeyEvents>(&*request) : nullptr)
+  {
+    static_cast<void>(identity->log.TakeEvents(events->events));
+    answer(Encoding::PeerKeyEventsTaken{});
+    return;
+  }
+  if (const auto* told = isOfADevice ? std::get_if<Encoding::PeerSuspension>(&*request) : nullptr)
+  {
+    TakeOwnSuspension(*identity, *told);
+    answer(Encoding::PeerSuspensionTaken{});
+    return;
+  }
+  auto* sync = isOfADevice ? std::get_if<Encoding::PeerSync>(&*request) : nullptr;
   if (sync == nullptr)
   {
     sessions.End(_request.exchange);
@@ -230,6 +255,12 @@ void Broker::Service::OnRequest(Session::RequestArrived&& _request) noexcept
       sessions.Answer(exchange, std::move(*record), parts.port.MonotonicNanoseconds() + 60 * NANOSECONDS_PER_SECOND);
     }
   };
+  if (_request.peer.kind == Session::PeerKind::Told)
+  {
+    // A device that is suspended or removed. What it sent is not read and not answered, and the session is not ended
+    // here: it is told, and then the one that tells ends it (BrokerCore/NewsCarrier.h).
+    return;
+  }
   auto request = Encoding::ReadPeerRequest(_request.request);
   // A device that came back from a backup and only reads takes nothing from anybody (ADR-083).
   if (!request || parts.identity.isReadOnly || !IsTaken(Standing::Device, _request.peer.kind, *request))
@@ -274,6 +305,18 @@ void Broker::Service::OnRequest(Session::RequestArrived&& _request) noexcept
   {
     // It says nothing of what was taken: whoever holds a device that was suspended learns nothing from the answer.
     lifts.Receive(std::move(*sent), [answer] { answer(Encoding::PeerKeyEventsTaken{}); });
+    return;
+  }
+  if (const auto* told = std::get_if<Encoding::PeerSuspension>(&*request))
+  {
+    // Of this device itself, from one that holds it. As above, the answer says nothing of what was made of it. Only a
+    // device that locks on the news takes it: one whose lock opens by itself has nothing to lock with, and goes on as
+    // a device that has not heard, whose work is held by the cut either way (BrokerCore/OwnNews.h).
+    if (parts.keepsStandingKey)
+    {
+      TakeOwnSuspension(parts.identity, *told);
+    }
+    answer(Encoding::PeerSuspensionTaken{});
     return;
   }
   // Only a device asks what follows, and the session has named it by the event that added it.
@@ -438,6 +481,7 @@ void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::str
   }
   m_service =
     std::make_unique<Service>(m_port, *m_store, *m_runtime, *m_gate, std::move(_identity), m_peerAddress, m_reader->Addresses(), m_outside);
+  m_service->parts.keepsStandingKey = m_wasUnlocked;
   // Before anything is served: whether this device came back from a backup, and so only reads.
   m_service->restoring.Start(m_reader->TakeRecoveryNote());
   m_service->recoveryKey.Start();
@@ -678,7 +722,12 @@ bool Broker::ServeLockDesk(Ipc::IncomingCallId _call, std::span<const std::uint8
     {
       // The reader reads the identity with its keys, and what came meanwhile waits for it as at any start. What the
       // device did while it was locked ends here: its sessions as a locked one, and whatever waited in them.
-      m_lockedService.reset();
+      // The object stays until the broker ends: the store may still answer what it asked, and it gets no turn any more.
+      m_endedLockedService = std::move(m_lockedService);
+      if (m_endedLockedService)
+      {
+        m_endedLockedService->standing.secrets.clear(); // wiped: nothing of it signs any more
+      }
       m_isLocked = false;
       m_wasUnlocked = true;
       result = Encoding::DeviceUnlocked{};
@@ -733,6 +782,11 @@ Platform::NextTurn Broker::EndTurn() noexcept
     }
     m_lockedService->watch.Turn();
     m_lockedService->committer.Turn();
+    if (!m_lockedService->hasSaidNews && !m_lockedService->identity->log.NewsOf(m_lockedService->identity->Self()).empty())
+    {
+      m_lockedService->hasSaidNews = true;
+      Say("One of your devices told this machine that it was suspended or removed. It stays locked.");
+    }
   }
   if (m_service)
   {
@@ -748,6 +802,8 @@ Platform::NextTurn Broker::EndTurn() noexcept
     m_service->introduction.Turn();
     m_service->epochs.Turn();
     m_service->lifts.Turn();
+    m_service->news.Turn();
+    m_service->ownNews.Turn(m_wasUnlocked);
     Maintain();
     KeepAddresses();
     if (const std::uint64_t now = m_port.MonotonicNanoseconds(); m_wasUnlocked && now >= m_nextStandingKeyNanoseconds)
@@ -765,6 +821,15 @@ Platform::NextTurn Broker::EndTurn() noexcept
     {
       Say("The identity broker stops: it does not know what became of its last commit, and starts again from the store.");
       m_exitStatus = EXIT_LOST;
+    }
+    else if (const auto learned = m_service->ownNews.TakeLearned(); learned && !m_store->IsClosed())
+    {
+      Say(learned->isRemoved ? "This device was removed from your devices." : "This device was suspended by one of your devices.");
+      if (learned->locks)
+      {
+        Say("The identity broker stops, and this machine locks. It can be unlocked again.");
+        m_exitStatus = EXIT_LOCKED;
+      }
     }
     else if (m_service->parts.hasNewKey && !m_store->IsClosed())
     {

@@ -196,8 +196,19 @@ struct IntroductionOpen
   bool operator==(const IntroductionOpen&) const = default;
 };
 
+/// What a device of yours that is suspended is told by one that holds the suspension (ADR-144): the suspension, which
+/// a device signed, and the certificate of the working key it was signed under. What both rest on is sent before, as
+/// key events. Nothing is asked in return, and it is sent in a session in which nothing is taken from the device.
+struct PeerSuspension
+{
+  SignedRecord certificate; // a working key's certificate and the SignatureRecord over it
+  SignedRecord suspension;  // the key event and the SignatureRecord over its link
+
+  bool operator==(const PeerSuspension&) const = default;
+};
+
 using PeerRequest = std::variant<PeerCall, PeerSync, PeerKeyAsk, PairingCommit, PairingOpen, PairingFetch, PeerKeyEvents, PeerBackup,
-                                 PeerAddresses, PeerLocks, IntroductionCommit, IntroductionOpen>;
+                                 PeerAddresses, PeerLocks, IntroductionCommit, IntroductionOpen, PeerSuspension>;
 
 struct PeerCallAnswer
 {
@@ -299,11 +310,18 @@ struct IntroductionOpened
   bool operator==(const IntroductionOpened&) const = default;
 };
 
+/// The suspension was looked at. It does not say whether it was taken: a device that is suspended tells nothing.
+struct PeerSuspensionTaken
+{
+  bool operator==(const PeerSuspensionTaken&) const = default;
+};
+
 /// In the order of the requests, but for one: the eleventh is the other answer to the tenth, so the answers of an
-/// introduction are the twelfth and the thirteenth. An answer of another kind is no answer.
-using PeerAnswer =
-  std::variant<PeerCallAnswer, PeerSyncAnswer, PeerKeyAnswer, PairingChallenge, PairingOpened, PairingLog, PeerKeyEventsTaken,
-               PeerBackupAnswer, PeerAddressesTaken, PeerLocksTaken, PeerLocksNotTaken, IntroductionChallenge, IntroductionOpened>;
+/// introduction are the twelfth and the thirteenth, and every answer after them is one further on than its request.
+/// An answer of another kind is no answer.
+using PeerAnswer = std::variant<PeerCallAnswer, PeerSyncAnswer, PeerKeyAnswer, PairingChallenge, PairingOpened, PairingLog,
+                                PeerKeyEventsTaken, PeerBackupAnswer, PeerAddressesTaken, PeerLocksTaken, PeerLocksNotTaken,
+                                IntroductionChallenge, IntroductionOpened, PeerSuspensionTaken>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WritePeerRequest(const PeerRequest& _request) noexcept;
 [[nodiscard]] std::expected<PeerRequest, EncodingFault> ReadPeerRequest(std::span<const std::uint8_t> _bytes) noexcept;

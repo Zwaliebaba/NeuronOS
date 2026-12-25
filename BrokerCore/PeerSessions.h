@@ -131,6 +131,16 @@ public:
   /// round of sync and nothing else, and nothing in it is believed for having come from that device.
   [[nodiscard]] bool AskLocked(const Crypto::Hash256& _device, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
                                OnEnded&& _onEnded) noexcept;
+  /// The devices that are told when they come (ADR-144): suspended or removed. Each may come as one that is told, and
+  /// as nothing more. This end does not dial them.
+  void SetAwaitingNews(std::span<const Crypto::Hash256> _devices) noexcept;
+  /// Whether one of them has a session here now.
+  [[nodiscard]] bool IsThereForNews(const Crypto::Hash256& _device) const noexcept;
+  /// Tells it over that session. False without one, and then nothing follows.
+  [[nodiscard]] bool TellNews(const Crypto::Hash256& _device, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
+                              OnEnded&& _onEnded) noexcept;
+  /// Ends the session such a device has here. It may come again.
+  void EndNews(const Crypto::Hash256& _device) noexcept;
   /// The devices that this one hands their lift (ADR-124). Each may be dialled as a lifted device, and as nothing more.
   void SetLifted(std::span<const Crypto::Hash256> _devices) noexcept;
   /// Asks one of them. False when it is none of them or there is no address, and then nothing follows.
@@ -220,6 +230,8 @@ private:
   std::optional<Encoding::PeerAddress> m_introduced;
   std::vector<Crypto::Hash256> m_lifted;
   std::optional<Crypto::Hash256> m_endedLocked; // left out of the list for the moment it takes to end its session
+  std::vector<Crypto::Hash256> m_awaitingNews;  // suspended or removed, in ascending order
+  std::optional<Crypto::Hash256> m_endedNews;   // left out of the list for the moment it takes to end its session
   OnRequest m_onRequest;
   std::map<Session::RequestId, Asked> m_asked;
   std::map<Session::RequestId, Reaching> m_reaching;

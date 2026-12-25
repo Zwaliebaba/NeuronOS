@@ -53,7 +53,7 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "RecoveryKeyLocks",
            "EffectOrder", "ExportDecision", "ExportPermit", "EffectApproval", "JournalEntry", "SpendingTotal", "JournalStart", "ToldLocks",
            "DeviceLockRecord", "LockRequest", "LockResult",
-           "StandingCertificate", "LockedSessionCertificate", "LockedSessionProof", "StandingKeys"]
+           "StandingCertificate", "LockedSessionCertificate", "LockedSessionProof", "StandingKeys", "NewsLockedFor"]
 
 
 def u8(value):
@@ -398,6 +398,9 @@ def broker_records():
     ("IntroductionOpen", "PeerRequest", VERSION + u8(12) + PAIR + name(0x76) + u8(2) + name(0x77)),
     ("IntroductionChallenge", "PeerAnswer", VERSION + u8(12) + PAIR + name(0x78)),
     ("IntroductionOpened", "PeerAnswer", VERSION + u8(13)),
+    # A suspended device is told (ADR-144): a certificate and a suspension, each with its signatures.
+    ("PeerSuspension", "PeerRequest", VERSION + u8(13) + sized(b"\x57\x58") + sized(b"\x59") + sized(b"\x5a") + sized(b"\x5b\x5c")),
+    ("PeerSuspensionTaken", "PeerAnswer", VERSION + u8(14)),
   ]
 
 
@@ -809,6 +812,8 @@ def samples():
   # What a device keeps of its standing key, in the clear: the certificate, the working key's signatures, the secrets.
   found.append(("KeysThatStand", "StandingKeys", None, VERSION + sized(standing) +
                 sized(signature_record(hash_of(KIND_STANDING, standing))) + listed([u32(1) + sized(bytes([0xC8]) * 32), u32(7) + sized(bytes([0xC9]) * 48)])))
+  # The news a device has locked for (ADR-144): the names of two key events, oldest first and in no other order.
+  found.append(("NewsThatLocked", "NewsLockedFor", None, VERSION + listed([name(0x5E), name(0x2D)])))
   found.append(("LockedProof", "LockedSessionProof", None, u16(2) + PAIR + sized(certificate) +
                 sized(signature_record(hash_of(KIND_CERTIFICATE, certificate))) + sized(standing) +
                 sized(signature_record(hash_of(KIND_STANDING, standing))) + sized(locked_session) +

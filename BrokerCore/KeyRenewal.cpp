@@ -2,6 +2,8 @@
 #include "pch.h"
 #include "BrokerCore/KeyRenewal.h"
 
+#include "BrokerCore/StandingKey.h"
+
 #include "Crypto/SigningKey.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Credentials.h"
@@ -14,6 +16,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -41,7 +44,33 @@ struct Renewal
 {
   std::vector<std::uint8_t> keys;
   std::vector<std::uint8_t> credentials;
+  /// A standing key under the new working key, for a device that keeps one (ADR-144): the one it has rests on the
+  /// old working key, which counts no more, and the broker starts again locked.
+  std::optional<std::vector<std::uint8_t>> standing;
 };
+
+/// The SignatureRecord of a group of keys over a hash, or nothing where one of them does not sign.
+[[nodiscard]] std::vector<std::uint8_t> SignWith(std::span<const Encoding::SigningSecret> _secrets, const Crypto::Hash256& _group,
+                                                 const Crypto::Hash256& _subject) noexcept
+{
+  Encoding::GroupSignature group{.keyGroup = _group, .signatures = {}};
+  for (const Encoding::SigningSecret& secret : _secrets)
+  {
+    const std::unique_ptr<Crypto::SigningKey> key = KeyOf(secret);
+    Encoding::Signature signature{.algorithm = secret.algorithm, .bytes = {}};
+    if (key == nullptr)
+    {
+      return {};
+    }
+    signature.bytes.resize(key->SignatureBytes());
+    if (!key->Sign(_subject, signature.bytes))
+    {
+      return {};
+    }
+    group.signatures.push_back(std::move(signature));
+  }
+  return Encoding::WriteSignatureRecord({.subject = _subject, .groups = {std::move(group)}}).value_or(std::vector<std::uint8_t>{});
+}
 
 [[nodiscard]] std::optional<Renewal> Make(ServingParts& _parts, Encoding::DeviceKeys&& _keys) noexcept
 {
@@ -79,39 +108,38 @@ struct Renewal
   // It is in force for as long as the one before it was, from now.
   const std::uint64_t now = identity.clock.NowNanoseconds();
   const std::uint64_t lasts = old->expiresAtNanoseconds - std::min(old->issuedAtNanoseconds, old->expiresAtNanoseconds);
+  const std::uint64_t expiresAtNanoseconds = lasts > UINT64_MAX - now ? UINT64_MAX : now + lasts;
   auto item = Encoding::WriteWorkingKeyCertificate({.device = self,
                                                     .position = identity.log.LiftsToCite(self),
-                                                    .workingKeys = std::move(working),
+                                                    .workingKeys = working,
                                                     .issuedAtNanoseconds = now,
-                                                    .expiresAtNanoseconds = lasts > UINT64_MAX - now ? UINT64_MAX : now + lasts});
+                                                    .expiresAtNanoseconds = expiresAtNanoseconds});
   if (!item)
   {
     return std::nullopt;
   }
   Encoding::Credential credential{.kind = Encoding::CredentialKind::WorkingKeyCertificate, .item = std::move(*item), .signatures = {}};
   const Crypto::Hash256 name = Encoding::NameOf(credential);
-  Encoding::GroupSignature group{.keyGroup = *deviceGroup, .signatures = {}};
-  for (const Encoding::SigningSecret& secret : _keys.deviceKeys)
-  {
-    const std::unique_ptr<Crypto::SigningKey> key = KeyOf(secret);
-    Encoding::Signature signature{.algorithm = secret.algorithm, .bytes = {}};
-    if (key == nullptr)
-    {
-      return std::nullopt;
-    }
-    signature.bytes.resize(key->SignatureBytes());
-    if (!key->Sign(name, signature.bytes))
-    {
-      return std::nullopt;
-    }
-    group.signatures.push_back(std::move(signature));
-  }
-  auto signatures = Encoding::WriteSignatureRecord({.subject = name, .groups = {std::move(group)}});
-  if (!signatures)
+  credential.signatures = SignWith(_keys.deviceKeys, *deviceGroup, name);
+  if (credential.signatures.empty())
   {
     return std::nullopt;
   }
-  credential.signatures = std::move(*signatures);
+
+  // A device that a person unlocked keeps a standing key, and the one it has is signed by the working key that ends
+  // here. The next is kept with the renewal, so that the device receives when it starts again locked (ADR-144). Where
+  // none can be made the renewal goes on without: the device then receives after it was unlocked.
+  std::optional<std::vector<std::uint8_t>> standing;
+  if (const auto workingGroup = Encoding::NameOf(working); _parts.keepsStandingKey && !identity.isReadOnly && workingGroup)
+  {
+    standing = MakeStandingKeysUnder(_parts.port, {.name = {.device = self, .certificate = name},
+                                                   .workingKeys = working,
+                                                   .deviceKeys = device->signingKeys,
+                                                   .nowNanoseconds = now,
+                                                   .workingExpiresAtNanoseconds = expiresAtNanoseconds,
+                                                   .sign = [&secrets, &workingGroup](const Crypto::Hash256& _subject)
+                                                   { return SignWith(secrets, *workingGroup, _subject); }});
+  }
 
   _keys.certificate = name;
   _keys.workingKeys = std::move(secrets);
@@ -121,7 +149,7 @@ struct Renewal
   {
     return std::nullopt;
   }
-  return Renewal{.keys = std::move(*kept), .credentials = std::move(*credentials)};
+  return Renewal{.keys = std::move(*kept), .credentials = std::move(*credentials), .standing = std::move(standing)};
 }
 
 [[nodiscard]] bool IsDue(const ServingParts& _parts) noexcept
@@ -177,6 +205,12 @@ void RenewWorkingKeyIfLifted(ServingParts& _parts) noexcept
           plan.entries.emplace_back(Encoding::CommitKeptValue{
             .owner = Encoding::KeptValueOwner::Broker, .value = {.name = Encoding::KEPT_DEVICE_KEYS, .bytes = std::move(renewal.keys)}});
           plan.entries.emplace_back(Encoding::CommitCredentials{std::move(renewal.credentials)});
+          if (renewal.standing)
+          {
+            plan.entries.emplace_back(
+              Encoding::CommitKeptValue{.owner = Encoding::KeptValueOwner::Broker,
+                                        .value = {.name = Encoding::KEPT_STANDING_KEYS, .bytes = std::move(*renewal.standing)}});
+          }
           return plan;
         },
         [&_parts](CommitEnd&& _end)

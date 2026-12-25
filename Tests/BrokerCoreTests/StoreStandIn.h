@@ -101,6 +101,7 @@ public:
   /// What another device's store asked is answered so.
   Encoding::SyncServed syncAnswer;
   std::vector<Encoding::ServeSync> syncsServed;
+  bool isSlowToServe = false; // what another device's store asked is answered only once this is false again
   /// The event at this place is dropped once the key events were read from for the first time after this was set.
   std::optional<std::size_t> droppedAfterFirstRead;
   mutable std::size_t keyEventReadCount = 0;

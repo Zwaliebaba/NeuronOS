@@ -214,6 +214,7 @@ private:
     std::array<std::map<Ipc::OutgoingCallId, OnAnswer>, NEIGHBOR_COUNT> made;
     std::optional<Platform::ChannelId> stray;
     bool isStopMade = false;
+    std::vector<Ipc::CallArrived> slow; // what its store has not answered yet (StoreStandIn::isSlowToServe)
   };
   struct Travelling
   {
@@ -328,6 +329,14 @@ private:
       {
         if (const auto* arrived = std::get_if<Ipc::CallArrived>(&*event))
         {
+          const Installation& installation = *m_state.installations[_place];
+          if (const auto request =
+                Encoding::ReadBrokerToStore(neighbor == STORE && installation.store.isSlowToServe ? arrived->record : Bytes{});
+              request && std::holds_alternative<Encoding::ServeSync>(*request))
+          {
+            m_ends[_place].slow.push_back(*arrived);
+            continue;
+          }
           auto answer = Serve(_place, neighbor, arrived->record);
           m_state.isBroken = m_state.isBroken || !answer;
           static_cast<void>(calls.Answer(arrived->call, std::move(answer).value_or(Bytes{})).has_value());
@@ -392,6 +401,11 @@ private:
   void MakeCalls(std::size_t _place) noexcept
   {
     Installation& installation = *m_state.installations[_place];
+    for (const Ipc::CallArrived& late :
+         installation.store.isSlowToServe ? std::vector<Ipc::CallArrived>{} : std::exchange(m_ends[_place].slow, {}))
+    {
+      static_cast<void>(m_ends[_place].links[STORE]->Calls().Answer(late.call, *Serve(_place, STORE, late.record)).has_value());
+    }
     for (RuntimeAsked& asked : installation.runtimeAsked)
     {
       Make(_place, RUNTIME, asked, &Encoding::WriteRuntimeToBroker, &Encoding::ReadRuntimeToBrokerAnswer);

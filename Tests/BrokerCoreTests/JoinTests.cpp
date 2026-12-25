@@ -805,7 +805,11 @@ public:
     const Encoding::SignedRecord suspension = scene.house.Suspension(CENTER, EDGE, scene.house.chains[EDGE].end);
     scene.house.Show(suspension);
     scene.Hear(suspension);
-    Assert::IsFalse(scene.machine.ReachAsStranger(scene.approver));
+    // It is no device to the center: it gets a session only to be told so (ADR-144), and a round of sync is not served.
+    Assert::IsTrue(
+      scene.machine.AskAsStranger(scene.approver, *Encoding::WritePeerRequest(Encoding::PeerSync{10 * SECOND, {5, 6}})).outcome !=
+      Session::RequestOutcome::Answered);
+    Assert::IsTrue(scene.machine.At(scene.approver).store.syncsServed.empty());
 
     scene.Join(scene.approver, scene.Open());
     const Encoding::CodeTyped typed = scene.Type(scene.Code());
@@ -832,7 +836,11 @@ public:
     const Encoding::SignedRecord suspension = scene.house.Suspension(CENTER, EDGE, scene.house.chains[EDGE].end);
     scene.house.Show(suspension);
     scene.Hear(suspension);
-    Assert::IsFalse(scene.machine.ReachAsStranger(scene.approver));
+    // It is no device to the center: it gets a session only to be told so (ADR-144), and a round of sync is not served.
+    Assert::IsTrue(
+      scene.machine.AskAsStranger(scene.approver, *Encoding::WritePeerRequest(Encoding::PeerSync{10 * SECOND, {5, 6}})).outcome !=
+      Session::RequestOutcome::Answered);
+    Assert::IsTrue(scene.machine.At(scene.approver).store.syncsServed.empty());
 
     scene.Join(scene.approver, scene.Open());
     const Encoding::CodeTyped typed = scene.Type(scene.Code());

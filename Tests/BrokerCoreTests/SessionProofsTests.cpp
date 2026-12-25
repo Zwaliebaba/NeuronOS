@@ -200,12 +200,20 @@ public:
     const Encoding::SignedRecord suspension = scene.house.Suspension(CENTER, LAPTOP, {});
     const Encoding::SessionProof old = scene.Proof(LAPTOP);
     scene.books.TakeEvent(suspension);
-    Assert::IsFalse(scene.OwnerIn(old).has_value());
+    // It is no device. When it comes it is one that is told (ADR-144), and nobody dials it as anything.
+    const Bytes oldBytes = *Encoding::WriteSessionProof(old);
+    const Session::PeerName told{.kind = Session::PeerKind::Told, .name = scene.house.devices[LAPTOP].name};
+    Assert::IsTrue(scene.OwnerIn(old) == told);
+    Assert::IsFalse(scene.proofs.OwnerOf(Session::HandshakeRole::Starter, scene.key, oldBytes).has_value());
+    Assert::IsTrue(scene.proofs.StillStands(told, oldBytes));
+    Assert::IsFalse(scene.proofs.StillStands(DeviceNamed(told.name), oldBytes));
+    Assert::IsFalse(scene.proofs.StillStands({.kind = Session::PeerKind::Told, .name = scene.house.devices[EDGE].name}, oldBytes));
     scene.house.Show(suspension);
     const Hash256 lift = scene.house.AddRootEvent(
       Encoding::LiftSuspension{.device = scene.house.devices[LAPTOP].name, .accepted = Encoding::AcceptNothing{}, .reaches = {}});
     scene.books.TakeEvent(scene.house.events.back());
     Assert::IsFalse(scene.OwnerIn(old).has_value(), L"whoever copied the old key got a session back with the lift");
+    Assert::IsFalse(scene.proofs.StillStands(told, oldBytes), L"a device that is suspended no longer is still told");
     // The new certificate names the lift it was made after.
     scene.house.position = {lift};
     scene.house.Certify(scene.house.devices[LAPTOP], WALL_START - HOUR, WALL_START + DAY);
@@ -373,8 +381,12 @@ public:
 
     const Encoding::SignedRecord suspension = scene.house.Suspension(CENTER, LAPTOP, {});
     scene.books.TakeEvent(suspension);
-    Assert::IsFalse(LockedOwnerIn(scene, old).has_value(), L"a suspended device syncs on, locked");
+    // It is one that is told when it comes, and no locked peer: nothing is taken from it.
+    const Session::PeerName told{.kind = Session::PeerKind::Told, .name = laptop.name};
+    Assert::IsTrue(LockedOwnerIn(scene, old) == told, L"a suspended device syncs on, locked");
+    Assert::IsFalse(LockedOwnerIn(scene, old, Session::HandshakeRole::Starter).has_value());
     Assert::IsFalse(scene.proofs.StillStands(locked, oldBytes));
+    Assert::IsTrue(scene.proofs.StillStands(told, oldBytes));
     // After the lift its standing key rests on a working key from before it, and the device waits (ADR-144). It is not
     // the peer that is dialed to be told of the lift either: that is asked of the working key.
     scene.house.Show(suspension);
@@ -394,7 +406,13 @@ public:
 
     scene.house.AddRootEvent(Encoding::RemoveDevice{.device = laptop.name, .cut = {}, .heir = std::nullopt, .keeps = {}});
     scene.books.TakeEvent(scene.house.events.back());
-    Assert::IsFalse(LockedOwnerIn(scene, LockedProofOf(scene.house.devices[LAPTOP], scene.key)).has_value());
+    Assert::IsTrue(LockedOwnerIn(scene, LockedProofOf(scene.house.devices[LAPTOP], scene.key)) == told);
+    Assert::IsFalse(
+      LockedOwnerIn(scene, LockedProofOf(scene.house.devices[LAPTOP], scene.key), Session::HandshakeRole::Starter).has_value());
+    // A standing key that nobody signed is told nothing either.
+    Assert::IsFalse(LockedOwnerIn(scene, LockedProofOf(scene.house.devices[LAPTOP], LockedPartsOf(scene.house.devices[LAPTOP], scene.key),
+                                                       scene.house.devices[LAPTOP].workingKey, TestKey(199)))
+                      .has_value());
   }
 
   TEST_METHOD(ThisDevicesOwnStandingKeyIsNoPeer)
@@ -410,8 +428,13 @@ public:
     scene.house.AddRootEvent(
       Encoding::RemoveDevice{.device = scene.house.devices[LAPTOP].name, .cut = {}, .heir = std::nullopt, .keeps = {}});
     scene.books.TakeEvent(scene.house.events.back());
-    Assert::IsFalse(scene.OwnerOf(LAPTOP).has_value());
-    Assert::IsTrue(scene.OwnerOf(EDGE).has_value());
+    // It is no device. When it comes it is told that it was removed (ADR-144), and nobody dials it.
+    const Session::PeerName told{.kind = Session::PeerKind::Told, .name = scene.house.devices[LAPTOP].name};
+    Assert::IsTrue(scene.OwnerOf(LAPTOP) == told);
+    const Bytes proof = *Encoding::WriteSessionProof(scene.Proof(LAPTOP));
+    Assert::IsFalse(scene.proofs.OwnerOf(Session::HandshakeRole::Starter, scene.key, proof).has_value());
+    Assert::IsFalse(scene.proofs.StillStands(DeviceNamed(told.name), proof));
+    Assert::IsTrue(scene.OwnerOf(EDGE) == DeviceNamed(scene.house.devices[EDGE].name));
   }
 
   TEST_METHOD(OnlyTheDialOfTheIntroductionTakesWhoeverAnswers)

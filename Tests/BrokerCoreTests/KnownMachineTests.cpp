@@ -216,7 +216,8 @@ public:
     // Removed, it does not come back as the machine somebody was told the key of.
     scene.house.AddRootEvent(Encoding::RemoveDevice{.device = laptop.name, .cut = {}, .heir = std::nullopt, .keeps = {}});
     scene.books.TakeEvent(scene.house.events.back());
-    Assert::IsFalse(scene.OwnerIn(scene.DeviceProof(LAPTOP)).has_value());
+    // As a device it is one that is told of its removal when it comes, and nothing else (ADR-144).
+    Assert::IsTrue(scene.OwnerIn(scene.DeviceProof(LAPTOP)) == PeerName{.kind = PeerKind::Told, .name = laptop.name});
     Assert::IsFalse(scene.OwnerIn(asMachine).has_value(), L"a removed device came back as a machine");
     Assert::IsFalse(
       scene.proofs.StillStands({.kind = PeerKind::Machine, .name = laptop.deviceKey.Name()}, *Encoding::WriteSessionProof(asMachine)));
@@ -281,10 +282,10 @@ public:
   {
     using BrokerCore::IsTaken;
     using BrokerCore::Standing;
-    // Where the others were seen (ADR-140) and a home device's locks (ADR-137) are the last: between accepted devices,
-    // and nobody else.
-    const std::vector<Encoding::PeerRequest> ofDevices{Encoding::PeerCall{}, Encoding::PeerSync{}, Encoding::PeerKeyAsk{},
-                                                       Encoding::PeerAddresses{}, Encoding::PeerLocks{}};
+    // Where the others were seen (ADR-140), a home device's locks (ADR-137) and a suspension of the device that is told
+    // (ADR-144) are the last: between accepted devices, and nobody else.
+    const std::vector<Encoding::PeerRequest> ofDevices{Encoding::PeerCall{},      Encoding::PeerSync{},  Encoding::PeerKeyAsk{},
+                                                       Encoding::PeerAddresses{}, Encoding::PeerLocks{}, Encoding::PeerSuspension{}};
     // What a machine that asks to join sends is taken in a pairing alone (Tests/BrokerCoreTests/JoinTests.cpp).
     const std::vector<Encoding::PeerRequest> ofAPairing{Encoding::PairingCommit{}, Encoding::PairingOpen{}, Encoding::PairingFetch{}};
     // Key events that a device hands another are the seventh (Tests/BrokerCoreTests/LiftTests.cpp).

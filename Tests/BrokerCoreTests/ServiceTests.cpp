@@ -492,6 +492,46 @@ public:
     Assert::IsTrue(edge.syncsServed.back().isBelieved);
   }
 
+  // The round of another device is still with the locked device's store when somebody unlocks the device. The answer
+  // comes back to a broker that has ended what asked for it.
+  TEST_METHOD(ReviewAnAnswerThatComesAfterTheUnlockingFindsNobodyWhoIsGone)
+  {
+    const Household house;
+    Machine machine(house, {EDGE, CENTER});
+    StoreStandIn& edge = machine.At(0).store;
+    PutUnderLock(edge, SecretOfTheTest());
+    const auto unlock = [&machine]
+    {
+      const auto answer =
+        machine.Ask(0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest(
+                         {.desk = Encoding::OwnerDesk::Lock, .body = *Encoding::WriteLockRequest(Unlocking(SecretOfTheTest()))})});
+      return Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer)->outcome == Outcome::Done;
+    };
+    machine.Start();
+    Assert::IsTrue(machine.RunUntil([&machine] { return machine.HasSaid("this machine is locked"); }));
+    Assert::IsTrue(unlock());
+    Assert::IsTrue(machine.RunUntil([&edge] { return edge.brokerValues.contains(Encoding::KEPT_STANDING_KEYS); }));
+    machine.CutPower();
+    machine.Start();
+    Assert::IsTrue(machine.RunUntil([&machine] { return machine.HasSaid("It receives from your other devices"); }));
+    // The edge makes its locked session, and then the center asks.
+    Assert::IsTrue(
+      machine.AskAsStore(0, Encoding::CarrySync{.device = house.devices[CENTER].name, .objects = {}, .message = {5}}).outcome ==
+      Outcome::Done);
+    edge.isSlowToServe = true;
+    machine.At(1).storeAsked.emplace_back(
+      StoreAsked{.request = Encoding::CarrySync{.device = house.devices[EDGE].name, .objects = {}, .message = {8}},
+                 .timeLeftNanoseconds = 20 * SECOND});
+    static_cast<void>(machine.RunUntil([] { return false; }, 2 * SECOND));
+    const std::size_t readyCount = machine.SaidCount("The identity broker is ready. ");
+    Assert::IsTrue(unlock());
+    edge.isSlowToServe = false;
+    Assert::IsTrue(machine.RunUntil([&] { return machine.SaidCount("The identity broker is ready. ") > readyCount; }));
+    static_cast<void>(machine.RunUntil([] { return false; }, 5 * SECOND));
+    Assert::AreEqual(std::size_t{1}, edge.syncsServed.size(), L"the round was not with the store at the unlocking");
+    Assert::IsFalse(machine.At(0).exitStatus.has_value());
+  }
+
   // Whoever writes to a locked device's disk writes the standing key too. A locked broker takes one only where the
   // log bears it out, and otherwise stays shut to everybody.
   TEST_METHOD(ALockedDeviceReceivesNothingUnderAStandingKeyThatTheLogDoesNotBearOut)

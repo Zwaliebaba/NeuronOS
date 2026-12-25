@@ -186,7 +186,7 @@ void PeerSessions::TellEndpoint() noexcept
   // The proofs say which of the machines are peers now: one whose keys the log names is a device or nobody.
   const std::vector<Crypto::Hash256> machines = m_proofs.Machines();
   std::vector<Session::PeerName> peers;
-  peers.reserve(2 * m_devices.size() + machines.size() + m_lifted.size() + 2);
+  peers.reserve(2 * m_devices.size() + machines.size() + m_lifted.size() + m_awaitingNews.size() + 2);
   for (const Crypto::Hash256& device : m_devices)
   {
     peers.push_back({.kind = Session::PeerKind::Device, .name = device});
@@ -198,6 +198,13 @@ void PeerSessions::TellEndpoint() noexcept
   for (const Crypto::Hash256& device : m_lifted)
   {
     peers.push_back({.kind = Session::PeerKind::Lifted, .name = device});
+  }
+  for (const Crypto::Hash256& device : m_awaitingNews)
+  {
+    if (m_endedNews != device)
+    {
+      peers.push_back({.kind = Session::PeerKind::Told, .name = device});
+    }
   }
   if (m_proofs.TakesLocked())
   {
@@ -387,6 +394,41 @@ void PeerSessions::DismissReader(const Crypto::Hash256& _machine) noexcept
 bool PeerSessions::IsReaderConnected(const Crypto::Hash256& _machine) const noexcept
 {
   return m_endpoint.HasConnection({.kind = Session::PeerKind::Reader, .name = _machine});
+}
+
+void PeerSessions::SetAwaitingNews(std::span<const Crypto::Hash256> _devices) noexcept
+{
+  if (!std::ranges::equal(m_awaitingNews, _devices))
+  {
+    m_awaitingNews.assign(_devices.begin(), _devices.end());
+    TellEndpoint();
+  }
+}
+
+bool PeerSessions::IsThereForNews(const Crypto::Hash256& _device) const noexcept
+{
+  return m_endpoint.HasConnection({.kind = Session::PeerKind::Told, .name = _device});
+}
+
+bool PeerSessions::TellNews(const Crypto::Hash256& _device, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
+                            OnEnded&& _onEnded) noexcept
+{
+  // Over the session the device made, and to no address this end holds of it: nobody dials such a device.
+  const Session::PeerName peer{.kind = Session::PeerKind::Told, .name = _device};
+  const auto address = m_endpoint.AddressOf(peer);
+  return address && m_endpoint.HasConnection(peer) && Ask(peer, *address, std::move(_request), _deadlineNanoseconds, std::move(_onEnded));
+}
+
+void PeerSessions::EndNews(const Crypto::Hash256& _device) noexcept
+{
+  if (IsThereForNews(_device))
+  {
+    // As a locked device's session is ended: off the list, and on it again at once.
+    m_endedNews = _device;
+    TellEndpoint();
+    m_endedNews.reset();
+    TellEndpoint();
+  }
 }
 
 void PeerSessions::SetLifted(std::span<const Crypto::Hash256> _devices) noexcept

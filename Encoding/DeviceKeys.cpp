@@ -75,6 +75,11 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeSecrets(_archive, _keys.secrets);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NewsLockedFor>& _news) noexcept
+{
+  _archive.List(_news.events, 1, NEWS_LOCKED_FOR_MAX, [&_archive](auto& _event) { DescribeName(_archive, _event); });
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<TimeFloor>& _floor) noexcept
 {
   DescribeTime(_archive, _floor.timeNanoseconds);
@@ -109,6 +114,16 @@ std::expected<std::vector<std::uint8_t>, EncodingFault> WriteStandingKeys(const 
 std::expected<StandingKeys, EncodingFault> ReadStandingKeys(std::span<const std::uint8_t> _bytes) noexcept
 {
   return ReadRecord<StandingKeys>(_bytes, STANDING_KEYS_VERSION, STANDING_KEYS_BYTES_MAX);
+}
+
+std::expected<std::vector<std::uint8_t>, EncodingFault> WriteNewsLockedFor(const NewsLockedFor& _news) noexcept
+{
+  return WriteRecord(_news, NEWS_LOCKED_FOR_VERSION, NEWS_LOCKED_FOR_BYTES_MAX);
+}
+
+std::expected<NewsLockedFor, EncodingFault> ReadNewsLockedFor(std::span<const std::uint8_t> _bytes) noexcept
+{
+  return ReadRecord<NewsLockedFor>(_bytes, NEWS_LOCKED_FOR_VERSION, NEWS_LOCKED_FOR_BYTES_MAX);
 }
 
 std::expected<std::vector<std::uint8_t>, EncodingFault> WriteTimeFloor(const TimeFloor& _floor) noexcept

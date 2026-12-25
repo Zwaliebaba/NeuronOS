@@ -142,6 +142,8 @@ private:
   /// Whether the log lets the device speak with the working key that this certificate names.
   [[nodiscard]] bool IsKeyAccepted(const Encoding::WorkingKeyCertificate& _certificate) const noexcept;
   [[nodiscard]] bool IsLifted(const Crypto::Hash256& _device) const noexcept;
+  /// Whether the device a certificate names is one that is told when it comes (ADR-144): removed or suspended.
+  [[nodiscard]] bool IsToBeTold(const Encoding::WorkingKeyCertificate& _certificate) const noexcept;
   /// Whether the keys signed for the session key, themselves or by way of a working key. Where they did it by a working
   /// key, its certificate is written to `_outCertificate`.
   [[nodiscard]] bool ShowsKey(const Encoding::SessionProof& _proof, const Crypto::Hash256& _machineKeys,
@@ -152,8 +154,9 @@ private:
                                                                             const Crypto::SessionPublicKey& _sessionKey,
                                                                             std::uint64_t _issuedAtNanoseconds) const noexcept;
   /// Whom the proof of a locked device shows (ADR-144): a device the log accepts, under a working key that counts, whose
-  /// standing key signed for the session key. None for anything less, and none at a machine that has no log.
-  [[nodiscard]] std::optional<Session::PeerName> LockedOwnerOf(const Crypto::SessionPublicKey& _sessionKey,
+  /// standing key signed for the session key. None for anything less, and none at a machine that has no log. A device
+  /// that is suspended or removed and dialed here comes out as one that is told.
+  [[nodiscard]] std::optional<Session::PeerName> LockedOwnerOf(Session::HandshakeRole _role, const Crypto::SessionPublicKey& _sessionKey,
                                                                std::span<const std::uint8_t> _proof) const noexcept;
   /// Whether something that was signed for a time counts now.
   [[nodiscard]] bool IsInForce(std::uint64_t _issuedAtNanoseconds, std::uint64_t _expiresAtNanoseconds) const noexcept;

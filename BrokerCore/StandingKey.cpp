@@ -44,18 +44,28 @@ std::optional<std::vector<std::uint8_t>> MakeStandingKeys(Platform::Port& _port,
   {
     return std::nullopt;
   }
-  const std::uint64_t now = _identity.clock.NowNanoseconds();
-  if (now >= working->expiresAtNanoseconds)
+  return MakeStandingKeysUnder(_port, {.name = signer,
+                                       .workingKeys = working->workingKeys,
+                                       .deviceKeys = device->signingKeys,
+                                       .nowNanoseconds = _identity.clock.NowNanoseconds(),
+                                       .workingExpiresAtNanoseconds = working->expiresAtNanoseconds,
+                                       .sign = [&_identity](const Crypto::Hash256& _subject) { return _identity.signer->Sign(_subject); }});
+}
+
+std::optional<std::vector<std::uint8_t>> MakeStandingKeysUnder(Platform::Port& _port, const StandingSigner& _signer) noexcept
+{
+  const std::uint64_t now = _signer.nowNanoseconds;
+  if (now >= _signer.workingExpiresAtNanoseconds)
   {
     return std::nullopt;
   }
   const std::uint64_t expiresAtNanoseconds =
-    std::min(now + std::min(STANDING_CERTIFICATE_NANOSECONDS, UINT64_MAX - now), working->expiresAtNanoseconds);
+    std::min(now + std::min(STANDING_CERTIFICATE_NANOSECONDS, UINT64_MAX - now), _signer.workingExpiresAtNanoseconds);
 
   // One new key for each the working key has, of the same algorithm, from the platform's generator (AGENTS.md R15).
   Encoding::StandingKeys kept;
   Encoding::KeyGroup group;
-  for (const Encoding::PublicKey& before : working->workingKeys.keys)
+  for (const Encoding::PublicKey& before : _signer.workingKeys.keys)
   {
     std::array<std::uint8_t, Crypto::ED25519_SEED_BYTES> seed{};
     if (before.algorithm != ED25519 || !_port.FillRandom(seed))
@@ -70,18 +80,18 @@ std::optional<std::vector<std::uint8_t>> MakeStandingKeys(Platform::Port& _port,
   }
   // A standing key that is one of the device's other keys would let a locked device's proof stand for more than a
   // locked device. A generator that gives the same bytes twice is broken, and nothing is made with it.
-  if (group.keys.empty() || group == working->workingKeys || group == device->signingKeys)
+  if (group.keys.empty() || group == _signer.workingKeys || group == _signer.deviceKeys)
   {
     return std::nullopt;
   }
 
   auto item = Encoding::WriteStandingCertificate(
-    {.signer = signer, .standingKeys = std::move(group), .issuedAtNanoseconds = now, .expiresAtNanoseconds = expiresAtNanoseconds});
+    {.signer = _signer.name, .standingKeys = std::move(group), .issuedAtNanoseconds = now, .expiresAtNanoseconds = expiresAtNanoseconds});
   if (!item)
   {
     return std::nullopt;
   }
-  kept.signatures = _identity.signer->Sign(Crypto::HashOf(Crypto::HashKind::StandingCertificate, *item));
+  kept.signatures = _signer.sign(Crypto::HashOf(Crypto::HashKind::StandingCertificate, *item));
   kept.certificate = std::move(*item);
   if (kept.signatures.empty())
   {

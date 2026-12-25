@@ -54,6 +54,7 @@ struct ServingParts
   std::optional<Encoding::StateHeirs> stated{}; // what the store was told last (StateHeirs)
   bool isRenewingKey = false;                   // a new working key is being made and kept (BrokerCore/KeyRenewal.h)
   bool hasNewKey = false;                       // and it is kept: the broker ends, and starts again under it
+  bool keepsStandingKey = false;                // a person opened this device's lock since the start (ADR-144)
 };
 
 /// How a check's refusal reads to whoever asked: a PCode::Detail where the app is meant, and else a ServiceDetail.

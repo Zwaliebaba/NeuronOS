@@ -6,6 +6,8 @@
     <ClCompile Include="Joining.cpp" />
     <ClCompile Include="KeyLock.cpp" />
     <ClCompile Include="LiftCarrier.cpp" />
+    <ClCompile Include="NewsCarrier.cpp" />
+    <ClCompile Include="OwnNews.cpp" />
     <ClCompile Include="MachineSigner.cpp" />
     <ClCompile Include="Recovering.cpp" />
     <ClCompile Include="Restoring.cpp" />
@@ -65,6 +67,8 @@
     <ClInclude Include="Joining.h" />
     <ClInclude Include="KeyLock.h" />
     <ClInclude Include="LiftCarrier.h" />
+    <ClInclude Include="NewsCarrier.h" />
+    <ClInclude Include="OwnNews.h" />
     <ClInclude Include="MachineSigner.h" />
     <ClInclude Include="PairingDesk.h" />
     <ClInclude Include="Recovering.h" />

@@ -178,6 +178,8 @@
     <ClCompile Include="KeyLog.cpp" />
     <ClCompile Include="KeyRenewal.cpp" />
     <ClCompile Include="LiftCarrier.cpp" />
+    <ClCompile Include="NewsCarrier.cpp" />
+    <ClCompile Include="OwnNews.cpp" />
     <ClCompile Include="LogSyncs.cpp" />
     <ClCompile Include="MachineSigner.cpp" />
     <ClCompile Include="Neighbor.cpp" />
@@ -213,6 +215,8 @@
     <ClInclude Include="Joining.h" />
     <ClInclude Include="KeyLock.h" />
     <ClInclude Include="LiftCarrier.h" />
+    <ClInclude Include="NewsCarrier.h" />
+    <ClInclude Include="OwnNews.h" />
     <ClInclude Include="MachineSigner.h" />
     <ClInclude Include="PairingDesk.h" />
     <ClInclude Include="Recovering.h" />

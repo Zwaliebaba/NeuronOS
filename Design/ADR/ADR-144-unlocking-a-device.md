@@ -471,8 +471,10 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   makes none, and neither does one whose lock opens by itself, which is never locked. A test shows that another
   device takes a session proved with what the store holds. While the device stays unlocked it makes the next one
   when the last is half over, and one that could make none, because it was suspended or only reads a backup, tries
-  again every ten minutes (the review's points 26 and 27). Here the key is software's; in a chip it comes with P36's
-  port.
+  again every ten minutes (the review's points 26 and 27). When a lift makes the device draw a new working key, the
+  next standing key is kept in the same commit, signed by the new working key: the broker starts again after that,
+  locked, and the key it had rests on a working key that counts no more. Here the key is software's; in a chip it
+  comes with P36's port.
 - **A locked device that kept a standing key receives** (`BrokerCore/Broker.h`, `LockedService`). Its broker reads no
   key. It reads the names beside the lock, the standing key, the time floor, the log, the credentials and the chains,
   and judges them as an unlocked broker does. It takes the standing key only where the log bears it out: the
@@ -486,11 +488,35 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   with an item for it is refused. It takes no locked peer itself, tells no addresses, and makes no working key anew.
   When the lock is opened all of that ends, sessions included, and the identity is read from the store again with
   its keys. A test runs two brokers through it, both ways, and one hands the broker forged standing keys.
+  When the lock is opened, the part that served while locked gets no turn any more and its standing secret is wiped,
+  and it stays in memory until the broker ends: the store may still answer what it asked (finding 28).
   **Still to come here**: a call for a locked device is not yet answered with detail 86 to its caller, placement is
-  not told which devices are locked, a root-signed key event can't be handed in at a locked device's desk, a
-  suspended or removed device is not told, and a device that locks does not tell the other end that its session as
-  a device is over (finding 25): the session layer ends a connection without a word, so the other end refuses the
-  locked proof until that connection has been idle for five minutes.
+  not told which devices are locked, and a root-signed key event can't be handed in at a locked device's desk.
+  **Left as it is until after main** (finding 25, with the review's agreement): a device that locks does not tell the
+  other end that its session as a device is over. The session layer ends a connection without a word, so the other
+  end refuses the locked proof until that connection has been idle for five minutes. Nobody gains by those minutes.
+- **A device that is suspended or removed is told when it comes** (`BrokerCore/NewsCarrier.h`). To a device that
+  holds the event, such a device is a peer of a kind of its own, `Told`, when it dials in under its working key or,
+  locked, under its standing key, and only then: nobody dials it. Whatever it asks is neither read nor answered. It
+  is sent the removal with what that rests on, as key events, or the suspensions that count, each with the
+  certificate of the working key that signed it (`PeerSuspension`), after the key events they rest on. Then the
+  session is ended. A device that comes again within a minute is told nothing, then within two, and so on up to an
+  hour. A device that only reads a backup tells nobody. The room for such sessions is their own: eight connections,
+  one for each device.
+- **A device that is told locks once** (`BrokerCore/OwnNews.h`). A removal is a key event and is kept as one. A
+  suspension is shown to the log the broker holds in memory, which checks it as it checks every suspension, and only
+  if it names this device. The store is not handed it: a suspension is an item of its signer's chain and reaches a
+  store with that chain, which nobody sends a suspended device. So a broker that starts again knows of its
+  suspension only once it was told again. A device that a person unlocked then writes the names of the events into
+  kept value 16 (`Encoding::NewsLockedFor`, 64 names, the oldest makes way), and when that is durable its broker ends
+  with status 4, which starts it again locked. Where the list can't be read or kept it locks all the same. News
+  whose name is in the list locks nothing, so the device can be unlocked and stays so. A device whose lock opens by
+  itself has nothing to lock with. It takes nothing of a suspension it is told and goes on as a device that has not
+  heard: what it signs is held by the cut either way, and one that knew and could not lock would only stop working.
+  In this stage that is every device the product makes. A locked device that is told says so and
+  stays locked. Tests run each of these with two brokers. **Not yet**: the runtime, the instances and the screen do
+  not end with the broker, which is the launcher's step, and the lock page does not say that the device was
+  suspended or removed, or offer to destroy the keys of a removed one.
 - **A store whose keys lie open is left as it was found**: its broker has no lock and writes its keys back open. That
   is the store of a unit test. The fixture tool writes lock records, with a stand-in's lock. This way in has to go
   before a real identity is made.
@@ -499,9 +525,10 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
 
 ## What P61 takes from the lists
 
-Package P61. Broker kept value 15 (the standing key and its certificates), `PeerKind` 8 (`Locked`), `HashKind` 62 to
-64 (the standing certificate, a locked session's certificate, what a security key is asked for a lock), `ServiceDetail`
-86 to 88, desk 8, `RuntimeToBroker` 13 (lock now). `DeviceKeys` becomes version 3.
+Package P61. Broker kept values 15 (the standing key and its certificates) and 16 (the news a device has locked
+for), `PeerKind` 8 (`Locked`) and 9 (`Told`), the peer request `PeerSuspension` with its answer, at the end of both
+lists, `HashKind` 62 to 64 (the standing certificate, a locked session's certificate, what a security key is asked for
+a lock), `ServiceDetail` 86 to 88, desk 8, `RuntimeToBroker` 13 (lock now). `DeviceKeys` becomes version 3.
 
 P36 keeps the port's rows: a key in the chip with an authorization, a lock key, the agreement, and asking a security
 key. P61 keeps the lock record, the states, the `Locked` peer and the lock page.
