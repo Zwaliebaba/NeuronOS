@@ -772,8 +772,8 @@ def root_key_records():
   progress = lambda stage, rest: VERSION + u8(1) + u64(0x77) + u8(stage) + rest
   nothing_made = optional(None) + u8(0) + u8(0) + optional(None) + sized(b"")
   credential = lambda fill: sized(bytes([fill]) * 16) + sized(bytes([fill + 1]) * 97)
-  new = credential(0x41) + optional(credential(0x43)) + optional(credential(0x45)) + u8(1)
-  learned = credential(0x47) + optional(None) + optional(None) + u8(0)
+  new = credential(0x41) + optional(credential(0x43)) + optional(credential(0x45))
+  learned = credential(0x47) + optional(None) + optional(None)
   return [
     ("AskMakeRootKey", "RootKeyRequest", VERSION + u8(1) + u64(0x77) + u8(1)),
     ("AskSignWithRootKey", "RootKeyRequest", VERSION + u8(2) + u64(0x77) + group_name(ROOT_ONE) + u8(3) + sized(b"\x58\x59")),

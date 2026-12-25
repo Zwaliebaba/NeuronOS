@@ -162,7 +162,8 @@ public:
       {
         Assert::IsTrue(question.credentials == std::vector{NewCredential(purpose)});
       }
-      Assert::IsTrue(scene.steps.back() == RootKeyStep{.isSwap = false, .rootKey = std::nullopt, .step = index + 1, .stepCount = 6});
+      Assert::IsTrue(scene.steps.back() ==
+                     RootKeyStep{.isSwap = false, .rootKey = std::nullopt, .step = index + 1, .stepCount = 6, .mayLeaveEntry = true});
       std::array<std::uint8_t, Encoding::SECURITY_KEY_ASK_BYTES> bytes{};
       Assert::IsTrue(BrokerCore::WriteAsk(question, bytes));
       scene.AnswerWell();
@@ -183,11 +184,13 @@ public:
     // By itself, with the PIN, and by its name to the person. The one that counts no more may be lost, and isn't asked.
     Assert::IsTrue(scene.questions[0].kind == SecurityKeyAskKind::Sign && scene.questions[0].isPinRequired);
     Assert::IsTrue(scene.questions[0].credentials == std::vector{Known(2, false).signing});
-    Assert::IsTrue(scene.steps[0] == RootKeyStep{.isSwap = false, .rootKey = Known(2).name, .step = 1, .stepCount = 7});
+    Assert::IsTrue(scene.steps[0] ==
+                   RootKeyStep{.isSwap = false, .rootKey = Known(2).name, .step = 1, .stepCount = 7, .mayLeaveEntry = false});
     scene.maker.GoOn(); // nothing was asked for that
     scene.AnswerWell();
     Assert::IsTrue(scene.learned == std::vector{std::pair{Known(2).name, SaidBytes(16, 0x77)}});
-    Assert::IsTrue(scene.steps[1] == RootKeyStep{.isSwap = true, .rootKey = std::nullopt, .step = 2, .stepCount = 7});
+    Assert::IsTrue(scene.steps[1] ==
+                   RootKeyStep{.isSwap = true, .rootKey = std::nullopt, .step = 2, .stepCount = 7, .mayLeaveEntry = false});
     Assert::AreEqual<std::size_t>(1, scene.questions.size());
     scene.maker.GoOn();
     // The ID that was learned keeps that key from becoming the new one.

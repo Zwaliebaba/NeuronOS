@@ -44,7 +44,7 @@ private:
   /// The last link of a removed device's chain, at or below the cut, up to which this device's store holds every item
   /// (ADR-077). None when the store did not say.
   void FindHeirStart(const Crypto::Hash256& _removedDevice, const Encoding::ItemLink& _cut, OnHeirStart&& _onStart) noexcept;
-  void PrepareWith(const Crypto::Hash256& _rootKey, Encoding::KeyEventBody&& _body, const OnAnswer& _onAnswer) const noexcept;
+  void PrepareWith(const Crypto::Hash256& _rootKey, Encoding::KeyEventBody&& _body, const OnAnswer& _onAnswer) noexcept;
   void Submit(Encoding::AskSubmit&& _asked, OnAnswer&& _onAnswer) noexcept;
   void Suspend(const Encoding::AskSuspend& _asked, OnAnswer&& _onAnswer) noexcept;
   void ListDevices(const OnAnswer& _onAnswer) const noexcept;

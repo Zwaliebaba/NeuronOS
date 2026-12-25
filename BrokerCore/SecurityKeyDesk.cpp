@@ -1,0 +1,496 @@
+// BrokerCore/SecurityKeyDesk.cpp
+#include "pch.h"
+
+#include "BrokerCore/SecurityKeyDesk.h"
+
+#include "BrokerCore/PreparedRecords.h"
+#include "BrokerCore/ServingParts.h"
+#include "Crypto/SecurityKeySignature.h"
+#include "Crypto/Signature.h"
+
+#include <algorithm>
+#include <utility>
+#include <variant>
+
+namespace Neuron::BrokerCore
+{
+namespace
+{
+
+using Encoding::RootKeyStage;
+using Encoding::RootKeyTrouble;
+using PCode::Outcome;
+
+constexpr auto SECURITY_KEY_ALGORITHM = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::SecurityKeyP256);
+
+[[nodiscard]] bool IsSecurityKey(const Encoding::KeyGroup& _keys) noexcept
+{
+  return _keys.keys.size() == 1 && _keys.keys[0].algorithm == SECURITY_KEY_ALGORITHM &&
+         _keys.keys[0].bytes.size() == Crypto::SECURITY_KEY_PUBLIC_KEY_BYTES;
+}
+
+/// The group's one public key as a credential, whose ID isn't known.
+[[nodiscard]] SecurityKeyCredential WithoutId(const Encoding::KeyGroup& _securityKey) noexcept
+{
+  SecurityKeyCredential credential;
+  std::ranges::copy(_securityKey.keys[0].bytes, credential.publicKey.begin());
+  return credential;
+}
+
+[[nodiscard]] SecurityKeyCredential FromKept(const Encoding::KeptCredential& _kept) noexcept
+{
+  SecurityKeyCredential credential{.id = _kept.id, .publicKey = {}};
+  std::ranges::copy(_kept.publicKey, credential.publicKey.begin()); // whose size the reader checked
+  return credential;
+}
+
+[[nodiscard]] std::optional<SecurityKeyCredential> FromKept(const std::optional<Encoding::KeptCredential>& _kept) noexcept
+{
+  return _kept ? std::optional(FromKept(*_kept)) : std::nullopt;
+}
+
+[[nodiscard]] Encoding::KeptCredential ToKept(const SecurityKeyCredential& _credential) noexcept
+{
+  return {.id = _credential.id, .publicKey = {_credential.publicKey.begin(), _credential.publicKey.end()}};
+}
+
+[[nodiscard]] bool IsOf(const Encoding::KeptRootKey& _kept, const Encoding::KeyGroup& _rootKey) noexcept
+{
+  return IsSecurityKey(_rootKey) && _kept.signing.publicKey == _rootKey.keys[0].bytes;
+}
+
+[[nodiscard]] Crypto::Hash256 NameOfGroup(const Encoding::KeyGroup& _keys) noexcept
+{
+  return Encoding::NameOf(_keys).value_or(Crypto::Hash256{});
+}
+
+[[nodiscard]] RootKeyTrouble TroubleOf(SecurityKeyFault _fault) noexcept
+{
+  switch (_fault)
+  {
+  case SecurityKeyFault::GivenUp:
+    return RootKeyTrouble::NotAnswered;
+  case SecurityKeyFault::AlreadyHeld:
+    return RootKeyTrouble::AlreadyYours;
+  case SecurityKeyFault::NotASecurityKey:
+    return RootKeyTrouble::NotUsable;
+  case SecurityKeyFault::WindowsTooOld:
+    return RootKeyTrouble::WindowsTooOld;
+  case SecurityKeyFault::Refused:
+    return RootKeyTrouble::Refused;
+  case SecurityKeyFault::NotAnAnswer:
+    return RootKeyTrouble::NotRight;
+  case SecurityKeyFault::NoScreen:
+    return RootKeyTrouble::NoScreen;
+  case SecurityKeyFault::TooSoon:
+    return RootKeyTrouble::TooSoon;
+  case SecurityKeyFault::NotAsked:
+    break;
+  case SecurityKeyFault::KeyFull:
+    return RootKeyTrouble::KeyFull;
+  }
+  return RootKeyTrouble::NotAsked;
+}
+
+[[nodiscard]] Encoding::OwnerAnswer Refused(Outcome _outcome, std::uint32_t _detail) noexcept
+{
+  return {.outcome = _outcome, .detail = _detail, .body = {}};
+}
+
+[[nodiscard]] Encoding::OwnerAnswer Done(const Encoding::RootKeyResult& _result) noexcept
+{
+  auto body = Encoding::WriteRootKeyResult(_result);
+  return body ? Encoding::OwnerAnswer{.outcome = Outcome::Done, .detail = 0, .body = std::move(*body)}
+              : Refused(Outcome::NeedsChecking, DetailOf(PCode::Detail::ResultTooLarge));
+}
+
+} // namespace
+
+SecurityKeyDesk::SecurityKeyDesk(Platform::Port& _port, SecurityKeyAsker& _asker, Host&& _host) noexcept
+  : m_asker(_asker),
+    m_host(std::move(_host)),
+    m_maker(_port, {.ask = [this](SecurityKeyQuestion&& _question, SecurityKeyAsker::OnResult&& _onResult)
+                    { return m_asker.Ask(std::move(_question), std::move(_onResult)); },
+                    .giveUp = [this] { m_asker.GiveUp(); },
+                    .onStep = [this](const RootKeyStep& _step) { OnStep(_step); },
+                    .onLearned =
+                      [this](const Crypto::Hash256& _rootKey, const std::vector<std::uint8_t>& _id)
+                    {
+                      for (const RootKey& rootKey : SecurityKeys())
+                      {
+                        if (NameOfGroup(rootKey.keys) == _rootKey)
+                        {
+                          Learn(rootKey.keys, _id);
+                        }
+                      }
+                    },
+                    .onEnd = [this](RootKeyMaker::Result&& _result) { OnMade(std::move(_result)); }})
+{
+}
+
+SecurityKeyDesk::~SecurityKeyDesk()
+{
+  EndWhatIsUnderWay(); // what the asker holds of this desk ends with it
+}
+
+void SecurityKeyDesk::Start() noexcept
+{
+  if (!m_host.read)
+  {
+    m_isRead = true;
+    return;
+  }
+  m_host.read(
+    [this, alive = std::weak_ptr<bool>(m_alive)](std::optional<std::vector<std::uint8_t>>&& _bytes)
+    {
+      if (alive.expired())
+      {
+        return;
+      }
+      // A book that doesn't read is none. Every root key still signs, after its PIN.
+      if (auto book =
+            _bytes ? Encoding::ReadRootKeyBook(*_bytes)
+                   : std::expected<Encoding::RootKeyBook, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated)))
+      {
+        m_book = std::move(*book);
+      }
+      m_isRead = true;
+    });
+}
+
+void SecurityKeyDesk::Serve(std::span<const std::uint8_t> _body, const OnAnswer& _onAnswer) noexcept
+{
+  const auto request = Encoding::ReadRootKeyRequest(_body);
+  if (!request)
+  {
+    _onAnswer(request.error() == Encoding::EncodingFault::UnsupportedVersion
+                ? Refused(Outcome::UnsupportedVersion, 0)
+                : Refused(Outcome::Rejected, DetailOf(PCode::Detail::BadValue)));
+    return;
+  }
+  if (std::holds_alternative<Encoding::AskRootKeysHere>(*request))
+  {
+    Encoding::RootKeysHere here;
+    for (const RootKey& rootKey : SecurityKeys())
+    {
+      if (rootKey.isStanding && here.rootKeys.size() < Encoding::ROOT_KEYS_HERE_MAX)
+      {
+        here.rootKeys.push_back(NameOfGroup(rootKey.keys));
+      }
+    }
+    std::ranges::sort(here.rootKeys);
+    _onAnswer(Done(here));
+    return;
+  }
+  if (const auto* const goOn = std::get_if<Encoding::AskGoOnWithRootKey>(&*request))
+  {
+    if (ProgressOf(goOn->number).stage == RootKeyStage::SwapKeys)
+    {
+      m_maker.GoOn();
+    }
+    _onAnswer(Done(ProgressOf(goOn->number)));
+    return;
+  }
+  if (const auto* const givenUp = std::get_if<Encoding::AskGiveUpRootKey>(&*request))
+  {
+    if (m_progress && m_progress->number == givenUp->number)
+    {
+      EndWhatIsUnderWay();
+    }
+    _onAnswer(Done(ProgressOf(givenUp->number)));
+    return;
+  }
+  if (const auto* const asked = std::get_if<Encoding::AskRootKeyProgress>(&*request))
+  {
+    _onAnswer(Done(ProgressOf(asked->number)));
+    return;
+  }
+
+  if (!m_isRead)
+  {
+    _onAnswer(Refused(Outcome::Busy, 0));
+    return;
+  }
+  // The same number again changes nothing, whatever came of it.
+  if (const auto* const make = std::get_if<Encoding::AskMakeRootKey>(&*request))
+  {
+    if (!m_host.keep)
+    {
+      _onAnswer(Refused(Outcome::Rejected, DetailOf(Encoding::ServiceDetail::NoIdentity)));
+      return;
+    }
+    if (ProgressOf(make->number).stage == RootKeyStage::Nothing)
+    {
+      Make(*make);
+    }
+    _onAnswer(Done(ProgressOf(make->number)));
+  }
+  else if (const auto* const sign = std::get_if<Encoding::AskSignWithRootKey>(&*request))
+  {
+    if (ProgressOf(sign->number).stage == RootKeyStage::Nothing)
+    {
+      Sign(*sign);
+    }
+    _onAnswer(Done(ProgressOf(sign->number)));
+  }
+}
+
+bool SecurityKeyDesk::IsMadeHere(const Encoding::KeyGroup& _rootKey) const noexcept
+{
+  const Encoding::KeptRootKey* const kept = FindKept(_rootKey);
+  return kept != nullptr && kept->recovery && kept->unlocking &&
+         std::ranges::none_of(SecurityKeys(), [&_rootKey](const RootKey& _known) { return _known.keys == _rootKey; });
+}
+
+std::vector<SecurityKeyDesk::RootKey> SecurityKeyDesk::SecurityKeys() const noexcept
+{
+  std::vector<RootKey> found = m_host.rootKeys();
+  std::erase_if(found, [](const RootKey& _rootKey) { return !IsSecurityKey(_rootKey.keys); });
+  return found;
+}
+
+// ── One at a time ──
+
+void SecurityKeyDesk::Begin(std::uint64_t _number) noexcept
+{
+  EndWhatIsUnderWay();
+  m_progress = Progress{.number = _number, .stage = RootKeyStage::Touch, .rootKey = {}, .step = 1, .stepCount = 1};
+}
+
+void SecurityKeyDesk::EndWhatIsUnderWay() noexcept
+{
+  // Forgotten first, so that nothing is said of what ends now.
+  m_progress.reset();
+  if (std::exchange(m_isSigning, false))
+  {
+    m_asker.GiveUp();
+  }
+  m_maker.GiveUp();
+}
+
+void SecurityKeyDesk::Make(const Encoding::AskMakeRootKey& _asked) noexcept
+{
+  Begin(_asked.number);
+  if (!m_host.areSecurityKeysAccepted())
+  {
+    Fail(RootKeyTrouble::NotAccepted);
+    return;
+  }
+  std::vector<KnownRootKey> known;
+  for (const RootKey& rootKey : SecurityKeys())
+  {
+    const Encoding::KeptRootKey* const kept = FindKept(rootKey.keys);
+    known.push_back({.name = NameOfGroup(rootKey.keys),
+                     .isStanding = rootKey.isStanding,
+                     .signing = kept != nullptr ? FromKept(kept->signing) : WithoutId(rootKey.keys),
+                     .recovery = kept != nullptr ? FromKept(kept->recovery) : std::nullopt,
+                     .unlocking = kept != nullptr ? FromKept(kept->unlocking) : std::nullopt});
+  }
+  if (!m_maker.Make(std::move(known), _asked.isUnsureAllowed))
+  {
+    Fail(RootKeyTrouble::NotAsked);
+  }
+}
+
+void SecurityKeyDesk::Sign(const Encoding::AskSignWithRootKey& _asked) noexcept
+{
+  Begin(_asked.number);
+  const std::vector<RootKey> rootKeys = SecurityKeys();
+  const auto found = std::ranges::find_if(rootKeys, [&_asked](const RootKey& _rootKey)
+                                          { return _rootKey.isStanding && NameOfGroup(_rootKey.keys) == _asked.rootKey; });
+  if (found == rootKeys.end() || !m_host.isPrepared(_asked.kind, _asked.rootKey, _asked.record))
+  {
+    Fail(RootKeyTrouble::NotPrepared);
+    return;
+  }
+  const Encoding::KeptRootKey* const kept = FindKept(found->keys);
+  const Crypto::Hash256 subject = NameToSign(_asked.kind, _asked.record);
+  std::vector<Encoding::KeyGroup> asked{found->keys};
+  // Everything but an approval takes the PIN (ADR-041).
+  SecurityKeyQuestion question =
+    AskToSign(kept != nullptr ? FromKept(kept->signing) : WithoutId(found->keys), subject, _asked.kind != Encoding::RootKeySigns::Approval);
+  // Whoever lost everything holds one of the root keys and can't say which, and any of them may permit the reading. No ID is
+  // known then, so the one that the signature fits is taken.
+  const bool isForAny = _asked.kind == Encoding::RootKeySigns::BackupPermit && kept == nullptr;
+  if (isForAny)
+  {
+    for (const RootKey& rootKey : rootKeys)
+    {
+      if (rootKey.isStanding && rootKey.keys != found->keys && FindKept(rootKey.keys) == nullptr)
+      {
+        question.credentials.push_back(WithoutId(rootKey.keys));
+        asked.push_back(rootKey.keys);
+      }
+    }
+  }
+  m_isSigning = m_asker.Ask(std::move(question), [this, asked = std::move(asked), subject, hasNoId = kept == nullptr](
+                                                   SecurityKeyResult&& _result) { OnSigned(asked, subject, hasNoId, std::move(_result)); });
+  if (!m_isSigning)
+  {
+    Fail(RootKeyTrouble::NotAsked);
+    return;
+  }
+  m_progress = Progress{.number = _asked.number,
+                        .stage = RootKeyStage::Touch,
+                        .rootKey = isForAny ? std::nullopt : std::optional(_asked.rootKey),
+                        .step = 1,
+                        .stepCount = 1};
+}
+
+void SecurityKeyDesk::OnStep(const RootKeyStep& _step) noexcept
+{
+  if (m_progress)
+  {
+    m_progress->stage = _step.isSwap ? RootKeyStage::SwapKeys : RootKeyStage::Touch;
+    m_progress->rootKey = _step.rootKey;
+    m_progress->step = _step.step;
+    m_progress->stepCount = _step.stepCount;
+    m_progress->mayLeaveEntry = _step.mayLeaveEntry;
+  }
+}
+
+void SecurityKeyDesk::OnMade(RootKeyMaker::Result&& _result) noexcept
+{
+  if (!m_progress)
+  {
+    return;
+  }
+  if (!_result)
+  {
+    Fail(TroubleOf(_result.error().fault), _result.error().isOtherUnknown, _result.error().mayLeaveEntry);
+    return;
+  }
+  const std::uint64_t number = m_progress->number;
+  // Kept first, and told then: whoever is told may have it added to the log at once.
+  Encoding::KeyGroup made = GroupOf(_result->signing);
+  PutKept({.signing = ToKept(_result->signing), .recovery = ToKept(_result->recovery), .unlocking = ToKept(_result->unlocking)});
+  KeepBook(
+    [this, made = std::move(made), number](bool _isKept)
+    {
+      if (!m_progress || m_progress->number != number)
+      {
+        return;
+      }
+      if (!_isKept)
+      {
+        std::erase_if(m_book.keys, [&made](const Encoding::KeptRootKey& _kept) { return IsOf(_kept, made); });
+        Fail(RootKeyTrouble::NotKept, false, true);
+        return;
+      }
+      m_progress = Progress{.number = number, .stage = RootKeyStage::Done, .made = made};
+    });
+}
+
+void SecurityKeyDesk::OnSigned(const std::vector<Encoding::KeyGroup>& _asked, const Crypto::Hash256& _subject, bool _hasNoId,
+                               SecurityKeyResult&& _result) noexcept
+{
+  m_isSigning = false;
+  if (!m_progress)
+  {
+    return;
+  }
+  const std::uint64_t number = m_progress->number;
+  auto* const answered = _result ? std::get_if<SignedBySecurityKey>(&*_result) : nullptr;
+  if (answered == nullptr)
+  {
+    // Without an ID any security key that holds a root key may answer, also one of somebody else's or one that was replaced.
+    const bool isOther = !_result && _result.error() == SecurityKeyFault::NotAnAnswer && _hasNoId;
+    Fail(isOther ? RootKeyTrouble::OtherKey : _result ? RootKeyTrouble::NotRight : TroubleOf(_result.error()));
+    return;
+  }
+  const Encoding::KeyGroup& keys = _asked[answered->credential];
+  if (!answered->id.empty())
+  {
+    Learn(keys, answered->id);
+  }
+  auto signatures = Encoding::WriteSignatureRecord(
+    {.subject = _subject,
+     .groups = {
+       {.keyGroup = NameOfGroup(keys), .signatures = {{.algorithm = SECURITY_KEY_ALGORITHM, .bytes = std::move(answered->signature)}}}}});
+  if (!signatures)
+  {
+    Fail(RootKeyTrouble::NotRight);
+    return;
+  }
+  m_progress = Progress{.number = number, .stage = RootKeyStage::Done, .signatures = std::move(*signatures)};
+}
+
+void SecurityKeyDesk::Fail(RootKeyTrouble _trouble, bool _isOtherUnknown, bool _mayLeaveEntry) noexcept
+{
+  if (m_progress)
+  {
+    m_progress = Progress{.number = m_progress->number,
+                          .stage = RootKeyStage::Failed,
+                          .trouble = _trouble,
+                          .isOtherUnknown = _isOtherUnknown,
+                          .mayLeaveEntry = _mayLeaveEntry};
+  }
+}
+
+SecurityKeyDesk::Progress SecurityKeyDesk::ProgressOf(std::uint64_t _number) const noexcept
+{
+  return m_progress && m_progress->number == _number ? *m_progress : Progress{.number = _number};
+}
+
+// ── The book ──
+
+const Encoding::KeptRootKey* SecurityKeyDesk::FindKept(const Encoding::KeyGroup& _rootKey) const noexcept
+{
+  const auto found = std::ranges::find_if(m_book.keys, [&_rootKey](const Encoding::KeptRootKey& _kept) { return IsOf(_kept, _rootKey); });
+  return found == m_book.keys.end() ? nullptr : &*found;
+}
+
+void SecurityKeyDesk::Learn(const Encoding::KeyGroup& _rootKey, const std::vector<std::uint8_t>& _id) noexcept
+{
+  // A machine without an identity knows its root keys from storage nodes alone, and keeps nothing on their word.
+  if (!m_host.keep || FindKept(_rootKey) != nullptr)
+  {
+    return;
+  }
+  PutKept({.signing = {.id = _id, .publicKey = _rootKey.keys[0].bytes}});
+  KeepBook([](bool) {}); // where the store didn't, it is learned again
+}
+
+void SecurityKeyDesk::PutKept(Encoding::KeptRootKey&& _rootKey) noexcept
+{
+  std::vector<Encoding::KeptRootKey>& keys = m_book.keys;
+  std::erase_if(keys, [&_rootKey](const Encoding::KeptRootKey& _kept) { return _kept.signing.publicKey == _rootKey.signing.publicKey; });
+  keys.push_back(std::move(_rootKey));
+
+  const std::vector<RootKey> named = SecurityKeys();
+  const auto placeOf = [&named](const Encoding::KeptRootKey& _kept)
+  { return std::ranges::find_if(named, [&_kept](const RootKey& _known) { return IsOf(_kept, _known.keys); }); };
+  const auto isUnused = [&](const Encoding::KeptRootKey& _kept) { return placeOf(_kept) == named.end(); };
+  const auto isStanding = [&](const Encoding::KeptRootKey& _kept) { return !isUnused(_kept) && placeOf(_kept)->isStanding; };
+  if (std::ranges::count_if(keys, isUnused) > static_cast<std::ptrdiff_t>(UNUSED_ROOT_KEYS_MAX))
+  {
+    keys.erase(std::ranges::find_if(keys, isUnused));
+  }
+  if (keys.size() > Encoding::ROOT_KEY_BOOK_KEYS_MAX)
+  {
+    // At most eight stand and four are unused, so there is one that was replaced. The oldest goes first.
+    const auto replaced =
+      std::ranges::find_if(keys, [&](const Encoding::KeptRootKey& _kept) { return !isUnused(_kept) && !isStanding(_kept); });
+    keys.erase(replaced != keys.end() ? replaced : keys.begin());
+  }
+}
+
+void SecurityKeyDesk::KeepBook(std::function<void(bool)>&& _onKept) noexcept
+{
+  auto bytes = Encoding::WriteRootKeyBook(m_book);
+  if (!bytes)
+  {
+    _onKept(false);
+    return;
+  }
+  m_host.keep(std::move(*bytes),
+              [alive = std::weak_ptr<bool>(m_alive), onKept = std::move(_onKept)](bool _isKept)
+              {
+                if (!alive.expired())
+                {
+                  onKept(_isKept);
+                }
+              });
+}
+
+} // namespace Neuron::BrokerCore

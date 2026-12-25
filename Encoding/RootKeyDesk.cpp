@@ -20,7 +20,7 @@ template <> struct LastNumber<RootKeyStage>
 
 template <> struct LastNumber<RootKeyTrouble>
 {
-  static constexpr RootKeyTrouble VALUE = RootKeyTrouble::NotKept;
+  static constexpr RootKeyTrouble VALUE = RootKeyTrouble::OtherKey;
 };
 
 template <class Archive> void DescribeAskNumber(Archive& _archive, typename Archive::template Field<std::uint64_t>& _number) noexcept
@@ -86,7 +86,10 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                               : _progress.step == 0 && _progress.stepCount == 0,
                    EncodingFault::Contradiction);
   _archive.Require(hasFailed == _progress.trouble.has_value(), EncodingFault::Contradiction);
-  _archive.Require(hasFailed || (!_progress.isOtherUnknown && !_progress.mayLeaveEntry), EncodingFault::Contradiction);
+  _archive.Require(hasFailed || !_progress.isOtherUnknown, EncodingFault::Contradiction);
+  // A root key that is asked is one already, and nothing is left on it.
+  _archive.Require(hasFailed || !_progress.mayLeaveEntry || (_progress.stage == RootKeyStage::Touch && !_progress.rootKey),
+                   EncodingFault::Contradiction);
   // One of the two with Done, and neither before it.
   _archive.Require(isDone ? _progress.made.has_value() == _progress.signatures.empty() : !_progress.made && _progress.signatures.empty(),
                    EncodingFault::Contradiction);
@@ -116,9 +119,6 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                   Describe(_archive, _key.signing);
                   _archive.Optional(_key.recovery, [&_archive](auto& _credential) { Describe(_archive, _credential); });
                   _archive.Optional(_key.unlocking, [&_archive](auto& _credential) { Describe(_archive, _credential); });
-                  _archive.Flag(_key.isNew);
-                  // One that was made here has all three.
-                  _archive.Require(!_key.isNew || (_key.recovery && _key.unlocking), EncodingFault::Contradiction);
                 });
 }
 

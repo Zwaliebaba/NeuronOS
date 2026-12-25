@@ -114,7 +114,9 @@ enum class RootKeyTrouble : std::uint8_t
   NotAsked,    // this machine couldn't ask
   KeyFull,     // the security key has no room for another credential
   NotPrepared, // the record isn't one that this broker prepared for that root key: nothing was asked
-  NotKept      // the store didn't keep which credentials the new key has, so it can't be used
+  NotKept,     // the store didn't keep which credentials the new key has, so it can't be used
+  NotAccepted, // this identity's log doesn't accept what security keys sign with, so nothing was asked
+  OtherKey     // the security key that answered is none of those that were asked
 };
 
 /// How one of them stands.
@@ -129,7 +131,8 @@ struct RootKeyProgress
   /// One of your root keys whose credential this device doesn't know wasn't there to say which it is. So nobody can tell
   /// whether a new key is that same one.
   bool isOtherUnknown = false;
-  /// A credential may have been left on the security key. The person may delete an entry of today.
+  /// A credential may have been left on the security key, or would be by giving up now. The person may delete an entry of
+  /// today. With Failed and Touch alone.
   bool mayLeaveEntry = false;
   std::optional<KeyGroup> made{};         // with Done after AskMakeRootKey: the new root key, which nothing of yours knows yet
   std::vector<std::uint8_t> signatures{}; // with Done after AskSignWithRootKey: a SignatureRecord. Empty otherwise
@@ -174,10 +177,9 @@ struct KeptCredential
 struct KeptRootKey
 {
   KeptCredential signing; // its public half names the root key
+  // What it gives secrets with. A root key that was made here has both.
   std::optional<KeptCredential> recovery{};
   std::optional<KeptCredential> unlocking{};
-  /// This broker made it, and the key log hasn't named it so far.
-  bool isNew = false;
 
   bool operator==(const KeptRootKey&) const = default;
 };

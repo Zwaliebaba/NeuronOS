@@ -194,7 +194,11 @@ void RootKeyMaker::AskStep() noexcept
     End(SecurityKeyFault::NotAsked);
     return;
   }
-  RootKeyStep step{.isSwap = false, .rootKey = std::nullopt, .step = m_making.step, .stepCount = m_making.stepCount};
+  RootKeyStep step{.isSwap = false,
+                   .rootKey = std::nullopt,
+                   .step = m_making.step,
+                   .stepCount = m_making.stepCount,
+                   .mayLeaveEntry = MakingStep(m_making) != 0};
   if (MakingStep(m_making) == 0)
   {
     step.rootKey = m_making.known[m_making.unknown[m_making.step - 1]].name;
@@ -231,7 +235,8 @@ void RootKeyMaker::OnResult(SecurityKeyResult&& _result) noexcept
   if (wasKnown && MakingStep(m_making) != 0)
   {
     m_making.isSwapping = true;
-    m_host.onStep({.isSwap = true, .rootKey = std::nullopt, .step = m_making.step, .stepCount = m_making.stepCount});
+    m_host.onStep(
+      {.isSwap = true, .rootKey = std::nullopt, .step = m_making.step, .stepCount = m_making.stepCount, .mayLeaveEntry = false});
     return;
   }
   AskStep();

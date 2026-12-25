@@ -788,6 +788,11 @@ const Encoding::KeyGroup* KeyLog::FindRootKey(const Crypto::Hash256& _group) con
   return found == m_rootKeys.end() ? nullptr : &found->second;
 }
 
+const std::map<Crypto::Hash256, Encoding::KeyGroup>& KeyLog::KnownRootKeys() const noexcept
+{
+  return m_rootKeys;
+}
+
 const Encoding::AddDevice* KeyLog::FindDevice(const Crypto::Hash256& _device) const noexcept
 {
   const auto found = m_events.find(_device);

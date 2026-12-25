@@ -18,10 +18,16 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <optional>
 #include <span>
+#include <vector>
 
 namespace Neuron::BrokerCore
 {
+
+/// Reads one of the broker's kept values. None where there is none, or where the store did not say.
+void ReadKept(Neighbor& _store, const Crypto::Hash256& _name,
+              std::function<void(std::optional<std::vector<std::uint8_t>>&&)>&& _onRead) noexcept;
 
 class OwnerDoor
 {
@@ -39,6 +45,8 @@ public:
   void SetTasksDesk(Desk&& _desk) noexcept;
   /// The desk for pairing by a code (BrokerCore/PairingDesk.h), set the same way.
   void SetPairingDesk(Desk&& _desk) noexcept;
+  /// The desk for root keys on security keys (BrokerCore/SecurityKeyDesk.h), set the same way.
+  void SetRootKeysDesk(Desk&& _desk) noexcept;
   /// The desk for storage nodes and the backup (BrokerCore/BackupDesk.h), set the same way.
   void SetBackupDesk(Desk&& _desk) noexcept;
 
@@ -60,6 +68,7 @@ private:
   Desk m_tasks;
   Desk m_pairing;
   Desk m_backup;
+  Desk m_rootKeys;
   std::deque<Encoding::NumberedRecord> m_waiting; // of the inbox, not carried out yet
   Encoding::OwnerOutbox m_outbox;
 };

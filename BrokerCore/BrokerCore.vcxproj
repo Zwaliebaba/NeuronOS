@@ -190,6 +190,8 @@
     <ClCompile Include="PairingDesk.cpp" />
     <ClCompile Include="PeerSessions.cpp" />
     <ClCompile Include="Recovering.cpp" />
+    <ClCompile Include="PreparedRecords.cpp" />
+    <ClCompile Include="SecurityKeyDesk.cpp" />
     <ClCompile Include="Restoring.cpp" />
     <ClCompile Include="RootKeyMaker.cpp" />
     <ClCompile Include="RecoveryKey.cpp" />
@@ -216,6 +218,8 @@
     <ClInclude Include="MachineSigner.h" />
     <ClInclude Include="PairingDesk.h" />
     <ClInclude Include="Recovering.h" />
+    <ClInclude Include="PreparedRecords.h" />
+    <ClInclude Include="SecurityKeyDesk.h" />
     <ClInclude Include="Restoring.h" />
     <ClInclude Include="RootKeyMaker.h" />
     <ClInclude Include="RecoveryKey.h" />

@@ -27,6 +27,8 @@
 #include "BrokerCore/Introducing.h"
 #include "BrokerCore/PairingDesk.h"
 #include "BrokerCore/RuntimeQuestions.h"
+#include "BrokerCore/SecurityKeyAsker.h"
+#include "BrokerCore/SecurityKeyDesk.h"
 #include "BrokerCore/ServingParts.h"
 #include "BrokerCore/StoreQuestions.h"
 #include "BrokerCore/TaskDecisions.h"
@@ -104,6 +106,7 @@ private:
   void StartWithoutIdentity() noexcept;
   void BeginJoining(const Encoding::MachineKeys& _keys) noexcept;
   void FailToStart(std::string_view _reason) noexcept;
+  void OpenRootKeysDesk() noexcept;
   void RefuseWithoutIdentity(Neighbor& _neighbor, const Ipc::CallArrived& _call) noexcept;
   void RefuseWithoutIdentity(Neighbor& _neighbor, Ipc::IncomingCallId _call) noexcept;
   [[nodiscard]] Platform::NextTurn EndTurn() noexcept;
@@ -128,6 +131,8 @@ private:
   std::unique_ptr<IdentityReader> m_reader;
   std::unique_ptr<Service> m_service;                        // there once the identity has been read
   std::unique_ptr<Joining> m_joining;                        // in its place where the store holds no identity
+  std::unique_ptr<SecurityKeyAsker> m_securityKeys;          // there from the start
+  std::unique_ptr<SecurityKeyDesk> m_rootKeys;               // there with either of the two
   std::deque<std::pair<Neighbor*, Ipc::CallArrived>> m_held; // calls that came before that
   std::uint64_t m_nextMaintenanceNanoseconds = 0;
   std::optional<std::uint64_t> m_nextExpiryNanoseconds; // on the wall clock

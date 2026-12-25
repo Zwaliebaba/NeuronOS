@@ -2,8 +2,9 @@
 
 **Status:** proposed for package P36, 2026-12-24, second version. **Not yet reviewed by the owner.** An attack review
 did not pass the first text and passed this one as a design ([What the review changed](#what-the-review-changed)).
-`SecurityKey`, its start by the launcher and the broker's asking and judging of one question are built, and no part of
-the broker asks yet. `Chip` isn't built. The code gets reviews of its own. What was measured, and what was only read, is
+`SecurityKey`, its start by the launcher and the broker's half are built: it makes a root key and signs with one, when the
+runtime asks ([What the broker asks for](#what-the-broker-asks-for)). No page asks the runtime for it yet, and nothing takes
+a secret from a security key: the locks have no room for its ID so far. `Chip` isn't built. The code gets reviews of its own. What was measured, and what was only read, is
 under [What was tried](#what-was-tried).
 
 ## Context
@@ -205,6 +206,30 @@ discoverable. With the first, the last way in rests on a record that a node can 
 - **It checks each signature of `Chip`** against its certificate before it is used.
 - **Whether a device's keys are in a chip is written down when they are made.** A chip that is missing later is an
   error, and never a change to software keys.
+
+### What the broker asks for
+
+The runtime asks at desk 9 of the owner's door (`Encoding/RootKeyDesk.h`), and never with a hash. It gives a number that it
+draws, and asks with that number how it goes. One ask is under way at a time: a new number ends the last one, and the same
+number again changes nothing, so an answer that got lost costs no touch.
+
+- **It signs only what it prepared itself.** The runtime sends the whole record and the root key's name. The broker
+  remembers the 64 latest that it prepared, by the hash that is signed, the kind and the root key, in memory alone. Any other
+  record is refused before a window opens, and one that was forgotten is prepared again.
+- **A root key is made in six touches, all with the PIN**: the three credentials, and then each is used once on something
+  fresh, with the other key out. Before them comes one ask for every root key that stands and whose ID isn't known here. A person
+  who doesn't have that key may go on without it, and is told that nobody can say then whether the new key is that one.
+- **The broker prepares the event that adds a root key only for one that it made itself** and that is in no log so far. A public key on
+  a page looks no different when it is somebody else's. Only an installation of fixture keys takes others.
+- **It makes and adds no root key whose algorithm the log doesn't accept.** A key event counts whatever its root key signs
+  with. An approval and a permission to read a backup don't. So such a root key would work until the day that it is
+  needed most. **The first event of an identity therefore accepts number 4**, `SecurityKeyP256` (ADR-104), from the start.
+- **The IDs are kept before anybody is told of the new key**, as the broker's kept value 16. It holds the three credentials
+  of each root key, and at most four keys that no log names. A store that doesn't keep them means that no key was made. Of a
+  value that is lost, the first ID comes back at the next signature, which then takes the PIN. The two that give secrets don't:
+  they have to stand in the locks before a lock rests on them.
+- **A machine that comes back from a total loss makes none and keeps nothing.** It signs the permissions with whichever root
+  key is plugged in, because nobody knows the names of theirs, and then the event that adds the machine, with the same one.
 
 ### What each is worth to an attacker
 

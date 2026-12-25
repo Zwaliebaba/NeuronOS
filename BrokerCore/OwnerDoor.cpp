@@ -20,7 +20,8 @@ using PCode::Outcome;
 /// A kept value and what a call's answer has around it.
 constexpr std::uint32_t BOX_ANSWER_BYTES_MAX = static_cast<std::uint32_t>(Encoding::OWNER_BOX_BYTES_MAX) + 4096;
 
-/// Reads one of the broker's kept values. None where there is none, or where the store did not say.
+} // namespace
+
 void ReadKept(Neighbor& _store, const Crypto::Hash256& _name,
               std::function<void(std::optional<std::vector<std::uint8_t>>&&)>&& _onRead) noexcept
 {
@@ -44,8 +45,6 @@ void ReadKept(Neighbor& _store, const Crypto::Hash256& _name,
               });
 }
 
-} // namespace
-
 OwnerDoor::OwnerDoor(ServingParts& _parts) noexcept
   : m_parts(_parts),
     m_identity(_parts)
@@ -65,6 +64,11 @@ void OwnerDoor::SetBackupDesk(Desk&& _desk) noexcept
 void OwnerDoor::SetPairingDesk(Desk&& _desk) noexcept
 {
   m_pairing = std::move(_desk);
+}
+
+void OwnerDoor::SetRootKeysDesk(Desk&& _desk) noexcept
+{
+  m_rootKeys = std::move(_desk);
 }
 
 void OwnerDoor::Ask(std::span<const std::uint8_t> _request, std::uint64_t _deadlineNanoseconds, OnAnswer&& _onAnswer) noexcept
@@ -104,7 +108,17 @@ void OwnerDoor::Ask(std::span<const std::uint8_t> _request, std::uint64_t _deadl
       return;
     }
     break;
+  case Encoding::OwnerDesk::RootKeys:
+    if (m_rootKeys)
+    {
+      m_rootKeys(request->body, _deadlineNanoseconds, std::move(_onAnswer));
+      return;
+    }
+    break;
   case Encoding::OwnerDesk::Reserved3:
+  case Encoding::OwnerDesk::Reserved6:
+  case Encoding::OwnerDesk::Reserved7:
+  case Encoding::OwnerDesk::Reserved8:
     break;
   }
   _onAnswer({.outcome = Outcome::Rejected, .detail = DetailOf(PCode::Detail::BadValue), .body = {}});

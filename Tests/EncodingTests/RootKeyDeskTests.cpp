@@ -79,13 +79,11 @@ public:
   TEST_METHOD(TheBookHasItsSamplesBytes)
   {
     const Encoding::RootKeyBook two{
-      .keys = {{.signing = Credential(0x41), .recovery = Credential(0x43), .unlocking = Credential(0x45), .isNew = true},
-               {.signing = Credential(0x47)}}};
+      .keys = {{.signing = Credential(0x41), .recovery = Credential(0x43), .unlocking = Credential(0x45)}, {.signing = Credential(0x47)}}};
     RequireSample(SAMPLE_BOOK_OF_TWO_ROOT_KEYS, two, Encoding::WriteRootKeyBook, Encoding::ReadRootKeyBook);
     RequireSample(SAMPLE_BOOK_OF_NO_ROOT_KEY, Encoding::RootKeyBook{}, Encoding::WriteRootKeyBook, Encoding::ReadRootKeyBook);
 
-    // One that was made here has all three credentials, and none is without an ID or with half a key.
-    Assert::IsFalse(Encoding::WriteRootKeyBook({.keys = {{.signing = Credential(0x41), .isNew = true}}}).has_value());
+    // No credential is without an ID or with half a key.
     Assert::IsFalse(Encoding::WriteRootKeyBook({.keys = {{.signing = {.id = {}, .publicKey = Bytes(97, 1)}}}}).has_value());
     Assert::IsFalse(Encoding::WriteRootKeyBook({.keys = {{.signing = {.id = {1}, .publicKey = Bytes(96, 1)}}}}).has_value());
     // A full book of the largest credentials has room.
@@ -106,6 +104,12 @@ public:
     RequireRefused({.number = NUMBER, .stage = RootKeyStage::Failed});
     RequireRefused({.number = NUMBER, .stage = RootKeyStage::Nothing, .trouble = RootKeyTrouble::Refused});
     RequireRefused({.number = NUMBER, .stage = RootKeyStage::Nothing, .mayLeaveEntry = true});
+    RequireRefused({.number = NUMBER, .stage = RootKeyStage::SwapKeys, .step = 1, .stepCount = 7, .mayLeaveEntry = true});
+    RequireRefused(
+      {.number = NUMBER, .stage = RootKeyStage::Touch, .rootKey = NameOfOne(), .step = 1, .stepCount = 7, .mayLeaveEntry = true});
+    Assert::IsTrue(Encoding::WriteRootKeyResult(
+                     RootKeyProgress{.number = NUMBER, .stage = RootKeyStage::Touch, .step = 2, .stepCount = 7, .mayLeaveEntry = true})
+                     .has_value());
     RequireRefused({.number = NUMBER, .stage = RootKeyStage::Done});
     RequireRefused({.number = NUMBER, .stage = RootKeyStage::Done, .made = RootOne(), .signatures = {1}});
     RequireRefused({.number = NUMBER, .stage = RootKeyStage::Failed, .trouble = RootKeyTrouble::Refused, .signatures = {1}});

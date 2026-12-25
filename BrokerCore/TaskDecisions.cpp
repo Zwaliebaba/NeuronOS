@@ -246,7 +246,8 @@ void TaskDecisions::Draft(const std::shared_ptr<Asked>& _asked, const Encoding::
         Refuse(_asked->onAnswer, drafted ? DetailOf(PCode::Detail::BadValue) : drafted.error());
         return CheckStep::Done;
       }
-      // Nothing is kept: whoever signs these bytes brings them back.
+      // Nothing is kept but that it was drafted: whoever signs these bytes brings them back.
+      m_parts.prepared.Note(Encoding::RootKeySigns::Approval, drafted->approvedBy, *bytes);
       _asked->onAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::ApprovalDrafted{std::move(*bytes)}});
       return CheckStep::Done;
     });

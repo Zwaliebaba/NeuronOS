@@ -61,6 +61,8 @@ struct RootKeyStep
   std::optional<Crypto::Hash256> rootKey;
   std::uint32_t step = 0; // of `stepCount`, from 1
   std::uint32_t stepCount = 0;
+  /// From the first credential on, one may be left on the security key by whoever gives up.
+  bool mayLeaveEntry = false;
 
   bool operator==(const RootKeyStep&) const = default;
 };

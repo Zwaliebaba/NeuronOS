@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "BrokerCore/IdentityDesk.h"
 #include "BrokerCore/PairingDesk.h"
+#include "BrokerCore/SecurityKeyDesk.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/SigningChain.h"
@@ -273,11 +274,20 @@ void IdentityDesk::Prepare(const Encoding::AskPrepare& _asked, OnAnswer&& _onAns
   }
   else if (const auto* replaced = std::get_if<Encoding::ReplaceRootKey>(&_asked.wish))
   {
+    // A new root key is one that this broker made on a security key, or a fixture's. Another one's public half looks no
+    // different on a page, and whoever holds it would be this identity.
+    const bool isMadeHere = m_parts.securityKeys != nullptr && m_parts.securityKeys->IsMadeHere(replaced->addedKey);
+    // One whose signatures the log doesn't accept would sign key events, and then no approval and no permit for a backup.
+    if ((!isMadeHere && !identity.hasFixtureKeys) || !identity.log.AreAlgorithmsAccepted(replaced->addedKey))
+    {
+      _onAnswer(BadValue());
+      return;
+    }
     PrepareWith(_asked.rootKey, Encoding::KeyEventBody{*replaced}, _onAnswer);
   }
 }
 
-void IdentityDesk::PrepareWith(const Crypto::Hash256& _rootKey, Encoding::KeyEventBody&& _body, const OnAnswer& _onAnswer) const noexcept
+void IdentityDesk::PrepareWith(const Crypto::Hash256& _rootKey, Encoding::KeyEventBody&& _body, const OnAnswer& _onAnswer) noexcept
 {
   const Encoding::KeyEvent event = m_parts.identity.log.WithLists({.restsOn = {}, .hadSeen = {}, .body = std::move(_body)}, _rootKey);
   auto bytes = Encoding::WriteKeyEvent(event);
@@ -286,6 +296,7 @@ void IdentityDesk::PrepareWith(const Crypto::Hash256& _rootKey, Encoding::KeyEve
     _onAnswer(BadValue()); // the wish does not make an event: a key group that is none, or more than an event holds
     return;
   }
+  m_parts.prepared.Note(Encoding::RootKeySigns::KeyEvent, _rootKey, *bytes);
   _onAnswer(With(Outcome::Done, 0, Encoding::EventPrepared{std::move(*bytes)}));
 }
 

@@ -49,6 +49,7 @@ using Records = std::vector<std::vector<std::uint8_t>>;
 
 constexpr std::uint64_t NANOSECONDS_PER_SECOND = 1'000'000'000;
 constexpr std::uint32_t ED25519 = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519);
+constexpr std::uint32_t SECURITY_KEY_P256 = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::SecurityKeyP256); // for root keys
 constexpr std::size_t STUB_KEY_BYTES = 32;
 
 /// One Ed25519 key, with the group of one it is and the secret it is made from.
@@ -332,7 +333,7 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   inception.rootKeys = {root.group, otherRoot.group};
   inception.fallbackCommitment = builder.GroupName(StubGroup(_input.seed, FALLBACK_ALGORITHM_STUB, "fallback key"));
   inception.recoveryKey = recovery.group;
-  inception.algorithms = {.signing = {ED25519}, .wrapping = {Crypto::WRAP_ALGORITHM_XWING}};
+  inception.algorithms = {.signing = {ED25519, SECURITY_KEY_P256}, .wrapping = {Crypto::WRAP_ALGORITHM_XWING}};
 
   const auto addEvent = [&](const Encoding::KeyEvent& _event) noexcept
   {
