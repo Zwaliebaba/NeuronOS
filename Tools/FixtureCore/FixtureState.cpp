@@ -24,9 +24,10 @@
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 #include "RuntimeServiceCore/AppLinks.h"
-#include "RuntimeServiceCore/AppPublication.h"
+#include "AppPackage/AppPublication.h"
 #include "RuntimeServiceCore/ContentSeal.h"
 #include "RuntimeServiceCore/RuntimeCore.h"
+#include "Runtime/ComponentShape.h"
 #include "Tools/FixtureCore/ComponentInterface.h"
 
 #include <algorithm>
@@ -244,24 +245,24 @@ CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names,
   components.reserve(files.size());
   for (const std::span<const std::uint8_t> file : files)
   {
-    auto shape = RuntimeServiceCore::ReadComponentShape(file);
+    auto shape = Runtime::ReadComponentShape(file);
     if (!shape)
     {
       return std::unexpected(FixtureFault::ComponentRefused);
     }
     components.push_back({.file = file, .shape = std::move(*shape)});
   }
-  const std::vector<Crypto::Hash256> provided = RuntimeServiceCore::ImportableInterfaces(RuntimeServiceCore::StandardInterfaces());
+  const std::vector<PCode::InterfaceShape> known = RuntimeServiceCore::KnownInterfaces(RuntimeServiceCore::StandardInterfaces());
   std::vector<std::size_t> order;
-  Encoding::AppManifest manifest = RuntimeServiceCore::DescribeApp(1, components, provided, order);
-  std::vector<RuntimeServiceCore::ComponentShape> shapes;
+  Encoding::AppManifest manifest = RuntimeServiceCore::DescribeApp(
+    {.name = "Demonstrator", .mark = FixtureSecret(_input.seed, "the app's mark"), .version = 1}, components, known, order);
   std::vector<std::span<const std::uint8_t>> builds;
+  builds.reserve(order.size());
   for (const std::size_t place : order)
   {
-    shapes.push_back(components[place].shape);
     builds.push_back(components[place].file);
   }
-  if (RuntimeServiceCore::CheckLinks(manifest, shapes, provided) != RuntimeServiceCore::LinkFault::None)
+  if (RuntimeServiceCore::CheckLinks(manifest, known) != RuntimeServiceCore::LinkFault::None)
   {
     return std::unexpected(FixtureFault::ComponentRefused);
   }
@@ -270,7 +271,7 @@ CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names,
     // No component exports what it imports, so the importer itself is always a wrong end.
     manifest.links.front().exporter = manifest.links.front().importer;
   }
-  auto contents = RuntimeServiceCore::ComposePublication(manifest, std::nullopt, builds);
+  auto contents = AppPackage::ComposePublication(manifest, std::nullopt, builds);
   if (!contents)
   {
     return std::unexpected(FixtureFault::NotEncoded);
@@ -309,11 +310,13 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
 
   const SignerKey rootOne(FixtureSecret(_input.seed, "root key one"));
   const SignerKey rootTwo(FixtureSecret(_input.seed, "root key two"));
-  const SignerKey centerKey(FixtureSecret(_input.seed, "center device key"));
-  const SignerKey centerWorking(FixtureSecret(_input.seed, "center working key"));
+  const bool hasEdge = !_input.centerOnlySeed;
+  const FixtureSeed deviceSeed = _input.centerOnlySeed.value_or(_input.seed);
+  const SignerKey centerKey(FixtureSecret(deviceSeed, "center device key"));
+  const SignerKey centerWorking(FixtureSecret(deviceSeed, "center working key"));
   const SignerKey edgeKey(FixtureSecret(_input.seed, "edge device key"));
   const SignerKey edgeWorking(FixtureSecret(_input.seed, "edge working key"));
-  const UnwrappingKey centerUnwrapping(FixtureSecret(_input.seed, "center unwrapping key"));
+  const UnwrappingKey centerUnwrapping(FixtureSecret(deviceSeed, "center unwrapping key"));
   const UnwrappingKey edgeUnwrapping(FixtureSecret(_input.seed, "edge unwrapping key"));
   // The key that opens every object's key when all devices are lost. Nothing in a fixture keeps its secret half.
   const UnwrappingKey recovery(FixtureSecret(_input.seed, "recovery key"));
@@ -348,14 +351,18 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                                              .isInteractive = true,
                                                              .signingKeys = centerKey.group,
                                                              .unwrappingKeys = centerUnwrapping.group}});
-  names.edgeDevice =
-    addEvent({.restsOn = {names.identity},
-              .hadSeen = {names.centerDevice},
-              .body = Encoding::AddDevice{.role = _input.isEdgeHome ? Encoding::DeviceRole::Home : Encoding::DeviceRole::Node,
-                                          .nodePlace = _input.isEdgeHome ? std::nullopt : std::optional(Encoding::NodePlace::OnPremises),
-                                          .isInteractive = _input.isEdgeHome,
-                                          .signingKeys = edgeKey.group,
-                                          .unwrappingKeys = edgeUnwrapping.group}});
+  if (hasEdge)
+  {
+    const Encoding::DeviceRole ownedRole = _input.isEdgeCache ? Encoding::DeviceRole::Cache : Encoding::DeviceRole::Home;
+    names.edgeDevice =
+      addEvent({.restsOn = {names.identity},
+                .hadSeen = {names.centerDevice},
+                .body = Encoding::AddDevice{.role = _input.isEdgeHome ? ownedRole : Encoding::DeviceRole::Node,
+                                            .nodePlace = _input.isEdgeHome ? std::nullopt : std::optional(Encoding::NodePlace::OnPremises),
+                                            .isInteractive = _input.isEdgeHome,
+                                            .signingKeys = edgeKey.group,
+                                            .unwrappingKeys = edgeUnwrapping.group}});
+  }
   // What a device signs names the event that made it an heir or the lift it resumes after, and here there is neither.
   const Encoding::LogPosition position;
 
@@ -381,7 +388,10 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                          builder.Take(Encoding::WriteWorkingKeyCertificate(record)), _deviceKey);
   };
   names.centerCertificate = certificate(names.centerDevice, centerWorking, centerKey);
-  names.edgeCertificate = certificate(names.edgeDevice, edgeWorking, edgeKey);
+  if (hasEdge)
+  {
+    names.edgeCertificate = certificate(names.edgeDevice, edgeWorking, edgeKey);
+  }
 
   // ── The task, the app and the two objects, on the central machine's signing chain ──
 
@@ -457,10 +467,14 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   // The epoch the version is written in (ADR-049, ADR-072): its key is wrapped for both machines, which host the app,
   // and for the recovery key. A broker does the same when a device writes; here the key and what a wrap draws come from
   // the seed, so that the same seed gives the same installation.
-  std::vector<Crypto::Hash256> appHosting{host(names.app, names.centerDevice), host(names.app, names.edgeDevice)};
+  std::vector<Crypto::Hash256> appHosting{host(names.app, names.centerDevice)};
+  if (hasEdge)
+  {
+    appHosting.push_back(host(names.app, names.edgeDevice));
+  }
   std::ranges::sort(appHosting);
   Encoding::EpochKey appKey;
-  std::ranges::copy(FixtureSecret(_input.seed, "app epoch key"), appKey.Fill().begin());
+  std::ranges::copy(FixtureSecret(deviceSeed, "app epoch key"), appKey.Fill().begin());
   Encoding::EpochRecord epoch{.head = {.object = names.app,
                                        .signer = publisher.signer,
                                        .place = {.number = publisher.end.number + 1, .previous = publisher.end.hash},
@@ -473,8 +487,8 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   const auto wrapFor = [&](const Encoding::KeyGroup& _reader, std::string_view _purpose) noexcept
   {
     std::array<std::uint8_t, Crypto::XWING_RANDOM_BYTES> drawn{};
-    const Crypto::Hash256 first = FixtureSecret(_input.seed, std::string(_purpose) + ", one");
-    const Crypto::Hash256 second = FixtureSecret(_input.seed, std::string(_purpose) + ", two");
+    const Crypto::Hash256 first = FixtureSecret(deviceSeed, std::string(_purpose) + ", one");
+    const Crypto::Hash256 second = FixtureSecret(deviceSeed, std::string(_purpose) + ", two");
     std::ranges::copy(second, std::ranges::copy(first, drawn.begin()).out);
     auto wrap = wrapContext ? Encoding::WrapEpochKey(*wrapContext, _reader, appKey, drawn) : std::nullopt;
     if (!wrap)
@@ -485,8 +499,11 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
     return std::move(*wrap);
   };
   epoch.recovery = wrapFor(recovery.group, "app epoch wrap for the recovery key");
-  epoch.readers = {wrapFor(centerUnwrapping.group, "app epoch wrap for the center"),
-                   wrapFor(edgeUnwrapping.group, "app epoch wrap for the edge")};
+  epoch.readers = {wrapFor(centerUnwrapping.group, "app epoch wrap for the center")};
+  if (hasEdge)
+  {
+    epoch.readers.push_back(wrapFor(edgeUnwrapping.group, "app epoch wrap for the edge"));
+  }
   std::ranges::sort(epoch.readers, {}, &Encoding::WrappedKey::keyGroup);
   const std::vector<std::uint8_t> epochBytes = builder.Take(Encoding::WriteEpochRecord(epoch));
   const Crypto::Hash256 epochName = builder.Item(both, Encoding::ItemKind::EpochRecord, epochBytes);
@@ -537,7 +554,10 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   // ── Who may host the two objects, decided by the task's deciding device ──
 
   (void)host(names.mergeObject, names.centerDevice);
-  (void)host(names.mergeObject, names.edgeDevice);
+  if (hasEdge)
+  {
+    (void)host(names.mergeObject, names.edgeDevice);
+  }
   (void)host(names.centralObject, names.centerDevice);
 
   // ── The two capabilities that are used: the caller's, and the merge object's on the central one ──
@@ -556,7 +576,10 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
     return addCredential(Encoding::CredentialKind::Token, Crypto::HashKind::Token, builder.Take(Encoding::WriteToken(record)),
                          centerWorking);
   };
-  names.callerToken = token({.kind = Encoding::PrincipalKind::Device, .name = names.edgeDevice}, names.mergeObject);
+  if (hasEdge)
+  {
+    names.callerToken = token({.kind = Encoding::PrincipalKind::Device, .name = names.edgeDevice}, names.mergeObject);
+  }
   names.objectToken = token({.kind = Encoding::PrincipalKind::ActiveObject, .name = names.mergeObject}, names.centralObject);
 
   // ── The caller, which the edge's runtime starts by itself. The central one's does too where both ways are shown, and
@@ -590,9 +613,12 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                                           .value = builder.Take(Encoding::WriteStartedPrograms(programs))}});
       return {};
     };
-    if (auto started = startCaller(edge, names.edgeDevice, names.callerToken, _input.isBothWays ? "second" : ""); !started)
+    if (hasEdge)
     {
-      return std::unexpected(started.error());
+      if (auto started = startCaller(edge, names.edgeDevice, names.callerToken, _input.isBothWays ? "second" : ""); !started)
+      {
+        return std::unexpected(started.error());
+      }
     }
     if (_input.isBothWays || _input.isEdgeHome)
     {
@@ -615,7 +641,10 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                                                                   _deviceKey, _workingKey, _unwrappingKey)}});
   };
   keepKeys(center, names.centerDevice, names.centerCertificate, centerKey, centerWorking, centerUnwrapping);
-  keepKeys(edge, names.edgeDevice, names.edgeCertificate, edgeKey, edgeWorking, edgeUnwrapping);
+  if (hasEdge)
+  {
+    keepKeys(edge, names.edgeDevice, names.edgeCertificate, edgeKey, edgeWorking, edgeUnwrapping);
+  }
 
   // ── The recovery key's private half, locked once for each root key, on the home device (ADR-136) ──
   //
@@ -644,7 +673,94 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
   {
     return std::unexpected(FixtureFault::NotEncoded);
   }
+  if (!hasEdge)
+  {
+    edge.clear(); // what both were given
+  }
   return state;
+}
+
+std::expected<std::vector<std::vector<std::uint8_t>>, FixtureFault> GrantJoinedDevice(const JoinedGrantInput& _input) noexcept
+{
+  if (_input.issuedAtNanoseconds == 0 || _input.issuedAtNanoseconds > UINT64_MAX - LIFETIME_SECONDS * NANOSECONDS_PER_SECOND)
+  {
+    return std::unexpected(FixtureFault::NotEncoded);
+  }
+  const std::uint64_t expiresAt = _input.issuedAtNanoseconds + LIFETIME_SECONDS * NANOSECONDS_PER_SECOND;
+  Builder builder;
+  Records records;
+  const SignerKey working(_input.workingSecret);
+  const Encoding::LogPosition position;
+  const auto add = [&](Encoding::CredentialKind _kind, Crypto::HashKind _hashKind, const std::vector<std::uint8_t>& _bytes) noexcept
+  {
+    const Crypto::Hash256 name = Crypto::HashOf(_hashKind, _bytes);
+    builder.Commit({&records}, {Encoding::CredentialEntry{.kind = _kind, .credential = _bytes},
+                                Encoding::SignatureEntry{.signatures = builder.Sign(working, name)}});
+  };
+  for (const Crypto::Hash256& object : {_input.app, _input.mergeObject})
+  {
+    const Encoding::HostingDecision decision{.object = object,
+                                             .host = _input.device,
+                                             .task = _input.task,
+                                             .signer = _input.signer,
+                                             .position = position,
+                                             .issuedAtNanoseconds = _input.issuedAtNanoseconds,
+                                             .expiresAtNanoseconds = expiresAt,
+                                             .after = {},
+                                             .approval = std::nullopt,
+                                             .renewalOf = std::nullopt};
+    add(Encoding::CredentialKind::HostingDecision, Crypto::HashKind::HostingDecision,
+        builder.Take(Encoding::WriteHostingDecision(decision)));
+  }
+  const Encoding::Token token{.issuer = {.kind = Encoding::PrincipalKind::Device, .name = _input.signer.device},
+                              .signer = _input.signer,
+                              .authority = std::nullopt,
+                              .holder = {.kind = Encoding::PrincipalKind::Device, .name = _input.device},
+                              .target = {.kind = Encoding::TargetKind::Object, .name = _input.mergeObject},
+                              .rights = Encoding::RIGHT_INVOKE,
+                              .caveats = {},
+                              .issuedAtNanoseconds = _input.issuedAtNanoseconds,
+                              .expiresAtNanoseconds = expiresAt};
+  add(Encoding::CredentialKind::Token, Crypto::HashKind::Token, builder.Take(Encoding::WriteToken(token)));
+  if (builder.HasFailed())
+  {
+    return std::unexpected(FixtureFault::NotEncoded);
+  }
+  return records;
+}
+
+std::expected<std::vector<std::uint8_t>, FixtureFault>
+StartCallerAtJoinedDevice(std::span<const std::uint8_t> _mergeComponent, std::span<const std::uint8_t> _callerComponent,
+                          const Crypto::Hash256& _app, const Crypto::Hash256& _mergeObject, const Crypto::Hash256& _device,
+                          const Crypto::Hash256& _token) noexcept
+{
+  const auto mergeInterface = ExportedInterfaceOf(_mergeComponent);
+  if (!mergeInterface || _callerComponent.empty())
+  {
+    return std::unexpected(FixtureFault::ComponentRefused);
+  }
+  FixtureNames names;
+  names.mergeObject = _mergeObject;
+  auto imports = CallerImports(_callerComponent, names, _token, *mergeInterface);
+  if (!imports)
+  {
+    return std::unexpected(imports.error());
+  }
+  Builder builder;
+  Records records;
+  const Encoding::StartedPrograms programs{.programs = {{.component = Encoding::NameOfItem(Encoding::ItemKind::Component, _callerComponent),
+                                                         .app = _app,
+                                                         .holder = {.kind = Encoding::PrincipalKind::Device, .name = _device},
+                                                         .arguments = {},
+                                                         .imports = std::move(*imports)}}};
+  builder.Commit({&records}, {Encoding::KeptValueEntry{.service = Encoding::KeepingService::Runtime,
+                                                       .name = Encoding::STARTED_PROGRAMS_NAME,
+                                                       .value = builder.Take(Encoding::WriteStartedPrograms(programs))}});
+  if (builder.HasFailed())
+  {
+    return std::unexpected(FixtureFault::NotEncoded);
+  }
+  return std::move(records.front());
 }
 
 } // namespace Neuron::FixtureCore

@@ -197,6 +197,8 @@ Encoding                ← references PCode, Crypto, CoreLibrary: the canonical
 │       └── Views       ← and Drawing, Platform's headers: what NeuronCore itself shows and asks, as lists to draw (ADR-107)
 ├── Session             ← references Encoding, PCode, Crypto, CoreLibrary: the session's state machine, the broker's
 └── Sync                ← references Encoding, PCode, Crypto, CoreLibrary: what each side lacks, the object store's
+AppPackage              ← references Encoding, Platform, PCode, Crypto, CoreLibrary: an app as one file and as the chunks of a
+                          version, and how it comes through the door (ADR-142)
 Ipc                     ← references Platform, PCode, CoreLibrary: the IPC between the processes (ADR-044)
 
 <Program>Core           ← a service's library, with a thin executable <Program> beside it. Each may use Ipc, Encoding,
@@ -205,14 +207,21 @@ Ipc                     ← references Platform, PCode, CoreLibrary: the IPC bet
 ├── ScreenCore          ← and Drawing: the window, and all that is drawn in it (ADR-106)
 ├── BrokerCore          ← and Session, Rules, Sync
 ├── ObjectStoreCore     ← and Sync, Rules
-├── RuntimeServiceCore  ← and Runtime, Merge, Rules, Views, WorkspaceCore, Drawing
+├── RuntimeServiceCore  ← and AppPackage, Merge, Rules, Views, WorkspaceCore, Drawing. Never Runtime: it takes no component
+│                         apart (ADR-142)
+├── IntakeCore          ← and AppPackage, Runtime: the program that reads one stranger's package (ADR-142)
 └── InstanceCore        ← and Runtime: the program each instance runs in
+
+HandIn                  ← references AppPackage and what it needs: a program outside every installation, which hands one
+                          package in through the door that a person opened (ADR-142)
 
 Tools/                  ← development tools and what only they and the tests use, which never ship
 ├── SimulatedPlatform   ← references Platform, CoreLibrary: the platform contract simulated in one process (ADR-045)
 ├── FixtureCore         ← references RuntimeServiceCore and what it needs: test fixtures' core, which publishes an app
 │   ├── Fixture         ← its front, an executable
 │   └── StandIn         ← a test program that takes the runtime's place in the two-machine test (Design/Demonstrator.md)
+├── PackCore            ← references RuntimeServiceCore, Runtime and what they need: components in, an app's package out
+│   └── Pack            ← its front, an executable (ADR-142)
 ├── ComponentWriter     ← references PCode, Crypto, CoreLibrary: parts in, a component's bytes out
 │   ├── Assembler       ← references ComponentWriter, PCode, Crypto, CoreLibrary: the assembler's core
 │   │   └── Pasm        ← the assembler's front, an executable
@@ -232,7 +241,7 @@ Tests/
 │                         ObjectStoreCoreTests with stores that sync (ADR-087); PlacementCoreTests WorkspaceCore
 │                         and Merge (ADR-095); ViewsTests ScreenCore, which has the letters the views guess the
 │                         width of (ADR-107)
-├── SystemTests         ← references every service's library, the tools' FixtureCore, SimulatedPlatform and NccCore, and
+├── SystemTests         ← references every service's library, the tools' FixtureCore, PackCore, SimulatedPlatform and NccCore, and
 │                         what they need: two whole installations, simulated and real (ADR-070)
 ├── PortProbe           ← references Platform: a program PlatformTests starts confined, to prove confinement (ADR-025)
 └── LauncherProbe       ← references Ipc and what it needs: a stand-in for every service, which LauncherCoreTests runs in
@@ -257,6 +266,7 @@ Fuzz/
 ├── MergeFuzz           ← references Merge, Encoding, PCode, Crypto, CoreLibrary: on the reader of a change's content (ADR-053)
 ├── SyncFuzz            ← references Sync, Encoding, PCode, Crypto, CoreLibrary: on the readers of what object stores say
 │                         to each other (ADR-062)
+├── PackageFuzz         ← references IntakeCore, RuntimeServiceCore and what they need: on a stranger's package (ADR-142)
 ├── DrawingFuzz         ← references Drawing, CoreLibrary: on a list of what to draw, read, drawn and traced (ADR-120)
 └── FontFuzz            ← references Drawing, CoreLibrary: on the reader of a font's file (ADR-132)
 
@@ -272,7 +282,7 @@ Apps/                   ← an app's C, compiled by ncc and never by MSVC
 └── Board               ← the tally's view, which a person opens (ADR-107)
 ```
 
-`Runtime` never meets `Assembler`, `ComponentWriter` or `NccCore`: what writes a component and what judges one share `PCode` and nothing else ([ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md)). `Pasm`, `Ncc` and `Fixture` are the only projects here that may read or write a file. `Build/CheckProjectFiles.py` holds this graph and fails the build on an edge outside it.
+`Runtime` never meets `Assembler`, `ComponentWriter` or `NccCore`: what writes a component and what judges one share `PCode` and nothing else ([ADR-010](Design/ADR/ADR-010-one-writer-of-a-component.md)). `Pasm`, `Ncc`, `Fixture`, `Pack` and `HandIn` are the only projects here that may read or write a file. `Build/CheckProjectFiles.py` holds this graph and fails the build on an edge outside it.
 
 **There are three layers, and a library below them all.**
 

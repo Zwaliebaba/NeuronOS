@@ -127,12 +127,17 @@ outcome, one byte; the detail, four bytes; and optionally the call's number and 
   optionally the latency there and back that its session measures, eight bytes, in microseconds.
 - *Refusal*: heads, a list of names; optionally the served intent that was known; optionally the chain's end, link.
 - *Handle in*: the provision's index, four bytes; the handle, eight bytes, never zero; the protocol's state, one byte.
+- *Shape*: what the app's manifest says of the component ([ADR-096](ADR-096-publishing-an-app.md)): interfaces, a list
+  of at most 256 of role (1 imported, 2 exported, 3 named), one byte, name, kind of link (1 fused, 2 splittable), one
+  byte, and the kind of each operation (1 read, 2 write), a list of at most 256 bytes; then memory and frame slots,
+  eight bytes each. The instance refuses to start with detail 69 where the component differs from it
+  ([ADR-142](ADR-142-bringing-in-an-app.md)).
 
 **Runtime to instance**
 
 | Call | Request | Results |
 |---|---|---|
-| 1 Start | members, a list of: component, bytes, and imports, a list of 1 a member's index and an interface's, or 2 a provision's index and a handle; provisions, a list of: interface, name, and largest message, eight bytes; memory and frame slots, eight bytes each; received handles, four bytes | none |
+| 1 Start | members, a list of: component, bytes, shape, and imports, a list of 1 a member's index and an interface's, or 2 a provision's index and a handle; provisions, a list of: interface, name, and largest message, eight bytes; memory and frame slots, eight bytes each; received handles, four bytes | none |
 | 2 Enter | member, interface and operation, four bytes each; a list of handles in; values | 1 returned: outcome, detail, handles, values; 2 ended: a number, eight bytes; or 3 faulted: kind, member, function, instruction and stop number, four bytes each |
 
 **Instance to runtime**

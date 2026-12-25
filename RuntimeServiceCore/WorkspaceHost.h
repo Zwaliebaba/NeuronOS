@@ -25,9 +25,12 @@
 #include "RuntimeServiceCore/DeviceAdding.h"
 #include "RuntimeServiceCore/MachineDesk.h"
 #include "RuntimeServiceCore/ObjectReader.h"
+#include "RuntimeServiceCore/PackageDesk.h"
 #include "RuntimeServiceCore/PlacementKnowledge.h"
+#include "RuntimeServiceCore/RecoveryKeyDesk.h"
 #include "RuntimeServiceCore/RootKeySigner.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
+#include "RuntimeServiceCore/TaskPinning.h"
 #include "Views/QuestionView.h"
 #include "Views/ShownWorkspace.h"
 #include "Views/WorkspaceView.h"
@@ -79,6 +82,21 @@ public:
   void OnViewEnded(const ViewEnded& _ended) noexcept;
   /// What the core is to do with the view of an app, in order. Taken once, after TakeOutputs.
   [[nodiscard]] std::vector<ViewCommand> TakeViewCommands() noexcept;
+
+  // ── Bringing in an app (PackageDesk.h) ──
+
+  void BringInApp(const Crypto::Hash256& _task, const Moment& _now) noexcept;
+  void DropPackage(const Moment& _now) noexcept;
+  void PickAppOfPackage(const std::optional<Crypto::Hash256>& _app, const Moment& _now) noexcept;
+  void ApprovePackage(const Views::PackageFacts& _asked, const Moment& _now) noexcept;
+  void OfferVersion(const Crypto::Hash256& _app, const Crypto::Hash256& _change, const Crypto::Hash256& _task, const Moment& _now) noexcept;
+  [[nodiscard]] const Views::ShownPackage& Package() const noexcept;
+
+  /// The processes that it had the launcher start. Each has a number with WORKSPACE_INSTANCE in it.
+  [[nodiscard]] ProcessKind WaitsFor(std::uint64_t _process) const noexcept;
+  void OnProcessChannel(std::uint64_t _process, const Moment& _now) noexcept;
+  void OnIntakeMessage(std::uint64_t _process, std::span<const std::uint8_t> _message, const Moment& _now) noexcept;
+  void OnProcessGone(std::uint64_t _process, const Moment& _now) noexcept;
 
   /// What the workspace says about where work runs, each time that is something else. Taken once.
   [[nodiscard]] std::optional<PlacementKnowledge> TakePlacementKnowledge() noexcept;
@@ -150,6 +168,12 @@ private:
   void OnObject(const Crypto::Hash256& _object) noexcept;
   /// Opens what the documents name, drops what they no longer do, and puts together what is shown.
   void Gather() noexcept;
+  /// The workspace itself, and every task of these that is not finished, with all it takes to go on with it here. Nothing
+  /// while no workspace was read. The bodies are those of each task.
+  [[nodiscard]] std::vector<TaskToPin> ToPin(const Views::ShownWorkspace& _shown,
+                                             const std::map<Crypto::Hash256, std::vector<Crypto::Hash256>>& _bodies) const noexcept;
+  /// Whether an unfinished task could be gone on with here when no other device can be reached.
+  void AddOfflineState(Views::ShownTask& _task, const std::vector<Crypto::Hash256>& _bodies) const noexcept;
   void AddStates(const Crypto::Hash256& _object, std::vector<Views::ShownState>& _outStates) noexcept;
   [[nodiscard]] Views::ShownObject ObjectAsShown(const Crypto::Hash256& _object) noexcept;
   /// Whether it is a device of yours that is no node. A node makes no task and no workspace for you.
@@ -157,6 +181,10 @@ private:
   [[nodiscard]] const Encoding::KnownDevice* ThisDevice() const noexcept;
   /// Whether an object was made by a device of your hands, as the broker judged it.
   [[nodiscard]] bool IsMadeByYourHands(const Crypto::Hash256& _object) const noexcept;
+  /// The objects on this device that were made for an app, as far as a task has them.
+  [[nodiscard]] std::vector<Views::PackageObject> ObjectsOfApp(const Crypto::Hash256& _app) const noexcept;
+  /// An app that was published here for the first time joins its task.
+  void ListApp(const Crypto::Hash256& _app, const Crypto::Hash256& _task, bool _isNew) noexcept;
   /// How much of an object is known here, once it was opened.
   [[nodiscard]] KnowledgeState StateOf(const Crypto::Hash256& _object) const noexcept;
   /// The object that describes your machines, as the workspaces name it.
@@ -196,6 +224,8 @@ private:
   void Ask(Views::QuestionText _text, Then _onApproved) noexcept;
   /// The root key that signs here, or nothing after it was said that there is none.
   [[nodiscard]] std::optional<Crypto::Hash256> RootKeyToSignWith() noexcept;
+  /// Says so where it can’t be used here.
+  [[nodiscard]] bool HasRootKey(const Crypto::Hash256& _rootKey) noexcept;
   void SayWrong(std::string _words) noexcept;
   void SayRefused(PCode::Outcome _outcome, std::uint32_t _detail) noexcept;
 
@@ -207,7 +237,9 @@ private:
   CallBook m_calls;
   MachineDesk m_machine;
   DeviceAdding m_adding;
+  PackageDesk m_packages;
   ObjectReader m_reader;
+  TaskPinning m_pinning;
   Views::WorkspaceView m_view;
   AppFrame m_app;
   std::vector<Crypto::Hash256> m_appsWithViews;
@@ -251,12 +283,14 @@ private:
   std::optional<Encoding::RecoveryState> m_restore;
   bool m_isAskingRestore = false;
   std::uint64_t m_restoreAtNanoseconds = 0;
+  RecoveryKeyDesk m_recoveryKey;
   std::optional<Views::ShownIntroduction> m_introduction;
   std::optional<std::uint32_t> m_confirmation; // typed, and not yet asked about
   std::uint32_t m_introductionCount = 0;       // so that an answer about an earlier one is not taken for this one's
   bool m_isIntroducing = false;                // a question about it is under way
   std::uint64_t m_introduceAtNanoseconds = 0;
   std::uint64_t m_retryAtNanoseconds = 0;
+  bool m_isOfflineStateNew = false; // a task stands another way than what is shown
 };
 
 } // namespace Neuron::RuntimeServiceCore

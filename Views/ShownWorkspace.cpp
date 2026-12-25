@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "Views/ShownWorkspace.h"
 
+#include "CoreLibrary/DigitGroups.h"
 #include "Encoding/AppManifest.h"
 #include "Encoding/Change.h"
 #include "Encoding/DeviceScreen.h"
@@ -23,17 +24,7 @@ constexpr std::string_view DIGITS = "0123456789abcdef";
 
 [[nodiscard]] std::string Digits(const Crypto::Hash256& _name, std::size_t _byteCount) noexcept
 {
-  std::string words;
-  for (std::size_t index = 0; index < _byteCount; ++index)
-  {
-    if (index != 0 && index % 2 == 0)
-    {
-      words += ' ';
-    }
-    words += DIGITS[_name[index] >> 4u];
-    words += DIGITS[_name[index] & 0xFu];
-  }
-  return words;
+  return CoreLibrary::DigitGroups(std::span(_name).first(_byteCount));
 }
 
 [[nodiscard]] std::string CountOf(std::uint64_t _count, std::string_view _one, std::string_view _many) noexcept
@@ -42,6 +33,19 @@ constexpr std::string_view DIGITS = "0123456789abcdef";
 }
 
 } // namespace
+
+void AddHosting(ShownObject& _outObject, const ShownHosting& _hosting) noexcept
+{
+  const auto known = std::ranges::find(_outObject.hostings, _hosting.host, &ShownHosting::host);
+  if (known == _outObject.hostings.end())
+  {
+    _outObject.hostings.push_back(_hosting);
+  }
+  else if (known->expiresAtNanoseconds < _hosting.expiresAtNanoseconds)
+  {
+    *known = _hosting;
+  }
+}
 
 const ShownTask* FindTask(const ShownWorkspace& _workspace, const Crypto::Hash256& _task) noexcept
 {
@@ -282,6 +286,8 @@ std::string_view TroubleWords(Encoding::BackupTrouble _trouble) noexcept
     return "This device could not read its own store.";
   case BackupTrouble::Changing:
     return "Something was written while the backup was made.";
+  case BackupTrouble::NotYourNode:
+    return "What answers at a storage node’s address is not your node, or does not hold your identity.";
   }
   return "It is not known why.";
 }

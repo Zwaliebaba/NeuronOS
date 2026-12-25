@@ -50,7 +50,7 @@ using ScreenCore::DescribedItem;
 constexpr std::uint64_t SEEN_NANOSECONDS_MAX = 90 * SECOND;
 
 /// Two devices of yours with a screen, and on both the view, if there is one.
-FixtureCore::FixtureState TwoHomesWith(std::span<const std::uint8_t> _view)
+FixtureCore::FixtureState TwoHomesWith(std::span<const std::uint8_t> _view, bool _isEdgeCache = false)
 {
   const DemonstratorComponents& components = Demonstrator();
   const auto built = FixtureCore::BuildFixture({.seed = 1,
@@ -59,7 +59,8 @@ FixtureCore::FixtureState TwoHomesWith(std::span<const std::uint8_t> _view)
                                                 .centralComponent = components.ledger,
                                                 .callerComponent = _view,
                                                 .helperComponents = {},
-                                                .isEdgeHome = true});
+                                                .isEdgeHome = true,
+                                                .isEdgeCache = _isEdgeCache});
   Assert::IsTrue(built.has_value(), L"the fixture must build");
   return built ? *built : FixtureCore::FixtureState{};
 }
@@ -67,6 +68,13 @@ FixtureCore::FixtureState TwoHomesWith(std::span<const std::uint8_t> _view)
 const FixtureCore::FixtureState& TwoHomes()
 {
   static const FixtureCore::FixtureState STATE = TwoHomesWith({});
+  return STATE;
+}
+
+/// The second one is a phone.
+const FixtureCore::FixtureState& HomeAndCache()
+{
+  static const FixtureCore::FixtureState STATE = TwoHomesWith({}, true);
   return STATE;
 }
 
@@ -335,6 +343,19 @@ struct Desk
     pair.WriteRecords(Side::Newcomer, ServingTheCenter());
     pair.LaunchWithScreen(Side::Center);
     pair.Launch(Side::Edge);
+  }
+  struct WithPhone
+  {
+  };
+  /// Someone at each, and the edge is a cache device.
+  Desk(std::uint64_t _seed, WithPhone /*unused*/)
+    : keys(1),
+      pair(_seed, WithTallWindows(), HomeAndCache(), &keys)
+  {
+    for (const Side side : BOTH_SIDES)
+    {
+      pair.LaunchWithScreen(side);
+    }
   }
   explicit Desk(std::uint64_t _seed)
     : keys(1),
@@ -617,6 +638,70 @@ public:
     // The content is sealed, so what lists it is counted: two tasks, and the description.
     Assert::AreEqual(std::size_t{3}, desk.pair.WritesOf(Side::Center, *workspaces.begin()).size(), L"the workspace lists all three");
     Assert::IsTrue(desk.pair.ObjectsOfType(Side::Edge, WorkspaceCore::MACHINES_OBJECT_TYPE) == machines, L"the other device has the same");
+  }
+
+  TEST_METHOD(ATaskMadeAtHomeIsReadyOnThePhoneWhenTheLinkIsCut)
+  {
+    // ADR-117. Everything it needs is on the phone, and the phone says so by itself.
+    Desk desk(31, Desk::WithPhone{});
+    const auto awaitReady = [&desk](Side _side, std::string_view _goal)
+    {
+      desk.Press(_side, _goal); // its page takes the place of another task's
+      desk.AwaitGone(_side, "Active object");
+      desk.Await(_side, "Ready offline");
+    };
+    desk.CreateTask(Side::Center, "Book a trip to Lisbon");
+    awaitReady(Side::Center, "Book a trip to Lisbon");
+    awaitReady(Side::Edge, "Book a trip to Lisbon");
+    Assert::IsTrue(desk.pair.IsCacheStore(Side::Edge) && !desk.pair.IsCacheStore(Side::Center));
+
+    // Away from home, and switched off and on there: it opens, and still says that it is ready.
+    desk.pair.CutLink();
+    desk.pair.CutPower(Side::Edge);
+    desk.pair.Simulation().RunFor(SECOND);
+    desk.pair.LaunchWithScreen(Side::Edge);
+    awaitReady(Side::Edge, "Book a trip to Lisbon");
+
+    // What is made at home meanwhile is not there. Back home it comes.
+    desk.CreateTask(Side::Center, "Paint the fence");
+    desk.pair.Simulation().RunFor(20 * SECOND);
+    Assert::IsFalse(desk.Sees(Side::Edge, "Paint the fence"));
+    desk.pair.RestoreLink();
+    awaitReady(Side::Edge, "Paint the fence");
+
+    // One that is finished is kept for nobody.
+    desk.Press(Side::Edge, "Mark finished");
+    desk.Await(Side::Edge, "Open it again");
+    desk.AwaitGone(Side::Edge, "Ready offline");
+  }
+
+  TEST_METHOD(APhoneWhoseScreenIsOffGetsATaskReadyToo)
+  {
+    // ADR-117. Nobody looks at the phone until it is away from home.
+    Desk desk(32, Desk::WithPhone{});
+    desk.pair.CutPower(Side::Edge);
+    desk.pair.Launch(Side::Edge);
+    desk.CreateTask(Side::Center, "Book a trip to Lisbon");
+    const auto isReady = [&desk]
+    {
+      RuntimeServiceCore::RuntimeProgram* runtime = desk.pair.RuntimeAt(Side::Edge);
+      return runtime != nullptr &&
+             std::ranges::any_of(runtime->Workspace().Shown().tasks,
+                                 [](const Views::ShownTask& _task)
+                                 {
+                                   return std::ranges::any_of(_task.states, [](const auto& _state)
+                                                              { return _state.kind == Views::StateKind::ReadyOffline; });
+                                 });
+    };
+    Assert::IsTrue(desk.pair.Simulation().RunUntil(isReady, SEEN_NANOSECONDS_MAX), L"the task gets ready though nobody looks");
+    Assert::IsTrue(desk.pair.PictureAt(Side::Edge) == nullptr, L"there is no screen");
+
+    desk.pair.CutLink();
+    desk.pair.CutPower(Side::Edge);
+    desk.pair.LaunchWithScreen(Side::Edge);
+    desk.Press(Side::Edge, "Book a trip to Lisbon");
+    desk.AwaitGone(Side::Edge, "Active object");
+    desk.Await(Side::Edge, "Ready offline");
   }
 
   TEST_METHOD(ANameGivenApartIsShownWithBothItsThingsUntilOneIsChosen)
@@ -989,7 +1074,10 @@ public:
     // It still only reads after a start, and the person decides it once.
     desk.pair.CutPower(Side::Center);
     desk.pair.LaunchWithScreen(Side::Center);
+    desk.Await(Side::Center, "Go on from it as it is …");
+    desk.pair.Simulation().RunFor(3 * SECOND); // the page still grows while all is read, and moves what is pressed
     desk.Press(Side::Center, "Go on from it as it is …");
+    desk.Await(Side::Center, "Go on from the backup as it is?", ScreenLayer::Request);
     desk.Answer(Side::Center, "Go on");
     desk.Await(Side::Center, "What to do next");
     desk.AwaitGone(Side::Center, "Only reading …");
@@ -1086,15 +1174,39 @@ public:
     desk.Press(Side::Center, "Done");
     desk.Press(Side::Newcomer, "Stop");
     desk.Press(Side::Newcomer, "Make it one of my devices");
-    desk.Press(Side::Newcomer, "Make new keys");
-    desk.Await(Side::Newcomer, "goes on until its five minutes are over");
-    desk.pair.Simulation().RunFor(300 * SECOND);
+    // What was begun with the old keys never had its second number, so it ends with the wish and nobody waits.
     desk.Press(Side::Newcomer, "Make new keys");
     desk.AwaitGone(Side::Newcomer, "Make new keys");
     desk.MatchTheCode();
     desk.BringTheSecondNumber(desk.NumberAt(Side::Center, 6));
     desk.SignForTheNewMachine();
     desk.RequireOneWorkspace();
+  }
+
+  TEST_METHOD(TheRecoveryKeyIsOpenedAndLockedByPressing)
+  {
+    Desk desk(23, Desk::WithEmptyMachine{});
+    desk.Await(Side::Center, "Runs on");
+    desk.Press(Side::Center, "Your devices");
+    desk.Await(Side::Center, "The recovery key");
+    desk.Press(Side::Center, "The recovery key");
+    desk.Await(Side::Center, "Has a lock on this device");
+    desk.Press(Side::Center, "Open it with this key …");
+    desk.Await(Side::Center, "Open the recovery key?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Open it");
+    desk.Await(Side::Center, "It is open on this device now");
+
+    // The lock made here opens it again, with the secret of the same root key.
+    desk.Press(Side::Center, "Lock it anew …");
+    desk.Await(Side::Center, "Is replaced by the new one", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Lock it");
+    desk.Await(Side::Center, "Locked for that root key too");
+    desk.Press(Side::Center, "Close it now");
+    desk.AwaitGone(Side::Center, "It is open on this device now");
+    desk.Press(Side::Center, "Open it with this key …");
+    desk.Await(Side::Center, "Open the recovery key?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Open it");
+    desk.Await(Side::Center, "It is open on this device now");
   }
 
   TEST_METHOD(TheScreenComesBackWhenItsProcessEndsAndTheRuntimeShowsItAgain)

@@ -132,16 +132,30 @@ struct Household
   /// Gives the phone the key to an object's one epoch, as its broker does when a home device handed it over.
   void HandKey(const Hash256& _object)
   {
+    SyncWorld::Require(phone, world.Ask(phone, Encoding::BrokerToStore{Encoding::KeepKeyGrant{Grant(_object)}}));
+  }
+
+  /// A grant of the key to an object's one epoch for the phone, from the first device. Or the same, but for what it wraps:
+  /// nothing here can tell which of the two opens.
+  [[nodiscard]] Bytes Grant(const Hash256& _object, bool _isJunk = false)
+  {
     const auto epoch = world.EpochFor(phone, _object);
     const auto group = Encoding::NameOf(SomeKeys(static_cast<std::uint8_t>(0x60 + phone)));
+    Assert::IsTrue(epoch.has_value() && group.has_value(), L"there is no epoch to hand the key of");
     if (!epoch || !group)
     {
-      Assert::Fail(L"there is no epoch to hand the key of");
-      return;
+      return {};
     }
     FixtureEpoch fixture = EpochOf(_object);
     fixture.name = *epoch;
-    SyncWorld::Require(phone, world.Ask(phone, Encoding::BrokerToStore{Encoding::KeepKeyGrant{GrantOf(fixture, *group).record}}));
+    Bytes real = GrantOf(fixture, *group).record;
+    auto junk = Encoding::ReadKeyGrant(real);
+    if (!_isJunk || !junk)
+    {
+      return real;
+    }
+    junk->reader.bytes.assign(16, 0xEE);
+    return ObjectStoreCoreTests::Written(Encoding::WriteKeyGrant(*junk));
   }
 
   [[nodiscard]] bool Holds(const Bytes& _chunk) const
@@ -429,12 +443,16 @@ public:
     Assert::AreEqual(std::uint64_t{5}, house.StateOf().neededCount, L"a manifest, two chunks, an epoch's record, a grant");
     Assert::AreEqual(std::size_t{1}, house.NoticeCount(), L"the runtime was told");
 
-    // It is so again after a start, once the task is stated again, and without any other device.
+    // It is so again after a start, once the task is stated again and the broker opened the grant again, and without any
+    // other device.
     house.world.Cut(0, house.phone);
     house.world.SwitchOff(house.phone);
     house.world.SwitchOn(house.phone);
     house.world.StateSelf(house.phone);
     house.Pin({object});
+    house.world.RunFor(5 * SECOND);
+    house.RequireState(OfflineState::KeyMissing, L"nobody has opened its grant since the start");
+    house.HandKey(object);
     house.world.RunFor(5 * SECOND);
     house.RequireState(OfflineState::Ready, L"it was all here");
     house.RequireRead(object, chunk);
@@ -470,6 +488,55 @@ public:
 
     const auto unpinned = house.world.Ask(house.phone, Encoding::RuntimeToStore{Encoding::ReadOfflineState{.task = Name(0x72)}});
     Assert::IsTrue(SyncWorld::ResultsOf<Encoding::OfflineStateRead>(unpinned) == nullptr, L"nothing is said of a task nobody pinned");
+  }
+
+  TEST_METHOD(AGrantThatOpensNothingIsNoKey)
+  {
+    Household house(35);
+    const Hash256 object = house.Written({Content(KIB, 1)});
+    const Bytes real = house.Grant(object);
+    const Bytes junk = house.Grant(object, true);
+    house.Pin({object});
+    house.world.RunFor(20 * SECOND);
+    house.RequireState(OfflineState::KeyMissing, L"there is no grant");
+
+    // Alone, it makes nothing ready.
+    const auto comeBack = [&]
+    {
+      house.world.SwitchOn(house.phone);
+      house.world.StateSelf(house.phone);
+      house.Pin({object});
+      house.world.RunFor(5 * SECOND);
+    };
+    house.world.SwitchOff(house.phone);
+    house.world.PutItem(house.phone, Encoding::ItemKind::KeyGrant, junk);
+    comeBack();
+    house.RequireState(OfflineState::KeyMissing, L"a grant that nobody opened counted");
+    house.HandKey(object);
+    house.world.RunFor(5 * SECOND);
+    house.RequireState(OfflineState::Ready, L"the real one came");
+
+    // After the real one, it takes nothing away and gives nothing.
+    const auto epoch = house.world.EpochFor(house.phone, object).value_or(Hash256{});
+    const Hash256 group = Encoding::NameOf(SomeKeys(static_cast<std::uint8_t>(0x60 + house.phone))).value_or(Hash256{});
+    auto later = Encoding::ReadKeyGrant(junk);
+    Assert::IsTrue(later.has_value());
+    if (later)
+    {
+      later->reader.bytes.assign(16, 0xEF);
+      house.world.SwitchOff(house.phone);
+      house.world.PutItem(house.phone, Encoding::ItemKind::KeyGrant, Written(Encoding::WriteKeyGrant(*later)));
+    }
+    comeBack();
+    house.RequireState(OfflineState::KeyMissing, L"what is in the store counted by being there");
+    house.HandKey(object);
+    house.world.RunFor(5 * SECOND);
+    house.RequireState(OfflineState::Ready, L"the one that opens is there");
+    // And the broker is given the one that it opened, though another came after it.
+    const auto answer =
+      house.world.Ask(house.phone, Encoding::BrokerToStore{Encoding::ReadEpoch{.epoch = epoch, .keyGroup = group, .signedBy = Name(0x7F)}});
+    const auto* read = SyncWorld::ResultsOf<Encoding::EpochRead>(answer);
+    Assert::IsTrue(read != nullptr && read->grant == real, L"another grant stood before it");
   }
 
   TEST_METHOD(AnActiveObjectNeedsItsApp)

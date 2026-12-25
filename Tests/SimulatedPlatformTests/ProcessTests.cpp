@@ -15,6 +15,16 @@ using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 namespace Neuron::SimulatedPlatformTests
 {
 
+namespace
+{
+
+void ExpectInvalid(const std::expected<Platform::ProcessId, Platform::PortFault>& _started)
+{
+  Assert::IsTrue(!_started.has_value() && _started.error() == Platform::PortFault::Invalid);
+}
+
+} // namespace
+
 TEST_CLASS(ProcessTests)
 {
 public:
@@ -129,6 +139,22 @@ public:
       closed =
         closed || std::holds_alternative<Platform::ChannelClosed>(launcher.Wait(launcher.MonotonicNanoseconds() + SECOND_NANOSECONDS));
     Assert::IsTrue(closed);
+  }
+
+  TEST_METHOD(APlaceHoldsOneProcessUntilItsEndWasTold)
+  {
+    HandDriven driven;
+    Platform::Port& launcher = driven.Launcher();
+    const auto start = [&](std::uint32_t _place)
+    { return launcher.StartProcess({.program = BY_HAND, .channels = {}, .startupBytes = {}, .grants = {}, .place = _place}); };
+    const auto first = start(1);
+    Assert::IsTrue(first.has_value() && start(Platform::PROCESS_PLACE_MAX).has_value() && start(0).has_value() && start(0).has_value());
+    ExpectInvalid(start(1));
+    ExpectInvalid(start(Platform::PROCESS_PLACE_MAX + 1));
+    launcher.StopProcess(*first);
+    ExpectInvalid(start(1));
+    Assert::IsTrue(std::holds_alternative<Platform::ProcessEnded>(launcher.Wait(launcher.MonotonicNanoseconds() + SECOND_NANOSECONDS)));
+    Assert::IsTrue(start(1).has_value());
   }
 
   TEST_METHOD(AStartedProcessHasWhatItWasGrantedAndNoMore)

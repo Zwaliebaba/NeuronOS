@@ -69,12 +69,14 @@ def refused(outcome, detail, results=None):
 
 
 def runtime_and_instance():
-  member = sized(b"\x01\x02\x03") + listed([u8(1) + u32(1) + u32(2), u8(2) + u32(0) + u64(7)])
+  # A shape: the role, the name, the kind of the link and of each operation; then the memory and the frame slots.
+  shape = listed([u8(1) + name(0x73) + u8(1) + listed([u8(2), u8(1)])]) + u64(4096) + u64(64)
+  member = sized(b"\x01\x02\x03") + shape + listed([u8(1) + u32(1) + u32(2), u8(2) + u32(0) + u64(7)])
   handles = listed([u32(0) + u64(9) + u8(1)])
   returned = u8(1) + u8(DONE) + u32(0) + listed([u64(9)]) + VALUES
   return {
     ("RuntimeToInstance", False): {
-      "StartInstance": request(1, listed([member, sized(b"\x04") + listed([])]) + listed([name(0x71) + u64(4096)])
+      "StartInstance": request(1, listed([member, sized(b"\x04") + listed([]) + u64(0) + u64(0) + listed([])]) + listed([name(0x71) + u64(4096)])
                                + u64(1 << 26) + u64(1 << 20) + u32(256)),
       "EnterInstance": request(2, u32(1) + u32(2) + u32(3) + handles + VALUES),
     },

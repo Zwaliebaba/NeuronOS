@@ -7,6 +7,7 @@
     <ClCompile Include="MachinePage.cpp" />
     <ClCompile Include="NameWords.cpp" />
     <ClCompile Include="QuestionView.cpp" />
+    <ClCompile Include="RecoveryKeyPage.cpp" />
     <ClCompile Include="ShownWorkspace.cpp" />
     <ClCompile Include="SigningText.cpp" />
     <ClCompile Include="WorkspaceView.cpp" />
@@ -18,6 +19,7 @@
     <ClInclude Include="PageParts.h" />
     <ClInclude Include="QuestionView.h" />
     <ClInclude Include="ShownWorkspace.h" />
+    <ClInclude Include="ShownPackage.h" />
     <ClInclude Include="SigningText.h" />
     <ClInclude Include="WorkspaceView.h" />
   </ItemGroup>

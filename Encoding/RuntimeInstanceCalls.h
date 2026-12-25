@@ -15,6 +15,7 @@
 #include "Encoding/EncodingFault.h"
 #include "Encoding/ServiceAnswer.h"
 #include "PCode/CallAttempt.h"
+#include "PCode/ComponentShape.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -53,6 +54,7 @@ using InstanceImport = std::variant<MemberImport, ProvidedImport>;
 struct InstanceMember
 {
   std::vector<std::uint8_t> component;
+  PCode::ComponentShape shape;         // what the app's manifest says of it
   std::vector<InstanceImport> imports; // one for each import, in the order the component lists them
 
   bool operator==(const InstanceMember&) const = default;
@@ -67,8 +69,10 @@ struct InstanceProvision
   bool operator==(const InstanceProvision&) const = default;
 };
 
-/// The first call to an instance, and never made twice. The instance verifies each component again (AGENTS.md R27)
-/// and takes its memory from its own port. *Rejected* where one does not verify or does not start.
+/// The first call to an instance, and never made twice. The instance verifies each component, which nobody has done
+/// since it was published (AGENTS.md R27, ADR-142), holds it against the shape that the runtime went by, and takes its
+/// memory from its own port. *Rejected* where one does not verify or does not start, and with ShapeDiffers where it is
+/// not of its shape.
 struct StartInstance
 {
   std::vector<InstanceMember> members;

@@ -59,9 +59,9 @@ using PCode::Outcome;
 inline constexpr std::size_t BACKUP_NODE = 1; // the places of the machines that are nodes
 inline constexpr std::size_t CHECKPOINT_NODE = 2;
 inline constexpr std::size_t REVIEW_LOG_EVENTS = 4096; // PAIRING_LOG_EVENTS_MAX
-// What the simulation does in a minute while a device only reads: 300,052 steps, nearly all of them the test's own
-// look for something to ask, five thousand times a second. With the fault this guards against it was 1,487,368.
-inline constexpr std::uint64_t STEPS_A_MINUTE_MAX = 600'000;
+// What the simulation does in a quiet minute while a device only reads (Machine::StepsWhileWaiting): about 3,500 steps.
+// With either fault this guards against it was more than a million, the broker having turn after turn.
+inline constexpr std::uint64_t STEPS_A_MINUTE_MAX = 30'000;
 inline constexpr std::size_t NEWCOMER = 3; // where there is one: a machine without an identity that comes back from the backup
 
 struct NodeAt
@@ -166,7 +166,7 @@ struct Scene
   }
   void Wait(std::uint64_t _nanoseconds)
   {
-    static_cast<void>(machine.RunUntil([] { return false; }, _nanoseconds));
+    machine.Wait(_nanoseconds);
   }
 
   [[nodiscard]] OwnerAnswer AskDeskOnce(std::size_t _place, const Encoding::BackupRequest& _request)
@@ -232,14 +232,36 @@ struct Scene
     return state;
   }
 
-  /// The first two steps of a recovery at the newcomer: the permissions, signed by `_key`, and the reading of the nodes.
+  /// A node as the person wrote it down: its address and the number of its keys.
+  [[nodiscard]] Encoding::SoughtNode Sought(std::size_t _place) const
+  {
+    const Encoding::NamedNode named = Named(_place, NodeRole::Backup);
+    return {.address = named.address, .number = Encoding::NodeNumberOf(Held(Encoding::NameOf(named.keys)))};
+  }
+  [[nodiscard]] Encoding::AskBeginRecovery BeginRequest(const Hash256& _identity) const
+  {
+    return {.identity = Encoding::IdentityNumberOf(_identity), .backup = Sought(BACKUP_NODE), .checkpoint = Sought(CHECKPOINT_NODE)};
+  }
+  /// How the search for the nodes ended, once it has.
+  [[nodiscard]] Encoding::RecoveryState RecoveryAfterFinding()
+  {
+    Encoding::RecoveryState state = Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{});
+    for (int attempt = 0; attempt < 600 && state.stage == Encoding::RecoveryStage::FindingNodes; ++attempt)
+    {
+      Wait(SECOND / 10);
+      state = Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{});
+    }
+    return state;
+  }
+
+  /// The first two steps of a recovery at the newcomer: the nodes are found by what the person wrote down, the
+  /// permissions are signed by `_key`, and the reading of the nodes begins.
   void BeginRecovery(const TestKey& _key, const Hash256& _identity)
   {
-    const auto begun =
-      Done<Encoding::RecoveryBegun>(NEWCOMER, Encoding::AskBeginRecovery{.identity = _identity,
-                                                                         .rootKey = house.rootKeys[0].Name(),
-                                                                         .backup = Named(BACKUP_NODE, NodeRole::Backup),
-                                                                         .checkpoint = Named(CHECKPOINT_NODE, NodeRole::Checkpoint)});
+    const Encoding::AskBeginRecovery request = BeginRequest(_identity);
+    Assert::IsTrue(Done<Encoding::RecoveryBegun>(NEWCOMER, request).permits.empty(), L"permissions before a node was found");
+    Assert::IsTrue(RecoveryAfterFinding().stage == Encoding::RecoveryStage::AwaitingPermits, L"the nodes were not found");
+    const auto begun = Done<Encoding::RecoveryBegun>(NEWCOMER, request);
     Assert::AreEqual(std::size_t{2}, begun.permits.size());
     Encoding::AskReadBackup read;
     for (const Bytes& permit : begun.permits)

@@ -30,6 +30,7 @@ using RuntimeServiceCore::ViewEventKind;
 
 constexpr Crypto::Hash256 APP{0x41};
 constexpr Crypto::Hash256 OTHER{0x42};
+constexpr Crypto::Hash256 TASK{0x43};
 constexpr Views::Room FRAME{.width = 600, .height = 340};
 constexpr std::uint64_t OPENED_AT = 5;
 
@@ -58,7 +59,7 @@ struct Opened
 {
   Opened()
   {
-    frame.Follow(APP, FRAME, OPENED_AT);
+    frame.Follow(APP, TASK, FRAME, OPENED_AT);
     static_cast<void>(frame.TakeCommands());
   }
 
@@ -86,13 +87,26 @@ struct Opened
 TEST_CLASS(AppFrameTests)
 {
 public:
+  TEST_METHOD(TheSameAppInAnotherTaskIsAnotherRun)
+  {
+    AppFrame frame;
+    frame.Follow(APP, TASK, FRAME, 1);
+    frame.Follow(APP, OTHER, FRAME, 2);
+    const std::vector<ViewCommand> commands = frame.TakeCommands();
+    Assert::AreEqual(std::size_t{3}, commands.size());
+    Assert::IsTrue(std::holds_alternative<RuntimeServiceCore::CloseViewCommand>(commands[1]));
+    const auto* first = std::get_if<OpenViewCommand>(&commands[0]);
+    const auto* second = std::get_if<OpenViewCommand>(&commands[2]);
+    Assert::IsTrue(first != nullptr && first->task == TASK && second != nullptr && second->task == OTHER);
+  }
+
   TEST_METHOD(OpeningAnotherAppClosesTheFirst)
   {
     AppFrame frame;
-    frame.Follow(APP, FRAME, 1);
-    frame.Follow(APP, FRAME, 2);
-    frame.Follow(OTHER, FRAME, 3);
-    frame.Follow(std::nullopt, {}, 4);
+    frame.Follow(APP, TASK, FRAME, 1);
+    frame.Follow(APP, TASK, FRAME, 2);
+    frame.Follow(OTHER, TASK, FRAME, 3);
+    frame.Follow(std::nullopt, {}, {}, 4);
     const std::vector<ViewCommand> commands = frame.TakeCommands();
     Assert::AreEqual(std::size_t{4}, commands.size());
     const auto* first = std::get_if<OpenViewCommand>(&commands[0]);

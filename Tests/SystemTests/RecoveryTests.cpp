@@ -52,6 +52,7 @@ namespace
 struct Household
 {
   Homes homes{1};
+  bool isNewcomerStarted = false;
 
   [[nodiscard]] Encoding::NamedNode Named(At _node, Encoding::NodeRole _role) const
   {
@@ -101,18 +102,56 @@ struct Household
     }
   }
 
-  /// The newcomer reads the nodes with the root key's word and becomes a device. What it says of the backup, once it
-  /// has judged it.
-  [[nodiscard]] Encoding::RecoveryState ComeBack()
+  /// What the person wrote down: the number of the identity, and each node's address and number (ADR-131).
+  [[nodiscard]] Encoding::AskBeginRecovery WrittenDown(bool _hasCheckpoint) const
   {
-    homes.Launch(At::Newcomer);
-    homes.RequireSaid(At::Newcomer, "no device of anyone's yet", 60 * SECOND);
-    const auto rootKey = FixtureCore::RootKeyName(FIXTURE_SEED, FixtureCore::FixtureRootKey::One);
-    const auto begun = homes.Done<Encoding::RecoveryBegun>(
-      At::Newcomer, Encoding::AskBeginRecovery{.identity = Fixture().names.identity,
-                                               .rootKey = *rootKey,
-                                               .backup = Named(At::BackupNode, Encoding::NodeRole::Backup),
-                                               .checkpoint = Named(At::CheckpointNode, Encoding::NodeRole::Checkpoint)});
+    const auto sought = [this](At _place)
+    {
+      const Encoding::NamedNode named = Named(_place, Encoding::NodeRole::Backup);
+      return Encoding::SoughtNode{.address = named.address,
+                                  .number = Encoding::NodeNumberOf(Encoding::NameOf(named.keys).value_or(Hash256{}))};
+    };
+    return {.identity = Encoding::IdentityNumberOf(Fixture().names.identity),
+            .backup = sought(At::BackupNode),
+            .checkpoint = _hasCheckpoint ? std::optional(sought(At::CheckpointNode)) : std::nullopt};
+  }
+  /// The empty machine is switched on, once.
+  void StartNewcomer()
+  {
+    if (!isNewcomerStarted)
+    {
+      isNewcomerStarted = true;
+      homes.Launch(At::Newcomer);
+      homes.RequireSaid(At::Newcomer, "no device of anyone's yet", 60 * SECOND);
+    }
+  }
+  /// Begins, and says how the search for the nodes ended.
+  [[nodiscard]] Encoding::RecoveryState Find(const Encoding::AskBeginRecovery& _request)
+  {
+    StartNewcomer();
+    static_cast<void>(homes.Done<Encoding::RecoveryBegun>(At::Newcomer, _request));
+    Encoding::RecoveryState state = homes.Done<Encoding::RecoveryState>(At::Newcomer, Encoding::AskRecoveryState{});
+    for (int attempt = 0; attempt < 240 && state.stage == Encoding::RecoveryStage::FindingNodes; ++attempt)
+    {
+      homes.Wait(SECOND / 2);
+      state = homes.Done<Encoding::RecoveryState>(At::Newcomer, Encoding::AskRecoveryState{});
+    }
+    return state;
+  }
+
+  /// The newcomer finds the nodes by what was written down, reads them with the root key's word and becomes a device.
+  /// What it says of the backup, once it has judged it.
+  [[nodiscard]] Encoding::RecoveryState ComeBack(bool _hasCheckpoint = true)
+  {
+    StartNewcomer();
+    const Encoding::AskBeginRecovery request = WrittenDown(_hasCheckpoint);
+    const Encoding::RecoveryState found = Find(request);
+    if (found.stage != Encoding::RecoveryStage::AwaitingPermits)
+    {
+      homes.Fail(std::format("the nodes were not found by their numbers: stage {}, trouble {}", static_cast<unsigned>(found.stage),
+                             static_cast<unsigned>(found.trouble)));
+    }
+    const auto begun = homes.Done<Encoding::RecoveryBegun>(At::Newcomer, request);
     Encoding::AskReadBackup read;
     for (const Bytes& permit : begun.permits)
     {
@@ -363,7 +402,13 @@ public:
     homes.Lose(At::Edge);
     homes.Lose(At::CheckpointNode);
 
-    const Encoding::RecoveryState state = household.ComeBack();
+    // The paper names both nodes, and one of them is gone: the search says so, and nothing is read.
+    const Encoding::RecoveryState sought = household.Find(household.WrittenDown(true));
+    Assert::IsTrue(sought.stage == Encoding::RecoveryStage::Failed && sought.trouble == Encoding::BackupTrouble::Unreachable,
+                   L"a checkpoint node that is gone was not said to be unreachable");
+    Assert::IsTrue(sought.troubleAt == Encoding::NodeRole::Checkpoint, L"the search does not say which node is gone");
+    // So the person comes back from the backup node alone.
+    const Encoding::RecoveryState state = household.ComeBack(false);
     Assert::IsTrue(state.verdict == Encoding::BackupVerdict::Unknown, L"a backup no checkpoint speaks for was not left unknown");
     Assert::IsTrue(state.isReadOnly, L"the device does not only read");
   }

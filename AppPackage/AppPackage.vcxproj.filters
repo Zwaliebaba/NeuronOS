@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <ClCompile Include="pch.cpp" />
+    <ClCompile Include="AppPublication.cpp" />
+    <ClCompile Include="HandInProgram.cpp" />
+    <ClCompile Include="IntakeReport.cpp" />
+    <ClCompile Include="PackageFile.cpp" />
+    <ClCompile Include="PackageTransfer.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="pch.h" />
+    <ClInclude Include="AppPublication.h" />
+    <ClInclude Include="DoorWord.h" />
+    <ClInclude Include="HandInProgram.h" />
+    <ClInclude Include="IntakeReport.h" />
+    <ClInclude Include="PackageFile.h" />
+    <ClInclude Include="PackageTransfer.h" />
+  </ItemGroup>
+</Project>
