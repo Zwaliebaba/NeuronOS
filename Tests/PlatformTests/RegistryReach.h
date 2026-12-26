@@ -86,6 +86,11 @@ public:
   {
     return m_unread;
   }
+  /// Those that could be looked at but not listed: what lies below them stays unseen.
+  [[nodiscard]] std::size_t UnlistedCount() const noexcept
+  {
+    return m_unlistedCount;
+  }
   [[nodiscard]] bool IsCutShort() const noexcept
   {
     return m_isCutShort;
@@ -136,6 +141,7 @@ private:
       m_unread.push_back(PathOf(_path));
       return;
     }
+    m_unlistedCount += canList ? 0u : 1u;
     if (const auto granted = GrantedOn(key); !granted)
     {
       m_unread.push_back(PathOf(_path));
@@ -221,6 +227,7 @@ private:
   std::wstring m_rootName;
   std::vector<std::wstring> m_unread;
   std::size_t m_keyCount = 0;
+  std::size_t m_unlistedCount = 0;
   bool m_isCutShort = false;
 };
 

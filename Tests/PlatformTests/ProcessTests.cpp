@@ -486,8 +486,9 @@ public:
       port->CloseChannel(pair.first);
       WaitUntil(*port, heard, [&] { return heard.ended.contains(process); });
 
-      Logger::WriteMessage(std::format("{} {} keys, {} that the suite can't read\n",
-                                       isGate ? "With the network:" : "With no grant:", reach.KeyCount(), reach.Unread().size())
+      Logger::WriteMessage(std::format("{} {} keys, {} that the suite can't read, {} more that it can't list\n",
+                                       isGate ? "With the network:" : "With no grant:", reach.KeyCount(), reach.Unread().size(),
+                                       reach.UnlistedCount())
                              .c_str());
       bool isOpenOneFound = false;
       bool isOnlyOne = true;
