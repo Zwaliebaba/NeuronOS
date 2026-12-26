@@ -333,7 +333,8 @@ is copied and no address is typed: the scripts remember where the other machine 
 - **Firewall.** One inbound rule for each gate that runs: UDP, for `Gate.exe` in the programs folder that is used, on a
   private network, from the other machine's address and ports to this one's (4100 unless you say otherwise; the nodes
   are at 200 and 300 above it, the recovering installation at 400 above it). While the two scripts look for each other,
-  one more: UDP port 4099, from the same network only. Outbound is left to Windows' default, which allows
+  one more: UDP port 4099, from the same network only. While they pair, the rule names no address of this machine, since
+  the second machine's question goes to the whole network. Outbound is left to Windows' default, which allows
   it; where a machine blocks outbound by default, the test does not work. On the edge, the cut is two rules that block
   the gate to and from the center. All are in the group `NeuronCore two-machine test` and are removed at the end.
 - **The confined programs' rights.** Those of the demonstrator above: each may read and run its own executable, the
