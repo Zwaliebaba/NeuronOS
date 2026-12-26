@@ -1191,13 +1191,34 @@ bool SyncRound::HoldBack(Encoding::StoreCommit& _unit, const Encoding::ChainEntr
     }
     m_manifests.erase(manifest);
   }
-  // No more is held back than the rule has room for. Beyond it the versions of the object that has waited longest are
-  // taken as they are: it has no content here until its later version has come, which is better than never to get there.
+  // No more is held back than the rule has room for. Room is made by forgetting what was held back last for another
+  // object: its link is here and its change is not, so the chain is read from it again another time, and what came
+  // before it gets to its later version first. Only an object that passes the bound alone is taken as it is, so that a
+  // device that was away for so many of its versions gets to the newest at all. A store that lies can't make those
+  // up, and gets one object for each bound's worth of versions that were truly given up.
   std::vector<HeldBackChange>& heldBack = m_cursors.heldBack;
+  const auto forget = [this, &heldBack](const Crypto::Hash256& _object)
+  {
+    std::erase_if(heldBack,
+                  [this, &_object](const HeldBackChange& _held)
+                  {
+                    const bool isOfObject = _held.object == _object;
+                    m_cursors.heldBackBytes -= isOfObject ? _held.bytes.size() : 0;
+                    return isOfObject;
+                  });
+  };
   while (!heldBack.empty() &&
          (heldBack.size() >= m_history.heldBackChangesMax || m_cursors.heldBackBytes + _change.bytes.size() > m_history.heldBackBytesMax))
   {
-    if (!CommitHeldBack(_unit, Crypto::Hash256{heldBack.front().object}, nullptr, {}))
+    const auto other = std::ranges::find_if(heldBack.rbegin(), heldBack.rend(),
+                                            [&_change](const HeldBackChange& _held) { return _held.object != _change.object; });
+    if (other != heldBack.rend())
+    {
+      forget(Crypto::Hash256{other->object});
+      m_hasNotYet = true;
+      continue;
+    }
+    if (!CommitHeldBack(_unit, _change.object, nullptr, {}))
     {
       return false;
     }

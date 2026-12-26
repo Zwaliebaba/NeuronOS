@@ -68,8 +68,6 @@ struct ListCursor
   std::optional<Crypto::Hash256> before; // the record at start - 1
 };
 
-/// What this store remembers of another between rounds. It is forgotten with the process, and then the lists are read
-/// again from their beginning, by name.
 /// A change that sync holds back: of a version whose content the other store gave up. It is taken in the record that
 /// takes the next version of its object that comes whole, so that the object goes from a value to a value (ADR-130).
 struct HeldBackChange
@@ -80,6 +78,8 @@ struct HeldBackChange
   std::vector<std::uint8_t> bytes;
 };
 
+/// What this store remembers of another between rounds. It is forgotten with the process, and then the lists are read
+/// again from their beginning, by name.
 struct PeerCursors
 {
   ListCursor keyEvents;
@@ -229,8 +229,8 @@ private:
   /// for the object's order, as that of a removed device above its heir's start, and every head is here with its chunks.
   [[nodiscard]] bool LeavesAWholeValue(const BatchChange& _change) const noexcept;
   [[nodiscard]] bool IsHeldBack(const Crypto::Hash256& _change) const noexcept;
-  /// Holds a change of the batch back. Where that takes room, what has waited longest is taken with the links in
-  /// `_unit`. False if the round can't go on with the batch now.
+  /// Holds a change of the batch back. Where that takes room, another object's are forgotten, and where there is no
+  /// other, this object's are taken as they are with the links in `_unit`. False if the round can't go on with the batch now.
   [[nodiscard]] bool HoldBack(Encoding::StoreCommit& _unit, const Encoding::ChainEntry& _entry, const BatchChange& _change) noexcept;
   /// Takes what was held back of an object, in records that begin with `_unit`, and with the last of them `_change`, a
   /// later version of the object that is whole. With no such change, they are taken as they are.

@@ -53,8 +53,9 @@ inline constexpr std::size_t STATED_HEADS_MAX = 4096;
 struct HistoryRule
 {
   /// How many changes of such versions sync holds back for one other store, and how large they may be together, until
-  /// a later version of their object comes whole. Beyond either, the oldest object's are taken as they are, and that
-  /// object has no content here until its later version has come.
+  /// a later version of their object comes whole. Beyond either, another object's are forgotten and fetched again
+  /// later. One object that passes a bound alone is taken as it is, and has no content here until its later version
+  /// has come.
   std::size_t heldBackChangesMax = 16384;
   std::size_t heldBackBytesMax = std::size_t{16} << 20u;
 };

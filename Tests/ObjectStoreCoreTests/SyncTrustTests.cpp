@@ -870,6 +870,57 @@ public:
     Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
   }
 
+  TEST_METHOD(ManyObjectsWithGivenUpVersionsDoNotPassTheBoundTogether)
+  {
+    // Three values, each with one version given up and a newer one, and room to hold two changes back. A store that
+    // gives none of the newest versions gets no version without content taken: what does not fit is forgotten.
+    SyncWorld world(77, 2, {}, ObjectStoreCore::HELD_BYTES_MAX, {}, {},
+                    {.heldBackChangesMax = 2, .heldBackBytesMax = std::size_t{16} << 20u});
+    world.StartAll();
+    std::vector<Hash256> objects;
+    for (std::size_t count = 0; count != 3; ++count)
+    {
+      objects.push_back(world.MustCreateValue(0));
+      Assert::IsTrue(world.Write(0, objects.back()));
+      Assert::IsTrue(world.RunUntilHolds(1, objects.back(), 1, 5 * MINUTE));
+    }
+    world.Cut(0, 1);
+    std::set<Hash256> old;
+    std::set<Hash256> newest;
+    for (std::size_t round = 0; round != 2; ++round)
+    {
+      for (const Hash256& object : objects)
+      {
+        Assert::IsTrue(world.Write(0, object));
+        (round == 0 ? old : newest).insert(world.Index(0)->FindObject(object)->writes.back());
+      }
+    }
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(old, *newest.begin(), newest);
+    world.Cut(0, 1, false);
+    world.RunFor(5 * MINUTE);
+    {
+      const auto index = world.Index(1);
+      Assert::IsTrue(index->VersionNotes().empty(), L"versions of several objects passed the bound together and were taken");
+      for (const Hash256& object : objects)
+      {
+        Assert::AreEqual(std::size_t{1}, index->FindObject(object)->writes.size());
+      }
+      Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
+    }
+    // With a store that gives the newest versions, each object gets there, one after the other.
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(old, *newest.begin());
+    for (const Hash256& object : objects)
+    {
+      Assert::IsTrue(world.RunUntilHolds(1, object, 3, 20 * MINUTE));
+    }
+    const auto index = world.Index(1);
+    for (const Hash256& object : objects)
+    {
+      const std::set<Hash256>& heads = index->FindObject(object)->heads;
+      Assert::IsTrue(heads.size() == 1 && newest.contains(*heads.begin()) && AwayFromAValue::IsWhole(*index, *heads.begin()));
+    }
+  }
+
   TEST_METHOD(TheBytesHeldBackAreBoundedToo)
   {
     AwayFromAValue away(76, {.heldBackChangesMax = 16384, .heldBackBytesMax = 1});
