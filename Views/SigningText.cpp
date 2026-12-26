@@ -472,7 +472,13 @@ std::optional<QuestionText> TextOfSwitch(const Encoding::SwitchPrepared& _prepar
   bool areKeys = true;
   for (const Encoding::KeyGroup& rootKey : change->rootKeys)
   {
-    areKeys = AddKeyLine(text, "Your root key from now on", rootKey) && areKeys;
+    // A key that the log knows and that counts no more comes back with this switch. Nothing but the person can tell
+    // whether that is right (ADR-146), so it is said where they stop to read.
+    const auto name = Encoding::NameOf(rootKey);
+    const bool comesBack = name && _workspace.rootKeySwitch &&
+                           std::ranges::any_of(_workspace.rootKeySwitch->keys, [&name](const ShownSwitchKey& _key)
+                                               { return _key.rootKey == *name && !_key.counts && !_key.isNew; });
+    areKeys = AddKeyLine(text, comesBack ? "A root key again, which was replaced" : "Your root key from now on", rootKey) && areKeys;
   }
   areKeys = AddKeyLine(text, "With the fallback key", change->fallbackKey) && areKeys;
   if (!areKeys)

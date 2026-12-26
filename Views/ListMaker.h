@@ -137,13 +137,16 @@ enum class Control : std::uint8_t
   GoOnWithKey,      // the other security key is in
   GiveUpKey,
   UseOtherKey, // the root key that is asked is not at hand
-  OpenSwitch,  // the page of the switch to new root keys, for this and the next eight
+  OpenSwitch,  // the page of the switch to new root keys, for this and the next eleven
   StopSwitch,
   SwitchKeyNotYours,   // the root key `first` was not yours where `number` is 1, and was after all where it is 0
   SwitchEventNotYours, // the same of the event `first`
-  SwitchKeep,          // the root key `first` is one of yours afterwards where `number` is 1
-  SwitchNewKey,        // where `number` is 1, though it may be on the security key of another one
-  SwitchBringBack,     // the device `first` comes back all the same where `number` is 1
+  SwitchRestNotYours,  // the same of everything the root key `first` signed of which nothing was said
+  SwitchEventsNext,    // the next events of the list, and the ones before
+  SwitchEventsPrevious,
+  SwitchKeep,      // the root key `first` is one of yours afterwards where `number` is 1
+  SwitchNewKey,    // where `number` is 1, though it may be on the security key of another one
+  SwitchBringBack, // the device `first` comes back all the same where `number` is 1
   PrepareSwitch,
   SignSwitch,
   BringInApp, // in the task `first`

@@ -1395,7 +1395,11 @@ std::vector<KeyLog::KeptEvent> KeyLog::KeptEvents(std::span<const Crypto::Hash25
   kept.reserve(shelved.size());
   for (const HeldEvent& held : shelved)
   {
-    kept.push_back({.id = held.rules.id, .kind = held.rules.kind, .signer = held.rules.signer, .subject = held.rules.subject});
+    kept.push_back({.id = held.rules.id,
+                    .kind = held.rules.kind,
+                    .signer = held.rules.signer,
+                    .subject = held.rules.subject,
+                    .added = held.rules.kind == Rules::KeyEventKind::ReplaceRootKey ? held.rules.addedKey : Crypto::Hash256{}});
   }
   return kept;
 }
@@ -1427,15 +1431,43 @@ std::vector<KeyLog::ShownRootKey> KeyLog::ShownRootKeys() const noexcept
   {
     note(held.rules);
   }
+  // The keys of the inception and of every switch that counts.
+  std::set<Crypto::Hash256> fromTheStart;
+  const auto noteAll = [&fromTheStart](const std::vector<Encoding::KeyGroup>& _groups)
+  {
+    for (const Encoding::KeyGroup& group : _groups)
+    {
+      if (const auto name = Encoding::NameOf(group))
+      {
+        fromTheStart.insert(*name);
+      }
+    }
+  };
+  for (const auto& [name, held] : m_events)
+  {
+    if (const auto* inception = std::get_if<Encoding::Inception>(&held.event.body))
+    {
+      noteAll(inception->rootKeys);
+    }
+    else if (const auto* change = std::get_if<Encoding::SwitchRootKeys>(&held.event.body))
+    {
+      const std::size_t index = Rules::FindEvent(m_judged, name);
+      if (index != Rules::NO_EVENT && m_judged.standings[index] == Rules::EventStanding::Counts)
+      {
+        noteAll(change->rootKeys);
+      }
+    }
+  }
   std::vector<ShownRootKey> shown;
   shown.reserve(m_rootKeys.size() + m_keptKeys.size());
-  const auto add = [&shown, &broughtIn](const Crypto::Hash256& _name, const Encoding::KeyGroup& _group)
+  const auto add = [&shown, &broughtIn, &fromTheStart](const Crypto::Hash256& _name, const Encoding::KeyGroup& _group)
   {
     const auto by = broughtIn.find(_name);
     shown.push_back({.name = _name,
                      .group = &_group,
                      .namedBy = by == broughtIn.end() ? Crypto::Hash256{} : by->second.first,
-                     .broughtInBy = by == broughtIn.end() ? Crypto::Hash256{} : by->second.second});
+                     .broughtInBy = by == broughtIn.end() ? Crypto::Hash256{} : by->second.second,
+                     .isByTheFallbackKey = fromTheStart.contains(_name)});
   };
   for (const auto& [name, group] : m_rootKeys)
   {

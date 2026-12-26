@@ -1368,6 +1368,122 @@ public:
     Assert::IsTrue(added->namedBy == forgery.name);
   }
 
+  // ── From the review of the switch's page ──
+  [[nodiscard]] static Encoding::SignedRecord ReviewReplace(Seat& _seat, const TestKey& _signer, const Hash256& _removed,
+                                                            const TestKey& _added)
+  {
+    Encoding::KeyEvent event = _seat.house.author->WithLists(
+      {.restsOn = {}, .hadSeen = {}, .body = Encoding::ReplaceRootKey{.removedKey = _removed, .addedKey = _added.Group()}}, _signer.Name());
+    event.hadSeen.clear();
+    return _seat.house.RootSigned(event, _signer);
+  }
+  static RecordVerdict ReviewTake(Seat& _seat, const Encoding::SignedRecord& _event)
+  {
+    const auto taken = _seat.machine.AskAsStore(0, Encoding::TakeKeyEvents{{_event}});
+    const auto verdicts = ResultOf<Encoding::KeyEventsTaken>(taken).verdicts;
+    _seat.Store().events.push_back(_event);
+    static_cast<void>(_seat.machine.RunUntil([] { return false; }, SECOND));
+    _seat.house.Show(_event);
+    return verdicts.empty() ? RecordVerdict::Refused : verdicts.front();
+  }
+
+  TEST_METHOD(ReviewAForgedReplacementThatNamesTheOwnersKeyMakesItTheForgers)
+  {
+    Seat seat(CENTER);
+    const TestKey forgers(66);
+    const Forgery forgery = Forge(seat, forgers);
+    seat.Start();
+    Take(seat, forgery.record);
+    seat.house.Show(forgery.record);
+    // The forger's key puts the owner's first key back, in place of the stolen one.
+    const Encoding::SignedRecord back = ReviewReplace(seat, forgers, seat.house.rootKeys[1].Name(), seat.house.rootKeys[0]);
+    const RecordVerdict verdict = ReviewTake(seat, back);
+    Logger::WriteMessage((L"verdict of the second replacement: " + std::to_wstring(static_cast<int>(verdict))).c_str());
+    const auto keys = seat.Done<Encoding::EventsKnown>(Encoding::AskEvents{}).rootKeys;
+    const auto first = std::ranges::find(keys, seat.house.rootKeys[0].Group(), &Encoding::KnownRootKey::group);
+    Assert::IsTrue(first != keys.end());
+    Logger::WriteMessage(first->counts ? L"the first key counts" : L"the first key does not count");
+    Assert::IsTrue(first->broughtInBy == Hash256{}, L"the owner's inception key is told as brought in by the forger's key");
+  }
+
+  TEST_METHOD(ReviewAForgerFillsTheListOfRootKeys)
+  {
+    Seat seat(CENTER);
+    seat.Start();
+    // The stolen key replaces the first key by one of the forger's, and that one by the next, and so on.
+    Hash256 removed = seat.house.rootKeys[0].Name();
+    std::size_t taken = 0;
+    for (std::uint8_t number = 100; number < 180; ++number)
+    {
+      const TestKey next(number);
+      const Encoding::SignedRecord event = ReviewReplace(seat, seat.house.rootKeys[1], removed, next);
+      taken += ReviewTake(seat, event) == RecordVerdict::Taken ? 1 : 0;
+      removed = next.Name();
+    }
+    Logger::WriteMessage((L"replacements taken: " + std::to_wstring(taken)).c_str());
+    Assert::AreEqual(std::size_t{80}, taken);
+    const Encoding::EventsKnown known = seat.Done<Encoding::EventsKnown>(Encoding::AskEvents{});
+    const auto& keys = known.rootKeys;
+    Assert::AreEqual(Encoding::KNOWN_ROOT_KEYS_MAX, keys.size());
+    // 82 keys in all, and the answer says how many it has no room for.
+    Assert::AreEqual(std::uint32_t{82 - Encoding::KNOWN_ROOT_KEYS_MAX}, known.rootKeysLeftOut);
+    const auto first = std::ranges::find(keys, seat.house.rootKeys[0].Group(), &Encoding::KnownRootKey::group);
+    Assert::IsTrue(first != keys.end(), L"the owner's first key is not in the list, so it can't be chosen again");
+    Assert::IsFalse(first->counts);
+    // Each replacement is told with the key it brought in.
+    Assert::AreEqual(std::ptrdiff_t{80},
+                     std::ranges::count_if(known.events, [](const Encoding::KnownEvent& _event) { return _event.added != Hash256{}; }));
+    // A key that is at hand where the person sits is told of, whatever its name. Here: the last that was left out.
+    const auto isTold = [](const Encoding::EventsKnown& _known, const TestKey& _key)
+    { return std::ranges::contains(_known.rootKeys, _key.Group(), &Encoding::KnownRootKey::group); };
+    std::optional<TestKey> leftOut;
+    for (std::uint8_t number = 100; number < 179; ++number) // but the last, which counts
+    {
+      if (!isTold(known, TestKey(number)))
+      {
+        leftOut.emplace(number);
+      }
+    }
+    if (!leftOut)
+    {
+      Assert::Fail(L"no key was left out: the test is wrong");
+      return;
+    }
+    const TestKey& atHand = *leftOut;
+    const Encoding::EventsKnown withIt =
+      seat.Done<Encoding::EventsKnown>(Encoding::AskEvents{.notYourKeys = {}, .keysHere = {atHand.Name()}});
+    Assert::IsTrue(isTold(withIt, atHand), L"a key that is at hand is not told of");
+    Assert::IsTrue(isTold(withIt, seat.house.rootKeys[0]));
+    Assert::AreEqual(known.rootKeysLeftOut, withIt.rootKeysLeftOut);
+  }
+
+  TEST_METHOD(ReviewAReplacementThatNamesItsOwnSignerDoesNotStopTheList)
+  {
+    Seat seat(CENTER);
+    seat.Start();
+    // The stolen key replaces the first key by itself.
+    const Encoding::SignedRecord event = ReviewReplace(seat, seat.house.rootKeys[1], seat.house.rootKeys[0].Name(), seat.house.rootKeys[1]);
+    const RecordVerdict verdict = ReviewTake(seat, event);
+    Logger::WriteMessage((L"verdict: " + std::to_wstring(static_cast<int>(verdict))).c_str());
+    const auto keys = seat.Done<Encoding::EventsKnown>(Encoding::AskEvents{}).rootKeys;
+    Assert::IsFalse(keys.empty());
+  }
+
+  TEST_METHOD(ReviewAForgersKeyThatNamesItselfDoesNotStopTheList)
+  {
+    Seat seat(CENTER);
+    const TestKey forgers(66);
+    const Forgery forgery = Forge(seat, forgers);
+    seat.Start();
+    Take(seat, forgery.record);
+    seat.house.Show(forgery.record);
+    const Encoding::SignedRecord event = ReviewReplace(seat, forgers, seat.house.rootKeys[1].Name(), forgers);
+    const RecordVerdict verdict = ReviewTake(seat, event);
+    Logger::WriteMessage((L"verdict: " + std::to_wstring(static_cast<int>(verdict))).c_str());
+    const auto keys = seat.Done<Encoding::EventsKnown>(Encoding::AskEvents{}).rootKeys;
+    Assert::IsFalse(keys.empty());
+  }
+
   TEST_METHOD(AMarkOutlivesAStartAndHoldsWhoeverSignedWhatHeldTheDevice)
   {
     // The owner removed the laptop with the second root key. That key is stolen later, and the person names it as not

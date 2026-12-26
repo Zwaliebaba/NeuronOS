@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace Neuron::Views
 {
@@ -20,8 +21,8 @@ namespace
 constexpr TextLook BAD{.sizeUnits = 14, .weight = 700, .color = Palette::DANGER};
 /// The switch names two root keys (ADR-078).
 constexpr std::ptrdiff_t ROOT_KEYS_AFTER = 2;
-/// So many events are on the page, and so many devices of one kind. The rest is counted.
-constexpr std::size_t EVENTS_MAX = 300;
+/// So many events are listed at a time, and so many devices of one kind are named. The other devices are counted.
+constexpr std::size_t EVENTS_AT_A_TIME = 50;
 constexpr std::size_t DEVICES_MAX = 100;
 
 [[nodiscard]] bool IsNoneOfYours(const ShownSwitchKey& _key) noexcept
@@ -67,7 +68,7 @@ constexpr std::size_t DEVICES_MAX = 100;
 } // namespace
 
 std::int32_t WorkspaceView::DrawSwitch(ListMaker& _maker, const ShownWorkspace& _workspace, const ShownSwitch& _switch,
-                                       std::int32_t _width) noexcept
+                                       std::size_t _eventsAt, std::int32_t _width) noexcept
 {
   std::int32_t y = MARGIN + _maker.Paragraph("Switch to new root keys", MARGIN, MARGIN, _width, TITLE) + 8;
   const auto say = [&](std::string_view _words, const TextLook& _look) { y += _maker.Paragraph(_words, MARGIN, y, _width, _look) + 8; };
@@ -128,11 +129,11 @@ std::int32_t WorkspaceView::DrawSwitch(ListMaker& _maker, const ShownWorkspace& 
     }
     if (key.isOfNotYours)
     {
-      inside("None of yours: what brought it in was not yours.", BAD);
+      inside("None of yours: nothing that was yours brought it in.", BAD);
     }
     else if (key.isNotYours)
     {
-      inside("Not yours, you said. Say below which of what it signed was not yours either.", BAD);
+      inside("Not yours, you said. It was yours before it was stolen, so say below of each thing it signed whose it was.", BAD);
     }
     else if (key.stays && !key.counts && !key.isNew)
     {
@@ -152,8 +153,16 @@ std::int32_t WorkspaceView::DrawSwitch(ListMaker& _maker, const ShownWorkspace& 
     }
     y = row.Below() + 6;
   }
+  if (_switch.keysLeftOut != 0)
+  {
+    say(Filled("{} more root keys that this device has heard of are not listed: there are too many. None of them counts now, and "
+               "none is of the first two or of a switch. If a key of yours is missing, plug it in and open this page again.",
+               {std::to_string(_switch.keysLeftOut)}),
+        BAD);
+  }
   const std::ptrdiff_t stayCount = std::ranges::count(_switch.keys, true, &ShownSwitchKey::stays);
   const bool canSign = std::ranges::any_of(_switch.keys, CanSign);
+  const bool isAllSaid = std::ranges::none_of(_switch.events, &ShownSwitchEvent::isToBeSaid);
   if (stayCount != ROOT_KEYS_AFTER)
   {
     say(Filled("{} of them are yours afterwards, as it stands. It takes two: make new ones for those you don’t trust any more.",
@@ -188,33 +197,79 @@ std::int32_t WorkspaceView::DrawSwitch(ListMaker& _maker, const ShownWorkspace& 
   {
     say("Nothing that a switch can leave out.", QUIET);
   }
-  for (std::size_t index = 0; index < std::min(_switch.events.size(), EVENTS_MAX); ++index)
+  // What the person is still to say of comes first, so that all of it is reached by answering.
+  std::vector<const ShownSwitchEvent*> events;
+  events.reserve(_switch.events.size());
+  for (const ShownSwitchEvent& event : _switch.events)
   {
-    const ShownSwitchEvent& event = _switch.events[index];
+    events.push_back(&event);
+  }
+  std::ranges::stable_partition(events, [](const ShownSwitchEvent* _event) { return _event->isToBeSaid; });
+  const std::size_t toBeSaidCount = static_cast<std::size_t>(std::ranges::count(_switch.events, true, &ShownSwitchEvent::isToBeSaid));
+  if (toBeSaidCount != 0)
+  {
+    say(Filled("Say of {} more whose they were. A key that you say was not yours signed them, and it was yours once. What you call "
+               "yours stays as it is after the switch.",
+               {std::to_string(toBeSaidCount)}),
+        BAD);
+    for (const ShownSwitchKey& key : _switch.keys)
+    {
+      if (!key.isNotYours || std::ranges::none_of(_switch.events, [&key](const ShownSwitchEvent& _event)
+                                                  { return _event.isToBeSaid && _event.signer == key.rootKey; }))
+      {
+        continue;
+      }
+      inside(Filled("The rest of what {} signed:", {ShortWords(key.rootKey)}), TEXT);
+      ButtonRow rest(_maker, MARGIN + CARD_PADDING, y, _width - CARD_PADDING);
+      rest.Add({.control = Control::SwitchRestNotYours, .first = key.rootKey, .number = 1}, "None of the rest was mine");
+      rest.Add({.control = Control::SwitchRestNotYours, .first = key.rootKey, .number = 0}, "All of the rest was mine");
+      y = rest.Below() + 6;
+    }
+  }
+  const std::size_t first = _eventsAt < events.size() ? _eventsAt : 0;
+  const std::size_t end = std::min(events.size(), first + EVENTS_AT_A_TIME);
+  for (std::size_t index = first; index < end; ++index)
+  {
+    const ShownSwitchEvent& event = *events[index];
     say(EventWords(_workspace, event), BOLD);
     inside(Filled(event.counts ? "Signed by the root key {}. It counts now." : "Signed by the root key {}. It does not count now.",
                   {ShortWords(event.signer)}),
            QUIET);
     if (event.isOfNotYours)
     {
-      inside("None of yours: it is by a key that was not yours, or it brought one in.", BAD);
+      inside("None of yours: it is by a key that nothing of yours brought in.", BAD);
       y += 6;
       continue;
     }
-    if (event.isNotYours)
+    if (event.isNotYours && !event.isToBeSaid)
     {
       inside("Not yours, you said. The switch leaves it out.", BAD);
     }
     ButtonRow row(_maker, MARGIN + CARD_PADDING, y, _width - CARD_PADDING);
+    if (event.isToBeSaid)
+    {
+      row.Add({.control = Control::SwitchEventNotYours, .first = event.event, .number = 1}, "It was not mine");
+      row.Add({.control = Control::SwitchEventNotYours, .first = event.event, .number = 0}, "It was mine");
+      y = row.Below() + 6;
+      continue;
+    }
     row.Add({.control = Control::SwitchEventNotYours, .first = event.event, .number = event.isNotYours ? 0U : 1U},
             event.isNotYours ? "It was mine after all" : "It was not mine");
     y = row.Below() + 6;
   }
-  if (_switch.events.size() > EVENTS_MAX)
+  if (events.size() > EVENTS_AT_A_TIME)
   {
-    say(Filled("And {} more that can’t be listed here. The switch keeps them unless their key is none of yours.",
-               {std::to_string(_switch.events.size() - EVENTS_MAX)}),
-        BAD);
+    say(Filled("These are {} to {} of {}.", {std::to_string(first + 1), std::to_string(end), std::to_string(events.size())}), QUIET);
+    ButtonRow turn(_maker, MARGIN, y, _width);
+    if (first != 0)
+    {
+      turn.Add({.control = Control::SwitchEventsPrevious}, "The ones before");
+    }
+    if (end < events.size())
+    {
+      turn.Add({.control = Control::SwitchEventsNext}, "The next ones");
+    }
+    y = turn.Below() + 6;
   }
 
   if (_switch.stage == SwitchStage::Prepared && _switch.prepared)
@@ -275,6 +330,22 @@ std::int32_t WorkspaceView::DrawSwitch(ListMaker& _maker, const ShownWorkspace& 
         y = row.Below() + 4;
       }
     }
+    // What a key that was not yours added and the person called theirs: it stays, and is said once more.
+    std::vector<Crypto::Hash256> staying;
+    for (const ShownSwitchEvent& event : _switch.events)
+    {
+      const auto signer = std::ranges::find(_switch.keys, event.signer, &ShownSwitchKey::rootKey);
+      if (event.kind == 2 && !event.isNotYours && !event.isOfNotYours && signer != _switch.keys.end() && signer->isNotYours &&
+          !std::ranges::contains(prepared.devicesLost, event.subject))
+      {
+        staying.push_back(event.subject);
+      }
+    }
+    if (!staying.empty())
+    {
+      say("A key that you say was not yours added these, and you said they were yours. They stay.", BAD);
+    }
+    devices("device stays that such a key added", "devices stay that such a key added", staying, false);
     if (!prepared.eventsVoided.empty())
     {
       say(Filled("{} events in all are void afterwards.", {std::to_string(prepared.eventsVoided.size())}), TEXT);
@@ -295,7 +366,7 @@ std::int32_t WorkspaceView::DrawSwitch(ListMaker& _maker, const ShownWorkspace& 
   {
     row.Add({.control = Control::SignSwitch}, "Sign the switch …", ButtonLook::Main);
   }
-  else if (canGoOn && _switch.stage == SwitchStage::Choosing && stayCount == ROOT_KEYS_AFTER && canSign)
+  else if (canGoOn && _switch.stage == SwitchStage::Choosing && stayCount == ROOT_KEYS_AFTER && canSign && isAllSaid)
   {
     row.Add({.control = Control::PrepareSwitch}, "Go on with the fallback key …", ButtonLook::Main);
   }
@@ -309,6 +380,7 @@ bool WorkspaceView::ActOnSwitch(const Target& _target) noexcept
   {
   case Control::OpenSwitch:
     StopTyping();
+    m_switchEventsAt = 0;
     m_page = Page::Switch;
     m_main.at = 0;
     m_wish = BeginSwitchWish{};
@@ -324,6 +396,17 @@ bool WorkspaceView::ActOnSwitch(const Target& _target) noexcept
     return true;
   case Control::SwitchEventNotYours:
     m_wish = SwitchEventWish{.event = _target.first, .isNotYours = _target.number != 0};
+    return true;
+  case Control::SwitchRestNotYours:
+    m_wish = SwitchRestWish{.rootKey = _target.first, .isNotYours = _target.number != 0};
+    return true;
+  case Control::SwitchEventsNext:
+    m_switchEventsAt += EVENTS_AT_A_TIME;
+    m_main.at = 0;
+    return true;
+  case Control::SwitchEventsPrevious:
+    m_switchEventsAt -= std::min(m_switchEventsAt, EVENTS_AT_A_TIME);
+    m_main.at = 0;
     return true;
   case Control::SwitchKeep:
     m_wish = SwitchKeepWish{.rootKey = _target.first, .stays = _target.number != 0};

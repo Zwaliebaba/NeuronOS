@@ -375,6 +375,13 @@ struct SwitchEventWish
   bool isNotYours = false;
   bool operator==(const SwitchEventWish&) const = default;
 };
+/// The same of everything that root key signed of which nothing was said yet.
+struct SwitchRestWish
+{
+  Crypto::Hash256 rootKey{};
+  bool isNotYours = false;
+  bool operator==(const SwitchRestWish&) const = default;
+};
 /// That root key is one of yours after the switch, or is not.
 struct SwitchKeepWish
 {
@@ -406,16 +413,15 @@ struct SignSwitchWish
   bool operator==(const SignSwitchWish&) const = default;
 };
 
-using WorkspaceWish =
-  std::variant<CreateTaskWish, SetGoalWish, FinishWish, GiveNameWish, ClearNameWish, MarkSensitiveWish, HostWish, StopHostingWish,
-               SuspendWish, LiftWish, RemoveWish, BackUpNowWish, ForgetNodeWish, IntroduceNodeWish, ConfirmNodeWish, StopAddingWish,
-               OpenServingWish, TypeDeviceCodeWish, GiveRoomWish, EndServingWish, StopServingWish, JoinWish, ConfirmJoinWish,
-               StopJoiningWish, MakeNewKeysWish, OpenPairingWish, TypeJoinCodeWish, AddDeviceWish, EndPairingWish, ContinueFromBackupWish,
-               OpenRecoveryKeyWish, LockRecoveryKeyWish, CloseRecoveryKeyWish, LookAtRootKeyWish, MakeRootKeyWish, ReplaceRootKeyWish,
-               ApproveFirstWish, GoOnWithKeyWish, GiveUpKeyWish, UseOtherKeyWish, BringInAppWish, DropPackageWish, LookAtPackageWish,
-               PickAppWish, OfferVersionWish, PickForViewWish, MakeForViewWish, PreferWish, DescribeWish, SetWeightsWish,
-               NumbersCheckedWish, ComeBackWish, LetReadWish, BecomeDeviceWish, StopComingBackWish, BeginSwitchWish, StopSwitchWish,
-               SwitchKeyWish, SwitchEventWish, SwitchKeepWish, SwitchNewKeyWish, SwitchBringBackWish, PrepareSwitchWish, SignSwitchWish>;
+using WorkspaceWish = std::variant<
+  CreateTaskWish, SetGoalWish, FinishWish, GiveNameWish, ClearNameWish, MarkSensitiveWish, HostWish, StopHostingWish, SuspendWish, LiftWish,
+  RemoveWish, BackUpNowWish, ForgetNodeWish, IntroduceNodeWish, ConfirmNodeWish, StopAddingWish, OpenServingWish, TypeDeviceCodeWish,
+  GiveRoomWish, EndServingWish, StopServingWish, JoinWish, ConfirmJoinWish, StopJoiningWish, MakeNewKeysWish, OpenPairingWish,
+  TypeJoinCodeWish, AddDeviceWish, EndPairingWish, ContinueFromBackupWish, OpenRecoveryKeyWish, LockRecoveryKeyWish, CloseRecoveryKeyWish,
+  LookAtRootKeyWish, MakeRootKeyWish, ReplaceRootKeyWish, ApproveFirstWish, GoOnWithKeyWish, GiveUpKeyWish, UseOtherKeyWish, BringInAppWish,
+  DropPackageWish, LookAtPackageWish, PickAppWish, OfferVersionWish, PickForViewWish, MakeForViewWish, PreferWish, DescribeWish,
+  SetWeightsWish, NumbersCheckedWish, ComeBackWish, LetReadWish, BecomeDeviceWish, StopComingBackWish, BeginSwitchWish, StopSwitchWish,
+  SwitchKeyWish, SwitchEventWish, SwitchRestWish, SwitchKeepWish, SwitchNewKeyWish, SwitchBringBackWish, PrepareSwitchWish, SignSwitchWish>;
 
 struct WorkspacePicture
 {
@@ -513,8 +519,9 @@ private:
   [[nodiscard]] std::int32_t DrawAddDevice(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] static std::int32_t DrawRestore(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] static std::int32_t DrawRecoveryKey(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
+  /// `_eventsAt` is the first of the events that are listed, in the order of the page.
   [[nodiscard]] static std::int32_t DrawSwitch(ListMaker& _maker, const ShownWorkspace& _workspace, const ShownSwitch& _switch,
-                                               std::int32_t _width) noexcept;
+                                               std::size_t _eventsAt, std::int32_t _width) noexcept;
   [[nodiscard]] static std::int32_t DrawRootKey(ListMaker& _maker, const ShownWorkspace& _workspace, const Crypto::Hash256& _rootKey,
                                                 std::int32_t _width) noexcept;
   /// A field with its hint, and the first line below it.
@@ -562,6 +569,7 @@ private:
   std::optional<Crypto::Hash256> m_app;       // in the frame of the open task
   std::optional<Crypto::Hash256> m_described; // the machine whose description is open
   std::optional<Crypto::Hash256> m_rootKey;   // the one that is being replaced
+  std::size_t m_switchEventsAt = 0;           // the first event that the switch's page lists
   std::optional<Crypto::Hash256> m_naming;    // what a name is being typed for
   bool m_isChangingGoal = false;
   Encoding::NodeRole m_nodeUse = Encoding::NodeRole::Backup; // of the storage node that is being added

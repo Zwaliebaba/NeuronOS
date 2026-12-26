@@ -157,6 +157,7 @@ public:
     Rules::KeyEventKind kind{};
     Crypto::Hash256 signer{};
     Crypto::Hash256 subject{};
+    Crypto::Hash256 added{}; // the root key that a replacement brings in
   };
   /// The kept events that a switch may name, where `_notYourKeys` are the root keys that the person says were not
   /// theirs: none that one of those keys signed, or a key that one of them brought in by a replacement, and so on
@@ -170,6 +171,8 @@ public:
     /// signed it. All zeros where there is none.
     Crypto::Hash256 namedBy{};
     Crypto::Hash256 broughtInBy{};
+    /// The inception names it, or a switch that counts: no root key alone makes such a key.
+    bool isByTheFallbackKey = false;
   };
   /// Every root key this log has heard of, in ascending order of their names: those that an event it holds names,
   /// whether they count or not, and those that only a kept event names. For a person to say which were not theirs.

@@ -286,6 +286,15 @@ public:
     Assert::IsFalse(said.contains("has not heard from your other devices") || said.contains("contested"));
     ExpectEveryPageWhole(Held(text), SmallWorkspace(), ScreenCore::MakeShippedFonts());
 
+    // A key that counts no more and is named again is said to come back, in the question too.
+    Assert::IsFalse(said.contains("A root key again, which was replaced"));
+    Views::ShownWorkspace withSwitch = SmallWorkspace();
+    withSwitch.rootKeySwitch = Views::ShownSwitch{};
+    withSwitch.rootKeySwitch->keys = {{.rootKey = Held(Encoding::NameOf(group(7))), .counts = false},
+                                      {.rootKey = Held(Encoding::NameOf(group(8))), .isNew = true}};
+    const std::string back = LinesOf(Held(Views::TextOfSwitch(prepared, Named(90), withSwitch)));
+    Assert::IsTrue(back.contains("A root key again, which was replaced") && back.contains("Your root key from now on"));
+
     prepared.isViewFresh = false;
     prepared.endsContest = true;
     const std::string unsure = LinesOf(Held(Views::TextOfSwitch(prepared, Named(90), SmallWorkspace())));

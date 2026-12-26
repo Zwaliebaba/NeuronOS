@@ -5,6 +5,7 @@
 #include "Encoding/KeyEvent.h"
 
 #include <algorithm>
+#include <set>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -107,7 +108,11 @@ void Switching::AskWhatThereIs(ShownSwitch& _shown) noexcept
 {
   _shown.isAsking = true;
   m_host.onChanged();
-  m_host.ask(Encoding::AskEvents{.notYourKeys = KeysNotYours(_shown)},
+  std::vector<Hash256> here = m_host.keysHere();
+  std::ranges::sort(here);
+  here.erase(std::ranges::unique(here).begin(), here.end());
+  here.resize(std::min(here.size(), Encoding::KEYS_HERE_MAX));
+  m_host.ask(Encoding::AskEvents{.notYourKeys = KeysNotYours(_shown), .keysHere = std::move(here)},
              [this, count = ++m_count](const Encoding::OwnerAnswer& _answer, const Encoding::IdentityResult* _result)
              {
                if (count != m_count || !m_shown)
@@ -135,6 +140,7 @@ void Switching::Take(ShownSwitch& _shown, const Encoding::EventsKnown& _known) n
   shown.keys.clear();
   shown.events.clear();
   shown.isContested = _known.isContested;
+  shown.keysLeftOut = _known.rootKeysLeftOut;
   const std::vector<Hash256> here = m_host.keysHere();
   for (const Encoding::KnownRootKey& known : _known.rootKeys)
   {
@@ -172,11 +178,13 @@ void Switching::Take(ShownSwitch& _shown, const Encoding::EventsKnown& _known) n
                            .kind = known.kind,
                            .signer = known.signer,
                            .subject = known.subject,
+                           .added = known.added,
                            .counts = known.counts,
                            .isKept = known.isKept};
     if (const auto was = std::ranges::find(eventsBefore, known.event, &ShownSwitchEvent::event); was != eventsBefore.end())
     {
       event.isNotYours = was->isNotYours;
+      event.isSaid = was->isSaid;
     }
     shown.events.push_back(event);
   }
@@ -189,52 +197,47 @@ void Switching::Settle(ShownSwitch& _shown) noexcept
   shown.stage = SwitchStage::Choosing;
   shown.prepared.reset();
   m_signer = {};
-  for (ShownSwitchKey& key : shown.keys)
+  // A key is one of yours by where it comes from: no replacement that is listed brought it in, so it is of the
+  // inception, of a switch or made for this one, or a replacement brought it in that was yours. A replacement was
+  // yours where the person has not said otherwise and its key is one of yours in this sense. So nothing follows from
+  // naming a key: a stolen key was the person's own once, and what it signed then is theirs, a replacement like
+  // anything else. And keys that only bring each other in rest on nothing, and are none of yours.
+  std::set<Hash256> sound;
+  const auto hasReplacement = [&shown](const Hash256& _rootKey)
+  { return std::ranges::any_of(shown.events, [&_rootKey](const ShownSwitchEvent& _event) { return _event.added == _rootKey; }); };
+  for (const ShownSwitchKey& key : shown.keys)
   {
-    key.isOfNotYours = false;
+    if (key.isNew || !hasReplacement(key.rootKey))
+    {
+      sound.insert(key.rootKey);
+    }
   }
-  for (ShownSwitchEvent& event : shown.events)
-  {
-    event.isOfNotYours = false;
-  }
-  const auto isNotYours = [&shown](const Hash256& _rootKey)
-  {
-    const auto found = std::ranges::find(shown.keys, _rootKey, &ShownSwitchKey::rootKey);
-    return found != shown.keys.end() && (found->isNotYours || found->isOfNotYours);
-  };
-  // A key that was none of yours brought in nothing of yours, and signed nothing of yours. And an event that was not
-  // yours brought in no key of yours. Until nothing more follows.
+  // A key that signed and is not in the list can't be asked about. What it signed is the person's to say.
+  const auto isSound = [&shown, &sound](const Hash256& _rootKey)
+  { return sound.contains(_rootKey) || !std::ranges::contains(shown.keys, _rootKey, &ShownSwitchKey::rootKey); };
   for (bool hasGrown = true; hasGrown;)
   {
     hasGrown = false;
-    for (ShownSwitchEvent& event : shown.events)
+    for (const ShownSwitchEvent& event : shown.events)
     {
-      // Of a key that the person named themselves, nothing follows for what it signed: such a key may have been
-      // theirs once, and then what it signed before it was stolen is theirs. They say so event by event.
-      const auto broughtIn = std::ranges::find(shown.keys, event.event, &ShownSwitchKey::namedBy);
-      const auto signer = std::ranges::find(shown.keys, event.signer, &ShownSwitchKey::rootKey);
-      const bool bringsSuchAKeyIn = broughtIn != shown.keys.end() && broughtIn->isOfNotYours;
-      const bool isBySuchAKey = signer != shown.keys.end() && signer->isOfNotYours;
-      if (!event.isOfNotYours && (bringsSuchAKeyIn || isBySuchAKey))
+      if (event.added != Hash256{} && !event.isNotYours && !sound.contains(event.added) && isSound(event.signer))
       {
-        event.isOfNotYours = true;
+        sound.insert(event.added);
         hasGrown = true;
       }
     }
-    for (ShownSwitchKey& key : shown.keys)
-    {
-      if (key.isOfNotYours || key.namedBy == Hash256{})
-      {
-        continue;
-      }
-      const auto namedBy = std::ranges::find(shown.events, key.namedBy, &ShownSwitchEvent::event);
-      const bool isByAnEvent = namedBy != shown.events.end() && (namedBy->isNotYours || namedBy->isOfNotYours);
-      if (isByAnEvent || isNotYours(key.broughtInBy))
-      {
-        key.isOfNotYours = true;
-        hasGrown = true;
-      }
-    }
+  }
+  for (ShownSwitchKey& key : shown.keys)
+  {
+    key.isOfNotYours = !sound.contains(key.rootKey);
+  }
+  for (ShownSwitchEvent& event : shown.events)
+  {
+    event.isOfNotYours = !isSound(event.signer);
+    // What a key the person named signed is asked of them, one by one: it was theirs before it was stolen, and nothing
+    // here tells the one from the other.
+    const auto signer = std::ranges::find(shown.keys, event.signer, &ShownSwitchKey::rootKey);
+    event.isToBeSaid = !event.isOfNotYours && !event.isSaid && signer != shown.keys.end() && signer->isNotYours;
   }
   for (ShownSwitchKey& key : shown.keys)
   {
@@ -270,11 +273,43 @@ void Switching::SayOfEvent(const Hash256& _event, bool _isNotYours) noexcept
   }
   ShownSwitch& shown = *m_shown;
   const auto event = std::ranges::find(shown.events, _event, &ShownSwitchEvent::event);
-  if (event == shown.events.end() || event->isNotYours == _isNotYours)
+  if (event == shown.events.end() || (event->isNotYours == _isNotYours && event->isSaid))
   {
     return;
   }
   event->isNotYours = _isNotYours;
+  event->isSaid = true;
+  const std::vector<Hash256> before = KeysNotYours(shown);
+  Settle(shown);
+  if (KeysNotYours(shown) != before)
+  {
+    AskWhatThereIs(shown);
+    return;
+  }
+  m_host.onChanged();
+}
+
+void Switching::SayOfRest(const Hash256& _rootKey, bool _isNotYours) noexcept
+{
+  if (!m_shown || m_shown->isAsking)
+  {
+    return;
+  }
+  ShownSwitch& shown = *m_shown;
+  bool hasChanged = false;
+  for (ShownSwitchEvent& event : shown.events)
+  {
+    if (event.signer == _rootKey && event.isToBeSaid)
+    {
+      event.isNotYours = _isNotYours;
+      event.isSaid = true;
+      hasChanged = true;
+    }
+  }
+  if (!hasChanged)
+  {
+    return;
+  }
   const std::vector<Hash256> before = KeysNotYours(shown);
   Settle(shown);
   if (KeysNotYours(shown) != before)
@@ -350,6 +385,7 @@ void Switching::BringBack(const Hash256& _device, bool _comesBack) noexcept
 bool Switching::CanPrepare() const noexcept
 {
   return m_shown && !m_shown->isAsking && m_shown->stage == SwitchStage::Choosing &&
+         std::ranges::none_of(m_shown->events, &ShownSwitchEvent::isToBeSaid) &&
          std::ranges::count(m_shown->keys, true, &ShownSwitchKey::stays) == static_cast<std::ptrdiff_t>(ROOT_KEYS_AFTER) &&
          ChooseSigner(*m_shown).has_value();
 }

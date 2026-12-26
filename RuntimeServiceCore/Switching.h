@@ -49,6 +49,8 @@ public:
 
   void SayOfKey(const Crypto::Hash256& _rootKey, bool _isNotYours) noexcept;
   void SayOfEvent(const Crypto::Hash256& _event, bool _isNotYours) noexcept;
+  /// The same of everything that root key signed which the person is still to say of.
+  void SayOfRest(const Crypto::Hash256& _rootKey, bool _isNotYours) noexcept;
   /// Whether it is a root key after the switch. One that is none of yours stays for nothing.
   void Keep(const Crypto::Hash256& _rootKey, bool _stays) noexcept;
   /// A root key that was made here for the switch. It stays.

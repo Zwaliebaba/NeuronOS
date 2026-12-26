@@ -2520,6 +2520,10 @@ void WorkspaceHost::PrepareSwitch() noexcept
         {
           if (_next == nullptr)
           {
+            if (m_fallbackKeys != nullptr)
+            {
+              m_fallbackKeys->GiveUp(); // the one that was opened is held no longer
+            }
             m_view.Say("Nothing was done: the next fallback key was not written down.", true);
             m_isDirty = true;
             return;
@@ -2532,7 +2536,7 @@ void WorkspaceHost::PrepareSwitch() noexcept
 void WorkspaceHost::AskAboutSwitch() noexcept
 {
   const std::optional<Views::ShownSwitch>& shown = m_switching.Shown();
-  if (!shown || !shown->prepared || m_switching.Event().empty() || !m_keys.IsReady())
+  if (!shown || shown->isAsking || !shown->prepared || m_switching.Event().empty() || !m_keys.IsReady())
   {
     return;
   }
@@ -2980,6 +2984,10 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   else if (const auto* ofEvent = std::get_if<Views::SwitchEventWish>(&_wish))
   {
     m_switching.SayOfEvent(ofEvent->event, ofEvent->isNotYours);
+  }
+  else if (const auto* ofRest = std::get_if<Views::SwitchRestWish>(&_wish))
+  {
+    m_switching.SayOfRest(ofRest->rootKey, ofRest->isNotYours);
   }
   else if (const auto* kept = std::get_if<Views::SwitchKeepWish>(&_wish))
   {

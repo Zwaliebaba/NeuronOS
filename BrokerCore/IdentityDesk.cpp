@@ -201,7 +201,7 @@ void IdentityDesk::Serve(std::span<const std::uint8_t> _body, std::uint64_t /*_d
   }
   else if (const auto* events = std::get_if<Encoding::AskEvents>(&*request))
   {
-    ListEvents(events->notYourKeys, _onAnswer);
+    ListEvents(*events, _onAnswer);
   }
   else
   {
@@ -481,8 +481,9 @@ void IdentityDesk::PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding
   // key. That the log named it once is not enough: the forgery that a switch undoes named the forger's key, and the
   // fallback key would be spent on keeping it. A key that was made here counts as that while no event of that past made
   // it a root key: one that was a root key and was replaced since may be in a thief's hand, and the book still has it.
-  // The past is the one the switch is written from, with what the shelf gives back to it (ADR-148): a key that only a
-  // kept replacement names stood there, and one that a kept replacement put out did not.
+  // The past is the one with what the shelf gives back to it (ADR-148): a key that only a kept replacement names stood
+  // there, and one that a kept replacement put out did not. It is the past the switch is written from, but where the
+  // lists of the event have no room for the kept events and it is written without them.
   const KeyLog::PastRootKeys pastKeys = identity.log.RootKeysOfPast(_wish.notYours, _wish.notYourKeys, _wish.broughtBack);
   for (const Encoding::KeyGroup& rootKey : _wish.rootKeys)
   {
@@ -797,7 +798,7 @@ void IdentityDesk::Suspend(const Encoding::AskSuspend& _asked, OnAnswer&& _onAns
 
 // ── What this device knows ──
 
-void IdentityDesk::ListEvents(std::span<const Crypto::Hash256> _notYourKeys, const OnAnswer& _onAnswer) const noexcept
+void IdentityDesk::ListEvents(const Encoding::AskEvents& _asked, const OnAnswer& _onAnswer) const noexcept
 {
   const Rules::JudgedLog& judged = m_parts.identity.log.Judged();
   Encoding::EventsKnown known;
@@ -811,6 +812,7 @@ void IdentityDesk::ListEvents(std::span<const Crypto::Hash256> _notYourKeys, con
                             .kind = static_cast<std::uint8_t>(static_cast<std::uint8_t>(event.kind) + 1u),
                             .signer = event.signer,
                             .subject = event.kind == Rules::KeyEventKind::AddDevice ? event.id : event.subject,
+                            .added = event.kind == Rules::KeyEventKind::ReplaceRootKey ? event.addedKey : Crypto::Hash256{},
                             .counts = judged.standings[index] == Rules::EventStanding::Counts,
                             .isKept = judged.standings[index] == Rules::EventStanding::Kept});
   }
@@ -818,7 +820,7 @@ void IdentityDesk::ListEvents(std::span<const Crypto::Hash256> _notYourKeys, con
   // switch brings them back, so the person has to be able to say of each that it is not theirs.
   // All of them or none: KeptEvents gives none where they would not all fit, and then a switch is offered none.
   static_assert(SHELF_SHOWN_EVENTS_MAX == Encoding::SWITCH_NAMES_MAX);
-  for (const KeyLog::KeptEvent& kept : m_parts.identity.log.KeptEvents(_notYourKeys))
+  for (const KeyLog::KeptEvent& kept : m_parts.identity.log.KeptEvents(_asked.notYourKeys))
   {
     if (known.events.size() == Encoding::SWITCH_NAMES_MAX)
     {
@@ -828,16 +830,22 @@ void IdentityDesk::ListEvents(std::span<const Crypto::Hash256> _notYourKeys, con
                             .kind = static_cast<std::uint8_t>(static_cast<std::uint8_t>(kept.kind) + 1u),
                             .signer = kept.signer,
                             .subject = kept.kind == Rules::KeyEventKind::AddDevice ? kept.id : kept.subject,
+                            .added = kept.added,
                             .counts = false,
                             .isKept = false});
   }
   std::ranges::sort(known.events, {}, &Encoding::KnownEvent::event);
   // Every root key this device has heard of, the forger's too: the person says which were not theirs, and names the
-  // ones that stay. Where there are more than fit, those that count are told first.
+  // ones that stay. Whoever holds a root key can make more keys than fit, with names of their choosing. So where the
+  // list is cut, it is never cut before a key that counts, a key that the inception or a counting switch named, which
+  // no root key alone makes, or a key that is at hand where the person sits. And the answer says how many are left out.
   std::vector<KeyLog::ShownRootKey> shown = m_parts.identity.log.ShownRootKeys();
-  std::ranges::stable_partition(shown, [&judged](const KeyLog::ShownRootKey& _key) { return IsRootKey(judged, _key.name); });
+  const auto rank = [&judged, &_asked](const KeyLog::ShownRootKey& _key)
+  { return IsRootKey(judged, _key.name) || _key.isByTheFallbackKey || std::ranges::contains(_asked.keysHere, _key.name) ? 0 : 1; };
+  std::ranges::stable_sort(shown, {}, rank);
   if (shown.size() > Encoding::KNOWN_ROOT_KEYS_MAX)
   {
+    known.rootKeysLeftOut = static_cast<std::uint32_t>(shown.size() - Encoding::KNOWN_ROOT_KEYS_MAX);
     shown.resize(Encoding::KNOWN_ROOT_KEYS_MAX);
   }
   std::ranges::sort(shown, {}, &KeyLog::ShownRootKey::name);

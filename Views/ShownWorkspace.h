@@ -279,7 +279,7 @@ struct ShownSwitchKey
   bool isHere = false;           // it can be asked to sign here
   bool isNew = false;            // made for this switch, and nothing knows it yet
   bool isNotYours = false;       // the person said so
-  bool isOfNotYours = false;     // a key that was not yours brought it in, so it is none of yours either
+  bool isOfNotYours = false;     // nothing that was yours brought it in, so it is none of yours either
   bool stays = false;            // one of the root keys after the switch
 
   bool operator==(const ShownSwitchKey&) const = default;
@@ -292,10 +292,15 @@ struct ShownSwitchEvent
   std::uint8_t kind = 0;
   Crypto::Hash256 signer{};
   Crypto::Hash256 subject{};
+  Crypto::Hash256 added{}; // the root key that a replacement brings in
   bool counts = false;
   bool isKept = false;
   bool isNotYours = false;   // the person said so
-  bool isOfNotYours = false; // a key that is none of yours signed it, or it brought such a key in
+  bool isOfNotYours = false; // a key signed it that nothing of yours brought in
+  /// A key the person named signed it, and they have not said whose it was. The switch waits for that: the key was
+  /// theirs before it was stolen, and a forged event that is taken for theirs stays.
+  bool isToBeSaid = false;
+  bool isSaid = false; // the person said whose it was, either way
 
   bool operator==(const ShownSwitchEvent&) const = default;
 };
@@ -305,6 +310,7 @@ struct ShownSwitch
   SwitchStage stage = SwitchStage::Choosing;
   bool isAsking = false; // the broker has not answered yet
   bool isContested = false;
+  std::uint32_t keysLeftOut = 0;                    // root keys that the broker has heard of and had no room to tell of
   std::vector<ShownSwitchKey> keys;                 // in ascending order of their names, and the new ones behind them
   std::vector<ShownSwitchEvent> events;             // in ascending order of their names
   std::vector<Crypto::Hash256> broughtBack;         // devices that are to come back although something held them

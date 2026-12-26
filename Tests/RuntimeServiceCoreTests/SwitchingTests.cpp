@@ -65,7 +65,12 @@ struct Scene
     Encoding::EventsKnown known;
     known.events = {
       {.event = inceptionDevice, .kind = KIND_ADD_DEVICE, .signer = NameOf(FIRST), .subject = inceptionDevice, .counts = false},
-      {.event = replacement, .kind = KIND_REPLACEMENT, .signer = NameOf(STOLEN), .subject = NameOf(FIRST), .counts = true},
+      {.event = replacement,
+       .kind = KIND_REPLACEMENT,
+       .signer = NameOf(STOLEN),
+       .subject = NameOf(FIRST),
+       .added = NameOf(FORGERS),
+       .counts = true},
       {.event = forgersDevice, .kind = KIND_ADD_DEVICE, .signer = NameOf(FORGERS), .subject = forgersDevice, .counts = true},
       {.event = ownRemoval, .kind = KIND_REMOVAL, .signer = NameOf(STOLEN), .subject = Filled(0x11), .counts = true},
       {.event = suspension, .kind = KIND_SUSPENSION, .signer = inceptionDevice, .subject = forgersDevice, .counts = true}};
@@ -146,15 +151,21 @@ struct Desk
 TEST_CLASS(SwitchingTests)
 {
 public:
-  TEST_METHOD(WhatAKeyThatWasNotYoursBroughtInIsNotYoursEither)
+  TEST_METHOD(OfAKeyThatWasNotYoursThePersonSaysWhatItSignedAndWhatThatBroughtInFollows)
   {
     const Scene scene;
     Desk desk;
+    desk.here = {NameOf(Scene::FIRST), NameOf(Scene::FIRST)};
     desk.switching.Begin();
     Assert::IsTrue(desk.Shown().isAsking);
     Assert::IsTrue(desk.Last<Encoding::AskEvents>().notYourKeys.empty());
-    desk.Answer(scene.Known());
+    // The broker is told which keys are at hand, so that it tells of them where the list is cut.
+    Assert::IsTrue(desk.Last<Encoding::AskEvents>().keysHere == std::vector{NameOf(Scene::FIRST)});
+    Encoding::EventsKnown known = scene.Known();
+    known.rootKeysLeftOut = 7;
+    desk.Answer(known);
     Assert::IsFalse(desk.Shown().isAsking);
+    Assert::AreEqual(std::uint32_t{7}, desk.Shown().keysLeftOut);
     Assert::AreEqual(std::size_t{3}, desk.Shown().keys.size());
     // A suspension is signed by a device, and a switch can't leave it unnamed.
     Assert::AreEqual(std::size_t{4}, desk.Shown().events.size());
@@ -162,27 +173,149 @@ public:
     Assert::IsFalse(desk.Key(Scene::STOLEN).isHere);
 
     desk.switching.SayOfKey(NameOf(Scene::STOLEN), true);
-    // The broker is asked anew, without what it kept of those keys: the stolen one and the one it brought in.
+    // Nothing follows from naming the key: it was the owner's once. The broker is asked anew without what it kept of it.
+    Assert::IsTrue(desk.Last<Encoding::AskEvents>().notYourKeys == std::vector{NameOf(Scene::STOLEN)});
+    desk.Answer(scene.Known());
+    Assert::IsTrue(desk.Key(Scene::STOLEN).isNotYours);
+    Assert::IsFalse(desk.Key(Scene::FORGERS).isOfNotYours);
+    // But of everything it signed the person is to say whose it was, and until then no switch is prepared.
+    Assert::IsTrue(desk.Event(scene.replacement).isToBeSaid && desk.Event(scene.ownRemoval).isToBeSaid);
+    Assert::IsFalse(desk.Event(scene.inceptionDevice).isToBeSaid || desk.Event(scene.forgersDevice).isToBeSaid);
+    desk.switching.Keep(NameOf(Scene::FIRST), true);
+    desk.switching.AddNew(GroupOf(9));
+    Assert::IsFalse(desk.switching.CanPrepare(), L"a switch is prepared while a replacement by the stolen key is unanswered");
+
+    // The replacement was not theirs: the key it brought in follows, and what that key signed.
+    desk.switching.SayOfEvent(scene.replacement, true);
     std::vector<Hash256> named{NameOf(Scene::STOLEN), NameOf(Scene::FORGERS)};
     std::ranges::sort(named);
     Assert::IsTrue(desk.Last<Encoding::AskEvents>().notYourKeys == named);
     desk.Answer(scene.Known());
-    Assert::IsTrue(desk.Key(Scene::STOLEN).isNotYours);
     Assert::IsTrue(desk.Key(Scene::FORGERS).isOfNotYours);
-    Assert::IsFalse(desk.Key(Scene::FIRST).isNotYours || desk.Key(Scene::FIRST).isOfNotYours);
-    // The replacement that brought the forger's key in, and what that key signed.
-    Assert::IsTrue(desk.Event(scene.replacement).isOfNotYours);
     Assert::IsTrue(desk.Event(scene.forgersDevice).isOfNotYours);
-    // What the stolen key signed while it was the owner's is theirs until they say otherwise.
-    Assert::IsFalse(desk.Event(scene.ownRemoval).isOfNotYours || desk.Event(scene.ownRemoval).isNotYours);
+    Assert::IsFalse(desk.Key(Scene::FIRST).isNotYours || desk.Key(Scene::FIRST).isOfNotYours);
     Assert::IsFalse(desk.Event(scene.inceptionDevice).isOfNotYours);
+    Assert::IsFalse(desk.switching.CanPrepare(), L"the removal is unanswered");
+    // The removal was theirs, and saying so is an answer.
+    desk.switching.SayOfEvent(scene.ownRemoval, false);
+    Assert::IsFalse(desk.Event(scene.ownRemoval).isToBeSaid || desk.Event(scene.ownRemoval).isNotYours);
+    Assert::IsTrue(desk.switching.CanPrepare());
 
-    // Taken back, nothing of it is left.
+    // The key was theirs after all: nothing waits for an answer, and what was said of its events stays said.
     desk.switching.SayOfKey(NameOf(Scene::STOLEN), false);
-    Assert::IsTrue(desk.Last<Encoding::AskEvents>().notYourKeys.empty());
     desk.Answer(scene.Known());
-    Assert::IsFalse(desk.Key(Scene::FORGERS).isOfNotYours);
-    Assert::IsFalse(desk.Event(scene.replacement).isOfNotYours);
+    Assert::IsTrue(desk.Event(scene.replacement).isNotYours && desk.Key(Scene::FORGERS).isOfNotYours);
+    Assert::IsTrue(std::ranges::none_of(desk.Shown().events, &ShownSwitchEvent::isToBeSaid));
+  }
+
+  TEST_METHOD(TheRestOfWhatAKeySignedIsAnsweredAtOnce)
+  {
+    const Scene scene;
+    Desk desk;
+    desk.switching.Begin();
+    desk.Answer(scene.Known());
+    desk.switching.SayOfKey(NameOf(Scene::STOLEN), true);
+    desk.Answer(scene.Known());
+    desk.switching.SayOfEvent(scene.ownRemoval, false);
+    desk.switching.SayOfRest(NameOf(Scene::STOLEN), true);
+    desk.Answer(scene.Known()); // the forger's key follows, and the broker is asked anew
+    Assert::IsTrue(desk.Event(scene.replacement).isNotYours, L"the rest was not marked");
+    Assert::IsFalse(desk.Event(scene.ownRemoval).isNotYours, L"what was answered before was changed");
+    Assert::IsTrue(desk.Key(Scene::FORGERS).isOfNotYours);
+    Assert::IsTrue(std::ranges::none_of(desk.Shown().events, &ShownSwitchEvent::isToBeSaid));
+    // Of another key's events it says nothing.
+    Assert::IsFalse(desk.Event(scene.inceptionDevice).isNotYours);
+  }
+
+  TEST_METHOD(TheKeyThatTheStolenKeyBroughtInWhileItWasYoursCanStillStay)
+  {
+    // Long before the theft the owner replaced a lost root key by their first key, and the other root key signed that,
+    // as it must: there are two. That other key is stolen later. Naming it does not take the first key away.
+    const Scene scene;
+    Desk desk;
+    Encoding::EventsKnown known = scene.Known();
+    const Hash256 ownReplacement = Filled(0x60);
+    known.events.push_back({.event = ownReplacement,
+                            .kind = KIND_REPLACEMENT,
+                            .signer = NameOf(Scene::STOLEN),
+                            .subject = NameOf(9),
+                            .added = NameOf(Scene::FIRST),
+                            .counts = true});
+    for (Encoding::KnownRootKey& key : known.rootKeys)
+    {
+      if (key.group == GroupOf(Scene::FIRST))
+      {
+        key.namedBy = ownReplacement;
+        key.broughtInBy = NameOf(Scene::STOLEN);
+      }
+    }
+    desk.switching.Begin();
+    desk.Answer(known);
+    desk.switching.Keep(NameOf(Scene::FIRST), true);
+    desk.switching.SayOfKey(NameOf(Scene::STOLEN), true);
+    desk.Answer(known);
+    Assert::IsFalse(desk.Key(Scene::FIRST).isOfNotYours);
+    Assert::IsTrue(desk.Key(Scene::FIRST).stays, L"the owner's own key can't stay, and can't sign the switch");
+    // Each replacement is asked about. The forged one takes the forger's key with it, and the owner's own one nothing.
+    desk.switching.SayOfEvent(scene.replacement, true);
+    desk.Answer(known);
+    desk.switching.SayOfEvent(ownReplacement, false);
+    desk.switching.SayOfEvent(scene.ownRemoval, false);
+    Assert::IsTrue(desk.Key(Scene::FORGERS).isOfNotYours);
+    Assert::IsTrue(desk.Key(Scene::FIRST).stays && !desk.Key(Scene::FIRST).isOfNotYours);
+    desk.switching.AddNew(GroupOf(9));
+    Assert::IsTrue(desk.switching.CanPrepare());
+    // Had the person said that their own replacement was not theirs, the key would be gone, and they can take it back.
+    desk.switching.SayOfEvent(ownReplacement, true);
+    desk.Answer(known);
+    Assert::IsTrue(desk.Key(Scene::FIRST).isOfNotYours && !desk.Key(Scene::FIRST).stays);
+    desk.switching.SayOfEvent(ownReplacement, false);
+    desk.Answer(known);
+    Assert::IsFalse(desk.Key(Scene::FIRST).isOfNotYours);
+  }
+
+  TEST_METHOD(KeysThatOnlyBroughtEachOtherInAreNoneOfYours)
+  {
+    // The stolen key brought in A, A brought in B, and B named A again. Once the stolen key's replacement is not
+    // yours, A and B rest on each other alone, whichever of the replacements the broker tells of first.
+    Desk desk;
+    const std::uint8_t stolen = 2;
+    const std::uint8_t first = 3;
+    const std::uint8_t second = 4;
+    Encoding::EventsKnown known;
+    known.events = {{.event = Filled(0x20),
+                     .kind = KIND_REPLACEMENT,
+                     .signer = NameOf(second),
+                     .subject = NameOf(9),
+                     .added = NameOf(first),
+                     .counts = false},
+                    {.event = Filled(0x21),
+                     .kind = KIND_REPLACEMENT,
+                     .signer = NameOf(stolen),
+                     .subject = NameOf(1),
+                     .added = NameOf(first),
+                     .counts = true},
+                    {.event = Filled(0x22),
+                     .kind = KIND_REPLACEMENT,
+                     .signer = NameOf(first),
+                     .subject = NameOf(stolen),
+                     .added = NameOf(second),
+                     .counts = true},
+                    {.event = Filled(0x30), .kind = KIND_ADD_DEVICE, .signer = NameOf(first), .subject = Filled(0x30), .counts = true}};
+    known.rootKeys = {{.group = GroupOf(1), .counts = false},
+                      {.group = GroupOf(stolen), .counts = false},
+                      {.group = GroupOf(first), .counts = true, .namedBy = Filled(0x20), .broughtInBy = NameOf(second)},
+                      {.group = GroupOf(second), .counts = true, .namedBy = Filled(0x22), .broughtInBy = NameOf(first)}};
+    std::ranges::sort(known.rootKeys, {}, [](const Encoding::KnownRootKey& _key) { return *Encoding::NameOf(_key.group); });
+    desk.switching.Begin();
+    desk.Answer(known);
+    Assert::IsFalse(desk.Key(first).isOfNotYours || desk.Key(second).isOfNotYours);
+    desk.switching.SayOfEvent(Filled(0x21), true);
+    desk.Answer(known);
+    Assert::IsTrue(desk.Key(first).isOfNotYours, L"the key that the stolen key brought in is still one of yours");
+    Assert::IsTrue(desk.Key(second).isOfNotYours);
+    Assert::IsTrue(desk.Event(Filled(0x30)).isOfNotYours, L"the forger's device is still named by the switch");
+    Assert::IsFalse(desk.Key(1).isOfNotYours || desk.Key(stolen).isOfNotYours);
   }
 
   TEST_METHOD(AnEventThatWasNotYoursBroughtInNoKeyOfYours)
@@ -214,6 +347,8 @@ public:
     desk.switching.Begin();
     desk.Answer(scene.Known());
     desk.switching.SayOfKey(NameOf(Scene::STOLEN), true);
+    desk.Answer(scene.Known());
+    desk.switching.SayOfEvent(scene.replacement, true);
     desk.Answer(scene.Known());
     desk.switching.SayOfEvent(scene.ownRemoval, true);
 

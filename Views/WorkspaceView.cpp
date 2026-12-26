@@ -464,8 +464,8 @@ void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace
     content = m_rootKey ? DrawRootKey(_maker, _workspace, *m_rootKey, width) : DrawDevices(_maker, _workspace, width);
     break;
   case Page::Switch:
-    content =
-      _workspace.rootKeySwitch ? DrawSwitch(_maker, _workspace, *_workspace.rootKeySwitch, width) : DrawDevices(_maker, _workspace, width);
+    content = _workspace.rootKeySwitch ? DrawSwitch(_maker, _workspace, *_workspace.rootKeySwitch, m_switchEventsAt, width)
+                                       : DrawDevices(_maker, _workspace, width);
     break;
   case Page::Task:
     if (const ShownTask* task = m_task ? FindTask(_workspace, *m_task) : nullptr)
@@ -1660,6 +1660,9 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
   case Control::StopSwitch:
   case Control::SwitchKeyNotYours:
   case Control::SwitchEventNotYours:
+  case Control::SwitchRestNotYours:
+  case Control::SwitchEventsNext:
+  case Control::SwitchEventsPrevious:
   case Control::SwitchKeep:
   case Control::SwitchNewKey:
   case Control::SwitchBringBack:
