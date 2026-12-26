@@ -30,7 +30,7 @@ each thing the gate does is what a stranger can make it cost, and whom it then c
 
 - **To a stranger the gate sends nothing of its own but a cookie**, 43 bytes, and only in answer to a larger datagram,
   **and a here**, 27 bytes, in answer to a seek of the same size, while the broker waits at a place, eight in a second
-  at most. So it can't be used to flood someone else, which is stricter than the three times that
+  at most, and none in a second in which sixteen seeks named another place. So it can't be used to flood someone else, which is stricter than the three times that
   [Vision.md](../Vision.md#open-topics) allows. While the broker asks for a place, the gate sends one seek a second to
   the local network, for six minutes at most. That is the only datagram it sends without having been sent one.
   What the broker sends is the broker's to decide: a knock goes to an address that has sent nothing, by design. Following

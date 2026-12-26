@@ -4,7 +4,8 @@
 // local network"; ADR-153). A place is a name of 16 bytes that the broker made from what a person carried between two
 // machines. Here it is only bytes: the gate holds no key, and nothing it does with a place gives anybody a right.
 //
-//   waiting   a question for that name is answered to the address it came from, with a datagram as long as the question
+//   waiting   a question for that name is answered to the address it came from, with a datagram as long as the question,
+//             unless too many asked in this second, for that name or for others
 //   asking    the question goes to every machine on the local network, once a second, and each address that answers
 //             is told to the broker once
 //
@@ -29,6 +30,10 @@ inline constexpr std::uint64_t PLACE_QUESTION_NANOSECONDS = 1'000'000'000;
 /// How many questions are answered in one second. Whoever asks may have made up the address it asks from, and the answer
 /// goes there.
 inline constexpr std::uint32_t PLACE_ANSWERS_A_SECOND_MAX = 8;
+/// How many questions for another place are taken in one second while this machine waits at one. After that many
+/// nothing is answered for the rest of that second, the right name included, so that asking for many places says
+/// little about the one this machine waits at.
+inline constexpr std::uint32_t PLACE_OTHER_NAMES_A_SECOND_MAX = 16;
 
 class Places
 {
@@ -46,7 +51,8 @@ public:
            std::uint64_t _nowNanoseconds) noexcept;
   void Leave() noexcept;
 
-  /// The answer to a question, where this machine waits at that place and has answers left for this second.
+  /// The answer to a question, where this machine waits at that place, has answers left for this second, and was not
+  /// asked for too many other places in it.
   [[nodiscard]] std::optional<std::vector<std::uint8_t>> OnSeek(const Encoding::SeekDatagram& _seek,
                                                                 std::uint64_t _nowNanoseconds) noexcept;
   /// Whether the broker is to be told that this address answered: it answers the asking that is under way, and was not
@@ -71,6 +77,7 @@ private:
     std::uint64_t endsAtNanoseconds = 0;
     std::uint64_t secondStartsAtNanoseconds = 0; // of the second whose answers are counted
     std::uint32_t answersThisSecond = 0;
+    std::uint32_t otherNamesThisSecond = 0;
   };
   struct Asking
   {

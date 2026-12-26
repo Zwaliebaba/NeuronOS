@@ -203,7 +203,8 @@ P63's first half, on 2026-12-26: **a new machine on the same network joins with 
   eight digits is ever said to a meeting point, since there is none.
 - **The device waits.** While it shows a number, the broker tells its gate to wait at the place (`WaitAtPlace`), and
   to leave it when the pairing is over. The gate answers a question for that name with a datagram of the same size, to
-  the address it came from, eight times a second at most, and tells the broker nothing about who asked.
+  the address it came from, eight times a second at most, and tells the broker nothing about who asked. Questions for
+  other places are counted, and after sixteen in a second it is silent for the rest of that second.
 - **The new machine asks.** *Make it one of my devices* takes the number, and the address only if you type one. With
   no address the broker tells its gate to ask (`AskForPlace`). The gate sends the question to every machine on the
   local network once a second, and tells the broker each address that answers, four at most. The broker waits a
@@ -236,19 +237,29 @@ P63's first half, on 2026-12-26: **a new machine on the same network joins with 
 - **A machine that answers alone, faster than your device or in its place, is dialled.** It is then the machine in the
   middle that the code and the second number are there for, with its one chance in a million.
 - **An answer after the second and a half is not seen.** The new machine has dialled by then.
-- **The device answers whoever names its place, before any new machine has asked.** A machine on your network that
-  asks for every place, a hundred million questions in the five minutes, learns the number that way. Questions for
-  another place are dropped and not counted. It then has what it would have had by listening to the new machine,
-  only earlier. The number was never what keeps your network out ("By numbers, with no address").
-- **The address that answers is a claim.** A machine on your network can answer with an address that is not its
-  own, and the new machine then dials that address and shows it its public keys, as it would at an address you typed
-  wrong.
+- **The device answers whoever names its place, from any address that reaches its port**, on your network or not,
+  and before any new machine has asked. So that asking for every place tells nobody the number, the gate looks at
+  sixteen questions for other places in a second and then answers nothing for the rest of that second. That leaves
+  some five thousand tries in a pairing's five minutes, of a hundred million. A machine on your network needs none
+  of them once the new machine has asked: it hears the place and undoes the hash ("By numbers, with no address").
+- **Sixteen questions a second for any other place keep the device silent**, and then the new machine finds nobody
+  and the address is typed. So do nine a second for the right place, which use up its eight answers.
+- **"Two that answer" catches a mistake, and not somebody who tries.** Whoever uses up the device's answers is the
+  only one that answers, and is dialled. It is then the machine in the middle again.
+- **The address that answers is a claim, and may be anywhere.** A machine on your network can answer with an address
+  that is not its own, also one on the internet. The new machine then dials that address for the pairing's five
+  minutes, with full-size knocks, and shows whoever answers there its public keys, as it would at an address you
+  typed wrong.
+- **Not yet: answering and dialling only on a network this machine is directly on.** That closes the two points above
+  for whoever is not on your network. The port cannot say yet which networks a machine is on, and it comes with the
+  first run on real machines.
 - **IPv4 only.** A network with IPv6 alone finds nobody, and the address is typed.
 - **Both machines must have the same port number.** The question goes to the port number the asking gate has itself.
   That is 4100 unless somebody chose another.
 - **Never run on real machines.** Whether Windows lets the question out and in without asking, on a socket that is
-  bound to one address, is not known. The simulated network says nothing about it. It has to be tried on the owner's
-  two PCs.
+  bound to one address, is not known. Nor is which network Windows says it on when the PC has a VPN or a virtual
+  switch: it may leave on another one than yours. The simulated network says nothing about either. It has to be
+  tried on the owner's two PCs, once with a VPN on.
 
 ## What can be built before there is a phone
 

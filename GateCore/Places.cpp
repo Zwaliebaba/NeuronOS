@@ -54,7 +54,7 @@ void Places::Leave() noexcept
 std::optional<std::vector<std::uint8_t>> Places::OnSeek(const Encoding::SeekDatagram& _seek, std::uint64_t _nowNanoseconds) noexcept
 {
   PassTime(_nowNanoseconds);
-  if (!m_waiting || m_waiting->place != _seek.place)
+  if (!m_waiting)
   {
     return std::nullopt;
   }
@@ -63,6 +63,16 @@ std::optional<std::vector<std::uint8_t>> Places::OnSeek(const Encoding::SeekData
   {
     waiting.secondStartsAtNanoseconds = _nowNanoseconds;
     waiting.answersThisSecond = 0;
+    waiting.otherNamesThisSecond = 0;
+  }
+  if (waiting.otherNamesThisSecond >= PLACE_OTHER_NAMES_A_SECOND_MAX)
+  {
+    return std::nullopt;
+  }
+  if (waiting.place != _seek.place)
+  {
+    ++waiting.otherNamesThisSecond;
+    return std::nullopt;
   }
   if (waiting.answersThisSecond >= PLACE_ANSWERS_A_SECOND_MAX)
   {

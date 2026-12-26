@@ -259,6 +259,54 @@ public:
     Assert::IsFalse(filter.LocalPlaces().IsWaiting());
   }
 
+  TEST_METHOD(WhoeverAsksForManyPlacesIsToldOfNoneForTheRestOfThatSecond)
+  {
+    DatagramFilter filter(SecretOf(1));
+    filter.LocalPlaces().Wait(PLACE, 0);
+    const Bytes right = Written(Encoding::SeekDatagram{.askingId = 5, .place = PLACE});
+    const auto other = [](std::uint32_t _number)
+    {
+      Encoding::PlaceName place = OTHER_PLACE;
+      place[0] = static_cast<std::uint8_t>(_number);
+      place[1] = static_cast<std::uint8_t>(_number >> 8);
+      return Written(Encoding::SeekDatagram{.askingId = 5, .place = place});
+    };
+    // The right name inside a flood of others, from as many addresses as the flood likes: in each second the first few
+    // questions are looked at, and whatever comes after them is not answered, whatever it names.
+    std::uint32_t answered = 0;
+    std::uint32_t asked = 0;
+    for (std::uint64_t second = 0; second < 10; ++second)
+    {
+      for (std::uint32_t number = 0; number < 1000; ++number)
+      {
+        const std::uint64_t now = second * SECOND_NANOSECONDS + number * 1000;
+        const auto from = AddressOf(static_cast<std::uint8_t>(number));
+        Expect<Dropped>(filter.Judge(from, other(number), now));
+        ++asked;
+        // The right one comes late in each second, as it does for somebody who has to try them all.
+        if (number == 500)
+        {
+          answered += std::holds_alternative<AnswerWith>(filter.Judge(from, right, now)) ? 1 : 0;
+        }
+      }
+    }
+    Assert::AreEqual(std::uint32_t{0}, answered, L"the right name was answered inside a flood of others");
+    Assert::IsTrue(asked == 10'000);
+
+    // Among the first few of a second it is answered, and a few wrong names beside it change nothing.
+    std::uint64_t now = 20 * SECOND_NANOSECONDS;
+    for (std::uint32_t number = 0; number + 1 < GateCore::PLACE_OTHER_NAMES_A_SECOND_MAX; ++number)
+    {
+      Expect<Dropped>(filter.Judge(AddressOf(2), other(number), now));
+    }
+    Expect<AnswerWith>(filter.Judge(AddressOf(2), right, now));
+    Expect<Dropped>(filter.Judge(AddressOf(2), other(99), now));
+    Expect<Dropped>(filter.Judge(AddressOf(2), right, now));
+    // The next second begins anew, and somebody who asks once a second for the right name is always answered then.
+    now += SECOND_NANOSECONDS;
+    Expect<AnswerWith>(filter.Judge(AddressOf(2), right, now));
+  }
+
   TEST_METHOD(AnAddressThatAnswersWhatIsAskedIsToldOnceAndFewOfThem)
   {
     DatagramFilter filter(SecretOf(1));
