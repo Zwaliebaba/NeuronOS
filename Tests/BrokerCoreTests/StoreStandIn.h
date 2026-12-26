@@ -82,6 +82,8 @@ public:
   std::vector<Encoding::DeviceHeir> statedHeirs; // and these
   std::vector<Hash256> inheritedHeads;           // of each write that came with one
   std::map<Hash256, std::uint64_t> heldThrough;  // by device: how far its items are held, where that is not all of them
+  /// By device: how far they are held where versions without content count, and the later versions that rests on.
+  std::map<Hash256, std::pair<std::uint64_t, std::vector<Bytes>>> heldWithLater;
   std::vector<Encoding::ServedIntent> served;
   std::map<Hash256, Bytes> epochs;                     // the records, by name
   std::map<Hash256, std::vector<Hash256>> epochsOf;    // of each object, in the order they came
@@ -540,6 +542,18 @@ private:
       const Encoding::LinkedItem& item = chain->second.items[number - 1];
       previous = Encoding::LinkOf(_asked.device, {.number = number, .previous = previous}, item.kind, item.name);
       read.through = {.number = number, .hash = previous};
+    }
+    // With versions without content: the second place, and the later versions it rests on.
+    read.throughWithLater = read.through;
+    if (const auto more = heldWithLater.find(_asked.device); more != heldWithLater.end())
+    {
+      for (std::uint64_t number = last + 1; number <= std::min<std::uint64_t>(more->second.first, chain->second.items.size()); ++number)
+      {
+        const Encoding::LinkedItem& item = chain->second.items[number - 1];
+        previous = Encoding::LinkOf(_asked.device, {.number = number, .previous = previous}, item.kind, item.name);
+        read.throughWithLater = {.number = number, .hash = previous};
+      }
+      read.later = more->second.second;
     }
     return Done(read);
   }

@@ -72,6 +72,11 @@ private:
 [[nodiscard]] std::vector<std::vector<Encoding::ChainEntry>> SideBranches(const Crypto::Hash256& _device, const HeldChain& _chain,
                                                                           std::size_t _countMax) noexcept;
 
+/// The numbers on each device's chain inside which this store vouches for no content: those of the versions it noted as
+/// taken without content (ADR-130), whichever branch they are on. No more than Sync::CONTENT_SPANS_MAX for a chain: of
+/// more, the two that are nearest are joined into one that covers what lies between, until they are few enough.
+[[nodiscard]] std::map<Crypto::Hash256, std::vector<Sync::NumberSpan>> SpansWithoutContent(const StoreIndex& _index) noexcept;
+
 /// What this store states of the chains it holds, in the order of the devices' names. `_examined` has, for a chain, the
 /// link up to which the round that asks has been through what the other store offered.
 [[nodiscard]] std::vector<Sync::ChainStatement> StateChains(const StoreIndex& _index,

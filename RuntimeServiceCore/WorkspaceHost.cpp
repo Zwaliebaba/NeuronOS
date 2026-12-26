@@ -141,14 +141,19 @@ template <class Results, class Answer> [[nodiscard]] Results* DoneIn(std::option
 } // namespace
 
 WorkspaceHost::WorkspaceHost(RootKeys* _rootKeys) noexcept
-  : m_keys({.onChanged = [this] { Gather(); },
+  : m_areKeysTheBrokers(_rootKeys == nullptr),
+    m_brokerKeys(
+      {.ask = [this](const Encoding::RootKeyRequest& _request, BrokerRootKeys::OnAnswer _then) { AskRootKeys(_request, std::move(_then)); },
+       .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
+       .onKeysChanged = [this] { Gather(); }}),
+    m_keys({.onChanged = [this] { Gather(); },
             .say =
               [this](std::string _words, bool _isBad)
             {
               m_view.Say(std::move(_words), _isBad);
               m_isDirty = true;
             }},
-           _rootKeys),
+           _rootKeys != nullptr ? _rootKeys : &m_brokerKeys),
     m_machine({.ask = [this](const Encoding::BackupRequest& _request, OnBackup _then) { AskBackup(_request, std::move(_then)); },
                .askPairing = [this](const Encoding::PairingRequest& _request, MachineDesk::OnPairing _then)
                { AskPairing(_request, std::move(_then)); },
@@ -574,6 +579,7 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
   m_comingBack.OnTime();
   m_adding.OnTime();
   m_recoveryKey.OnTime();
+  m_brokerKeys.OnTime();
   m_packages.OnTime();
   m_shelf.OnTime();
   if (m_restoreAtNanoseconds != 0 && m_restoreAtNanoseconds <= _now.monotonicNanoseconds)
@@ -607,7 +613,7 @@ std::uint64_t WorkspaceHost::NextDeadlineNanoseconds() const noexcept
   for (const std::uint64_t at :
        {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds(), m_lock.NextNanoseconds(),
         m_comingBack.NextNanoseconds(), m_adding.NextNanoseconds(), m_packages.NextNanoseconds(), m_shelf.NextNanoseconds(),
-        m_restoreAtNanoseconds, m_recoveryKey.NextNanoseconds()})
+        m_restoreAtNanoseconds, m_recoveryKey.NextNanoseconds(), m_brokerKeys.NextNanoseconds()})
   {
     next = at == 0 ? next : std::min(next, at);
   }
@@ -791,6 +797,16 @@ void WorkspaceHost::AskBackup(const Encoding::BackupRequest& _request, OnBackup 
           [then = std::move(_then)](const Encoding::OwnerAnswer& _answer)
           {
             const auto result = Encoding::ReadBackupResult(_answer.body);
+            then(_answer, _answer.outcome == PCode::Outcome::Done && result ? &*result : nullptr);
+          });
+}
+
+void WorkspaceHost::AskRootKeys(const Encoding::RootKeyRequest& _request, BrokerRootKeys::OnAnswer _then) noexcept
+{
+  AskDesk(Encoding::OwnerDesk::RootKeys, Encoding::WriteRootKeyRequest(_request).value_or(std::vector<std::uint8_t>{}),
+          [then = std::move(_then)](const Encoding::OwnerAnswer& _answer)
+          {
+            const auto result = Encoding::ReadRootKeyResult(_answer.body);
             then(_answer, _answer.outcome == PCode::Outcome::Done && result ? &*result : nullptr);
           });
 }
@@ -1571,6 +1587,7 @@ void WorkspaceHost::OnPlacements(const std::function<const PlacementExplained*(c
 
 void WorkspaceHost::Gather() noexcept
 {
+  AskWhichKeysWhereTheyChanged();
   Views::ShownWorkspace shown;
   shown.machine = m_machine.Shown();
   shown.lock = m_lock.Shown();
@@ -2324,10 +2341,35 @@ void WorkspaceHost::Ask(Views::QuestionText _text, Then _onApproved) noexcept
   m_isDirty = true;
 }
 
+const std::vector<Crypto::Hash256>& WorkspaceHost::CountingRootKeys() const noexcept
+{
+  return m_devices ? m_devices->rootKeys : m_comingBack.RootKeys();
+}
+
+void WorkspaceHost::AskWhichKeysWhereTheyChanged() noexcept
+{
+  // The broker names those of the log's root keys that it can ask, or of those that the storage nodes named to a machine
+  // that comes back. So it is asked whenever those are others than at the last question.
+  const std::vector<Crypto::Hash256>& counting = CountingRootKeys();
+  if (m_areKeysTheBrokers && !counting.empty() && m_keysAskedFor != counting)
+  {
+    m_keysAskedFor = counting;
+    m_brokerKeys.AskWhichKeys();
+  }
+}
+
+void WorkspaceHost::AskWhichKeysAnew() noexcept
+{
+  if (m_areKeysTheBrokers)
+  {
+    m_brokerKeys.AskWhichKeys();
+  }
+}
+
 std::vector<Crypto::Hash256> WorkspaceHost::UsableRootKeys() const noexcept
 {
   std::vector<Crypto::Hash256> keys = m_keys.Keys();
-  const std::vector<Crypto::Hash256>& counting = m_devices ? m_devices->rootKeys : m_comingBack.RootKeys();
+  const std::vector<Crypto::Hash256>& counting = CountingRootKeys();
   std::erase_if(keys, [&counting](const Crypto::Hash256& _key) { return !std::ranges::contains(counting, _key); });
   return keys;
 }
@@ -2343,6 +2385,7 @@ std::optional<Crypto::Hash256> WorkspaceHost::RootKeyToSignWith(const std::optio
   {
     m_view.Say("None of your root keys can be asked here.", true);
     m_isDirty = true;
+    AskWhichKeysAnew(); // the broker may not have answered the last time
     return std::nullopt;
   }
   if (m_signingKey && m_signingKey != _last && std::ranges::contains(keys, *m_signingKey))
@@ -2454,6 +2497,7 @@ void WorkspaceHost::LetRead() noexcept
   if (UsableRootKeys().empty())
   {
     SayWrong("The storage node names no root key that can be asked here. The node may be at fault, and not your key.");
+    AskWhichKeysAnew(); // the broker may not have answered the last time
     return;
   }
   const auto rootKey = RootKeyToSignWith();
@@ -2891,6 +2935,11 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   }
   else if (const auto* made = std::get_if<Views::MakeRootKeyWish>(&_wish))
   {
+    // A new root key is signed in by one that stands. Where none can be asked here, that is said before any touch.
+    if (!RootKeyToSignWith(made->replaced))
+    {
+      return;
+    }
     m_keys.Make(made->isUnsureAllowed,
                 [this, replaced = made->replaced](const Encoding::KeyGroup& _made)
                 {

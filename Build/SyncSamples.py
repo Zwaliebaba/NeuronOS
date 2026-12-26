@@ -15,9 +15,11 @@ Nothing beyond the Python standard library.
 import argparse
 import sys
 
-from EncodingSamples import ROOT, VERSION, ZEROS, constant, hex_lines, link, listed, name, sized, u8, u32, u64
+from EncodingSamples import ROOT, ZEROS, constant, hex_lines, link, listed, name, sized, u8, u16, u32, u64
 
 OUTPUT = ROOT / "Tests" / "SyncTests" / "SyncSamples.h"
+
+VERSION = u16(2)  # of these messages (ADR-130 made the second)
 
 NO = u8(0)
 YES = u8(1)
@@ -40,8 +42,9 @@ def place(number, fill, count, mix):
 
 def questions():
   chain = name(0x11) + link(0, 0) + listed([place(9, 0x49, 8, 0x58), place(8, 0x48, 7, 0x57), place(7, 0x47, 7, 0x57),
-                                             place(5, 0x45, 5, 0x55), place(1, 0x41, 1, 0x51)]) + listed([])
-  forked = name(0x14) + link(6, 0x66) + listed([place(6, 0x66, 6, 0x56)]) + listed([place(4, 0x64, 0, 0), place(7, 0x67, 2, 0x52)])
+                                             place(5, 0x45, 5, 0x55), place(1, 0x41, 1, 0x51)]) + listed([]) \
+    + listed([u64(2) + u64(3), u64(5) + u64(5)])
+  forked = name(0x14) + link(6, 0x66) + listed([place(6, 0x66, 6, 0x56)]) + listed([place(4, 0x64, 0, 0), place(7, 0x67, 2, 0x52)]) + listed([])
   return {
     "ListFromTheStart": message(1, KEY_EVENTS + u64(0)),
     "ListFurther": message(1, CREDENTIALS + u64(40) + name(0x28)),
@@ -67,8 +70,9 @@ def answers():
     "NothingCompared": message(3, listed([]) + YES),
     "ChangesFetched": message(4, listed([sized(b"\x41\x42"), sized(b"\x43")])),
     "ItemsFetched": message(5, listed([name(0x61) + MANIFEST + name(0x71) + u32(3) + u32(0) + sized(b"\x51\x52\x53"),
-                                       name(0x61) + CHUNK + name(0x81) + u32(8192) + u32(4096) + sized(b"\x54\x55")])),
-    "NoItemsFetched": message(5, listed([])),
+                                       name(0x61) + CHUNK + name(0x81) + u32(8192) + u32(4096) + sized(b"\x54\x55")]) + listed([])),
+    "ItemsGivenUp": message(5, listed([]) + listed([name(0x63) + name(0x69), name(0x64) + name(0x69)])),
+    "NoItemsFetched": message(5, listed([]) + listed([])),
   }
 
 

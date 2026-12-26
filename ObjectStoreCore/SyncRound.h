@@ -47,6 +47,10 @@ inline constexpr std::size_t RESTED_ON_NAMES_MAX = 16;
 inline constexpr std::size_t RESTED_ON_ASKS_MAX = 256;
 /// How many items of a chain are fetched and committed together.
 inline constexpr std::size_t ROUND_BATCH_ENTRIES_MAX = 64;
+/// How many changes that were held back for versions without content go into one record, by count and by size
+/// (ADR-130). More than a record's worth are taken in several, the last of which has the later version that is whole.
+inline constexpr std::size_t ROUND_HELD_BACK_RECORD_CHANGES_MAX = 512;
+inline constexpr std::size_t ROUND_HELD_BACK_RECORD_BYTES_MAX = std::size_t{1} << 20u;
 /// How much of manifests, and of chunks that are not whole yet, a round holds in memory (AGENTS.md R16). One more
 /// item may be begun below this, so the most is this and the largest item.
 inline constexpr std::uint64_t ROUND_MANIFEST_BYTES_MAX = std::uint64_t{32} << 20u;
@@ -64,6 +68,16 @@ struct ListCursor
   std::optional<Crypto::Hash256> before; // the record at start - 1
 };
 
+/// A change that sync holds back: of a version whose content the other store gave up. It is taken in the record that
+/// takes the next version of its object that comes whole, so that the object goes from a value to a value (ADR-130).
+struct HeldBackChange
+{
+  Crypto::Hash256 name{};
+  Crypto::Hash256 object{};
+  Crypto::Hash256 link{}; // the link it makes on its signer's chain, which is here before the change is taken
+  std::vector<std::uint8_t> bytes;
+};
+
 /// What this store remembers of another between rounds. It is forgotten with the process, and then the lists are read
 /// again from their beginning, by name.
 struct PeerCursors
@@ -75,6 +89,10 @@ struct PeerCursors
   /// has gained an event that can change that, and then all of them are forgotten (ADR-033).
   std::set<Crypto::Hash256> spent;
   std::uint64_t startOverCount = 0; // how often the key events were to be read from the beginning again
+  /// Changes held back, in the order they came. They outlive a round, and a stretch: the version that closes them may
+  /// be far along its chain, or on another one, and a link that is often cut would otherwise never get there.
+  std::vector<HeldBackChange> heldBack;
+  std::size_t heldBackBytes = 0;
 
   /// The log gained an event that can make a spent one count: every key event is looked at again. So is every
   /// credential, since one whose device or root key the log did not know was set aside as spent too (ADR-076).
@@ -105,7 +123,8 @@ class SyncRound
 {
 public:
   /// The round is with the store of `_peer`. The other three outlive it.
-  SyncRound(const Crypto::Hash256& _peer, ObjectStorage& _storage, RecordPlaces& _places, PeerCursors& _cursors) noexcept;
+  SyncRound(const Crypto::Hash256& _peer, ObjectStorage& _storage, RecordPlaces& _places, PeerCursors& _cursors,
+            const HistoryRule& _history = {}) noexcept;
 
   /// What to ask next. Nothing while an answer is awaited, while the store has no room for what the round holds, and
   /// once the round is over.
@@ -166,6 +185,8 @@ private:
     std::vector<Crypto::Hash256> lackingChunks;
     std::vector<Crypto::Hash256> lackingEpochs; // the records of the epochs its manifest names
     bool isUndeliverable = false;               // the other store did not give what it leads to
+    /// The other store gave this version's content up. The later version it named for it proves nothing, and is not kept.
+    bool isGivenUp = false;
   };
 
   struct Assembling
@@ -205,6 +226,19 @@ private:
   void TakeChanges(Sync::ChangesFetched& _fetched) noexcept;
   [[nodiscard]] std::optional<RoundAsk> AskItems() noexcept;
   void TakeItems(Sync::ItemsFetched& _fetched) noexcept;
+  /// Notes that the other store gave a version's content up. False if no store that keeps the rules would say so.
+  [[nodiscard]] bool TakeGivenUp(const Sync::GivenUpVersion& _version) noexcept;
+  /// Whether taking this change leaves the object's value as it is, and that value whole: the change does not count
+  /// for the object's order, as that of a removed device above its heir's start, and every head is here with its chunks.
+  [[nodiscard]] bool LeavesAWholeValue(const BatchChange& _change) const noexcept;
+  [[nodiscard]] bool IsHeldBack(const Crypto::Hash256& _change) const noexcept;
+  /// Holds a change of the batch back. Where that takes room, another object's are forgotten, and where there is no
+  /// other, this object's are taken as they are with the links in `_unit`. False if the round can't go on with the batch now.
+  [[nodiscard]] bool HoldBack(Encoding::StoreCommit& _unit, const Encoding::ChainEntry& _entry, const BatchChange& _change) noexcept;
+  /// Takes what was held back of an object, in records that begin with `_unit`, and with the last of them `_change`, a
+  /// later version of the object that is whole. With no such change, they are taken as they are.
+  [[nodiscard]] bool CommitHeldBack(Encoding::StoreCommit& _unit, const Crypto::Hash256& _object, const BatchChange* _change,
+                                    std::vector<std::vector<std::uint8_t>> _manifests) noexcept;
   /// Whether an item that is whole, and is what its name says, is one this store keeps for the change it was asked for.
   [[nodiscard]] bool IsUsable(const ItemKey& _key, const Assembling& _item) const noexcept;
   void TakeWholeItem(const ItemKey& _key, Assembling& _item) noexcept;
@@ -280,6 +314,7 @@ private:
   std::vector<WholeItem> m_toKeep; // waiting for room
   std::set<Crypto::Hash256> m_triedComponents;
   std::vector<Sync::WantedPiece> m_wanted;
+  HistoryRule m_history;
 };
 
 } // namespace Neuron::ObjectStoreCore

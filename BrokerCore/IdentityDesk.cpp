@@ -23,7 +23,9 @@ namespace Neuron::BrokerCore
 namespace
 {
 
-constexpr std::uint32_t HELD_THROUGH_ANSWER_BYTES_MAX = 4096;
+// Two places, and the later versions the second rests on.
+constexpr std::uint32_t HELD_THROUGH_ANSWER_BYTES_MAX =
+  4096 + static_cast<std::uint32_t>(Encoding::HELD_LATER_VERSIONS_MAX * (Encoding::CHANGE_BYTES_MAX + 8));
 
 using Encoding::OwnerAnswer;
 using Encoding::ServiceDetail;
@@ -546,18 +548,44 @@ void IdentityDesk::FindHeirStart(const Crypto::Hash256& _removedDevice, const En
                        {
                          return; // the store is gone, and with it whoever would be answered
                        }
-                       const auto answer = Encoding::ReadBrokerToStoreAnswer(*bytes);
-                       const auto* read = answer && answer->results ? std::get_if<Encoding::HeldThroughRead>(&*answer->results) : nullptr;
-                       // It has to be a link of the chain as it is held here too, or the rules could not say what is below it.
-                       const auto held = read != nullptr && read->through.number != 0
-                                           ? m_parts.identity.chains.LinkAt(_removedDevice, read->through.number)
-                                           : std::optional<Crypto::Hash256>{};
-                       if (read == nullptr || (read->through.number != 0 && held != read->through.hash))
+                       auto answer = Encoding::ReadBrokerToStoreAnswer(*bytes);
+                       auto* read = answer && answer->results ? std::get_if<Encoding::HeldThroughRead>(&*answer->results) : nullptr;
+                       if (read == nullptr)
                        {
                          onStart(std::nullopt);
                          return;
                        }
-                       onStart(read->through);
+                       // It has to be a link of the chain as it is held here too, or the rules could not say what is below it.
+                       const auto start = [this, _removedDevice](const Encoding::ItemLink& _through) -> std::optional<Encoding::ItemLink>
+                       {
+                         const auto held = _through.number != 0 ? m_parts.identity.chains.LinkAt(_removedDevice, _through.number)
+                                                                : std::optional<Crypto::Hash256>{};
+                         return _through.number != 0 && held != _through.hash ? std::nullopt : std::optional(_through);
+                       };
+                       if (read->throughWithLater.number <= read->through.number)
+                       {
+                         onStart(start(read->through));
+                         return;
+                       }
+                       // Versions without content are in the way (ADR-130). The store counts them as held where a later
+                       // version of the same object is whole, and can't know whether that one is admitted. So the place
+                       // beyond them is taken only if each of those is, and else the place before them.
+                       m_parts.checks.Run(
+                         [this, start, onStart, held = std::make_shared<Encoding::HeldThroughRead>(std::move(*read))](bool _isLast)
+                         {
+                           bool isEachAdmitted = true;
+                           for (const std::vector<std::uint8_t>& change : held->later)
+                           {
+                             const auto verdict = m_parts.identity.authority.JudgeChange(change);
+                             if (!verdict && verdict.error() == Refusal::CreationMissing && !_isLast)
+                             {
+                               return CheckStep::NeedsCreations;
+                             }
+                             isEachAdmitted = isEachAdmitted && verdict && *verdict == Encoding::ChangeVerdict::Admitted;
+                           }
+                           onStart(start(isEachAdmitted && !held->later.empty() ? held->throughWithLater : held->through));
+                           return CheckStep::Done;
+                         });
                      });
 }
 

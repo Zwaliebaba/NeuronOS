@@ -43,6 +43,7 @@
     <ClCompile Include="SessionProofsTests.cpp" />
     <ClCompile Include="SyncScopeTests.cpp" />
     <ClCompile Include="TaskDecisionsTests.cpp" />
+    <ClCompile Include="VersionJudgingTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Around.h" />

@@ -8,6 +8,7 @@
 #include "ObjectStoreCore/Choice.h"
 
 #include <algorithm>
+#include <map>
 #include <optional>
 #include <set>
 #include <span>
@@ -273,10 +274,35 @@ struct Carried
   return isNamed ? _index.FindItem(ItemKindOf(_wanted.kind), _wanted.name) : nullptr;
 }
 
+/// The later version that stands for one whose content was given up here: the object's one head, which is here with
+/// every chunk it names. Nothing if the version was not given up, if it does not name the chunk that is asked for, or if
+/// there is no such head to name.
+[[nodiscard]] std::optional<Crypto::Hash256> StandsForGivenUp(const StoreIndex& _index, const Sync::WantedPiece& _wanted,
+                                                              const HeldChange& _change) noexcept
+{
+  const Crypto::Hash256& version = _wanted.change;
+  const HeldVersionNotes* noted = _index.FindVersionNotes(version);
+  const HeldManifest* named = _change.manifest ? _index.FindManifest(*_change.manifest) : nullptr;
+  const bool isGivenUp = noted != nullptr && noted->content == VersionContent::GivenUp && named != nullptr &&
+                         std::ranges::binary_search(named->chunks, _wanted.name);
+  const HeldObject* object = isGivenUp ? _index.FindObject(_change.object) : nullptr;
+  if (object == nullptr || object->heads.size() != 1 || *object->heads.begin() == version)
+  {
+    return std::nullopt;
+  }
+  const HeldChange* head = _index.FindChange(*object->heads.begin());
+  const HeldManifest* manifest = head == nullptr || !head->manifest ? nullptr : _index.FindManifest(*head->manifest);
+  const bool isWhole =
+    manifest != nullptr && std::ranges::all_of(manifest->chunks, [&_index](const Crypto::Hash256& _chunk)
+                                               { return _index.FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr; });
+  return isWhole ? std::optional(*object->heads.begin()) : std::nullopt;
+}
+
 [[nodiscard]] Sync::SyncAnswer Answer(const StoreIndex& _index, const Sync::FetchItems& _request, Carried& _carried,
                                       ItemReading& _reading) noexcept
 {
   Sync::ItemsFetched fetched;
+  std::map<Crypto::Hash256, Crypto::Hash256> givenUp;
   Fill fill;
   for (const Sync::WantedPiece& wanted : _request.wanted)
   {
@@ -289,6 +315,15 @@ struct Carried
     const bool mayBeSent =
       change != nullptr && _carried.shared.MayBeSent(wanted.change, *change) && !_carried.shared.IsOnlyDescribed(change->object);
     const HeldItem* item = mayBeSent ? FindNeeded(_index, wanted, *change) : nullptr;
+    if (item == nullptr && mayBeSent && wanted.kind == Sync::NeededKind::Chunk)
+    {
+      // A chunk that will never come from here, so the asker does not wait for it (ADR-130).
+      if (const auto later = StandsForGivenUp(_index, wanted, *change))
+      {
+        givenUp.try_emplace(wanted.change, *later);
+        _carried.objects.insert(change->object);
+      }
+    }
     if (item == nullptr || wanted.offsetBytes >= item->itemBytes)
     {
       continue;
@@ -305,6 +340,10 @@ struct Carried
                               .bytes = CopyOrEmpty(bytes)});
     fill.Add(pieceBytes);
     _carried.objects.insert(change->object);
+  }
+  for (const auto& [change, later] : givenUp)
+  {
+    fetched.givenUp.push_back({.change = change, .standsFor = later});
   }
   return fetched;
 }

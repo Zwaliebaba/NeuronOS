@@ -19,6 +19,7 @@
 #include "Encoding/StoreRecord.h"
 #include "ObjectStoreCore/ItemFetching.h"
 #include "ObjectStoreCore/ObjectStorage.h"
+#include "Sync/SyncMessage.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -48,8 +49,16 @@ class ContentKeeping
 {
 public:
   using StoredItem = std::pair<Encoding::ItemKind, Crypto::Hash256>;
-  /// For each device's chain, the number up to which some other home device has shown that it holds every change.
-  using ShownNumbers = std::map<Crypto::Hash256, std::uint64_t>;
+  /// What one other home device has shown of a chain: the number up to which it holds every change, and the numbers
+  /// inside which it vouches for no content, since it took a version there without its chunks or may (ADR-130).
+  struct ShownChain
+  {
+    std::uint64_t number = 0;
+    std::vector<Sync::NumberSpan> withoutContent;
+  };
+  /// For each device's chain, what each other home device has shown of it. A change's content is shown where one of
+  /// them holds the change and vouches for it.
+  using ShownNumbers = std::map<Crypto::Hash256, std::vector<ShownChain>>;
 
   /// Both outlive this.
   ContentKeeping(ObjectStorage& _storage, ItemFetching& _fetching) noexcept;

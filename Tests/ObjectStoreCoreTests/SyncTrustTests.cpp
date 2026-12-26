@@ -5,6 +5,8 @@
 // found a signature for, and a change stands where it says it stands. A store that is answered anything else keeps
 // what it had, stays up, and takes the same things from a device that keeps the rules.
 #include "pch.h"
+#include "Encoding/BackupReading.h"
+#include "ObjectStoreCore/BackupReading.h"
 #include "ObjectStoreCore/ChainShape.h"
 #include "Sync/SyncMessage.h"
 #include "Tests/ObjectStoreCoreTests/SyncWorld.h"
@@ -13,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -391,13 +394,18 @@ public:
       world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{
                      .device = world.NodeAt(1).device, .message = Bytes(40, 0xa5), .scope = Encoding::EveryObject{}, .isBelieved = true}});
     Assert::IsTrue(garbage.has_value() && std::get<Encoding::BrokerToStoreAnswer>(*garbage).outcome != PCode::Outcome::Done);
-    // A later version of sync is told that this one does not know it.
-    Bytes later = Written(Sync::WriteSyncRequest(Sync::ListRecords{.list = Sync::RecordList::KeyEvents, .start = 0, .before = {}}));
-    later[0] = 2;
-    const auto unknown =
-      world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{
-                     .device = world.NodeAt(1).device, .message = later, .scope = Encoding::EveryObject{}, .isBelieved = true}});
-    Assert::IsTrue(unknown.has_value() && std::get<Encoding::BrokerToStoreAnswer>(*unknown).outcome == PCode::Outcome::UnsupportedVersion);
+    // A later version of sync is told that this one does not know it, and so is the one before it (ADR-130).
+    for (const std::uint16_t version :
+         {static_cast<std::uint16_t>(Sync::SYNC_VERSION + 1), static_cast<std::uint16_t>(Sync::SYNC_VERSION - 1)})
+    {
+      Bytes other = Written(Sync::WriteSyncRequest(Sync::ListRecords{.list = Sync::RecordList::KeyEvents, .start = 0, .before = {}}));
+      other[0] = static_cast<std::uint8_t>(version);
+      const auto unknown =
+        world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{
+                       .device = world.NodeAt(1).device, .message = other, .scope = Encoding::EveryObject{}, .isBelieved = true}});
+      Assert::IsTrue(unknown.has_value() &&
+                     std::get<Encoding::BrokerToStoreAnswer>(*unknown).outcome == PCode::Outcome::UnsupportedVersion);
+    }
     Assert::IsFalse(world.NodeAt(0).storeExitStatus.has_value());
   }
 };
@@ -760,6 +768,363 @@ public:
     world.RunFor(5 * MINUTE);
     Assert::IsTrue(world.Index(0)->FindChange(objects[4]) != nullptr && world.Index(1)->FindChange(objects[6]) != nullptr);
     Assert::IsTrue(world.MissingAt(0, objects[6], 1) == std::uint64_t{0});
+  }
+};
+
+namespace
+{
+
+/// Rewrites what a store answers to a fetch of items, as a store would answer that gave these versions' content up for
+/// good and holds `_standsFor` whole in their place (ADR-130). The chunks in `_withheld` are not given either, and
+/// nothing is said of them.
+[[nodiscard]] std::function<Bytes(const Bytes&, Bytes)> AnswerGivenUp(std::set<Hash256> _old, Hash256 _standsFor,
+                                                                      std::set<Hash256> _withheld = {})
+{
+  return [old = std::move(_old), _standsFor, withheld = std::move(_withheld)](const Bytes& _question, Bytes _answer)
+  {
+    const auto asked = Sync::ReadSyncRequest(_question);
+    auto answer = Sync::ReadSyncAnswer(_answer);
+    const auto* items = asked ? std::get_if<Sync::FetchItems>(&*asked) : nullptr;
+    auto* fetched = answer ? std::get_if<Sync::ItemsFetched>(&*answer) : nullptr;
+    if (items == nullptr || fetched == nullptr)
+    {
+      return _answer;
+    }
+    std::set<Hash256> named;
+    for (const Sync::WantedPiece& wanted : items->wanted)
+    {
+      if (wanted.kind == Sync::NeededKind::Chunk && old.contains(wanted.change))
+      {
+        named.insert(wanted.change);
+      }
+    }
+    std::erase_if(fetched->pieces, [&old, &withheld](const Sync::FetchedPiece& _piece)
+                  { return _piece.kind == Sync::NeededKind::Chunk && (old.contains(_piece.change) || withheld.contains(_piece.change)); });
+    fetched->givenUp.clear();
+    for (const Hash256& change : named)
+    {
+      fetched->givenUp.push_back({.change = change, .standsFor = _standsFor});
+    }
+    return Written(Sync::WriteSyncAnswer(*answer));
+  };
+}
+
+/// Two home devices and an app's value that the first decides. The second holds its first version, and is then away
+/// while the first writes five more.
+struct AwayFromAValue
+{
+  explicit AwayFromAValue(std::uint64_t _seed, const ObjectStoreCore::HistoryRule& _history = {})
+    : world(_seed, 2, {}, ObjectStoreCore::HELD_BYTES_MAX, {}, {}, _history)
+  {
+    world.StartAll();
+    object = world.MustCreateValue(0);
+    Assert::IsTrue(world.Write(0, object));
+    Assert::IsTrue(world.RunUntilHolds(1, object, 1, 5 * MINUTE));
+    world.Cut(0, 1);
+    for (std::size_t round = 0; round != 5; ++round)
+    {
+      Assert::IsTrue(world.Write(0, object));
+    }
+    writes = world.Index(0)->FindObject(object)->writes;
+    Assert::AreEqual(std::size_t{6}, writes.size());
+    old = {writes.begin() + 1, writes.begin() + 5};
+  }
+
+  /// Whether a version is on the second device with every chunk it names.
+  [[nodiscard]] static bool IsWhole(const ObjectStoreCore::StoreIndex& _index, const Hash256& _version)
+  {
+    const ObjectStoreCore::HeldChange* change = _index.FindChange(_version);
+    const ObjectStoreCore::HeldManifest* manifest =
+      change == nullptr || !change->manifest ? nullptr : _index.FindManifest(change->manifest.value_or(Hash256{}));
+    return manifest != nullptr && !manifest->chunks.empty() &&
+           std::ranges::all_of(manifest->chunks,
+                               [&_index](const Hash256& _chunk) { return _index.FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr; });
+  }
+
+  SyncWorld world;
+  Hash256 object{};
+  std::vector<Hash256> writes; // the six versions, in their order
+  std::set<Hash256> old;       // the second to the fifth
+};
+
+} // namespace
+
+TEST_CLASS(VersionsWithoutContentTests)
+{
+public:
+  TEST_METHOD(VersionsThatAnotherDeviceGaveUpAreTakenInOneStepWithALaterOneThatIsWhole)
+  {
+    AwayFromAValue away(71);
+    SyncWorld& world = away.world;
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(away.old, away.writes.back());
+    world.Cut(0, 1, false);
+    // Whenever the power might go, the value on the second device is the one it had or the newest: never a version
+    // without content.
+    bool hasArrived = false;
+    for (std::uint32_t step = 0; step != 2400 && !hasArrived; ++step)
+    {
+      world.RunFor(SECOND / 8);
+      const auto index = world.Index(1);
+      const std::set<Hash256>& heads = index->FindObject(away.object)->heads;
+      Assert::IsTrue(heads == std::set{away.writes.front()} || heads == std::set{away.writes.back()},
+                     L"the value passed through a version that has no content here");
+      Assert::IsTrue(AwayFromAValue::IsWhole(*index, *heads.begin()), L"the value is not whole here");
+      hasArrived = index->FindObject(away.object)->writes.size() == away.writes.size();
+    }
+    Assert::IsTrue(hasArrived, L"the versions did not arrive");
+
+    const auto index = world.Index(1);
+    Assert::IsTrue(index->FindObject(away.object)->writes == away.writes);
+    for (const Hash256& version : away.old)
+    {
+      const ObjectStoreCore::HeldVersionNotes* noted = index->FindVersionNotes(version);
+      Assert::IsTrue(noted != nullptr && noted->content == ObjectStoreCore::VersionContent::WithoutContent);
+      Assert::IsFalse(AwayFromAValue::IsWhole(*index, version));
+    }
+    Assert::IsNull(index->FindVersionNotes(away.writes.back()));
+    // It vouches for no content of them, so that no cache device lets any go on its word.
+    const auto spans = ObjectStoreCore::SpansWithoutContent(*index);
+    const auto ofWriter = spans.find(world.NodeAt(0).device);
+    Assert::IsTrue(ofWriter != spans.end() && !ofWriter->second.empty());
+    for (const Hash256& version : away.old)
+    {
+      const std::uint64_t number = index->FindChange(version)->number;
+      Assert::IsTrue(std::ranges::any_of(ofWriter->second, [number](const Sync::NumberSpan& _span)
+                                         { return _span.first <= number && number <= _span.last; }));
+    }
+    // A backup takes them as complete: nothing more of them comes from this store, and the value is whole.
+    ObjectStoreCore::ItemReading reading;
+    const Encoding::AskBackupHeld every{.changes = away.writes, .records = {}};
+    Assert::IsTrue(std::get<Encoding::BackupHeld>(ObjectStoreCore::AnswerForBackup(*index, every, reading)).missingCount == 0,
+                   L"a backup would wait for content that was given up");
+    // An heir's start: the writer's chain is held up to before the first version without content, or through the
+    // newest where the broker admits that one, which is named for it. Below the newest there is nothing to count them by.
+    const auto heldThrough = [&world](std::uint64_t _upTo)
+    {
+      const auto answer = world.Ask(1, Encoding::BrokerToStore{Encoding::ReadHeldThrough{.device = world.NodeAt(0).device, .upTo = _upTo}});
+      const auto* ofBroker = answer ? std::get_if<Encoding::BrokerToStoreAnswer>(&*answer) : nullptr;
+      const auto* read = ofBroker != nullptr && ofBroker->results ? std::get_if<Encoding::HeldThroughRead>(&*ofBroker->results) : nullptr;
+      Assert::IsNotNull(read, L"the store did not say how far it holds the chain");
+      return read == nullptr ? Encoding::HeldThroughRead{} : *read;
+    };
+    const std::uint64_t firstOld = index->FindChange(away.writes[1])->number;
+    const std::uint64_t newest = index->FindChange(away.writes.back())->number;
+    const Encoding::HeldThroughRead all = heldThrough(newest);
+    Assert::AreEqual(firstOld - 1, all.through.number);
+    Assert::AreEqual(newest, all.throughWithLater.number);
+    Assert::IsTrue(all.later == std::vector<Bytes>{index->FindChange(away.writes.back())->bytes});
+    const Encoding::HeldThroughRead below = heldThrough(newest - 1);
+    Assert::AreEqual(firstOld - 1, below.through.number);
+    Assert::IsTrue(below.throughWithLater == below.through && below.later.empty());
+    // And it is a store that opens again.
+    world.SwitchOff(1);
+    Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
+  }
+
+  TEST_METHOD(WithNoLaterVersionThatIsWholeTheOldValueStays)
+  {
+    // The other store says that the versions are given up, and never gives the chunks of the one it names for them.
+    AwayFromAValue away(72);
+    SyncWorld& world = away.world;
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(away.old, away.writes.back(), {away.writes.back()});
+    world.Cut(0, 1, false);
+    world.RunFor(5 * MINUTE);
+    const auto index = world.Index(1);
+    Assert::IsTrue(index->FindObject(away.object)->heads == std::set{away.writes.front()});
+    Assert::IsTrue(AwayFromAValue::IsWhole(*index, away.writes.front()));
+    Assert::IsTrue(index->VersionNotes().empty(), L"a version was taken without content, and nothing stands for it here");
+    for (const Hash256& version : away.old)
+    {
+      Assert::IsNull(index->FindChange(version));
+    }
+    Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
+
+    // Once the chunks come, so does everything.
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(away.old, away.writes.back());
+    Assert::IsTrue(world.RunUntilHolds(1, away.object, away.writes.size(), 10 * MINUTE));
+    Assert::IsTrue(AwayFromAValue::IsWhole(*world.Index(1), away.writes.back()));
+  }
+
+  TEST_METHOD(TheVersionThatAStoreNamesForAGivenUpOneIsNoReasonToTakeIt)
+  {
+    // A store that lies names the version that is here and whole, for the one that follows it, and gives nothing of
+    // the later ones. Were its word taken, the value here would be a version without content.
+    AwayFromAValue away(74);
+    SyncWorld& world = away.world;
+    const std::set<Hash256> later(away.writes.begin() + 2, away.writes.end());
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp({away.writes[1]}, away.writes.front(), later);
+    world.Cut(0, 1, false);
+    world.RunFor(5 * MINUTE);
+    const auto index = world.Index(1);
+    Assert::IsTrue(index->FindObject(away.object)->heads == std::set{away.writes.front()});
+    Assert::IsNull(index->FindChange(away.writes[1]), L"a version was taken without content on the word of the other store");
+    Assert::IsTrue(index->VersionNotes().empty());
+    Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
+  }
+
+  TEST_METHOD(AWriteThatDoesNotCountForTheOrderClosesNothing)
+  {
+    // The second device is told that it is the writer's heir from the fifth version on, so the sixth is no part of the
+    // order here. A store that says the four between are given up and sends the sixth whole would, were that one taken
+    // as the later version, leave the fifth as the value, with nothing in it.
+    AwayFromAValue away(78);
+    SyncWorld& world = away.world;
+    const std::uint64_t start = world.Index(0)->FindChange(away.writes[4])->number;
+    SyncWorld::Require(1, world.Ask(1, Encoding::BrokerToStore{Encoding::StateHeirs{
+                                         .self = world.NodeAt(1).device,
+                                         .heirs = {{.device = world.NodeAt(0).device, .heir = world.NodeAt(1).device, .start = start}}}}));
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(away.old, away.writes.back());
+    world.Cut(0, 1, false);
+    world.RunFor(5 * MINUTE);
+    const auto index = world.Index(1);
+    Assert::IsTrue(index->FindObject(away.object)->heads == std::set{away.writes.front()}, L"the value is no longer the one it had");
+    Assert::IsTrue(index->VersionNotes().empty(), L"versions were taken without content with a write that is not the value");
+    Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
+  }
+
+  TEST_METHOD(WhatWasHeldBackAndCameWholeFromAnotherDeviceIsNotNotedAsWithoutContent)
+  {
+    // The writer says its four old versions are given up and never gives the newest, so they are held back. A third
+    // device that kept everything brings all of them whole. The writer's next round must not write over that.
+    SyncWorld world(79, 3);
+    world.StartAll();
+    const Hash256 object = world.MustCreateValue(0);
+    Assert::IsTrue(world.Write(0, object));
+    Assert::IsTrue(world.RunUntilHolds(1, object, 1, 5 * MINUTE));
+    world.Cut(0, 1);
+    world.Cut(1, 2);
+    for (std::size_t round = 0; round != 5; ++round)
+    {
+      Assert::IsTrue(world.Write(0, object));
+    }
+    Assert::IsTrue(world.RunUntilHolds(2, object, 6, 10 * MINUTE));
+    const std::vector<Hash256> writes = world.Index(0)->FindObject(object)->writes;
+    const std::set<Hash256> old(writes.begin() + 1, writes.begin() + 5);
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(old, writes.back(), {writes.back()});
+    world.Cut(0, 1, false);
+    world.RunFor(3 * MINUTE);
+    Assert::AreEqual(std::size_t{1}, world.Index(1)->FindObject(object)->writes.size());
+    world.Cut(0, 1);
+    world.NodeAt(1).rewriteAnswer = {}; // the third device answers as it is
+    world.Cut(1, 2, false);
+    Assert::IsTrue(world.RunUntilHolds(1, object, 6, 10 * MINUTE));
+    // The writer goes on, and still says that the old ones are given up.
+    world.Cut(1, 2);
+    Assert::IsTrue(world.Write(0, object));
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(old, writes.back());
+    world.Cut(0, 1, false);
+    Assert::IsTrue(world.RunUntilHolds(1, object, 7, 10 * MINUTE));
+    const auto index = world.Index(1);
+    Assert::IsTrue(index->VersionNotes().empty(), L"versions that are whole here were noted as without content");
+    for (const Hash256& version : old)
+    {
+      Assert::IsTrue(AwayFromAValue::IsWhole(*index, version));
+    }
+    Assert::IsTrue(ObjectStoreCore::SpansWithoutContent(*index).empty());
+  }
+
+  TEST_METHOD(OneVersionMoreThanIsHeldBackStillArrives)
+  {
+    // Four versions come without content, and three are held back. The first three are then taken as they are, so
+    // that a device that was away for long gets to the newest version at all; the fourth goes with the newest.
+    AwayFromAValue away(75, {.heldBackChangesMax = 3, .heldBackBytesMax = std::size_t{16} << 20u});
+    SyncWorld& world = away.world;
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(away.old, away.writes.back());
+    world.Cut(0, 1, false);
+    Assert::IsTrue(world.RunUntilHolds(1, away.object, away.writes.size(), 10 * MINUTE));
+    const auto index = world.Index(1);
+    Assert::IsTrue(index->FindObject(away.object)->writes == away.writes);
+    Assert::IsTrue(index->FindObject(away.object)->heads == std::set{away.writes.back()});
+    Assert::IsTrue(AwayFromAValue::IsWhole(*index, away.writes.back()));
+    for (const Hash256& version : away.old)
+    {
+      const ObjectStoreCore::HeldVersionNotes* noted = index->FindVersionNotes(version);
+      Assert::IsTrue(noted != nullptr && noted->content == ObjectStoreCore::VersionContent::WithoutContent);
+    }
+    world.SwitchOff(1);
+    Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
+  }
+
+  TEST_METHOD(ManyObjectsWithGivenUpVersionsDoNotPassTheBoundTogether)
+  {
+    // Three values, each with one version given up and a newer one, and room to hold two changes back. A store that
+    // gives none of the newest versions gets no version without content taken: what does not fit is forgotten.
+    SyncWorld world(77, 2, {}, ObjectStoreCore::HELD_BYTES_MAX, {}, {},
+                    {.heldBackChangesMax = 2, .heldBackBytesMax = std::size_t{16} << 20u});
+    world.StartAll();
+    std::vector<Hash256> objects;
+    for (std::size_t count = 0; count != 3; ++count)
+    {
+      objects.push_back(world.MustCreateValue(0));
+      Assert::IsTrue(world.Write(0, objects.back()));
+      Assert::IsTrue(world.RunUntilHolds(1, objects.back(), 1, 5 * MINUTE));
+    }
+    world.Cut(0, 1);
+    std::set<Hash256> old;
+    std::set<Hash256> newest;
+    for (std::size_t round = 0; round != 2; ++round)
+    {
+      for (const Hash256& object : objects)
+      {
+        Assert::IsTrue(world.Write(0, object));
+        (round == 0 ? old : newest).insert(world.Index(0)->FindObject(object)->writes.back());
+      }
+    }
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(old, *newest.begin(), newest);
+    world.Cut(0, 1, false);
+    world.RunFor(5 * MINUTE);
+    {
+      const auto index = world.Index(1);
+      Assert::IsTrue(index->VersionNotes().empty(), L"versions of several objects passed the bound together and were taken");
+      for (const Hash256& object : objects)
+      {
+        Assert::AreEqual(std::size_t{1}, index->FindObject(object)->writes.size());
+      }
+      Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
+    }
+    // With a store that gives the newest versions, each object gets there, one after the other.
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(old, *newest.begin());
+    for (const Hash256& object : objects)
+    {
+      Assert::IsTrue(world.RunUntilHolds(1, object, 3, 20 * MINUTE));
+    }
+    const auto index = world.Index(1);
+    for (const Hash256& object : objects)
+    {
+      const std::set<Hash256>& heads = index->FindObject(object)->heads;
+      Assert::IsTrue(heads.size() == 1 && newest.contains(*heads.begin()) && AwayFromAValue::IsWhole(*index, *heads.begin()));
+    }
+  }
+
+  TEST_METHOD(TheBytesHeldBackAreBoundedToo)
+  {
+    AwayFromAValue away(76, {.heldBackChangesMax = 16384, .heldBackBytesMax = 1});
+    SyncWorld& world = away.world;
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(away.old, away.writes.back());
+    world.Cut(0, 1, false);
+    Assert::IsTrue(world.RunUntilHolds(1, away.object, away.writes.size(), 10 * MINUTE));
+    Assert::IsTrue(AwayFromAValue::IsWhole(*world.Index(1), away.writes.back()));
+    Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
+  }
+
+  TEST_METHOD(GivenUpIsNoAnswerForAnObjectWhoseVersionsStay)
+  {
+    SyncWorld world(73, 2);
+    world.Cut(0, 1);
+    world.StartAll();
+    const Hash256 object = world.MustCreate(0);
+    Assert::IsTrue(world.Write(0, object));
+    const Hash256 write = world.Index(0)->FindObject(object)->writes.front();
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp({write}, Name(0x77));
+    world.Cut(0, 1, false);
+    world.RunFor(5 * MINUTE);
+    const auto index = world.Index(1);
+    Assert::IsNull(index->FindChange(write), L"a version of an object that drops nothing was taken without its content");
+    Assert::IsTrue(index->VersionNotes().empty());
+    Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
+    // The same store, once it answers as the rules have it, is one to take the version from.
+    world.NodeAt(1).rewriteAnswer = {};
+    Assert::IsTrue(world.RunUntilHolds(1, object, 1, 20 * MINUTE));
   }
 };
 

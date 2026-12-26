@@ -470,9 +470,19 @@ struct WritesRead
   bool operator==(const WritesRead&) const = default;
 };
 
+/// How many later versions an answer names for versions without content (ADR-130). With more, the second place ends
+/// before the version that would take one more.
+inline constexpr std::size_t HELD_LATER_VERSIONS_MAX = 64;
+
 struct HeldThroughRead
 {
-  ItemLink through; // the place before the first link where nothing is held that far
+  /// The place before the first link whose item is not held, or whose version is here without its content (ADR-130).
+  ItemLink through;
+  /// The same where a version without content counts as held because a later version of its object, on the same
+  /// chain and at or below the number asked for, is here whole. The store can't know whether those are admitted, so
+  /// it names them, and the broker takes this place only if it admits each. Equal to `through` where there is none.
+  ItemLink throughWithLater;
+  std::vector<std::vector<std::uint8_t>> later; // Change records, each once
 
   bool operator==(const HeldThroughRead&) const = default;
 };
@@ -553,7 +563,19 @@ struct ReadSyncScope
   bool operator==(const ReadSyncScope&) const = default;
 };
 
-using StoreToBroker = std::variant<TakeKeyEvents, TakeCredentials, TakeChain, CarrySync, ReadSyncScope>;
+/// Whether every version of an object from one of them up to the head is admitted, asked before the store counts a
+/// version's days and again before it gives one up (ADR-130). The store can't know: it never hears of a suspension. It
+/// names the head it sees, and an answer for another head than the broker finds is no yes.
+struct JudgeVersions
+{
+  Crypto::Hash256 object{};
+  Crypto::Hash256 version{};
+  Crypto::Hash256 head{};
+
+  bool operator==(const JudgeVersions&) const = default;
+};
+
+using StoreToBroker = std::variant<TakeKeyEvents, TakeCredentials, TakeChain, CarrySync, ReadSyncScope, JudgeVersions>;
 
 /// Whether the broker took a record. It says nothing of whether a key event counts, which later events may change.
 enum class RecordVerdict : std::uint8_t
@@ -605,7 +627,32 @@ struct SyncScopeRead
   bool operator==(const SyncScopeRead&) const = default;
 };
 
-using StoreToBrokerAnswer = ServiceAnswer<std::variant<KeyEventsTaken, CredentialsTaken, ChainTaken, SyncCarried, SyncScopeRead>>;
+enum class VersionsVerdict : std::uint8_t
+{
+  Admitted = 1,    // each of them, on a view of your identity that is fresh and not contested, and the object has one head
+  NotAdmitted = 2, // one is held or refused, or the object has another head or several: the count starts again
+  NotYet = 3       // it can't be said now: the view is not fresh, the identity is contested, or something is not here
+};
+
+struct VersionsJudged
+{
+  VersionsVerdict verdict = VersionsVerdict::NotYet;
+  /// The number of the broker's view of your identity, which grows in this life of the broker whenever it takes
+  /// something that it judges by. Two answers with the same number were given on the same log, chains and certificates.
+  std::uint64_t view = 0;
+  /// The version that is the object's value as the broker judges it, where it can say: the last write in the order of
+  /// an object that an heir decides, with any verdict, and else the head, only with *admitted*. Where it is left out,
+  /// a store learns that a version it gave up is the value again from the read of its chunk.
+  std::optional<Crypto::Hash256> value;
+  /// The last event that ended a contest of the identity or switched its root keys, as the log stands. Another name
+  /// than the store kept starts every count again.
+  std::optional<Crypto::Hash256> identityTurn;
+
+  bool operator==(const VersionsJudged&) const = default;
+};
+
+using StoreToBrokerAnswer =
+  ServiceAnswer<std::variant<KeyEventsTaken, CredentialsTaken, ChainTaken, SyncCarried, SyncScopeRead, VersionsJudged>>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteBrokerToStore(const BrokerToStore& _request) noexcept;
 [[nodiscard]] std::expected<BrokerToStore, EncodingFault> ReadBrokerToStore(std::span<const std::uint8_t> _bytes) noexcept;

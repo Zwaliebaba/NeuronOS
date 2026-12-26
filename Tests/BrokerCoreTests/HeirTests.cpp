@@ -267,6 +267,48 @@ public:
     Assert::IsTrue(heirs.Judge({heirs.second, heirs.Store().changes.back()}) == std::vector{ChangeVerdict::Held, ChangeVerdict::Admitted});
   }
 
+  TEST_METHOD(AnHeirStartsBeyondVersionsWithoutContentOnlyIfTheLaterVersionIsAdmitted)
+  {
+    // The store holds the center's first write without its content, and counts it as held because the second is whole
+    // (ADR-130). The broker admits the second, so the heir starts at the end.
+    const Written written;
+    const std::uint64_t firstNumber = written.house.chains[CENTER].end.number - 1;
+    {
+      Heirs heirs(written);
+      heirs.Store().heldThrough[heirs.house.devices[CENTER].name] = firstNumber - 1;
+      heirs.Store().heldWithLater[heirs.house.devices[CENTER].name] = {firstNumber + 1, {heirs.second}};
+      heirs.Start();
+      heirs.Inherit();
+      Assert::AreEqual(firstNumber + 1, Held(std::get<Encoding::RemoveDevice>(heirs.removal.body).heir).start.number);
+    }
+    // A store that names a version the broker does not admit, here a write of the node's that is on no chain, gets the
+    // place before the versions without content.
+    {
+      Heirs heirs(written);
+      const Bytes stray = *Encoding::WriteChange(
+        {.signer = heirs.house.devices[EDGE].Signer(),
+         .place = {.number = 77, .previous = Filled(0x33)},
+         .position = heirs.house.position,
+         .delegation = {},
+         .intent = {},
+         .body = Encoding::WriteObject{.object = heirs.house.ledger, .follows = {Heirs::NameOf(heirs.first)}, .manifest = Filled(0x61)}});
+      heirs.Store().heldThrough[heirs.house.devices[CENTER].name] = firstNumber - 1;
+      heirs.Store().heldWithLater[heirs.house.devices[CENTER].name] = {firstNumber + 1, {heirs.second, stray}};
+      heirs.Start();
+      heirs.Inherit();
+      Assert::AreEqual(firstNumber - 1, Held(std::get<Encoding::RemoveDevice>(heirs.removal.body).heir).start.number);
+    }
+    // And one that names none gets it too.
+    {
+      Heirs heirs(written);
+      heirs.Store().heldThrough[heirs.house.devices[CENTER].name] = firstNumber - 1;
+      heirs.Store().heldWithLater[heirs.house.devices[CENTER].name] = {firstNumber + 1, {}};
+      heirs.Start();
+      heirs.Inherit();
+      Assert::AreEqual(firstNumber - 1, Held(std::get<Encoding::RemoveDevice>(heirs.removal.body).heir).start.number);
+    }
+  }
+
   TEST_METHOD(AnHeirWithNothingOfTheRemovedDeviceBeginsAtTheObject)
   {
     const Written written;

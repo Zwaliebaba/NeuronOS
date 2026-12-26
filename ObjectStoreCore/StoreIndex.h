@@ -70,7 +70,10 @@ enum class StoreFault : std::uint32_t
   EpochMissing,       // a manifest that names an epoch whose record is not here, or is another object's; or a grant of one
   IntentForgotten,    // an intent that ends no later than one this device has forgotten
   IntentNotEnded,     // an intent that would be forgotten, and whose end the mark that comes with it does not cover
-  CopyOutOfPlace      // a record that begins a copy of a store or says that it is whole, where none can stand
+  CopyOutOfPlace,     // a record that begins a copy of a store or says that it is whole, where none can stand
+  NoOldVersions,      // a note on a version that is not here, or of an object whose versions are not each its whole value
+  NoteOutOfPlace,     // a note that does not fit what is here: another day than the count's, or a version that may not go
+  ChunkNamed          // a chunk that would go with a version, and that a version which stays names, or that is wanted
 };
 
 /// The link that an entry of a device's chain makes, which its signature is over and which the next one names.
@@ -176,6 +179,29 @@ struct HeldChain
   bool operator==(const HeldChain&) const = default;
 };
 
+/// Where the content of a version is, of an object whose old versions may go (ADR-130).
+enum class VersionContent : std::uint8_t
+{
+  Here = 1,       // as far as any note says: the chunks are held like any other version's
+  WithoutContent, // the change is taken, or may be, without its chunks, which are still asked for
+  GivenUp         // this store gave the chunks up by its own count
+};
+
+/// What the store noted of one version (Encoding::VersionNotesEntry).
+struct HeldVersionNotes
+{
+  std::optional<std::uint64_t> headSinceDay;  // the day of the store's count on which it took the version as a head
+  std::optional<std::uint64_t> countBeganDay; // the day on which it began to grow old, while nothing stopped that
+  bool hasStoodLong = false;                  // by this store's own count
+  std::set<Crypto::Hash256> stoodLongBy;      // the devices on whose word it is kept
+  VersionContent content = VersionContent::Here;
+
+  bool operator==(const HeldVersionNotes&) const = default;
+};
+
+/// What the notes of one version count for in the index.
+inline constexpr std::uint64_t VERSION_NOTES_BYTES = 192;
+
 // What a judged commit adds, each as its reader read it.
 
 struct NewChange
@@ -223,9 +249,16 @@ struct ForgottenIntents
   std::vector<Crypto::Hash256> values;  // of the runtime's, each here
 };
 
+struct NotedVersions
+{
+  std::vector<Encoding::VersionNote> notes;
+  std::vector<Crypto::Hash256> chunks; // each of a chunk that is here
+  std::optional<Crypto::Hash256> identityTurn;
+};
+
 using CommitPart = std::variant<NewChange, NewKeyEvent, HeldCredential, NewSignatures, Encoding::ChainLinkEntry, Encoding::ServedIntent,
                                 Encoding::KeptValueEntry, DroppedKeyEvents, CacheStarted, DroppedChunks, KeptChainSignatures,
-                                ForgottenIntents, Encoding::DayCountEntry>;
+                                ForgottenIntents, Encoding::DayCountEntry, NotedVersions>;
 
 /// A commit that fits with what is here (ObjectStoreCore/CommitJudge.h), without what is held already. Taking it can't
 /// fail, as long as nothing else was taken in between.
@@ -365,6 +398,22 @@ public:
   /// The days this store has counted as they were last kept, if ever (ADR-130).
   [[nodiscard]] const std::optional<Encoding::DayCountEntry>& DayCountKept() const noexcept;
 
+  /// What is noted of a version, if anything is (ADR-130).
+  [[nodiscard]] const HeldVersionNotes* FindVersionNotes(const Crypto::Hash256& _version) const noexcept;
+  /// Every version with a note, by the name of its change.
+  [[nodiscard]] const std::map<Crypto::Hash256, HeldVersionNotes>& VersionNotes() const noexcept;
+  /// The last event that ended a contest of the identity or switched its root keys, as the broker last named it.
+  [[nodiscard]] const std::optional<Crypto::Hash256>& IdentityTurn() const noexcept;
+  /// Whether a version is here without its content: it is noted as given up or as taken without content, and a chunk
+  /// it names is not here. The note alone does not say so: the chunks may have come since, from a device that kept
+  /// them, before anything wrote that down.
+  [[nodiscard]] bool LacksContent(const Crypto::Hash256& _version) const noexcept;
+  /// Whether a chunk that is not here is one that this store gave up: a version given up here names it. It may still
+  /// be on another device or on the node, so whoever reads it asks them as for any item that is not here.
+  [[nodiscard]] bool IsGivenUpChunk(const Crypto::Hash256& _chunk) const noexcept;
+  /// Every manifest that is here, with its change or without, by its name.
+  [[nodiscard]] const std::map<Crypto::Hash256, HeldManifest>& Manifests() const noexcept;
+
   // What whoever writes the store anew goes through (ObjectStoreCore/IndexRecords.h).
   [[nodiscard]] const std::map<Crypto::Hash256, HeldChange>& Changes() const noexcept;
   [[nodiscard]] const std::map<Crypto::Hash256, std::vector<std::uint8_t>>& Signatures() const noexcept;
@@ -402,6 +451,8 @@ private:
   void TakePart(KeptChainSignatures& _part) noexcept;
   void TakePart(ForgottenIntents& _part) noexcept;
   void TakePart(Encoding::DayCountEntry& _part) noexcept;
+  void TakePart(NotedVersions& _part) noexcept;
+  void DropChunk(const Crypto::Hash256& _name) noexcept;
   void MarkChunksOf(const HeldChange& _change) noexcept;
 
   /// Moves an object's heads by a write to it, if the write counts.
@@ -457,6 +508,8 @@ private:
   bool m_isCacheStore = false;
   std::uint64_t m_forgottenThroughSeconds = 0;
   std::optional<Encoding::DayCountEntry> m_dayCount;
+  std::map<Crypto::Hash256, HeldVersionNotes> m_versionNotes;
+  std::optional<Crypto::Hash256> m_identityTurn;
   std::uint64_t m_generation = 0;
   bool m_isHalfCopied = false;
   std::uint32_t m_marking = 0; // the mark that a change that is taken gives its chunks, or 0

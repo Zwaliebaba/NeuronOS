@@ -143,8 +143,13 @@ public:
     RequireAnswer(SAMPLE_EPOCH_READ, Done<Answer>(Encoding::EpochRead{.record = {0x34}, .grant = {}}));
     RequireAnswer(SAMPLE_EPOCH_READ_WITH_ITS_GRANT, Done<Answer>(Encoding::EpochRead{.record = {0x34}, .grant = {0x35}}));
     RequireAnswer(SAMPLE_WRITES_READ, Done<Answer>(Encoding::WritesRead{.changes = {{0x31}, {0x32}}, .count = 6, .isLast = true}));
-    RequireAnswer(SAMPLE_HELD_THROUGH_READ, Done<Answer>(Encoding::HeldThroughRead{.through = Link(9, 0x49)}));
-    RequireAnswer(SAMPLE_NOTHING_HELD_THROUGH, Done<Answer>(Encoding::HeldThroughRead{}));
+    RequireAnswer(SAMPLE_HELD_THROUGH_READ,
+                  Done<Answer>(Encoding::HeldThroughRead{.through = Link(9, 0x49), .throughWithLater = Link(9, 0x49), .later = {}}));
+    RequireAnswer(SAMPLE_HELD_THROUGH_WITH_LATER_VERSIONS,
+                  Done<Answer>(Encoding::HeldThroughRead{.through = Link(4, 0x44),
+                                                         .throughWithLater = Link(9, 0x49),
+                                                         .later = {std::vector<std::uint8_t>{0x31}, std::vector<std::uint8_t>{0x32}}}));
+    RequireAnswer(SAMPLE_NOTHING_HELD_THROUGH, Done<Answer>(Encoding::HeldThroughRead{.through = {}, .throughWithLater = {}, .later = {}}));
     RequireAnswer(SAMPLE_ORDER_HEAD_STATED, Done<Answer>(Encoding::OrderHeadStated{}));
     RequireAnswer(SAMPLE_HEIRS_STATED, Done<Answer>(Encoding::HeirsStated{}));
     RequireAnswer(SAMPLE_NODE_SERVED, Done<Answer>(Encoding::NodeServed{.answer = {0x63}}));
@@ -168,6 +173,13 @@ public:
                         Encoding::CarrySync{.device = Name(0x14), .objects = {Name(0x68), Name(0x73)}, .message = {0x51}});
     RequireStoreRequest(SAMPLE_READ_SYNC_SCOPE, Encoding::ReadSyncScope{.device = Name(0x14), .hasReadLog = true});
     RequireStoreAnswer(SAMPLE_SYNC_SCOPE_READ, Done<StoreAnswer>(Encoding::SyncScopeRead{.scope = SampleScope()}));
+    RequireStoreRequest(SAMPLE_JUDGE_VERSIONS, Encoding::JudgeVersions{.object = Name(0x68), .version = Name(0x81), .head = Name(0x85)});
+    RequireStoreAnswer(SAMPLE_VERSIONS_JUDGED,
+                       Done<StoreAnswer>(Encoding::VersionsJudged{
+                         .verdict = Encoding::VersionsVerdict::Admitted, .view = 7, .value = Name(0x85), .identityTurn = Name(0x90)}));
+    RequireStoreAnswer(SAMPLE_VERSIONS_NOT_YET_JUDGED,
+                       Done<StoreAnswer>(Encoding::VersionsJudged{
+                         .verdict = Encoding::VersionsVerdict::NotYet, .view = 7, .value = {}, .identityTurn = {}}));
     RequireStoreAnswer(SAMPLE_SCOPE_OF_EVERYTHING_READ, Done<StoreAnswer>(Encoding::SyncScopeRead{.scope = Encoding::EveryObject{}}));
     RequireStoreAnswer(SAMPLE_KEY_EVENTS_TAKEN,
                        Done<StoreAnswer>(Encoding::KeyEventsTaken{

@@ -438,6 +438,17 @@ struct Desk
     pair.Launch(Side::Center);
     pair.LaunchWithScreen(Side::Edge);
   }
+  struct WithoutStandIn
+  {
+  };
+  /// The first stage's machines as the product runs them: no key in software is handed in, so the broker is asked.
+  Desk(std::uint64_t _seed, WithoutStandIn /*unused*/)
+    : keys(1),
+      pair(_seed, WithTallWindows(), Fixture(), nullptr)
+  {
+    pair.LaunchWithScreen(Side::Center);
+    pair.Launch(Side::Edge);
+  }
   /// Machines of the first stage with a view, and someone at the edge who can open it.
   Desk(std::uint64_t _seed, const FixtureCore::FixtureState& _withView)
     : keys(1),
@@ -1627,6 +1638,20 @@ public:
       _desk.PressLast(Side::Center, "Replace it …");
       _desk.Await(Side::Center, Views::LongWords(_rootKey));
     }
+  }
+
+  /// The fixture's root keys are in software, and the broker asks security keys alone. So nothing can sign a new key in.
+  TEST_METHOD(NoNewRootKeyIsMadeWhereNoneOfYoursCanSignItIn)
+  {
+    Desk desk(43, Desk::WithoutStandIn{});
+    desk.Await(Side::Center, "Runs on Node");
+    desk.Press(Side::Center, "Your devices");
+    desk.Press(Side::Center, "Replace it …");
+    desk.Await(Side::Center, "THE NEW KEY");
+    desk.Press(Side::Center, "Make the new key");
+    desk.Await(Side::Center, "None of your root keys can be asked here.");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    Assert::IsFalse(desk.Sees(Side::Center, "Give it up"), L"a security key was asked for a key that nothing can sign in");
   }
 
   TEST_METHOD(WhatIsApprovedWithTheOtherRootKeyFirstGoesOnWhenOneIsReplaced)

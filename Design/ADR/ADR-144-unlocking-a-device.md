@@ -353,6 +353,20 @@ the machine showed.
 The numbers about the TPM are from *TPM fundamentals*, *Manage TPM lockout* and *TPM Group Policy settings* in
 Microsoft's documentation, read on 2026-12-24. Nine and a half years is half a million PINs at 144 tries a day.
 
+**Tried on one chip, 2026-12-26** (the owner's x64 PC, an Intel firmware TPM 2.0, without administrator rights; the
+trial is `TryKeyChip`, and ADR-146 has what it says about reaching the chip). What holds there: the agreed secret
+comes out of the chip as it is; a key with 32 bytes as its own authorization works with no window of Windows's; a
+wrong authorization is refused, and the chip counted it. **The count is not the one written above.** That chip locks
+after 32 wrong tries and forgets one every 7,200 seconds, not every ten minutes, and its recovery time is a day. So a
+thief has 32 tries and then 12 a day there, and a drawn PIN of six digits lasts twelve times as long as written
+above. The other side of it: a chip that was locked by wrong tries, by a thief or by a child, gives one try back
+every two hours, for everything on the machine and Windows's own PIN too, and all 32 only after 64 hours. **The lock
+page has to read these numbers from the chip and say them, and nothing may be written for "ten minutes".** Not
+tried: more than one wrong try, so Windows's own limit of 4 in 8 hours is still open; whether the count can be set
+back by whoever reads the disk (that PC keeps the lockout authorization, `OSManagedAuthLevel` 5); putting an old key
+file back, because deleting a key failed in the trial (0x80090009); and a confined process, which could not open
+the chip's key store at all (0x8009001D).
+
 ## Alternatives rejected
 
 | Alternative | Why not |
@@ -380,7 +394,8 @@ Microsoft's documentation, read on 2026-12-24. Nine and a half years is half a m
 - **Somebody who tampers with the machine and gives it back** can have it record your PIN. The platform is trusted
   ([Platform.md](../Platform.md#what-is-trusted)), and so are other programs under your account while the device is
   unlocked.
-- **Wrong PINs lock the chip for everything on the machine**, Windows's own PIN included, for ten minutes at a time.
+- **Wrong PINs lock the chip for everything on the machine**, Windows's own PIN included, for ten minutes at a time
+  by Microsoft's documents and for two hours at a time on the one chip that was tried.
   A thief can do that, and so can a child.
 - **No other device can tell that this one has a lock.** A device says so itself, and a stolen key says what it
   likes. Proving it takes the chip's attestation, which is not designed (ADR-105).

@@ -29,6 +29,11 @@ template <> struct LastNumber<RecordVerdict>
   static constexpr RecordVerdict VALUE = RecordVerdict::Spent;
 };
 
+template <> struct LastNumber<VersionsVerdict>
+{
+  static constexpr VersionsVerdict VALUE = VersionsVerdict::NotYet;
+};
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CommitChange>& _entry) noexcept
 {
   DescribeRecordBytes(_archive, _entry.change, CHANGE_BYTES_MAX);
@@ -221,6 +226,9 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<HeldThroughRead>& _read) noexcept
 {
   Describe(_archive, _read.through);
+  Describe(_archive, _read.throughWithLater);
+  _archive.List(_read.later, 0, HELD_LATER_VERSIONS_MAX,
+                [&_archive](auto& _change) { DescribeRecordBytes(_archive, _change, CHANGE_BYTES_MAX); });
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<EpochsListed>& _listed) noexcept
@@ -325,6 +333,21 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   DescribeName(_archive, _read.device);
   _archive.Flag(_read.hasReadLog);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<JudgeVersions>& _judge) noexcept
+{
+  DescribeName(_archive, _judge.object);
+  DescribeName(_archive, _judge.version);
+  DescribeName(_archive, _judge.head);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<VersionsJudged>& _judged) noexcept
+{
+  _archive.Enumerated(_judged.verdict);
+  _archive.U64(_judged.view);
+  _archive.Optional(_judged.value, [&_archive](auto& _name) { DescribeName(_archive, _name); });
+  _archive.Optional(_judged.identityTurn, [&_archive](auto& _name) { DescribeName(_archive, _name); });
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SyncScopeRead>& _read) noexcept

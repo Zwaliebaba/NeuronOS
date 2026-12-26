@@ -247,6 +247,22 @@ public:
       {});
   }
 
+  /// An app's value that this device decides, whose every version is the whole of it (ADR-130). What this author writes
+  /// to it afterwards is of a value's type.
+  [[nodiscard]] MadeChange CreateValue()
+  {
+    MadeChange creation =
+      Next(Encoding::CreateObject{.mode = Encoding::DecidedByOneDevice{m_device},
+                                  .objectType = Encoding::VALUE_OBJECT_TYPE,
+                                  .owningTask = Name(0x70),
+                                  .binding =
+                                    Encoding::ActiveBinding{.app = Name(0x6C), .component = Name(0x63), .exportedInterface = Name(0x64)},
+                                  .isEachVersionWhole = true},
+           {});
+    m_values.insert(creation.name);
+    return creation;
+  }
+
   /// The record of an epoch of the object, as the next item of this device's chain. It has the form of one and wraps
   /// nothing: a store holds such records and opens none.
   [[nodiscard]] FixtureEpoch Epoch(const Hash256& _object)
@@ -276,8 +292,12 @@ public:
   [[nodiscard]] MadeChange Write(const Hash256& _object, std::vector<Hash256> _follows, const std::vector<Hash256>& _chunks,
                                  const Hash256& _epoch)
   {
-    Encoding::Manifest manifest{
-      .object = _object, .device = m_device, .number = m_last.number + 1, .objectType = OBJECT_TYPE, .contentVersion = 1, .chunks = {}};
+    Encoding::Manifest manifest{.object = _object,
+                                .device = m_device,
+                                .number = m_last.number + 1,
+                                .objectType = m_values.contains(_object) ? Encoding::VALUE_OBJECT_TYPE : OBJECT_TYPE,
+                                .contentVersion = 1,
+                                .chunks = {}};
     for (const Hash256& chunk : _chunks)
     {
       manifest.chunks.push_back({.address = chunk, .epoch = _epoch, .writer = m_device});
@@ -319,6 +339,7 @@ private:
 
   Hash256 m_device{};
   Encoding::ItemLink m_last;
+  std::set<Hash256> m_values; // the objects made by CreateValue
 };
 
 class SyncWorld
@@ -326,7 +347,7 @@ class SyncWorld
 public:
   SyncWorld(std::uint64_t _seed, std::size_t _nodeCount, const NetworkHabits& _habits = {},
             std::uint64_t _heldBytesMax = ObjectStoreCore::HELD_BYTES_MAX, const std::set<std::size_t>& _caches = {},
-            const ObjectStoreCore::RewriteRule& _rule = {})
+            const ObjectStoreCore::RewriteRule& _rule = {}, const ObjectStoreCore::HistoryRule& _history = {})
     : m_choices(_seed),
       m_network(_seed ^ 0x5bd1e995u),
       m_simulation(m_choices),
@@ -335,8 +356,8 @@ public:
       m_nodes(_nodeCount),
       m_isCut(_nodeCount, std::vector<bool>(_nodeCount, false))
   {
-    m_simulation.AddProgram("ObjectStore", [_heldBytesMax, _rule](Platform::Port& _port)
-                            { return std::make_unique<ObjectStoreCore::ObjectStore>(_port, _heldBytesMax, _rule); });
+    m_simulation.AddProgram("ObjectStore", [_heldBytesMax, _rule, _history](Platform::Port& _port)
+                            { return std::make_unique<ObjectStoreCore::ObjectStore>(_port, _heldBytesMax, _rule, _history); });
     for (std::size_t number = 0; number != _nodeCount; ++number)
     {
       Node& node = m_nodes[number];
@@ -594,6 +615,14 @@ public:
     return creation.name;
   }
 
+  /// Creates, on this machine, an app's value that the machine decides and whose old versions may go (ADR-130).
+  [[nodiscard]] Hash256 MustCreateValue(std::size_t _node)
+  {
+    MadeChange creation = m_authors[_node].CreateValue();
+    Microsoft::VisualStudio::CppUnitTestFramework::Assert::IsTrue(Commit(_node, creation), L"the machine went down over a creation");
+    return creation.name;
+  }
+
   /// Writes a new version of the object on this machine, after the versions the machine holds. False if the machine
   /// does not hold the object, or went down over it.
   [[nodiscard]] bool Write(std::size_t _node, const Hash256& _object)
@@ -773,7 +802,11 @@ public:
         Assert::IsTrue(read.has_value(), L"a stored manifest does not read");
         for (const auto& chunk : read->chunks)
         {
-          Assert::IsTrue(index->IsCacheStore() || index->FindItem(Encoding::ItemKind::Chunk, chunk.address) != nullptr,
+          // A version of an object whose old versions go may be noted as one without content (ADR-130).
+          const ObjectStoreCore::HeldVersionNotes* noted = index->FindVersionNotes(write);
+          const bool mayLack = index->IsCacheStore() || (object.creation.isEachVersionWhole && noted != nullptr &&
+                                                         noted->content != ObjectStoreCore::VersionContent::Here);
+          Assert::IsTrue(mayLack || index->FindItem(Encoding::ItemKind::Chunk, chunk.address) != nullptr,
                          std::format(L"machine {} refers to a chunk it lacks", _node).c_str());
         }
       }

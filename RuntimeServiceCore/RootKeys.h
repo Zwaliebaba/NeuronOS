@@ -1,8 +1,8 @@
 // RuntimeServiceCore/RootKeys.h
 //
 // What makes a root key, and signs with one when the person has said yes to a question (ADR-041, ADR-107). In the product
-// that is a security key which the person touches, and until that is built (P36) nothing: whatever takes a root key then
-// can't be approved there. A test and an installation of fixtures hand in keys in software, and the question says so.
+// that is a security key which the person touches, and which the broker asks (BrokerRootKeys.h, ADR-146). A test and an
+// installation of fixtures hand in keys in software, and the question says so.
 //
 // A person looks for a key and touches it, so every answer comes later, and maybe never. RootKeyDesk is the one caller.
 #pragma once

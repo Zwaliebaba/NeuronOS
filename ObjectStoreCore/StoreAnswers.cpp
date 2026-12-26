@@ -80,6 +80,9 @@ template <class Detail> [[nodiscard]] constexpr OutcomeAndDetail Say(PCode::Outc
   case StoreFault::RestedOn:
   case StoreFault::NoCacheStore:
   case StoreFault::CopyOutOfPlace:
+  case StoreFault::NoOldVersions:
+  case StoreFault::NoteOutOfPlace:
+  case StoreFault::ChunkNamed:
     break;
   }
   return Say(Outcome::Rejected, PCode::Detail::BadValue);
@@ -465,23 +468,69 @@ private:
 {
   const StoreIndex& index = _storage.Index();
   Encoding::HeldThroughRead result;
-  if (const HeldChain* chain = index.FindChain(_request.device))
+  const HeldChain* chain = index.FindChain(_request.device);
+  if (chain == nullptr)
   {
-    Crypto::Hash256 previous{};
-    for (const Encoding::ChainEntry& entry : chain->line)
+    return Done<BrokerToStoreAnswer>(result);
+  }
+  // A version that is here without its content (ADR-130) is not held as an heir needs it. It counts all the same where
+  // a later version of its object on this chain is whole here: that one is then what the heir goes on from. So the
+  // last whole version of each object on the chain is found first.
+  // One that is no part of its object's order stands in no heir's way, with content or without.
+  const auto isWithoutContent = [&index](const Crypto::Hash256& _change)
+  {
+    const HeldChange* change = index.FindChange(_change);
+    const HeldObject* object = change == nullptr || !index.LacksContent(_change) ? nullptr : index.FindObject(change->object);
+    return object != nullptr && index.CountsForTheOrder(object->creation, change->device, change->number);
+  };
+  std::map<Crypto::Hash256, std::pair<std::uint64_t, Crypto::Hash256>> lastWhole; // by object: the number and the change
+  for (const Encoding::ChainEntry& entry : chain->line)
+  {
+    const HeldChange* change =
+      entry.kind == Encoding::LinkKind::Change && entry.number <= _request.upTo ? index.FindChange(entry.item) : nullptr;
+    const HeldManifest* manifest = change == nullptr || !change->manifest ? nullptr : index.FindManifest(*change->manifest);
+    if (manifest != nullptr && !isWithoutContent(entry.item) &&
+        std::ranges::all_of(manifest->chunks, [&index](const Crypto::Hash256& _chunk)
+                            { return index.FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr; }))
     {
-      // Only a change stands in an object's order, so only a change that is lacking here could come later and stand
-      // before what the heir writes. Every other kind is passed over: a call or a backup manifest no other store
-      // keeps, a key grant sync does not carry. The kind is in the link, so a change can't be here as another kind
-      // (ADR-129).
-      const bool isLacking = entry.kind == Encoding::LinkKind::Change && index.FindChange(entry.item) == nullptr;
-      if (isLacking || entry.number > _request.upTo)
+      lastWhole[change->object] = {entry.number, entry.item};
+    }
+  }
+  bool isFirstOpen = true;
+  std::set<Crypto::Hash256> later;
+  for (const Encoding::ChainEntry& entry : chain->line)
+  {
+    // Only a change stands in an object's order, so only a change that is lacking here could come later and stand
+    // before what the heir writes. Every other kind is passed over: a call or a backup manifest no other store
+    // keeps, a key grant sync does not carry. The kind is in the link, so a change can't be here as another kind
+    // (ADR-129).
+    const HeldChange* change = entry.kind == Encoding::LinkKind::Change ? index.FindChange(entry.item) : nullptr;
+    const bool isLacking = entry.kind == Encoding::LinkKind::Change && change == nullptr;
+    if (isLacking || entry.number > _request.upTo)
+    {
+      break;
+    }
+    if (isWithoutContent(entry.item))
+    {
+      isFirstOpen = false;
+      const auto whole = lastWhole.find(change->object);
+      if (whole == lastWhole.end() || whole->second.first <= entry.number ||
+          (!later.contains(whole->second.second) && later.size() == Encoding::HELD_LATER_VERSIONS_MAX))
       {
         break;
       }
-      previous = LinkOf(_request.device, entry);
-      result.through = {.number = entry.number, .hash = previous};
+      later.insert(whole->second.second);
     }
+    const Encoding::ItemLink link{.number = entry.number, .hash = LinkOf(_request.device, entry)};
+    result.throughWithLater = link;
+    if (isFirstOpen)
+    {
+      result.through = link;
+    }
+  }
+  for (const Crypto::Hash256& name : later)
+  {
+    result.later.push_back(index.FindChange(name)->bytes);
   }
   return Done<BrokerToStoreAnswer>(result);
 }
@@ -636,7 +685,10 @@ private:
   const HeldItem* item = _storage.Index().FindItem(kind, _request.name);
   if (item == nullptr)
   {
-    return NotDone<RuntimeToStoreAnswer>(Say(PCode::Outcome::NotAvailableOffline, ServiceDetail::NotHere));
+    // Content this device gave up is said to be so. The others were asked first, as for any item that is not here.
+    const bool isGivenUp = kind == Encoding::ItemKind::Chunk && _storage.Index().IsGivenUpChunk(_request.name);
+    return NotDone<RuntimeToStoreAnswer>(
+      Say(PCode::Outcome::NotAvailableOffline, isGivenUp ? ServiceDetail::NotKept : ServiceDetail::NotHere));
   }
   return Done<RuntimeToStoreAnswer>(Encoding::ItemRead{CopyOrEmpty(_reading.Find(kind, _request.name, *item))});
 }

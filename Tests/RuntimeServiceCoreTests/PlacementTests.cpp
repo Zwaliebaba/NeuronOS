@@ -255,6 +255,28 @@ public:
     Assert::IsTrue(nobody.knowledge.chosen.at(TALLY) == EDGE);
   }
 
+  /// Without a stand-in the broker asks security keys, and it is asked which root keys it can ask (ADR-146).
+  TEST_METHOD(TheBrokerIsAskedForItsRootKeysOnceForTheRootKeysThatCount)
+  {
+    Described described;
+    World here = described.world;
+    Encoding::DevicesKnown known = TwoHomes();
+    known.rootKeys = {Hash256{71}, Hash256{72}};
+    here.devices = known;
+    Reader reader(here);
+    reader.Pass(ONE_SECOND);
+    reader.Changed(TALLY); // whatever is gathered anew asks nothing again
+    Assert::AreEqual(std::size_t{1}, here.rootKeyAsks.size());
+    Assert::IsTrue(std::holds_alternative<Encoding::AskRootKeysHere>(here.rootKeyAsks.front()));
+
+    // Where no root key counts, none could be asked.
+    World bare = described.world;
+    bare.devices = TwoHomes();
+    Reader other(bare);
+    other.Pass(ONE_SECOND);
+    Assert::IsTrue(bare.rootKeyAsks.empty());
+  }
+
   TEST_METHOD(ANodeReadsNoWorkspaceAndADescriptionThatANodeMadeCountsForNothing)
   {
     Described described;

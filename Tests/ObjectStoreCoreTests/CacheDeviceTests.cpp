@@ -3,6 +3,7 @@
 // A cache device's store: what it takes of a version, how it fetches a chunk that a program wants, what gives way, and when
 // it says that a task is ready for when there is no network (ADR-117).
 #include "pch.h"
+#include "ObjectStoreCore/ChainShape.h"
 #include "ObjectStoreCore/ContentKeeping.h"
 #include "ObjectStoreCore/ObjectStore.h"
 #include "Sync/SyncMessage.h"
@@ -365,6 +366,52 @@ public:
     house.world.RunFor(3 * MINUTE);
     Assert::IsFalse(house.Holds(own), L"it gives way once another home device has it");
     house.RequireRead(object, own);
+  }
+
+  TEST_METHOD(AHomeDeviceThatVouchesForNoContentIsNoReasonToLetItGo)
+  {
+    // The home device takes the phone's version, and is then switched off, so that what it states is what the test says.
+    Household house(24);
+    const Bytes own = Content(100 * KIB, 1);
+    const Hash256 object = house.world.MustCreate(house.phone);
+    Assert::IsTrue(house.world.Write(house.phone, object, {own}));
+    Assert::IsTrue(house.world.RunUntilHolds(0, object, 1, 5 * MINUTE));
+    Sync::CompareChains stated{.keyEvents = {},
+                               .credentials = {},
+                               .chains =
+                                 ObjectStoreCore::StateChains(*house.world.Index(0), {}, ObjectStoreCore::SharedObjects::Everything())};
+    const Hash256 home = house.world.NodeAt(0).device;
+    house.world.SwitchOff(0);
+    const auto state = [&house, &home](const Sync::CompareChains& _stated)
+    {
+      const auto served =
+        house.world.Ask(house.phone, Encoding::BrokerToStore{Encoding::ServeSync{
+                                       .device = home,
+                                       .message = ObjectStoreCoreTests::Written(Sync::WriteSyncRequest(_stated)),
+                                       .scope = Encoding::EveryObject{},
+                                       .isBelieved = true}}); // it is the device itself that states it, and not a locked one (ADR-144)
+      Assert::IsTrue(SyncWorld::ResultsOf<Encoding::SyncServed>(served) != nullptr);
+    };
+
+    // It holds the change, and says that it vouches for no content on the phone's chain (ADR-130).
+    Sync::CompareChains without = stated;
+    for (Sync::ChainStatement& chain : without.chains)
+    {
+      if (chain.device == house.world.NodeAt(house.phone).device)
+      {
+        chain.withoutContent = {{.first = 1, .last = chain.line.front().number}};
+      }
+    }
+    state(without);
+    house.Pin({}, NO_LIMIT, 0);
+    house.world.RunFor(3 * MINUTE);
+    Assert::IsTrue(house.world.MissingAt(house.phone, object, 0) == std::optional<std::uint64_t>(0), L"the home device has the version");
+    Assert::IsTrue(house.Holds(own), L"content was let go on the word of a device that does not vouch for it");
+
+    // Once it vouches for the content, the phone lets go.
+    state(stated);
+    house.world.RunFor(3 * MINUTE);
+    Assert::IsFalse(house.Holds(own));
   }
 
   TEST_METHOD(AnotherCacheDevicesWordIsNotEnough)
