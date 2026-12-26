@@ -681,6 +681,11 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
     const auto asked = Encoding::ReadOwnerRequest(owner->request);
     const auto wish = asked && asked->desk == Encoding::OwnerDesk::Identity ? Encoding::ReadIdentityRequest(asked->body)
                                                                             : std::unexpected(Encoding::EncodingFault::Truncated);
+    if (const auto rootKeys = asked && asked->desk == Encoding::OwnerDesk::RootKeys ? Encoding::ReadRootKeyRequest(asked->body)
+                                                                                    : std::unexpected(Encoding::EncodingFault::Truncated))
+    {
+      rootKeyAsks.push_back(*rootKeys);
+    }
     if (devices && wish && std::holds_alternative<Encoding::AskDevices>(*wish))
     {
       const Encoding::OwnerAnswer known{.outcome = PCode::Outcome::Done,

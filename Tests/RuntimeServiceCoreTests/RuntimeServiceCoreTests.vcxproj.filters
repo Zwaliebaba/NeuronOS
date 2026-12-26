@@ -4,6 +4,7 @@
     <ClCompile Include="AppFrameTests.cpp" />
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="AppTests.cpp" />
+    <ClCompile Include="BrokerRootKeysTests.cpp" />
     <ClCompile Include="LargeContentTests.cpp" />
     <ClCompile Include="ReviewHeldTests.cpp" />
     <ClCompile Include="ContentCallTests.cpp" />

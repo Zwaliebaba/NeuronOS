@@ -20,6 +20,7 @@
     <ClCompile Include="Forgetting.cpp" />
     <ClCompile Include="AppWatch.cpp" />
     <ClCompile Include="BlobSeal.cpp" />
+    <ClCompile Include="BrokerRootKeys.cpp" />
     <ClCompile Include="CallBook.cpp" />
     <ClCompile Include="ComingBack.cpp" />
     <ClCompile Include="ContentSeal.cpp" />
@@ -52,6 +53,7 @@
     <ClInclude Include="AppSurvey.h" />
     <ClInclude Include="AppVersions.h" />
     <ClInclude Include="BlobSeal.h" />
+    <ClInclude Include="BrokerRootKeys.h" />
     <ClInclude Include="CallBook.h" />
     <ClInclude Include="CallParts.h" />
     <ClInclude Include="ComingBack.h" />
