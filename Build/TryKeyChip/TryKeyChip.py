@@ -26,7 +26,7 @@ What it answers (ADR-105, and "What it rests on" in ADR-144):
 5. Is a key of the TPM kept as a file, so that a copy put back after the key was deleted works again? This is tried
    with a test key's own file.
 6. Does a program confined as NeuronCore's broker is reach the TPM, and if not, what does Windows refuse it?
-   KeyChipConfined-*.exe beside this file does that, in ten ways from not confined to confined as `Chip` is meant.
+   KeyChipConfined-*.exe beside this file does that, in twelve ways from not confined to confined as `Chip` is meant.
 
 The curve arithmetic below is only here to check the TPM's answers against a second source. It is not constant-time
 and must never be used for a real key.

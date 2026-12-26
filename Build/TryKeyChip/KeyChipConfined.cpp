@@ -1,5 +1,5 @@
 // Tries whether a program confined as NeuronCore's services are (ADR-025) reaches the TPM through Windows's key store, and
-// if not, what stops it. Run by TryKeyChip.py: KeyChipConfined <tpm|software>. It starts itself again in several ways, from
+// if not, what stops it. Run by TryKeyChip.py: KeyChipConfined <tpm|software>. It starts itself again in twelve ways, from
 // not confined at all to confined as `Chip` would be (ADR-146, with the second fence of ADR-147), and each start says what
 // it reached and what Windows refused. A trial for the owner's PC, no part of the product. It ends with 0 if a start in an
 // AppContainer reached the keys.
@@ -673,8 +673,9 @@ int Trial(const std::wstring& _kind, const wchar_t* _provider)
   const std::vector<const wchar_t*> none;
   const std::vector<const wchar_t*> all = {L"lpacCryptoServices", L"registryRead", L"lpacCom"};
   const std::vector<const wchar_t*> two = {L"lpacCryptoServices", L"registryRead"};
-  // From the least confined to the most. The first three are in no AppContainer and show what the next candidate of ADR-146
-  // could still give up. The last is `Chip` as ADR-146 and ADR-147 have it.
+  // From the least confined to the most. The first four are in no AppContainer and show what the next candidate of ADR-146
+  // could still give up. PCPKsp.dll names SHELL32.dll, which doesn't load in a process without what windows are made of
+  // (measured on machines without a TPM), so each kind of confinement is tried with it and without.
   const std::vector<Way> ways = {
     {"1, not confined, to compare", Container::None, none, Profile::Open, false, Token::AsItIs, false},
     {"2, not confined, without what windows are made of", Container::None, none, Profile::Open, true, Token::AsItIs, false},
@@ -689,9 +690,13 @@ int Trial(const std::wstring& _kind, const wchar_t* _provider)
      Profile::Open, false, Token::AsItIs, false},
     {"8, in a less privileged AppContainer, three capabilities, profile open, without what windows are made of",
      Container::LessPrivileged, all, Profile::Open, true, Token::AsItIs, false},
-    {"9, as Chip is meant: less privileged AppContainer, two capabilities, profile's folder open, the second fence",
-     Container::LessPrivileged, two, Profile::FolderOpen, true, Token::Fenced, false},
-    {"10, as the broker is today: less privileged AppContainer, no capability, profile closed, the second fence",
+    {"9, Chip with windows: less privileged AppContainer, two capabilities, profile's folder open, the second fence",
+     Container::LessPrivileged, two, Profile::FolderOpen, false, Token::Fenced, false},
+    {"10, the same, and it may start no process, make no code and load no library from elsewhere", Container::LessPrivileged, two,
+     Profile::FolderOpen, false, Token::Fenced, true},
+    {"11, as Chip is meant in ADR-146: way 9 without what windows are made of", Container::LessPrivileged, two, Profile::FolderOpen,
+     true, Token::Fenced, false},
+    {"12, as the broker is today: less privileged AppContainer, no capability, profile closed, the second fence",
      Container::LessPrivileged, none, Profile::Closed, true, Token::Fenced, false},
   };
   const Way* enough = nullptr;
