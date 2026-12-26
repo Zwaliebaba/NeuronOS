@@ -132,7 +132,9 @@ This is a bounded search and not a proof.
 ## Limits
 
 - **The rules judge a switch only when every event it rests on is held.** A store may have dropped such an event
-  ([ADR-033](ADR-033-frontiers-in-layers.md)), and keeping it is not built.
+  ([ADR-033](ADR-033-frontiers-in-layers.md)). A device's own broker keeps what a root key's event took away
+  ([ADR-148](ADR-148-what-a-switch-brings-back.md)), up to the bounds of its shelf, and offers it again when a switch
+  is taken that rests on it. Beyond those bounds, and on a machine that keeps no shelf, such a switch waits.
 - **The fallback key now switches with a few more keys.** Identity.md accepts that the fallback key and any security
   key that was ever a root key can switch. Under this rule the same holds for every key that a replacement ever
   named which was authorized in its own past, whether or not it came to count. Three kinds of people hold one. You,
