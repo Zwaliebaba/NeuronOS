@@ -58,6 +58,7 @@
     <ClInclude Include="Abroad.h" />
     <ClInclude Include="StoreStandIn.h" />
     <ClInclude Include="UnderLock.h" />
+    <ClInclude Include="UnderSecurityKeyLock.h" />
     <ClInclude Include="ServiceScene.h" />
     <ClInclude Include="Team.h" />
     <ClInclude Include="pch.h" />

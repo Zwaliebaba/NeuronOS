@@ -5,6 +5,7 @@
 // is told to or when nobody is at it. The other machine is played by the test.
 #include "pch.h"
 #include "Tests/BrokerCoreTests/ServiceScene.h"
+#include "Tests/BrokerCoreTests/UnderSecurityKeyLock.h"
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
@@ -853,6 +854,149 @@ public:
     record->device = scene.house.devices[CENTER].name;
     scene.Store().brokerValues[Encoding::KEPT_DEVICE_KEYS] = *Encoding::WriteDeviceLockRecord(*record);
     EndsWith(scene, "keys can't be read");
+  }
+
+  // ---- A lock that a root security key opens (ADR-144, kind 2) ----
+
+  /// A device whose keys are under locks of these security keys alone, started. None of them is plugged in.
+  static void StartUnderSecurityKeys(Scene& _scene, std::vector<KnownSecurityKey*> _keys)
+  {
+    PutUnderSecurityKeys(_scene.Store(), _keys);
+    _scene.machine.Start();
+    Assert::IsTrue(_scene.machine.RunUntil([&_scene] { return _scene.machine.HasSaid("this machine is locked"); }),
+                   L"it did not say that it is locked");
+    const Encoding::LockStateShown state = LockStateOf(_scene);
+    Assert::IsTrue(state.standing == Encoding::LockStanding::Locked &&
+                   state.waysIn == std::vector{Encoding::DeviceLockKind::SecurityKeyAfterPin});
+  }
+
+  static void PlugIn(Scene& _scene, KnownSecurityKey& _key)
+  {
+    _scene.machine.At(0).securityKey = [&_key](std::span<const std::uint8_t> _ask) { return _key.Answer(_ask); };
+  }
+
+  [[nodiscard]] static Encoding::OwnerAnswer AskSecurityKeyToUnlock(Scene& _scene, Bytes _typed = {})
+  {
+    return AskLockDesk(_scene, Unlocking(std::move(_typed), Encoding::DeviceLockKind::SecurityKeyAfterPin));
+  }
+
+  static void RequireStillLockedAfter(Scene& _scene, const Encoding::OwnerAnswer& _answer)
+  {
+    Assert::IsTrue(_answer.outcome == Outcome::Rejected);
+    Assert::AreEqual(static_cast<std::uint32_t>(ServiceDetail::WrongLockSecret), _answer.detail);
+    Assert::IsTrue(LockStateOf(_scene).standing == Encoding::LockStanding::Locked);
+    Assert::IsFalse(_scene.machine.HasSaid("The identity broker is ready. "));
+  }
+
+  TEST_METHOD(ADeviceUnderASecurityKeysLockOpensForWhatThatKeyGives)
+  {
+    Scene scene;
+    KnownSecurityKey key(3);
+    StartUnderSecurityKeys(scene, {&key});
+    const Bytes kept = scene.Store().brokerValues.at(Encoding::KEPT_DEVICE_KEYS);
+
+    // Nobody can be asked: there is no security key, or no screen. Nothing opens.
+    RequireStillLockedAfter(scene, AskSecurityKeyToUnlock(scene));
+    // A text that somebody typed opens no such lock, and neither does the secret everybody knows as a stand-in's.
+    RequireStillLockedAfter(scene, AskLockDesk(scene, Unlocking()));
+    Assert::IsTrue(key.uses.empty());
+
+    PlugIn(scene, key);
+    const Encoding::OwnerAnswer answer = AskSecurityKeyToUnlock(scene);
+    Assert::IsTrue(answer.outcome == Outcome::Done, L"the security key's secret did not open the lock");
+    Assert::IsTrue(std::holds_alternative<Encoding::DeviceUnlocked>(*Encoding::ReadLockResult(answer.body)));
+    Assert::IsTrue(scene.machine.Ask(0, scene.Send()).outcome == Outcome::Done, L"an unlocked device did not serve");
+
+    // It was asked once: for a secret, for unlocking and nothing else, with its PIN, by the one credential the lock
+    // names, and with the salt that is this device's and this lock's.
+    Assert::AreEqual(std::size_t{1}, key.uses.size());
+    const KnownSecurityKey::Use& use = key.uses.front();
+    Assert::IsTrue(use.kind == Encoding::SecurityKeyAskKind::GiveSecret && use.purpose == Crypto::SecurityKeyPurpose::UnlockingSecret);
+    Assert::IsTrue(use.isPinAsked, L"a security key was asked for the secret of a lock without its PIN");
+    Assert::AreEqual(std::size_t{1}, use.namedCount);
+    const Encoding::DeviceKeys keys = scene.house.KeysOf(EDGE);
+    const auto machine = BrokerCore::MachineNameOf(keys.deviceKeys);
+    Assert::IsTrue(use.subject == Encoding::SecurityKeyLockSaltOf(keys.identity, Held(machine), RootKeyOfLock(0), SaltOfLock(0)));
+
+    // The lock is open in the broker's memory alone, and it locks again as any device that a person unlocked.
+    Assert::IsTrue(scene.Store().brokerValues.at(Encoding::KEPT_DEVICE_KEYS) == kept);
+    const Encoding::LockStateShown state = LockStateOf(scene);
+    Assert::IsTrue(state.standing == Encoding::LockStanding::Unlocked &&
+                   state.waysIn == std::vector{Encoding::DeviceLockKind::SecurityKeyAfterPin});
+    // Unlocked, the security key is asked nothing more for it.
+    Assert::IsTrue(std::holds_alternative<Encoding::LockStateShown>(*Encoding::ReadLockResult(AskSecurityKeyToUnlock(scene).body)));
+    Assert::AreEqual(std::size_t{1}, key.uses.size());
+    Assert::IsTrue(ResultOf<Encoding::SeatTold>(TellSeat(scene, Encoding::SeatState::Taken)).isKept);
+    scene.machine.At(0).runtimeAsked.emplace_back(
+      RuntimeAsked{.request = Encoding::TellSeat{.seat = Encoding::SeatState::Left}, .timeLeftNanoseconds = 20 * SECOND});
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(0).exitStatus.has_value(); }), L"it did not end");
+    Assert::AreEqual(BrokerCore::EXIT_LOCKED, Held(scene.machine.At(0).exitStatus));
+  }
+
+  TEST_METHOD(EitherRootKeysSecurityKeyOpensADeviceThatHasALockForBoth)
+  {
+    for (const std::size_t pluggedIn : {std::size_t{0}, std::size_t{1}})
+    {
+      Scene scene;
+      KnownSecurityKey first(3);
+      KnownSecurityKey second(4);
+      StartUnderSecurityKeys(scene, {&first, &second});
+      KnownSecurityKey& key = pluggedIn == 0 ? first : second;
+      PlugIn(scene, key);
+      const Encoding::OwnerAnswer answer = AskSecurityKeyToUnlock(scene);
+      Assert::IsTrue(answer.outcome == Outcome::Done, L"the security key of one of two root keys did not open the lock");
+      Assert::IsTrue(scene.machine.Ask(0, scene.Send()).outcome == Outcome::Done);
+      // Each lock is asked for by itself, in the record's order, until one opens: the second key refuses the first's.
+      Assert::AreEqual(pluggedIn + 1, key.uses.size());
+      Assert::IsTrue(std::ranges::all_of(key.uses, [](const KnownSecurityKey::Use& _use)
+                                         { return _use.isPinAsked && _use.purpose == Crypto::SecurityKeyPurpose::UnlockingSecret; }));
+    }
+  }
+
+  TEST_METHOD(ASecurityKeyThatIsNotTheLocksOpensNothing)
+  {
+    Scene scene;
+    KnownSecurityKey key(3);
+    StartUnderSecurityKeys(scene, {&key});
+
+    // Another security key that claims the lock's credential: what it signs does not hold under the public key that
+    // the lock names, so its secret, which here would even be the right one, is never tried.
+    KnownSecurityKey other(5);
+    other.credentials = key.credentials;
+    PlugIn(scene, other);
+    RequireStillLockedAfter(scene, AskSecurityKeyToUnlock(scene));
+    Assert::AreEqual(std::size_t{1}, other.uses.size());
+
+    // The lock's own key whose secret is another: it answered this very question, and the lock stays shut.
+    scene.machine.At(0).securityKey = [&key](std::span<const std::uint8_t> _ask)
+    {
+      Bytes said = key.Answer(_ask);
+      auto answer = Encoding::ReadSecurityKeyAnswer(said);
+      Assert::IsTrue(answer.has_value() && !Held(answer).secret.empty());
+      Bytes secret(Held(answer).secret.begin(), Held(answer).secret.end());
+      secret[0] ^= 1u;
+      Held(answer).secret = secret;
+      Assert::IsTrue(Encoding::WriteSecurityKeyAnswer(Held(answer), std::span(said).first<Encoding::SECURITY_KEY_ANSWER_BYTES>()));
+      return said;
+    };
+    RequireStillLockedAfter(scene, AskSecurityKeyToUnlock(scene));
+
+    // Nobody touches it, and whoever asked waits no longer: the question is given up, so that no lock opens for nobody.
+    PlugIn(scene, key);
+    scene.machine.At(0).isNobodyTouching = true;
+    RuntimeAsked& asked = scene.machine.At(0).runtimeAsked.emplace_back(
+      RuntimeAsked{.request = Encoding::OwnerAsks{*Encoding::WriteOwnerRequest(
+                     {.desk = Encoding::OwnerDesk::Lock,
+                      .body = *Encoding::WriteLockRequest(Unlocking({}, Encoding::DeviceLockKind::SecurityKeyAfterPin))})},
+                   .timeLeftNanoseconds = 20 * SECOND});
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(0).openAskCount == 1; }), L"no security key was asked");
+    Assert::IsTrue(scene.machine.RunUntil([&asked] { return asked.end.index() != 0; }), L"the call did not end");
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(0).openAskCount == 0; }),
+                   L"the security key was still asked for somebody who waits no longer");
+    scene.machine.At(0).isNobodyTouching = false;
+    scene.machine.Wait(SECOND);
+    Assert::IsTrue(LockStateOf(scene).standing == Encoding::LockStanding::Locked, L"it opened for nobody");
+    Assert::IsTrue(AskSecurityKeyToUnlock(scene).outcome == Outcome::Done, L"after all that the right key did not open it");
   }
 };
 

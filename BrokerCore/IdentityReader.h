@@ -72,6 +72,9 @@ public:
   [[nodiscard]] std::optional<Encoding::StandingKeys> TakeStandingKeys() noexcept;
   /// Then: the kinds of the lock's ways in.
   [[nodiscard]] std::vector<Encoding::DeviceLockKind> LockedWaysIn() const noexcept;
+  /// Then: the lock record that waits for a secret, which says what each way in needs to be asked. It holds nothing
+  /// secret. None where the reader is not locked.
+  [[nodiscard]] const Encoding::DeviceLockRecord* LockedRecord() const noexcept;
   /// Then: tries the secret of one way in. Where it opens, the identity is read from the store again, with its keys,
   /// and that ends in another call of what the reader was given. An identity it gave before is no longer used then.
   /// False where it does not open, and nothing has changed.

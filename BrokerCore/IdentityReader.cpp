@@ -171,6 +171,11 @@ bool IdentityReader::Unlock(Encoding::DeviceLockKind _kind,
   return true;
 }
 
+const Encoding::DeviceLockRecord* IdentityReader::LockedRecord() const noexcept
+{
+  return m_shut ? &m_shut->record : nullptr;
+}
+
 std::optional<Encoding::StandingKeys> IdentityReader::TakeStandingKeys() noexcept
 {
   return std::exchange(m_standing, std::nullopt);

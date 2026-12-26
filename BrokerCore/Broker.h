@@ -158,9 +158,20 @@ private:
   void TakeLockedCall(Neighbor& _neighbor, Ipc::CallArrived&& _call) noexcept;
   /// Serves what the person asks at the desk where the device is unlocked (ADR-144), which is served in every state.
   /// False, and nothing was answered, where the request is for another desk.
-  [[nodiscard]] bool ServeLockDesk(Ipc::IncomingCallId _call, std::span<const std::uint8_t> _ownerRequest) noexcept;
+  [[nodiscard]] bool ServeLockDesk(Ipc::IncomingCallId _call, std::span<const std::uint8_t> _ownerRequest,
+                                   std::uint64_t _deadlineNanoseconds) noexcept;
   /// Tries a way in against the lock that is shut. True when it opened, and the reader then reads on.
   [[nodiscard]] bool OpenLock(const Encoding::AskUnlock& _asked) noexcept;
+  /// What follows a lock that opened: what the device did while it was locked ends, and it counts as unlocked by a
+  /// person from here on.
+  void OnLockOpened() noexcept;
+  /// Asks a security key for the secret of a lock of kind 2, one lock after another until one opens (ADR-144). The
+  /// call is answered when that has ended, and the question is given up when the call's deadline passes first. False,
+  /// and nothing was asked, where the lock has no such way in.
+  [[nodiscard]] bool BeginSecurityKeyUnlock(Ipc::IncomingCallId _call, std::uint64_t _deadlineNanoseconds) noexcept;
+  void AskSecurityKeyForNextLock() noexcept;
+  void OnSecurityKeyForLock(SecurityKeyResult&& _result) noexcept;
+  void EndSecurityKeyUnlock(bool _isOpen) noexcept;
   /// A key event with its signatures, handed in at a locked device that reads its log. False when it is not that.
   [[nodiscard]] bool ServeLockedIdentityDesk(Ipc::IncomingCallId _call, std::span<const std::uint8_t> _ownerRequest) noexcept;
   void AnswerOwner(Ipc::IncomingCallId _call, const Encoding::OwnerAnswer& _answer) noexcept;
@@ -196,6 +207,16 @@ private:
   // Locked (ADR-144): the machine's keys are under a lock that waits for a secret. The broker has no key. It signs
   // nothing, reads nothing a session brings, and answers the desk that unlocks it alone.
   bool m_isLocked = false;
+  /// A person asked to unlock with a security key, and the key is being asked. Its locks of kind 2 are tried in the
+  /// record's order, each with a question of its own, because each is asked with its own salt.
+  struct SecurityKeyUnlock
+  {
+    Ipc::IncomingCallId call{};
+    std::uint64_t deadlineNanoseconds = 0; // of the call: nothing is asked for somebody who waits no longer
+    std::vector<Encoding::DeviceLock> locks;
+    std::size_t next = 0;
+  };
+  std::optional<SecurityKeyUnlock> m_securityKeyUnlock;
   bool m_wasUnlocked = false;                                // a person opened the lock since this start: such a device gets a standing key
   std::uint64_t m_nextStandingKeyNanoseconds = 0;            // when it makes the next one
   std::uint64_t m_lockAtNanoseconds = 0;                     // when it locks, unless it is told before that somebody is at it

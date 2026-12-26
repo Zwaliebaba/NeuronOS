@@ -704,7 +704,7 @@ void Broker::RefuseWithoutIdentity(Neighbor& _neighbor, Ipc::CallArrived& _call)
         }
         Answer(*m_runtime, call, answer);
       };
-      if (ServeLockDesk(_call.call, asked->request))
+      if (ServeLockDesk(_call.call, asked->request, _call.deadlineNanoseconds))
       {
         // It may have held the secret of a way in, which is wiped wherever it was asked (AGENTS.md R15).
         Crypto::SecureWipe(asked->request.data(), asked->request.size());
@@ -756,8 +756,8 @@ void Broker::TakeLockedCall(Neighbor& _neighbor, Ipc::CallArrived&& _call) noexc
     const auto* asked = request ? std::get_if<Encoding::OwnerAsks>(&*request) : nullptr;
     // Beside its own desk, a locked device that reads its log takes an event that a root key signed (ADR-144): a
     // lift, which is what lets a suspended device work again, needs no key of the device to be checked.
-    const bool isServed =
-      asked != nullptr && (ServeLockDesk(_call.call, asked->request) || ServeLockedIdentityDesk(_call.call, asked->request));
+    const bool isServed = asked != nullptr && (ServeLockDesk(_call.call, asked->request, _call.deadlineNanoseconds) ||
+                                               ServeLockedIdentityDesk(_call.call, asked->request));
     // The request may have held the secret of a way in (AGENTS.md R15).
     if (auto* owner = request ? std::get_if<Encoding::OwnerAsks>(&*request) : nullptr)
     {
@@ -814,7 +814,136 @@ bool Broker::OpenLock(const Encoding::AskUnlock& _asked) noexcept
   return isOpen;
 }
 
-bool Broker::ServeLockDesk(Ipc::IncomingCallId _call, std::span<const std::uint8_t> _ownerRequest) noexcept
+void Broker::OnLockOpened() noexcept
+{
+  // The reader reads the identity with its keys, and what came meanwhile waits for it as at any start. What the
+  // device did while it was locked ends here: its sessions as a locked one, and whatever waited in them.
+  // The object stays until the broker ends: the store may still answer what it asked, and it gets no turn any more.
+  m_endedLockedService = std::move(m_lockedService);
+  if (m_endedLockedService)
+  {
+    m_endedLockedService->standing.secrets.clear(); // wiped: nothing of it signs any more
+    // It gets no turn from here on. What waited for one is told so, and it judges and states nothing more.
+    m_endedLockedService->parts.hasEnded = true;
+    m_endedLockedService->committer.End();
+  }
+  m_isLocked = false;
+  m_wasUnlocked = true;
+  m_lockAtNanoseconds = m_port.MonotonicNanoseconds() + SEAT_IDLE_NANOSECONDS;
+}
+
+bool Broker::BeginSecurityKeyUnlock(Ipc::IncomingCallId _call, std::uint64_t _deadlineNanoseconds) noexcept
+{
+  const Encoding::DeviceLockRecord* record = m_reader->LockedRecord();
+  if (record == nullptr)
+  {
+    return false;
+  }
+  SecurityKeyUnlock unlock{.call = _call, .deadlineNanoseconds = _deadlineNanoseconds, .locks = {}, .next = 0};
+  std::ranges::copy_if(record->locks, std::back_inserter(unlock.locks),
+                       [](const Encoding::DeviceLock& _lock) { return _lock.kind == Encoding::DeviceLockKind::SecurityKeyAfterPin; });
+  if (unlock.locks.empty())
+  {
+    return false;
+  }
+  m_securityKeyUnlock = std::move(unlock);
+  AskSecurityKeyForNextLock();
+  return true;
+}
+
+void Broker::AskSecurityKeyForNextLock() noexcept
+{
+  const Encoding::DeviceLockRecord* record = m_reader->LockedRecord();
+  while (record != nullptr && m_securityKeyUnlock && m_securityKeyUnlock->next < m_securityKeyUnlock->locks.size())
+  {
+    const Encoding::DeviceLock& lock = m_securityKeyUnlock->locks[m_securityKeyUnlock->next++];
+    const auto detail = Encoding::ReadSecurityKeyLockDetail(lock.detail);
+    // The secret is this device's and this lock's (Encoding/DeviceLock.h), and the bytes that are new for each question
+    // keep an answer to an older one from being taken for this one's.
+    SecurityKeyQuestion question{.kind = Encoding::SecurityKeyAskKind::GiveSecret,
+                                 .purpose = Crypto::SecurityKeyPurpose::UnlockingSecret,
+                                 .isPinRequired = true,
+                                 .subject = {},
+                                 .fresh = {},
+                                 .credentials = {}};
+    if (!detail || !m_port.FillRandom(question.fresh))
+    {
+      continue;
+    }
+    question.subject = Encoding::SecurityKeyLockSaltOf(record->identity, record->machine, detail->rootKey, lock.salt);
+    SecurityKeyCredential credential{.id = detail->credentialId, .publicKey = {}};
+    std::ranges::copy(detail->publicKey, credential.publicKey.begin());
+    question.credentials.push_back(std::move(credential));
+    if (m_securityKeys->Ask(std::move(question), [this](SecurityKeyResult&& _result) { OnSecurityKeyForLock(std::move(_result)); }))
+    {
+      return;
+    }
+    break; // it takes no question now
+  }
+  EndSecurityKeyUnlock(false);
+}
+
+void Broker::OnSecurityKeyForLock(SecurityKeyResult&& _result) noexcept
+{
+  if (!m_securityKeyUnlock)
+  {
+    return;
+  }
+  if (_result)
+  {
+    // The answer was checked against the credential that the lock names (BrokerCore/SecurityKeyQuestion.h). Whether the
+    // secret is right, only the lock says.
+    if (auto* given = std::get_if<SecretOfSecurityKey>(&*_result);
+        given != nullptr && m_isLocked && m_reader->Unlock(Encoding::DeviceLockKind::SecurityKeyAfterPin, given->secret.View()))
+    {
+      EndSecurityKeyUnlock(true);
+      return;
+    }
+    AskSecurityKeyForNextLock();
+    return;
+  }
+  switch (_result.error())
+  {
+  case SecurityKeyFault::GivenUp:  // the person closed Windows's window: no second one opens by itself
+  case SecurityKeyFault::NoScreen: // and where no question can be asked at all, the next would fare the same
+  case SecurityKeyFault::TooSoon:
+  case SecurityKeyFault::NotAsked:
+  case SecurityKeyFault::WindowsTooOld:
+    EndSecurityKeyUnlock(false);
+    return;
+  case SecurityKeyFault::AlreadyHeld:
+  case SecurityKeyFault::NotASecurityKey:
+  case SecurityKeyFault::Refused: // this security key has not the credential of this lock: it may be the other root key's
+  case SecurityKeyFault::NotAnAnswer:
+  case SecurityKeyFault::KeyFull:
+    break;
+  }
+  AskSecurityKeyForNextLock();
+}
+
+void Broker::EndSecurityKeyUnlock(bool _isOpen) noexcept
+{
+  if (!m_securityKeyUnlock)
+  {
+    return;
+  }
+  const Ipc::IncomingCallId call = m_securityKeyUnlock->call;
+  m_securityKeyUnlock.reset();
+  Encoding::OwnerAnswer answer{
+    .outcome = PCode::Outcome::Rejected, .detail = DetailOf(Encoding::ServiceDetail::WrongLockSecret), .body = {}};
+  if (_isOpen)
+  {
+    OnLockOpened();
+    if (auto body = Encoding::WriteLockResult(Encoding::DeviceUnlocked{}))
+    {
+      answer = {.outcome = PCode::Outcome::Done, .detail = 0, .body = std::move(*body)};
+    }
+  }
+  AnswerOwner(call, answer);
+}
+
+bool Broker::ServeLockDesk(Ipc::IncomingCallId _call, std::span<const std::uint8_t> _ownerRequest,
+                           std::uint64_t _deadlineNanoseconds) noexcept
 {
   auto owner = Encoding::ReadOwnerRequest(_ownerRequest);
   if (!owner || owner->desk != Encoding::OwnerDesk::Lock)
@@ -836,22 +965,27 @@ bool Broker::ServeLockDesk(Ipc::IncomingCallId _call, std::span<const std::uint8
       // Nothing is tried against a lock that is open, so nobody learns from an unlocked device whether a secret fits.
       result = LockState();
     }
+    else if (unlock->kind == Encoding::DeviceLockKind::SecurityKeyAfterPin)
+    {
+      // Nothing that was typed opens such a lock: its PIN is the security key's, and Windows asks for it.
+      Crypto::SecureWipe(unlock->typed.data(), unlock->typed.size());
+      if (m_securityKeyUnlock)
+      {
+        // A security key is being asked already. Nothing more is tried, and this says how the lock stands.
+        result = LockState();
+      }
+      else if (BeginSecurityKeyUnlock(_call, _deadlineNanoseconds))
+      {
+        return true; // answered when the security key has, or when nobody answered for it
+      }
+      else
+      {
+        answer.detail = DetailOf(Encoding::ServiceDetail::WrongLockSecret);
+      }
+    }
     else if (OpenLock(*unlock))
     {
-      // The reader reads the identity with its keys, and what came meanwhile waits for it as at any start. What the
-      // device did while it was locked ends here: its sessions as a locked one, and whatever waited in them.
-      // The object stays until the broker ends: the store may still answer what it asked, and it gets no turn any more.
-      m_endedLockedService = std::move(m_lockedService);
-      if (m_endedLockedService)
-      {
-        m_endedLockedService->standing.secrets.clear(); // wiped: nothing of it signs any more
-        // It gets no turn from here on. What waited for one is told so, and it judges and states nothing more.
-        m_endedLockedService->parts.hasEnded = true;
-        m_endedLockedService->committer.End();
-      }
-      m_isLocked = false;
-      m_wasUnlocked = true;
-      m_lockAtNanoseconds = m_port.MonotonicNanoseconds() + SEAT_IDLE_NANOSECONDS;
+      OnLockOpened();
       result = Encoding::DeviceUnlocked{};
     }
     else
@@ -929,6 +1063,13 @@ Platform::NextTurn Broker::EndTurn() noexcept
   }
   TakeCalls();
   m_securityKeys->Turn();
+  if (m_securityKeyUnlock && m_port.MonotonicNanoseconds() >= m_securityKeyUnlock->deadlineNanoseconds)
+  {
+    // Whoever asked waits no longer. A lock that opened now would open for nobody, and Windows's window would stay up
+    // for a question that has no asker: the question is given up, which ends the unlocking through its result.
+    m_securityKeyUnlock->next = m_securityKeyUnlock->locks.size();
+    m_securityKeys->GiveUp();
+  }
   if (m_joining)
   {
     if (m_joining->sessions.NextWakeNanoseconds() <= m_port.MonotonicNanoseconds())
@@ -1176,7 +1317,7 @@ void Broker::TakeRuntimeCall(Ipc::CallArrived&& _call) noexcept
   }
   else if (auto* asked = std::get_if<Encoding::OwnerAsks>(&*request))
   {
-    if (ServeLockDesk(_call.call, asked->request))
+    if (ServeLockDesk(_call.call, asked->request, _call.deadlineNanoseconds))
     {
       // It may have held the secret of a way in, which is wiped wherever it was asked (AGENTS.md R15).
       Crypto::SecureWipe(asked->request.data(), asked->request.size());
@@ -1334,6 +1475,10 @@ std::uint64_t Broker::NextWakeNanoseconds() noexcept
     next = std::min(next, neighbor->IsDue() ? 0 : neighbor->NextDeadlineNanoseconds());
   }
   next = std::min(next, m_securityKeys->NextWakeNanoseconds());
+  if (m_securityKeyUnlock)
+  {
+    next = std::min(next, m_securityKeyUnlock->deadlineNanoseconds);
+  }
   if (m_service)
   {
     const bool isDue = m_service->committer.IsDue() || m_service->view.IsDue();
