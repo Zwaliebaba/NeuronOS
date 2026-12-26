@@ -42,8 +42,10 @@ struct QuestionText
 };
 
 /// A key event that a root key is to sign. Nothing when the bytes are none, or of a kind that is not asked for here.
+/// `_resting` is what rests on the root key that the event replaces: without it, that is not asked about.
 [[nodiscard]] std::optional<QuestionText> TextOfKeyEvent(std::span<const std::uint8_t> _event, const Crypto::Hash256& _rootKey,
-                                                         const ShownWorkspace& _workspace) noexcept;
+                                                         const ShownWorkspace& _workspace,
+                                                         const Encoding::WhatRestsOn* _resting = nullptr) noexcept;
 /// Opening the recovery key with that root key, and locking it for one. Neither signs anything, and both take the key.
 [[nodiscard]] QuestionText TextOfOpeningRecoveryKey(const Crypto::Hash256& _rootKey) noexcept;
 [[nodiscard]] QuestionText TextOfLockingRecoveryKey(const Crypto::Hash256& _rootKey, const ShownWorkspace& _workspace) noexcept;

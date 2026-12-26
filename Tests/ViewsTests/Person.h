@@ -4,7 +4,9 @@
 #include "CppUnitTest.h"
 #include "Crypto/Hash256.h"
 #include "Drawing/DrawList.h"
+#include "Encoding/Effect.h"
 #include "Encoding/RuntimeScreenCalls.h"
+#include "Encoding/TaskRequests.h"
 #include "Platform/Input.h"
 #include "Views/ShownWorkspace.h"
 
@@ -145,6 +147,34 @@ template <class Optional> [[nodiscard]] auto& Held(Optional&& _optional)
   fence.decidedBy = Named(2);
   workspace.tasks = {trip, fence};
   return workspace;
+}
+
+/// The trip not sensitive, one object of it at the node and one that may be there, and money for the second one.
+[[nodiscard]] inline Encoding::WhatRestsOn RestingOnAKey()
+{
+  Encoding::WhatRestsOn resting;
+  resting.approvals = {
+    {.approval = Named(100), .task = Named(10), .body = Encoding::MarkNotSensitive{}},
+    {.approval = Named(101),
+     .task = Named(10),
+     .body =
+       Encoding::AllowHosting{.host = Named(3), .objects = {Named(20), Named(21)}, .expiresAtNanoseconds = 1'800'000'000'000'000'000}},
+    {.approval = Named(102),
+     .task = Named(10),
+     .body = Encoding::AllowSpending{.who = {.kind = Encoding::PrincipalKind::ActiveObject, .name = Named(21)},
+                                     .kind = static_cast<std::uint8_t>(Encoding::EffectKind::Payment),
+                                     .destination = Named(103),
+                                     .costMicrocentsMax = 2'000'001,
+                                     .expiresAtNanoseconds = 1'800'000'000'000'000'000}}};
+  resting.approvalCount = 3;
+  resting.hostings = {{.decision = Named(104),
+                       .task = Named(10),
+                       .object = Named(20),
+                       .host = Named(3),
+                       .approval = Named(101),
+                       .expiresAtNanoseconds = 1'800'000'000'000'000'000}};
+  resting.hostingCount = 1;
+  return resting;
 }
 
 } // namespace Neuron::ViewsTests

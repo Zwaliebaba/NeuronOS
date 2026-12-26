@@ -85,6 +85,7 @@ private:
   void Host(const std::shared_ptr<Asked>& _asked, const Encoding::HostObject& _hosted) noexcept;
   void Stop(const std::shared_ptr<Asked>& _asked, const Encoding::StopHosting& _stopped) noexcept;
   void Tell(const std::shared_ptr<Asked>& _asked, const Encoding::AskTasks& _tasks) noexcept;
+  void TellWhatRestsOn(const std::shared_ptr<Asked>& _asked, const Encoding::AskWhatRestsOn& _key) noexcept;
   void Mark(const std::shared_ptr<Asked>& _asked, const Encoding::MarkSensitive& _marked) noexcept;
   void Delegate(const std::shared_ptr<Asked>& _asked, Encoding::DelegateToAgent&& _delegated) noexcept;
   void StopAgent(const std::shared_ptr<Asked>& _asked, const Encoding::StopAgent& _stopped) noexcept;
