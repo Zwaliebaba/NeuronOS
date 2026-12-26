@@ -21,7 +21,6 @@
 #include <fstream>
 #include <map>
 #include <memory>
-#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -525,112 +524,7 @@ public:
     Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, RegDeleteKeyW(HKEY_CURRENT_USER, open.c_str()));
   }
 
-  /// Once, for ADR-147: which folders and files of the system's drive a confined process could write to. It is written down
-  /// and not asserted, but for a folder that is opened here on purpose.
-  PROBE_TEST_METHOD(WhereOnTheDriveAConfinedProcessMayWrite)
-  {
-    constexpr std::uint64_t FOLDERS_MILLISECONDS_MAX = 300'000;
-    constexpr std::uint64_t FILES_MILLISECONDS_MAX = 420'000;
-    const std::filesystem::path open = InstallationFolder() / std::format(L"Open{}", GetCurrentProcessId());
-    PSECURITY_DESCRIPTOR everybody = nullptr;
-    Assert::IsTrue(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;FA;;;WD)(A;;FA;;;AC)(A;;FA;;;S-1-15-2-2)S:(ML;;NW;;;LW)",
-                                                                        SDDL_REVISION_1, &everybody, nullptr) != FALSE);
-    SECURITY_ATTRIBUTES attributes{.nLength = sizeof(attributes), .lpSecurityDescriptor = everybody, .bInheritHandle = FALSE};
-    const BOOL isMade = CreateDirectoryW(open.c_str(), &attributes);
-    LocalFree(everybody);
-    Assert::IsTrue(isMade != FALSE);
-
-    auto port = OpenLauncher();
-    const auto pair = CreatePair(*port);
-    const std::array handed{pair.second};
-    const auto process = StartProbe(*port, "echo\nhello", handed);
-    Heard heard;
-    WaitUntil(*port, heard, [&] { return !heard.messages[pair.first].empty(); });
-    RegistryReach reach(L"PortProbe.exe");
-    std::array<wchar_t, MAX_PATH> windows{};
-    Assert::IsTrue(GetWindowsDirectoryW(windows.data(), static_cast<UINT>(windows.size())) != 0);
-    const std::wstring root = L"\\\\?\\" + std::wstring(windows.data(), 2);
-    bool isOpenOneFound = false;
-    for (const bool ofFiles : {false, true})
-    {
-      const std::uint64_t until = GetTickCount64() + (ofFiles ? FILES_MILLISECONDS_MAX : FOLDERS_MILLISECONDS_MAX);
-      std::size_t count = 0;
-      std::size_t unread = 0;
-      std::size_t found = 0;
-      std::size_t unlisted = 0;
-      std::vector<std::wstring> toVisit{root};
-      while (!toVisit.empty() && GetTickCount64() <= until)
-      {
-        const std::wstring folder = std::move(toVisit.back());
-        toVisit.pop_back();
-        const auto look = [&](const std::wstring& _path)
-        {
-          ++count;
-          const auto rights = RightsOn(reach, _path);
-          unread += rights ? 0u : 1u;
-          if (!rights || (*rights & (FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES | FILE_DELETE_CHILD |
-                                     DELETE | WRITE_DAC | WRITE_OWNER)) == 0)
-            return;
-          isOpenOneFound = isOpenOneFound || _path.ends_with(open.filename().wstring());
-          if (++found <= 200)
-            Logger::WriteMessage(std::format(L"  on the drive: {} {:#x}\n", _path, *rights).c_str());
-        };
-        if (!ofFiles)
-          look(folder == root ? root + L"\\" : folder);
-        WIN32_FIND_DATAW entry{};
-        const HANDLE listing =
-          FindFirstFileExW((folder + L"\\*").c_str(), FindExInfoBasic, &entry, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
-        if (listing == INVALID_HANDLE_VALUE)
-        {
-          ++unlisted;
-          continue;
-        }
-        do
-        {
-          const std::wstring_view name = entry.cFileName;
-          const bool isFolder = (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-          if (name == L"." || name == L".." || (isFolder && (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0))
-            continue;
-          if (isFolder)
-            toVisit.push_back(folder + L"\\" + entry.cFileName);
-          else if (ofFiles)
-            look(folder + L"\\" + entry.cFileName);
-        } while (FindNextFileW(listing, &entry) != FALSE);
-        FindClose(listing);
-      }
-      Logger::WriteMessage(std::format("On the drive: {} {}, {} found, {} unread, {} not listed, {}\n", count,
-                                       ofFiles ? "files" : "folders", found, unread, unlisted,
-                                       toVisit.empty() ? "all of them" : "cut short")
-                             .c_str());
-    }
-    port->CloseChannel(pair.first);
-    WaitUntil(*port, heard, [&] { return heard.ended.contains(process); });
-    Assert::IsTrue(RemoveDirectoryW(open.c_str()) != FALSE);
-    Assert::IsTrue(isOpenOneFound, L"the folder that admits it is found");
-  }
-
 private:
-  static std::optional<ACCESS_MASK> RightsOn(RegistryReach& _reach, const std::wstring& _path)
-  {
-    constexpr SECURITY_INFORMATION ALL =
-      OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION;
-    std::vector<std::uint8_t> descriptor(2'048);
-    DWORD size = 0;
-    if (GetFileSecurityW(_path.c_str(), ALL, descriptor.data(), static_cast<DWORD>(descriptor.size()), &size) == FALSE)
-    {
-      if (GetLastError() != ERROR_INSUFFICIENT_BUFFER)
-        return std::nullopt;
-      descriptor.resize(size);
-      if (GetFileSecurityW(_path.c_str(), ALL, descriptor.data(), static_cast<DWORD>(descriptor.size()), &size) == FALSE)
-        return std::nullopt;
-    }
-    descriptor.resize(GetSecurityDescriptorLength(descriptor.data()));
-    return _reach.Granted(std::move(descriptor), {.GenericRead = FILE_GENERIC_READ,
-                                                  .GenericWrite = FILE_GENERIC_WRITE,
-                                                  .GenericExecute = FILE_GENERIC_EXECUTE,
-                                                  .GenericAll = FILE_ALL_ACCESS});
-  }
-
   /// Has the probe try the keys that the suite can't read, and the open one among them, which it has to report.
   static void ExpectNoneOpen(Platform::Port& _port, std::vector<std::wstring> _keys, const std::wstring& _openKey, bool _network)
   {

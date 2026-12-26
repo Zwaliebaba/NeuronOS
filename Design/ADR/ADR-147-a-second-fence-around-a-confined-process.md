@@ -70,8 +70,15 @@ an AppContainer leaves them. The port's gives them up, which came after the revi
   `SYSTEM` of the machine. Each key's list was held against the token with Windows's own `AccessCheck`: 557,822 keys on
   x64, of which the suite couldn't read 726, and 525,607 on ARM64, of which 425. With the token as it was, the same walk
   found the key, its 32-bit twin, and the one that the suite had opened on purpose.
-- **The walk that stays in `PlatformTests` goes further.** It takes the machine's whole part, fails if it runs out of time,
-  and has the probe itself try each key that the suite can't read. What lies below a key that can't be listed stays unseen.
+- **The walk that stays in `PlatformTests` goes further, and found nothing either.** It ran behind the port itself at commit
+  fafd14f, and took the machine's whole part too: 558,318 keys on x64 and 525,960 on ARM64. It fails if it runs out of
+  time. The probe tried each key that the suite couldn't read, 780 and 450 of them, and none opened for a change. What
+  lies below a key that can't be listed stays unseen.
+- **Nor was there anything on the system's drive.** A test that ran once, at the same commit, held the list of every folder
+  and file on `C:` against the token: 215,162 folders and 1,234,535 files on x64, and 136,456 and 813,039 on ARM64. It
+  found the one folder that it had opened itself. On x64 it couldn't read the lists of 17 folders and 14 files, nor list
+  18 folders; on ARM64 that was 19, 39 and 20. What it would have found without the fence was not measured. It left the
+  tree because it takes five to six minutes.
 
 Windows holds services of type `SERVICE_SID_TYPE_RESTRICTED` in much the same way: to the service's own name, *Everyone*,
 the logon, and one more name for this purpose
@@ -95,6 +102,8 @@ needed to start a process with a narrowed copy of one's own token
 - **Pipes, named objects and devices** that Windows opens to everybody. Nobody looked for one that a confined process
   can still write to.
 - **The registry of accounts that are not signed in**, which Windows hasn't loaded.
+- **Folders and files on another PC.** Only the runners' were looked at, and only drive `C:`. The programs that a person
+  installs bring their own.
 - **An account that really is an ordinary one.** The trial only imitated one. The owner's two machines have to show it,
   as P62 asks.
 - **The key store for `Chip`**, which isn't built. ADR-146's trials ran without this fence, so they have to be repeated

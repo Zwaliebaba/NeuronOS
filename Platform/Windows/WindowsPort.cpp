@@ -520,9 +520,10 @@ bool SetStoreAccess(std::wstring& _directory, PSID _container, bool _isGranted)
     isAnyPresent = isAnyPresent || isContainers;
     // Only an entry like the port's own counts: another may allow less, or not reach the files below.
     constexpr BYTE FOR_ALL_BELOW = CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE;
+    constexpr BYTE NOT_LIKE_IT = INHERITED_ACE | INHERIT_ONLY_ACE | NO_PROPAGATE_INHERIT_ACE;
     const BYTE flags = static_cast<const ACE_HEADER*>(entry)->AceFlags;
     if ((static_cast<const ACCESS_ALLOWED_ACE*>(entry)->Mask & STORE_ACCESS) != STORE_ACCESS || (flags & FOR_ALL_BELOW) != FOR_ALL_BELOW ||
-        (flags & (INHERITED_ACE | INHERIT_ONLY_ACE | NO_PROPAGATE_INHERIT_ACE)) != 0)
+        (flags & NOT_LIKE_IT) != 0)
       continue;
     isPresent = isPresent || isContainers;
     isAccountPresent = isAccountPresent || (account != nullptr && EqualSid(named, account) != FALSE);
