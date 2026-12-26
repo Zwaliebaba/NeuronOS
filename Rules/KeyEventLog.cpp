@@ -85,6 +85,8 @@ struct RootState
   std::array<Crypto::Hash256, 2> keys{};
   std::array<std::size_t, 2> keySources{NO_EVENT, NO_EVENT};
   Crypto::Hash256 fallbackCommitment{};
+  // The event that committed to the fallback key: the inception, or the last switch that counts.
+  std::size_t commitmentSource = NO_EVENT;
   // Every key that is or was a root key.
   std::vector<Crypto::Hash256> everKeys;
 };
@@ -120,6 +122,7 @@ struct RootState
       state.keys = event.rootKeys;
       state.keySources = {index, index};
       state.fallbackCommitment = event.fallbackCommitment;
+      state.commitmentSource = index;
       state.everKeys.push_back(event.rootKeys[0]);
       state.everKeys.push_back(event.rootKeys[1]);
     }
@@ -371,7 +374,11 @@ struct RootState
     return true;
   }
   case KeyEventKind::Switch:
-    // The fallback key that was committed to, and a root key of the past the switch names.
+    // The fallback key that was committed to, and a root key of the past the switch rests on. From here on the switch
+    // stands on the fallback key alone: its authority comes from the event that committed to that key, and not from
+    // the event that made the signing key a root key. So what voids that event later does not reach the switch
+    // (ADR-149): whoever signs such an event has no fallback key.
+    _outSource = roots.commitmentSource;
     return event.fallbackKey == roots.fallbackCommitment && event.rootKeys[0] != event.rootKeys[1];
   case KeyEventKind::Inception:
   case KeyEventKind::Suspend:
