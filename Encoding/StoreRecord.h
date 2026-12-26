@@ -61,6 +61,9 @@ inline constexpr std::size_t KEPT_SIGNATURES_MAX = 4096;
 /// How many intents, and how many kept values, one entry forgets.
 inline constexpr std::size_t FORGOTTEN_NAMES_MAX = 4096;
 
+/// A day, which the part of one in a day count stays below (ADR-130).
+inline constexpr std::uint64_t DAY_PART_NANOSECONDS_END = std::uint64_t{24} * 60 * 60 * 1'000'000'000;
+
 /// What an item is, which is also the kind its name is taken with.
 enum class ItemKind : std::uint8_t
 {
@@ -226,10 +229,22 @@ struct ForgetIntentsEntry
   bool operator==(const ForgetIntentsEntry&) const = default;
 };
 
+/// The days this store has counted, and what it counts them by (ADR-130). Only the store itself says this, of its own
+/// clocks. The count never goes down. It is the only entry of its commit.
+struct DayCountEntry
+{
+  std::uint64_t dayCount = 0;
+  std::uint64_t partNanoseconds = 0;        // counted time that is no whole day yet: less than a day
+  std::uint64_t wallAtDayNanoseconds = 0;   // up to where nothing more is credited as time away
+  std::uint64_t wallHighestNanoseconds = 0; // the highest wall clock the store ever saw
+
+  bool operator==(const DayCountEntry&) const = default;
+};
+
 /// An entry's kind is its place in this list, counted from 1. A new kind goes at the end, with a new version.
 using StoreEntry = std::variant<ChangeEntry, KeyEventEntry, CredentialEntry, SignatureEntry, ChainLinkEntry, ServedIntentEntry,
                                 KeptValueEntry, DropKeyEventsEntry, CacheStoreEntry, DropChunksEntry, CopyBegunEntry, CopyWholeEntry,
-                                ChainSignaturesKeptEntry, ForgetIntentsEntry>;
+                                ChainSignaturesKeptEntry, ForgetIntentsEntry, DayCountEntry>;
 
 /// Entries that count together or not at all, each after those it rests on.
 struct StoreCommit

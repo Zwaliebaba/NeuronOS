@@ -804,6 +804,54 @@ constexpr std::uint64_t SECOND_NANOSECONDS = 1'000'000'000;
 TEST_CLASS(ForgettingTests)
 {
 public:
+  TEST_METHOD(TheCountOfDaysIsKeptByTheHourOutlivesAStartAndIsCarriedIntoANewStore)
+  {
+    constexpr std::uint64_t HOUR = ObjectStoreCore::DAY_NANOSECONDS / 24;
+    constexpr std::int64_t WALL = 1'800'000'000'000'000'000;
+    const auto wallAfter = [](std::uint64_t _nanoseconds) { return WALL + static_cast<std::int64_t>(_nanoseconds); };
+    Machine machine(32);
+    {
+      ByHand hand(machine);
+      hand.Storage().CountDays(0, WALL);
+      hand.Storage().CountDays(HOUR / 2, wallAfter(HOUR / 2));
+      hand.Settle();
+      Assert::IsFalse(hand.Storage().Index().DayCountKept().has_value(), L"a count was kept before an hour had passed");
+      hand.Storage().CountDays(2 * HOUR, wallAfter(2 * HOUR));
+      hand.Storage().CountDays((2 * HOUR) + (HOUR / 2), wallAfter((2 * HOUR) + (HOUR / 2)));
+      Assert::IsTrue(hand.Storage().Index().DayCountKept().has_value());
+      Assert::AreEqual(2 * HOUR, hand.Storage().Index().DayCountKept().value_or(Encoding::DayCountEntry{}).partNanoseconds);
+      Assert::AreEqual(std::uint64_t{0}, hand.Storage().Days());
+      hand.Storage().CountDays(25 * HOUR, wallAfter(25 * HOUR));
+      Assert::AreEqual(std::uint64_t{1}, hand.Storage().Days());
+      hand.Settle();
+      machine.SwitchOff();
+    }
+    {
+      // Three days later, in a store that is written anew as soon as it may be. A day more is run, and two of the three
+      // days away are credited beyond it.
+      ByHand hand(machine, EAGER);
+      const std::uint64_t away = 72 * HOUR;
+      hand.Storage().CountDays(0, wallAfter((25 * HOUR) + away));
+      Assert::AreEqual(std::uint64_t{1}, hand.Storage().Days());
+      hand.Storage().CountDays(23 * HOUR, wallAfter((48 * HOUR) + away));
+      Assert::AreEqual(std::uint64_t{4}, hand.Storage().Days());
+      for (std::uint8_t round = 0; round != 8; ++round)
+      {
+        hand.Commit(Value(0x05, Filling(round)));
+      }
+      hand.Settle();
+      Assert::AreEqual(std::uint64_t{1}, hand.Storage().RewriteCount());
+      machine.SwitchOff();
+    }
+    const StoreIndex after = IndexOf(machine.Stored());
+    Assert::AreEqual(std::uint64_t{4}, after.DayCountKept().value_or(Encoding::DayCountEntry{}).dayCount);
+    // A count that goes down is not the store's own.
+    ByHand hand(machine);
+    Assert::IsTrue(
+      FaultOf(hand, Encoding::DayCountEntry{.dayCount = 3, .partNanoseconds = 0, .wallAtDayNanoseconds = 0, .wallHighestNanoseconds = 0}) ==
+      StoreFault::Unreadable);
+  }
+
   TEST_METHOD(AnIntentIsForgottenOnlyWithAMarkThatCoversIt)
   {
     Machine machine(30);
