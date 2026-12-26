@@ -379,6 +379,9 @@ public:
                                           .owningTask = {},
                                           .binding = {}};
     Assert::IsTrue(std::get<Encoding::CreateObject>(Encoding::ReadChange(*created)->body) == expected);
+    // An audit log is a log: nothing of it is ever dropped as an old version (ADR-130).
+    Assert::IsFalse(expected.isEachVersionWhole);
+    Assert::IsFalse(Encoding::MayEachVersionBeWhole(expected));
   }
 
   TEST_METHOD(NoProgramAndNoAgentWritesInTheLog)
