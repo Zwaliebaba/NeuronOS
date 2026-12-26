@@ -310,11 +310,11 @@ struct ShownSwitch
   SwitchStage stage = SwitchStage::Choosing;
   bool isAsking = false; // the broker has not answered yet
   bool isContested = false;
-  std::uint32_t keysLeftOut = 0;                    // root keys that the broker has heard of and had no room to tell of
-  std::vector<ShownSwitchKey> keys;                 // in ascending order of their names, and the new ones behind them
-  std::vector<ShownSwitchEvent> events;             // in ascending order of their names
-  std::vector<Crypto::Hash256> broughtBack;         // devices that are to come back although something held them
-  std::optional<Encoding::SwitchPrepared> prepared; // from Prepared on
+  std::uint32_t keysLeftOut = 0;                      // root keys that the broker has heard of and had no room to tell of
+  std::vector<ShownSwitchKey> keys{};                 // in ascending order of their names, and the new ones behind them
+  std::vector<ShownSwitchEvent> events{};             // in ascending order of their names
+  std::vector<Crypto::Hash256> broughtBack{};         // devices that are to come back although something held them
+  std::optional<Encoding::SwitchPrepared> prepared{}; // from Prepared on
 
   bool operator==(const ShownSwitch&) const = default;
 };
