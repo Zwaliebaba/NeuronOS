@@ -46,7 +46,7 @@ using Encoding::EncodingFault;
 
 /// The three names of a binding, and what such a creation has from its mode's number to its end: the number, the device,
 /// the type, a task and a binding, each of the last two behind its flag.
-constexpr std::size_t BINDING_BYTES = 3 * 32;
+constexpr std::size_t BINDING_BYTES = std::size_t{3} * 32;
 constexpr std::size_t WHOLE_VALUE_TAIL_BYTES = 1 + 32 + 4 + (1 + 32) + (1 + BINDING_BYTES);
 
 [[nodiscard]] Change SampleWrite()
