@@ -47,8 +47,9 @@ the port, as the store itself reads it, and refuses a store that holds anything.
 - **The edge is told to start the caller** by a `StartedPrograms` record, a kept value of the
   runtime's. Its imports follow the component's own order: a watch on the merge object for `NcWatch`,
   the console for `NcConsole`, and the merge object, with the edge's token, for its interface.
-  `NcView` makes the program a view ([ADR-107](ADR-107-how-neuroncore-asks-you.md)). A caller that
-  imports anything else is refused. Without `--caller` there is no record.
+  A caller that imports anything else is refused. Without `--caller` there is no record, and none
+  for one that imports `NcView`: that is a view, which a person opens
+  ([ADR-128](ADR-128-the-view-of-an-app-you-publish.md)).
 - **Certificates, tokens and decisions last a year** from `--time`, or from the clock.
 
 ## What it does not do

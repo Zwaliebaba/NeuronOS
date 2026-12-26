@@ -54,7 +54,21 @@ enum class Control : std::uint8_t
   Remove,
   OpenApp, // the app `first` in the task `second`
   CloseApp,
+  PickForView, // the object `first` for the view of the app `second`
+  MakeForView, // an object with the interface `first` for the app `second`
   AppFrame,
+  Prefer,          // for the object `first`, the machine `second`
+  PreferNone,      // for the object `first`
+  OpenDescription, // of the machine `first`, for this and the next six
+  RegionField,
+  SaveRegion,
+  KeepRegion, // the text at `number`
+  CostField,
+  SaveCost,
+  KeepCost, // the text at `number`
+  SetEnergy,
+  SetWeight, // `number` is what it is of, and in the lower half how much
+  UsualWeights,
   OpenBackup,
   BackUpNow,
   ForgetNode, // the storage node `first`
@@ -97,6 +111,12 @@ enum class Control : std::uint8_t
   OpenRecoveryKey, // with the root key `first`
   LockRecoveryKey, // for the root key `first`
   CloseRecoveryKey,
+  BringInApp, // in the task `first`
+  DropPackage,
+  LookAtPackage,
+  PickApp,      // the package is a version of the app `first`
+  PickNewApp,   // or of none
+  OfferVersion, // the version `first` of the app `second`, once more
   StartGoal,
   SaveGoal,
   Cancel,

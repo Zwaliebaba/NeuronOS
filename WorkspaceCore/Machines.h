@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace Neuron::WorkspaceCore
 {
@@ -40,6 +41,17 @@ inline constexpr std::uint32_t MACHINES_OBJECT_TYPE = 12;
 /// What the description says of a machine, for a device `_from` that would call it.
 [[nodiscard]] Encoding::MachineMeasurements MeasurementsOf(const MergeDocument& _machines, const Crypto::Hash256& _from,
                                                            const Crypto::Hash256& _machine) noexcept;
+
+/// Every value that stands there for what a person types in, each once: none, one, or those that two devices wrote apart.
+struct WrittenOfMachine
+{
+  std::vector<Encoding::RegionName> regions;
+  std::vector<std::uint64_t> costsMicrocentsPerHour;
+  std::vector<Encoding::EnergyState> energies;
+
+  bool operator==(const WrittenOfMachine&) const = default;
+};
+[[nodiscard]] WrittenOfMachine WrittenOf(const MergeDocument& _machines, const Crypto::Hash256& _machine) noexcept;
 
 /// Whether a latency is far enough from the one written to be written again: twice as long, or half. The object keeps
 /// every version it ever had, so each small change can't have one. Up to two milliseconds all are alike: machines beside

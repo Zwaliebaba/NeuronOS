@@ -209,10 +209,6 @@ CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names,
     {
       handed.emplace_back(Encoding::ConsoleImport{});
     }
-    else if (imported.name == "NcView")
-    {
-      handed.emplace_back(Encoding::ViewImport{});
-    }
     else if (imported.name == "NcWatch")
     {
       handed.emplace_back(Encoding::WatchImport{.object = _names.mergeObject});
@@ -613,7 +609,10 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                                           .value = builder.Take(Encoding::WriteStartedPrograms(programs))}});
       return {};
     };
-    if (hasEdge)
+    const auto asked = ImportsOf(_input.callerComponent);
+    // A view is no program that starts by itself. It is found in what the app published, once a person opens it (ADR-128).
+    const bool isView = asked && std::ranges::contains(*asked, "NcView", &ImportedInterface::name);
+    if (hasEdge && !isView)
     {
       if (auto started = startCaller(edge, names.edgeDevice, names.callerToken, _input.isBothWays ? "second" : ""); !started)
       {
@@ -623,7 +622,9 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
     if (_input.isBothWays || _input.isEdgeHome)
     {
       const Crypto::Hash256 centerToken = token({.kind = Encoding::PrincipalKind::Device, .name = names.centerDevice}, names.mergeObject);
-      if (auto started = startCaller(center, names.centerDevice, centerToken, _input.isBothWays ? "first" : ""); !started)
+      if (auto started = isView ? std::expected<void, FixtureFault>{}
+                                : startCaller(center, names.centerDevice, centerToken, _input.isBothWays ? "first" : "");
+          !started)
       {
         return std::unexpected(started.error());
       }

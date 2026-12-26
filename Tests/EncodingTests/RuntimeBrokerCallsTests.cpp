@@ -213,6 +213,8 @@ public:
   {
     Encoding::CommitCreation note = SampleNote();
     note.creation.binding = Encoding::ActiveBinding{.app = Name(1), .component = Name(2), .exportedInterface = Name(3)};
+    Assert::IsTrue(Encoding::WriteRuntimeToBroker(note).has_value());
+    note.creation.owningTask.reset();
     RequireFault(EncodingFault::Contradiction, Encoding::WriteRuntimeToBroker(note));
     Encoding::OwnerAsks asks;
     RequireFault(EncodingFault::SizeOutOfRange, Encoding::WriteRuntimeToBroker(asks));

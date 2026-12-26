@@ -105,7 +105,24 @@ public:
     for (const MergeDocument& copy : Apart(Weights(std::nullopt, one), Weights(std::nullopt, other)))
     {
       Assert::IsTrue(WorkspaceCore::RankingWeightsFor(copy, std::nullopt) == std::nullopt);
+      const std::vector<RankingWeights> written = WorkspaceCore::WeightsWritten(copy);
+      Assert::IsTrue(written.size() == 2 && std::ranges::contains(written, one) && std::ranges::contains(written, other));
     }
+  }
+
+  TEST_METHOD(WeightsAreTakenBack)
+  {
+    MergeDocument workspace(OBJECT);
+    const RankingWeights onBattery{.data = 1, .latency = 0, .cost = 0, .energy = 300};
+    (void)MakeVersion(workspace, Name(1), Weights(std::nullopt, {.data = 1, .latency = 2, .cost = 3, .energy = 4}));
+    (void)MakeVersion(workspace, Name(2), Weights(EnergyState::Battery, onBattery));
+    Assert::AreEqual(std::size_t{1}, WorkspaceCore::WeightsWritten(workspace).size(), L"those for one state are not among them");
+    Edit edit;
+    WorkspaceCore::LeaveWeightsToTheDefault(edit);
+    (void)MakeVersion(workspace, Name(3), edit);
+    Assert::IsTrue(WorkspaceCore::WeightsWritten(workspace).empty());
+    Assert::IsTrue(WorkspaceCore::RankingWeightsFor(workspace, std::nullopt) == std::nullopt);
+    Assert::IsTrue(WorkspaceCore::RankingWeightsFor(workspace, EnergyState::Battery) == onBattery);
   }
 
   TEST_METHOD(OfTwoDescriptionsMadeApartEveryDeviceReadsTheSame)

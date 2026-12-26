@@ -5,6 +5,7 @@
 #include "pch.h"
 #include "CppUnitTest.h"
 
+#include "AppPackage/PackageTransfer.h"
 #include "BrokerCore/MachineSigner.h"
 #include "Crypto/KeyWrap.h"
 #include "Crypto/SigningKey.h"
@@ -20,6 +21,7 @@
 #include "Tests/SystemTests/SimulatedPair.h"
 #include "Tools/FixtureCore/FixtureKeys.h"
 #include "Tools/FixtureCore/OwnerBox.h"
+#include "Tools/PackCore/PackApp.h"
 #include "WorkspaceCore/Entries.h"
 #include "WorkspaceCore/Machines.h"
 
@@ -252,6 +254,50 @@ const FixtureCore::FixtureState& WithARecovery()
                              .untilNanoseconds = 0});
   return {KeptByTheBroker({{Encoding::KEPT_MACHINE_KEYS, Held(Encoding::WriteMachineKeys(NodeKeys()))},
                            {Encoding::KEPT_SERVED_MACHINES, Held(Encoding::WriteServedMachines(served))}})};
+}
+
+/// A package of the tree's first app, as its maker would make it. Nobody signs it.
+[[nodiscard]] std::vector<std::uint8_t> PackageOfHello(std::uint64_t _version)
+{
+  static const std::vector<std::uint8_t> COMPONENT = CompileApp("Hello");
+  Crypto::Hash256 mark{};
+  mark.fill(0x5A);
+  return Held(PackCore::PackApp({.name = "Hello", .mark = mark, .version = _version}, std::array{COMPONENT}));
+}
+
+/// The smallest thing that counts for a view: the demonstrator's own interface, with nothing behind it but its counter.
+constexpr std::string_view COUNT_SOURCE = R"c(#include <stdint.h>
+#include "Nc/NcCounter.h"
+#include "Tally/Tally.h"
+NcResult TallyRecord(Tally* _tally, uint64_t _waitNanoseconds, int64_t _amount, int64_t* _outValue, uint32_t* _outIsOwed)
+{
+  (void)_tally;
+  (void)_waitNanoseconds;
+  *_outIsOwed = 0;
+  const NcResult result = NcCounterAdd(NC_IMPORT(NcCounter), _amount);
+  return result.outcome != NcOutcomeDone ? result : NcCounterRead(NC_IMPORT(NcCounter), _outValue);
+}
+NcResult TallyRead(Tally* _tally, uint64_t _waitNanoseconds, int64_t* _outValue)
+{
+  (void)_tally;
+  (void)_waitNanoseconds;
+  return NcCounterRead(NC_IMPORT(NcCounter), _outValue);
+}
+)c";
+
+/// A package of an app with something to show: the board, and what counts for it unless the board comes alone.
+[[nodiscard]] std::vector<std::uint8_t> PackageOfBoard(std::string_view _name, bool _isAlone)
+{
+  static const std::vector<std::uint8_t> COUNT =
+    CompileApp("Count", std::array{WrittenSource{.name = "Apps/Count/Count.c", .text = COUNT_SOURCE}});
+  Crypto::Hash256 mark{};
+  mark.fill(_isAlone ? 0x5C : 0x5B);
+  std::vector<std::vector<std::uint8_t>> components{Demonstrator().board};
+  if (!_isAlone)
+  {
+    components.push_back(COUNT);
+  }
+  return Held(PackCore::PackApp({.name = std::string(_name), .mark = mark, .version = 1}, components));
 }
 
 /// Windows that hold a whole task. Which of its objects comes first follows from their names, and those from the apps'
@@ -530,6 +576,37 @@ struct Desk
     Type(_side, _goal);
     Press(_side, "Add");
     Await(_side, _goal);
+  }
+
+  // ── An app that comes in (ADR-142) ──
+
+  /// Up to the moment it is there and waits.
+  void HandInHello(Side _side, std::uint64_t _version)
+  {
+    HandInPackage(_side, PackageOfHello(_version));
+  }
+  void HandInPackage(Side _side, const std::vector<std::uint8_t>& _package)
+  {
+    pair.Simulation().RunFor(15 * SECOND); // between two doors
+    Press(_side, "Bring in an app");
+    Await(_side, "The door is open for five minutes");
+    Assert::IsTrue(pair.HandIn(_side, _package) == AppPackage::HAND_IN_DONE);
+    Await(_side, "An app is here and waits for you");
+    pair.Simulation().RunFor(3 * SECOND);
+  }
+  void Agree(Side _side, std::string_view _title, std::string_view _button)
+  {
+    Await(_side, _title, ScreenLayer::Request);
+    Answer(_side, _button);
+    Await(_side, "It was brought in.");
+  }
+  void BringInNextHello(Side _side, std::uint64_t _version)
+  {
+    HandInHello(_side, _version);
+    PressLike(_side, "A version of app ");
+    pair.Simulation().RunFor(3 * SECOND);
+    Press(_side, "Look at it …");
+    Agree(_side, "Bring in another version of an app?", "Bring it in");
   }
 
   // ── A machine that joins (ADR-076) ──
@@ -941,6 +1018,82 @@ public:
     awaitThat(names.centerDevice, std::nullopt, "and it does after a restart");
   }
 
+  TEST_METHOD(YourMachinesAreDescribedPreferredAndExplainedByPressingAndTyping)
+  {
+    const FixtureCore::FixtureNames& names = TwoHomesWithBoard().names;
+    Desk desk(45, Desk::WithBoards{});
+    const std::string center = "Device " + Views::ShortWords(names.centerDevice);
+    const std::string edge = "Device " + Views::ShortWords(names.edgeDevice);
+    // The page of the center's description, at either.
+    const auto describe = [&](Side _side)
+    {
+      desk.Press(_side, "Your devices");
+      desk.Await(_side, "What is known of it");
+      desk.pair.Simulation().RunFor(3 * SECOND);
+      const std::size_t count = desk.Seen(_side, "What is known of it").size();
+      for (std::size_t place = 0; place < count && !desk.Sees(_side, "What is known of " + center); ++place)
+      {
+        desk.Press(_side, "Your devices");
+        desk.pair.Simulation().RunFor(SECOND);
+        const Drawing::PixelRectangle box = desk.Seen(_side, "What is known of it")[place].visible;
+        desk.PressAt(_side, (box.left + box.right) / 2, (box.top + box.bottom) / 2);
+        desk.pair.Simulation().RunFor(SECOND);
+      }
+      desk.Await(_side, "What is known of " + center);
+    };
+
+    // The board at the edge reads the tally all the time, and both devices may run that.
+    desk.Await(Side::Edge, "Open App");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    desk.PressLike(Side::Edge, "Open App");
+    desk.Await(Side::Edge, std::format("The last call from this device was for {} first", edge));
+
+    // Typed at the center, shown at the edge, and the call goes to the machine that costs less.
+    describe(Side::Center);
+    desk.Press(Side::Center, "Cents an hour, like 3.5, or 0");
+    desk.Type(Side::Center, "0");
+    desk.Hit(Side::Center, Platform::Key::Enter);
+    desk.Await(Side::Center, "Costs nothing");
+    desk.Press(Side::Center, "On mains");
+    describe(Side::Edge);
+    desk.Await(Side::Edge, "Costs nothing");
+    desk.PressLike(Side::Edge, "Task "); // where the board is still open, and runs again
+    desk.Await(Side::Edge, std::format("The last call from this device was for {} first", center));
+
+    // Your choice goes before that, and taking it back undoes it.
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Edge, "Prefer " + edge);
+    desk.Await(Side::Edge, std::format("was for {} first: you prefer it.", edge));
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Edge, "Prefer none");
+    desk.Await(Side::Edge, std::format("The last call from this device was for {} first", center));
+
+    // Typed apart, both are shown until one is kept.
+    describe(Side::Edge);
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    desk.pair.CutLink();
+    for (const auto& [side, region] : {std::pair{Side::Center, "eu-west"}, std::pair{Side::Edge, "us-east"}})
+    {
+      desk.Press(side, "Small letters, digits and hyphens, like eu-west");
+      desk.Type(side, region);
+      desk.Hit(side, Platform::Key::Enter);
+      desk.Await(side, region);
+    }
+    desk.pair.RestoreLink();
+    for (const Side side : BOTH_SIDES)
+    {
+      desk.Await(side, "Your devices say different things, so none of it counts");
+      Assert::IsTrue(desk.Sees(side, "Keep eu-west") && desk.Sees(side, "Keep us-east"));
+    }
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Edge, "Keep us-east");
+    for (const Side side : BOTH_SIDES)
+    {
+      desk.AwaitGone(side, "Your devices say different things, so none of it counts");
+      Assert::IsTrue(desk.Sees(side, "us-east"));
+    }
+  }
+
   TEST_METHOD(AnAppThatImitatesAQuestionStaysInItsFrameAndIsEndedWhenItIsClosed)
   {
     Desk desk(9, WithImpostor());
@@ -956,7 +1109,7 @@ public:
     desk.AwaitGone(Side::Edge, "Allow it", ScreenLayer::App);
     desk.pair.Simulation().RunFor(10 * SECOND);
     Assert::IsTrue(desk.pair.HasSaid(Side::Edge, "impostor: closed"));
-    Assert::IsTrue(desk.pair.HasSaid(Side::Edge, "program 1 did not run to its end"), L"it goes on after it was closed");
+    Assert::IsTrue(desk.pair.HasSaid(Side::Edge, "the view of an app did not run to its end"), L"it goes on after it was closed");
     Assert::IsFalse(desk.Sees(Side::Edge, "Allow it", ScreenLayer::App), L"a closed app shows something");
   }
 
@@ -1207,6 +1360,132 @@ public:
     desk.Await(Side::Center, "Open the recovery key?", ScreenLayer::Request);
     desk.Answer(Side::Center, "Open it");
     desk.Await(Side::Center, "It is open on this device now");
+  }
+
+  TEST_METHOD(AnAppIsBroughtInByPressingAndGoesBackToTheVersionBefore)
+  {
+    Desk desk(41);
+    desk.CreateTask(Side::Center, "Try an app");
+    desk.Await(Side::Edge, "Try an app");
+    desk.Press(Side::Edge, "Try an app");
+    desk.HandInHello(Side::Center, 1);
+    desk.Await(Side::Center, "An app waits for you");
+    desk.Press(Side::Center, "Look at it …");
+    desk.Await(Side::Center, "Nobody signed this", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Not now");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    Assert::IsFalse(desk.Says(Side::Center, "Calls itself"), L"nothing came in without a yes");
+    desk.Press(Side::Center, "Look at it …");
+    desk.Agree(Side::Center, "Bring in an app?", "Bring it in");
+    for (const Side side : BOTH_SIDES)
+    {
+      desk.Await(side, "Calls itself “Hello”, version 1");
+    }
+
+    desk.BringInNextHello(Side::Center, 2);
+    desk.Await(Side::Edge, "Calls itself “Hello”, version 2");
+    desk.Press(Side::Edge, "Go back to version 1 …");
+    desk.Await(Side::Edge, "An app is here and waits for you");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Edge, "Look at it …");
+    desk.Agree(Side::Edge, "Publish this version of an app once more?", "Publish it");
+    for (const Side side : BOTH_SIDES)
+    {
+      desk.Await(side, "Calls itself “Hello”, version 1");
+    }
+  }
+
+  TEST_METHOD(AnAppThatWasBroughtInMakesItsObjectAndShowsTheSameOnBothScreens)
+  {
+    Desk desk(43);
+    desk.CreateTask(Side::Center, "Count the birds");
+    desk.Await(Side::Edge, "Count the birds");
+    desk.Press(Side::Edge, "Count the birds");
+    desk.HandInPackage(Side::Center, PackageOfBoard("Birds", false));
+    desk.Press(Side::Center, "Look at it …");
+    desk.Agree(Side::Center, "Bring in an app?", "Bring it in");
+    for (const Side side : BOTH_SIDES)
+    {
+      desk.Await(side, "To open it, it needs an object of its own");
+      Assert::IsFalse(desk.Sees(side, "Open App"), L"it can't be opened with nothing to count in");
+    }
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    // The center decides the task, so it is the one that says where its objects run.
+    Assert::IsFalse(desk.Sees(Side::Edge, "It will run on your devices"));
+    desk.Press(Side::Center, "Make one");
+    for (const Side side : BOTH_SIDES)
+    {
+      desk.Await(side, "Open App");
+    }
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    for (const Side side : BOTH_SIDES)
+    {
+      desk.PressLike(side, "Open App");
+      desk.Await(side, "The tally is 0", ScreenLayer::App);
+    }
+    desk.Press(Side::Edge, "Record 1", ScreenLayer::App);
+    desk.Await(Side::Center, "The tally is 1", ScreenLayer::App);
+    desk.Press(Side::Center, "Record 1", ScreenLayer::App);
+    desk.Await(Side::Edge, "The tally is 2", ScreenLayer::App);
+  }
+
+  TEST_METHOD(AViewReachesAnotherAppsObjectOnlyWhereItWasChosen)
+  {
+    Desk desk(44, Desk::WithBoards{});
+    desk.Await(Side::Edge, "Open App");
+    desk.HandInPackage(Side::Edge, PackageOfBoard("Stranger", true));
+    desk.Press(Side::Edge, "Look at it …");
+    desk.Agree(Side::Edge, "Bring in an app?", "Bring it in");
+    desk.Await(Side::Edge, "It asks for another app’s object. It can read and change things there");
+    const auto opened = desk.Seen(Side::Edge, "Open App");
+    Assert::AreEqual(std::size_t{1}, opened.size(), L"it can be opened before anybody chose what it reaches");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    desk.PressLike(Side::Edge, "Active object");
+    Assert::IsTrue(desk.pair.Simulation().RunUntil([&] { return desk.Seen(Side::Edge, "Open App").size() == 2; }, SEEN_NANOSECONDS_MAX));
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    for (const DescribedItem& item : desk.Seen(Side::Edge, "Open App"))
+    {
+      if (item.name != opened.front().name)
+      {
+        desk.Press(Side::Edge, item.name);
+        break;
+      }
+    }
+    desk.Await(Side::Edge, "The tally is 0", ScreenLayer::App);
+    desk.Press(Side::Edge, "Record 1", ScreenLayer::App);
+    desk.Await(Side::Edge, "The tally is 1", ScreenLayer::App);
+  }
+
+  TEST_METHOD(VersionsThatCameInApartAreShownBesideEachOtherUntilOneIsChosen)
+  {
+    Desk desk(42);
+    desk.CreateTask(Side::Center, "Try an app");
+    desk.Await(Side::Edge, "Try an app");
+    desk.Press(Side::Edge, "Try an app");
+    desk.HandInHello(Side::Center, 1);
+    desk.Press(Side::Center, "Look at it …");
+    desk.Agree(Side::Center, "Bring in an app?", "Bring it in");
+    desk.Await(Side::Edge, "Calls itself “Hello”, version 1");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    desk.pair.CutLink();
+    desk.BringInNextHello(Side::Center, 2);
+    desk.BringInNextHello(Side::Edge, 3);
+    desk.pair.RestoreLink();
+    for (const Side side : BOTH_SIDES)
+    {
+      desk.Await(side, "Two devices published a version of this app while they were apart");
+      Assert::AreEqual(std::size_t{2}, desk.Seen(side, "Go on with this one …").size());
+    }
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Edge, "Go on with this one …");
+    desk.Await(Side::Edge, "An app is here and waits for you");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Edge, "Look at it …");
+    desk.Agree(Side::Edge, "Publish this version of an app once more?", "Publish it");
+    for (const Side side : BOTH_SIDES)
+    {
+      desk.AwaitGone(side, "Two devices published a version of this app while they were apart");
+    }
   }
 
   TEST_METHOD(TheScreenComesBackWhenItsProcessEndsAndTheRuntimeShowsItAgain)
