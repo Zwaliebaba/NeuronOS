@@ -80,6 +80,11 @@ void ContentKeeping::NoteHeard() noexcept
   m_contentTried.clear();
 }
 
+void ContentKeeping::NoteReachable(std::vector<Crypto::Hash256> _devices) noexcept
+{
+  m_reachable = std::move(_devices);
+}
+
 void ContentKeeping::NoteFetchAnswered() noexcept
 {
   m_isDirty = m_isDirty || m_hasMoreContent;
@@ -391,11 +396,12 @@ void ContentKeeping::LookForContent(std::set<ItemFetching::ItemKey>& _behind, st
       }
       isWhole = false;
       // As many as are fetched at once, in the order of the versions' names, which is the same at every look. One that
-      // a device could not give makes way, so that the rest has its turn as these come or turn out to be nowhere.
+      // no device that can be reached could give makes way, so that the rest has its turn as these come or turn out to
+      // be nowhere. While one of them has yet to answer it stays: the device that gave it up answers first.
       const ItemFetching::ItemKey key{Sync::NeededKind::Chunk, chunk};
       const bool isTried =
-        m_contentTried.contains(chunk) ||
-        (m_fetching.HasComeToNothing(key) && m_contentTried.size() < CONTENT_TRIED_MAX && m_contentTried.insert(chunk).second);
+        m_contentTried.contains(chunk) || (m_fetching.HasComeToNothing(key) && !m_fetching.MayStillCome(key, m_reachable) &&
+                                           m_contentTried.size() < CONTENT_TRIED_MAX && m_contentTried.insert(chunk).second);
       if (isTried || _behind.contains(key))
       {
         continue;
@@ -421,9 +427,9 @@ void ContentKeeping::LookForContent(std::set<ItemFetching::ItemKey>& _behind, st
   }
   Encoding::StoreCommit commit;
   commit.entries.emplace_back(std::move(here));
-  // Without room now, it is said at a later look. Until then the state is worked out from the chunks, as it is for good
-  // if the store refuses the note.
-  const auto committed = m_storage.Commit(commit, {}, CommitOrigin::Settled);
+  // As this store's own, so that the judge holds it against the chunks once more. Without room now, it is said at a
+  // later look. Until then the state is worked out from the chunks, as it is for good if the judge refuses the note.
+  const auto committed = m_storage.Commit(commit, {}, CommitOrigin::Own);
   m_isDirty = m_isDirty || (!committed && committed.error().fault == StoreFault::TooMuchWaiting);
 }
 

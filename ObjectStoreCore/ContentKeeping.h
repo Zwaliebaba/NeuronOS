@@ -75,6 +75,8 @@ public:
   void NoteShown() noexcept;
   /// A round with a device came to its end: what nobody could give is asked for once more.
   void NoteHeard() noexcept;
+  /// The devices that can be asked for single items now.
+  void NoteReachable(std::vector<Crypto::Hash256> _devices) noexcept;
   /// A device answered a question for single items. Where more content is asked for than at once, the next is due.
   void NoteFetchAnswered() noexcept;
 
@@ -143,9 +145,10 @@ private:
   std::size_t m_lookedGrantCount = 0;
   bool m_awaitsDurable = false; // something is here that no read back would say anything about yet
   bool m_isDirty = false;
-  /// Chunks of versions without content that were asked for and that a device could not give. They make way for the
+  /// Chunks of versions without content that were asked for and that no device that can be reached could give. They make way for the
   /// next ones until a round with a device has come to its end again.
   std::set<Crypto::Hash256> m_contentTried;
+  std::vector<Crypto::Hash256> m_reachable;
   bool m_hasMoreContent = false; // more of it is to be asked for than there was room for at the last look
   std::uint64_t m_lookedNanoseconds = 0;
 
