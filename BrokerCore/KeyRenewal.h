@@ -11,7 +11,10 @@
 namespace Neuron::BrokerCore
 {
 
-/// Begins the renewal where it is due and not under way. It ends with ServingParts::hasNewKey set, which ends the broker.
+/// Called at the start and whenever the key log holds other events than before. Begins the renewal where it is due and
+/// not under way; it ends with ServingParts::hasNewKey set, which ends the broker. It also says on the console when the
+/// log stops this device for good: the event that added it is void, as a switch leaves it (ADR-078), or the list of
+/// accepted algorithms has none its working key signs with (ADR-079).
 void RenewWorkingKeyIfLifted(ServingParts& _parts) noexcept;
 
 } // namespace Neuron::BrokerCore

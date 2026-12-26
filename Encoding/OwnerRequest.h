@@ -121,11 +121,27 @@ struct AcceptWish
   bool operator==(const AcceptWish&) const = default;
 };
 
-/// A wish's kind is its place in this list, counted from 1. The switch, the accepted algorithms and the recovery key
-/// are not asked for here yet.
-using KeyEventWish = std::variant<AddDevice, LiftWish, RemoveWish, HeirWish, AcceptWish, LowerTimeFloor, ReplaceRootKey>;
+/// Switch to new root keys with the fallback key (Design/Identity.md, "The fallback key"; ADR-078). The switch names
+/// every event this device holds but the ones listed here and what rests on them, and so voids those, and every event
+/// this device has not seen. Only the public half of the fallback key is here: the key itself signs elsewhere, as a
+/// root key does, and never reaches the broker.
+struct SwitchWish
+{
+  KeyGroup fallbackKey;                     // the key the identity committed to, shown for the first time
+  std::vector<KeyGroup> rootKeys;           // from then on, in ascending order of their names
+  Crypto::Hash256 nextFallbackCommitment{}; // NameOf another fallback key, since this one is spent
+  std::vector<Crypto::Hash256> notYours;    // the events held here that the switch leaves unnamed, in ascending order
 
-/// Make the event for a wish, as `rootKey` is to sign it. Nothing is changed by it.
+  bool operator==(const SwitchWish&) const = default;
+};
+
+/// A wish's kind is its place in this list, counted from 1. The recovery key is not asked for here yet. SetAlgorithms
+/// states the algorithms your devices accept from then on (ADR-079).
+using KeyEventWish =
+  std::variant<AddDevice, LiftWish, RemoveWish, HeirWish, AcceptWish, LowerTimeFloor, ReplaceRootKey, SwitchWish, SetAlgorithms>;
+
+/// Make the event for a wish, as `rootKey` is to sign it. Nothing is changed by it. For a switch the key has to be a
+/// root key in the past the switch names, which it may no longer be as the log stands.
 struct AskPrepare
 {
   Crypto::Hash256 rootKey{}; // NameOf the root key that will sign
@@ -135,7 +151,7 @@ struct AskPrepare
 };
 
 /// Take an event with its signatures, as if another device had sent it: it is checked, judged and kept, and spreads from
-/// here. Any key event may be submitted, also one that was prepared elsewhere.
+/// here. Any key event but a switch may be submitted, also one that was prepared elsewhere.
 struct AskSubmit
 {
   SignedRecord event;
@@ -157,7 +173,27 @@ struct AskDevices
   bool operator==(const AskDevices&) const = default;
 };
 
-using IdentityRequest = std::variant<AskPrepare, AskSubmit, AskSuspend, AskDevices>;
+/// Take a switch, with the signatures of the fallback key and of a root key of its past. A switch is the one event after
+/// which a mistake can't be put right by a root key: if nobody holds the root keys it names, nothing changes your
+/// identity again. So each of those keys has to have signed the switch too, here, before it is taken (ADR-078). Those
+/// signatures are looked at and not kept: the event counts without them, as it does on every other device.
+struct AskSubmitSwitch
+{
+  SignedRecord event;
+  /// A SignatureRecord over the event's name, with a signature of every root key the switch names that is not the one
+  /// that signed the event itself. Empty when there is no such key.
+  std::vector<std::uint8_t> shown;
+
+  bool operator==(const AskSubmitSwitch&) const = default;
+};
+
+/// What this device holds of your key-event log, event by event, for choosing what a switch leaves unnamed.
+struct AskEvents
+{
+  bool operator==(const AskEvents&) const = default;
+};
+
+using IdentityRequest = std::variant<AskPrepare, AskSubmit, AskSuspend, AskDevices, AskSubmitSwitch, AskEvents>;
 
 // ── What the identity's desk answers, in the same order ──
 
@@ -210,7 +246,50 @@ struct DevicesKnown
   bool operator==(const DevicesKnown&) const = default;
 };
 
-using IdentityResult = std::variant<EventPrepared, EventSubmitted, DeviceSuspended, DevicesKnown>;
+/// The most names in any list of what a switch would change: more than a key-event log holds.
+inline constexpr std::size_t SWITCH_NAMES_MAX = 2048;
+
+/// A switch as it is to be signed, and what it would do to the log this device holds, worked out by the rules that will
+/// judge it. It is shown before anything is signed. What this device has not seen is void after the switch too, and is
+/// not here: no device can list what it does not hold.
+struct SwitchPrepared
+{
+  std::vector<std::uint8_t> event; // a KeyEvent. The fallback key and the root key sign HashOf(HashKind::KeyEvent, these bytes)
+  /// Whether this device has read, within the freshness period, the key events of another device of yours. Where it has
+  /// not, more may be void after the switch than is listed.
+  bool isViewFresh = false;
+  bool endsContest = false;                   // the identity is contested now, and would not be
+  std::vector<Crypto::Hash256> rootKeys;      // that count after it, in ascending order
+  std::vector<Crypto::Hash256> rootKeysEnded; // root keys now and not after it: what they approved ends with them
+  std::vector<Crypto::Hash256> devicesLost;   // yours now, and after it no device of yours: sessions, hosting and keys end
+  std::vector<Crypto::Hash256> devicesBack;   // removed now, and after it not: remove again what is to stay removed
+  std::vector<Crypto::Hash256> eventsVoided;  // every event that counts or is kept now and would not, the above included
+
+  bool operator==(const SwitchPrepared&) const = default;
+};
+
+/// One event of the log as this device holds it. The kind is the place of the event's body in KeyEventBody, from 1.
+struct KnownEvent
+{
+  Crypto::Hash256 event{};
+  std::uint8_t kind = 0;
+  Crypto::Hash256 signer{};  // the root key, or for a suspension the device
+  Crypto::Hash256 subject{}; // the device or the root key it is about; all zeros where it is about none
+  bool counts = false;
+  bool isKept = false; // a removal that is in force only while the identity is contested
+
+  bool operator==(const KnownEvent&) const = default;
+};
+
+struct EventsKnown
+{
+  std::vector<KnownEvent> events; // in ascending order of their names
+  bool isContested = false;
+
+  bool operator==(const EventsKnown&) const = default;
+};
+
+using IdentityResult = std::variant<EventPrepared, EventSubmitted, DeviceSuspended, DevicesKnown, SwitchPrepared, EventsKnown>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteIdentityRequest(const IdentityRequest& _request) noexcept;
 [[nodiscard]] std::expected<IdentityRequest, EncodingFault> ReadIdentityRequest(std::span<const std::uint8_t> _bytes) noexcept;
