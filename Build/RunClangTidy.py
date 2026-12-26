@@ -123,11 +123,20 @@ def run_one(binary, path, switches, dry_run):
   return path, result.returncode, output
 
 
+def part_of(text):
+  match = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", text)
+  if not match or int(match.group(1)) > int(match.group(2)):
+    raise argparse.ArgumentTypeError(f"{text!r} is not a part such as 1/2")
+  return int(match.group(1)), int(match.group(2))
+
+
 def main():
   parser = argparse.ArgumentParser(description="Run clang-tidy over every hand-written translation unit.")
   parser.add_argument("--clang-tidy", default="clang-tidy", help="the binary to run (default: clang-tidy on the path)")
   parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="parallel clang-tidy processes")
   parser.add_argument("--files", nargs="+", help="check only these translation units (paths relative to the root)")
+  parser.add_argument("--part", type=part_of, default=(1, 1), metavar="N/M",
+                      help="check every M-th translation unit from the N-th on, so that M jobs share the tree (ADR-150)")
   parser.add_argument("--verbose", action="store_true", help="print each command and each clean file")
   parser.add_argument("--dry-run", action="store_true", help="print the commands and run nothing")
   arguments = parser.parse_args()
@@ -153,6 +162,7 @@ def main():
     if len(units) != len(wanted):
       print("RunClangTidy: some of --files are not translation units of a project", file=sys.stderr)
       return 2
+  units = units[arguments.part[0] - 1::arguments.part[1]]
   if not units:
     print("RunClangTidy: no translation units found", file=sys.stderr)
     return 2
