@@ -2440,6 +2440,7 @@ void WorkspaceHost::HostAnew(const Views::ApproveFirstWish& _wish, std::set<std:
             if (resting == nullptr)
             {
               SayRefused(_told.outcome, _told.detail);
+              AskAboutTasks(); // an approval may have been given before this was refused, and the lists show it
               return;
             }
             const auto next = std::ranges::find_if(resting->hostings,
