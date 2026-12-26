@@ -687,9 +687,10 @@ Encoding::RuntimeToBrokerAnswer World::Commit(const Encoding::CommitVersion& _co
   using Answer = Encoding::RuntimeToBrokerAnswer;
   ++commitCount;
   hasLaterEpoch = hasLaterEpoch || commitCount == commitsBeforeLaterEpoch;
-  const Crypto::Hash256& writable = hasLaterEpoch ? LATER_EPOCH : EPOCH;
-  const bool isWritable = std::ranges::all_of(_commit.chunks, [&writable](const Encoding::ManifestChunk& _chunk)
-                                              { return _chunk.epoch == writable && _chunk.writer == EDGE; });
+  // Of the two epochs it hands out only one can be written in. Any other one is of a device that this one doesn't read.
+  const Crypto::Hash256& closed = hasLaterEpoch ? EPOCH : LATER_EPOCH;
+  const bool isWritable = std::ranges::all_of(_commit.chunks, [&closed](const Encoding::ManifestChunk& _chunk)
+                                              { return _chunk.epoch != closed && _chunk.writer == EDGE; });
   if (epochEndedCount != 0 || !isWritable)
   {
     epochEndedCount -= epochEndedCount != 0 ? 1 : 0;
