@@ -1,8 +1,11 @@
 # ADR-152 — Finding a device without an address
 
-**Status:** proposed, 2026-12-26. A design only: nothing of it is built. **Not reviewed for security, which comes
-before any of it is built.** The owner decided two things on 2026-12-26, and they are marked. The rest is not yet
-reviewed by the owner. Packages P63 and P64.
+**Status:** proposed, 2026-12-26. A design only: nothing of it is built. The owner decided two things on 2026-12-26,
+and they are marked. The rest is not yet reviewed by the owner. Packages P63 and P64.
+
+**Reviewed for security once, 2026-12-26, and changed for it.** The local network (P63) may be built. **The meeting
+point (P64) may not be built yet:** it needs a session of a new form ("A session with a meeting point"), which is
+designed in ADR-155 and reviewed again, with the cryptography.
 
 ## Context
 
@@ -41,8 +44,11 @@ the three costs a try and gives nobody anything.
 - **Whoever waits at a place is sent what the other sends there, unread and unchanged.** These are the datagrams of an
   ordinary session, sealed for the other end. A place adds nothing to who may say what: a stranger that turns up at a
   place is a stranger in a session, as it is at an address.
-- **A place takes two parties.** A third is told nothing, as a stranger without the number is told nothing at a pairing
-  ([ADR-076](ADR-076-the-owners-door.md)).
+- **One machine waits at a place, and others ask for it.** Whoever asks is passed on to the one that waits, and the
+  session decides who is real. More than one may ask at a time, up to a small bound, and a newer asker pushes out the
+  oldest, as a newer connection does in ADR-074. So a stranger that finds a name can't hold a place against the
+  machine that belongs there. Whoever asks for a name at which nobody waits is told nothing, as a stranger without
+  the number is told nothing at a pairing ([ADR-076](ADR-076-the-owners-door.md)).
 
 **A place where a new machine is added.** Its name is the hash, of a kind of its own, of what the person carried from
 one machine to the other: the number, or what the picture holds ([ADR-153](ADR-153-adding-a-device-without-an-address.md)).
@@ -56,11 +62,18 @@ name is the hash, of a kind of its own, of your **finding secret**, the name of 
   that asks to join and a reader are never told.
 - **It protects where your devices are, and nothing else. Nothing may ever be let in on it.** Whoever has it can ask
   at a meeting point for a device of yours, and then stands in front of a session that asks for its keys.
-- **It is made anew when a device is suspended or removed**, and passed to the others. A device that was away for that
-  still waits at the name of the old one for a while, where a device session tells it the new one. The suspended
-  device has no device session and is not told.
-- The day is in the name so that a name does not follow a device for good. A device waits at yesterday's name and
-  tomorrow's too, because the clock is the platform's.
+- **It is made anew when a device is suspended or removed, by a rule that brings every device to the same one.** It
+  is not a hint that two devices could each make for themselves: they would then wait in two groups that never meet.
+  It is started and handed out as the key of a key epoch is
+  ([ADR-072](ADR-072-who-starts-a-key-epoch-and-who-is-given-its-key.md)): one rule says from the log who makes it,
+  and it is wrapped for each device that the log still accepts. A device's word for it in a session is never enough,
+  so a device that was taken over can't hand out one of its choosing. ADR-155 settles the rule.
+- **Old names are asked for and waited at for 30 days, and no longer**, so that a device that was away finds the
+  others. At most two older secrets are kept. **For those 30 days the device that was suspended still finds your
+  devices' places.** The making anew protects only after them.
+- The day is in the name so that somebody who hears names on a local network can't follow a device from one day to
+  the next. A device waits at yesterday's name and tomorrow's too, because the clock is the platform's. **It hides
+  nothing from a meeting point**, which sees all three names come from one address.
 
 ### The local network
 
@@ -68,7 +81,9 @@ name is the hash, of a kind of its own, of your **finding secret**, the name of 
 machine on the network it is on, and the one that waits at that name answers. Only names are said aloud: no key, no
 identity, no name of a device.
 
-- **A new machine and the device that adds it** ask this way while the pairing is open, and at no other time.
+- **A new machine and the device that adds it** ask this way while the pairing is open, and at no other time. The new
+  machine waits a moment for a second answer before it dials, and where two answer it takes neither
+  ([ADR-153](ADR-153-adding-a-device-without-an-address.md)).
 - **Accepted devices** ask this way for a device that is not where it was seen or heard, under ADR-140's pause and
   allowance, which count such a question as a try.
 - Whoever else is on that network can answer in the other's place. It is then a stranger in a session, and at a
@@ -90,21 +105,52 @@ every machine is (AGENTS.md R24). It is not trusted, and it is the *relay* that
   answered with an address, and none that says whether a place exists.
 - **It proves its keys in a session**, and a device names a meeting point by its address and the name of its keys. So
   somebody else at that address can only stand in the way.
-- **It keeps nothing on a disk.** A place is in its memory while somebody waits there.
+- **It keeps nothing on a disk.** A place is in its memory while somebody waits there. That is its promise. What the
+  design itself gives is the next section.
+- **It bounds the places** that one address may wait at or ask for, the wrong names one address may try, and the
+  places in all.
+
+### A session with a meeting point
+
+**Only the meeting point proves itself. A device shows it a key that it made for that one connection, and nothing
+else.** This is a new form of the handshake, and not the session that every machine has today. There the machine that
+starts sends its device, the certificate of its working key and its signing keys
+([ADR-074](ADR-074-who-is-at-each-end-of-a-session.md), [ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md)).
+A meeting point that was reached that way would be handed the lasting name and keys of every device, with its
+address, every day. It would then be able to keep exactly the list that this record turns down a directory for.
+
+- It touches the handshake ([ADR-040](ADR-040-the-session-handshake.md)), who is at each end (ADR-074) and what the
+  gate takes as a finish. It is designed in ADR-155 and belongs in the review of the cryptography.
+- **Until it exists, a device goes to no meeting point but one of your own.**
+- The gate's answer that shows a sender is at its address, and the bounds on unfinished handshakes, are for each
+  address. Through a place everybody comes from the meeting point's address. ADR-155 says how both work there, so
+  that all strangers at one meeting point don't share one small allowance.
 
 **First through the meeting point, then straight.** This is how a NAT is passed, and it follows the pattern of ICE that
 [Vision.md](../Vision.md#open-topics) names.
 
 1. The session is set up through the place. Its handshake proves both ends, as always.
-2. **Only inside that session** the two say where they might be reached: the addresses of their own network
+2. **Only inside a device session** the two say where they might be reached: the addresses of their own network
    interfaces, and the address the meeting point says it saw them at.
 3. Both try those, each from its side at the same moment, which opens most home routers for the other's datagrams.
-4. **The session moves to the first path that answers**, as it follows a device whose address changes
-   ([ADR-075](ADR-075-new-keys-and-a-new-address.md)): the connection is named in every datagram and not by its
-   address.
+4. **The session moves to a path that answered a question which carries a fresh value under the session's keys.** The
+   connection is named in every datagram and not by its address.
 5. Where no straight path answers, the session stays on the meeting point.
 
-So a device's address is said only to a machine that has proven it is yours, and the meeting point needs no say in it.
+**This is a new rule, and a narrow one.** [ADR-075](ADR-075-new-keys-and-a-new-address.md) moves a session only when
+its old path stayed silent, so that nobody can pull a session off a path that is whole. Here the path through the
+meeting point is whole and the session leaves it. That is allowed only to an address that the proven peer named
+inside the session and that answered as in step 4. Everywhere else ADR-075's rule stands.
+
+**Trying an address sends to a machine that asked for nothing**, which the gate does nowhere else
+([ADR-051](ADR-051-the-network-gate.md)). Whoever names the addresses aims those datagrams: a device of yours that
+was taken over, or a meeting point that says *I saw you at* and names a victim. So a device takes at most four
+addresses from one peer, sends each at most three datagrams, and those are small. The numbers are to be measured.
+
+**A session that is no device session never moves and says no address.** At a pairing the other end has proven a key
+and nothing more, and whoever had the number could be it. So a device's address is said only to a machine that has
+proven it is yours. A pairing stays on the path it began on, and addresses are said in the first device session
+after the new machine started again as a device.
 
 **What passes through a meeting point is bounded**, for each place and for each address that sends, in datagrams and in
 bytes. The default one carries little: enough for key events, the workspace, a question and its answer. Large content
@@ -117,22 +163,31 @@ meeting point's keys. It is filled from three places:
   device. For one person this is the whole of it, and it is what the tests and the owner's runs use.
 - **The default**, a list that comes with the release and is signed with it (P38). **It is empty until somebody runs
   one**, and that is the owner's decision (D24).
-- What your other devices use, told in a device session.
+- What your other devices use, told in a device session. **What a device told is forgotten when it is suspended or
+  removed**, as its addresses are (ADR-140). Otherwise a device that was taken over could name a meeting point of
+  its own and have yours wait there for good.
 
-A new machine has only the default list, and what a picture told it (ADR-153).
+A new machine has only the default list, and what a picture told it (ADR-153). **A meeting point that a picture named
+is used for that one pairing, and is not kept or passed on**, unless the picture came from a device of the identity
+that the machine then joined.
 
 ## What a meeting point sees, and what it can do
 
 - **It sees** the network address of every machine that waits or asks, when, for how long and how much. From that it
   can tell which addresses belong together, so which devices are one person's, and when each is on.
-- **It can't** read or change anything, add a device, pose as one, or learn a device's name or keys from a place's
-  name. A session's handshake is as it is at an address.
+- **It can't** read or change anything, add a device or pose as one. It learns no device's name or keys from a
+  place's name, nor from its session with the device, once that is of the new form above.
 - **It can stop** two machines from meeting, and it can pass on slowly. Then ADR-140's addresses and the typed address
   are what is left. Devices that have met straight no longer need it.
 - **At a pairing by numbers it is the machine in the middle**, and it has what ADR-076 gives one: one chance in a
-  million for each pairing that a person begins and sees fail. That it sits in the middle of everybody's pairings is
-  new. See [ADR-153](ADR-153-adding-a-device-without-an-address.md), "Weak points". A pairing by a picture does not
-  have this limit.
+  million for each pairing that a person begins. It can work the first number out of a place's name, which ADR-076
+  never counted as a secret. That it sits in the middle of everybody's pairings is new. See
+  [ADR-153](ADR-153-adding-a-device-without-an-address.md), "Weak points". A pairing by a picture does not have this
+  limit.
+- **It is an open door.** Two machines that agree on any 16 bytes get a relay that hides each from the other's
+  network and keeps no record. What it passes on is sealed, so nothing shows it that this is NeuronCore's. The bounds
+  limit how much for each address, and somebody with many addresses has many bounds. A default meeting point will
+  carry other people's traffic, and whoever runs it answers for that (D24).
 
 ## What running the default one means
 
@@ -155,7 +210,12 @@ owner's own, on a test network, with fixture keys.
   where your devices wait. That brings it in front of a session that it can't complete once it is suspended. It
   learns that a device is on only if that device answers a stranger's hello, which is the same as at an address it
   knows from ADR-140.
-- It can't wait at another device's place in its stead for long: the others take whoever proves that device's keys.
+- It can ask at your devices' places, and wait at the place of a device that is off, for the 30 days that old names
+  last. The session shows it is not that device, and a newer asker pushes it out. So it can get in the way there,
+  and no more.
+- **A stranger that hits the name of a pairing is answered by the waiting device's hello**, and a device that answers
+  shows its device and certificate to whoever completes a handshake (ADR-074). So trying names yields, rarely, the
+  names of devices that are just adding a machine. Ten digits and the bounds keep it rare.
 
 ## Limits
 

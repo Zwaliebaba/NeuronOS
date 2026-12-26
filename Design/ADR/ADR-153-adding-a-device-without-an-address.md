@@ -1,7 +1,12 @@
 # ADR-153 — Adding a device without typing an address
 
-**Status:** proposed, 2026-12-26. A design only: nothing of it is built. **Not reviewed for security, which comes
-before any of it is built.** Not yet reviewed by the owner. Packages P63 and P65. It changes how the pairing of
+**Status:** proposed, 2026-12-26. A design only: nothing of it is built. Not yet reviewed by the owner. Packages P63
+and P65.
+
+**Reviewed for security once, 2026-12-26, and changed for it.** By numbers on one network (P63) may be built. A device
+that shows the picture, with the code, is sound, and waits for the meeting point (P64). **A new machine that shows
+the picture is the owner's to decide (D27)**, because as first written it undid the owner's decision of 2026-12-23
+that the second number stays. It changes how the pairing of
 [ADR-076](ADR-076-the-owners-door.md) is reached and what a person carries between the two machines, and nothing about
 who may add a device.
 
@@ -32,19 +37,31 @@ two machines can read a picture. The typed address stays as a third, for when th
 It is the pairing of ADR-076, with one change: **the first number names the place where the two meet**, and the address
 is gone.
 
-1. At a device you sit at: *Add a device*. It shows a number, for five minutes.
-2. At the new machine: *Make it one of my devices*, and type the number. It shows a code of six digits.
+1. At a device you sit at: *Add a device*, and say whether the new machine is **on this network** or **somewhere
+   else**. It shows a number, for five minutes.
+2. At the new machine: *Make it one of my devices*, say the same, and type the number. It shows a code of six digits.
 3. At the device, type the code. It shows the keys by name and a second number of six digits.
 4. At the new machine, type the second number. A root key signs at the device.
 
 - The exchange, the commitment, both hashes, the three wrong tries and the five minutes are as they are. Whoever
   answers at the place is pinned, as whoever answered the dial is today.
-- **On one network the first number stays eight digits.** Whoever can answer there is on your network already.
-- **Through a meeting point it has ten.** The name of the place is all that keeps a stranger out of it, and at a
-  meeting point every machine on the internet can try names. A stranger that hits a name takes the one attempt and
-  becomes the machine in the middle. With eight digits and many pairings open at once, that can be done on purpose.
-  Ten digits and the meeting point's bound on wrong names for each address make it rare. The page shows ten when
-  the device could not be found on the network and shows eight otherwise, and the new machine takes either.
+- **On one network the first number stays eight digits.** The new machine says the place's name to every machine
+  there, and anybody undoes that hash in a second. **So the number keeps nobody on your network out**: a guest's
+  machine or a lamp has it, can take the pairing's one attempt, or can answer first and stand in the middle with its
+  one chance in a million. Today that takes getting onto the path between the two. It is the same kind of attacker
+  with less work, and the code and the second number are what stop it, as before.
+- **Somewhere else it has ten.** The name of the place is all that keeps a stranger out of it, and at a meeting point
+  every machine on the internet can try names. A stranger that hits a name takes the pairing's one attempt, and that
+  pairing is over. With eight digits and many pairings open at once, that can be done on purpose. Ten digits and
+  the meeting point's bound on wrong names for each address make it rare.
+- **Eight digits never reach a meeting point.** With eight, both ends wait and ask on the local network only. With
+  ten, at a meeting point. The two lengths are hashed under kinds of their own, so a place of the one is never a
+  place of the other. That is why the person says first where the new machine is.
+- **Where two answer, the new machine takes neither** and says so. On a local network it waits a moment for a second
+  answer before it dials.
+- **A code that was typed right and did not match is said in words**, the second time it happens: *somebody may be
+  between the two machines*. One failed try reads as a slip of the finger, and whoever is in the middle counts on
+  that.
 - This way needs no camera and no phone, and is the first thing built (P63).
 
 ### By a picture
@@ -66,7 +83,9 @@ NeuronCore, which draws everything itself (D3).
 of no kind of link that it would open. A camera app that reads it shows bytes and starts nothing. **A picture is taken
 in only from the page *Add a device*, or from the page of a machine that has no identity.**
 
-**A picture counts for five minutes and for one exchange.**
+**A picture counts for five minutes and for one exchange.** It ends as well at the first party that fails the proof
+below, so that somebody who watches gets no tries. The machine that showed it forgets the secret then, also over a
+restart, so a photograph of the screen is worth nothing later.
 
 #### A new machine shows it, and a device of yours reads it
 
@@ -74,18 +93,30 @@ This is the owner's example: the phone is a device, and the PC is new.
 
 1. At the new machine: *Make it one of my devices*. It shows the picture.
 2. At the device: *Your devices*, *Add a device*, and point the camera at it.
-3. The device says what it is about to do, you choose the kind of device, and a root key signs.
-4. The new machine says whose device it now is.
+3. The device says what it is about to do, and a root key signs.
+4. **Where the two did not meet on one network**, the device shows a second number of six digits, and you type it at
+   the new machine. *Proposed, and the owner's to decide (D27).*
+5. The new machine says whose device it now is.
 
-Nothing is typed. What does the three jobs:
+On one network nothing is typed. What does the three jobs:
 
 - **Job 1, the keys.** The device has the names of the new machine's keys from the picture, in full. It meets the
   machine at the place, and the session shows those keys or the device stops. This is stronger than the six digits:
   nobody in the middle has even one chance in a million.
 - **Job 2, the identity.** The new machine takes the identity of whoever proves, inside the session, that it knows the
-  picture's secret: a hash, of a kind of its own, over the secret and the names of both machines' keys as the session
-  showed them. Only a machine that saw the picture can send it, and it can't be passed on by a machine in the middle,
-  because the keys are in it.
+  picture's secret: a hash over the secret, the names of both machines' keys as the session showed them, the name of
+  the place and the meeting point's keys. Each direction has a kind of its own for it. Only a machine that saw the
+  picture can send it, and it says nothing at any other exchange.
+- **Job 2 has a hole, which the second number of step 4 is there for.** Anybody who sees the picture within the five
+  minutes can prove the same: somebody behind you, a camera, a call in which your screen is shared. The new machine
+  would join that stranger's identity. Your device says that the adding failed, and the new machine says that it
+  joined, **which is the case the owner decided against on 2026-12-23**, when the second number stayed
+  ([ADR-076](ADR-076-the-owners-door.md)). "It holds nothing yet" is true for a minute. Then you work at that PC,
+  and what you make there is the stranger's to read. The ways out:
+  1. Keep the second number in this direction, always.
+  2. **Nothing typed on one network, and the second number where the two meet at a meeting point.** The watcher
+     then has to be on your network as well. *Proposed.*
+  3. Accept the hole, as a decision that replaces the one of 2026-12-23 for this case.
 - **Job 3** is unchanged.
 
 #### A device of yours shows it, and the new machine reads it
@@ -94,7 +125,7 @@ The other way round: the PC is a device, and the phone is new.
 
 1. At the device: *Add a device*. It shows the picture.
 2. At the new machine: *Make it one of my devices*, and point the camera at it. It shows **a code of six digits**.
-3. At the device, type the code. It shows what asks, you choose the kind of device, and a root key signs.
+3. At the device, type the code. It shows what asks, and a root key signs.
 
 - **Job 2, the identity.** The new machine has the names of the device's keys and of its identity from the picture, in
   full. Stronger than the second number, which is gone.
@@ -104,9 +135,10 @@ The other way round: the PC is a device, and the phone is new.
   key in the place of your phone, with your phone's name on it. The code is the one of ADR-076, and it is of the
   secret too.
 
-**Why the two directions differ.** A stranger who saw the picture on a *new* machine can make that machine a device of
-the stranger's identity. It holds nothing yet, and your device says that the adding failed. A stranger who saw the
-picture on a *device* would become a device of yours. So the second case keeps six digits and the first needs none.
+**Why the two directions differ.** A stranger who saw the picture on a *device* would become a device of yours, which
+is the worst that can happen here. So that case keeps its six digits everywhere. A stranger who saw the picture on a
+*new* machine can make that machine a device of the stranger's identity, which is bad enough to need a number
+wherever the stranger need not be in your house.
 
 ### What stops somebody from having you read their picture
 
@@ -120,7 +152,14 @@ that says *scan this to log in*, which is in truth an attacker's machine asking 
   is a page of NeuronCore's own, which no app can imitate ([ADR-107](ADR-107-how-neuroncore-asks-you.md)).
 - **The picture is taken in only from *Add a device*.** No link, no notice and no other app leads there.
 - **It counts for five minutes and once.** A printed picture, or one in a letter, is dead.
+- **The device says when the machine is not on your network**, which it knows from the way the two met: *This machine
+  is not on your network. Go on only if you know why.* A picture on a web page is always a machine somewhere else. At
+  home the sentence rarely shows, so it is not one that people learn to skip.
+- **A machine that was added by a picture starts as the least that a device can be**, and the kind is not offered on
+  the page that adds it. It is raised afterwards, from *Your devices*.
 - The device is in the list of your devices from then on, with the day it was added, and is removed as any other.
+  Whether the event that adds a device also records by which way it was added, so that a later doubt can be looked
+  up, is to be settled with the package: it is a change to a format.
 
 **What is left.** A person who is talked through it, at a live web page, and who then opens *Add a device*, points
 the camera and touches the security key, adds the attacker's machine. Nothing here can tell a machine in front of you
@@ -133,31 +172,32 @@ person types the attacker's number as well.
   the door (ADR-076). A suspended or removed device's keys are refused as before.
 - One pairing at a time, by one way.
 - **After it was added**, the new device is told, in a device session, the addresses of the others (ADR-140), the
-  finding secret and the meeting points (ADR-152). Where the pairing ran through a place, the address it keeps for
-  the device that added it is the one the session moved to.
+  finding secret and the meeting points (ADR-152). **A pairing's session never moves and says no address** (ADR-152).
+  So after a pairing through a meeting point the new device keeps no address for the device that added it, and
+  finds it at its place after the restart.
 
 ## Weak points
 
 For the security review, which decides them:
 
-- **A meeting point is in the middle of every pairing by numbers that goes through it.** One chance in a million for
-  each pairing is what ADR-076 accepted for a machine that has to get onto your network path first. The default
-  meeting point is on everybody's path. Each try makes a pairing fail in front of a person, so trying them all is
-  loud, and trying a few is one in a million of a few. Whether that is still few enough is open. Longer numbers are
-  the price of closing it. The picture closes it without one.
+- **A meeting point is in the middle of every pairing by numbers that goes through it.** The review's judgement: the
+  one in a million holds, whatever the meeting point computes. Two things around it are weaker than ADR-076 reckoned.
+  A meeting point that tries each pairing once makes everybody's first try fail and the second work, which nobody
+  takes for an attack. And it pays without a target: against one chosen person it stays hopeless, and against
+  everybody it is one identity, a random one, for each million pairings. For a meeting point of your own that is as
+  safe as today. For a default one it is acceptable while use is small, **and is decided again before a default
+  list is filled (D24)**. What would close it then: a code of nine digits through a meeting point that is not yours
+  (only the code matters, since a win there puts the attacker's key before your root key), the picture, or the
+  password-authenticated exchange below.
 - **The picture's secret is on a screen.** The first direction rests on nobody else seeing it for five minutes.
 - **Ten digits against eight** is reckoned and not measured, and rests on a bound that the meeting point keeps. A
   meeting point that does not keep it only makes pairings fail.
-- **A new machine that two parties answer.** It pins the first. Where a second one proves the secret too, it should
-  stop and say so and take neither.
-- **The kind of device is chosen after a scan as lightly as after a code.** A device that was added by somebody's
-  mistake reads everything.
 - **The reader of a picture is a parser of what a stranger shows**, and needs a fuzz target and a bound.
 
 ## What can be built before there is a phone
 
-- **Now:** the numbers with no address, on one network and through a meeting point (P63, P64). That alone takes the
-  address out of the owner's run.
+- **Now:** the numbers with no address on one network (P63). That alone takes the address out of the owner's run.
+- **After the meeting point's session is designed and reviewed:** the numbers through a meeting point (P64).
 - **Now:** showing a picture, and both exchanges, tested by handing the picture's bytes to the other machine (P65).
 - **Not before a platform has a camera:** reading a picture. NeuronCore has no port for a camera
   ([ADR-131](ADR-131-introducing-a-storage-node.md), "Alternatives"), and the build plan leaves a phone out. A PC's
