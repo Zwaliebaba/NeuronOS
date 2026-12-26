@@ -298,5 +298,6 @@ head that is a signed link of the center's chain, and on the checkpoint node the
 the second backup sends three things: the last stretch of the chain, which grew by the first manifest's link, the manifest and its head. A node that gives back other bytes gets no manifest, and one that changes the
 manifest gets no head at either node. A node that does not serve the device is told nothing. Only a home device names
 a node. The names and the last backup outlive a power cut. `MayLeaveForBackup` is tested line by line.
+`Tests/BrokerCoreTests/BackedSuspensionsTests.cpp`: the suspensions that the backup carries, with the same brokers.
 `Tests/ObjectStoreCoreTests/BackupReadingTests.cpp`: the real store's listing, in parts of every size, with a
 chain of more than one stretch. Not tested there: credentials, which that test's stores hold none of with signatures.
