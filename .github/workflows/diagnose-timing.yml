@@ -28,6 +28,30 @@ jobs:
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
           & $dumpbin /disasm /out:x64\Release\CryptoTests.disasm.txt x64\Release\CryptoTests.dll
+      # The artifact can't be fetched from where the diagnosis is read, so the functions that matter go into the log.
+      - name: Print the functions of Keccak
+        shell: pwsh
+        run: |
+          $name = ''
+          $body = [System.Collections.Generic.List[string]]::new()
+          $printed = 0
+          function Flush {
+            if ($script:name -and $script:printed -lt 30000) {
+              $text = $script:body -join "`n"
+              $isKeccak = $script:name -match 'Keccak'
+              $isCaller = ($script:name -match 'lambda|SecretOperations|Diagnose|_Do_call') -and ($text -match 'Keccak')
+              if ($isKeccak -or $isCaller) {
+                Write-Host "FUNCTION $($script:name)"
+                Write-Host $text
+                $script:printed += $script:body.Count
+              }
+            }
+          }
+          foreach ($line in [System.IO.File]::ReadLines("$PWD\x64\Release\CryptoTests.disasm.txt")) {
+            if ($line -match '^\S.*:$') { Flush; $name = $line; $body.Clear() }
+            elseif ($line.Trim()) { $body.Add($line) }
+          }
+          Flush
       - uses: actions/upload-artifact@v4
         with:
           name: crypto-tests-release
