@@ -321,7 +321,7 @@ ALLOWED_DEPENDENCIES = {
   # its own store's sync for a lost device from what a storage node holds (ADR-083). Otherwise it carries it unread.
   "BrokerCore": {"Rules", "Session", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # The mock machine runs the components that a test has assembled (ADR-093).
-  "BrokerCoreTests": {"BrokerCore", "OutsideMock", "Runtime", "Assembler", "ComponentWriter", "SimulatedPlatform", "Rules", "Session", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "BrokerCoreTests": {"BrokerCore", "LauncherCore", "OutsideMock", "Runtime", "Assembler", "ComponentWriter", "SimulatedPlatform", "Rules", "Session", "Sync", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStoreCore": {"Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   "ObjectStoreCoreTests": {"ObjectStoreCore", "SimulatedPlatform", "Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # Not Runtime: the service that holds the content keys takes no component apart (ADR-142).
