@@ -238,9 +238,10 @@ These mostly own directories of their own, and run side by side where "Needs" al
 
 - **What takes longest is one chain:** P02, then P11, then P14, then P19. P15 comes before P19 too. A day lost there is a day
   lost at M1. P02 merges its change and intent records first, and its rarer ones after.
-- **CI is the brake, not the number of threads.** Each pull request that touches code runs seven Windows
-  jobs, about five at a time. The slowest, `Debug|x64`, took 72 minutes on 2026-12-24, and the slowest
-  part of `Asan` 58. A change to Markdown alone runs none. Push when a piece is whole.
+- **CI is the brake, not the number of threads.** A push to a pull request that touches code starts seven jobs, five of
+  them on Windows, and about twenty jobs run at once. The check took 27 to 38 minutes on 2026-12-26. The suites
+  unoptimized and under `Asan`, ARM64 and fuzzing run every night on `main` instead
+  ([ADR-150](ADR/ADR-150-ci-tests-side-by-side.md)). A change to Markdown alone runs none. Push when a piece is whole.
 
 **ADR numbers.** Each package has numbers of its own, so that parallel pull requests don't collide. A
 number that is not used stays unused.
@@ -259,7 +260,9 @@ number that is not used stays unused.
 1. A package edits only what it owns. Something needed elsewhere is asked of the thread that owns it.
 2. Merge `main` into the branch before merging the pull request, and let CI run on that. Two changes
    that each pass alone can still break together, and nothing on GitHub prevents it.
-3. After merging, look at the run on `main`. Whoever turned it red repairs it before anything else.
+3. After merging, look at the run on `main`. Whoever turned it red repairs it before anything else. The same holds for
+   the nightly run. A change that could break `Asan`, ARM64 or a fuzz target can be tried before it is merged, by
+   starting `nightly.yml` by hand on its branch.
 4. AGENTS.md rules from R29 are numbered when they merge, not before.
 5. Portable code can be read by a second compiler in a Linux container before it is pushed:
    `g++ -std=c++23 -fsyntax-only -I. -I<project> <file>`. On 2026-12-22 g++ 13.3 accepted every `.cpp`

@@ -7,9 +7,10 @@ and the date above.
 
 What was built and had not reached `main` by then is [in a table of its own](#built-and-not-on-main).
 Everything else here is about `main`. It was written by reading the design documents, the ADRs and the
-code. CI builds and runs x64 in Debug, Asan and Fuzz, and ARM64 in Debug
-([ADR-139](ADR/ADR-139-arm64-is-built-and-run.md), which says what is not shown there). Release is built
-there for cryptography alone.
+code. CI runs every test on x64 for each change, on optimized code. Every night it runs x64 in Debug, Asan and Fuzz, and
+ARM64 in Debug ([ADR-150](ADR/ADR-150-ci-tests-side-by-side.md), and
+[ADR-139](ADR/ADR-139-arm64-is-built-and-run.md), which says what is not shown on ARM64). Release is built there for
+cryptography alone.
 
 ## In short
 
