@@ -23,8 +23,8 @@ first by a third. The owner holds the third key and the fallback key.
   signer, the switch by the third key voids the one and rests on the other, and it is the same circle.
 
 So the switch does not do what Identity.md says of it. ADR-032 settled finding 1 with "the fallback switch stays the
-only way out". For a switch signed by a key that a replacement brought in, there is no way out. Three cases, each a
-test that failed before this change:
+only way out". For a switch signed by a key that a replacement brought in, there was no way out. Three cases as the
+rules judged them before this change, each a test that failed then and that the rules now decide for the switch:
 
 | Case | Before this change |
 |---|---|
@@ -81,7 +81,7 @@ away. ADR-078's limits stay as they are.
 
 On Linux with g++ 13, before the first build by MSVC, which is CI's.
 
-**Known answers**, `Tests/RulesTests/KeyEventLogTests.cpp`, six new tests. Four are the cases above and failed
+**Known answers**, `Tests/RulesTests/KeyEventLogTests.cpp`, seven new tests. Four are the cases above and failed
 before the change. `ASwitchThatNamesTheRivalStandsAndTakesTheRivalWithIt` fixes what the rule does with a made-up switch (see
 Limits). `ASwitchFallsWithTheSwitchThatCommittedToItsFallbackKey` passes before and after: rule 4 still holds
 between switches.
@@ -117,23 +117,30 @@ fallback key counts, and no longer that the event that made its signing key a ro
 | Depth 4, device menu, by hand, `-O2`, 10.5 minutes | 21,345,432 | passes |
 | Depth 4, root-key menu, by hand, `-O2`, 23 minutes | 52,057,830 | passes |
 
-**The services**, at `-O2`: `BrokerCoreTests` (596 tests), `ObjectStoreCoreTests` (190) and the switch between two
-simulated installations in `SystemTests` pass unchanged. No test outside `RulesTests` had to change.
+**The services**, at `-O2`: `BrokerCoreTests` (597 tests), `ObjectStoreCoreTests` (190) and the switch between two
+simulated installations in `SystemTests` pass. No test outside `RulesTests` had to change, and `BrokerCore` did not:
+`ASwitchByAReplacedInKeyEndsTheContestOfTheKeyItReplacedThroughTheDoor`, from the security review, takes the third
+case through the owner's door.
+
+The security review added two menus of its own at depth 4, one with a switch on a second fallback key and one with
+a switch by a key whose replacement lost: 2,480,982 and 4,227,600 logs, which pass. The menus on the build server
+have no switch on a second fallback key; `ASwitchOnTheNextFallbackKeyStandsAgainstARivalToo` is the known answer for
+it. The second check stops asking once a root key is replaced after the switch.
 
 This is a bounded search and not a proof.
 
 ## Limits
 
-- **The rules do not keep what the switch rests on.** When the rival is known first, the owner's replacement is
-  void by an event that counts, and a store drops it (ADR-033). The switch can only be judged when it is held
-  again. Keeping it, and offering it when the switch is handed in, belongs to bringing back what a root key's event
-  took away, which is not built. Until it is, this rule covers the switch that was made before the rival came, and
-  not the one made after.
+- **The rules judge a switch only when every event it rests on is held.** A store may have dropped such an event
+  ([ADR-033](ADR-033-frontiers-in-layers.md)), and keeping it is not built.
 - **The fallback key now switches with a few more keys.** Identity.md accepts that the fallback key and any security
-  key that was ever a root key can switch. Under this rule the same holds for a key that a replacement named which
-  later lost to a rival or to a contest. Before, such a switch left the identity contested, which whoever has the
-  fallback key can do anyway. Without the fallback key nobody gains anything: the first two harness checks say so
-  for every ordering.
+  key that was ever a root key can switch. Under this rule the same holds for every key that a replacement ever
+  named which was authorized in its own past, whether or not it came to count. Three kinds of people hold one. You,
+  with the security key of a replacement that lost. Whoever holds a root key or a removed one, who gains nothing:
+  that key and the fallback key could switch before. And whoever had a root key in hand for a while and signed a
+  replacement that names a key of their own: before, once that root key was replaced, their key and the fallback
+  key only contested the identity, and now they switch. That is the one real widening. In every case the fallback
+  key is needed. Without it nobody gains anything: the first two harness checks say so for every ordering.
 - **A made-up switch can name the rival and still stand.** It rests on the owner's replacement, names the rival,
   and counts. The rival then counts up to the switch, and what the replaced-in key signed before is void. Only
   whoever holds the fallback key can write that, and it gives them less than leaving the rival out. A device never

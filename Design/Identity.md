@@ -427,9 +427,11 @@ remedy that is not in that event from the start can never be added to it.
 - **The fallback key together with any security key that was ever a root key of yours, and its
   PIN, can switch** — from a past in which that security key still counted. A removed root key is
   therefore harmless only while the fallback key is safe. Two such switches, the thief's and
-  yours, leave the identity *contested*. The same holds for a key that a replacement named and
-  that never came to count, because another replacement of the same key stood
-  ([ADR-149](ADR/ADR-149-a-switch-stands-on-the-fallback-key.md)).
+  yours, leave the identity *contested*. The same holds for every key that a replacement of yours
+  ever named, also one that never came to count
+  ([ADR-149](ADR/ADR-149-a-switch-stands-on-the-fallback-key.md)). Destroy such a security key.
+  Whoever had a root key of yours in hand can have named a key of their own, and replacing the
+  root key does not end that: only a switch does.
 - **A fallback key that is lost can't be replaced.** Only a switch changes the commitment, and a
   switch needs the key. The identity carries on without one. If a root key could set a new
   commitment by itself, so could whoever had forged that root key.
