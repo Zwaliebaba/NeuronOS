@@ -5,9 +5,12 @@
 
 #include "PCode/Outcome.h"
 #include "RuntimeServiceCore/BrokerRootKeys.h"
+#include "RuntimeServiceCore/RootKeyDesk.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -452,6 +455,137 @@ public:
     (void)other.Last<Encoding::AskSignWithRootKey>();
     other.Answer({.stage = DeskStage::Done, .signatures = {6}});
     Assert::IsTrue(other.signatures == std::vector<std::uint8_t>{6});
+  }
+
+  TEST_METHOD(AGoingOnThatGotLostIsAskedForAgain)
+  {
+    Bench bench;
+    RuntimeServiceCore::RootKeyDesk desk({.onChanged = [] {}, .say = [](std::string, bool) {}}, &bench.keys);
+    desk.Make(false, [](const Encoding::KeyGroup&) {});
+    const Encoding::RootKeyProgress swap{.stage = DeskStage::SwapKeys, .step = 2, .stepCount = 7};
+    bench.Answer(swap);
+    Assert::IsTrue(desk.Shown()->stage == RootKeyStage::SwapKeys);
+    desk.GoOn();
+    (void)bench.Last<Encoding::AskGoOnWithRootKey>();
+    bench.Refuse(PCode::Outcome::TimedOut); // the desk never heard of it
+    for (int looks = 0; looks < 100; ++looks)
+    {
+      bench.Wait();
+      (void)bench.Last<Encoding::AskRootKeyProgress>();
+      bench.Answer(swap);
+    }
+    Assert::IsTrue(desk.Shown()->stage == RootKeyStage::SwapKeys, L"the page asks for a touch, and the broker waits for the swap");
+  }
+
+  TEST_METHOD(AnswersInAnyOrderNeverSayAnythingAfterTheEnd)
+  {
+    // Random orders of answers, refusals, time and what the person does, against what RootKeys.h promises.
+    std::uint64_t seed = 1;
+    const auto draw = [&seed](std::uint64_t _below)
+    {
+      seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+      return (seed >> 33u) % _below;
+    };
+    for (int round = 0; round < 3000; ++round)
+    {
+      Bench bench;
+      std::uint64_t current = 0;
+      bool isOver = true;
+      std::uint64_t begun = 0;
+      const auto onSaid = [&](std::uint64_t _which, RootKeyStage _stage)
+      {
+        Assert::IsTrue(_which == current && !isOver, L"said after its end, or for another");
+        isOver = _stage != RootKeyStage::Touch && _stage != RootKeyStage::SwapKeys;
+      };
+      std::vector<bool> isAnswered;
+      for (int step = 0; step < 60; ++step)
+      {
+        switch (draw(8))
+        {
+        case 0:
+          current = ++begun;
+          isOver = false;
+          if (draw(2) == 0)
+          {
+            bench.keys.Make(false,
+                            [&, which = current](const RootKeyProgress& _p, const Encoding::KeyGroup* _made)
+                            {
+                              Assert::IsTrue((_made != nullptr) == (_p.stage == RootKeyStage::Done));
+                              onSaid(which, _p.stage);
+                            });
+          }
+          else
+          {
+            bench.keys.Sign(ROOT_KEY, RuntimeServiceCore::SignedKind::KeyEvent, std::vector<std::uint8_t>{1},
+                            [&, which = current](const RootKeyProgress& _p, const std::vector<std::uint8_t>* _signed)
+                            {
+                              Assert::IsTrue((_signed != nullptr) == (_p.stage == RootKeyStage::Done));
+                              onSaid(which, _p.stage);
+                            });
+          }
+          break;
+        case 1:
+          bench.keys.GoOn();
+          break;
+        case 2:
+          if (draw(4) == 0)
+          {
+            bench.keys.GiveUp();
+            isOver = true;
+          }
+          break;
+        case 3:
+          bench.Wait(draw(2 * AGAIN));
+          break;
+        default:
+          isAnswered.resize(bench.asked.size(), false);
+          if (!bench.asked.empty())
+          {
+            const std::size_t place = draw(bench.asked.size());
+            if (!isAnswered[place])
+            {
+              isAnswered[place] = true;
+              const auto then = bench.asked[place].then;
+              if (draw(4) == 0)
+              {
+                then({.outcome = draw(2) == 0 ? PCode::Outcome::Busy : PCode::Outcome::TimedOut, .detail = 0, .body = {}}, nullptr);
+              }
+              else
+              {
+                const std::uint64_t number = std::visit(
+                  [](const auto& _r) -> std::uint64_t
+                  {
+                    if constexpr (requires { _r.number; })
+                    {
+                      return _r.number;
+                    }
+                    else
+                    {
+                      return 0;
+                    }
+                  },
+                  bench.asked[place].request);
+                Encoding::RootKeyProgress progress{.number = number, .stage = static_cast<DeskStage>(1 + draw(5))};
+                if (progress.stage == DeskStage::Done)
+                {
+                  draw(2) == 0 ? void(progress.made = Encoding::KeyGroup{}) : void(progress.signatures = {1});
+                }
+                const Encoding::RootKeyResult result{progress};
+                then({.outcome = PCode::Outcome::Done, .detail = 0, .body = {}}, &result);
+              }
+            }
+          }
+          break;
+        }
+        Assert::IsTrue(!isOver || bench.keys.NextNanoseconds() == 0, L"it asks on after its end");
+      }
+      // Whatever came, an ask that is under way either waits for an answer or has a time.
+      isAnswered.resize(bench.asked.size(), false);
+      if (!isOver && bench.keys.NextNanoseconds() == 0)
+      {
+        Assert::IsTrue(std::ranges::find(isAnswered, false) != isAnswered.end(), L"it hangs");
+      }
+    }
   }
 };
 

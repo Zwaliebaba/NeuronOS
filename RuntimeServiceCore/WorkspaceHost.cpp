@@ -2838,6 +2838,11 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   }
   else if (const auto* made = std::get_if<Views::MakeRootKeyWish>(&_wish))
   {
+    // A new root key is signed in by one that stands. Where none can be asked here, that is said before any touch.
+    if (!RootKeyToSignWith(made->replaced))
+    {
+      return;
+    }
     m_keys.Make(made->isUnsureAllowed,
                 [this, replaced = made->replaced](const Encoding::KeyGroup& _made)
                 {

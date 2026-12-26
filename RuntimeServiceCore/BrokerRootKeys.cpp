@@ -195,6 +195,10 @@ void BrokerRootKeys::Send(const Encoding::RootKeyRequest& _request, bool _isGoOn
                if (_isGoOn)
                {
                  m_asked->isGoingOn = false;
+                 if (_result == nullptr)
+                 {
+                   m_asked->said.reset(); // the desk may not know of the swap, and then it has to be asked for again
+                 }
                }
                Take(_answer, _result);
              });
