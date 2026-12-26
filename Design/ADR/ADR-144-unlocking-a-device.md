@@ -535,7 +535,9 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   heard: what it signs is held by the cut either way, and one that knew and could not lock would only stop working.
   In this stage that is every device the product makes. A locked device that is told says so and
   stays locked. Tests run each of these with two brokers. **Not yet**: the lock page does not say that the device was
-  suspended or removed, or offer to destroy the keys of a removed one.
+  suspended or removed, or offer to destroy the keys of a removed one. A device that a switch to new root
+  keys leaves out is left out here on purpose: the others don't tell it, and when it learns of the switch it says so
+  and does not lock. That is looked at again with bringing devices back (ADR-148).
 - **A device that a person unlocked locks again, by stopping** (`BrokerCore/Broker.h`, `LauncherCore/Launcher.cpp`).
   Not yet reviewed by the owner or for security. The runtime tells the broker how the seat stands
   (`RuntimeToBroker` `TellSeat`): *taken* when somebody typed, pressed or moved the pointer, at most once a minute,

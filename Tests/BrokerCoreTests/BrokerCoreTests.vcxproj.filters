@@ -35,6 +35,7 @@
     <ClCompile Include="SecurityKeyAskerTests.cpp" />
     <ClCompile Include="SecurityKeyQuestionTests.cpp" />
     <ClCompile Include="ServiceTests.cpp" />
+    <ClCompile Include="LockedStartTests.cpp" />
     <ClCompile Include="SessionProofsTests.cpp" />
     <ClCompile Include="SyncScopeTests.cpp" />
     <ClCompile Include="TaskDecisionsTests.cpp" />
@@ -51,6 +52,7 @@
     <ClInclude Include="Abroad.h" />
     <ClInclude Include="StoreStandIn.h" />
     <ClInclude Include="UnderLock.h" />
+    <ClInclude Include="ServiceScene.h" />
     <ClInclude Include="pch.h" />
   </ItemGroup>
 </Project>

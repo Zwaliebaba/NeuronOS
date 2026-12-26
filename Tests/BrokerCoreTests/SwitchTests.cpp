@@ -9,6 +9,9 @@
 #include "BrokerCore/ServingParts.h"
 #include "Encoding/EpochRecord.h"
 #include "Encoding/OwnerRequest.h"
+#include "Encoding/LockDesk.h"
+#include "Encoding/DeviceKeys.h"
+#include "Tests/BrokerCoreTests/UnderLock.h"
 #include "Tests/BrokerCoreTests/Household.h"
 #include "Tests/BrokerCoreTests/Machine.h"
 
@@ -17,6 +20,7 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <memory>
 #include <set>
 #include <utility>
 #include <vector>
@@ -538,6 +542,77 @@ public:
     Assert::IsFalse(seat.Knows(laptop));
     Assert::IsTrue(seat.Knows(seat.house.devices[CENTER].name));
     Assert::IsFalse(seat.machine.At(0).exitStatus.has_value());
+  }
+
+  // Attacks on 218ae3c: a switch and a device that is locked, or that a person unlocked (ADR-144).
+  static void Unlock(Seat& _seat)
+  {
+    const auto answer = _seat.machine.Ask(
+      0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Lock,
+                                                           .body = *Encoding::WriteLockRequest(Encoding::AskUnlock{
+                                                             .kind = Encoding::DeviceLockKind::StandIn, .typed = TypedOfTheTests()})})});
+    Assert::IsTrue(answer.outcome == Outcome::Done);
+    Assert::IsTrue(Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer)->outcome == Outcome::Done,
+                   L"it did not unlock");
+  }
+  [[nodiscard]] static std::unique_ptr<Seat> UnlockedLaptop()
+  {
+    auto seat = std::make_unique<Seat>(LAPTOP);
+    PutUnderLock(seat->Store(), LockSecretOfTheTests());
+    seat->Start();
+    Unlock(*seat);
+    Assert::IsTrue(seat->machine.RunUntil([&seat] { return seat->Store().brokerValues.contains(Encoding::KEPT_STANDING_KEYS); }));
+    return seat;
+  }
+  [[nodiscard]] static Encoding::AskSubmitSwitch SwitchWithout(std::size_t _device)
+  {
+    Seat center(CENTER);
+    center.Start();
+    return center.Signed(
+      center.Prepare(WishFor(_device == CENTER ? std::vector<Hash256>{} : std::vector{center.house.devices[_device].name})));
+  }
+  static void LockedTakes(const Encoding::AskSubmitSwitch& _switch, bool _isVoid)
+  {
+    const auto seat = UnlockedLaptop();
+    seat->machine.CutPower();
+    seat->Start();
+    Assert::IsTrue(seat->machine.RunUntil([&seat] { return seat->machine.HasSaid("It receives from your other devices meanwhile"); }),
+                   L"it did not start as a locked device that receives");
+    // Handed in at the locked device's own screen it is refused, and nothing is kept.
+    const std::size_t held = seat->Store().events.size();
+    seat->Refuses(_switch, DetailOf(ServiceDetail::DeviceLocked));
+    seat->Refuses(Encoding::AskEvents{}, DetailOf(ServiceDetail::DeviceLocked));
+    seat->Refuses(Encoding::AskSubmit{_switch.event}, DetailOf(ServiceDetail::RootKeyNotShown));
+    Assert::AreEqual(held, seat->Store().events.size());
+
+    const auto taken = seat->machine.AskAsStore(0, Encoding::TakeKeyEvents{{_switch.event}});
+    Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(taken).verdicts == std::vector{RecordVerdict::Taken});
+    seat->Store().events.push_back(_switch.event);
+    seat->machine.Wait(Machine::MINUTE);
+    Assert::IsFalse(seat->machine.At(0).exitStatus.has_value(), L"a locked device ended on a switch");
+    Assert::IsTrue(seat->machine.HasSaid("no longer a device of yours") == _isVoid, L"what it said of itself is wrong");
+
+    // It starts again locked from what the store holds, and opens.
+    seat->machine.CutPower();
+    seat->machine.Start();
+    seat->machine.Wait(Machine::MINUTE);
+    Assert::IsFalse(seat->machine.At(0).exitStatus.has_value(), L"it did not start after the switch");
+    if (!_isVoid)
+    {
+      Unlock(*seat);
+      seat->machine.Wait(Machine::MINUTE);
+      Assert::IsTrue(seat->Knows(seat->house.devices[LAPTOP].name));
+      Assert::IsFalse(seat->machine.At(0).exitStatus.has_value());
+    }
+    Assert::IsFalse(seat->Store().isBroken);
+  }
+  TEST_METHOD(ReviewALockedDeviceTakesASwitchThatNamesIt)
+  {
+    LockedTakes(SwitchWithout(CENTER), false);
+  }
+  TEST_METHOD(ReviewALockedDeviceTakesASwitchThatLeavesItOut)
+  {
+    LockedTakes(SwitchWithout(LAPTOP), true);
   }
 
   TEST_METHOD(ASwitchIsPreparedOnADeviceThatAForgeryMadeVoid)
