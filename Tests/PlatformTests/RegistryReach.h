@@ -201,26 +201,34 @@ private:
     {
       return std::nullopt;
     }
-    if (const auto known = m_known.find(descriptor); known != m_known.end())
+    constexpr GENERIC_MAPPING OF_A_KEY{
+      .GenericRead = KEY_READ, .GenericWrite = KEY_WRITE, .GenericExecute = KEY_EXECUTE, .GenericAll = KEY_ALL_ACCESS};
+    return Granted(std::move(descriptor), OF_A_KEY);
+  }
+
+public:
+  /// All that the token gets by this descriptor. One of these is asked about keys or about files, never both.
+  std::optional<ACCESS_MASK> Granted(std::vector<std::uint8_t> _descriptor, GENERIC_MAPPING _mapping)
+  {
+    if (const auto known = m_known.find(_descriptor); known != m_known.end())
     {
       return known->second;
     }
-    GENERIC_MAPPING mapping{
-      .GenericRead = KEY_READ, .GenericWrite = KEY_WRITE, .GenericExecute = KEY_EXECUTE, .GenericAll = KEY_ALL_ACCESS};
     PRIVILEGE_SET privileges{};
     DWORD privilegesSize = sizeof(privileges);
     ACCESS_MASK granted = 0;
     BOOL isGranted = FALSE;
-    if (AccessCheck(descriptor.data(), m_token.get(), MAXIMUM_ALLOWED, &mapping, &privileges, &privilegesSize, &granted, &isGranted) ==
+    if (AccessCheck(_descriptor.data(), m_token.get(), MAXIMUM_ALLOWED, &_mapping, &privileges, &privilegesSize, &granted, &isGranted) ==
         FALSE)
     {
       return std::nullopt;
     }
     const ACCESS_MASK rights = isGranted != FALSE ? granted : 0;
-    m_known.emplace(std::move(descriptor), rights);
+    m_known.emplace(std::move(_descriptor), rights);
     return rights;
   }
 
+private:
   Handle m_token;
   std::map<std::vector<std::uint8_t>, ACCESS_MASK> m_known;
   std::vector<ReachedKey> m_found;
