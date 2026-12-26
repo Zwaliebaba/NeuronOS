@@ -155,7 +155,11 @@
     <ClCompile Include="KeyLogTests.cpp" />
     <ClCompile Include="BackupLocksTests.cpp" />
     <ClCompile Include="ComingBackTests.cpp" />
-    <ClCompile Include="BackupTests.cpp" />
+    <!-- With the sanitizer this file has more sections than a plain object file holds (C1128), as WorkspaceHost.cpp of
+         RuntimeServiceCore has. Split it when no open pull request changes it, and take the option away. -->
+    <ClCompile Include="BackupTests.cpp">
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
     <ClCompile Include="NodeHostTests.cpp" />
     <ClCompile Include="NodeServingTests.cpp" />
     <ClCompile Include="OutsideTests.cpp" />

@@ -41,10 +41,13 @@ two-machine rehearsal, both checkers, the reference compiler and the timing test
 build of `Debug|x64`. `_DEBUG` and the debug runtime stay, and warnings are still errors. `Build/MakeFilter.py` lets each
 of the two jobs build only what its suites need.
 
-**7. A change also waits for `Fuzz|x64` and `Debug|ARM64` to build,** in two jobs that run nothing. Added the same evening,
-when a nightly run on a branch showed two files on `main` that no longer compiled: `RuntimeServiceCore/WorkspaceHost.cpp`
-for the fuzz targets (C1128, too many sections) and a test for ARM64 (C4702, unreachable code). The `Fuzz` build takes six
-minutes. `Asan` is still built at night only: it takes longest, and `Fuzz` builds the same libraries with the same sanitizer.
+**7. A change also waits for `Fuzz`, `Asan` and `Debug|ARM64` to build,** in two jobs that run nothing. Added the same
+evening, when nightly runs on a branch showed three files on `main` that no longer compiled: `WorkspaceHost.cpp` for the
+fuzz targets and `BackupTests.cpp` under AddressSanitizer (C1128, too many sections), and `BrokerRootKeysTests.cpp` for
+ARM64 and in plain Debug (C4702, unreachable code). `Fuzz` and ARM64 take six minutes each to build and `Asan` 8 to 15,
+which is less than the tests beside them take.
+
+The two files with too many sections are compiled with `/bigobj`, in every configuration, until they are split.
 
 ## What it showed
 
