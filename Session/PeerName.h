@@ -44,7 +44,11 @@ enum class PeerKind : std::uint8_t
   /// A device of yours that is suspended, or one that was yours and is removed, named as a device is (ADR-144). It came
   /// under a key it still has, locked or not, and has not heard. This end tells it the event and what that rests on,
   /// takes nothing from it, and ends the session.
-  Told = 9
+  Told = 9,
+  /// At a device that an event of a root key made void: a machine whose addition that event took away with its own,
+  /// named as a device is (ADR-148). It dials to hand over the switch that brings both back, and key events are all
+  /// that is taken from it. This end dials nobody as one.
+  Switched = 10
 };
 
 struct PeerName
@@ -112,6 +116,14 @@ inline constexpr std::size_t CONNECTIONS_PER_TOLD_MAX = 1;
 inline constexpr std::size_t REQUESTS_PER_TOLD_MAX = 2;
 inline constexpr std::size_t TOLD_OUTGOING_BYTES_MAX = std::size_t{4} * 1024 * 1024;
 inline constexpr std::size_t TOLD_INCOMING_BYTES_MAX = std::size_t{64} * 1024;
+
+// A device that was made void is sent the switch that brings it back and what the switch names, by the few devices
+// that were made void with it. It answers each message with a few bytes.
+inline constexpr std::size_t SWITCHED_CONNECTIONS_MAX = 8;
+inline constexpr std::size_t CONNECTIONS_PER_SWITCHED_MAX = 1;
+inline constexpr std::size_t REQUESTS_PER_SWITCHED_MAX = 2;
+inline constexpr std::size_t SWITCHED_OUTGOING_BYTES_MAX = std::size_t{64} * 1024;
+inline constexpr std::size_t SWITCHED_INCOMING_BYTES_MAX = std::size_t{4} * 1024 * 1024;
 
 // A reader at a storage node is a stranger until its permission was taken, so there is room for few. What it is sent is
 // a backup, piece by piece; what it sends is a permission and names.
@@ -195,6 +207,12 @@ inline constexpr std::size_t OUTSIDE_INCOMING_BYTES_MAX = std::size_t{16} * 1024
             .requestsPerPeerMax = REQUESTS_PER_OUTSIDE_MAX,
             .outgoingBytesMax = OUTSIDE_OUTGOING_BYTES_MAX,
             .incomingBytesMax = OUTSIDE_INCOMING_BYTES_MAX};
+  case PeerKind::Switched:
+    return {.connectionsMax = SWITCHED_CONNECTIONS_MAX,
+            .connectionsPerPeerMax = CONNECTIONS_PER_SWITCHED_MAX,
+            .requestsPerPeerMax = REQUESTS_PER_SWITCHED_MAX,
+            .outgoingBytesMax = SWITCHED_OUTGOING_BYTES_MAX,
+            .incomingBytesMax = SWITCHED_INCOMING_BYTES_MAX};
   }
   return {}; // a kind this build does not know gets no room at all
 }

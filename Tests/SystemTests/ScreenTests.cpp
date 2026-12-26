@@ -624,6 +624,36 @@ struct Desk
       Fail(_side, std::format("is not on the screen: {}", _words));
     }
   }
+  /// Waits until the picture stays as it is. A press goes to a place in the picture that was seen, so one that is
+  /// made while a page still fills goes to whatever stands there in the next picture, or to nothing.
+  void AwaitStill(Side _side)
+  {
+    const auto written = [&]
+    {
+      std::string all;
+      if (const ScreenCore::ShownPicture* picture = pair.PictureAt(_side))
+      {
+        for (const DescribedItem& item : picture->Describe())
+        {
+          all += std::format("{} {} {} {} {} {} {}\n", item.name, item.text, item.states, item.visible.left, item.visible.top,
+                             item.visible.right, item.visible.bottom);
+        }
+      }
+      return all;
+    };
+    std::string before = written();
+    for (int round = 0; round < 50; ++round)
+    {
+      pair.Simulation().RunFor(200 * MILLISECOND);
+      std::string now = written();
+      if (now == before)
+      {
+        return;
+      }
+      before = std::move(now);
+    }
+    Fail(_side, "the picture never came to rest");
+  }
   void AwaitGone(Side _side, std::string_view _words, ScreenLayer _layer = ScreenLayer::Workspace)
   {
     if (!pair.Simulation().RunUntil([&] { return !Sees(_side, _words, _layer); }, SEEN_NANOSECONDS_MAX))
@@ -1278,6 +1308,7 @@ public:
     Desk desk(11, Desk::WithStorageNode{});
     // The list on the left grows, and what is under it moves, until everything there is was read.
     desk.Await(Side::Center, "Runs on");
+    desk.AwaitStill(Side::Center);
     desk.Press(Side::Center, "Your devices");
     desk.Await(Side::Center, "No backup was ever made");
     desk.Press(Side::Center, "Its backup");

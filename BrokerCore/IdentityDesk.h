@@ -51,6 +51,10 @@ public:
   /// What a locked device serves of this desk (ADR-144): an event with its signatures is taken, judged by the log and
   /// kept by the store, which needs no key of the device. Everything else is answered with detail 86.
   void ServeLocked(std::span<const std::uint8_t> _body, OnAnswer&& _onAnswer) noexcept;
+  /// Takes a switch that another device handed over (ADR-148), as one that sync brought: nobody at this device made
+  /// it, so nobody here is asked to show its new root keys. It counts by its signatures alone. Anything else is not
+  /// taken here. `_onDone` is called once.
+  void TakeCarriedSwitch(Encoding::SignedRecord&& _event, std::function<void()>&& _onDone) noexcept;
 
 private:
   using OnHeirStart = std::function<void(std::optional<Encoding::ItemLink>&&)>;
@@ -68,7 +72,7 @@ private:
   void SubmitSwitch(Encoding::AskSubmitSwitch&& _asked, OnAnswer&& _onAnswer) noexcept;
   /// Takes an event that was read already into the log, and has the store keep it.
   void Take(Encoding::SignedRecord&& _event, OnAnswer&& _onAnswer) noexcept;
-  void ListEvents(const OnAnswer& _onAnswer) const noexcept;
+  void ListEvents(std::span<const Crypto::Hash256> _notYourKeys, const OnAnswer& _onAnswer) const noexcept;
   void Suspend(const Encoding::AskSuspend& _asked, OnAnswer&& _onAnswer) noexcept;
   void ListDevices(const OnAnswer& _onAnswer) const noexcept;
 

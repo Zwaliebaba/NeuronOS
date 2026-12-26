@@ -307,7 +307,8 @@ the store keeps unsealed: your key-event log, each device's signing chain with t
 names of their readers, tokens, hosting decisions and approvals, where your devices are
 ([ADR-140](ADR-140-where-your-devices-are.md)), the names of started programs (ADR-073), and how many days the
 store has counted with the last times of its clock ([ADR-130](ADR-130-old-versions-go-after-a-time.md)), which say
-when the device last ran. **The list is kept by a
+when the device last ran, and its notes on versions: which became the head on which counted day and which was
+given up, by the names of its chunks. **The list is kept by a
 test** (`Tests/SystemTests/SealedStoreTests.cpp`, `AStoreKeepsNothingThatTheListOfWhatItShowsDoesNotName`): it reads
 both stores of the demonstrator as the disk has them, and fails when a store keeps a kind of item, an entry or a kept
 value that the test's list does not name with what it shows. Of the broker's own values the disk also shows the time
@@ -358,14 +359,17 @@ trial is `TryKeyChip`, and ADR-146 has what it says about reaching the chip). Wh
 comes out of the chip as it is; a key with 32 bytes as its own authorization works with no window of Windows's; a
 wrong authorization is refused, and the chip counted it. **The count is not the one written above.** That chip locks
 after 32 wrong tries and forgets one every 7,200 seconds, not every ten minutes, and its recovery time is a day. So a
-thief has 32 tries and then 12 a day there, and a drawn PIN of six digits lasts twelve times as long as written
-above. The other side of it: a chip that was locked by wrong tries, by a thief or by a child, gives one try back
-every two hours, for everything on the machine and Windows's own PIN too, and all 32 only after 64 hours. **The lock
-page has to read these numbers from the chip and say them, and nothing may be written for "ten minutes".** Not
-tried: more than one wrong try, so Windows's own limit of 4 in 8 hours is still open; whether the count can be set
-back by whoever reads the disk (that PC keeps the lockout authorization, `OSManagedAuthLevel` 5); putting an old key
-file back, because deleting a key failed in the trial (0x80090009); and a confined process, which could not open
-the chip's key store at all (0x8009001D).
+thief has 32 tries and then 12 a day there, and a drawn PIN of six digits lasts twelve times as long as written above.
+The other side of it: a chip that was locked by wrong tries, by a thief or by a child, gives one try back every two
+hours, for everything on the machine and Windows's own PIN too, and all 32 only after 64 hours. **The lock page has to
+read these numbers from the chip and say them, and nothing may be written for "ten minutes".** **A key that was
+deleted works again when a copy of its file is put back** (one `.PCPKEY` file of 882 bytes, tried the same day): a new
+PIN does not shut out whoever has an older copy of the disk with the old lock key's file, on the same machine, as is
+written above. Not tried: more than one wrong try, so Windows's own limit of 4 in 8 hours is still open. Not settled:
+whether the count can be set back by whoever reads the disk. Windows keeps no lockout value in the registry there and
+the chip says that its lockout authorization is set, but `UseNullDerivedOwnerAuth` is 1 and Microsoft does not say
+what that means. And a confined process could not open the chip's key store at all (0x8009001D), which ADR-146 has to
+answer before any of this is built.
 
 ## Alternatives rejected
 

@@ -74,6 +74,9 @@ constexpr KeptThing KEPT_THINGS[] = {
   {"entry chain signatures kept", Shown::Readable},
   {"entry forget intents", Shown::Readable},
   {"entry day count", Shown::Readable}, // how many days the store counted, and the last times of its clock (ADR-130)
+  // Which version became the head on which counted day, which device's word a version stood by, and the names of
+  // the chunks of a version that was given up (ADR-130). No content.
+  {"entry version notes", Shown::Readable},
   // As a lock record: which machine and device, and the kind and salt of each lock. A lock of kind 2 also shows which
   // root key opens it, and that key's credential for unlocking by its ID and public key.
   {"broker 1 device keys", Shown::Readable},
@@ -126,6 +129,7 @@ constexpr std::string_view ENTRIES[] = {
   "entry chain signatures kept",
   "entry forget intents",
   "entry day count",
+  "entry version notes",
 };
 static_assert(std::size(ENTRIES) == std::variant_size_v<Encoding::StoreEntry>,
               "a new entry of the store: say in KEPT_THINGS and in ADR-144 what it shows of a locked device");

@@ -153,6 +153,9 @@ public:
   void EndNews(const Crypto::Hash256& _device) noexcept;
   /// The devices that this one hands their lift (ADR-124). Each may be dialled as a lifted device, and as nothing more.
   void SetLifted(std::span<const Crypto::Hash256> _devices) noexcept;
+  /// The devices that may dial this one to hand it a switch, while it is void (ADR-148): those whose additions it kept.
+  /// None of them is dialed from here.
+  void SetSwitched(std::span<const Crypto::Hash256> _devices) noexcept;
   /// Asks one of them. False when it is none of them or there is no address, and then nothing follows.
   [[nodiscard]] bool AskLifted(const Crypto::Hash256& _device, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
                                OnEnded&& _onEnded) noexcept;
@@ -252,6 +255,7 @@ private:
   std::optional<Crypto::Hash256> m_endedLocked; // left out of the list for the moment it takes to end its session
   std::vector<Crypto::Hash256> m_awaitingNews;  // suspended or removed, in ascending order
   std::optional<Crypto::Hash256> m_endedNews;   // left out of the list for the moment it takes to end its session
+  std::vector<Crypto::Hash256> m_switched;
   OnRequest m_onRequest;
   std::map<Session::RequestId, Asked> m_asked;
   std::map<Session::RequestId, Reaching> m_reaching;

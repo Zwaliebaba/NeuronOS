@@ -84,7 +84,14 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
     lifts(parts,
           [this](Encoding::SignedRecord&& _event, LiftCarrier::OnDone&& _onDone)
           {
-            // Through the door, which gives no authority: the event counts only if a root key signed it.
+            // Through the door, which gives no authority: the event counts only if a root key signed it. A switch has a
+            // request of its own there, for the person who made it. One that is handed over was made elsewhere.
+            const auto read = Encoding::ReadKeyEvent(_event.record);
+            if (read && std::holds_alternative<Encoding::SwitchRootKeys>(read->body))
+            {
+              door.TakeCarriedSwitch(std::move(_event), std::move(_onDone));
+              return;
+            }
             auto body = Encoding::WriteIdentityRequest(Encoding::IdentityRequest{Encoding::AskSubmit{std::move(_event)}});
             auto request = body ? Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Identity, .body = std::move(*body)})
                                 : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(body.error()));
@@ -243,7 +250,9 @@ void Broker::LockedService::OnRequest(Session::RequestArrived&& _request) noexce
   {
     // As those a person hands in (finding 29): one by one, no suspension and no inception, and each kept by the store
     // before the next is judged and before the answer goes.
-    lifts.Receive(std::move(*events), [answer] { answer(Encoding::PeerKeyEventsTaken{}); });
+    // It comes from a device of yours, never as a switch that a void device hands over (ADR-148): a locked device takes
+    // nothing from such a one.
+    lifts.Receive(std::move(*events), false, [answer] { answer(Encoding::PeerKeyEventsTaken{}); });
     return;
   }
   if (const auto* told = isOfADevice ? std::get_if<Encoding::PeerSuspension>(&*request) : nullptr)
@@ -327,7 +336,8 @@ void Broker::Service::OnRequest(Session::RequestArrived&& _request) noexcept
   if (auto* sent = std::get_if<Encoding::PeerKeyEvents>(&*request))
   {
     // It says nothing of what was taken: whoever holds a device that was suspended learns nothing from the answer.
-    lifts.Receive(std::move(*sent), [answer] { answer(Encoding::PeerKeyEventsTaken{}); });
+    lifts.Receive(std::move(*sent), _request.peer.kind == Session::PeerKind::Switched,
+                  [answer] { answer(Encoding::PeerKeyEventsTaken{}); });
     return;
   }
   if (const auto* told = std::get_if<Encoding::PeerSuspension>(&*request))

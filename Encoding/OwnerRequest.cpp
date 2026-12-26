@@ -61,6 +61,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _wish.nextFallbackCommitment);
   _archive.Require(NameOf(_wish.fallbackKey).value_or(Crypto::Hash256{}) != _wish.nextFallbackCommitment, EncodingFault::Contradiction);
   DescribeNames(_archive, _wish.notYours, 0, HAD_SEEN_EVENTS_MAX);
+  DescribeNames(_archive, _wish.notYourKeys, 0, NOT_YOUR_KEYS_MAX);
+  DescribeNames(_archive, _wish.broughtBack, 0, KNOWN_DEVICES_MAX);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskPrepare>& _asked) noexcept
@@ -85,6 +87,11 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Bytes(_asked.event.record, 1, KEY_EVENT_BYTES_MAX);
   _archive.Bytes(_asked.event.signatures, 1, SIGNATURE_RECORD_BYTES_MAX);
   _archive.Bytes(_asked.shown, 0, SIGNATURE_RECORD_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskEvents>& _asked) noexcept
+{
+  DescribeNames(_archive, _asked.notYourKeys, 0, NOT_YOUR_KEYS_MAX);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<IdentityRequest>& _request) noexcept
@@ -141,6 +148,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeNames(_archive, _prepared.rootKeysEnded, 0, ROOT_KEYS_MAX);
   DescribeNames(_archive, _prepared.devicesLost, 0, KNOWN_DEVICES_MAX);
   DescribeNames(_archive, _prepared.devicesBack, 0, KNOWN_DEVICES_MAX);
+  DescribeNames(_archive, _prepared.devicesHeld, 0, KNOWN_DEVICES_MAX);
   DescribeNames(_archive, _prepared.eventsVoided, 0, SWITCH_NAMES_MAX);
 }
 
