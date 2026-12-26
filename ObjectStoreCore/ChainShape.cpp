@@ -3,6 +3,8 @@
 #include "ObjectStoreCore/ChainShape.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <map>
 #include <set>
 #include <utility>
@@ -171,10 +173,55 @@ std::vector<std::vector<Encoding::ChainEntry>> SideBranches(const Crypto::Hash25
   return branches;
 }
 
+std::map<Crypto::Hash256, std::vector<Sync::NumberSpan>> SpansWithoutContent(const StoreIndex& _index) noexcept
+{
+  std::map<Crypto::Hash256, std::set<std::uint64_t>> numbers;
+  for (const auto& [version, noted] : _index.VersionNotes())
+  {
+    const HeldChange* change = noted.content == VersionContent::WithoutContent ? _index.FindChange(version) : nullptr;
+    if (change != nullptr && change->number != 0)
+    {
+      numbers[change->device].insert(change->number);
+    }
+  }
+  std::map<Crypto::Hash256, std::vector<Sync::NumberSpan>> spans;
+  for (const auto& [device, ofChain] : numbers)
+  {
+    std::vector<Sync::NumberSpan>& chain = spans[device];
+    for (const std::uint64_t number : ofChain)
+    {
+      if (!chain.empty() && chain.back().last + 1 == number)
+      {
+        chain.back().last = number;
+      }
+      else
+      {
+        chain.push_back({.first = number, .last = number});
+      }
+    }
+    while (chain.size() > Sync::CONTENT_SPANS_MAX)
+    {
+      // The two with the least between them. That costs a cache device some room and nobody any content.
+      std::size_t nearest = 1;
+      for (std::size_t place = 2; place != chain.size(); ++place)
+      {
+        if (chain[place].first - chain[place - 1].last < chain[nearest].first - chain[nearest - 1].last)
+        {
+          nearest = place;
+        }
+      }
+      chain[nearest - 1].last = chain[nearest].last;
+      chain.erase(chain.begin() + static_cast<std::ptrdiff_t>(nearest));
+    }
+  }
+  return spans;
+}
+
 std::vector<Sync::ChainStatement> StateChains(const StoreIndex& _index, const std::map<Crypto::Hash256, Encoding::ItemLink>& _examined,
                                               const SharedObjects& _shared) noexcept
 {
   std::vector<Sync::ChainStatement> statements;
+  std::map<Crypto::Hash256, std::vector<Sync::NumberSpan>> withoutContent = SpansWithoutContent(_index);
   for (const auto& [device, chain] : _index.Chains())
   {
     if (chain.line.empty())
@@ -189,7 +236,8 @@ std::vector<Sync::ChainStatement> StateChains(const StoreIndex& _index, const st
     Sync::ChainStatement statement{.device = device,
                                    .from = examined == _examined.end() ? Encoding::ItemLink{} : examined->second,
                                    .line = PlacesOn(_index, device, chain.line, _shared),
-                                   .tips = {}};
+                                   .tips = {},
+                                   .withoutContent = std::move(withoutContent[device])};
     for (const std::vector<Encoding::ChainEntry>& branch : SideBranches(device, chain, Sync::STATED_TIPS_MAX))
     {
       const std::vector<Sync::RecordDigest> digests = ItemDigests(_index, branch, _shared);

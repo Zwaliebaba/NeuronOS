@@ -1,9 +1,14 @@
 // Tests/ObjectStoreCoreTests/CommitJudgeTests.cpp
 #include "pch.h"
 #include "ObjectStoreCore/CommitJudge.h"
+#include "ObjectStoreCore/ChainShape.h"
 #include "ObjectStoreCore/IndexRecords.h"
+#include "ObjectStoreCore/ItemReading.h"
+#include "ObjectStoreCore/SyncAnswers.h"
 #include "Tests/ObjectStoreCoreTests/StoreFixtures.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <initializer_list>
@@ -11,6 +16,7 @@
 #include <optional>
 #include <set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -409,6 +415,78 @@ public:
     // Without the notes the same records are no store: a version on a home device lacks a chunk.
     StoreIndex bare = withItems();
     Assert::IsTrue(take(bare, false) == StoreFault::ChunkMissing);
+  }
+
+  TEST_METHOD(AStatementSaysWhereNoContentIsVouchedForInSixteenSpansAtMost)
+  {
+    Bench bench;
+    DeviceChain device(0x11);
+    const Hash256 chunk = bench.KeepChunk("one");
+    const MadeChange creation = device.CreateValue();
+    RequireTaken(bench.Put({creation}));
+    Assert::IsTrue(ObjectStoreCore::SpansWithoutContent(bench.index).empty());
+    // Forty versions, the numbers 2 to 41 of the chain. Of the first three every one is taken without content, and
+    // after them every second, which is more spans than a statement has room for.
+    std::set<std::uint64_t> without;
+    Hash256 head = creation.name;
+    for (std::uint64_t number = 2; number != 42; ++number)
+    {
+      const MadeChange write = device.WriteValue(creation.name, {head}, {chunk});
+      RequireTaken(bench.Put({write}));
+      head = write.name;
+      if (number <= 4 || number % 2 == 0)
+      {
+        RequireTaken(bench.Note({NoteOf(write.name, VersionNoteKind::WithoutContent)}));
+        without.insert(number);
+      }
+    }
+    const auto spans = ObjectStoreCore::SpansWithoutContent(bench.index);
+    Assert::AreEqual(std::size_t{1}, spans.size());
+    const std::vector<Sync::NumberSpan>& chain = spans.at(device.Device());
+    Assert::AreEqual(Sync::CONTENT_SPANS_MAX, chain.size());
+    Assert::IsTrue(chain.front().first == 2 && chain.back().last == 40);
+    for (const std::uint64_t number : without)
+    {
+      Assert::IsTrue(
+        std::ranges::any_of(chain, [number](const Sync::NumberSpan& _span) { return _span.first <= number && number <= _span.last; }),
+        L"a version without content lies in no span");
+    }
+    // It is what the statement carries, and a statement that the reader takes.
+    const Sync::CompareChains stated{.keyEvents = {},
+                                     .credentials = {},
+                                     .chains = ObjectStoreCore::StateChains(bench.index, {}, ObjectStoreCore::SharedObjects::Everything())};
+    Assert::IsTrue(stated.chains.size() == 1 && stated.chains.front().withoutContent == chain);
+    Assert::IsTrue(Sync::WriteSyncRequest(stated).has_value());
+  }
+
+  TEST_METHOD(AFetchOfAChunkThatWasGivenUpIsAnsweredWithTheVersionThatStandsForIt)
+  {
+    Bench bench;
+    bench.CountDaysTo(5);
+    const ValueOfTwo value(bench);
+    const auto fetch = [&bench](const Hash256& _change, const Hash256& _chunk)
+    {
+      ObjectStoreCore::RecordPlaces places;
+      places.CatchUp(bench.index);
+      ObjectStoreCore::ItemReading reading;
+      const Sync::FetchItems asked{.wanted = {{.change = _change, .kind = Sync::NeededKind::Chunk, .name = _chunk, .offsetBytes = 0}}};
+      return ObjectStoreCore::AnswerSync(bench.index, places, asked, ObjectStoreCore::SharedObjects::Everything(), reading);
+    };
+    const auto givenUpIn = [](const ObjectStoreCore::SyncServed& _served)
+    {
+      const auto* fetched = std::get_if<Sync::ItemsFetched>(&_served.answer);
+      return fetched == nullptr ? std::vector<Sync::GivenUpVersion>{} : fetched->givenUp;
+    };
+    Assert::IsTrue(givenUpIn(fetch(value.first.name, value.a)).empty());
+    RequireTaken(bench.Note({NoteOf(value.first.name, VersionNoteKind::CountBegan, 5)}));
+    RequireTaken(bench.Note({NoteOf(value.first.name, VersionNoteKind::GivenUp)}, {value.a}));
+
+    const ObjectStoreCore::SyncServed served = fetch(value.first.name, value.a);
+    Assert::IsTrue(givenUpIn(served) == std::vector<Sync::GivenUpVersion>{{.change = value.first.name, .standsFor = value.second.name}});
+    Assert::IsTrue(served.objects == std::vector{value.creation.name}, L"the broker is not told which object the answer is of");
+    // Not for a chunk that the version does not name, nor for one of a version that is here.
+    Assert::IsTrue(givenUpIn(fetch(value.first.name, value.c)).empty());
+    Assert::IsTrue(givenUpIn(fetch(value.second.name, Name(0x99))).empty());
   }
 };
 

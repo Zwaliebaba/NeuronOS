@@ -430,7 +430,13 @@ void ContentKeeping::MakeRoom(std::uint64_t _nowNanoseconds, const ShownNumbers&
     const auto shown = _shown.find(_change.device);
     const HeldChain* chain = index.FindChain(_change.device);
     // On a chain that forks, only the change on the line is the one that was shown.
-    return shown != _shown.end() && chain != nullptr && _change.number != 0 && _change.number <= shown->second &&
+    const auto vouches = [&_change](const ShownChain& _home)
+    {
+      return _change.number <= _home.number &&
+             std::ranges::none_of(_home.withoutContent, [&_change](const Sync::NumberSpan& _span)
+                                  { return _span.first <= _change.number && _change.number <= _span.last; });
+    };
+    return shown != _shown.end() && chain != nullptr && _change.number != 0 && std::ranges::any_of(shown->second, vouches) &&
            _change.number <= chain->line.size() && chain->line[static_cast<std::size_t>(_change.number - 1)].item == _write;
   };
   std::set<Crypto::Hash256> dropped;

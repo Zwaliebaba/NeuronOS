@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -115,11 +116,13 @@ public:
                                                    .from = {},
                                                    .line = {Place(9, 0x49, 8, 0x58), Place(8, 0x48, 7, 0x57), Place(7, 0x47, 7, 0x57),
                                                             Place(5, 0x45, 5, 0x55), Place(1, 0x41, 1, 0x51)},
-                                                   .tips = {}},
+                                                   .tips = {},
+                                                   .withoutContent = {{.first = 2, .last = 3}, {.first = 5, .last = 5}}},
                                                   {.device = Name(0x14),
                                                    .from = {.number = 6, .hash = Name(0x66)},
                                                    .line = {Place(6, 0x66, 6, 0x56)},
-                                                   .tips = {Place(4, 0x64, 0, 0), Place(7, 0x67, 2, 0x52)}}}});
+                                                   .tips = {Place(4, 0x64, 0, 0), Place(7, 0x67, 2, 0x52)},
+                                                   .withoutContent = {}}}});
     RequireRequest(SAMPLE_FETCH_CHANGES, Sync::FetchChanges{.names = {Name(0x62), Name(0x61)}});
     RequireRequest(
       SAMPLE_FETCH_ITEMS,
@@ -161,9 +164,13 @@ public:
                                                                        .name = Name(0x81),
                                                                        .itemBytes = 8192,
                                                                        .offsetBytes = 4096,
-                                                                       .bytes = {0x54, 0x55}}}});
-    RequireAnswer(SAMPLE_NO_ITEMS_FETCHED, Sync::ItemsFetched{.pieces = {}});
-    Assert::AreEqual(std::size_t{8}, ANSWER_SAMPLES.size(), L"a sample of an answer has no test");
+                                                                       .bytes = {0x54, 0x55}}},
+                                                           .givenUp = {}});
+    RequireAnswer(SAMPLE_ITEMS_GIVEN_UP, Sync::ItemsFetched{.pieces = {},
+                                                            .givenUp = {{.change = Name(0x63), .standsFor = Name(0x69)},
+                                                                        {.change = Name(0x64), .standsFor = Name(0x69)}}});
+    RequireAnswer(SAMPLE_NO_ITEMS_FETCHED, Sync::ItemsFetched{.pieces = {}, .givenUp = {}});
+    Assert::AreEqual(std::size_t{9}, ANSWER_SAMPLES.size(), L"a sample of an answer has no test");
   }
 
   TEST_METHOD(EveryEndOfASampleCutShortIsRefused)
@@ -196,10 +203,14 @@ public:
   TEST_METHOD(AnotherVersionOrKindIsRefusedByName)
   {
     Bytes bytes = FromHex(SAMPLE_LIST_FROM_THE_START);
+    // The version before this one, which no device ran beside it, and one that is yet to come.
+    for (const std::uint8_t version : {std::uint8_t{1}, std::uint8_t{3}})
+    {
+      bytes[0] = version;
+      Assert::IsTrue(Sync::ReadSyncRequest(bytes).error() == EncodingFault::UnsupportedVersion);
+      Assert::IsTrue(Sync::ReadSyncAnswer(bytes).error() == EncodingFault::UnsupportedVersion);
+    }
     bytes[0] = 2;
-    Assert::IsTrue(Sync::ReadSyncRequest(bytes).error() == EncodingFault::UnsupportedVersion);
-    Assert::IsTrue(Sync::ReadSyncAnswer(bytes).error() == EncodingFault::UnsupportedVersion);
-    bytes[0] = 1;
     bytes[2] = 6;
     Assert::IsTrue(Sync::ReadSyncRequest(bytes).error() == EncodingFault::UnknownNumber);
     bytes[2] = 0;
@@ -260,6 +271,29 @@ public:
     chain = SomeChain();
     chain.from = {.number = 3, .hash = {}};
     RequireRefused(Sync::CompareChains{.keyEvents = {}, .credentials = {}, .chains = {chain}}, EncodingFault::BadLink);
+
+    // Where no content is vouched for: numbers of the chain, each span from a first to a last, in order, and two that
+    // touch are one. At most sixteen, which is what makes whoever has more join them.
+    const auto withSpans = [](std::vector<Sync::NumberSpan> _spans)
+    {
+      Sync::ChainStatement stated = SomeChain();
+      stated.withoutContent = std::move(_spans);
+      return Sync::CompareChains{.keyEvents = {}, .credentials = {}, .chains = {stated}};
+    };
+    Assert::IsTrue(Sync::WriteSyncRequest(withSpans({{.first = 1, .last = 1}, {.first = 3, .last = 9}})).has_value());
+    RequireRefused(withSpans({{.first = 0, .last = 1}}), EncodingFault::BadLink);
+    RequireRefused(withSpans({{.first = 4, .last = 3}}), EncodingFault::BadLink);
+    RequireRefused(withSpans({{.first = 3, .last = 4}, {.first = 1, .last = 1}}), EncodingFault::NotInOrder);
+    RequireRefused(withSpans({{.first = 1, .last = 4}, {.first = 4, .last = 6}}), EncodingFault::NotInOrder);
+    RequireRefused(withSpans({{.first = 1, .last = 4}, {.first = 5, .last = 6}}), EncodingFault::NotInOrder);
+    std::vector<Sync::NumberSpan> many;
+    for (std::uint64_t number = 1; many.size() != Sync::CONTENT_SPANS_MAX + 1; number += 2)
+    {
+      many.push_back({.first = number, .last = number});
+    }
+    RequireRefused(withSpans(many), EncodingFault::CountOutOfRange);
+    many.pop_back();
+    Assert::IsTrue(Sync::WriteSyncRequest(withSpans(many)).has_value());
   }
 
   TEST_METHOD(AnAnswerThatBreaksARuleIsNotWritten)
@@ -301,6 +335,17 @@ public:
     piece.offsetBytes = 0;
     piece.itemBytes = static_cast<std::uint32_t>(Encoding::ITEM_BYTES_MAX + 1);
     RequireRefused(Sync::ItemsFetched{.pieces = {piece}}, EncodingFault::SizeOutOfRange);
+
+    // A version that is given up is named once, in order, with another version that stands for it.
+    const auto givenUp = [](std::vector<Sync::GivenUpVersion> _versions)
+    { return Sync::ItemsFetched{.pieces = {}, .givenUp = std::move(_versions)}; };
+    RequireRefused(givenUp({{.change = Name(3), .standsFor = Name(3)}}), EncodingFault::Contradiction);
+    RequireRefused(givenUp({{.change = Name(4), .standsFor = Name(9)}, {.change = Name(3), .standsFor = Name(9)}}),
+                   EncodingFault::NotInOrder);
+    RequireRefused(givenUp({{.change = Name(3), .standsFor = Name(9)}, {.change = Name(3), .standsFor = Name(8)}}),
+                   EncodingFault::NotInOrder);
+    RequireRefused(givenUp(std::vector<Sync::GivenUpVersion>(Sync::WANTED_PIECES_MAX + 1, {.change = Name(3), .standsFor = Name(9)})),
+                   EncodingFault::CountOutOfRange);
   }
 
   TEST_METHOD(AReaderRefusesWhatAWriterWouldNotWrite)

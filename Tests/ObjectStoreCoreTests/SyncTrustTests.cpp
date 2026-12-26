@@ -390,12 +390,17 @@ public:
     const auto garbage = world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{
                                         .device = world.NodeAt(1).device, .message = Bytes(40, 0xa5), .scope = Encoding::EveryObject{}}});
     Assert::IsTrue(garbage.has_value() && std::get<Encoding::BrokerToStoreAnswer>(*garbage).outcome != PCode::Outcome::Done);
-    // A later version of sync is told that this one does not know it.
-    Bytes later = Written(Sync::WriteSyncRequest(Sync::ListRecords{.list = Sync::RecordList::KeyEvents, .start = 0, .before = {}}));
-    later[0] = 2;
-    const auto unknown = world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{
-                                        .device = world.NodeAt(1).device, .message = later, .scope = Encoding::EveryObject{}}});
-    Assert::IsTrue(unknown.has_value() && std::get<Encoding::BrokerToStoreAnswer>(*unknown).outcome == PCode::Outcome::UnsupportedVersion);
+    // A later version of sync is told that this one does not know it, and so is the one before it (ADR-130).
+    for (const std::uint16_t version :
+         {static_cast<std::uint16_t>(Sync::SYNC_VERSION + 1), static_cast<std::uint16_t>(Sync::SYNC_VERSION - 1)})
+    {
+      Bytes other = Written(Sync::WriteSyncRequest(Sync::ListRecords{.list = Sync::RecordList::KeyEvents, .start = 0, .before = {}}));
+      other[0] = static_cast<std::uint8_t>(version);
+      const auto unknown = world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{
+                                          .device = world.NodeAt(1).device, .message = other, .scope = Encoding::EveryObject{}}});
+      Assert::IsTrue(unknown.has_value() &&
+                     std::get<Encoding::BrokerToStoreAnswer>(*unknown).outcome == PCode::Outcome::UnsupportedVersion);
+    }
     Assert::IsFalse(world.NodeAt(0).storeExitStatus.has_value());
   }
 };

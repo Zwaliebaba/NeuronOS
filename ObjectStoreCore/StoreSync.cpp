@@ -314,6 +314,7 @@ void StoreSync::TakeStatement(Peer& _peer, const Sync::CompareChains& _stated, c
   const bool isSharedAnew = !(_peer.shared == _shared);
   _peer.shared = _shared;
   _peer.stated.clear();
+  _peer.withoutContent.clear();
   std::size_t keptCount = 0;
   for (const Sync::ChainStatement& chain : _stated.chains)
   {
@@ -326,6 +327,10 @@ void StoreSync::TakeStatement(Peer& _peer, const Sync::CompareChains& _stated, c
     std::vector<Sync::StatedPlace> places = chain.line;
     places.insert(places.end(), chain.tips.begin(), chain.tips.end());
     _peer.stated.emplace(chain.device, std::move(places));
+    if (!chain.withoutContent.empty())
+    {
+      _peer.withoutContent.emplace(chain.device, chain.withoutContent);
+    }
     before.try_emplace(chain.device, 0);
   }
   m_keeping.NoteShown();
@@ -491,8 +496,9 @@ ContentKeeping::ShownNumbers StoreSync::ShownByHomes() const noexcept
     }
     for (const auto& [device, places] : peer.stated)
     {
-      std::uint64_t& number = shown[device];
-      number = std::max(number, CoveredNumber(peer, device));
+      const auto without = peer.withoutContent.find(device);
+      shown[device].push_back({.number = CoveredNumber(peer, device),
+                               .withoutContent = without == peer.withoutContent.end() ? std::vector<Sync::NumberSpan>{} : without->second});
     }
   }
   return shown;
