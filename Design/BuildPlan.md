@@ -37,12 +37,12 @@ was so when its package was planned, so *today* there is that day. This table is
 
 | State on 2026-12-25, 22:00 UTC | Packages |
 |---|---|
-| On `main`, whole | P01 to P22, P24, P25, P27, P28, P30 to P35, P39 to P46, P48, P51, P53, P55 to P59 |
+| On `main`, whole | P01 to P22, P24, P25, P27, P28, P30 to P35, P39 to P48, P51, P53, P55 to P59 |
 | On `main` in part | P26: the run in which one machine joins the other by short numbers waits for the owner (D19), and the steps to suspend, lift, remove and unlock are to come. P36, its signature format and the process that asks a security key. P37, without replacing a root key on the screen. P50, whose screen lacks the numbers for a total loss and beginning a recovery |
 | In an open pull request | The trial for P62 (182, a draft) |
 | Built, not on `main` | P29 and P23. The rest of P37, which replaces a root key, and the rest of P50. P36's broker, which makes a root key on a security key and asks it for a signature |
 | Begun | P61, about two thirds. P36's keys inside a TPM. P49, of which only the counting of days is built |
-| Not begun | P38, P47, P52, P54, P60 |
+| Not begun | P38, P52, P54, P60 |
 
 [Status.md](Status.md) says what is built, part by part.
 
@@ -59,7 +59,7 @@ The owner paused the work, and ended the pause the same day. How to take it up a
 | P36, the broker's side | `claude/project-thread-k42gmc` | Two medium findings of the security review (45 and 46), a whole run of `BrokerCoreTests`, and P23 before it. MSVC has not built it. Its kept value 16 becomes 17, since P61 has 16. Then the runtime's side |
 | P37, replacing a root key and approving again first. P50, the numbers for a total loss and coming back | No branch: [two bundles in the handover package](Restarting.md#going-on-with-the-open-work), under `screen/` | P29 before them. The review has passed an earlier state of both. What was added since is unreviewed |
 | P61 | `claude/project-thread-ne1s6g` | `main` is merged in, and only part of the tests ran on that, on Linux. The review of the fix for findings 29 to 31. Stopping as a way to lock, the lock page, a PIN and a security key as ways in, and a last security review. MSVC has not built it. Its only lock today opens by a secret that everybody knows, so it protects nothing yet. It merges after M2 |
-| P49, the counting of days | Two commits, b426148 and a3e5cfe, which `main` holds and took back again. They are to be cherry-picked anew | The dropping itself waits for P47 |
+| P49, the counting of days | Two commits, b426148 and a3e5cfe, which `main` holds and took back again. They are to be cherry-picked anew | The dropping itself waited for P47, which is in |
 
 **The order to go on in:**
 
@@ -67,7 +67,8 @@ The owner paused the work, and ended the pause the same day. How to take it up a
    run 51699592599 passed.
 2. **What was open is in:** P30, the runtime's half of P41, the timing test and the screens of P57 and P37.
 3. **Then one after another:** P29, P37's replacing of a root key, and P50's last pages. Beside them P23, and P36's broker side after it.
-4. **P47 can start**, since all it waited for is on `main`. P62's ADR can be written too, and P61 goes on in its branch.
+4. **P47 is in** ([ADR-126](ADR/ADR-126-large-content-from-an-app.md),
+   [ADR-127](ADR/ADR-127-an-edit-names-what-it-did-not-touch.md)). P62's ADR can be written too, and P61 goes on in its branch.
 5. **After the owner's first run:** P26's second run, with suspend, lift, remove and unlock, which ends at M2. After M2
    come P61's merge, P38, P52 and P54. P60 follows P36, P50 and P61.
 

@@ -30,6 +30,12 @@ void RuntimeCore::ValueCall(Serving& _serving) noexcept
     return;
   }
   const Encoding::CallOut& request = _serving.callOut->request;
+  if (_serving.isContentChanged)
+  {
+    // What was written in parts is no value, and one activation has one new content.
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::OutOfOrder));
+    return;
+  }
   if (request.operation == VALUE_WRITE)
   {
     if (!_serving.intent)
@@ -59,6 +65,12 @@ void RuntimeCore::ValueCall(Serving& _serving) noexcept
   if (!_serving.stagedValue && !_serving.base)
   {
     ReadBase(_serving);
+    return;
+  }
+  if (!_serving.stagedValue && _serving.base->isLarge)
+  {
+    // NcContent wrote it, and it may be too large to be a value.
+    AnswerCallOut(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::WrongInterface));
     return;
   }
   const std::vector<std::uint8_t>& value = _serving.stagedValue ? *_serving.stagedValue : _serving.base->value;
