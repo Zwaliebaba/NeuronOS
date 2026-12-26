@@ -996,6 +996,39 @@ public:
                    L"what the owner's new root key signed is not kept");
   }
 
+  TEST_METHOD(ReviewTheRootKeysOfASwitchAreAskedOfThePastWithWhatWasKept)
+  {
+    // No broker: every household of these tests has fixture keys, which may name any key. The owner's replacement is
+    // taken away by the rival and kept. In the past without the rival it counts again, so the key it named stood
+    // there and the rival's did not. The log alone, which no longer holds the replacement, says otherwise.
+    Usurped usurped;
+    Household house;
+    Usurp(usurped)(house);
+    BrokerCore::KeyLog log(house.identity);
+    log.KeepShelf();
+    static_cast<void>(log.TakeEvents(house.events));
+    Assert::IsTrue(log.TakeEvents({&usurped.rival, 1}).front() == RecordVerdict::Taken);
+    const Hash256 rival = NameOfEvent(usurped.rival.record);
+    const Hash256 rivalsKey =
+      *Encoding::NameOf(std::get<Encoding::ReplaceRootKey>(Encoding::ReadKeyEvent(usurped.rival.record)->body).addedKey);
+    Assert::IsTrue(log.IsShelved(usurped.replacement), L"the owner's replacement is not kept: the test is wrong");
+    const auto has = [](const std::vector<Hash256>& _keys, const Hash256& _key) { return std::ranges::binary_search(_keys, _key); };
+
+    const BrokerCore::KeyLog::PastRootKeys now = log.RootKeysOfPast({}, {}, {});
+    Assert::IsTrue(has(now.stood, rivalsKey) && !has(now.stood, usurped.newKey.Name()));
+
+    const std::vector<Hash256> notYours{rival};
+    const Rules::JudgedLog alone = log.JudgedWithout(notYours);
+    Assert::IsFalse(std::ranges::contains(alone.rootKeys, usurped.newKey.Name()), L"the log alone has the key: the test is wrong");
+    const BrokerCore::KeyLog::PastRootKeys past = log.RootKeysOfPast(notYours, {}, {});
+    Assert::IsTrue(has(past.stood, usurped.newKey.Name()), L"a key that a kept replacement named did not stand in the past");
+    Assert::IsTrue(has(past.stood, house.rootKeys[1].Name()));
+    Assert::IsFalse(has(past.stood, house.rootKeys[0].Name()), L"the key that the kept replacement put out stood");
+    Assert::IsFalse(has(past.stood, rivalsKey));
+    // What made a key a root key there is told too: a key of the book that was one already is not new.
+    Assert::IsTrue(has(past.named, usurped.newKey.Name()) && has(past.named, house.rootKeys[0].Name()) && !has(past.named, rivalsKey));
+  }
+
   TEST_METHOD(ReviewASwitchOfAReplacedInKeyStandsAgainstALaterRivalOfTheKeyThatBroughtItIn)
   {
     // No broker: the log alone, which holds everything. The owner's switch is made before the rival is known, is signed

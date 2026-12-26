@@ -43,6 +43,10 @@ signer's signature and the fallback key's go with the event, the other named key
 **8. The question is `Views::TextOfSwitch`.** The keys in it are read from the bytes that are signed. What happens to the
 devices is the broker's word, and stands below the warning that no root key undoes a switch.
 
+**9. Which keys a switch may name is asked of the past it is written from.** The broker's check from ADR-146 asked the
+log alone. It asks `KeyLog::RootKeysOfPast` now, the past with what the shelf gives back: a key that only a kept
+replacement names stood there and can be chosen again, and one that a kept replacement put out did not.
+
 ## What this forecloses
 
 Nothing in the rules or in what is kept. `EventsKnown` has one more list, so a screen and a broker of different builds do

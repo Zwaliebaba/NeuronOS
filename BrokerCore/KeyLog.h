@@ -225,9 +225,15 @@ public:
   /// The log as it was before these events: what rested on one of them is not judged there. It is the past that a
   /// switch names which leaves them out.
   [[nodiscard]] Rules::JudgedLog JudgedWithout(std::span<const Crypto::Hash256> _notYours) const noexcept;
-  /// Whether an event that counts in such a judging made the key group of that name a root key: the inception, a
-  /// replacement or a switch.
-  [[nodiscard]] bool IsRootKeyNamedIn(const Rules::JudgedLog& _judged, const Crypto::Hash256& _rootKey) const noexcept;
+  /// The root keys of the past that a switch names, with what the shelf gives back to it (ADR-148): those that stand at
+  /// its end, and every one that an event which counts there made a root key. Both in ascending order.
+  struct PastRootKeys
+  {
+    std::vector<Crypto::Hash256> stood;
+    std::vector<Crypto::Hash256> named;
+  };
+  [[nodiscard]] PastRootKeys RootKeysOfPast(std::span<const Crypto::Hash256> _notYours, std::span<const Crypto::Hash256> _notYourKeys,
+                                            std::span<const Crypto::Hash256> _broughtBack) const noexcept;
 
   /// Whether this is a switch that the fallback key signed which it shows, and an inception or a switch that is held
   /// here, or `_alsoCommitted`, committed to that key. Only who holds the fallback key makes one. Nothing is taken,

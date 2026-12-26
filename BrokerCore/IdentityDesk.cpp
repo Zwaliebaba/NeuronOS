@@ -446,22 +446,6 @@ void IdentityDesk::PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding
     _onAnswer(BadValue());
     return;
   }
-  // A root key that the switch names is one that stood in the past it names, or one that this broker made on a security
-  // key. That the log named it once is not enough: the forgery that a switch undoes named the forger's key, and the
-  // fallback key would be spent on keeping it. A key that was made here counts as that while no event of that past made
-  // it a root key: one that was a root key and was replaced since may be in a thief's hand, and the book still has it.
-  const Rules::JudgedLog past = _wish.notYours.empty() ? judged : identity.log.JudgedWithout(_wish.notYours);
-  const std::vector<Crypto::Hash256> stood = RootKeysOf(past);
-  for (const Encoding::KeyGroup& rootKey : _wish.rootKeys)
-  {
-    const bool isMadeHere = m_parts.securityKeys != nullptr && m_parts.securityKeys->HasMade(rootKey) &&
-                            !identity.log.IsRootKeyNamedIn(past, Encoding::NameOf(rootKey).value_or(Crypto::Hash256{}));
-    if (!MayBecomeRootKey(Encoding::NameOf(rootKey).value_or(Crypto::Hash256{}), stood, isMadeHere, identity.hasFixtureKeys))
-    {
-      _onAnswer(BadValue());
-      return;
-    }
-  }
   // What is to be left unnamed has to be an event that is held here and that a root key signed. Anything else is a
   // mistake in the list, and a switch is not made from a list with a mistake in it.
   for (const Crypto::Hash256& name : _wish.notYours)
@@ -492,6 +476,24 @@ void IdentityDesk::PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding
   {
     _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::NotHere)));
     return;
+  }
+  // A root key that the switch names is one that stood in the past it names, or one that this broker made on a security
+  // key. That the log named it once is not enough: the forgery that a switch undoes named the forger's key, and the
+  // fallback key would be spent on keeping it. A key that was made here counts as that while no event of that past made
+  // it a root key: one that was a root key and was replaced since may be in a thief's hand, and the book still has it.
+  // The past is the one the switch is written from, with what the shelf gives back to it (ADR-148): a key that only a
+  // kept replacement names stood there, and one that a kept replacement put out did not.
+  const KeyLog::PastRootKeys pastKeys = identity.log.RootKeysOfPast(_wish.notYours, _wish.notYourKeys, _wish.broughtBack);
+  for (const Encoding::KeyGroup& rootKey : _wish.rootKeys)
+  {
+    const Crypto::Hash256 named = Encoding::NameOf(rootKey).value_or(Crypto::Hash256{});
+    const bool isMadeHere =
+      m_parts.securityKeys != nullptr && m_parts.securityKeys->HasMade(rootKey) && !std::ranges::binary_search(pastKeys.named, named);
+    if (!MayBecomeRootKey(named, pastKeys.stood, isMadeHere, identity.hasFixtureKeys))
+    {
+      _onAnswer(BadValue());
+      return;
+    }
   }
   // Bringing one back may hold another again, which it had suspended: so this is asked anew with them.
   std::vector<Crypto::Hash256> devicesHeld = identity.log.HeldDevices(_wish.notYours, _wish.notYourKeys, _wish.broughtBack);
