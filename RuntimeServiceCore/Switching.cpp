@@ -202,19 +202,12 @@ void Switching::Settle(ShownSwitch& _shown) noexcept
   // yours where the person has not said otherwise and its key is one of yours in this sense. So nothing follows from
   // naming a key: a stolen key was the person's own once, and what it signed then is theirs, a replacement like
   // anything else. And keys that only bring each other in rest on nothing, and are none of yours.
+  // This goes by names, and not by the keys that are listed: the list of keys can be cut, and whoever made the keys
+  // chose which. A key that is not listed and that a listed replacement brought in is judged like any other.
   std::set<Hash256> sound;
   const auto hasReplacement = [&shown](const Hash256& _rootKey)
   { return std::ranges::any_of(shown.events, [&_rootKey](const ShownSwitchEvent& _event) { return _event.added == _rootKey; }); };
-  for (const ShownSwitchKey& key : shown.keys)
-  {
-    if (key.isNew || !hasReplacement(key.rootKey))
-    {
-      sound.insert(key.rootKey);
-    }
-  }
-  // A key that signed and is not in the list can't be asked about. What it signed is the person's to say.
-  const auto isSound = [&shown, &sound](const Hash256& _rootKey)
-  { return sound.contains(_rootKey) || !std::ranges::contains(shown.keys, _rootKey, &ShownSwitchKey::rootKey); };
+  const auto isSound = [&sound, &hasReplacement](const Hash256& _rootKey) { return sound.contains(_rootKey) || !hasReplacement(_rootKey); };
   for (bool hasGrown = true; hasGrown;)
   {
     hasGrown = false;
@@ -229,7 +222,7 @@ void Switching::Settle(ShownSwitch& _shown) noexcept
   }
   for (ShownSwitchKey& key : shown.keys)
   {
-    key.isOfNotYours = !sound.contains(key.rootKey);
+    key.isOfNotYours = !isSound(key.rootKey);
   }
   for (ShownSwitchEvent& event : shown.events)
   {

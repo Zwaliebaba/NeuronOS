@@ -274,6 +274,44 @@ public:
     Assert::IsFalse(desk.Key(Scene::FIRST).isOfNotYours);
   }
 
+  TEST_METHOD(ReviewAKeyThatWasCutFromTheListBringsInNoKeyOfYours)
+  {
+    // The stolen key brought in A, and A brought in B. The forger made so many keys that A, which counts no more, was
+    // cut from the list of root keys. The person says that the stolen key's replacement was not theirs.
+    Desk desk;
+    const std::uint8_t stolen = 2;
+    const std::uint8_t cut = 3;
+    const std::uint8_t last = 4;
+    Encoding::EventsKnown known;
+    known.events = {{.event = Filled(0x21),
+                     .kind = KIND_REPLACEMENT,
+                     .signer = NameOf(stolen),
+                     .subject = NameOf(1),
+                     .added = NameOf(cut),
+                     .counts = true},
+                    {.event = Filled(0x22),
+                     .kind = KIND_REPLACEMENT,
+                     .signer = NameOf(cut),
+                     .subject = NameOf(stolen),
+                     .added = NameOf(last),
+                     .counts = true},
+                    {.event = Filled(0x30), .kind = KIND_ADD_DEVICE, .signer = NameOf(last), .subject = Filled(0x30), .counts = true}};
+    known.rootKeys = {{.group = GroupOf(1), .counts = false},
+                      {.group = GroupOf(stolen), .counts = false},
+                      {.group = GroupOf(last), .counts = true, .namedBy = Filled(0x22), .broughtInBy = NameOf(cut)}};
+    known.rootKeysLeftOut = 1;
+    std::ranges::sort(known.rootKeys, {}, [](const Encoding::KnownRootKey& _key) { return *Encoding::NameOf(_key.group); });
+    desk.switching.Begin();
+    desk.Answer(known);
+    desk.switching.SayOfEvent(Filled(0x21), true);
+    if (desk.Shown().isAsking)
+    {
+      desk.Answer(known);
+    }
+    Assert::IsTrue(desk.Key(last).isOfNotYours, L"the key that the forger's cut key brought in is one of yours");
+    Assert::IsTrue(desk.Event(Filled(0x30)).isOfNotYours, L"the forger's device is still named by the switch");
+  }
+
   TEST_METHOD(KeysThatOnlyBroughtEachOtherInAreNoneOfYours)
   {
     // The stolen key brought in A, A brought in B, and B named A again. Once the stolen key's replacement is not

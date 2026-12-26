@@ -33,7 +33,8 @@ is signed by the other root key of its time, so the key that is stolen now may h
 So naming a key takes no other key with it. It asks: of everything that key signed, the person says whose it was, one
 by one or the rest at once, and no switch is prepared while one is unanswered. A key is none of theirs where no
 replacement that was theirs brought it in, and then everything it signed is none of theirs either. Keys that only bring
-each other in rest on nothing. An inception and a suspension can't be left out (ADR-078).
+each other in rest on nothing. This goes by the names in the events, also for a key that the list of keys has no room
+for. An inception and a suspension can't be left out (ADR-078).
 
 **5. A key that was replaced and is chosen again is said to come back**, on the page in the words "the switch makes it
 a root key again" and in the question that is signed, since the broker can't tell it from a key that was replaced for a reason
