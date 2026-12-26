@@ -26,8 +26,19 @@ using Encoding::DeviceLockKind;
 using Encoding::EncodingFault;
 using Bytes = std::vector<std::uint8_t>;
 
-const Crypto::Hash256 MACHINE = Name(0xD0);
-const Crypto::Hash256 SALT = Name(0x30);
+/// A made-up hash that needs no code to run before the tests: 32 times one byte.
+[[nodiscard]] constexpr Crypto::Hash256 Filled(std::uint8_t _fill) noexcept
+{
+  Crypto::Hash256 name{};
+  for (std::uint8_t& byte : name)
+  {
+    byte = _fill;
+  }
+  return name;
+}
+
+constexpr Crypto::Hash256 MACHINE = Filled(0xD0);
+constexpr Crypto::Hash256 SALT = Filled(0x30);
 
 [[nodiscard]] std::array<std::uint8_t, Encoding::DEVICE_LOCK_SECRET_BYTES> Secret(std::uint8_t _fill)
 {
