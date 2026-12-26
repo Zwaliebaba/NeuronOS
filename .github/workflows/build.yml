@@ -104,6 +104,9 @@ env:
   LLVM_VERSION: 23.1.7
   # The `digest` GitHub publishes for LLVM-23.1.7-Linux-X64.tar.xz on the llvmorg-23.1.7 release.
   LLVM_SHA256: 18d3b71c62d87d2593e10fb8043b2c7484f3467fd2628c0055ff4629bfe48d78
+  # The Debug|x64 and the Asan|x64 jobs each run as two parts: `services` runs these suites, which hold about half of the
+  # minutes, and `rest` every other one, so a new suite is run without being named here.
+  SERVICE_SUITES: BrokerCoreTests RuntimeServiceCoreTests
 
 jobs:
   # Whether a run has already passed on exactly these files, Markdown aside, in which case the jobs below are skipped
@@ -126,14 +129,23 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 Build/FindTestedTree.py
 
-  # The suites run in one job, several test processes at a time (ADR-150), and after them the demonstrator and the
-  # two-machine test. They took three jobs while each suite ran on one processor.
+  # The suites run in two jobs, several test processes at a time (ADR-150). Each job builds the whole solution. `rest`
+  # goes on with the demonstrator and the two-machine test.
   windows:
-    name: Debug|x64
+    name: Debug|x64 (${{ matrix.part }})
     needs: tested
     if: needs.tested.outputs.tested != 'true'
     runs-on: windows-2025-vs2026
     timeout-minutes: 120
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: services
+            choice: --only
+          - part: rest
+            choice: --except
 
     env:
       CONFIGURATION: Debug
@@ -221,21 +233,22 @@ jobs:
       # isolation, which takes an administrator: this runner's user is one (ADR-070).
       - name: Run the unit tests
         shell: pwsh
-        run: python Build\RunTests.py --configuration $env:CONFIGURATION --platform $env:PLATFORM
+        run: python Build\RunTests.py --configuration $env:CONFIGURATION --platform $env:PLATFORM ${{ matrix.choice }} ($env:SERVICE_SUITES -split ' ')
 
       # The script a person starts the demonstrator with (Design/Demonstrator.md), without the person, so that the guide
       # stays true. It exempts the two gates from loopback isolation and takes that back (ADR-070).
       #
-      # This step and the two after it run also when a suite before them failed: they need the build, not the suites.
+      # This step and the two after it run in `rest` alone, and also when a suite before them failed: they need the
+      # build, not the suites.
       - name: Run the demonstrator
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part == 'rest' && steps.build.outcome == 'success' }}
         shell: pwsh
         run: python Build\RunDemonstrator.py --unattended
 
       # The package of the two-machine test for an ARM64 machine is made on an x64 one, from the ARM64 programs and
       # Visual Studio's ARM64 debug runtime (ADR-139). It can't run here: the ARM64 job runs what it holds.
       - name: Make the two-machine package for ARM64 too
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part == 'rest' && steps.build.outcome == 'success' }}
         shell: pwsh
         run: |
           msbuild $env:SOLUTION "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Tools\Fixture;Tools\StandIn;Tools\SigningRuntime;Screen" `
@@ -246,7 +259,7 @@ jobs:
       # The package of the two-machine test, and both halves of it from two copies, on this one machine
       # (Design/Demonstrator.md, "On two machines").
       - name: Rehearse the two-machine test
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part == 'rest' && steps.build.outcome == 'success' }}
         shell: pwsh
         run: python Build\PrepareInstallations.py --rehearse
 
@@ -254,7 +267,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: build-log-debug
+          name: build-log-debug-${{ matrix.part }}
           path: build.log
           if-no-files-found: ignore
 
@@ -262,7 +275,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-results-debug
+          name: test-results-debug-${{ matrix.part }}
           path: TestResults
           if-no-files-found: ignore
 
@@ -408,8 +421,7 @@ jobs:
           clang-tidy --version
           python Build\RunClangTidy.py
 
-  # The suites run in two jobs, each of which builds the whole solution and runs several test processes at a time
-  # (ADR-150): BrokerCoreTests, which holds about a third of the minutes, and every other suite.
+  # The same two parts as Debug|x64 (ADR-150).
   asan:
     name: Asan|x64 (${{ matrix.part }})
     needs: tested
@@ -422,10 +434,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: broker
-            suites: --only BrokerCoreTests
+          - part: services
+            choice: --only
           - part: rest
-            suites: --except BrokerCoreTests
+            choice: --except
 
     env:
       CONFIGURATION: Asan
@@ -456,7 +468,7 @@ jobs:
       # there have no result, and the script names them and prints the report.
       - name: Run the unit tests under AddressSanitizer
         shell: pwsh
-        run: python Build\RunTests.py --configuration $env:CONFIGURATION --platform $env:PLATFORM ${{ matrix.suites }}
+        run: python Build\RunTests.py --configuration $env:CONFIGURATION --platform $env:PLATFORM ${{ matrix.choice }} ($env:SERVICE_SUITES -split ' ')
 
       # Crypto is built optimized in Asan, because every suite waits for it (ADR-141), and an optimizer may take away the
       # very access the sanitizer would have reported. So Crypto is built once more as it was written, and its own suite

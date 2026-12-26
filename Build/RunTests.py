@@ -6,8 +6,8 @@ tests, deals them out in batches, and runs as many batches at once as the machin
 once, in the same DLL, and in a process of its suite. What changes is which other tests share that process.
 
   python Build\\RunTests.py --configuration Debug
-  python Build\\RunTests.py --configuration Asan --only BrokerCoreTests
-  python Build\\RunTests.py --configuration Asan --except BrokerCoreTests
+  python Build\\RunTests.py --configuration Asan --only BrokerCoreTests RuntimeServiceCoreTests
+  python Build\\RunTests.py --configuration Asan --except BrokerCoreTests RuntimeServiceCoreTests
   python Build\\RunTests.py --configuration Debug --jobs 1            one batch at a time
 
 ALONE names what uses the machine itself: real processes, windows, sockets and files. Those run after everything else,
@@ -261,12 +261,12 @@ def main():
   print("The tests that took longest:")
   for took, name in sorted(tests, reverse=True)[:SLOWEST_SHOWN]:
     print(f"  {took:6.0f} s  {name}")
-  minutes = ", ".join(f"{suite} {took / 60:.1f}" for suite, took in seconds.most_common())
-  total = f"{sum(seconds.values()) / 60:.0f} minutes of tests in {(time.monotonic() - started) / 60:.0f}"
+  minutes = f"{sum(seconds.values()) / 60:.0f} of tests in {(time.monotonic() - started) / 60:.0f}: "
+  minutes += ", ".join(f"{suite} {took / 60:.1f}" for suite, took in seconds.most_common())
   if os.environ.get("GITHUB_ACTIONS"):
-    print(f"::notice title=Minutes per suite ({arguments.configuration} {arguments.platform}, {total})::{minutes}")
+    print(f"::notice title=Minutes per suite ({arguments.configuration} {arguments.platform})::{minutes}")
   else:
-    print(f"Minutes per suite ({total}): {minutes}")
+    print(f"Minutes per suite: {minutes}")
   if problems:
     print(f"RunTests: {len(problems)} not passed:", file=sys.stderr)
     for problem in problems:
