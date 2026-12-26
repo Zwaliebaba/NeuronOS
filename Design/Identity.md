@@ -334,7 +334,8 @@ its own rules, and **every device that holds the same events derives the same re
    device is removed with a removal, and never by leaving its addition unnamed.
 4. **Void spreads to what depends on it.** An event whose authority came from a void event is void
    too: a device added by a void event, and everything that device signed. An event that merely
-   *names* a void event is unaffected.
+   *names* a void event is unaffected. A switch is the exception: its authority is the fallback
+   key's, and it is void only with the event that committed to that key (rule 7).
 5. **A lift ends only the suspensions it reaches.** A suspension carries its signer's count of
    what it has signed, and a lift says, for each device, up to which count it reaches. A
    suspension signed on another branch, after the ones the root key had seen when it lifted,
@@ -361,6 +362,13 @@ its own rules, and **every device that holds the same events derives the same re
    on the switch, is void, as in rule 3, and void spreads as in rule 4. Naming a switch is not
    being after it, since anyone who has seen a switch can name it: only resting on it is. Two
    switches of which neither names the other or rests on it are contradictory, as in rule 6.
+   **Nothing but a switch voids a switch**
+   ([ADR-149](ADR/ADR-149-a-switch-stands-on-the-fallback-key.md)). Whether the root key that
+   signed it was one is judged once, in the events the switch rests on. What a root key signs
+   later, or says it signed earlier, takes nothing from it: not a replacement that voids the
+   event which made the signing key a root key, and not a contest of that event. So a switch
+   ends a contest whichever of your root keys signs it, and a key that a switch ended can't
+   contest your identity again.
 8. **No flood blocks the event that ends it**
    ([ADR-033](ADR/ADR-033-frontiers-in-layers.md)). Key events are judged in four layers, each
    with its own ceiling: the inception and the switches; the replacements of root keys;
@@ -400,9 +408,9 @@ remedy that is not in that event from the start can never be added to it.
 - **It is made in software when the identity is, written down, and kept by no device.** It belongs
   where the second root security key is: somewhere safe. It has no PIN.
 - **Alone it authorizes nothing.** It signs one kind of event, the **switch**, and a switch counts
-  only if a root key has signed it too: a key that was a root key in the past the switch names. A
-  found copy of the fallback key is useless without a root security key and its PIN. A quantum
-  computer that can forge a root key's signature still does not have the fallback key.
+  only if a root key has signed it too: a key that was a root key in the events the switch rests
+  on. A found copy of the fallback key is useless without a root security key and its PIN. A
+  quantum computer that can forge a root key's signature still does not have the fallback key.
 - **A switch names the root keys from then on, and a new commitment.** The root keys may be new
   ones, of a scheme that holds, or the same as before. The fallback key that signed the switch is
   spent.
@@ -419,7 +427,9 @@ remedy that is not in that event from the start can never be added to it.
 - **The fallback key together with any security key that was ever a root key of yours, and its
   PIN, can switch** — from a past in which that security key still counted. A removed root key is
   therefore harmless only while the fallback key is safe. Two such switches, the thief's and
-  yours, leave the identity *contested*.
+  yours, leave the identity *contested*. The same holds for a key that a replacement named and
+  that never came to count, because another replacement of the same key stood
+  ([ADR-149](ADR/ADR-149-a-switch-stands-on-the-fallback-key.md)).
 - **A fallback key that is lost can't be replaced.** Only a switch changes the commitment, and a
   switch needs the key. The identity carries on without one. If a root key could set a new
   commitment by itself, so could whoever had forged that root key.
