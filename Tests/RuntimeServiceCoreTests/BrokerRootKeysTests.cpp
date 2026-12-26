@@ -87,15 +87,20 @@ struct Bench
   /// The number of what was begun last.
   [[nodiscard]] std::uint64_t Number() const
   {
-    const auto begun = std::find_if(asked.rbegin(), asked.rend(),
-                                    [](const auto& _asked)
-                                    {
-                                      return std::holds_alternative<Encoding::AskMakeRootKey>(_asked.request) ||
-                                             std::holds_alternative<Encoding::AskSignWithRootKey>(_asked.request);
-                                    });
-    Assert::IsTrue(begun != asked.rend(), L"nothing was begun");
-    const auto* const make = std::get_if<Encoding::AskMakeRootKey>(&begun->request);
-    return make != nullptr ? make->number : std::get<Encoding::AskSignWithRootKey>(begun->request).number;
+    std::optional<std::uint64_t> number;
+    for (auto at = asked.rbegin(); at != asked.rend() && !number; ++at)
+    {
+      if (const auto* make = std::get_if<Encoding::AskMakeRootKey>(&at->request))
+      {
+        number = make->number;
+      }
+      else if (const auto* sign = std::get_if<Encoding::AskSignWithRootKey>(&at->request))
+      {
+        number = sign->number;
+      }
+    }
+    Assert::IsTrue(number.has_value(), L"nothing was begun");
+    return number.value_or(0);
   }
   void Answer(const Encoding::RootKeyResult& _result, std::size_t _place)
   {
