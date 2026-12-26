@@ -182,6 +182,9 @@ def changes():
     "CreateCounter": head + first + listed([]) + u8(0) + u8(0) + u8(1) + u8(1) + u32(1) + u8(0) + u8(0),
     "CreateActiveObject": head + later + POSITION + u8(0) + u8(0) + u8(1) + u8(2) + name(0x11) + u32(2) + optional(name(0x62))
                           + optional(name(0x6C) + name(0x63) + name(0x64)),
+    # Mode 4: decided by one device, and each version is the whole value (ADR-130).
+    "CreateWholeValue": head + later + POSITION + u8(0) + u8(0) + u8(1) + u8(4) + name(0x11) + u32(2) + optional(name(0x62))
+                        + optional(name(0x6C) + name(0x63) + name(0x64)),
     "CreateSingleWriter": head + later + POSITION + u8(0) + u8(0) + u8(1) + u8(3) + name(0x11) + u32(3) + optional(name(0x62))
                           + u8(0),
     "Write": head + later + POSITION + optional(name(0x65) + optional(name(0x66))) + optional(name(0x67)) + u8(2) + name(0x68)

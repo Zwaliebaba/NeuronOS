@@ -1,14 +1,18 @@
 // Tests/EncodingTests/ChangeTests.cpp: changes, and the manifests they name.
 #include "pch.h"
 #include "Encoding/Change.h"
+#include "Encoding/Layout.h"
 #include "Encoding/Manifest.h"
 #include "Tests/EncodingTests/SampleValues.h"
 #include "Tests/EncodingTests/Samples.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <variant>
+#include <vector>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
@@ -29,6 +33,21 @@ using Encoding::EncodingFault;
           .intent = {},
           .body = std::move(_body)};
 }
+
+/// An app's value that one device decides, which is all that may say that each version is its whole value (ADR-130).
+[[nodiscard]] Encoding::CreateObject WholeValue()
+{
+  return {.mode = Encoding::DecidedByOneDevice{.device = Name(0x11)},
+          .objectType = Encoding::VALUE_OBJECT_TYPE,
+          .owningTask = Name(0x62),
+          .binding = Encoding::ActiveBinding{.app = Name(0x6C), .component = Name(0x63), .exportedInterface = Name(0x64)},
+          .isEachVersionWhole = true};
+}
+
+/// The three names of a binding, and what such a creation has from its mode's number to its end: the number, the device,
+/// the type, a task and a binding, each of the last two behind its flag.
+constexpr std::size_t BINDING_BYTES = 3 * 32;
+constexpr std::size_t WHOLE_VALUE_TAIL_BYTES = 1 + 32 + 4 + (1 + 32) + (1 + BINDING_BYTES);
 
 [[nodiscard]] Change SampleWrite()
 {
@@ -79,6 +98,85 @@ public:
     RequireChange(SAMPLE_CREATE_SINGLE_WRITER, SAMPLE_CREATE_SINGLE_WRITER_HASH,
                   ChangeWith(Encoding::CreateObject{
                     .mode = Encoding::SingleWriter{.device = Name(0x11)}, .objectType = 3, .owningTask = Name(0x62), .binding = {}}));
+  }
+
+  TEST_METHOD(ACreationThatSaysEachVersionIsTheWholeValue)
+  {
+    RequireChange(SAMPLE_CREATE_WHOLE_VALUE, SAMPLE_CREATE_WHOLE_VALUE_HASH, ChangeWith(WholeValue()));
+    // It says so by its mode's number alone, so a creation that does not say so is what it always was.
+    std::vector<std::uint8_t> bytes = BytesOf(SAMPLE_CREATE_WHOLE_VALUE);
+    const std::size_t modeAt = bytes.size() - WHOLE_VALUE_TAIL_BYTES;
+    Assert::AreEqual(std::uint8_t{4}, bytes[modeAt]);
+    bytes[modeAt] = 2;
+    Assert::IsTrue(bytes == BytesOf(SAMPLE_CREATE_ACTIVE_OBJECT));
+    bytes[modeAt] = 5;
+    RequireFault(EncodingFault::UnknownNumber, Encoding::ReadChange(bytes));
+  }
+
+  TEST_METHOD(ABuildThatKnowsThreeModesRefusesSuchACreation)
+  {
+    // The mode as every build before ADR-130 read it: a choice among the three, by its number.
+    const std::vector<std::uint8_t> bytes = BytesOf(SAMPLE_CREATE_WHOLE_VALUE);
+    const std::span<const std::uint8_t> fromMode = std::span(bytes).last(WHOLE_VALUE_TAIL_BYTES);
+    Encoding::LayoutReader before(fromMode);
+    std::variant<Encoding::MergeMode, Encoding::DecidedByOneDevice, Encoding::SingleWriter> mode;
+    before.ChoiceNumber(mode);
+    Assert::IsTrue(before.Finish() == EncodingFault::UnknownNumber, L"an older build would read it, as something else");
+    // And it reads one that does not say so.
+    const std::vector<std::uint8_t> plain = BytesOf(SAMPLE_CREATE_ACTIVE_OBJECT);
+    const std::span<const std::uint8_t> number = std::span(plain).last(WHOLE_VALUE_TAIL_BYTES).first(1);
+    Encoding::LayoutReader reader(number);
+    reader.ChoiceNumber(mode);
+    Assert::IsTrue(reader.Finish() == EncodingFault::None);
+    Assert::IsTrue(std::holds_alternative<Encoding::DecidedByOneDevice>(mode));
+  }
+
+  TEST_METHOD(OnlyAnAppsValueThatOneDeviceDecidesMaySaySo)
+  {
+    // Whatever else said so would lose its past: a task's journal, an audit log, a merge object.
+    Encoding::CreateObject creation = WholeValue();
+    creation.mode = Encoding::MergeMode{};
+    RequireRefused(EncodingFault::Contradiction, ChangeWith(creation));
+    creation.mode = Encoding::SingleWriter{.device = Name(0x11)};
+    RequireRefused(EncodingFault::Contradiction, ChangeWith(creation));
+    creation = WholeValue();
+    creation.binding.reset();
+    RequireRefused(EncodingFault::Contradiction, ChangeWith(creation));
+    creation.objectType = Encoding::TASK_OBJECT_TYPE;
+    creation.owningTask.reset();
+    RequireRefused(EncodingFault::Contradiction, ChangeWith(creation));
+    creation = WholeValue();
+    creation.objectType = Encoding::AUDIT_LOG_OBJECT_TYPE;
+    RequireRefused(EncodingFault::Contradiction, ChangeWith(creation));
+
+    // And nothing that goes by a task's object takes one that says so, were one ever made: the effects journal's lock.
+    Encoding::CreateObject task{.mode = Encoding::DecidedByOneDevice{.device = Name(0x11)},
+                                .objectType = Encoding::TASK_OBJECT_TYPE,
+                                .owningTask = {},
+                                .binding = {}};
+    Assert::IsTrue(Encoding::IsTaskObject(task));
+    task.isEachVersionWhole = true;
+    Assert::IsFalse(Encoding::IsTaskObject(task));
+
+    // The same when it is read, whoever wrote it: the bytes of each, with the mode's number set to 4.
+    const auto asRead = [](Encoding::CreateObject _creation, std::size_t _tailBytes)
+    {
+      _creation.isEachVersionWhole = false;
+      auto bytes = Encoding::WriteChange(ChangeWith(_creation));
+      Assert::IsTrue(bytes.has_value());
+      (*bytes)[bytes->size() - _tailBytes] = 4;
+      return Encoding::ReadChange(*bytes);
+    };
+    Assert::IsTrue(asRead(WholeValue(), WHOLE_VALUE_TAIL_BYTES).has_value());
+    creation = WholeValue();
+    creation.binding.reset();
+    RequireFault(EncodingFault::Contradiction, asRead(creation, WHOLE_VALUE_TAIL_BYTES - BINDING_BYTES));
+    creation.objectType = Encoding::TASK_OBJECT_TYPE;
+    creation.owningTask.reset();
+    RequireFault(EncodingFault::Contradiction, asRead(creation, WHOLE_VALUE_TAIL_BYTES - BINDING_BYTES - 32));
+    creation = WholeValue();
+    creation.objectType = Encoding::COUNTER_OBJECT_TYPE;
+    RequireFault(EncodingFault::Contradiction, asRead(creation, WHOLE_VALUE_TAIL_BYTES));
   }
 
   TEST_METHOD(AWrite)
