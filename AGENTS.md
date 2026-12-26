@@ -506,6 +506,7 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 | **Linux**, Tested before | `FindTestedTree.py`: when a run has passed on exactly these files, Markdown aside, every other job is skipped ([ADR-150](Design/ADR/ADR-150-ci-tests-side-by-side.md)) |
 | **Windows**, **Tests**, run as two jobs | `CheckProjectFiles.py` → build the part of the solution that the job's suites need, in `Debug\|x64` with every project optimized (`Build/Optimized.props`) → each app's component is there (ADR-027) → `RunTests.py`: every test suite, several `vstest.console.exe` processes at a time: those named in `SERVICE_SUITES` in one job, every other in the second, which goes on with the demonstrator and the rehearsal of the two-machine test. A notice on the job says how many minutes of tests each suite holds |
 | **Windows**, Crypto in Release | build `CryptoTests` in `Release` and run it ([ADR-101](Design/ADR/ADR-101-secrets-and-the-optimized-build.md)) |
+| **Windows**, Fuzz builds | build the solution in `Fuzz`, and run none of it |
 | **Windows**, **clang-tidy**, run as two jobs | `RunClangTidy.py` over the whole tree, half in each; it builds nothing |
 | **Linux**, clang-format | `CheckFormat.py`, on the pinned clang-format |
 | **Linux**, Reference | `RunReferenceTests.py`, on the pinned clang: the compiler tests on the reference compiler (ADR-015) |

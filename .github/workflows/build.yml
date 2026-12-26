@@ -302,6 +302,27 @@ jobs:
           path: TestResults
           if-no-files-found: ignore
 
+  # The fuzz targets, built and not run: nightly.yml runs them. Nothing else a change waits for builds this configuration, and
+  # on 2026-12-26 a file that no longer compiled in it went through four merges unseen (ADR-150).
+  fuzzbuild:
+    name: Fuzz builds
+    needs: tested
+    if: needs.tested.outputs.tested != 'true'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build the fuzz targets
+        shell: pwsh
+        run: |
+          msbuild $env:SOLUTION /p:Configuration=Fuzz /p:Platform=x64 `
+            /m /nologo /v:minimal /warnaserror
+
   # clang-tidy in a job of its own: it needs no build, so a finding is reported in minutes and not after the suites.
   tidy:
     name: clang-tidy (${{ matrix.part }} of 2)
@@ -454,7 +475,7 @@ jobs:
   # skipped keeps this one from running.
   passed:
     name: Passed
-    needs: [tested, windows, crypto, tidy, format, reference]
+    needs: [tested, windows, crypto, fuzzbuild, tidy, format, reference]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
 

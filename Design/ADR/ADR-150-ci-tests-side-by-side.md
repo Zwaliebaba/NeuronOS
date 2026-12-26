@@ -41,6 +41,10 @@ two-machine rehearsal, both checkers, the reference compiler and the timing test
 build of `Debug|x64`. `_DEBUG` and the debug runtime stay, and warnings are still errors. `Build/MakeFilter.py` lets each
 of the two jobs build only what its suites need.
 
+**7. A change also waits for the `Fuzz` configuration to build,** in a job of its own that runs nothing. Added the same
+evening: `RuntimeServiceCore/WorkspaceHost.cpp` had stopped compiling in it (C1128, too many sections), and four merges
+went by before a nightly run on a branch showed it. `Asan` and ARM64 are still built at night only.
+
 ## What it showed
 
 Every suite in one job, four processes at once, run 51900196696 on 2026-12-26: all 3,868 tests passed in both, and the 30
