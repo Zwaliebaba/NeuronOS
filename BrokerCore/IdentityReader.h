@@ -26,6 +26,7 @@
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <set>
 #include <vector>
 
 namespace Neuron::BrokerCore
@@ -70,6 +71,7 @@ private:
   void ReadFloor() noexcept;
   void ReadEvents(std::uint64_t _start) noexcept;
   void ReadCredentials(std::uint64_t _start) noexcept;
+  void ReadShelves() noexcept;
   void SettleLog() noexcept;
   void ReadChains() noexcept;
   void ReadChain(std::uint64_t _after) noexcept;
@@ -96,6 +98,8 @@ private:
   std::uint64_t m_eventCount = 0;
   std::vector<Encoding::SignedRecord> m_waitingEvents; // that cite something not read yet
   Encoding::Credentials m_waitingCredentials;
+  std::vector<Crypto::Hash256> m_shelvesToRead; // the root keys whose shelf is not read yet
+  std::set<Crypto::Hash256> m_shelvesRead;
   std::vector<Crypto::Hash256> m_chainsToRead;
   Encoding::ChainStretch m_stretch;
   std::vector<std::vector<std::uint8_t>> m_chainSignatures;

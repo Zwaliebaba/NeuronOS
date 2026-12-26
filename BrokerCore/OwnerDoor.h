@@ -58,6 +58,8 @@ public:
 
   /// Reads a request and hands it to its desk. The answer is given once.
   void Ask(std::span<const std::uint8_t> _request, std::uint64_t _deadlineNanoseconds, OnAnswer&& _onAnswer) noexcept;
+  /// A switch that another device handed over, which the identity desk takes as sync would bring it (ADR-148).
+  void TakeCarriedSwitch(Encoding::SignedRecord&& _event, std::function<void()>&& _onDone) noexcept;
   /// The same for the runtime, which carries the bytes unread.
   void Serve(Ipc::IncomingCallId _call, const Encoding::OwnerAsks& _asked, std::uint64_t _deadlineNanoseconds) noexcept;
 
