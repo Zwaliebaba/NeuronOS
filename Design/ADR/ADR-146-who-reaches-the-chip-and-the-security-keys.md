@@ -236,16 +236,18 @@ number again changes nothing, so an answer that got lost costs no touch.
 - **Nothing signs the ID that comes with an answer**, so one that was learned so is not proven. Whoever has the asking process
   once can put a false one beside a true signature. It is forgotten when an ask that names it ends refused, given up, with
   no answer, or because the person left the page, and the next ask goes without an ID and with the PIN. An ID counts as
-  known only after the key signed at an ask that named it, since the broker started. Until then a new root key is made as
-  if the ID weren't known: that key is asked first, or the person is told that nobody can tell. The IDs of a key that was
+  known only after the key signed at an ask that named it, since the broker started. Until then a root key that stands is asked
+  first when a new one is made, as if its ID weren't known, or the person is told that nobody can tell. The ID is still in
+  the list of what the new key must not be made beside, where a true one keeps its security key out. The IDs of a key that was
   made here are proven by their use after the making, and stay.
 - **A switch ([ADR-078](ADR-078-the-switch-through-the-owners-door.md)) is signed like any key event, by more keys.** The
   broker notes the switch it prepared for the root key of its past, which may stand no more, and for each root key that it
   names, of which one may be made here and in no log so far. A key that doesn't stand signs a record that reads as a switch
   and no other: an event that was prepared for it while it stood would contest the identity if it were signed later.
 - **A switch names a root key that stood in the past it names, or one that was made here.** That the log named a key once
-  is not enough, because the forgery that a switch undoes named the forger's. Whether a key was made here is asked of the
-  book alone, since an event that the switch leaves out may have named it. Its algorithm has to be accepted by the log
+  is not enough, because the forgery that a switch undoes named the forger's. A key that was made here is one that the book
+  has and that no event of that past made a root key: an event that the switch leaves out may have named it, and one that
+  was a root key and was replaced since may be in a thief's hand. Its algorithm has to be accepted by the log
   with the switch in it: a list that a forger stated goes with the events that the switch leaves out, and must not stop it.
   For the same reason a root key can be made wherever any list that the log holds has number 4.
 - **A machine that comes back from a total loss makes none and keeps nothing.** It signs the permissions with whichever root

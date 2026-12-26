@@ -431,12 +431,14 @@ void IdentityDesk::PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding
   }
   // A root key that the switch names is one that stood in the past it names, or one that this broker made on a security
   // key. That the log named it once is not enough: the forgery that a switch undoes named the forger's key, and the
-  // fallback key would be spent on keeping it. A key that was made here is asked of the book alone, since an event that
-  // is left out may have named it too.
-  const std::vector<Crypto::Hash256> stood = RootKeysOf(_wish.notYours.empty() ? judged : identity.log.JudgedWithout(_wish.notYours));
+  // fallback key would be spent on keeping it. A key that was made here counts as that while no event of that past made
+  // it a root key: one that was a root key and was replaced since may be in a thief's hand, and the book still has it.
+  const Rules::JudgedLog past = _wish.notYours.empty() ? judged : identity.log.JudgedWithout(_wish.notYours);
+  const std::vector<Crypto::Hash256> stood = RootKeysOf(past);
   for (const Encoding::KeyGroup& rootKey : _wish.rootKeys)
   {
-    const bool isMadeHere = m_parts.securityKeys != nullptr && m_parts.securityKeys->HasMade(rootKey);
+    const bool isMadeHere = m_parts.securityKeys != nullptr && m_parts.securityKeys->HasMade(rootKey) &&
+                            !identity.log.IsRootKeyNamedIn(past, Encoding::NameOf(rootKey).value_or(Crypto::Hash256{}));
     if (!MayBecomeRootKey(Encoding::NameOf(rootKey).value_or(Crypto::Hash256{}), stood, isMadeHere, identity.hasFixtureKeys))
     {
       _onAnswer(BadValue());

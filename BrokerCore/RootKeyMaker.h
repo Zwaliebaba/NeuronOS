@@ -48,6 +48,9 @@ struct KnownRootKey
   Crypto::Hash256 name{};        // of its key group
   bool isStanding = true;        // false for one that was removed or replaced
   SecurityKeyCredential signing; // with an empty ID if that isn't known
+  /// False for an ID that came with an answer and that nothing proved since. It still keeps its security key from becoming
+  /// a second root key, where it is true, and a key that stands is asked first as if no ID were known.
+  bool isIdProven = true;
   std::optional<SecurityKeyCredential> recovery;
   std::optional<SecurityKeyCredential> unlocking;
 };
@@ -105,7 +108,7 @@ public:
   ~RootKeyMaker() = default;
 
   /// `_known` is every root key that the log names, those that count no more included. One that stands and whose ID isn't
-  /// known is asked for a signature first, so that no security key becomes two root keys. With `_isUnsureAllowed` that is
+  /// known, or isn't proven, is asked for a signature first, so that no security key becomes two root keys. With `_isUnsureAllowed` that is
   /// left out, and the person was told that nobody can tell. False, and nothing is heard, while one is being made.
   [[nodiscard]] bool Make(std::vector<KnownRootKey>&& _known, bool _isUnsureAllowed) noexcept;
   /// The keys were swapped, after a step that asked for it. Otherwise nothing.

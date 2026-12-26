@@ -98,7 +98,7 @@ bool RootKeyMaker::Make(std::vector<KnownRootKey>&& _known, bool _isUnsureAllowe
   std::ranges::stable_partition(making.known, &KnownRootKey::isStanding);
   for (std::size_t index = 0; index < making.known.size() && !_isUnsureAllowed; ++index)
   {
-    if (making.known[index].isStanding && making.known[index].signing.id.empty())
+    if (making.known[index].isStanding && (making.known[index].signing.id.empty() || !making.known[index].isIdProven))
     {
       making.unknown.push_back(index);
     }
@@ -154,7 +154,10 @@ std::optional<SecurityKeyQuestion> RootKeyMaker::QuestionOf(const Making& _makin
   const std::uint32_t step = MakingStep(_making);
   if (step == 0)
   {
-    return AskToSign(_making.known[_making.unknown[_making.step - 1]].signing, subject, true);
+    // Without an ID, also where one is kept that nothing proved: the answer says the true one.
+    SecurityKeyCredential asked = _making.known[_making.unknown[_making.step - 1]].signing;
+    asked.id.clear();
+    return AskToSign(asked, subject, true);
   }
   const SecurityKeyPurpose purpose = PURPOSES[(step - 1) % PURPOSES.size()];
   SecurityKeyQuestion question{.kind = SecurityKeyAskKind::MakeCredential,

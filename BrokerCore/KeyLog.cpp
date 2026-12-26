@@ -858,6 +858,29 @@ Rules::JudgedLog KeyLog::JudgedWithout(std::span<const Crypto::Hash256> _notYour
   return Rules::JudgeLog(events, m_identity);
 }
 
+bool KeyLog::IsRootKeyNamedIn(const Rules::JudgedLog& _judged, const Crypto::Hash256& _rootKey) const noexcept
+{
+  const auto is = [&_rootKey](const Encoding::KeyGroup& _group) { return Encoding::NameOf(_group) == _rootKey; };
+  for (std::size_t index = 0; index < _judged.events.size(); ++index)
+  {
+    const auto held = m_events.find(_judged.events[index].id);
+    if (_judged.standings[index] != Rules::EventStanding::Counts || held == m_events.end())
+    {
+      continue;
+    }
+    const Encoding::KeyEventBody& body = held->second.event.body;
+    const auto* inception = std::get_if<Encoding::Inception>(&body);
+    const auto* replaced = std::get_if<Encoding::ReplaceRootKey>(&body);
+    const auto* change = std::get_if<Encoding::SwitchRootKeys>(&body);
+    if ((inception != nullptr && std::ranges::any_of(inception->rootKeys, is)) || (replaced != nullptr && is(replaced->addedKey)) ||
+        (change != nullptr && std::ranges::any_of(change->rootKeys, is)))
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
 const Encoding::KeyGroup* KeyLog::FindRootKey(const Crypto::Hash256& _group) const noexcept
 {
   const auto found = m_rootKeys.find(_group);

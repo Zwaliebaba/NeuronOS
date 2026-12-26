@@ -612,6 +612,20 @@ public:
     Assert::IsTrue(BrokerCore::MayBecomeRootKey(forgers, {}, true, false)); // which the book says, and nobody else
   }
 
+  TEST_METHOD(ReviewASecurityKeyWhoseIdWasLearnedIsKeptOutAlsoWhenThePersonGoesOnUnsure)
+  {
+    Desk desk;
+    KnownSecurityKey key(1);
+    const Encoding::KeyGroup group = BrokerCore::GroupOf(MadeElsewhere(key));
+    desk.house.AddRootEvent(Encoding::ReplaceRootKey{.removedKey = desk.house.rootKeys[1].Name(), .addedKey = group});
+    desk.Installed().store = StoreStandIn(desk.house, LAPTOP);
+    desk.Start();
+    desk.PlugIn(key);
+    Assert::IsTrue(desk.Settled(ToSign(1, group, desk.PreparedFloor(group))).stage == RootKeyStage::Done);
+    // The ID is in the book, and it is the true one. The person says that the other key isn't at hand, and has it in.
+    RequireFailed(desk.Settled(Encoding::AskMakeRootKey{.number = 2, .isUnsureAllowed = true}), RootKeyTrouble::AlreadyYours);
+  }
+
   TEST_METHOD(AMachineWithoutAnIdentitySignsToComeBackAndMakesNoRootKey)
   {
     // The household lost everything but its nodes and its root keys, which are on security keys.

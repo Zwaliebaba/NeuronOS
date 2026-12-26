@@ -301,16 +301,15 @@ void SecurityKeyDesk::Make(const Encoding::AskMakeRootKey& _asked) noexcept
   std::vector<KnownRootKey> known;
   for (const RootKey& rootKey : SecurityKeys())
   {
-    const Encoding::KeptRootKey* kept = FindKept(rootKey.keys);
-    // An ID that came with an answer is known once an ask that named it was signed. Until then the key is asked first, as
-    // one whose ID isn't known: a false ID would let the security key that is in become a second root key, and nobody told.
-    if (kept != nullptr && !kept->recovery && !kept->unlocking && !std::ranges::contains(m_proven, rootKey.keys))
-    {
-      kept = nullptr;
-    }
+    const Encoding::KeptRootKey* const kept = FindKept(rootKey.keys);
+    // An ID that came with an answer is proven once an ask that named it was signed. Until then a key that stands is asked
+    // first: a false ID would let the security key that is in become a second root key, and nobody told. The ID is handed
+    // over all the same, since a true one keeps its key out where nobody is asked first.
+    const bool isIdProven = kept == nullptr || kept->recovery || kept->unlocking || std::ranges::contains(m_proven, rootKey.keys);
     known.push_back({.name = NameOfGroup(rootKey.keys),
                      .isStanding = rootKey.isStanding,
                      .signing = kept != nullptr ? FromKept(kept->signing) : WithoutId(rootKey.keys),
+                     .isIdProven = isIdProven,
                      .recovery = kept != nullptr ? FromKept(kept->recovery) : std::nullopt,
                      .unlocking = kept != nullptr ? FromKept(kept->unlocking) : std::nullopt});
   }
