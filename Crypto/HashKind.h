@@ -69,7 +69,11 @@ enum class HashKind : std::uint32_t
   // What a person writes down for the day every device is lost, and what shows a node that a machine was given it.
   IdentityNumber = 53, // over the name of an identity
   NodeNumber = 54,     // over the name of a storage node's keys
-  RecoveryProof = 55   // over the identity number, the name of the node's keys and the name of the asking machine's
+  RecoveryProof = 55,  // over the identity number, the name of the node's keys and the name of the asking machine's
+  // What passes between a device and a machine that is not yours (ADR-092), and a task's limit to regions (ADR-093).
+  OutsideQuestion = 59,
+  OutsideStatement = 60,
+  TaskRegions = 61
 };
 
 /// The hash of `_bytes` as a thing of kind `_kind`: BLAKE2b with a 32-byte result (ADR-003) over the kind's four

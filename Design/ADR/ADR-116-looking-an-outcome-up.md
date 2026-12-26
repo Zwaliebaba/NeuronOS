@@ -124,8 +124,8 @@ built too (the same ADR, "The runtime's half"), and does each thing of the list 
 - **A kept intent that ends *needs checking* is not looked up by itself.** Its object is told, as before.
 - **A stored *never* costs one small record for each lookup that gets one**, until P41 forgets. Only a caller with the
   right to make the write can cause it.
-- **Outside systems** look up in their own way (P30). The purpose and the three answers leave room: an adapter answers
-  one of them, and *never* only if the provider promises it.
+- **Outside systems** are looked up by the promise their entry makes ([ADR-093](ADR-093-machines-that-are-not-yours.md)), with
+  the same three answers, and *never* only if the interface promises it.
 
 ## How it was tested
 

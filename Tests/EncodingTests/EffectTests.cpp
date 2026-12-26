@@ -61,14 +61,16 @@ using Encoding::JournalStep;
           .issuedAtNanoseconds = START_NANOSECONDS,
           .expiresAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS,
           .destination = Name(0xD1),
-          .regions = {1, 0x0102},
+          .regions = {Region("eu-north"), Region("eu-west")},
           .interfaceHash = Name(0x71),
           .fields = {{.operation = 3, .field = 0}, {.operation = 3, .field = 2}, {.operation = 4, .field = 1}}};
 }
 
 [[nodiscard]] ExportPermit Permit()
 {
-  return {.decision = Name(0xD4), .goodUntilNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS, .regions = {1, 0x0102}};
+  return {.decision = Name(0xD4),
+          .goodUntilNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS,
+          .regions = {Region("eu-north"), Region("eu-west")}};
 }
 
 [[nodiscard]] EffectApproval ApprovalOfAPayment()
@@ -194,21 +196,23 @@ public:
     RequireFault(EncodingFault::NotInOrder, Encoding::WriteExportDecision(decision));
   }
 
-  TEST_METHOD(RegionsAreInOrderAndNeverZero)
+  TEST_METHOD(RegionsAreNamesInOrderAndAtLeastOne)
   {
-    for (const std::vector<std::uint32_t>& regions : {std::vector<std::uint32_t>{2, 1}, std::vector<std::uint32_t>{1, 1},
-                                                      std::vector<std::uint32_t>{0}, std::vector<std::uint32_t>{0, 1}})
+    using Regions = std::vector<Encoding::RegionName>;
+    const auto require = [](EncodingFault _fault, const Regions& _regions)
     {
       ExportDecision decision = Decision();
-      decision.regions = regions;
-      RequireFault(EncodingFault::NotInOrder, Encoding::WriteExportDecision(decision));
+      decision.regions = _regions;
+      RequireFault(_fault, Encoding::WriteExportDecision(decision));
       ExportPermit permit = Permit();
-      permit.regions = regions;
-      RequireFault(EncodingFault::NotInOrder, Encoding::WriteExportPermit(permit));
-    }
-    ExportDecision decision = Decision();
-    decision.regions.clear();
-    RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteExportDecision(decision));
+      permit.regions = _regions;
+      RequireFault(_fault, Encoding::WriteExportPermit(permit));
+    };
+    require(EncodingFault::NotInOrder, {Region("eu-west"), Region("eu-north")});
+    require(EncodingFault::NotInOrder, {Region("eu-west"), Region("eu-west")});
+    require(EncodingFault::UnknownNumber, {Region("EU")});
+    require(EncodingFault::SizeOutOfRange, {Region("")});
+    require(EncodingFault::CountOutOfRange, {});
   }
 
   TEST_METHOD(ADecisionEndsAfterItBegan)

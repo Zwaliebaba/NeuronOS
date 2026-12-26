@@ -47,7 +47,8 @@ constexpr Crypto::Hash256 OBJECT{3};
   const Encoding::HostsFound found{
     .hosts = {{.device = HERE, .role = Encoding::DeviceRole::Home, .nodePlace = std::nullopt, .isThisDevice = true, .isReachable = true},
               {.device = NODE, .role = Encoding::DeviceRole::Node, .nodePlace = Encoding::NodePlace::Rented, .isReachable = true}},
-    .sensitivity = _sensitivity};
+    .sensitivity = _sensitivity,
+    .limit = {}};
   const RuntimeServiceCore::PlacementPlan plan(OBJECT, found, std::nullopt, keys, manifests);
   return PlacementCore::RankHosts(plan.Ranking(_known));
 }

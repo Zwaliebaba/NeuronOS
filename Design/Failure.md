@@ -158,7 +158,8 @@ declares:
 
 Where neither applies, or the provider's retention has passed, a timeout means *needs checking*.
 The call is never retried automatically. The outcome is looked up, waits for the provider's
-receipt, or is put to you.
+receipt, or is put to you. What an interface can promise, and what a lookup makes of each answer, is in
+[ADR-093](ADR/ADR-093-machines-that-are-not-yours.md) (not yet reviewed).
 
 ## Evidence for results
 
@@ -182,7 +183,9 @@ policies have names, from strongest to weakest:
 A result whose evidence falls short is not returned; the call fails as *not trusted*. **Even a
 result that qualifies is a proposal**: a device of yours checks it against the caller's policy and
 only then commits it into your objects. Meeting a policy says how the result was made, not that it
-suits every use, so the policy is chosen per use, not per machine.
+suits every use, so the policy is chosen per use, not per machine. What is checked for each policy, and
+what stays the machine's word, is in
+[ADR-092](ADR/ADR-092-evidence-and-what-each-policy-checks.md) (not yet reviewed).
 
 ## Showing it to you
 
@@ -217,7 +220,5 @@ part of the first design.
 Decided later, as design documents or ADRs. Not to be read as decided by omission.
 
 - **Retention.** The longest end a receiver accepts for an intent, and how a caller chooses one.
-- **Evidence.** How it is written in an interface ([Components.md](Components.md#interfaces)). Outcomes
-  and details have their form ([ADR-043](ADR/ADR-043-the-canonical-encodings.md)).
 - **Attestation policy.** Which secure hardware is accepted, with which measurements and how fresh.
 - **A central view** of everything pending, if in-place marks prove too easy to miss.

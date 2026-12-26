@@ -12,6 +12,7 @@
 #include "Encoding/EncodingFault.h"
 #include "Encoding/Keys.h"
 #include "Encoding/PeerAddress.h"
+#include "Encoding/RegionName.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -28,7 +29,7 @@ inline constexpr Crypto::Hash256 KEPT_KNOWN_MACHINES{6};
 inline constexpr std::uint16_t KNOWN_MACHINES_VERSION = 1;
 /// As many as the session has connections for (Session/PeerName.h), so that none of them is kept out by the others.
 inline constexpr std::size_t KNOWN_MACHINES_MAX = 16;
-inline constexpr std::size_t KNOWN_MACHINES_BYTES_MAX = std::size_t{128} * 1024;
+inline constexpr std::size_t KNOWN_MACHINES_BYTES_MAX = std::size_t{256} * 1024;
 
 struct KnownMachine
 {
@@ -38,9 +39,44 @@ struct KnownMachine
   bool operator==(const KnownMachine&) const = default;
 };
 
+/// What a machine that is not yours is (ADR-093).
+enum class OutsideUse : std::uint8_t
+{
+  Compute = 1, // untrusted compute, which is only sent data: it runs a component, or answers as a cloud model does
+  System = 2   // an outside system, which is sent effects too
+};
+
+/// What the interface of such a machine promises about looking an outcome up.
+enum class LookUpPromise : std::uint8_t
+{
+  None = 1,         // there is no way to ask
+  Finds = 2,        // it says what became of an intent it knows
+  FindsOrCloses = 3 // and when it says that one never happened, it refuses that one from then on
+};
+
+/// A machine that is not yours, as a person wrote it down on this device. It gives no right: what may be sent there is
+/// decided for each task (Encoding/Effect.h).
+struct OutsideMachine
+{
+  KeyGroup keys;
+  PeerAddress address;
+  OutsideUse use = OutsideUse::Compute;
+  Crypto::Hash256 interfaceHash{}; // the one interface it speaks
+  /// Where it says it is. Nobody can prove where a machine is, so whoever shows this has to say that it is a claim.
+  RegionName statedRegion;
+  /// Whether it does an intent once, however often it is sent before the intent's end.
+  bool honorsIntentKey = false;
+  LookUpPromise lookUp = LookUpPromise::None;
+
+  bool operator==(const OutsideMachine&) const = default;
+};
+
+inline constexpr std::size_t OUTSIDE_MACHINES_MAX = 16;
+
 struct KnownMachines
 {
-  std::vector<KnownMachine> machines; // in ascending order of the names of their keys, each once
+  std::vector<KnownMachine> machines;  // in ascending order of the names of their keys, each once
+  std::vector<OutsideMachine> outside; // in the same order, and none that is among the others
 
   bool operator==(const KnownMachines&) const = default;
 };

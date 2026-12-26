@@ -20,6 +20,7 @@
 #include "Crypto/Hash256.h"
 #include "Encoding/Change.h"
 #include "Encoding/EncodingFault.h"
+#include "Encoding/RegionName.h"
 #include "Encoding/Token.h"
 #include "PCode/Outcome.h"
 
@@ -45,7 +46,6 @@ inline constexpr std::size_t JOURNAL_ENTRY_BYTES_MAX = std::size_t{1024} * 1024;
 
 inline constexpr std::size_t ORDER_FIELDS_MAX = 256;
 inline constexpr std::size_t EXPORTED_FIELDS_MAX = 1024;
-inline constexpr std::size_t EXPORT_REGIONS_MAX = 64;
 inline constexpr std::size_t RECEIPT_BYTES_MAX = std::size_t{128} * 1024;
 
 /// The version of what a journal's write holds: nothing but the intent its change names, so its manifest has no chunk.
@@ -119,7 +119,7 @@ struct ExportDecision
   std::uint64_t issuedAtNanoseconds = 0;
   std::uint64_t expiresAtNanoseconds = 0;
   Crypto::Hash256 destination{};
-  std::vector<std::uint32_t> regions; // in ascending order, each once, and never zero
+  std::vector<RegionName> regions; // in ascending order, each once, and at least one
   Crypto::Hash256 interfaceHash{};
   std::vector<ExportedField> fields; // in ascending order, each once
 
@@ -132,7 +132,8 @@ struct ExportPermit
 {
   Crypto::Hash256 decision{};
   std::uint64_t goodUntilNanoseconds = 0;
-  std::vector<std::uint32_t> regions; // the decision's: the asker sends only while the destination is in one of them
+  /// Those that the decision and the task both allow: the asker sends only while the destination is in one of them.
+  std::vector<RegionName> regions;
 
   bool operator==(const ExportPermit&) const = default;
 };
