@@ -200,10 +200,11 @@ std::string ProcessorName()
 
 // On EPYC 7763 and 9V74 the time of HKDF follows a few bits of its key although its steps are the same for every key,
 // and whether a build shows it is a matter of where its code came to lie (ADR-101). Stefan decided on 2026-12-23 that
-// there, and for HKDF alone, the test says so and doesn't fail. Everything else fails everywhere.
+// there the test says so and doesn't fail, and on 2026-12-25 that this holds for an operation whose secret is the key
+// of an HKDF, as the content cipher's is, and for nothing else. Everything else fails everywhere.
 bool IsKnownOfThisProcessor(const SecretOperation& _operation)
 {
-  return _operation.name == "HKDF" && IsAmdFamily19h();
+  return _operation.keysHkdfWithItsSecret && IsAmdFamily19h();
 }
 
 bool IsLeaking(const SecretOperation& _operation, RandomInputs& _inputs)
@@ -248,7 +249,8 @@ public:
                                       }
                                       isEqual = index == COMPARED_BYTES;
                                     },
-                                    .special = {}};
+                                    .special = {},
+                                    .keysHkdfWithItsSecret = false};
     RandomInputs inputs;
     Assert::IsTrue(IsLeaking(operation, inputs));
   }

@@ -1,10 +1,11 @@
 # ADR-131 — How a storage node and a device are introduced, and what you write down for the worst day
 
 **Status:** accepted for the introduction, which is built (package P58, first half; "What is built" at the end). The
-numbers you write down are not built. **That there are three of them, 65 characters in all, is the owner's decision**,
-2026-12-24. The rest is not yet reviewed by the owner. Taken while carrying out the build plan
-the owner asked for, 2026-12-24 (package P50). Changed after a first attack review of the text (findings 1 to 10 of
-`/review/p50-findings.md`), which cleared it to be built. The code is reviewed again before it is merged.
+numbers you write down are built as well (its second half), but for the pages that show them. **That there are three of
+them, 65 characters in all, is the owner's decision**, 2026-12-24. The rest is not yet reviewed by the owner. Taken
+while carrying out the build plan the owner asked for, 2026-12-24 (package P50). Changed after a first attack review of
+the text (findings 1 to 10 of `/review/p50-findings.md`), which cleared it to be built. The code is reviewed again
+before it is merged.
 
 ## Context
 
@@ -251,8 +252,8 @@ you write down.
 ### The second half: the numbers you write down
 
 *Not yet reviewed by the owner.* Built by the thread of the backup, between simulated brokers and between whole
-simulated installations with their real stores. Built by g++ on Linux only. No screen asks for it yet, and it was never
-run on two machines.
+simulated installations with their real stores. CI builds and tests it on Windows too. No screen asks for it yet, and it
+was never run on two machines.
 
 - `Encoding/RecoveryNumbers.h` makes and reads the numbers. The identity number is the first 120 bits of a hash of kind
   53 over the identity's name. A node number is the first 95 bits of a hash of kind 54 over **the name of the node's

@@ -230,7 +230,7 @@ new device as heir. The recovery's state lists them. A lost device that turns up
 
 ## What this forecloses, and what is open
 
-- **Not built by the Windows compiler and never run on two machines.** g++ with sanitizers on Linux only.
+- **Never run on two machines.** CI builds it on Windows and runs it between installations on one machine.
 - An item is held in memory whole while it is sent, at most 16 MiB (a node's largest item).
 - A manifest names every object's heads and must fit in 16 MiB: about 65,536 objects. More than that fails as "too
   large". Splitting the manifest is the way on.

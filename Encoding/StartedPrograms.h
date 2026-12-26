@@ -2,7 +2,8 @@
 //
 // The programs an installation runs without being called: the runtime reads them when it starts, and starts each once.
 // The record is a value the object store keeps for the runtime, under STARTED_PROGRAMS_NAME. In the first stage the
-// fixture tool writes it (Design/ActiveObjects.md, "What the first stage is made of").
+// fixture tool writes it (Design/ActiveObjects.md, "What the first stage is made of"). An app's view is none of them: it
+// is found in what was published (ADR-128).
 //
 // Whether a program's imports are those of its component is the runtime's to check. The record only says what each is.
 #pragma once
@@ -54,14 +55,7 @@ struct WatchImport
   bool operator==(const WatchImport&) const = default;
 };
 
-/// The frame on the screen that the program's app has. A program that is handed one is a view: it is started when the person
-/// opens its app, and not when the runtime starts (ADR-107).
-struct ViewImport
-{
-  bool operator==(const ViewImport&) const = default;
-};
-
-using ProgramImport = std::variant<ConsoleImport, ActiveObjectImport, WatchImport, ViewImport>;
+using ProgramImport = std::variant<ConsoleImport, ActiveObjectImport, WatchImport>;
 
 struct StartedProgram
 {
