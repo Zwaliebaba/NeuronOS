@@ -8,6 +8,7 @@
 // screen draws it itself, where no list reaches (ADR-107).
 #pragma once
 
+#include "Crypto/Hash256.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/ServiceAnswer.h"
 
@@ -62,7 +63,36 @@ struct ShowPicture
   bool operator==(const ShowPicture&) const = default;
 };
 
-using RuntimeToScreen = std::variant<ShowPicture>;
+// The fallback key (ADR-158). The person types it into the screen's process and nowhere else, so the runtime asks for
+// what is done with it and never for the key. Each of these is taken at once, with SittingHeard, and what came of it is
+// said later, by the screen, when the person has typed.
+
+/// Asks the person for the fallback key that the identity committed to. A sitting that was up is given up first.
+struct AskFallbackKey
+{
+  Crypto::Hash256 commitment{};
+
+  bool operator==(const AskFallbackKey&) const = default;
+};
+/// Has the next fallback key made, written down and typed back. In one sitting it is always the same key.
+struct AskNextFallbackKey
+{
+  bool operator==(const AskNextFallbackKey&) const = default;
+};
+/// Has the opened key sign this name, once. The same name again gives the same signature without a key.
+struct AskFallbackSignature
+{
+  Crypto::Hash256 name{};
+
+  bool operator==(const AskFallbackSignature&) const = default;
+};
+/// The sitting is over. Nothing is said of it.
+struct ForgetFallbackKey
+{
+  bool operator==(const ForgetFallbackKey&) const = default;
+};
+
+using RuntimeToScreen = std::variant<ShowPicture, AskFallbackKey, AskNextFallbackKey, AskFallbackSignature, ForgetFallbackKey>;
 
 /// The picture is the one that input is said of from now on. An app's list that breaks a rule is left out, and the rest is
 /// shown. When it is NeuronCore's own that does, nothing changes and the call is *Rejected* with PictureRefused.
@@ -73,7 +103,13 @@ struct PictureShown
   bool operator==(const PictureShown&) const = default;
 };
 
-using RuntimeToScreenAnswer = ServiceAnswer<std::variant<PictureShown>>;
+/// What was asked about the fallback key was heard. It says nothing of what comes of it.
+struct SittingHeard
+{
+  bool operator==(const SittingHeard&) const = default;
+};
+
+using RuntimeToScreenAnswer = ServiceAnswer<std::variant<PictureShown, SittingHeard>>;
 
 // ── The screen asks the runtime ──
 
@@ -189,7 +225,39 @@ struct TakeInput
 /// before does not answer it.
 inline constexpr std::uint64_t QUESTION_NANOSECONDS_MIN = 700'000'000;
 
-using ScreenToRuntime = std::variant<TakeInput>;
+inline constexpr std::size_t FALLBACK_PUBLIC_KEY_BYTES_MAX = 64;
+/// A record with one signature of the fallback key's scheme, which has 7,856 bytes.
+inline constexpr std::size_t FALLBACK_SIGNED_BYTES_MAX = 16384;
+
+/// The key that the person typed is the one that was asked for, and this is its public half.
+struct FallbackKeyOpened
+{
+  std::uint32_t algorithm = 0;
+  std::vector<std::uint8_t> publicKey;
+
+  bool operator==(const FallbackKeyOpened&) const = default;
+};
+/// The next key was written down and typed back, and this commits to it.
+struct NextFallbackKeyMade
+{
+  Crypto::Hash256 commitment{};
+
+  bool operator==(const NextFallbackKeyMade&) const = default;
+};
+/// The bytes of a SignatureRecord with the fallback key's signature alone. Empty: nothing was signed.
+struct FallbackKeySigned
+{
+  std::vector<std::uint8_t> record;
+
+  bool operator==(const FallbackKeySigned&) const = default;
+};
+/// The person gave the sitting up, or it could not go on. The screen has forgotten everything.
+struct FallbackKeyGivenUp
+{
+  bool operator==(const FallbackKeyGivenUp&) const = default;
+};
+
+using ScreenToRuntime = std::variant<TakeInput, FallbackKeyOpened, NextFallbackKeyMade, FallbackKeySigned, FallbackKeyGivenUp>;
 
 struct InputTaken
 {
