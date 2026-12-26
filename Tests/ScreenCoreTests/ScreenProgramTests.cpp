@@ -2,6 +2,9 @@
 //
 // The screen's process on a simulated machine, with the test as the launcher, the runtime and the person (ADR-106).
 #include "pch.h"
+#include "Crypto/HashBasedSigningKey.h"
+#include "Encoding/FallbackKeyText.h"
+#include "Encoding/Keys.h"
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/RuntimeScreenCalls.h"
 #include "Ipc/CallEvent.h"
@@ -59,6 +62,9 @@ struct Fixture
   std::unique_ptr<Ipc::ChannelLink> runtime;
   SimulatedPlatform::ProcessNumber screen{};
   std::vector<Encoding::TakeInput> heard;
+  std::vector<Encoding::ScreenToRuntime> said; // what the screen says beside what the person did
+  std::size_t saidRead = 0;
+  ScreenCore::ScreenProgram* program = nullptr;
   bool isHearing = true;
 
   explicit Fixture(std::uint64_t _seed = 37, bool _hasDisplay = true,
@@ -66,7 +72,13 @@ struct Fixture
     : choices(_seed)
   {
     simulation.AddProgram("Runtime", {});
-    simulation.AddProgram("Screen", [](Platform::Port& _port) { return std::make_unique<ScreenCore::ScreenProgram>(_port); });
+    simulation.AddProgram("Screen",
+                          [this](Platform::Port& _port)
+                          {
+                            auto made = std::make_unique<ScreenCore::ScreenProgram>(_port);
+                            program = made.get();
+                            return made;
+                          });
     const std::array addresses{Platform::Ipv4Address({10, 0, 0, 1}, 0)};
     machine = simulation.AddMachine(addresses);
     simulation.AddInstallation(machine, INSTALLATION);
@@ -111,7 +123,14 @@ struct Fixture
         {
           const auto said = Encoding::ReadScreenToRuntime(arrived->record);
           Assert::IsTrue(said.has_value());
-          heard.push_back(std::get<Encoding::TakeInput>(*said));
+          if (const auto* taken = std::get_if<Encoding::TakeInput>(&*said))
+          {
+            heard.push_back(*taken);
+          }
+          else
+          {
+            this->said.push_back(*said);
+          }
           const auto answer =
             Encoding::WriteScreenToRuntimeAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::InputTaken{}});
           Assert::IsTrue(answer.has_value() && runtime->Calls().Answer(arrived->call, *answer).has_value());
@@ -130,7 +149,13 @@ struct Fixture
   /// Shows a picture and says what the screen answered.
   Encoding::RuntimeToScreenAnswer Show(const Encoding::ShowPicture& _picture)
   {
-    const auto record = Encoding::WriteRuntimeToScreen(_picture);
+    return Ask(_picture);
+  }
+
+  /// Asks the screen something as the runtime, and says what it answered.
+  Encoding::RuntimeToScreenAnswer Ask(const Encoding::RuntimeToScreen& _request)
+  {
+    const auto record = Encoding::WriteRuntimeToScreen(_request);
     Assert::IsTrue(record.has_value());
     auto called = runtime->Calls().Call(*record, ANSWER_BYTES_MAX, Ipc::NO_DEADLINE);
     if (!called)
@@ -182,6 +207,54 @@ struct Fixture
     std::vector<Encoding::TakeInput> of;
     std::ranges::copy_if(heard, std::back_inserter(of), [](const auto& _taken) { return std::holds_alternative<Input>(_taken.input); });
     return of;
+  }
+
+  void Type(std::string_view _text)
+  {
+    Do(
+      [&](InputQueue& _queue)
+      {
+        for (const char sign : _text)
+        {
+          _queue.Type(static_cast<char32_t>(sign));
+        }
+      });
+    Run();
+  }
+  void Press(Key _key)
+  {
+    Do(
+      [&](InputQueue& _queue)
+      {
+        _queue.PressKey(_key);
+        _queue.ReleaseKey(_key);
+      });
+    Run();
+  }
+  /// Every word that is before the person, a line for each text.
+  std::string Words()
+  {
+    std::string words;
+    if (program != nullptr && program->OnScreen() != nullptr)
+    {
+      for (const ScreenCore::DescribedItem& item : program->OnScreen()->Describe())
+      {
+        words += item.text;
+      }
+    }
+    return words;
+  }
+  /// The next thing that the screen said beside input, which it runs for until it is there.
+  template <typename Said> Said Next()
+  {
+    for (int turn = 0; turn != 20 && said.size() == saidRead; ++turn)
+    {
+      Run();
+    }
+    Assert::IsTrue(said.size() > saidRead, L"the screen said nothing");
+    const Encoding::ScreenToRuntime next = said[saidRead++];
+    Assert::IsTrue(std::holds_alternative<Said>(next));
+    return std::get<Said>(next);
   }
 
   std::optional<std::uint32_t> ExitStatus()
@@ -386,6 +459,135 @@ public:
       Fixture fixture(1, true, {InstallationProcess::Launcher, InstallationProcess::Broker});
       Assert::IsTrue(fixture.ExitStatus() == ScreenCore::EXIT_BAD_START);
     }
+  }
+
+  TEST_METHOD(TheFallbackKeyIsTypedIntoTheScreenAndNothingOfItReachesTheRuntime)
+  {
+    Fixture fixture;
+    static_cast<void>(fixture.Show(Picture(1)));
+    fixture.Do([](InputQueue& _queue) { _queue.Focus(true); });
+    fixture.Run();
+    std::array<std::uint8_t, Encoding::FALLBACK_KEY_BYTES> key{};
+    for (std::size_t at = 0; at != key.size(); ++at)
+    {
+      key[at] = static_cast<std::uint8_t>(at * 59U + 17U); // a fixture, nobody's key
+    }
+    const auto lineOf = [&key](std::size_t _line)
+    {
+      std::array<char, Encoding::FALLBACK_LINE_TEXT_BYTES> text{};
+      Encoding::WriteFallbackKeyLine(std::span(key).subspan(_line * Encoding::FALLBACK_LINE_BYTES).first<Encoding::FALLBACK_LINE_BYTES>(),
+                                     _line, text);
+      return std::string(text.begin(), text.end());
+    };
+    Crypto::Hash256 commitment{};
+    std::vector<std::uint8_t> publicKey;
+    {
+      const Crypto::HashBasedSigningKey same(key);
+      publicKey.assign(same.PublicKey().bytes.begin(), same.PublicKey().bytes.end());
+      const auto name = Encoding::NameOf({.keys = {{.algorithm = static_cast<std::uint32_t>(same.Algorithm()), .bytes = publicKey}}});
+      Assert::IsTrue(name.has_value());
+      commitment = *name;
+    }
+
+    // The runtime asks, and the page is the screen's own.
+    auto answer = fixture.Ask(Encoding::AskFallbackKey{.commitment = commitment});
+    Assert::IsTrue(answer.results && std::holds_alternative<Encoding::SittingHeard>(*answer.results));
+    fixture.Run();
+    Assert::IsTrue(fixture.program->OnScreen() != nullptr && fixture.program->OnScreen()->IsSitting());
+    Assert::IsTrue(fixture.Words().contains("Type your fallback key"));
+    Assert::AreNotEqual(WORKSPACE_COLOR.value, fixture.PixelAt(300, 300));
+    // A picture that the runtime shows meanwhile does not take the page away.
+    static_cast<void>(fixture.Show(Picture(2)));
+    fixture.Run();
+    Assert::IsTrue(fixture.program->OnScreen()->IsSitting());
+
+    fixture.heard.clear();
+    fixture.Type(lineOf(0).substr(0, 7));
+    Assert::IsTrue(fixture.Words().contains("1   " + lineOf(0).substr(0, 7) + "_"));
+    fixture.Type(lineOf(0).substr(7));
+    Assert::IsTrue(fixture.Words().contains("1   taken"));
+    Assert::IsFalse(fixture.Words().contains(lineOf(0)));
+    for (std::size_t line = 1; line != Encoding::FALLBACK_LINE_COUNT; ++line)
+    {
+      fixture.Type(lineOf(line));
+    }
+    const auto opened = fixture.Next<Encoding::FallbackKeyOpened>();
+    Assert::IsTrue(opened.publicKey == publicKey);
+    Assert::IsTrue(fixture.Words().contains("held in this window"));
+
+    // The next key is shown, written down, and typed back.
+    static_cast<void>(fixture.Ask(Encoding::AskNextFallbackKey{}));
+    fixture.Run();
+    const std::string shown = fixture.Words();
+    Assert::IsTrue(shown.contains("Write down your next fallback key"));
+    std::array<std::string, Encoding::FALLBACK_LINE_COUNT> next;
+    for (std::size_t line = 0; line != next.size(); ++line)
+    {
+      const std::size_t at = shown.find("\n" + std::to_string(line + 1) + "   ");
+      Assert::IsTrue(at != std::string::npos);
+      next[line] = shown.substr(at + 5, Encoding::FALLBACK_LINE_TEXT_BYTES);
+    }
+    fixture.Press(Key::Enter);
+    Assert::IsTrue(fixture.Words().contains("Type the new key back"));
+    Assert::IsFalse(fixture.Words().contains(next[0]));
+    for (const std::string& line : next)
+    {
+      fixture.Type(line);
+    }
+    const auto made = fixture.Next<Encoding::NextFallbackKeyMade>();
+    Assert::IsTrue(made.commitment != commitment && made.commitment != Crypto::Hash256{});
+
+    // One signature, and the same again without a key.
+    Crypto::Hash256 name{};
+    name.fill(0x61);
+    static_cast<void>(fixture.Ask(Encoding::AskFallbackSignature{.name = name}));
+    const auto signedBy = fixture.Next<Encoding::FallbackKeySigned>();
+    const auto record = Encoding::ReadSignatureRecord(signedBy.record);
+    Assert::IsTrue(record.has_value());
+    Assert::IsTrue(record->subject == name && record->groups.size() == 1 && record->groups[0].keyGroup == commitment);
+    static_cast<void>(fixture.Ask(Encoding::AskFallbackSignature{.name = name}));
+    Assert::IsTrue(fixture.Next<Encoding::FallbackKeySigned>().record == signedBy.record);
+    name.fill(0x62);
+    static_cast<void>(fixture.Ask(Encoding::AskFallbackSignature{.name = name}));
+    Assert::IsTrue(fixture.Next<Encoding::FallbackKeySigned>().record.empty());
+    Assert::AreEqual(fixture.said.size(), fixture.saidRead);
+
+    // Of all that was typed and pressed, the runtime heard nothing.
+    Assert::IsTrue(fixture.Heard<Encoding::TextTyped>().empty());
+    Assert::IsTrue(fixture.Heard<Encoding::KeyPressed>().empty());
+
+    // When it is over, the runtime's last picture is back, and typing is the runtime's again.
+    static_cast<void>(fixture.Ask(Encoding::ForgetFallbackKey{}));
+    fixture.Run();
+    Assert::IsFalse(fixture.program->OnScreen()->IsSitting());
+    Assert::AreEqual(std::uint64_t{2}, fixture.program->OnScreen()->Number());
+    Assert::AreEqual(WORKSPACE_COLOR.value, fixture.PixelAt(300, 300));
+    fixture.Type("x");
+    Assert::AreEqual(std::size_t{1}, fixture.Heard<Encoding::TextTyped>().size());
+  }
+
+  TEST_METHOD(ASittingThatThePersonGivesUpIsSaidAndLeavesNothing)
+  {
+    Fixture fixture;
+    static_cast<void>(fixture.Show(Picture(1)));
+    fixture.Do([](InputQueue& _queue) { _queue.Focus(true); });
+    fixture.Run();
+    static_cast<void>(fixture.Ask(Encoding::AskFallbackKey{.commitment = {}}));
+    fixture.Run();
+    fixture.heard.clear();
+    fixture.Type("0000 0000 0000");
+    Assert::IsTrue(fixture.Words().contains("wrong sign"));
+    fixture.Press(Key::Escape);
+    static_cast<void>(fixture.Next<Encoding::FallbackKeyGivenUp>());
+    fixture.Run();
+    Assert::IsFalse(fixture.program->OnScreen()->IsSitting());
+    Assert::IsTrue(fixture.Heard<Encoding::TextTyped>().empty());
+    Assert::IsTrue(fixture.Heard<Encoding::KeyPressed>().empty());
+    // Without a sitting, a signature that is asked for is none.
+    Crypto::Hash256 name{};
+    name.fill(0x61);
+    static_cast<void>(fixture.Ask(Encoding::AskFallbackSignature{.name = name}));
+    Assert::IsTrue(fixture.Next<Encoding::FallbackKeySigned>().record.empty());
   }
 
   TEST_METHOD(TheRuntimeThatSaysSomethingElseEndsIt)
