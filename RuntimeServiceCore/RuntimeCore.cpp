@@ -1096,6 +1096,29 @@ void RuntimeCore::ContinueApp(Serving& _serving) noexcept
 
 void RuntimeCore::ListTargets(Serving& _serving, const LoadedApp& _app) noexcept
 {
+  const auto add = [&_serving](const Crypto::Hash256& _object)
+  {
+    if (!std::ranges::contains(_serving.targets, _object))
+    {
+      _serving.targets.push_back(_object);
+    }
+  };
+  if (_serving.program)
+  {
+    // What it watches counts as well as what it calls, since both have to be of one task (AGENTS.md R23).
+    for (const Encoding::ProgramImport& import : _serving.program->imports)
+    {
+      if (const auto* object = std::get_if<Encoding::ActiveObjectImport>(&import))
+      {
+        add(object->capability.object);
+      }
+      else if (const auto* watch = std::get_if<Encoding::WatchImport>(&import))
+      {
+        add(watch->object);
+      }
+    }
+    return;
+  }
   // Only what an import can lead to is looked at, and most components have no such import.
   bool hasRemote = false;
   for (const std::uint32_t member : _app.members)
@@ -1111,24 +1134,6 @@ void RuntimeCore::ListTargets(Serving& _serving, const LoadedApp& _app) noexcept
   }
   if (!hasRemote)
   {
-    return;
-  }
-  const auto add = [&_serving](const Crypto::Hash256& _object)
-  {
-    if (!std::ranges::contains(_serving.targets, _object))
-    {
-      _serving.targets.push_back(_object);
-    }
-  };
-  if (_serving.program)
-  {
-    for (const Encoding::ProgramImport& import : _serving.program->imports)
-    {
-      if (const auto* object = std::get_if<Encoding::ActiveObjectImport>(&import))
-      {
-        add(object->capability.object);
-      }
-    }
     return;
   }
   for (const Encoding::GrantedCapability& granted : _serving.granted)
@@ -1883,11 +1888,17 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
     const auto read = DoneResultsOf<Encoding::ObjectRead>(answer);
     const Crypto::Hash256& target = _serving.targets[_serving.nextTarget];
     const auto created = read != std::nullopt ? ReadCreation(target, read->creation) : std::nullopt;
-    if (created != std::nullopt && created->binding)
+    if (_serving.program)
     {
       // An instance is handed objects of one task only (AGENTS.md R23). A program runs as no object, whose creation would
       // say its task, so what it was handed says it, and the broker is told with every call (ADR-088, ADR-090).
-      if (_serving.program && _serving.hasTarget && _serving.task != created->owningTask)
+      if (created == std::nullopt)
+      {
+        m_outputs.emplace_back(ConsoleText{"a program was handed an object that is not here, and is not started"});
+        FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::LinkMismatch));
+        return;
+      }
+      if (_serving.hasTarget && _serving.task != created->owningTask)
       {
         m_outputs.emplace_back(ConsoleText{"a program was handed objects of more than one task, and is not started"});
         FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::LinkMismatch));
@@ -1895,6 +1906,9 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
       }
       _serving.hasTarget = true;
       _serving.task = created->owningTask;
+    }
+    if (created != std::nullopt && created->binding)
+    {
       _serving.targetBindings.insert_or_assign(target, *created->binding);
     }
     ++_serving.nextTarget;
