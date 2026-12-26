@@ -177,6 +177,7 @@ profile for each confined program, and nothing removes those yet.
   not.
 - Lock NeuronCore with a PIN. Whoever sits at a device that runs can read what is on it.
 - Bring in files from Windows, such as photos, or take files out.
+- Give work to an agent, or read what one did. The parts below the screen are there.
 - Run it on anything but Windows.
 
 [Status.md](Status.md) says how much of each is there, and [BuildPlan.md](BuildPlan.md) what comes when.

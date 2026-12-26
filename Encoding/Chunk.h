@@ -20,6 +20,9 @@ namespace Neuron::Encoding
 
 inline constexpr std::uint16_t CHUNK_VERSION = 1;
 inline constexpr std::size_t CHUNK_CONTENT_BYTES_MAX = std::size_t{4} * 1024 * 1024;
+/// What sealed content begins with, under the cipher (ADR-073). A chunk holds at least this byte, so that content of no
+/// bytes is a chunk too. Whoever writes a version of an object seals its content behind it.
+inline constexpr std::uint8_t CONTENT_FORM = 1;
 /// The version, the length and the tag come on top of the content.
 inline constexpr std::size_t CHUNK_BYTES_MAX = CHUNK_CONTENT_BYTES_MAX + Crypto::CONTENT_TAG_BYTES + 6;
 

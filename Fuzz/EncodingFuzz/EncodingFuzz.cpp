@@ -13,7 +13,9 @@
 #include "Crypto/SecurityKeySignature.h"
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/AppManifest.h"
+#include "Encoding/AgentDelegation.h"
 #include "Encoding/Approval.h"
+#include "Encoding/AuditBatch.h"
 #include "Encoding/BackupBook.h"
 #include "Encoding/BackupDesk.h"
 #include "Encoding/BackupMessages.h"
@@ -194,7 +196,7 @@ void CheckSecurityKeySignature(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 84> CHECKS{
+constexpr std::array<Check, 87> CHECKS{
   CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
   CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
   CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
@@ -276,6 +278,9 @@ constexpr std::array<Check, 84> CHECKS{
   CheckRecord<Encoding::ReadOutsideRequest, Encoding::WriteOutsideRequest>,
   CheckRecord<Encoding::ReadOutsideResult, Encoding::WriteOutsideResult>,
   CheckRecord<Encoding::ReadTaskRegions, Encoding::WriteTaskRegions>,
+  CheckRecord<Encoding::ReadAgentDelegation, Encoding::WriteAgentDelegation>,
+  CheckRecord<Encoding::ReadAuditBatch, Encoding::WriteAuditBatch>,
+  CheckRecord<Encoding::ReadAuditMark, Encoding::WriteAuditMark>,
   CheckRecord<Encoding::ReadRootKeyRequest, Encoding::WriteRootKeyRequest>,
   CheckRecord<Encoding::ReadRootKeyResult, Encoding::WriteRootKeyResult>,
   CheckRecord<Encoding::ReadRootKeyBook, Encoding::WriteRootKeyBook>};

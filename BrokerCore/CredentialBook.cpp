@@ -62,6 +62,12 @@ using Encoding::RecordVerdict;
       return approval->signer;
     }
     break;
+  case CredentialKind::AgentDelegation:
+    if (const auto delegation = Encoding::ReadAgentDelegation(_item.item))
+    {
+      return delegation->signer;
+    }
+    break;
   case CredentialKind::TaskRegions:
     if (const auto limit = Encoding::ReadTaskRegions(_item.item))
     {
@@ -81,6 +87,10 @@ MatterKey KeyOf(const Encoding::WithdrawnMatter& _matter) noexcept
   if (const auto* stopped = std::get_if<Encoding::ObjectIsStopped>(&_matter); stopped != nullptr)
   {
     return {stopped->object, stopped->host};
+  }
+  if (const auto* agent = std::get_if<Encoding::AgentIsStopped>(&_matter); agent != nullptr)
+  {
+    return {agent->agent, Crypto::Hash256{1}};
   }
   const auto* sensitive = std::get_if<Encoding::TaskIsSensitive>(&_matter);
   return {sensitive == nullptr ? Crypto::Hash256{} : sensitive->task, {}};
@@ -154,9 +164,20 @@ RecordVerdict CredentialBook::Admit(const Encoding::SigningDevice& _signer, cons
 
 RecordVerdict CredentialBook::TakeOne(const Crypto::Hash256& _name, const Encoding::Credential& _item) noexcept
 {
-  if (m_items.contains(_name) || m_withdrawalNames.contains(_name))
+  // Whoever is told that it was taken may keep it as it is shown. So what is held is taken again only under signatures
+  // that hold: a certificate and a withdrawal are checked anew, and anything else has to bear the ones it was taken with.
+  if (const auto held = m_items.find(_name); held != m_items.end())
   {
-    return RecordVerdict::Taken;
+    if (held->second.signatures == _item.signatures)
+    {
+      return RecordVerdict::Taken;
+    }
+    return _item.kind == CredentialKind::WorkingKeyCertificate ? m_log.TakeCertificate(_item.item, _item.signatures)
+                                                               : RecordVerdict::Refused;
+  }
+  if (m_withdrawalNames.contains(_name))
+  {
+    return CheckHeldWithdrawal(_name, _item);
   }
   if (_item.kind == CredentialKind::Withdrawal)
   {
@@ -170,6 +191,23 @@ RecordVerdict CredentialBook::TakeOne(const Crypto::Hash256& _name, const Encodi
     m_items[_name] = _item;
   }
   return verdict;
+}
+
+RecordVerdict CredentialBook::CheckHeldWithdrawal(const Crypto::Hash256& _name, const Encoding::Credential& _item) const noexcept
+{
+  const auto signatures = Encoding::ReadSignatureRecord(_item.signatures);
+  const auto withdrawal = Encoding::ReadApprovalWithdrawal(_item.item);
+  if (_item.kind != CredentialKind::Withdrawal || !signatures || !withdrawal || signatures->subject != _name ||
+      signatures->groups.size() != 1)
+  {
+    return RecordVerdict::Refused;
+  }
+  const Encoding::KeyGroup* workingKeys = m_log.FindWorkingKeys(signatures->groups[0].keyGroup);
+  if (workingKeys == nullptr || JudgeSigner(withdrawal->signer, *workingKeys) != RecordVerdict::Taken)
+  {
+    return RecordVerdict::Refused;
+  }
+  return ToRecord(CheckGroup(*workingKeys, _name, signatures->groups[0]));
 }
 
 RecordVerdict CredentialBook::TakeSigned(const Crypto::Hash256& _name, const Encoding::Credential& _item) noexcept
@@ -236,6 +274,16 @@ RecordVerdict CredentialBook::TakeSigned(const Crypto::Hash256& _name, const Enc
       if (verdict == RecordVerdict::Taken)
       {
         m_hostingDecisions[_name] = std::move(*decision);
+      }
+    }
+    break;
+  case CredentialKind::AgentDelegation:
+    if (auto delegation = Encoding::ReadAgentDelegation(_item.item); delegation)
+    {
+      verdict = Admit(delegation->signer, *workingKeys, _item);
+      if (verdict == RecordVerdict::Taken)
+      {
+        m_agentDelegations[_name] = std::move(*delegation);
       }
     }
     break;
@@ -408,6 +456,25 @@ const std::map<Crypto::Hash256, Encoding::Approval>& CredentialBook::Approvals()
   return m_approvals;
 }
 
+const Encoding::AgentDelegation* CredentialBook::FindAgentDelegation(const Crypto::Hash256& _name) const noexcept
+{
+  const auto found = m_agentDelegations.find(_name);
+  return found == m_agentDelegations.end() ? nullptr : &found->second;
+}
+
+const std::map<Crypto::Hash256, Encoding::AgentDelegation>& CredentialBook::AgentDelegations() const noexcept
+{
+  return m_agentDelegations;
+}
+
+bool CredentialBook::IsAgentStopped(const Crypto::Hash256& _agent) const noexcept
+{
+  const auto found = m_withdrawals.find(KeyOf(Encoding::AgentIsStopped{_agent}));
+  // Also one by a device that was removed since. The log is asked each time, since it may forget an event that never counted.
+  return found != m_withdrawals.end() &&
+         std::ranges::any_of(found->second, [this](const auto& _ofDevice) { return MayWithdraw(_ofDevice.first); });
+}
+
 const std::map<Crypto::Hash256, Encoding::TaskRegions>* CredentialBook::FindTaskRegions(const Crypto::Hash256& _task) const noexcept
 {
   const auto found = m_taskRegions.find(_task);
@@ -420,12 +487,27 @@ bool CredentialBook::IsWithdrawn(const Crypto::Hash256& _name) const noexcept
   {
     return IsEnded(*approval);
   }
+  if (const Encoding::AgentDelegation* delegation = FindAgentDelegation(_name); delegation != nullptr)
+  {
+    return IsEnded(*delegation);
+  }
   const Encoding::HostingDecision* decision = FindHostingDecision(_name);
   return decision != nullptr && IsEnded(*decision);
 }
 
+bool CredentialBook::IsEnded(const Encoding::AgentDelegation& _delegation) const noexcept
+{
+  return IsAgentStopped(_delegation.agent) || IsEnded(KeyOf(Encoding::AgentIsStopped{_delegation.agent}), _delegation.after);
+}
+
 bool CredentialBook::IsEnded(const Encoding::Approval& _approval) const noexcept
 {
+  // What an agent was allowed to spend ends with the agent.
+  const auto* spending = std::get_if<Encoding::AllowSpending>(&_approval.body);
+  if (spending != nullptr && spending->who.kind == Encoding::PrincipalKind::Agent && IsAgentStopped(spending->who.name))
+  {
+    return true;
+  }
   const auto* hosting = std::get_if<Encoding::AllowHosting>(&_approval.body);
   if (hosting == nullptr)
   {
@@ -590,6 +672,13 @@ std::optional<Encoding::Credentials> CredentialBook::Collect(const Crypto::Hash2
         names.insert(approval->signer.certificate);
       }
     }
+    if (const Encoding::AgentDelegation* agent = FindAgentDelegation(next.token); agent != nullptr)
+    {
+      // It says all there is to say: nothing it was made from travels with it.
+      names.insert(next.token);
+      names.insert(agent->signer.certificate);
+      continue;
+    }
     const Encoding::Token* token = FindToken(next.token);
     if (token == nullptr)
     {
@@ -639,6 +728,10 @@ std::optional<std::uint64_t> CredentialBook::NextExpiryNanoseconds(std::uint64_t
   for (const auto& [name, decision] : m_hostingDecisions)
   {
     consider(decision.expiresAtNanoseconds);
+  }
+  for (const auto& [name, delegation] : m_agentDelegations)
+  {
+    consider(delegation.expiresAtNanoseconds);
   }
   for (const auto& [name, approval] : m_approvals)
   {

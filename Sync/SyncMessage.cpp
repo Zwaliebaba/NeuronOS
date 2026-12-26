@@ -23,7 +23,7 @@ template <> struct LastNumber<Sync::NeededKind>
 
 template <> struct LastNumber<Sync::RecordKind>
 {
-  static constexpr Sync::RecordKind VALUE = Sync::RecordKind::TaskRegions;
+  static constexpr Sync::RecordKind VALUE = Sync::RecordKind::AgentDelegation;
 };
 
 } // namespace Neuron::Encoding

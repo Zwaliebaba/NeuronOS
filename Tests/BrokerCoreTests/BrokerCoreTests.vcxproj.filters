@@ -3,6 +3,8 @@
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="AddressBookTests.cpp" />
+    <ClCompile Include="AgentTests.cpp" />
+    <ClCompile Include="AuditLogTests.cpp" />
     <ClCompile Include="ApprovalOrderHarnessTests.cpp" />
     <ClCompile Include="ApprovalTests.cpp" />
     <ClCompile Include="ApproverSignatureTests.cpp" />
@@ -49,8 +51,10 @@
     <ClInclude Include="KnownSecurityKey.h" />
     <ClInclude Include="SecurityKeySays.h" />
     <ClInclude Include="NodeStoreStandIn.h" />
+    <ClInclude Include="Office.h" />
     <ClInclude Include="Abroad.h" />
     <ClInclude Include="StoreStandIn.h" />
+    <ClInclude Include="Team.h" />
     <ClInclude Include="pch.h" />
   </ItemGroup>
 </Project>

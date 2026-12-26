@@ -43,7 +43,7 @@ using Views::PackageEnd;
 using Views::PackageStep;
 
 constexpr std::uint64_t SECOND = 1'000'000'000;
-const Hash256 TASK = NameOf(60, 1);
+const Hash256 DESK_TASK = NameOf(60, 1);
 const Hash256 OTHER_TASK = NameOf(60, 2);
 const Hash256 MARK = NameOf(61, 1);
 const Hash256 LEDGER_ASKED = NameOf(62, 1); // an interface of somebody else's
@@ -212,7 +212,7 @@ struct Bench
 
   // ── What the person does ──
 
-  void Open(const Hash256& _task = TASK)
+  void Open(const Hash256& _task = DESK_TASK)
   {
     desk.Open(_task);
     Run();
@@ -393,7 +393,7 @@ public:
     const auto theirs = Held(AppPackage::ReadPackage(MakePackage({.mark = NameOf(61, 2), .publisher = &Stranger()})));
     const auto known = RuntimeServiceCore::KnownInterfaces(RuntimeServiceCore::StandardInterfaces());
     const RuntimeServiceCore::SurveyedApps apps{.apps = {Surveyed(NameOf(70, 1), mine)}, .unreadCount = 0};
-    const auto facts = Held(RuntimeServiceCore::FactsOf(theirs, {.task = TASK, .picked = {}, .storedIn = {}}, apps, known,
+    const auto facts = Held(RuntimeServiceCore::FactsOf(theirs, {.task = DESK_TASK, .picked = {}, .storedIn = {}}, apps, known,
                                                         [](const Hash256&) { return std::vector<Views::PackageObject>{}; }));
     Views::ShownWorkspace workspace; // where nothing of the apps was read yet
     workspace.interfaces = {{.hash = known.front().hash, .use = Views::InterfaceUse::Console}};
@@ -415,14 +415,14 @@ public:
                             .chunks = {},
                             .isFollowed = true}); // the page says of this one that its device may be in other hands
     const auto facts =
-      Held(RuntimeServiceCore::FactsOf(next, {.task = TASK, .picked = {}, .storedIn = {}}, {.apps = {app}, .unreadCount = 0}, known,
+      Held(RuntimeServiceCore::FactsOf(next, {.task = DESK_TASK, .picked = {}, .storedIn = {}}, {.apps = {app}, .unreadCount = 0}, known,
                                        [](const Hash256&) { return std::vector<Views::PackageObject>{}; }));
     Assert::IsTrue(!facts.isPublisherKnown && facts.knownPublishers.size() == 1);
 
     // Nor by one of an app whose maker nobody can tell.
     app.origin.reset();
     const auto none =
-      Held(RuntimeServiceCore::FactsOf(next, {.task = TASK, .picked = {}, .storedIn = {}}, {.apps = {app}, .unreadCount = 0}, known,
+      Held(RuntimeServiceCore::FactsOf(next, {.task = DESK_TASK, .picked = {}, .storedIn = {}}, {.apps = {app}, .unreadCount = 0}, known,
                                        [](const Hash256&) { return std::vector<Views::PackageObject>{}; }));
     Assert::IsTrue(!none.isPublisherKnown && none.knownPublishers.empty());
   }
@@ -464,7 +464,7 @@ public:
     bench.HandIn(MakePackage({.asks = {LEDGER_ASKED}}));
 
     const Views::PackageFacts asked = bench.Asked();
-    Assert::IsTrue(!asked.app && asked.follows.empty() && asked.before.empty() && asked.task == TASK);
+    Assert::IsTrue(!asked.app && asked.follows.empty() && asked.before.empty() && asked.task == DESK_TASK);
     Assert::IsTrue(asked.manifest.name == "Board" && !asked.isPublisherKnown && asked.bearsMarkOf.empty());
     Assert::AreEqual(std::size_t{2}, asked.imports.size());
     Assert::IsTrue(std::ranges::count(asked.imports, true, &Views::PackageImport::isNeuronCores) == 1,
@@ -486,7 +486,7 @@ public:
     Bench bench;
     bench.Publish({});
     const Hash256 app = bench.published.front().first;
-    bench.objects = {{.object = NameOf(65, 1), .task = TASK, .isTaskSensitive = false, .mayRunOnNode = false},
+    bench.objects = {{.object = NameOf(65, 1), .task = DESK_TASK, .isTaskSensitive = false, .mayRunOnNode = false},
                      {.object = NameOf(65, 2), .task = OTHER_TASK, .isTaskSensitive = true, .mayRunOnNode = true}};
 
     bench.Bring({.version = 2, .asks = {LEDGER_ASKED}});
@@ -587,7 +587,7 @@ public:
     const Hash256 app = bench.published.front().first;
     const Hash256 first = bench.world.objects.at(app).heads.front();
     bench.Publish({.version = 2});
-    bench.desk.OfferStored(app, first, TASK);
+    bench.desk.OfferStored(app, first, DESK_TASK);
     bench.Run();
     const Views::PackageFacts asked = bench.Asked();
     Assert::IsTrue(asked.isFromStore && asked.app == app && asked.isLowerThanYours && asked.manifest.version == 1);
@@ -595,7 +595,7 @@ public:
     Assert::IsTrue(bench.published.back() == std::pair(app, false));
     Assert::AreEqual(std::size_t{3}, bench.VersionCount(app));
 
-    bench.desk.OfferStored(app, NameOf(66, 1), TASK);
+    bench.desk.OfferStored(app, NameOf(66, 1), DESK_TASK);
     bench.Run();
     bench.RequireEnd(PackageEnd::NotInStore);
   }
@@ -746,7 +746,7 @@ public:
     bench.Open();
     bench.RequireEnd(PackageEnd::NotHere);
     Assert::AreEqual(last, bench.intake, L"a node does not even ask for one");
-    bench.desk.OfferStored(APP, bench.world.objects.at(APP).heads.front(), TASK);
+    bench.desk.OfferStored(APP, bench.world.objects.at(APP).heads.front(), DESK_TASK);
     bench.Run();
     bench.RequireEnd(PackageEnd::NotHere);
   }
@@ -794,7 +794,7 @@ public:
     Assert::AreEqual(std::size_t{1}, bench.published.size());
 
     bench.beforeStart = [&bench]
-    { bench.objects = {{.object = NameOf(65, 1), .task = TASK, .isTaskSensitive = true, .mayRunOnNode = false}}; };
+    { bench.objects = {{.object = NameOf(65, 1), .task = DESK_TASK, .isTaskSensitive = true, .mayRunOnNode = false}}; };
     bench.Approve();
     Assert::IsTrue(bench.desk.Shown().isAskedAgain && bench.Asked().objects.size() == 1, L"an object that was made for the app since");
     bench.Approve();
@@ -845,7 +845,7 @@ public:
     {
       bench.desk.Drop();
       bench.desk.Open(OTHER_TASK);
-      bench.desk.OfferStored(APP, bench.world.objects.at(APP).heads.front(), TASK);
+      bench.desk.OfferStored(APP, bench.world.objects.at(APP).heads.front(), DESK_TASK);
     };
     bench.Approve();
     Assert::IsTrue(bench.published.size() == 1 && bench.intake == intake);
@@ -885,7 +885,7 @@ public:
     const Hash256 first = bench.world.objects.at(app).heads.front();
     bench.Publish({.version = 2});
     WriteWhatNobodyCanJudge(bench, app);
-    bench.desk.OfferStored(app, first, TASK);
+    bench.desk.OfferStored(app, first, DESK_TASK);
     bench.Run();
     Assert::IsTrue(bench.Asked().app == app && bench.Asked().isFromStore);
   }

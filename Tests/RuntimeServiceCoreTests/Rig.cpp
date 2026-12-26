@@ -368,6 +368,18 @@ void Rig::Take(Item _item)
         }
       }
     }
+    if (call.to == Neighbor::Broker && m_world.isNextAgentReadLate)
+    {
+      const auto request = Encoding::ReadRuntimeToBroker(call.record);
+      if (request && std::holds_alternative<Encoding::ReadAsAgent>(*request))
+      {
+        m_world.isNextAgentReadLate = false;
+        m_late.push_back({.atNanoseconds = m_now + lateNanoseconds,
+                          .item = AnswerToCore{.tag = call.tag, .record = std::move(*answer)},
+                          .isWrite = false});
+        return;
+      }
+    }
     m_queue.emplace_back(AnswerToCore{.tag = call.tag, .record = std::move(*answer)});
     return;
   }

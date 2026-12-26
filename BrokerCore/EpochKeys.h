@@ -49,6 +49,8 @@ class EpochKeys
 {
 public:
   using OnAnswer = std::function<void(Encoding::PeerKeyAnswer&&)>;
+  /// An epoch and its key, which are good for as long as the call lasts, or two nulls.
+  using OnWritable = std::function<void(const Crypto::Hash256*, const Encoding::EpochKey*)>;
 
   /// The parts outlive this.
   explicit EpochKeys(ServingParts& _parts) noexcept;
@@ -57,6 +59,8 @@ public:
   void Serve(Ipc::IncomingCallId _call, const Encoding::FindEpoch& _question, std::uint64_t _deadlineNanoseconds) noexcept;
   void Serve(Ipc::IncomingCallId _call, const Encoding::FindKeepingKey& _question) noexcept;
 
+  /// An epoch to write under for the broker itself, which seals what its audit log holds (ADR-091).
+  void FindWritableKey(const Crypto::Hash256& _object, std::uint64_t _deadlineNanoseconds, OnWritable&& _onWritable) noexcept;
   /// What the last whole look through the store found (ADR-137): the epochs of which this device has neither a wrap nor
   /// a grant, after it wrapped for itself what the open recovery key let it.
   struct Left
@@ -119,7 +123,7 @@ private:
   };
   struct Writing
   {
-    Ipc::IncomingCallId call;
+    OnOpened onFound;
     Crypto::Hash256 object{};
     std::uint64_t deadlineNanoseconds = 0;
     std::vector<Crypto::Hash256> candidates;

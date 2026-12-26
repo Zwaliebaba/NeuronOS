@@ -1,6 +1,7 @@
 // BrokerCore/EffectsJournal.cpp
 #include "pch.h"
 #include "BrokerCore/EffectsJournal.h"
+#include "BrokerCore/AuditLog.h"
 #include "BrokerCore/RegionLimits.h"
 #include "BrokerCore/Restoring.h"
 #include "Crypto/HashKind.h"
@@ -134,7 +135,13 @@ std::optional<EffectsJournal::Judged> EffectsJournal::JudgeOrderCaller(const Ask
     return Judged{};
   }
   case Encoding::PrincipalKind::Agent:
-    break; // agents are no principals here yet (P29)
+    // Which agent it is, the device that sent this says, as it says which instance asks. That the agent is one of this
+    // task and may work there, the delegation says, which this device or one before it signed.
+    if (const auto works = identity.authority.CheckAgentOf(caller.name, _asked.task, from); !works)
+    {
+      return works.error() == Refusal::CreationMissing && !_isLast ? std::nullopt : refuse(DetailOf(works.error()));
+    }
+    return Judged{};
   }
   return refuse(DetailOf(PCode::Detail::CapabilityInvalid));
 }
@@ -274,6 +281,21 @@ std::optional<EffectsJournal::Judged> EffectsJournal::Judge(Asked& _asked, bool 
         }
         return creation->owningTask == _asked.task ? std::optional(Judged{}) : refuse(DetailOf(ServiceDetail::TaskMismatch));
       }
+      if (approval->who.kind == Encoding::PrincipalKind::Agent)
+      {
+        // It need not be delegated to yet. Without that it asks for nothing.
+        const Encoding::CreateObject* agent = identity.creations.Find(approval->who.name);
+        if (agent == nullptr)
+        {
+          return refuseFor(Refusal::CreationMissing);
+        }
+        if (agent->objectType != Encoding::AGENT_OBJECT_TYPE || agent->owningTask != _asked.task)
+        {
+          return refuse(DetailOf(ServiceDetail::TaskMismatch));
+        }
+        return identity.credentials.IsAgentStopped(approval->who.name) ? refuse(DetailOf(ServiceDetail::AgentStopped))
+                                                                       : std::optional(Judged{});
+      }
       const Encoding::AddDevice* approved =
         approval->who.kind == Encoding::PrincipalKind::Device ? identity.log.FindDevice(approval->who.name) : nullptr;
       return approved != nullptr && approved->role != Encoding::DeviceRole::Node && identity.log.IsAccepted(approval->who.name)
@@ -352,12 +374,52 @@ void EffectsJournal::Pump() noexcept
   {
     return;
   }
-  AskedPtr asked = std::move(*next);
+  const AskedPtr asked = std::move(*next);
   m_waiting.erase(next);
   m_lanes[asked->task].now = asked;
+  if (!BeginAsAgent(asked))
+  {
+    Check(asked);
+  }
+}
+
+bool EffectsJournal::BeginAsAgent(const AskedPtr& _asked) noexcept
+{
+  const std::uint32_t operation = _asked->call.operation;
+  if (_asked->agent || (operation != Encoding::EFFECT_OPERATION && operation != Encoding::EXPORT_OPERATION))
+  {
+    return false;
+  }
+  const auto order = Encoding::ReadEffectOrder(_asked->call.values);
+  if (!order || order->caller.kind != Encoding::PrincipalKind::Agent ||
+      !m_parts.identity.authority.MayAskAsAgent(order->caller.name, _asked->call.route.signer.device))
+  {
+    return false; // any device could say that an agent asks
+  }
+  // What an agent asks for is in the trail, whatever comes of it (ADR-091). It is noted when it is answered.
+  BeginUse(m_parts, order->caller,
+           [this, _asked, agent = order->caller](bool _isBegun)
+           {
+             if (!_isBegun)
+             {
+               Refuse(_asked, Outcome::Rejected, DetailOf(ServiceDetail::TrailNotKept));
+               return;
+             }
+             _asked->agent = agent;
+             Check(_asked);
+           });
+  return true;
+}
+
+void EffectsJournal::Check(const AskedPtr& _asked) noexcept
+{
   m_parts.checks.Run(
-    [this, asked](bool _isLast)
+    [this, asked = _asked](bool _isLast)
     {
+      if (BeginAsAgent(asked))
+      {
+        return CheckStep::Done; // the delegation came in since, and an agent's use is begun as one
+      }
       const auto judged = Judge(*asked, _isLast);
       if (!judged)
       {
@@ -405,6 +467,17 @@ void EffectsJournal::Finish(const AskedPtr& _asked, Encoding::AnswerRecord&& _an
   if (!_asked->onAnswer)
   {
     return;
+  }
+  if (_asked->agent)
+  {
+    const bool isRefused = PCode::EffectOf(_answer.outcome) == PCode::Effect::None && _answer.outcome != Outcome::Done;
+    NoteUse(m_parts, *_asked->agent,
+            {.agent = {},
+             .kind = Encoding::AuditUseKind::EffectAsked,
+             .object = _asked->task,
+             .interfaceHash = _asked->call.interfaceHash,
+             .operation = _asked->call.operation,
+             .detail = isRefused ? _answer.detail : 0});
   }
   const OnAnswer onAnswer = std::exchange(_asked->onAnswer, nullptr);
   if (const auto lane = m_lanes.find(_asked->task); lane != m_lanes.end())
@@ -1068,6 +1141,7 @@ void EffectsJournal::Reserve(const AskedPtr& _asked) noexcept
                {
                  if (_isKept)
                  {
+                   NoteEntry(*_asked);
                    Dispatch(_asked);
                  }
                  else
@@ -1195,6 +1269,7 @@ void EffectsJournal::TakeIntent(const AskedPtr& _asked) noexcept
                                  if (PCode::EffectOf(_end.outcome) == PCode::Effect::Done)
                                  {
                                    state.heads = {_asked->taken};
+                                   NoteEntry(*_asked);
                                    // Durable, with what it may spend. Only now does anything leave.
                                    Dispatch(_asked);
                                    return;
@@ -1213,6 +1288,14 @@ void EffectsJournal::TakeIntent(const AskedPtr& _asked) noexcept
                                });
       return CheckStep::Done;
     });
+}
+
+void EffectsJournal::NoteEntry(const Asked& _asked) noexcept
+{
+  if (m_parts.audit != nullptr)
+  {
+    m_parts.audit->NoteEffect(_asked.entry, _asked.call.route.signer.device);
+  }
 }
 
 void EffectsJournal::Dispatch(const AskedPtr& _asked) noexcept
@@ -1337,6 +1420,7 @@ void EffectsJournal::End(const AskedPtr& _asked, OutsideAnswer&& _answer) noexce
              {
                if (_isKept)
                {
+                 NoteEntry(*_asked);
                  Finish(_asked, std::move(answer));
                }
                else
