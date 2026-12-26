@@ -3,8 +3,10 @@
 #include "Views/SigningText.h"
 
 #include "Encoding/Approval.h"
+#include "Encoding/BackupMessages.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
+#include "Encoding/RecoveryNumbers.h"
 #include "Views/NameWords.h"
 #include "Views/WhatStops.h"
 
@@ -432,6 +434,28 @@ std::optional<QuestionText> TextOfKeyEvent(std::span<const std::uint8_t> _event,
   return text;
 }
 
+std::optional<QuestionText> TextOfAddingThisMachine(std::span<const std::uint8_t> _event, const Crypto::Hash256& _identity,
+                                                    const Crypto::Hash256& _rootKey) noexcept
+{
+  const auto event = Encoding::ReadKeyEvent(_event);
+  if (!event || !std::holds_alternative<Encoding::AddDevice>(event->body))
+  {
+    return std::nullopt;
+  }
+  QuestionText text;
+  text.isSigned = true;
+  if (!SayEvent(text, *event, {}, nullptr))
+  {
+    return std::nullopt;
+  }
+  text.title = "Add this machine to your identity?";
+  text.lines.insert(text.lines.begin(),
+                    {{.label = "Of the identity", .text = Encoding::WriteNumberText(Encoding::IdentityNumberOf(_identity))},
+                     {.label = "Compare", .text = "That number has to be the one on your paper."}});
+  text.lines.push_back(KeyLine(_rootKey));
+  return text;
+}
+
 std::optional<QuestionText> TextOfApproval(std::span<const std::uint8_t> _approval, const ShownWorkspace& _workspace) noexcept
 {
   const auto approval = Encoding::ReadApproval(_approval);
@@ -754,6 +778,40 @@ QuestionText TextOfLockingRecoveryKey(const Crypto::Hash256& _rootKey, const Sho
   {
     text.lines.push_back({.label = "Locks of keys that are no root keys any more", .text = "Are left out from now on."});
   }
+  return text;
+}
+
+std::optional<QuestionText> TextOfPermits(std::span<const std::vector<std::uint8_t>> _permits) noexcept
+{
+  QuestionText text{.title = "Let this machine read your backup?", .lines = {}, .approveLabel = "Let it read", .isSigned = true};
+  std::optional<Encoding::BackupPermit> first;
+  for (const std::vector<std::uint8_t>& bytes : _permits)
+  {
+    const auto permit = Encoding::ReadBackupPermit(bytes);
+    // A fallback key beside the root key is for the switch to new ones, which is not asked for on a screen.
+    if (!permit || permit->fallbackKey || (first && (permit->identity != first->identity || permit->reader != first->reader)))
+    {
+      return std::nullopt;
+    }
+    if (!first)
+    {
+      first = *permit;
+      text.lines.push_back({.label = "Of the identity", .text = Encoding::WriteNumberText(Encoding::IdentityNumberOf(permit->identity))});
+    }
+    text.lines.push_back({.label = "At the storage node",
+                          .text = Filled("{}\nUntil {}", {Encoding::WriteNumberText(Encoding::NodeNumberOf(permit->node)),
+                                                          TimeWords(permit->expiresAtNanoseconds)})});
+  }
+  if (!first)
+  {
+    return std::nullopt;
+  }
+  text.lines.push_back({.label = "Compare", .text = "These numbers have to be the ones on your paper."});
+  text.lines.push_back({.label = "This machine", .text = LongWords(first->reader)});
+  text.lines.push_back({.label = "This means",
+                        .text = "It gets all that your lost devices stored there. What was encrypted for them alone opens with the "
+                                "recovery key, later."});
+  text.lines.push_back({.label = "Signed with", .text = "Any of your root keys, whichever you still have."});
   return text;
 }
 

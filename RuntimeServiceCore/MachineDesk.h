@@ -29,6 +29,7 @@ public:
   {
     std::function<void(const Encoding::BackupRequest&, OnBackup)> ask;
     std::function<void(const Encoding::PairingRequest&, OnPairing)> askPairing;
+    std::function<bool()> isSeen;        // there is a screen here
     std::function<void()> askWhatThisIs; // the broker may be a device's by now
     std::function<std::uint64_t()> nowNanoseconds;
     std::function<void()> onChanged;
@@ -77,7 +78,7 @@ private:
   std::optional<std::uint32_t> m_code;   // as it was typed
   std::uint64_t m_atNanoseconds = 0;     // when the code is compared again
   std::uint64_t m_endsAtNanoseconds = 0; // when the number that is shown is good for nothing any more
-  std::uint64_t m_listAtNanoseconds = 0; // when the list is asked for again, after no answer
+  std::uint64_t m_listAtNanoseconds = 0; // when the list is asked for again: after no answer, or because it is looked at
   std::uint32_t m_joinCount = 0;
   std::optional<std::uint32_t> m_second; // the number typed here, and not taken yet
   bool m_isAskingJoin = false;
