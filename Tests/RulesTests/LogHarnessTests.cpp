@@ -581,6 +581,11 @@ struct Explorer
     std::uint32_t held = 0;
     std::uint32_t remembered = 0;
     bool hasTakenRootEvent = false;
+    // A holder with a shelf (ADR-148) keeps what it dropped of the events that a root key signed and that it had judged
+    // before, and offers those to itself again whenever it newly takes an event a root key signed.
+    bool hasShelf = false;
+    std::uint32_t counted = 0;
+    bool isOfferingShelf = false;
 
     [[nodiscard]] std::uint32_t PlaceOf(const Crypto::Hash256& _id) const noexcept
     {
@@ -603,10 +608,29 @@ struct Explorer
       held = Drop(all, before);
       remembered |= before & ~held;
       const std::uint32_t judged = Judged(all, held);
+      counted |= judged;
       const Rules::KeyEvent& event = all[_place];
       if ((judged & bit) != 0)
       {
         hasTakenRootEvent = hasTakenRootEvent || event.kind != KeyEventKind::Suspend;
+        if (hasShelf && event.kind != KeyEventKind::Suspend && !isOfferingShelf)
+        {
+          // Until a round of the shelf takes nothing more: one that comes back may be what another rests on.
+          isOfferingShelf = true;
+          for (std::uint32_t before = held + 1; before != held;)
+          {
+            before = held;
+            for (std::size_t place = 0; place < all.size(); ++place)
+            {
+              const std::uint32_t shelved = remembered & counted & ~held;
+              if ((shelved >> place & 1u) != 0 && all[place].kind != KeyEventKind::Suspend)
+              {
+                Offer(place, true);
+              }
+            }
+          }
+          isOfferingShelf = false;
+        }
       }
       else if ((held & bit) != 0 && !_isAskedFor)
       {
@@ -626,9 +650,11 @@ struct Explorer
     }
   };
 
-  [[nodiscard]] static std::uint32_t SettleOnRootEvents(const std::vector<Rules::KeyEvent>& _all, const std::vector<std::size_t>& _order)
+  [[nodiscard]] static std::uint32_t SettleOnRootEvents(const std::vector<Rules::KeyEvent>& _all, const std::vector<std::size_t>& _order,
+                                                        bool _hasShelf = false)
   {
     Holder holder{_all};
+    holder.hasShelf = _hasShelf;
     for (int round = 0; round < 12; ++round)
     {
       holder.hasTakenRootEvent = false;
@@ -664,6 +690,12 @@ struct Explorer
     const std::uint32_t third = Settle(all, order);
     Expect(third == SettleOnRootEvents(all, order), "a holder that is offered again only after root-key events ends with other events");
     Expect(first != NEVER && second != NEVER && third != NEVER, "a holder that drops what can be left out never comes to rest");
+    // ADR-148: a holder that keeps what it dropped, and offers that to itself, ends where the others end.
+    Expect(third == SettleOnRootEvents(all, order, true), "a holder with a shelf ends with other events");
+    std::rotate(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(order.size() - order.size() / 2), order.end());
+    Expect(second == SettleOnRootEvents(all, order, true), "a holder with a shelf ends with other events");
+    std::reverse(order.begin(), order.end());
+    Expect(first == SettleOnRootEvents(all, order, true), "a holder with a shelf ends with other events");
     Expect(first == second && first == third, "two holders that were offered the same events end with different ones");
     Expect(first == Judged(all, Drop(all, (1u << all.size()) - 1u)), "a holder that is offered everything at once ends with other events");
     if (first == NEVER)
