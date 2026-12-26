@@ -165,16 +165,22 @@ std::uint64_t BrokerRootKeys::NewNumber() noexcept
 void BrokerRootKeys::Begin(Encoding::RootKeyRequest _request, OnMade _onMade, OnSigned _onSigned) noexcept
 {
   // One at a time: whoever began the one before it hears nothing more of it, and the desk drops it for the new number.
-  m_asked.emplace(Asked{}); // clang takes no emplace() here: the struct is nested and has defaults
-  m_asked->number = m_lastNumber;
-  m_asked->begin = std::move(_request);
-  m_asked->onMade = std::move(_onMade);
-  m_asked->onSigned = std::move(_onSigned);
-  Send(Encoding::RootKeyRequest{m_asked->begin});
+  Asked asked;
+  asked.number = m_lastNumber;
+  asked.begin = std::move(_request);
+  asked.onMade = std::move(_onMade);
+  asked.onSigned = std::move(_onSigned);
+  const Encoding::RootKeyRequest begin = asked.begin;
+  m_asked = std::move(asked);
+  Send(begin);
 }
 
 void BrokerRootKeys::Send(const Encoding::RootKeyRequest& _request, bool _isGoOn) noexcept
 {
+  if (!m_asked)
+  {
+    return; // nothing is under way
+  }
   if (!_isGoOn)
   {
     m_asked->atNanoseconds = 0;
@@ -196,6 +202,10 @@ void BrokerRootKeys::Send(const Encoding::RootKeyRequest& _request, bool _isGoOn
 
 void BrokerRootKeys::Take(const Encoding::OwnerAnswer& _answer, const Encoding::RootKeyResult* _result) noexcept
 {
+  if (!m_asked)
+  {
+    return; // nothing is under way
+  }
   const auto* const progress = _result != nullptr ? std::get_if<Encoding::RootKeyProgress>(_result) : nullptr;
   if (progress != nullptr && progress->number == m_asked->number)
   {
@@ -215,6 +225,10 @@ void BrokerRootKeys::Take(const Encoding::OwnerAnswer& _answer, const Encoding::
 
 void BrokerRootKeys::TakeProgress(const Encoding::RootKeyProgress& _progress) noexcept
 {
+  if (!m_asked)
+  {
+    return; // nothing is under way
+  }
   using Stage = Encoding::RootKeyStage;
   const bool isMaking = static_cast<bool>(m_asked->onMade);
   RootKeyProgress said{.stage = RootKeyStage::NotUsable,
@@ -259,6 +273,10 @@ void BrokerRootKeys::TakeProgress(const Encoding::RootKeyProgress& _progress) no
 
 void BrokerRootKeys::Say(const RootKeyProgress& _progress) noexcept
 {
+  if (!m_asked)
+  {
+    return; // nothing is under way
+  }
   if (m_asked->said && IsSame(*m_asked->said, _progress))
   {
     return;
@@ -277,6 +295,10 @@ void BrokerRootKeys::Say(const RootKeyProgress& _progress) noexcept
 
 void BrokerRootKeys::End(RootKeyStage _stage) noexcept
 {
+  if (!m_asked)
+  {
+    return; // nothing is under way
+  }
   // A desk that was silent, or whose answer doesn't read, may have begun it all the same.
   const std::uint64_t number = m_asked->number;
   const bool mayLeaveEntry = m_asked->said && m_asked->said->mayLeaveEntry;
@@ -290,6 +312,10 @@ void BrokerRootKeys::End(RootKeyStage _stage) noexcept
 void BrokerRootKeys::EndWith(const RootKeyProgress& _progress, const Encoding::KeyGroup* _made,
                              const std::vector<std::uint8_t>* _signatures) noexcept
 {
+  if (!m_asked)
+  {
+    return; // nothing is under way
+  }
   const Asked ended = std::move(*m_asked);
   m_asked.reset();
   if (ended.onMade)
