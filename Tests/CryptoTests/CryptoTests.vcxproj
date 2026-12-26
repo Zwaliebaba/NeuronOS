@@ -170,6 +170,7 @@
     <ClCompile Include="StepObserver.cpp" />
     <ClCompile Include="StepRecorder.cpp" />
     <ClCompile Include="TimingTests.cpp" />
+    <ClCompile Include="DiagnoseKeccakTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />

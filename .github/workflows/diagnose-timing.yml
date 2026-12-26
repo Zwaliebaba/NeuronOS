@@ -1,0 +1,85 @@
+# NOT FOR MAIN. Builds CryptoTests in Release once, then starts many short jobs and runs the diagnosis of SHA-3's time
+# only on the one processor that shows it (Intel's Xeon 8370C). A job on another processor ends at once.
+name: Diagnose timing
+
+on:
+  push:
+    branches: ['claude/project-thread-qxjk25']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+      - name: Build the cryptography in Release
+        shell: pwsh
+        run: |
+          msbuild NeuronCore.slnx "/t:Tests\CryptoTests" /p:Configuration=Release /p:Platform=x64 /m /nologo /v:minimal
+      - name: Disassemble
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          & $dumpbin /disasm /out:x64\Release\CryptoTests.disasm.txt x64\Release\CryptoTests.dll
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crypto-tests-release
+          path: |
+            x64/Release/CryptoTests.dll
+            x64/Release/CryptoTests.pdb
+            x64/Release/CryptoTests.disasm.txt
+          retention-days: 3
+
+  fish:
+    name: Fish ${{ matrix.index }}
+    needs: build
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 15
+    strategy:
+      fail-fast: true
+      max-parallel: 4
+      matrix:
+        index: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
+                30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57,
+                58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85,
+                86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110,
+                111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132,
+                133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149]
+    steps:
+      - name: Which processor
+        id: processor
+        shell: pwsh
+        run: |
+          $name = (Get-CimInstance Win32_Processor).Name
+          $revision = (Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0').'Update Revision'
+          Write-Host "Processor: $name"
+          Write-Host ("Update Revision: " + (($revision | ForEach-Object { $_.ToString('x2') }) -join ' '))
+          $wanted = ($name -match '8370C') -or ('${{ matrix.index }}' -eq '0')
+          "wanted=$($wanted.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          "found=$(($name -match '8370C').ToString().ToLower())" >> $env:GITHUB_OUTPUT
+      - uses: actions/download-artifact@v4
+        if: steps.processor.outputs.wanted == 'true'
+        with:
+          name: crypto-tests-release
+          path: bin
+      - name: Diagnose
+        if: steps.processor.outputs.wanted == 'true'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
+          & $vstest bin\CryptoTests.dll /Platform:x64 "/Logger:console;verbosity=detailed" "/Tests:DiagnoseKeccakTimes,NoPrimitiveTakes"
+          & $vstest bin\CryptoTests.dll /Platform:x64 "/Logger:console;verbosity=detailed" "/Tests:DiagnoseKeccakTimes"
+          exit 0
+      # Ends the other jobs: one catch is enough for a run.
+      - name: Found it
+        if: steps.processor.outputs.found == 'true'
+        shell: pwsh
+        run: exit 1
