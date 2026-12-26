@@ -6,7 +6,6 @@
 #include "Encoding/Chunk.h"
 
 #include <algorithm>
-#include <array>
 #include <numeric>
 #include <utility>
 
@@ -52,6 +51,14 @@ void AppendNumber(std::vector<std::uint8_t>& _outBytes, std::uint64_t _value, st
   return bytes ? std::optional(std::move(*bytes)) : std::nullopt;
 }
 
+[[nodiscard]] std::optional<std::vector<std::uint8_t>> SealFormed(const Crypto::WriterKey& _writer,
+                                                                  std::vector<std::uint8_t> _formed) noexcept
+{
+  auto chunk = SealBytes(_writer, _formed);
+  Crypto::SecureWipe(_formed.data(), _formed.size());
+  return chunk;
+}
+
 /// What is in a chunk of this form, the form left out.
 [[nodiscard]] std::optional<std::vector<std::uint8_t>> OpenFormed(const EpochKey& _key, const Crypto::Hash256& _epoch,
                                                                   const Crypto::Hash256& _writer, std::uint8_t _form,
@@ -74,124 +81,31 @@ void AppendNumber(std::vector<std::uint8_t>& _outBytes, std::uint64_t _value, st
 
 } // namespace
 
-std::optional<BlobLayout::PieceAt> BlobLayout::Find(std::uint64_t _offsetBytes) const noexcept
+std::optional<std::vector<std::uint8_t>> SealLayout(const Crypto::WriterKey& _writer, const BlobLayout& _layout) noexcept
 {
-  if (_offsetBytes >= contentBytes)
+  if (_layout.pieceBytes.size() > PIECES_MAX)
   {
     return std::nullopt;
   }
-  PieceAt found;
-  while (found.piece < pieceBytes.size() && _offsetBytes - found.startBytes >= pieceBytes[found.piece])
-  {
-    found.startBytes += pieceBytes[found.piece];
-    ++found.piece;
-  }
-  return found.piece < pieceBytes.size() ? std::optional(found) : std::nullopt;
-}
-
-BlobSealer::BlobSealer(const EpochKey& _key, const Crypto::Hash256& _epoch, const Crypto::Hash256& _writer,
-                       Crypto::SecretBytes<Crypto::CUT_SECRET_BYTES> _cutSecret, const Crypto::CutBounds& _bounds) noexcept
-  : m_writer(_key, _epoch, _writer),
-    m_cut(_cutSecret, _bounds),
-    m_pieceBytesMax(_bounds.pieceBytesMax)
-{
-  m_layout.cutSecret = std::move(_cutSecret);
-}
-
-BlobSealer::~BlobSealer()
-{
-  Crypto::SecureWipe(m_rest.data(), m_rest.size());
-}
-
-std::optional<BlobSealer::Chunks> BlobSealer::Add(std::span<const std::uint8_t> _content) noexcept
-{
-  Chunks chunks;
-  while (!_content.empty() && !m_isTooLarge)
-  {
-    // Once a piece may be as large as it can be, it can be told where it ends.
-    const std::size_t taken = std::min(_content.size(), m_pieceBytesMax - m_rest.size());
-    m_rest.insert(m_rest.end(), _content.begin(), _content.begin() + static_cast<std::ptrdiff_t>(taken));
-    m_layout.contentBytes += taken;
-    _content = _content.subspan(taken);
-    m_isTooLarge = !TakePieces(false, chunks);
-  }
-  return m_isTooLarge ? std::nullopt : std::optional(std::move(chunks));
-}
-
-std::optional<BlobSealer::End> BlobSealer::Finish() noexcept
-{
-  End end;
-  std::uint64_t left = Crypto::PaddedBytes(m_layout.contentBytes) - m_layout.contentBytes;
-  std::uint64_t offset = 0;
-  while (left != 0 && !m_isTooLarge)
-  {
-    std::array<std::uint8_t, 4096> padding{};
-    const std::size_t count = std::min({padding.size(), static_cast<std::size_t>(left), m_pieceBytesMax - m_rest.size()});
-    const std::uint64_t within = offset % 64;
-    const std::size_t given = std::min(count, padding.size() - static_cast<std::size_t>(within));
-    if (!m_cut.Pad(offset - within, padding))
-    {
-      return std::nullopt;
-    }
-    m_rest.insert(m_rest.end(), padding.begin() + static_cast<std::ptrdiff_t>(within),
-                  padding.begin() + static_cast<std::ptrdiff_t>(within + given));
-    offset += given;
-    left -= given;
-    m_isTooLarge = !TakePieces(false, end.pieces);
-  }
-  if (m_isTooLarge || !TakePieces(true, end.pieces))
-  {
-    return std::nullopt;
-  }
-
   std::vector<std::uint8_t> formed;
-  formed.reserve(LAYOUT_HEADER_BYTES + (4 * m_layout.pieceBytes.size()));
+  formed.reserve(LAYOUT_HEADER_BYTES + (4 * _layout.pieceBytes.size()));
   formed.push_back(LAYOUT_FORM);
-  formed.insert(formed.end(), m_layout.cutSecret.View().begin(), m_layout.cutSecret.View().end());
-  AppendNumber(formed, m_layout.contentBytes, 8);
-  for (const std::uint32_t bytes : m_layout.pieceBytes)
+  formed.insert(formed.end(), _layout.cutSecret.View().begin(), _layout.cutSecret.View().end());
+  AppendNumber(formed, _layout.contentBytes, 8);
+  for (const std::uint32_t bytes : _layout.pieceBytes)
   {
     AppendNumber(formed, bytes, 4);
   }
-  auto layout = SealBytes(m_writer, formed);
-  Crypto::SecureWipe(formed.data(), formed.size());
-  if (!layout)
-  {
-    return std::nullopt;
-  }
-  end.layout = std::move(*layout);
-  return end;
+  return SealFormed(_writer, std::move(formed));
 }
 
-bool BlobSealer::TakePieces(bool _isLast, Chunks& _outChunks) noexcept
-{
-  std::size_t done = 0;
-  while (m_rest.size() - done >= (_isLast ? 1 : m_pieceBytesMax))
-  {
-    const std::span<const std::uint8_t> rest = std::span<const std::uint8_t>(m_rest).subspan(done);
-    const std::size_t size = m_cut.PieceBytes(rest);
-    auto chunk = m_layout.pieceBytes.size() < PIECES_MAX ? SealFormed(PIECE_FORM, rest.first(size)) : std::nullopt;
-    if (!chunk)
-    {
-      return false;
-    }
-    _outChunks.push_back(std::move(*chunk));
-    m_layout.pieceBytes.push_back(static_cast<std::uint32_t>(size));
-    done += size;
-  }
-  m_rest.erase(m_rest.begin(), m_rest.begin() + static_cast<std::ptrdiff_t>(done));
-  return true;
-}
-
-std::optional<std::vector<std::uint8_t>> BlobSealer::SealFormed(std::uint8_t _form, std::span<const std::uint8_t> _content) const noexcept
+std::optional<std::vector<std::uint8_t>> SealPiece(const Crypto::WriterKey& _writer, std::span<const std::uint8_t> _piece) noexcept
 {
   std::vector<std::uint8_t> formed;
-  formed.reserve(_content.size() + 1);
-  formed.push_back(_form);
-  formed.insert(formed.end(), _content.begin(), _content.end());
-  auto chunk = SealBytes(m_writer, formed);
-  Crypto::SecureWipe(formed.data(), formed.size());
-  return chunk;
+  formed.reserve(_piece.size() + 1);
+  formed.push_back(PIECE_FORM);
+  formed.insert(formed.end(), _piece.begin(), _piece.end());
+  return SealFormed(_writer, std::move(formed));
 }
 
 std::optional<BlobLayout> OpenLayout(const EpochKey& _key, const Crypto::Hash256& _epoch, const Crypto::Hash256& _writer,
@@ -228,23 +142,15 @@ std::optional<BlobLayout> OpenLayout(const EpochKey& _key, const Crypto::Hash256
 }
 
 std::optional<std::vector<std::uint8_t>> OpenPiece(const EpochKey& _key, const Crypto::Hash256& _epoch, const Crypto::Hash256& _writer,
-                                                   const BlobLayout& _layout, std::size_t _piece,
-                                                   std::span<const std::uint8_t> _chunk) noexcept
+                                                   std::uint32_t _pieceBytes, std::span<const std::uint8_t> _chunk) noexcept
 {
-  if (_piece >= _layout.pieceBytes.size())
+  auto piece = OpenFormed(_key, _epoch, _writer, PIECE_FORM, _chunk);
+  if (piece && piece->size() != _pieceBytes)
   {
-    return std::nullopt;
+    Crypto::SecureWipe(piece->data(), piece->size());
+    piece.reset();
   }
-  auto content = OpenFormed(_key, _epoch, _writer, PIECE_FORM, _chunk);
-  if (!content || content->size() != _layout.pieceBytes[_piece])
-  {
-    return std::nullopt;
-  }
-  const std::uint64_t start =
-    std::accumulate(_layout.pieceBytes.begin(), _layout.pieceBytes.begin() + static_cast<std::ptrdiff_t>(_piece), std::uint64_t{0});
-  const std::uint64_t left = _layout.contentBytes > start ? _layout.contentBytes - start : 0;
-  content->resize(static_cast<std::size_t>(std::min<std::uint64_t>(left, content->size())));
-  return content;
+  return piece;
 }
 
 } // namespace Neuron::RuntimeServiceCore
