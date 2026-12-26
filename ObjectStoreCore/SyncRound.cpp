@@ -708,7 +708,8 @@ void SyncRound::TakeChanges(Sync::ChangesFetched& _fetched) noexcept
                         .isManifestRead = false,
                         .lackingChunks = {},
                         .lackingEpochs = {},
-                        .isUndeliverable = false};
+                        .isUndeliverable = false,
+                        .standsFor = {}};
     m_changes.emplace(name, std::move(batched));
   }
   for (std::size_t place = m_entryNext; place != m_batchEnd; ++place)
@@ -882,9 +883,52 @@ std::optional<RoundAsk> SyncRound::AskItems() noexcept
   return AskPeer{.objects = {objects.begin(), objects.end()}, .request = Sync::FetchItems{m_wanted}};
 }
 
+bool SyncRound::TakeGivenUp(const Sync::GivenUpVersion& _version) noexcept
+{
+  const auto found = m_changes.find(_version.change);
+  const bool wasAsked = std::ranges::any_of(m_wanted, [&_version](const Sync::WantedPiece& _wanted)
+                                            { return _wanted.change == _version.change && _wanted.kind == Sync::NeededKind::Chunk; });
+  if (found == m_changes.end() || !wasAsked)
+  {
+    return false;
+  }
+  BatchChange& change = found->second;
+  // Only of an object whose creation says that each version is its whole value. The creation is here, or in the batch.
+  const HeldObject* object = Index().FindObject(change.object);
+  const auto created = m_changes.find(change.object);
+  const Encoding::CreateObject* creation = object != nullptr            ? &object->creation
+                                           : created != m_changes.end() ? std::get_if<Encoding::CreateObject>(&created->second.change.body)
+                                                                        : nullptr;
+  if (creation == nullptr || !creation->isEachVersionWhole || (change.standsFor && change.standsFor != _version.standsFor))
+  {
+    return false;
+  }
+  change.standsFor = _version.standsFor;
+  change.lackingChunks.clear(); // none of them is asked of this store again
+  return true;
+}
+
+bool SyncRound::IsWholeHere(const Crypto::Hash256& _version, const Crypto::Hash256& _object) const noexcept
+{
+  const StoreIndex& index = Index();
+  const HeldChange* change = index.FindChange(_version);
+  const HeldManifest* manifest =
+    change == nullptr || change->object != _object || !change->manifest ? nullptr : index.FindManifest(*change->manifest);
+  return manifest != nullptr && std::ranges::all_of(manifest->chunks, [&index](const Crypto::Hash256& _chunk)
+                                                    { return index.FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr; });
+}
+
 void SyncRound::TakeItems(Sync::ItemsFetched& _fetched) noexcept
 {
   m_phase = Phase::FetchItems;
+  for (const Sync::GivenUpVersion& version : _fetched.givenUp)
+  {
+    if (!TakeGivenUp(version))
+    {
+      BreakOff();
+      return;
+    }
+  }
   if (_fetched.pieces.empty())
   {
     // The other store has none of what was asked for. What needs it is left for another store, or another round.
@@ -897,7 +941,8 @@ void SyncRound::TakeItems(Sync::ItemsFetched& _fetched) noexcept
       }
       else if (const auto change = m_changes.find(wanted.change); change != m_changes.end())
       {
-        change->second.isUndeliverable = true;
+        // A chunk of a version that it gave up is not what the version waits for.
+        change->second.isUndeliverable = wanted.kind != Sync::NeededKind::Chunk || !change->second.standsFor;
       }
     }
     return;
@@ -1029,6 +1074,23 @@ void SyncRound::CommitBatch() noexcept
     {
       // One change in one record, with the links before it: what a crash leaves is then a chain without a gap.
       const BatchChange& change = found->second;
+      // A version without content is held back until a later version of its object comes whole, and is taken in the
+      // same record as that one, so that the object goes from a value to a value. Its link goes now, as that of any item
+      // that is not here (ADR-130).
+      const bool isOfAside = std::ranges::contains(m_aside, change.object, &AsideChange::object);
+      const bool isStoodFor = change.standsFor && !isOfAside && IsWholeHere(*change.standsFor, change.object);
+      if (change.standsFor && !isStoodFor)
+      {
+        if (!SetAside(entry.item, change))
+        {
+          return;
+        }
+        if (Index().FindLink(LinkOf(m_device, entry)) == nullptr)
+        {
+          unit.entries.emplace_back(Encoding::ChainLinkEntry{.device = m_device, .link = entry});
+        }
+        continue;
+      }
       std::vector<std::vector<std::uint8_t>> manifests;
       if (const auto* write = std::get_if<Encoding::WriteObject>(&change.change.body))
       {
@@ -1037,10 +1099,30 @@ void SyncRound::CommitBatch() noexcept
           manifests.push_back(manifest->second);
         }
       }
-      unit.entries.emplace_back(Encoding::ChangeEntry{change.bytes});
-      if (!CommitUnit(unit, std::move(manifests)))
+      if (isOfAside)
       {
-        return;
+        if (!CommitWithAside(unit, change, std::move(manifests)))
+        {
+          return;
+        }
+      }
+      else
+      {
+        if (isStoodFor)
+        {
+          // What stands for it is here whole already, so it is taken at once, and noted in the record that takes it.
+          unit.entries.insert(
+            unit.entries.begin(),
+            Encoding::VersionNotesEntry{
+              .notes = {{.version = entry.item, .kind = Encoding::VersionNoteKind::WithoutContent, .day = 0, .device = {}}},
+              .chunks = {},
+              .identityTurn = {}});
+        }
+        unit.entries.emplace_back(Encoding::ChangeEntry{change.bytes});
+        if (!CommitUnit(unit, std::move(manifests)))
+        {
+          return;
+        }
       }
       m_changedObjects.insert(change.object);
       unit.entries.clear();
@@ -1067,6 +1149,93 @@ void SyncRound::CommitBatch() noexcept
   m_entryNext = m_batchEnd;
   m_manifests.clear();
   m_phase = Phase::StartBatch;
+}
+
+bool SyncRound::SetAside(const Crypto::Hash256& _name, const BatchChange& _change) noexcept
+{
+  if (std::ranges::contains(m_aside, _name, &AsideChange::name))
+  {
+    return true; // from an earlier look at the same stretch
+  }
+  if (m_aside.size() == ROUND_ASIDE_CHANGES_MAX)
+  {
+    m_hasNotYet = true;
+    LeaveStretch();
+    return false;
+  }
+  // Its manifest is kept now: a manifest may stand before its change, and the round forgets it with the batch.
+  const auto* write = std::get_if<Encoding::WriteObject>(&_change.change.body);
+  const auto manifest = write == nullptr ? m_manifests.end() : m_manifests.find(write->manifest);
+  if (manifest != m_manifests.end())
+  {
+    const auto kept = m_storage.KeepItem(Encoding::ItemKind::Manifest, manifest->second);
+    if (!kept)
+    {
+      m_isStalled = kept.error().fault == StoreFault::TooMuchWaiting;
+      if (!m_isStalled)
+      {
+        m_isStoreFull = true;
+        m_phase = Phase::Over;
+      }
+      return false;
+    }
+    m_manifests.erase(manifest);
+  }
+  m_aside.push_back({.name = _name, .object = _change.object, .bytes = _change.bytes});
+  return true;
+}
+
+bool SyncRound::CommitWithAside(Encoding::StoreCommit& _unit, const BatchChange& _change,
+                                std::vector<std::vector<std::uint8_t>> _manifests) noexcept
+{
+  // Each record begins with the notes of the versions in it that come without content, in the order of their names.
+  Encoding::StoreCommit record;
+  record.entries.swap(_unit.entries);
+  std::vector<Encoding::VersionNote> notes;
+  std::size_t changeCount = 0;
+  std::size_t changeBytes = 0;
+  const auto commit = [this, &record, &notes, &changeCount, &changeBytes](std::vector<std::vector<std::uint8_t>> _with)
+  {
+    if (!notes.empty())
+    {
+      std::ranges::sort(notes, {}, &Encoding::VersionNote::version);
+      record.entries.insert(record.entries.begin(),
+                            Encoding::VersionNotesEntry{.notes = std::move(notes), .chunks = {}, .identityTurn = {}});
+    }
+    const bool isTaken = CommitUnit(record, std::move(_with));
+    record.entries.clear();
+    notes.clear();
+    changeCount = 0;
+    changeBytes = 0;
+    return isTaken;
+  };
+  for (const AsideChange& aside : m_aside)
+  {
+    if (aside.object != _change.object)
+    {
+      continue;
+    }
+    // More than a record has room for go before, in records of their own. Everything is in hand by now, so nothing
+    // but a crash between two of them leaves the object at a version without content.
+    if (changeCount == ROUND_ASIDE_RECORD_CHANGES_MAX || changeBytes + aside.bytes.size() > ROUND_ASIDE_RECORD_BYTES_MAX)
+    {
+      if (!commit({}))
+      {
+        return false;
+      }
+    }
+    notes.push_back({.version = aside.name, .kind = Encoding::VersionNoteKind::WithoutContent, .day = 0, .device = {}});
+    record.entries.emplace_back(Encoding::ChangeEntry{aside.bytes});
+    ++changeCount;
+    changeBytes += aside.bytes.size();
+  }
+  record.entries.emplace_back(Encoding::ChangeEntry{_change.bytes});
+  if (!commit(std::move(_manifests)))
+  {
+    return false;
+  }
+  std::erase_if(m_aside, [&_change](const AsideChange& _aside) { return _aside.object == _change.object; });
+  return true;
 }
 
 bool SyncRound::CommitUnit(Encoding::StoreCommit& _unit, std::vector<std::vector<std::uint8_t>> _manifests) noexcept

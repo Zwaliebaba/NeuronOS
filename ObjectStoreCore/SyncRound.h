@@ -47,6 +47,12 @@ inline constexpr std::size_t RESTED_ON_NAMES_MAX = 16;
 inline constexpr std::size_t RESTED_ON_ASKS_MAX = 256;
 /// How many items of a chain are fetched and committed together.
 inline constexpr std::size_t ROUND_BATCH_ENTRIES_MAX = 64;
+/// How many changes a round holds back at most for versions whose content the other store gave up (ADR-130), and how
+/// many of them go into one record, by count and by size. More than a record's worth are taken in several, the last
+/// of which has the version that stands for them.
+inline constexpr std::size_t ROUND_ASIDE_CHANGES_MAX = 16384;
+inline constexpr std::size_t ROUND_ASIDE_RECORD_CHANGES_MAX = 512;
+inline constexpr std::size_t ROUND_ASIDE_RECORD_BYTES_MAX = std::size_t{1} << 20u;
 /// How much of manifests, and of chunks that are not whole yet, a round holds in memory (AGENTS.md R16). One more
 /// item may be begun below this, so the most is this and the largest item.
 inline constexpr std::uint64_t ROUND_MANIFEST_BYTES_MAX = std::uint64_t{32} << 20u;
@@ -163,6 +169,17 @@ private:
     std::vector<Crypto::Hash256> lackingChunks;
     std::vector<Crypto::Hash256> lackingEpochs; // the records of the epochs its manifest names
     bool isUndeliverable = false;               // the other store did not give what it leads to
+    /// The other store gave this version's content up, and named this later version as the one that stands for it.
+    std::optional<Crypto::Hash256> standsFor;
+  };
+
+  /// A change that is held back: of a version whose content the other store gave up. It is taken in the record that
+  /// takes the next version of its object that comes whole, so that the object goes from a value to a value (ADR-130).
+  struct AsideChange
+  {
+    Crypto::Hash256 name{};
+    Crypto::Hash256 object{};
+    std::vector<std::uint8_t> bytes;
   };
 
   struct Assembling
@@ -202,6 +219,15 @@ private:
   void TakeChanges(Sync::ChangesFetched& _fetched) noexcept;
   [[nodiscard]] std::optional<RoundAsk> AskItems() noexcept;
   void TakeItems(Sync::ItemsFetched& _fetched) noexcept;
+  /// Notes that the other store gave a version's content up. False if no store that keeps the rules would say so.
+  [[nodiscard]] bool TakeGivenUp(const Sync::GivenUpVersion& _version) noexcept;
+  /// Whether a version of this object is here with every chunk it names.
+  [[nodiscard]] bool IsWholeHere(const Crypto::Hash256& _version, const Crypto::Hash256& _object) const noexcept;
+  /// Holds a change of the batch back. False if the round can't go on with the batch now.
+  [[nodiscard]] bool SetAside(const Crypto::Hash256& _name, const BatchChange& _change) noexcept;
+  /// Takes what was held back of an object, and after it a change of the object that is whole, with the links in `_unit`.
+  [[nodiscard]] bool CommitWithAside(Encoding::StoreCommit& _unit, const BatchChange& _change,
+                                     std::vector<std::vector<std::uint8_t>> _manifests) noexcept;
   /// Whether an item that is whole, and is what its name says, is one this store keeps for the change it was asked for.
   [[nodiscard]] bool IsUsable(const ItemKey& _key, const Assembling& _item) const noexcept;
   void TakeWholeItem(const ItemKey& _key, Assembling& _item) noexcept;
@@ -276,6 +302,8 @@ private:
   std::vector<WholeItem> m_toKeep; // waiting for room
   std::set<Crypto::Hash256> m_triedComponents;
   std::vector<Sync::WantedPiece> m_wanted;
+  /// Changes held back, in the order they came. They outlive a stretch: what stands for them may be on another chain.
+  std::vector<AsideChange> m_aside;
 };
 
 } // namespace Neuron::ObjectStoreCore
