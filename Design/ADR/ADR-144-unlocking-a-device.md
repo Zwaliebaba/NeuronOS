@@ -305,7 +305,9 @@ A lock does not seal the store. Whoever has the disk of a locked device, and any
 the store keeps unsealed: your key-event log, each device's signing chain with the kind of every item
 ([ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md)), manifests with sizes and times, epoch records with the
 names of their readers, tokens, hosting decisions and approvals, where your devices are
-([ADR-140](ADR-140-where-your-devices-are.md)), and the names of started programs (ADR-073). **The list is kept by a
+([ADR-140](ADR-140-where-your-devices-are.md)), the names of started programs (ADR-073), and how many days the
+store has counted with the last times of its clock ([ADR-130](ADR-130-old-versions-go-after-a-time.md)), which say
+when the device last ran. **The list is kept by a
 test** (`Tests/SystemTests/SealedStoreTests.cpp`, `AStoreKeepsNothingThatTheListOfWhatItShowsDoesNotName`): it reads
 both stores of the demonstrator as the disk has them, and fails when a store keeps a kind of item, an entry or a kept
 value that the test's list does not name with what it shows. Of the broker's own values the disk also shows the time
