@@ -177,6 +177,119 @@ on another machine, or every device was removed on purpose. For that, a root key
 hand, on that machine, as the last step of coming back does (`BrokerCore/Adopting.h`). It is built with the first
 device of a new identity (P60), which needs the same step. The device is new and holds no work of the old ones.
 
+## Proposed after the third review: decide by key, and mark instead of keeping
+
+Not built, not reviewed, not decided by the owner. It is read beside ADR-149. This section stays out of anything that
+is pushed while what it describes is open.
+
+### Why
+
+The third security review (`/mnt/project-files/review/back-after-forgery-findings.md`, "Third look") found no way
+left to make a switch bring back more than the owner wants. It found three cheap ways to make it bring back
+nothing, for whoever holds one root key:
+
+- a large removal of each device. It can't be kept with the device, so the device's addition is not kept either;
+- more than 2,048 events in the log and on the shelf together. Then no kept event is shown, and none is offered;
+- many small removals and suspensions of the owner's devices under many signers. They are kept as guests in the
+  owner's room, the room overflows, and what makes way takes additions with it.
+
+All three come from one choice in the design as built: the shelf protects the owner by throwing away whatever it
+cannot keep whole. The code is public, so a thief will use them. The owner is then where P23 left them: the switch
+ends the thief's keys and no device comes back.
+
+### The proposal
+
+Two changes. The rules (`Rules/`) are not touched.
+
+#### 1. The person says which root key was not theirs
+
+Today the person points at events (`SwitchWish::notYours`, 2,048 at most). The proposal adds root keys to the
+wish. Of a key that is named:
+
+- no kept event that it signed is offered to the switch, in whatever room it lies;
+- every root key that it brought in by a replacement is named with it, and so on down;
+- no mark (below) that goes back to it counts.
+
+So what a thief signs with keys of their own making costs the person one choice, however much there is. It is not
+counted against the 2,048 names, since none of it is named or shown one by one. The list on the screen holds the
+kept events of the keys that are left, which only the holders of those keys can fill.
+
+#### 2. A mark instead of a kept removal or suspension
+
+A removal or a suspension of a device is no longer kept with the device as a guest. Instead the room of the key
+that added the device holds a mark of fixed size for that device: that it was removed or suspended when the log
+lost that event, and the names of up to four root keys behind it (for a removal its signer, for a suspension the
+key that added the suspending device), with one more bit for "and others". About 130 bytes for each device,
+whatever was signed. The mark is written whether the device's addition is on the shelf or still in the log, and it
+is part of the kept value, so it outlives a start.
+
+At the switch:
+
+- a device with no mark that counts comes back as today;
+- a device with a mark that counts is shown as "was removed" or "was suspended", and does not come back unless the
+  person says so for that device. If they do, it comes back as a device like any other, since the removal itself is
+  gone. They can remove or suspend it again afterwards;
+- a removal that a kept key signed and that fits its own key's room is still kept there and offered, as today. The
+  mark only stands in where it is not.
+
+No addition is thrown away any more because of what somebody else signed. A room is filled only by its own key
+and by one small mark for each device that the key added.
+
+### What it closes
+
+- 17: all three ways above. A large removal leaves a mark. A flood under the thief's keys is one choice. Guests
+  no longer exist.
+- 18: nothing of another signer's is kept in the owner's room but the fixed mark.
+- 19: the mark is stored, so nothing is forgotten over a start.
+- 21: no guest removal is read from the store unchecked. A mark is read unchecked, and the worst a changed mark
+  does is ask the person about a device, or stop asking about one (see the weakest point).
+
+It does not touch finding 1 (ADR-149), finding 3 (the replacement that a switch rests on has to be kept and
+offered with it, which stays to be built under any of A, B and C), or finding 20 (a switch carried in several
+messages, a small fix in the carrier).
+
+### Cost
+
+- **Formats.** The kept shelf (broker kept value 18) gets a list of marks, and `SwitchWish` gets a list of root
+  keys and a list of devices to bring back in spite of a mark. Nothing of this is on `main` or in any store yet,
+  so no version step is needed. Samples and the fuzz corpus are made again.
+- **Code.** `KeyLog::PutOnShelf` gets simpler (no guests, no pairs that go together, no `m_unkeptDevices`).
+  `WithLists`, `JudgedWith`, `IdentityDesk::WhatChanges` and `ListEvents` learn keys and marks.
+  `SwitchPrepared` gets "held" devices beside `devicesBack`. About the size of the second fix round.
+- **The screen.** The switch page asks one more question, which keys were not yours, and one for each marked
+  device. Views work that P23's page does not have today.
+- **Review.** A fourth look, at least for the wish, the marks and the preview.
+- **What the owner loses against the design as built:** a device that was removed or suspended by a key that is
+  not named no longer comes back held on its own. It stays away until the person decides.
+
+### The weakest point
+
+**A stolen key is also your key.** "Not yours" by key works cleanly for keys that the thief made and brought in by
+a replacement. The key that was stolen in the first place signed your events before the theft and the thief's
+after it, and nothing in the log tells the two apart: there is no time in it, and the thief chooses what an event
+says it had seen (R25). So for that key the person has two bad choices. Name it, and the devices that you added
+with it do not come back and are added anew (P60). Do not name it, and you are back to pointing at single events,
+within 2,048, where the thief can still flood that one key's room and the list. The proposal bounds the damage to
+the room of the stolen key. It does not remove it. With both root keys stolen nothing of this helps, as today.
+
+Three smaller ones:
+
+- The thief can mark every device, by one small removal each under the stolen key. Naming that key clears the
+  marks. Not naming it leaves a question for each device, and the person may not know the answer.
+- A mark says that a device was held, and cannot hold it. Bringing a marked device back is a decision of the
+  person at a moment when they have just been robbed. The page must make "no" the answer that needs no thought.
+- Whoever writes the store can drop a mark, and the device then comes back unheld. The store is the same machine's
+  own and already has to be trusted for the shelf's being there at all, but a guest removal as built at least could
+  not be made to lie. If that matters, the marks of a room can be bound to the device key with a signature of this
+  device, at the cost of one more thing that a void device has to be able to do.
+
+### What I would decide first
+
+Whether naming the stolen key itself, and adding its devices anew, is an acceptable end for the common case of
+one stolen key. If it is, this proposal is sound and smaller than what is built. If it is not, no shelf design
+that I can see gets around the fact that a stolen key's events look like yours, and the honest alternative is
+"keep it as built" with its limits written down, or to drop bringing devices back and add every device anew.
+
 ## What this forecloses
 
 - A log that holds only what counts. The broker now keeps records that count for nothing, within the room above.
