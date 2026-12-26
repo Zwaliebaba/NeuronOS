@@ -100,6 +100,10 @@ const std::array ROOT_MENU{
            [](const Crypto::Hash256& _id) { return MakeSwitch(_id, FIRST_KEY, FALLBACK_KEY, THIRD_KEY, FOURTH_KEY, NEXT_FALLBACK_KEY); }},
   MenuItem{"key 2 switches to keys 1 and 5",
            [](const Crypto::Hash256& _id) { return MakeSwitch(_id, SECOND_KEY, FALLBACK_KEY, FIRST_KEY, FIFTH_KEY, NEXT_FALLBACK_KEY); }},
+  // By a key that a replacement brought in: what makes it a root key can be voided or contested by the key that signed
+  // that replacement and by the key it removed (ADR-149).
+  MenuItem{"key 3 switches to keys 3 and 4",
+           [](const Crypto::Hash256& _id) { return MakeSwitch(_id, THIRD_KEY, FALLBACK_KEY, THIRD_KEY, FOURTH_KEY, NEXT_FALLBACK_KEY); }},
   MenuItem{"key 1 adds a device", [](const Crypto::Hash256& _id) { return MakeAddDevice(_id, FIRST_KEY, Rules::DeviceRole::Home, true); }},
   MenuItem{"key 2 adds a device",
            [](const Crypto::Hash256& _id) { return MakeAddDevice(_id, SECOND_KEY, Rules::DeviceRole::Cache, true); }},
@@ -368,6 +372,28 @@ struct Explorer
         Expect(added != Rules::NO_EVENT && _log.standings[added] == EventStanding::Counts && Rules::HasSeen(_log, index, added),
                "a suspension counts that no device of yours signed");
         Expect(added == Rules::NO_EVENT || _log.events[added].isInteractive, "a suspension counts that a headless device signed");
+      }
+      else if (event.kind == KeyEventKind::Switch)
+      {
+        // A switch stands on the fallback key (ADR-149): on the event that committed to it, which counts and which it
+        // rests on. The key that signed beside it was a root key in what the switch rests on, and whether the event
+        // that made it one still counts is not asked: CheckASwitchStands judges that past.
+        bool hasCommitment = false;
+        bool hasMaker = false;
+        for (std::size_t source = 0; source < count; ++source)
+        {
+          const Rules::KeyEvent& from = _log.events[source];
+          const bool commits = (from.kind == KeyEventKind::Inception || from.kind == KeyEventKind::Switch) && source != index &&
+                               from.fallbackCommitment == event.fallbackKey;
+          hasCommitment =
+            hasCommitment || (commits && _log.standings[source] == EventStanding::Counts && Rules::HasSeen(_log, index, source));
+          const bool makesRootKey = ((from.kind == KeyEventKind::Inception || from.kind == KeyEventKind::Switch) &&
+                                     (from.rootKeys[0] == event.signer || from.rootKeys[1] == event.signer)) ||
+                                    (from.kind == KeyEventKind::ReplaceRootKey && from.addedKey == event.signer);
+          hasMaker = hasMaker || (makesRootKey && source != index && Rules::HasSeen(_log, index, source));
+        }
+        Expect(hasCommitment, "a switch counts whose fallback key no event that counts committed to");
+        Expect(hasMaker, "a switch counts that no key signed that was ever made a root key");
       }
       else if (event.kind != KeyEventKind::Inception)
       {
@@ -727,6 +753,88 @@ struct Explorer
     }
   }
 
+  // ADR-149: a switch stands on the fallback key, and only another switch takes it away.
+  void CheckASwitchStands(const Rules::JudgedLog& _before, const Rules::JudgedLog& _after, const Rules::KeyEvent& _last)
+  {
+    if (_last.kind != KeyEventKind::Switch)
+    {
+      // Whoever signed this had no fallback key. Whatever they say they had seen, no switch counts or is void because
+      // of it.
+      bool isSwitchedBefore = false;
+      for (std::size_t index = 0; index < _before.events.size(); ++index)
+      {
+        if (_before.events[index].kind != KeyEventKind::Switch)
+        {
+          continue;
+        }
+        Expect(StandingOfEvent(_after, _before.events[index].id) == _before.standings[index],
+               "an event without the fallback key changed the standing of a switch");
+        isSwitchedBefore = isSwitchedBefore || (_before.standings[index] == EventStanding::Counts && !_before.isContested &&
+                                                _before.events[index].rootKeys == _before.rootKeys);
+      }
+      // And after a switch whose root keys are still the root keys, a key that is not one of them changes nothing at
+      // all: it does not contest the identity either. That is what ends a key for good.
+      const bool isSignedByRootKey = _last.signer == _before.rootKeys[0] || _last.signer == _before.rootKeys[1];
+      if (isSwitchedBefore && !isSignedByRootKey && !RESTS_ON_EVERY_MAKER)
+      {
+        bool isUnchanged = !_after.isContested && _after.rootKeys == _before.rootKeys &&
+                           StandingOfEvent(_after, _last.id) != EventStanding::Counts &&
+                           StandingOfEvent(_after, _last.id) != EventStanding::Kept;
+        for (std::size_t index = 0; index < _before.events.size(); ++index)
+        {
+          isUnchanged = isUnchanged && StandingOfEvent(_after, _before.events[index].id) == _before.standings[index];
+        }
+        Expect(isUnchanged, "a key that a switch ended changed something");
+      }
+      return;
+    }
+
+    // The switch itself. It counts in the log of what it rests on, and the whole log holds no other switch than those
+    // it rests on: then it counts, whatever the root keys have signed and whatever of that it names.
+    const std::vector<Rules::KeyEvent> all = world.Events();
+    std::vector<std::uint8_t> isRested(all.size(), 0);
+    isRested.back() = 1;
+    for (std::size_t place = all.size(); place-- > 0;)
+    {
+      if (isRested[place] == 0)
+      {
+        continue;
+      }
+      for (const Crypto::Hash256& name : world.drafts[place].restsOn)
+      {
+        for (std::size_t below = 0; below < place; ++below)
+        {
+          isRested[below] = isRested[below] != 0 || all[below].id == name ? 1 : 0;
+        }
+      }
+    }
+    std::vector<Rules::KeyEvent> rested;
+    bool hasOtherSwitch = false;
+    for (std::size_t place = 0; place < all.size(); ++place)
+    {
+      if (isRested[place] != 0)
+      {
+        rested.push_back(all[place]);
+      }
+      else
+      {
+        hasOtherSwitch = hasOtherSwitch || all[place].kind == KeyEventKind::Switch;
+      }
+    }
+    const bool countsInItsPast = StandingOfEvent(Rules::JudgeLog(rested, INCEPTION), _last.id) == EventStanding::Counts;
+    if (countsInItsPast && !hasOtherSwitch)
+    {
+      Expect(StandingOfEvent(_after, _last.id) == EventStanding::Counts,
+             "a switch with the fallback key and a root key of what it rests on does not count");
+      Expect(_after.rootKeys == _last.rootKeys && _after.fallbackCommitment == _last.fallbackCommitment,
+             "a switch counts and the root keys or the commitment are not the ones it names");
+    }
+    if (!countsInItsPast)
+    {
+      Expect(StandingOfEvent(_after, _last.id) != EventStanding::Counts, "a switch counts that does not count in what it rests on");
+    }
+  }
+
   // What the last event may and may not have done, against the same log without it.
   void CheckLastEvent(const Rules::JudgedLog& _before, const Rules::JudgedLog& _after)
   {
@@ -797,6 +905,7 @@ struct Explorer
 
     CheckItTakesEffect(_before, _after, last);
     CheckUntouchedWorkStands(_after, after);
+    CheckASwitchStands(_before, _after, last);
 
     const bool isSignedByRootKey = last.signer == _before.rootKeys[0] || last.signer == _before.rootKeys[1];
     if (last.kind != KeyEventKind::Switch && !isSignedByRootKey)

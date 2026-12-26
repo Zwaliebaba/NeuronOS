@@ -4,6 +4,7 @@
 #include "BrokerCore/KeyRenewal.h"
 #include "BrokerCore/TakenMessages.h"
 #include "Crypto/SecureWipe.h"
+#include "Crypto/Signature.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/BrokerGateCalls.h"
 #include "Encoding/DeviceAddresses.h"
@@ -305,6 +306,7 @@ Platform::NextTurn Broker::Start() noexcept
   {
     m_peerAddress = Encoding::PeerAddress{.ipv6 = start->peerAddress->ipv6, .portNumber = start->peerAddress->portNumber};
   }
+  m_securityKeys = std::make_unique<SecurityKeyAsker>(m_port, *m_launcher);
   m_reader = std::make_unique<IdentityReader>(m_port, *m_store, [this](std::unique_ptr<LocalIdentity>&& _identity, std::string_view _reason)
                                               { OnIdentityRead(std::move(_identity), _reason); });
   m_reader->Start();
@@ -321,11 +323,16 @@ Platform::NextTurn Broker::OnEvent(const Platform::Event& _event) noexcept
   {
     neighbor->Handle(_event);
   }
+  m_securityKeys->Handle(_event);
   return EndTurn();
 }
 
 void Broker::TakeChannel(const Platform::ChannelHandedIn& _handed) noexcept
 {
+  if (m_securityKeys->TakeChannel(_handed))
+  {
+    return;
+  }
   // The gate is the one neighbor that is replaced while the broker runs (ADR-057). Only the launcher can hand a channel
   // over, and any other than that would be a mistake of its own.
   if (_handed.label != Encoding::LabelOf(InstallationProcess::Gate))
@@ -376,8 +383,68 @@ void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::str
   m_service->backup.Start(machines);
   // After the storage nodes: no machine is both.
   m_service->outsideDesk.Start(m_reader->Machines());
+  OpenRootKeysDesk();
   Say("The identity broker is ready. This is a first-stage build: its keys are fixture keys that lie open in the store,");
   Say("and no independent expert has reviewed how objects and sessions are encrypted. Don't use it for real data.");
+}
+
+void Broker::OpenRootKeysDesk() noexcept
+{
+  SecurityKeyDesk::Host host;
+  if (m_joining)
+  {
+    // The machine keeps nothing before it is a device, and knows the root keys as the storage nodes named them.
+    host.rootKeys = [this]
+    {
+      std::vector<SecurityKeyDesk::RootKey> rootKeys;
+      for (Encoding::KeyGroup& keys : m_joining->recovering.RootKeys())
+      {
+        rootKeys.push_back({.keys = std::move(keys), .isStanding = true});
+      }
+      return rootKeys;
+    };
+    host.isPrepared = [this](Encoding::RootKeySigns _kind, const Crypto::Hash256& _rootKey, std::span<const std::uint8_t> _record)
+    { return m_joining->recovering.IsPrepared(_kind, _rootKey, _record); };
+  }
+  else
+  {
+    host.rootKeys = [this]
+    {
+      const KeyLog& log = m_service->identity->log;
+      std::vector<SecurityKeyDesk::RootKey> rootKeys;
+      for (const auto& [name, keys] : log.KnownRootKeys())
+      {
+        rootKeys.push_back({.keys = keys, .isStanding = std::ranges::contains(log.Judged().rootKeys, name)});
+      }
+      return rootKeys;
+    };
+    host.isPrepared = [this](Encoding::RootKeySigns _kind, const Crypto::Hash256& _rootKey, std::span<const std::uint8_t> _record)
+    { return m_service->parts.prepared.Has(_kind, _rootKey, _record); };
+    host.couldSecurityKeysBeAccepted = [this]
+    { return m_service->identity->log.IsAlgorithmInAnyList(static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::SecurityKeyP256)); };
+    host.read = [this](std::function<void(bool, std::optional<std::vector<std::uint8_t>>&&)>&& _onRead)
+    { ReadKeptOrSilence(*m_store, Encoding::KEPT_ROOT_KEY_BOOK, std::move(_onRead)); };
+    host.keep = [this](std::vector<std::uint8_t>&& _book, std::function<void(bool)>&& _onKept)
+    {
+      m_service->committer.Commit(
+        [book = std::move(_book)](const Encoding::ChainPlace& /*_place*/) mutable -> std::optional<CommitPlan>
+        {
+          CommitPlan plan{.entries = {}, .item = std::nullopt};
+          plan.entries.emplace_back(Encoding::CommitKeptValue{.owner = Encoding::KeptValueOwner::Broker,
+                                                              .value = {.name = Encoding::KEPT_ROOT_KEY_BOOK, .bytes = std::move(book)}});
+          return plan;
+        },
+        [onKept = std::move(_onKept)](CommitEnd&& _end) { onKept(PCode::EffectOf(_end.outcome) == PCode::Effect::Done); });
+    };
+  }
+  m_rootKeys = std::make_unique<SecurityKeyDesk>(m_port, *m_securityKeys, std::move(host));
+  if (m_service)
+  {
+    m_service->parts.securityKeys = m_rootKeys.get();
+    m_service->door.SetRootKeysDesk([this](std::span<const std::uint8_t> _body, std::uint64_t, OwnerDoor::OnAnswer&& _onAnswer)
+                                    { m_rootKeys->Serve(_body, _onAnswer); });
+  }
+  m_rootKeys->Start();
 }
 
 void Broker::FailToStart(std::string_view _reason) noexcept
@@ -451,6 +518,7 @@ void Broker::BeginJoining(const Encoding::MachineKeys& _keys) noexcept
     return;
   }
   m_joining = std::make_unique<Joining>(m_port, *m_gate, *m_store, std::move(signer), m_reader->Machines().machines);
+  OpenRootKeysDesk();
   Say("The identity broker is ready, and this machine is no device of anyone's yet. It signs nothing and serves nothing");
   Say("until it is added to an identity. This is a first-stage build: its keys lie open in the store.");
 }
@@ -478,6 +546,10 @@ void Broker::RefuseWithoutIdentity(Neighbor& _neighbor, const Ipc::CallArrived& 
       if (owner && owner->desk == Encoding::OwnerDesk::Backup)
       {
         m_joining->AskBackupDesk(owner->body, std::move(onAnswer));
+      }
+      else if (owner && owner->desk == Encoding::OwnerDesk::RootKeys)
+      {
+        m_rootKeys->Serve(owner->body, onAnswer);
       }
       else
       {
@@ -509,6 +581,7 @@ void Broker::RefuseWithoutIdentity(Neighbor& _neighbor, Ipc::IncomingCallId _cal
 Platform::NextTurn Broker::EndTurn() noexcept
 {
   TakeCalls();
+  m_securityKeys->Turn();
   if (m_joining)
   {
     if (m_joining->sessions.NextWakeNanoseconds() <= m_port.MonotonicNanoseconds())
@@ -854,6 +927,7 @@ std::uint64_t Broker::NextWakeNanoseconds() noexcept
   {
     next = std::min(next, neighbor->IsDue() ? 0 : neighbor->NextDeadlineNanoseconds());
   }
+  next = std::min(next, m_securityKeys->NextWakeNanoseconds());
   if (m_service)
   {
     const bool isDue = m_service->committer.IsDue() || m_service->view.IsDue();

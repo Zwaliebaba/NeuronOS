@@ -483,16 +483,21 @@ public:
   TEST_METHOD(NoProgramMakesAnAuditLogOrAnAgentOfNoTask)
   {
     Workshop shop;
-    const auto create = [&shop](std::uint32_t _type, const std::optional<Hash256>& _task)
+    const auto create = [&shop](std::uint32_t _type, const std::optional<Hash256>& _task,
+                                const std::optional<Encoding::ActiveBinding>& _binding = std::nullopt)
     {
       return shop.machine->Ask(
-        0, Encoding::CommitCreation{.creation = {.mode = Encoding::MergeMode{}, .objectType = _type, .owningTask = _task, .binding = {}},
-                                    .kept = {}});
+        0, Encoding::CommitCreation{
+             .creation = {.mode = Encoding::MergeMode{}, .objectType = _type, .owningTask = _task, .binding = _binding}, .kept = {}});
     };
     const std::uint32_t badValue = DetailOf(PCode::Detail::BadValue);
     Workshop::Refuses(create(Encoding::AUDIT_LOG_OBJECT_TYPE, std::nullopt), badValue);
     Workshop::Refuses(create(Encoding::AUDIT_LOG_OBJECT_TYPE, shop.team.own.task), badValue);
     Workshop::Refuses(create(Encoding::AGENT_OBJECT_TYPE, std::nullopt), badValue);
+    // Nor is either an active object of an app, in a task or not.
+    const Encoding::ActiveBinding binding{.app = Filled(5), .component = Filled(6), .exportedInterface = Filled(7)};
+    Workshop::Refuses(create(Encoding::AUDIT_LOG_OBJECT_TYPE, shop.team.own.task, binding), badValue);
+    Workshop::Refuses(create(Encoding::AGENT_OBJECT_TYPE, shop.team.own.task, binding), badValue);
     Assert::IsTrue(create(Encoding::AGENT_OBJECT_TYPE, shop.team.own.task).outcome == PCode::Outcome::Done);
   }
 

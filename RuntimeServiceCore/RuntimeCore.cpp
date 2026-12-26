@@ -153,6 +153,7 @@ ProvidedInterfaces StandardInterfaces() noexcept
   return {.console = HashFromHex("16bf47db7df0d7f68087820b0a07f80766c2d464e747dcd339791abf2cfc6857"),
           .counter = HashFromHex("ca69f6d4ebf14076e912cfbedabb9bc088ff7534e36a2a3a3c5cf8f14984fa2a"),
           .value = HashFromHex("5a284d4757edf12f03fd2202a55fe14801f6013bf6b69d22d2de3c80b5a74456"),
+          .content = HashFromHex("a259d8a1b21a8dd1243e6290eac1d38213e3f4d18d78dfe848616bd3052008e8"),
           .keeper = HashFromHex("3e94e570750638e32b886a33b4eebb45c53d5724aad6126d8b7484dc2e753bf5"),
           .kept = HashFromHex("e95cbfb331c0bdccbdbfb69ceb2ffb14d3319674f43e78248ce628cd1b3e18b6"),
           .watch = HashFromHex("e0af5de01c36f1bfb8a373ad9732e454f22508c7562f06239aba7314be4fcd12"),
@@ -168,6 +169,7 @@ std::vector<PCode::InterfaceShape> KnownInterfaces(const ProvidedInterfaces& _in
   return {{.role = Imported, .hash = _interfaces.console, .linkKind = Fused, .operations = {Write}},
           {.role = Imported, .hash = _interfaces.counter, .linkKind = Fused, .operations = {Write, Read}},
           {.role = Imported, .hash = _interfaces.value, .linkKind = Fused, .operations = {Read, Write}},
+          {.role = Imported, .hash = _interfaces.content, .linkKind = Fused, .operations = {Read, Read, Write}},
           {.role = Imported, .hash = _interfaces.keeper, .linkKind = Fused, .operations = {Write}},
           {.role = Imported, .hash = _interfaces.watch, .linkKind = Splittable, .operations = {Read}},
           {.role = Imported, .hash = _interfaces.view, .linkKind = Splittable, .operations = {Read, Read}},
@@ -527,7 +529,9 @@ void RuntimeCore::OnTime(const Moment& _now) noexcept
     if (serving.callOut && IsWait(serving.handles[serving.callOut->binding]) &&
         serving.callOut->deadlineNanoseconds <= m_now.monotonicNanoseconds)
     {
-      AnswerCallOut(serving, PCode::Outcome::TimedOut, 0);
+      const std::uint64_t call = serving.callOut->call;
+      AbandonCallOut(serving); // what was asked for this wait answers no later one
+      AnswerInstance(serving.instance, call, PCode::Outcome::TimedOut, 0, {});
     }
   }
   std::vector<Crypto::Hash256> due;
@@ -1092,6 +1096,29 @@ void RuntimeCore::ContinueApp(Serving& _serving) noexcept
 
 void RuntimeCore::ListTargets(Serving& _serving, const LoadedApp& _app) noexcept
 {
+  const auto add = [&_serving](const Crypto::Hash256& _object)
+  {
+    if (!std::ranges::contains(_serving.targets, _object))
+    {
+      _serving.targets.push_back(_object);
+    }
+  };
+  if (_serving.program)
+  {
+    // What it watches counts as well as what it calls, since both have to be of one task (AGENTS.md R23).
+    for (const Encoding::ProgramImport& import : _serving.program->imports)
+    {
+      if (const auto* object = std::get_if<Encoding::ActiveObjectImport>(&import))
+      {
+        add(object->capability.object);
+      }
+      else if (const auto* watch = std::get_if<Encoding::WatchImport>(&import))
+      {
+        add(watch->object);
+      }
+    }
+    return;
+  }
   // Only what an import can lead to is looked at, and most components have no such import.
   bool hasRemote = false;
   for (const std::uint32_t member : _app.members)
@@ -1107,24 +1134,6 @@ void RuntimeCore::ListTargets(Serving& _serving, const LoadedApp& _app) noexcept
   }
   if (!hasRemote)
   {
-    return;
-  }
-  const auto add = [&_serving](const Crypto::Hash256& _object)
-  {
-    if (!std::ranges::contains(_serving.targets, _object))
-    {
-      _serving.targets.push_back(_object);
-    }
-  };
-  if (_serving.program)
-  {
-    for (const Encoding::ProgramImport& import : _serving.program->imports)
-    {
-      if (const auto* object = std::get_if<Encoding::ActiveObjectImport>(&import))
-      {
-        add(object->capability.object);
-      }
-    }
     return;
   }
   for (const Encoding::GrantedCapability& granted : _serving.granted)
@@ -1209,6 +1218,11 @@ std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindImport(const
       std::holds_alternative<Encoding::DecidedByOneDevice>(_serving.creation.mode))
   {
     return ValueBinding{};
+  }
+  if (link == nullptr && _import.hash == m_settings.interfaces.content &&
+      std::holds_alternative<Encoding::DecidedByOneDevice>(_serving.creation.mode))
+  {
+    return ContentBinding{};
   }
   if (link == nullptr && _import.hash == m_settings.interfaces.keeper)
   {
@@ -1437,7 +1451,7 @@ void RuntimeCore::OnEntered(Serving& _serving, std::span<const std::uint8_t> _re
 void RuntimeCore::Commit(Serving& _serving) noexcept
 {
   FlushConsole(_serving);
-  if (_serving.stagedAdd || _serving.stagedValue)
+  if (HasStaged(_serving))
   {
     Seal(_serving);
     return;
@@ -1466,6 +1480,11 @@ void RuntimeCore::Commit(Serving& _serving) noexcept
   AskFor(_serving, Neighbor::Store, Encoding::WriteRuntimeToStore(commit), What::CommitKept);
 }
 
+bool RuntimeCore::HasStaged(const Serving& _serving) noexcept
+{
+  return _serving.stagedAdd || _serving.stagedValue || _serving.isContentChanged;
+}
+
 void RuntimeCore::Seal(Serving& _serving) noexcept
 {
   // The broker says which epoch the object is written under now, and starts one where the last one ended (ADR-072).
@@ -1474,7 +1493,37 @@ void RuntimeCore::Seal(Serving& _serving) noexcept
          What::Epoch);
 }
 
-void RuntimeCore::CommitVersion(Serving& _serving, const Crypto::Hash256& _chunk) noexcept
+void RuntimeCore::SealWhole(Serving& _serving) noexcept
+{
+  std::vector<std::uint8_t> content;
+  if (_serving.stagedAdd)
+  {
+    AppendU64(content, static_cast<std::uint64_t>(*_serving.stagedAdd));
+  }
+  else if (_serving.stagedValue)
+  {
+    content = *_serving.stagedValue;
+  }
+  const EpochKey* const key = m_epochKeys.Find(_serving.epoch.epoch);
+  auto chunk = key != nullptr ? SealContent(*key, _serving.epoch.epoch, _serving.epoch.writer, content) : std::nullopt;
+  if (!chunk)
+  {
+    FailToSeal(_serving);
+    return;
+  }
+  AskFor(_serving, Neighbor::Store,
+         Encoding::WriteRuntimeToStore(Encoding::KeepChunk{.object = _serving.object, .chunk = std::move(*chunk)}), What::KeepChunk);
+}
+
+void RuntimeCore::FailToSeal(Serving& _serving) noexcept
+{
+  Finish(_serving, {.outcome = _serving.hasSentWrite ? PCode::Outcome::NeedsChecking : PCode::Outcome::NotCommitted,
+                    .detail = 0,
+                    .isWorkOwed = false,
+                    .values = {}});
+}
+
+void RuntimeCore::CommitVersion(Serving& _serving, std::vector<Encoding::ManifestChunk> _chunks, std::uint32_t _contentVersion) noexcept
 {
   _serving.stage = Stage::Committing;
   Encoding::CommitVersion commit;
@@ -1482,8 +1531,8 @@ void RuntimeCore::CommitVersion(Serving& _serving, const Crypto::Hash256& _chunk
   commit.follows = _serving.record.startHeads;
   commit.intent = _serving.intent;
   commit.objectType = _serving.creation.objectType;
-  commit.contentVersion = CONTENT_VERSION;
-  commit.chunks.push_back({.address = _chunk, .epoch = _serving.epoch.epoch, .writer = _serving.epoch.writer});
+  commit.contentVersion = _contentVersion;
+  commit.chunks = std::move(_chunks);
   if (_serving.intent)
   {
     commit.served = Encoding::ServedIntent{.intent = *_serving.intent,
@@ -1511,7 +1560,7 @@ void RuntimeCore::CommitVersion(Serving& _serving, const Crypto::Hash256& _chunk
 
 void RuntimeCore::OnCommitted(Serving& _serving, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept
 {
-  if ((_serving.stagedAdd || _serving.stagedValue) && !std::ranges::contains(m_writtenObjects, _serving.object))
+  if (HasStaged(_serving) && !std::ranges::contains(m_writtenObjects, _serving.object))
   {
     m_writtenObjects.push_back(_serving.object);
   }
@@ -1531,7 +1580,7 @@ void RuntimeCore::OnCommitted(Serving& _serving, std::span<const std::uint8_t> _
   bool isDone = false;
   PCode::Outcome outcome = PCode::Outcome::TimedOut;
   std::uint32_t detail = 0;
-  if (_serving.stagedAdd || _serving.stagedValue)
+  if (HasStaged(_serving))
   {
     const auto answer = Encoding::ReadRuntimeToBrokerAnswer(_record);
     const auto committed = ResultsOf<Encoding::VersionCommitted>(answer);
@@ -1549,6 +1598,17 @@ void RuntimeCore::OnCommitted(Serving& _serving, std::span<const std::uint8_t> _
       // was committed, and the same content is sealed once more under the epoch that counts now.
       _serving.hasSealedAgain = true;
       Seal(_serving);
+      return;
+    }
+    if (answer && answer->outcome == PCode::Outcome::Rejected &&
+        answer->detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::ChunkMissing) && _serving.isContentChanged &&
+        !_serving.hasFetched && _serving.content)
+    {
+      // A cache device drops content that was not used of late (ADR-117), and nobody read the pieces beside the edit.
+      _serving.hasFetched = true;
+      _serving.stage = Stage::Sealing;
+      _serving.toFetch = _serving.content->Chunks();
+      FetchPieces(_serving);
       return;
     }
     isDone = answer && answer->outcome == PCode::Outcome::Done && committed != std::nullopt && committed->change.has_value();
@@ -1828,11 +1888,17 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
     const auto read = DoneResultsOf<Encoding::ObjectRead>(answer);
     const Crypto::Hash256& target = _serving.targets[_serving.nextTarget];
     const auto created = read != std::nullopt ? ReadCreation(target, read->creation) : std::nullopt;
-    if (created != std::nullopt && created->binding)
+    if (_serving.program)
     {
       // An instance is handed objects of one task only (AGENTS.md R23). A program runs as no object, whose creation would
       // say its task, so what it was handed says it, and the broker is told with every call (ADR-088, ADR-090).
-      if (_serving.program && _serving.hasTarget && _serving.task != created->owningTask)
+      if (created == std::nullopt)
+      {
+        m_outputs.emplace_back(ConsoleText{"a program was handed an object that is not here, and is not started"});
+        FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::LinkMismatch));
+        return;
+      }
+      if (_serving.hasTarget && _serving.task != created->owningTask)
       {
         m_outputs.emplace_back(ConsoleText{"a program was handed objects of more than one task, and is not started"});
         FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::LinkMismatch));
@@ -1840,6 +1906,9 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
       }
       _serving.hasTarget = true;
       _serving.task = created->owningTask;
+    }
+    if (created != std::nullopt && created->binding)
+    {
       _serving.targetBindings.insert_or_assign(target, *created->binding);
     }
     ++_serving.nextTarget;
@@ -1896,12 +1965,12 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
         if (const auto changes = DoneResultsOf<Encoding::ChangesRead>(Encoding::ReadRuntimeToStoreAnswer(_record)))
         {
           isRead = true;
-          const std::uint64_t left = _serving.record.startChangeCount - reading.nextChange;
+          const std::uint64_t left = reading.endChange - reading.nextChange;
           reading.versions.assign(changes->versions.begin(),
                                   changes->versions.begin() +
                                     static_cast<std::ptrdiff_t>(std::min<std::uint64_t>(left, changes->versions.size())));
           reading.nextChange += reading.versions.size();
-          reading.isLast = changes->isLast || reading.versions.empty() || reading.nextChange >= _serving.record.startChangeCount;
+          reading.isLast = changes->isLast || reading.versions.empty() || reading.nextChange >= reading.endChange;
         }
       }
       else if (_what == What::Judge)
@@ -1915,8 +1984,9 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
           {
             const auto manifest = Encoding::ReadManifest(reading.versions[index].manifest);
             // Only what the broker admits counts, and only content this build wrote is read.
-            if (judged->verdicts[index] != Encoding::ChangeVerdict::Admitted || !manifest || manifest->chunks.size() != 1 ||
-                manifest->contentVersion != CONTENT_VERSION)
+            const bool isWhole = manifest && manifest->contentVersion == CONTENT_VERSION && manifest->chunks.size() == 1;
+            const bool isLarge = isDecided && manifest && manifest->contentVersion == LARGE_CONTENT_VERSION && !manifest->chunks.empty();
+            if (judged->verdicts[index] != Encoding::ChangeVerdict::Admitted || (!isWhole && !isLarge))
             {
               continue;
             }
@@ -1924,6 +1994,8 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
             {
               reading.chunks.clear();
               reading.nextChunk = 0;
+              reading.base.isLarge = isLarge;
+              reading.pieces.assign(manifest->chunks.begin() + 1, manifest->chunks.end());
             }
             reading.chunks.push_back(manifest->chunks.front());
           }
@@ -1957,11 +2029,18 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
           ContinueBase(_serving); // the key was dropped meanwhile, and is asked for again
           return;
         }
-        const auto content = Crypto::HashOf(Crypto::HashKind::Chunk, item->bytes) == named.address
-                               ? OpenContent(*key, named.epoch, named.writer, item->bytes)
-                               : std::nullopt;
+        const bool isNamed = Crypto::HashOf(Crypto::HashKind::Chunk, item->bytes) == named.address;
+        const auto content = isNamed && !reading.base.isLarge ? OpenContent(*key, named.epoch, named.writer, item->bytes) : std::nullopt;
         isRead = content.has_value();
-        if (isRead && std::holds_alternative<Encoding::MergeMode>(_serving.creation.mode))
+        if (isNamed && reading.base.isLarge)
+        {
+          if (auto layout = OpenLayout(*key, named.epoch, named.writer, item->bytes))
+          {
+            reading.base.large = LargeContent::FromLayout(std::move(*layout), reading.pieces, m_settings.cutBounds);
+          }
+          isRead = reading.base.large.has_value();
+        }
+        else if (isRead && std::holds_alternative<Encoding::MergeMode>(_serving.creation.mode))
         {
           isRead = content->size() == 8;
           reading.base.counter = isRead ? SaturatingAdd(reading.base.counter, static_cast<std::int64_t>(U64At(*content, 0))) : 0;
@@ -2064,40 +2143,26 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
     return;
   case What::Epoch:
   {
-    const StoredAnswer failed{.outcome = _serving.hasSentWrite ? PCode::Outcome::NeedsChecking : PCode::Outcome::NotCommitted,
-                              .detail = 0,
-                              .isWorkOwed = false,
-                              .values = {}};
     auto brokerAnswer = Encoding::ReadRuntimeToBrokerAnswer(_record);
     auto* const epoch = brokerAnswer && brokerAnswer->outcome == PCode::Outcome::Done && brokerAnswer->results
                           ? std::get_if<Encoding::EpochFound>(&*brokerAnswer->results)
                           : nullptr;
     if (epoch == nullptr)
     {
-      Finish(_serving, failed);
+      FailContent(_serving, PCode::Outcome::NotCommitted);
       return;
     }
     m_epochKeys.Keep(epoch->epoch, epoch->key);
     Crypto::SecureWipeObject(epoch->key);
     _serving.epoch = *epoch; // which epoch and which writer; the key is not kept with the call
-    std::vector<std::uint8_t> content;
-    if (_serving.stagedAdd)
-    {
-      AppendU64(content, static_cast<std::uint64_t>(*_serving.stagedAdd));
-    }
-    else if (_serving.stagedValue)
-    {
-      content = *_serving.stagedValue;
-    }
     const EpochKey* const key = m_epochKeys.Find(_serving.epoch.epoch);
-    auto chunk = key != nullptr ? SealContent(*key, _serving.epoch.epoch, _serving.epoch.writer, content) : std::nullopt;
-    if (!chunk)
+    if (_serving.content && key != nullptr && !_serving.stagedValue)
     {
-      Finish(_serving, failed);
+      _serving.content->SetWriter(*key, _serving.object, _serving.epoch.epoch, _serving.epoch.writer);
+      ContinueContent(_serving);
       return;
     }
-    AskFor(_serving, Neighbor::Store,
-           Encoding::WriteRuntimeToStore(Encoding::KeepChunk{.object = _serving.object, .chunk = std::move(*chunk)}), What::KeepChunk);
+    SealWhole(_serving);
     return;
   }
   case What::KeepChunk:
@@ -2105,15 +2170,23 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
     const auto kept = DoneResultsOf<Encoding::ChunkKept>(Encoding::ReadRuntimeToStoreAnswer(_record));
     if (kept == std::nullopt)
     {
-      Finish(_serving, {.outcome = _serving.hasSentWrite ? PCode::Outcome::NeedsChecking : PCode::Outcome::NotCommitted,
-                        .detail = 0,
-                        .isWorkOwed = false,
-                        .values = {}});
+      FailContent(_serving, PCode::Outcome::NotCommitted);
       return;
     }
-    CommitVersion(_serving, kept->name);
+    if (_serving.content && !_serving.stagedValue)
+    {
+      _serving.content->OnKept(kept->name, m_sealedAnew);
+      ContinueContent(_serving);
+      return;
+    }
+    CommitVersion(_serving, {{.address = kept->name, .epoch = _serving.epoch.epoch, .writer = _serving.epoch.writer}}, CONTENT_VERSION);
     return;
   }
+  case What::ReadPieceEpoch:
+  case What::ReadPiece:
+  case What::FetchPiece:
+    HandleContent(_serving, _what, _record);
+    return;
   case What::Commit:
   case What::CommitKept:
     OnCommitted(_serving, _record, _end);
@@ -2303,6 +2376,7 @@ void RuntimeCore::AbandonCallOut(Serving& _serving) noexcept
     std::erase_if(m_waiting, [id](const auto& _entry) { return _entry.second.serving == id && _entry.second.what != What::Enter; });
   _serving.waitingCount -= static_cast<std::uint32_t>(std::min<std::size_t>(erased, _serving.waitingCount));
   _serving.reading.reset();
+  _serving.wantedPiece.reset();
   _serving.isWatchReading = false;
   _serving.isWatchStale = false;
   _serving.callOut.reset();
@@ -2326,6 +2400,10 @@ void RuntimeCore::ContinueCallOut(Serving& _serving) noexcept
   else if (std::holds_alternative<ValueBinding>(binding))
   {
     ValueCall(_serving);
+  }
+  else if (std::holds_alternative<ContentBinding>(binding))
+  {
+    ContentCall(_serving);
   }
   else if (std::holds_alternative<KeeperBinding>(binding))
   {
@@ -2705,8 +2783,34 @@ void RuntimeCore::OnRemoteAnswered(Serving& _serving, std::span<const std::uint8
 
 void RuntimeCore::ReadBase(Serving& _serving) noexcept
 {
-  _serving.reading = ContentReading{};
+  ContentReading reading;
+  reading.firstChange = _serving.record.startChangeCount;
+  reading.endChange = _serving.record.startChangeCount;
+  if (!std::holds_alternative<Encoding::DecidedByOneDevice>(_serving.creation.mode))
+  {
+    reading.firstChange = 0;
+  }
+  else
+  {
+    static_cast<void>(LookFurtherBack(reading));
+  }
+  _serving.reading = std::move(reading);
   ContinueBase(_serving);
+}
+
+bool RuntimeCore::LookFurtherBack(ContentReading& _reading) noexcept
+{
+  if (_reading.firstChange == 0)
+  {
+    return false;
+  }
+  // The last change nearly always has it. Behind changes that do not count, each look takes twice as many.
+  const std::uint64_t count = std::min(_reading.firstChange, std::max<std::uint64_t>((_reading.endChange - _reading.firstChange) * 2, 1));
+  _reading.endChange = _reading.firstChange;
+  _reading.firstChange -= count;
+  _reading.nextChange = _reading.firstChange;
+  _reading.isLast = false;
+  return true;
 }
 
 void RuntimeCore::ContinueBase(Serving& _serving) noexcept
@@ -2743,7 +2847,11 @@ void RuntimeCore::ContinueBase(Serving& _serving) noexcept
            What::Chunk);
     return;
   }
-  if (!reading.isLast && reading.nextChange < _serving.record.startChangeCount)
+  if (isDecided && reading.isLast && reading.chunks.empty())
+  {
+    static_cast<void>(LookFurtherBack(reading));
+  }
+  if (!reading.isLast && reading.nextChange < reading.endChange)
   {
     AskFor(_serving, Neighbor::Store,
            Encoding::WriteRuntimeToStore(Encoding::ReadChanges{.object = _serving.object, .start = reading.nextChange}), What::Changes);

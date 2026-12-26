@@ -50,7 +50,9 @@ cut. A caller that hands over entries it did not derive that way gets held work 
    what the removed device signed that the removal had not seen is void.
 4. **An event signed with root authority is not authorized when its own past is contested.** A switch is the exception.
 5. **A switch is not voided by rule 3.** A removal of the root key that signed a switch does not void the switch: the
-   switch voids the removal, as rule 7 says of everything it had not seen.
+   switch voids the removal, as rule 7 says of everything it had not seen. Nor by rule 4 from an event of a root key
+   ([ADR-149](ADR-149-a-switch-stands-on-the-fallback-key.md)): a switch is void only with the event that committed
+   to its fallback key, or by another switch.
 6. **A suspended device may still suspend another, and a device may suspend itself.** Rule 3 says a suspension takes
    nothing from the suspended device's own key events, and a suspension is the only key event a device signs.
 7. **A lift or an acceptance of held work changes only the cuts it had seen.** A suspension or removal made while
@@ -100,6 +102,9 @@ device events, and 14 root-key events. For every log:
   it contested the identity;
 - in the order of an object the laptop decides, the entries in order form one line with one head, each by a device
   in the line of heirs, each admitted, none above its heir's start, and the same for any order of handing them over.
+- since [ADR-149](ADR-149-a-switch-stands-on-the-fallback-key.md): the last event, if it is no switch, changed the
+  standing of no switch; after a switch whose root keys are still the root keys, a key that is not one of them changed
+  nothing at all; and a switch that counts in the log of what it rests on counts, where the log holds no other switch.
 
 | Added events | Logs judged | Where |
 |---|---|---|
@@ -166,7 +171,9 @@ every device of the shared past as removed until the switch. Both sides' kept re
 which the owner removes again what is to stay removed. Identity.md rule 6 now says this, and that a removed security
 key is destroyed. Preventing the contest itself needs a third party to break the tie between two equal keys, and is
 not attempted. The fallback switch stays the only way out, which makes the fallback key more exposed to use than
-the design assumed.
+the design assumed. As first built, that way out was closed for a switch signed by a key that a replacement had
+brought in: the contest reached the switch through the replacement. [ADR-149](ADR-149-a-switch-stands-on-the-fallback-key.md)
+opens it, and has the harness's checks for it.
 
 **2. Two removals that name each other's device as heir leave nobody to decide.** While apart, key 1 removes the
 laptop with the phone as heir, and key 2 removes the phone with the laptop as heir. Each event is in order by its own

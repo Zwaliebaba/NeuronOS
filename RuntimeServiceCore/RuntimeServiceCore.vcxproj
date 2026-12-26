@@ -161,6 +161,7 @@
     <ClCompile Include="PackageDesk.cpp" />
     <ClCompile Include="PackageFacts.cpp" />
     <ClCompile Include="AppSurvey.cpp" />
+    <ClCompile Include="AppContent.cpp" />
     <ClCompile Include="AppValue.cpp" />
     <ClCompile Include="AppVersions.cpp" />
     <ClCompile Include="AppView.cpp" />
@@ -169,6 +170,7 @@
     <ClCompile Include="BlobSeal.cpp" />
     <ClCompile Include="CallBook.cpp" />
     <ClCompile Include="ContentSeal.cpp" />
+    <ClCompile Include="LargeContent.cpp" />
     <ClCompile Include="DeviceAdding.cpp" />
     <ClCompile Include="MachineDesk.cpp" />
     <ClCompile Include="ObjectReader.cpp" />
@@ -200,6 +202,7 @@
     <ClInclude Include="CallBook.h" />
     <ClInclude Include="CallParts.h" />
     <ClInclude Include="ContentSeal.h" />
+    <ClInclude Include="LargeContent.h" />
     <ClInclude Include="DeviceAdding.h" />
     <ClInclude Include="MachineDesk.h" />
     <ClInclude Include="ObjectReader.h" />
