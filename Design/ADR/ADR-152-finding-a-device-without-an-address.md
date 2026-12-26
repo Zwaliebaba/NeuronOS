@@ -206,7 +206,7 @@ Whoever runs it is answerable for a service on the internet that strangers use:
   parties of a place, are what keep it from being used to flood somebody or to carry other people's data.
 - **It has to be there.** New users can't add a device across two networks when it is down.
 
-**Proposed, and the owner's to decide (D24):** the design carries a default list, and it stays empty until real use
+**Decided by the owner on 2026-12-26 (D24), as proposed: nobody runs one yet, and the owner does later.** the design carries a default list, and it stays empty until real use
 comes near, which is also when the cryptography has been reviewed (H4). Until then the only meeting point is the
 owner's own, on a test network, with fixture keys.
 
