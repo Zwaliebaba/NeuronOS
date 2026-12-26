@@ -79,10 +79,15 @@ device signs. At a start the store's events all pass for ones that counted: the 
   it (of a removal its signer, of a suspension the key that added the device that suspended), with a flag for more.
   A mark has one size whatever was signed and however often, a room holds 4,096 of them, and they leave most of the
   room to events. A room that is full of marks holds every device in it. The mark is written whether the addition is
-  kept or still in the log, it is stored with the shelf and so outlives a start, and it goes when its device comes
-  back.
-- **A mark holds, whoever signed what it stands for.** A device with a mark does not come back unless the person
-  names it. See "The person names the root keys that were not theirs" for why the key behind it decides nothing.
+  kept or still in the log, and it is stored with the shelf and so outlives a start.
+- **A mark holds, whoever signed what it stands for, and wherever the device's addition is.** A device with a mark
+  is no part of the past that a switch names, whether its addition is kept or still in the log, unless the person
+  names it. So a stolen machine whose suspension a forged removal of the suspending device made void does not stay a
+  device of yours through the switch. See "The person names the root keys that were not theirs" for why the key
+  behind a mark decides nothing.
+- **Only the person lifts a mark.** It goes when a switch that counts names the device, which nobody makes without
+  the fallback key and which this log writes only when told to bring the device back, or when what it stands for
+  counts again. An addition that comes back into the log by any other event keeps its mark.
 - **Each record of a room is checked against the room's key when a start reads it.** A mark is not signed: see
   Limits.
 - **A key that only a kept event names has a room too**, if that event is a replacement and lies in the room of a key
@@ -241,6 +246,16 @@ small records that were kept with the owner's devices.
   replacement brought in stands, but a device takes it only with that replacement, which it holds, keeps, or is
   handed. Whoever holds the signing key can fill its room until the replacement makes way. A device that then
   receives the switch from another device of yours gets the replacement with it. A device that has neither waits.
+  The same end is reached by sixteen replacements of that key's that were kept before the owner's: only sixteen
+  keys that kept events name have a room, and the owner's replaced-in key is then no key that this device knows.
+- **Between the forgery and the switch a mark holds nothing.** A device whose suspension was made void is a device
+  of yours in the log until the switch is made. That is the rules' answer and the same on `main`.
+- **A mark is this device's own knowledge.** A device that never held the hold, or held it and never saw it count,
+  has no mark, and a switch prepared there names the device.
+- **A device that was removed long ago loses its past work with a mark**, unless the person brings it back: its
+  addition is then void, and with it what it signed before the cut. Where the removal itself is still kept, bringing
+  the device back names both, and it is removed as it was; where it is not, the device is live. The page that asks
+  the person, which is not built, has to tell the two apart.
 - **ADR-149's rule is not on `main` yet.** This record is built against it. Until it is, three tests in
   `Tests/BrokerCoreTests/SwitchTests.cpp` whose names begin with `Review` fail without it, and neither they nor
   this paragraph are pushed.
