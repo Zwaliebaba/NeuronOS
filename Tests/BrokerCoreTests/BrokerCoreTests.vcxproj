@@ -80,6 +80,9 @@
       <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
       <FloatingPointModel>Precise</FloatingPointModel>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <!-- A test that puts whole brokers together takes in most of BrokerCore. Its object file is near the number of
+           sections that a plain one holds, or past it with the sanitizer (C1128), however short the test is. -->
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
       <PreprocessorDefinitions>_WINDOWS;_USRDLL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;$(SolutionDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
@@ -155,11 +158,7 @@
     <ClCompile Include="KeyLogTests.cpp" />
     <ClCompile Include="BackupLocksTests.cpp" />
     <ClCompile Include="ComingBackTests.cpp" />
-    <!-- With the sanitizer this file has more sections than a plain object file holds (C1128), as WorkspaceHost.cpp of
-         RuntimeServiceCore has. Split it when no open pull request changes it, and take the option away. -->
-    <ClCompile Include="BackupTests.cpp">
-      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
-    </ClCompile>
+    <ClCompile Include="BackupTests.cpp" />
     <ClCompile Include="NodeHostTests.cpp" />
     <ClCompile Include="NodeServingTests.cpp" />
     <ClCompile Include="OutsideTests.cpp" />

@@ -47,7 +47,8 @@ fuzz targets and `BackupTests.cpp` under AddressSanitizer (C1128, too many secti
 ARM64 and in plain Debug (C4702, unreachable code). `Fuzz` and ARM64 take six minutes each to build and `Asan` 8 to 15,
 which is less than the tests beside them take.
 
-The two files with too many sections are compiled with `/bigobj`, in every configuration, until they are split.
+`BrokerCoreTests` and `WorkspaceHost.cpp` are compiled with `/bigobj` for it, in every configuration. `WorkspaceHost.cpp` is
+still to be split.
 
 ## What it showed
 
