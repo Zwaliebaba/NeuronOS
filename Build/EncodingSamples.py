@@ -183,6 +183,9 @@ def changes():
     "CreateCounter": head + first + listed([]) + u8(0) + u8(0) + u8(1) + u8(1) + u32(1) + u8(0) + u8(0),
     "CreateActiveObject": head + later + POSITION + u8(0) + u8(0) + u8(1) + u8(2) + name(0x11) + u32(2) + optional(name(0x62))
                           + optional(name(0x6C) + name(0x63) + name(0x64)),
+    # Mode 4: decided by one device, and each version is the whole value (ADR-130).
+    "CreateWholeValue": head + later + POSITION + u8(0) + u8(0) + u8(1) + u8(4) + name(0x11) + u32(2) + optional(name(0x62))
+                        + optional(name(0x6C) + name(0x63) + name(0x64)),
     "CreateSingleWriter": head + later + POSITION + u8(0) + u8(0) + u8(1) + u8(3) + name(0x11) + u32(3) + optional(name(0x62))
                           + u8(0),
     "Write": head + later + POSITION + optional(name(0x65) + optional(name(0x66))) + optional(name(0x67)) + u8(2) + name(0x68)
@@ -310,7 +313,7 @@ def task_records():
 def store_records():
   """What the object store appends (ADR-054): a piece of an item, a commit with each kind of entry that
   goes with others, a drop, which goes alone, and the entries of a store that is written anew (ADR-114) and of
-  forgetting intents (ADR-115), which go alone as well."""
+  forgetting intents (ADR-115), which go alone as well, and the store's count of days (ADR-130)."""
   write = changes()["Write"]
   signatures = signature_record(hash_of(KIND_CHANGE, write))
   caller = u8(3) + name(0x92)
@@ -333,6 +336,7 @@ def store_records():
     "CommitOfKeptSignatures": VERSION + u8(2) + listed([u8(13) + listed([name(0x44), name(0x45)])]),
     "CommitOfForgottenIntents":
       VERSION + u8(2) + listed([u8(14) + u64(START // 1_000_000_000) + listed([name(0x72), name(0x73)]) + listed([name(0x77)])]),
+    "CommitOfADayCount": VERSION + u8(2) + listed([u8(15) + u64(41) + u64(3 * HOUR) + u64(START) + u64(START + HOUR)]),
   }
 
 

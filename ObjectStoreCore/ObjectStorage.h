@@ -15,6 +15,7 @@
 #include "Crypto/Hash256.h"
 #include "Encoding/StoreRecord.h"
 #include "ObjectStoreCore/CommitJudge.h"
+#include "ObjectStoreCore/DayCount.h"
 #include "ObjectStoreCore/IndexRecords.h"
 #include "ObjectStoreCore/ItemReading.h"
 #include "ObjectStoreCore/StoreIndex.h"
@@ -90,7 +91,8 @@ class ObjectStorage
 {
 public:
   /// The port outlives this.
-  explicit ObjectStorage(Platform::Port& _port, std::uint64_t _heldBytesMax = HELD_BYTES_MAX, const RewriteRule& _rule = {}) noexcept;
+  explicit ObjectStorage(Platform::Port& _port, std::uint64_t _heldBytesMax = HELD_BYTES_MAX, const RewriteRule& _rule = {},
+                         const DayCountRule& _days = {}) noexcept;
   ~ObjectStorage();
 
   ObjectStorage(const ObjectStorage&) = delete;
@@ -134,6 +136,14 @@ public:
   [[nodiscard]] bool IsRewriting() const noexcept;
   /// How often the store became a new one while this process had it. Whenever it does, every item is in another place:
   /// a reading that was begun is of no use, and nothing of the new store has been read back.
+  /// Counts the time that has passed, by the port's clocks as they are now, and keeps the count when that is due (ADR-130).
+  /// Nothing is kept while nothing is taken; it is kept the next time.
+  void CountDays(std::uint64_t _steadyNanoseconds, std::int64_t _wallNanoseconds) noexcept;
+  /// The days counted so far. None before the first call above.
+  [[nodiscard]] std::uint64_t Days() const noexcept;
+  /// When the count is next to be kept, on the steady clock.
+  [[nodiscard]] std::uint64_t DaysWakeNanoseconds() const noexcept;
+
   [[nodiscard]] std::uint64_t RewriteCount() const noexcept;
 
   // ── Grants that open ──
@@ -337,6 +347,10 @@ private:
   Rewriting m_rewriting = Rewriting::No;
   std::unique_ptr<Copy> m_copy;
   std::uint64_t m_rewriteCount = 0;
+
+  // The days this store counts (ADR-130), from the first turn after it opened.
+  DayCountRule m_daysRule;
+  std::optional<DayCount> m_days;
   std::optional<RewriteReport> m_report;
   RewriteReport::Outcome m_givenUpFor = RewriteReport::Outcome::Done;
   bool m_isSpareFree = true;
