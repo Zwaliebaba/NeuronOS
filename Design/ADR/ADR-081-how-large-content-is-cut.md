@@ -68,11 +68,12 @@ A manifest has room for 65,536 chunks, so a blob is at most about 80 GB.
 
 ## What this leaves open
 
-- **No app can write a blob yet.** A value is at most 512 KiB, and no interface hands one over in parts. `BlobSealer` takes
-  content as it comes and holds one piece, for whoever builds that interface.
 - **A new epoch or another writer seals every piece again.** The cuts stay, but a chunk's name changes with its
   key, so the first edit after a device was removed sends the whole blob. The design lets a version name chunks of earlier
   epochs and other writers. The broker refuses that today, since it can't tell which chunks an earlier version named.
+
+How an app writes such content was open here too. It is settled in [ADR-126](ADR-126-large-content-from-an-app.md) and
+[ADR-127](ADR-127-an-edit-names-what-it-did-not-touch.md).
 
 ## How it was tested
 
@@ -80,7 +81,7 @@ On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer. MSVC runs
 
 - `Tests/CryptoTests/ContentCutTests.cpp` holds the secret and the cuts against a Python program written from this record,
   with the real bounds and with small ones.
-- `Tests/RuntimeServiceCoreTests/BlobSealTests.cpp`: a blob comes back however it was handed over, ten bytes put in the middle of
+- `Tests/RuntimeServiceCoreTests/LargeContentTests.cpp`, which was `BlobSealTests.cpp`: a blob comes back however it was handed over, ten bytes put in the middle of
   sixty pieces' worth make at most four new chunks, and a piece in another's place, another key's or a layout that does not
   add up is refused. The bounds are 256 times smaller, since the real ones take minutes under the sanitizers.
 - 768 MiB of made content with the real bounds, once, by hand: 618 pieces, 1,273 KiB on average, 16 of them at the
