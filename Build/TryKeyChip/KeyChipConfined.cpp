@@ -1,5 +1,5 @@
 // Tries whether a program confined as NeuronCore's services are (ADR-025) reaches the TPM through Windows's key store, and
-// if not, what stops it. Run by TryKeyChip.py: KeyChipConfined <tpm|software>. It starts itself again in twelve ways, from
+// if not, what stops it. Run by TryKeyChip.py: KeyChipConfined <tpm|software>. It starts itself again in eight ways, from
 // not confined at all to confined as `Chip` would be (ADR-146, with the second fence of ADR-147), and each start says what
 // it reached and what Windows refused. A trial for the owner's PC, no part of the product. It ends with 0 if a start in an
 // AppContainer reached the keys.
@@ -304,8 +304,35 @@ void SayWhatIsRefused()
     CloseHandle(written);
 }
 
+/// What a program that was broken into could do beside its job: use the account's software keys, and write to the one
+/// registry key of the whole machine that every AppContainer may write to (ADR-147). The key is opened for writing and
+/// nothing is written.
+void SayWhatElseItReaches(const std::wstring& _softwareName)
+{
+  if (!_softwareName.empty())
+  {
+    NCRYPT_PROV_HANDLE software = 0;
+    NCRYPT_KEY_HANDLE key = 0;
+    SECURITY_STATUS status = NCryptOpenStorageProvider(&software, MS_KEY_STORAGE_PROVIDER, 0);
+    if (status == ERROR_SUCCESS)
+      status = NCryptOpenKey(software, &key, _softwareName.c_str(), 0, NCRYPT_SILENT_FLAG);
+    Say(std::string("  for information: a software key of the account's, made outside, ") +
+        (status == ERROR_SUCCESS ? "CAN be opened" : "can't be opened (" + Hex(static_cast<unsigned long>(status)) + ")"));
+    if (key != 0)
+      NCryptFreeObject(key);
+    if (software != 0)
+      NCryptFreeObject(software);
+  }
+  HKEY open = nullptr;
+  const LSTATUS opened = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\PlayReady\\Troubleshooter", 0, KEY_SET_VALUE, &open);
+  Say(std::string("  for information: the registry key that every AppContainer may write to ") +
+      (opened == ERROR_SUCCESS ? "IS OPEN for writing here" : "is closed for writing here (Windows error " + std::to_string(opened) + ")"));
+  if (open != nullptr)
+    RegCloseKey(open);
+}
+
 /// What the confined program does. True if all that the broker needs works.
-bool TryKeys(const wchar_t* _provider, const std::wstring& _ownName, const std::wstring& _outerName)
+bool TryKeys(const wchar_t* _provider, const std::wstring& _ownName, const std::wstring& _outerName, bool _isTpm)
 {
   NCRYPT_PROV_HANDLE provider = 0;
   // First, before anything else is loaded, so that this is the answer a service would get.
@@ -339,7 +366,20 @@ bool TryKeys(const wchar_t* _provider, const std::wstring& _ownName, const std::
       (outerStatus == ERROR_SUCCESS ? "CAN be opened" : "can't be opened (" + Hex(static_cast<unsigned long>(outerStatus)) + ")"));
   if (outer != 0)
     NCryptFreeObject(outer);
+  // What else of the account's this program reaches from here. Keys are counted and never opened or named.
+  DWORD seenCount = 0;
+  NCryptKeyName* seen = nullptr;
+  PVOID state = nullptr;
+  while (seenCount < 1000 && NCryptEnumKeys(provider, nullptr, &seen, &state, 0) == ERROR_SUCCESS)
+  {
+    ++seenCount;
+    NCryptFreeBuffer(seen);
+  }
+  if (state != nullptr)
+    NCryptFreeBuffer(state);
+  Say("  for information: it sees " + std::to_string(seenCount) + " keys in this key store");
   NCryptFreeObject(provider);
+  SayWhatElseItReaches(_isTpm ? _outerName : std::wstring());
   return isGood;
 }
 
@@ -523,7 +563,8 @@ enum class Token
 {
   AsItIs,
   Lowered,
-  Fenced
+  Fenced,
+  FencedWithSignedIn // the second fence with a fourth name, Authenticated Users, which the TPM's device admits
 };
 
 enum class Container
@@ -574,8 +615,14 @@ HANDLE MakeToken(Token _kind)
   const std::vector<std::uint8_t> user = Told(own, TokenUser);
   const std::vector<std::uint8_t> groups = Told(own, TokenGroups);
   std::vector<SID_AND_ATTRIBUTES> writers;
-  if (_kind == Token::Fenced && !user.empty() && !groups.empty())
+  std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> signedIn{};
+  auto signedInBytes = static_cast<DWORD>(signedIn.size());
+  const bool isFenced = _kind == Token::Fenced || _kind == Token::FencedWithSignedIn;
+  if (isFenced && !user.empty() && !groups.empty() &&
+      CreateWellKnownSid(WinAuthenticatedUserSid, nullptr, signedIn.data(), &signedInBytes) != FALSE)
   {
+    if (_kind == Token::FencedWithSignedIn)
+      writers.push_back({signedIn.data(), 0});
     writers.push_back({reinterpret_cast<const TOKEN_USER*>(user.data())->User.Sid, 0});
     writers.push_back({everyone.data(), 0});
     const auto* const held = reinterpret_cast<const TOKEN_GROUPS*>(groups.data());
@@ -587,8 +634,8 @@ HANDLE MakeToken(Token _kind)
   }
   SID_AND_ATTRIBUTES denied{administrators.data(), 0};
   HANDLE made = nullptr;
-  const bool isMade = (_kind != Token::Fenced || writers.size() == 3) &&
-                      CreateRestrictedToken(own, DISABLE_MAX_PRIVILEGE | LUA_TOKEN | (_kind == Token::Fenced ? WRITE_RESTRICTED : 0), 1, &denied,
+  const bool isMade = (!isFenced || writers.size() == (_kind == Token::Fenced ? 3u : 4u)) &&
+                      CreateRestrictedToken(own, DISABLE_MAX_PRIVILEGE | LUA_TOKEN | (isFenced ? WRITE_RESTRICTED : 0), 1, &denied,
                                             0, nullptr, static_cast<DWORD>(writers.size()), writers.empty() ? nullptr : writers.data(),
                                             &made) != FALSE;
   CloseHandle(own);
@@ -732,40 +779,39 @@ int Trial(const std::wstring& _kind, const wchar_t* _provider)
   bool hasOuter = false;
   if (NCryptOpenStorageProvider(&provider, _provider, 0) == ERROR_SUCCESS)
     hasOuter = Make(provider, BCRYPT_ECDH_P256_ALGORITHM, outerName) == ERROR_SUCCESS;
+  NCRYPT_PROV_HANDLE software = 0;
+  bool hasSoftwareOuter = false;
+  if (_kind == L"tpm" && NCryptOpenStorageProvider(&software, MS_KEY_STORAGE_PROVIDER, 0) == ERROR_SUCCESS)
+    hasSoftwareOuter = Make(software, BCRYPT_ECDH_P256_ALGORITHM, outerName) == ERROR_SUCCESS;
 
   std::vector<std::vector<std::uint8_t>> deviceCapabilities;
   if (_kind == L"tpm")
     deviceCapabilities = SayWhoReachesTheTpm();
   const std::vector<const wchar_t*> none;
   const std::vector<const wchar_t*> two = {L"lpacCryptoServices", L"registryRead"};
-  // Measured on the owner's x64 PC with version 3: the TPM's key store needs what windows are made of (PCPKsp.dll names
-  // SHELL32.dll), and Windows's service for the TPM refused a less privileged AppContainer, and a process outside one that had
-  // the token of a confined service and had given up all else. An ordinary AppContainer with this program's own token reached
-  // the keys. So these ways take that one apart: which of the token, the second fence and the other limits it still bears.
+  // Measured on the owner's x64 PC with versions 3 and 4: the TPM's key store needs what windows are made of (PCPKsp.dll names
+  // SHELL32.dll). The TPM's device admits Authenticated Users, every AppContainer and one capability (S-1-15-3-9, shared user
+  // certificates). So the second fence shuts it, as it holds writing to the account, the logon and Everyone, and a less
+  // privileged AppContainer reaches it only with that capability, which also opened a key made outside the container. These
+  // ways try the fence with Authenticated Users as a fourth name, and what each way that works reaches beside the TPM.
   // From the least confined to the most, as the last that works is the one to go on with.
   const std::vector<Way> ways = {
     {"1, not confined, to compare", Container::None, none, Profile::Open, false, Token::AsItIs, false},
-    {"2, not confined, with the token of a confined service (the second fence) and nothing else", Container::None, none, Profile::Open,
-     false, Token::Fenced, false},
-    {"3, not confined, with the token of SecurityKey, and it may start no process, make no code and load no library from elsewhere",
-     Container::None, none, Profile::Open, false, Token::Lowered, true},
-    {"4, in an ordinary AppContainer, profile open, this program's own token", Container::Ordinary, none, Profile::Open, false,
-     Token::AsItIs, false},
-    {"5, the same with the token of SecurityKey", Container::Ordinary, none, Profile::Open, false, Token::Lowered, false},
-    {"6, the same with the token of a confined service (the second fence)", Container::Ordinary, none, Profile::Open, false,
-     Token::Fenced, false},
-    {"7, ordinary AppContainer, only the profile's folder open, the token of SecurityKey, all other limits", Container::Ordinary, none,
-     Profile::FolderOpen, false, Token::Lowered, true},
-    {"8, ordinary AppContainer, only the profile's folder open, the second fence, all other limits", Container::Ordinary, none,
-     Profile::FolderOpen, false, Token::Fenced, true},
-    {"9, way 8 in a less privileged AppContainer with two capabilities", Container::LessPrivileged, two, Profile::FolderOpen, false,
-     Token::Fenced, true},
-    {"10, way 9 with the token of SecurityKey and each capability that the list of the TPM's device names", Container::LessPrivileged,
-     two, Profile::FolderOpen, false, Token::Lowered, true, true},
-    {"11, way 9 with each capability that the list of the TPM's device names", Container::LessPrivileged, two, Profile::FolderOpen,
-     false, Token::Fenced, true, true},
-    {"12, as Chip is meant in ADR-146: way 9 without what windows are made of", Container::LessPrivileged, two, Profile::FolderOpen,
-     true, Token::Fenced, false},
+    {"2, not confined, the second fence with a fourth name, and nothing else", Container::None, none, Profile::Open, false,
+     Token::FencedWithSignedIn, false},
+    {"3, ordinary AppContainer, only the profile's folder open, the token of SecurityKey, all other limits (way 7 of version 4)",
+     Container::Ordinary, none, Profile::FolderOpen, false, Token::Lowered, true},
+    {"4, way 3 with the second fence with a fourth name", Container::Ordinary, none, Profile::FolderOpen, false,
+     Token::FencedWithSignedIn, true},
+    {"5, less privileged AppContainer, two capabilities and the one that the TPM's device names, the token of SecurityKey, all other "
+     "limits (way 10 of version 4)",
+     Container::LessPrivileged, two, Profile::FolderOpen, false, Token::Lowered, true, true},
+    {"6, way 5 with no capability but the one that the TPM's device names", Container::LessPrivileged, none, Profile::FolderOpen, false,
+     Token::Lowered, true, true},
+    {"7, way 6 with the second fence with a fourth name", Container::LessPrivileged, none, Profile::FolderOpen, false,
+     Token::FencedWithSignedIn, true, true},
+    {"8, way 5 with the second fence with a fourth name", Container::LessPrivileged, two, Profile::FolderOpen, false,
+     Token::FencedWithSignedIn, true, true},
   };
   const Way* enough = nullptr;
   std::string reached;
@@ -818,6 +864,14 @@ int Trial(const std::wstring& _kind, const wchar_t* _provider)
     if (NCryptOpenKey(provider, &outer, outerName.c_str(), 0, NCRYPT_SILENT_FLAG) != ERROR_SUCCESS || DeleteOpened(outer) != ERROR_SUCCESS)
       Say("the trial's outer key could not be deleted");
   }
+  if (hasSoftwareOuter)
+  {
+    NCRYPT_KEY_HANDLE outer = 0;
+    if (NCryptOpenKey(software, &outer, outerName.c_str(), 0, NCRYPT_SILENT_FLAG) != ERROR_SUCCESS || DeleteOpened(outer) != ERROR_SUCCESS)
+      Say("the trial's outer software key could not be deleted: python TryKeyChip.py --clean --rehearse deletes it");
+  }
+  if (software != 0)
+    NCryptFreeObject(software);
   if (provider != 0)
     NCryptFreeObject(provider);
   FreeSid(container);
@@ -838,7 +892,7 @@ int wmain(int _argumentCount, wchar_t** _arguments)
     return 2;
   const wchar_t* const provider = kind == L"tpm" ? MS_PLATFORM_CRYPTO_PROVIDER : MS_KEY_STORAGE_PROVIDER;
   if (isChild && arguments[1] == L"child")
-    return TryKeys(provider, arguments[3], arguments[4]) ? 0 : 1;
+    return TryKeys(provider, arguments[3], arguments[4], kind == L"tpm") ? 0 : 1;
   if (isChild && arguments[1] == L"drop")
   {
     NCRYPT_PROV_HANDLE opened = 0;

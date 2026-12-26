@@ -26,7 +26,7 @@ What it answers (ADR-105, and "What it rests on" in ADR-144):
 5. Is a key of the TPM kept as a file, so that a copy put back after the key was deleted works again? This is tried
    with a test key's own file.
 6. Does a program confined as NeuronCore's broker is reach the TPM, and if not, what does Windows refuse it?
-   KeyChipConfined-*.exe beside this file does that, in twelve ways from not confined to confined as `Chip` is meant.
+   KeyChipConfined-*.exe beside this file does that, in eight ways from not confined to confined as `Chip` is meant.
 
 The curve arithmetic below is only here to check the TPM's answers against a second source. It is not constant-time
 and must never be used for a real key.
@@ -871,7 +871,7 @@ def main():
     if sys.platform != "win32":
         sys.exit("This runs on Windows only.")
     report = Report()
-    report.say(f"TryKeyChip 4, Windows {platform.version()}, {machine()}, Python {platform.python_version()}")
+    report.say(f"TryKeyChip 5, Windows {platform.version()}, {machine()}, Python {platform.python_version()}")
     if arguments.look:
         say_account(report)
         look_for_lockout_authorization(report)
