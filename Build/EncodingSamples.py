@@ -54,7 +54,6 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "EffectOrder", "ExportDecision", "ExportPermit", "EffectApproval", "JournalEntry", "SpendingTotal", "JournalStart",
            "ToldLocks", "SecurityKeyAsk", "SecurityKeyAnswer",
            "OutsideQuestion", "OutsideStatement", "RunTerms", "OutsideRequest", "OutsideResult", "TaskRegions",
-
            "RootKeyRequest", "RootKeyResult", "RootKeyBook"]
 
 
