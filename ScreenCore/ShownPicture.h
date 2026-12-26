@@ -69,9 +69,10 @@ class ShownPicture
 {
 public:
   /// Nothing when a list of NeuronCore's own breaks a rule. An app's that does is left out. The fonts outlive the
-  /// picture, and the window has at least one pixel.
+  /// picture, and the window has at least one pixel. With `_isAppKeptAway` the app's list is not read at all, and the
+  /// picture is as if no app were open: that is for while this process holds a fallback key (ADR-158).
   [[nodiscard]] static std::optional<ShownPicture> Make(const Encoding::ShowPicture& _picture, const Drawing::FontSet& _fonts,
-                                                        const WindowSize& _window) noexcept;
+                                                        const WindowSize& _window, bool _isAppKeptAway = false) noexcept;
   /// What is there to see before the runtime has said anything.
   [[nodiscard]] static std::optional<ShownPicture> MakeWaiting(const Drawing::FontSet& _fonts, const WindowSize& _window) noexcept;
   /// The page of a sitting with the fallback key, and nothing of what the runtime showed. `_number` is that of the last

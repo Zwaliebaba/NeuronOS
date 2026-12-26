@@ -244,6 +244,16 @@ struct Fixture
     }
     return words;
   }
+  /// Whether anything of an app's list is before the person.
+  bool HasAppItems()
+  {
+    if (program == nullptr || program->OnScreen() == nullptr)
+    {
+      return false;
+    }
+    const auto items = program->OnScreen()->Describe();
+    return std::ranges::any_of(items, [](const ScreenCore::DescribedItem& _item) { return _item.layer == Encoding::ScreenLayer::App; });
+  }
   /// The next thing that the screen said beside input, which it runs for until it is there.
   template <typename Said> Said Next()
   {
@@ -496,8 +506,12 @@ public:
     Assert::IsTrue(fixture.program->OnScreen() != nullptr && fixture.program->OnScreen()->IsSitting());
     Assert::IsTrue(fixture.Words().contains("Type your fallback key"));
     Assert::AreNotEqual(WORKSPACE_COLOR.value, fixture.PixelAt(300, 300));
-    // A picture that the runtime shows meanwhile does not take the page away.
-    static_cast<void>(fixture.Show(Picture(2)));
+    // A picture that the runtime shows meanwhile does not take the page away. It is not read either: one that breaks a
+    // rule is taken, where it is refused at any other time.
+    Encoding::ShowPicture broken = Picture(2);
+    broken.workspace = {1};
+    Assert::IsTrue(fixture.Show(broken).outcome == PCode::Outcome::Done);
+    Assert::IsTrue(fixture.Show(PictureWithApp(3, GreedyAppList())).outcome == PCode::Outcome::Done);
     fixture.Run();
     Assert::IsTrue(fixture.program->OnScreen()->IsSitting());
 
@@ -516,7 +530,13 @@ public:
     // While the key is only held, the window is the runtime's again, with its newest picture.
     fixture.Run();
     Assert::IsFalse(fixture.program->OnScreen()->IsSitting());
-    Assert::AreEqual(std::uint64_t{2}, fixture.program->OnScreen()->Number());
+    Assert::AreEqual(std::uint64_t{3}, fixture.program->OnScreen()->Number());
+    // But not with the app's list: what a stranger made is not read while a key is held here.
+    Assert::IsFalse(fixture.HasAppItems());
+    const auto held = fixture.Show(PictureWithApp(4, GreedyAppList()));
+    Assert::IsTrue(held.results && !std::get<Encoding::PictureShown>(*held.results).isAppLeftOut, L"the app was blamed for it");
+    fixture.Run();
+    Assert::IsFalse(fixture.HasAppItems());
 
     // The next key is shown, written down, and typed back.
     static_cast<void>(fixture.Ask(Encoding::AskNextFallbackKey{}));
@@ -563,7 +583,7 @@ public:
     static_cast<void>(fixture.Ask(Encoding::ForgetFallbackKey{}));
     fixture.Run();
     Assert::IsFalse(fixture.program->OnScreen()->IsSitting());
-    Assert::AreEqual(WORKSPACE_COLOR.value, fixture.PixelAt(300, 300));
+    Assert::IsTrue(fixture.HasAppItems(), L"the app did not come back when nothing was held any more");
     fixture.Type("x");
     Assert::AreEqual(std::size_t{1}, fixture.Heard<Encoding::TextTyped>().size());
   }

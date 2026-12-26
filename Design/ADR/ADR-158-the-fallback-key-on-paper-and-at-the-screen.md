@@ -53,6 +53,12 @@ have the person type 96 signs again. What it does not give is in the limits.
 `Screen` shows what the runtime sends, so the person reads the switch they are about to sign. What is typed then goes
 to the runtime as always, and the key takes no typing until `Screen` shows its own page again.
 
+**6b. While `Screen` holds a key, it reads no app's list.** `Screen` is the process that reads what strangers made
+([ADR-123](ADR-123-who-holds-the-window.md)), and one fault in that reader would hand an open app the key. So from the
+first line typed until nothing is held, an app's frame stays empty, and the app is not told that it broke a rule. While
+the sitting's own page is up, `Screen` reads no list at all, the runtime's neither: it keeps the newest picture as it
+came and makes it when the page goes.
+
 **7. What is spent is what the log says.** A sitting that stops before the signature leaves the old paper as it was, and
 the page says to destroy the new one. A switch that was signed and not taken does too. Once the switch counts, the page
 says to destroy the old paper: with a security key that was a root key before, it could still sign a rival switch
@@ -89,15 +95,24 @@ next key written and typed back, through runtime, broker and screen (`Tests/Syst
 
 ## Limits
 
-- **A runtime that was taken over can have `Screen` ask for the key at any time.** `Screen` can't know whether a person
-  began a switch. Its page says what the key is for, and no more. A key typed then still signs only what `Screen` is
-  handed, and that counts only with a root security key and its PIN.
+- **A runtime that was taken over can read the key as it is typed.** It can have `Screen` ask for the key at any time,
+  and it needs not even that: it raises the same band and edge for its own questions, and all that is typed outside a
+  sitting goes to it. So it can draw a page that looks like the sitting's, word for word. Typing in `Screen` keeps the
+  key from an honest runtime's memory and from apps, not from a runtime that lies, and nothing on the screen lets the
+  person tell the two pages apart. The sentence on the page that no other part of NeuronCore sees the key is true of
+  the real page only. With the key such a runtime still needs a root security key and its PIN, and a stolen root key is
+  the very case that a switch is for. Closing this takes something that only `Screen` can draw and no picture of the
+  runtime can reach, which is not decided.
+- **A held key has no end of its own.** After the eight lines it stays in `Screen` until it signs, the runtime gives it
+  up, the person stops the switch, or the runtime goes away. Who sits down at a PC that was left so can sign one switch
+  with it, and needs a root security key and its PIN for that.
 - **`Screen` signs a name that it can't read.** It is handed the hash of the switch, not the switch. What the person
   approved is shown by the runtime, as for every approval ([ADR-123](ADR-123-who-holds-the-window.md)).
 - **A switch that changed after the fallback key signed needs the key typed again.** The kept signature is for one name.
   The broker does not check the root keys' signatures before the fallback key is asked.
-- **The next key lies in `Screen`'s memory as text and as a picture while it is shown**, in strings and a bitmap that
-  are not wiped. The key's bytes themselves are held in memory that is wiped (`Crypto::SecretBytes`).
+- **What is shown and typed lies in `Screen`'s memory unwiped**: the next key as text and as a picture while it is
+  shown, and each line of the old key while it is typed, in strings, draw commands, glyphs and a bitmap, and in what
+  Windows queued of the keys. The key's bytes themselves are held in memory that is wiped (`Crypto::SecretBytes`).
 - **`Screen` does not answer while it makes a key or signs**: about a second each, and many in a build for debugging.
   The page says *Working* first.
 - **Not tried on Windows.** The checks ran on Linux with keys from the fixtures. Typing through the real window,

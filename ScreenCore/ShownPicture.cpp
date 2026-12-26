@@ -410,7 +410,7 @@ std::optional<ShownPicture> ShownPicture::MakeSitting(const ShownSitting& _sitti
 }
 
 std::optional<ShownPicture> ShownPicture::Make(const Encoding::ShowPicture& _picture, const Drawing::FontSet& _fonts,
-                                               const WindowSize& _window) noexcept
+                                               const WindowSize& _window, bool _isAppKeptAway) noexcept
 {
   ShownPicture shown;
   shown.m_window = _window;
@@ -426,7 +426,7 @@ std::optional<ShownPicture> ShownPicture::Make(const Encoding::ShowPicture& _pic
     return std::nullopt;
   }
   BandWords words{.runs = {Run("Neuron OS", BAND_TEXT, 700), Run("  Your workspace", BAND_QUIET)}};
-  if (_picture.app)
+  if (_picture.app && !_isAppKeptAway)
   {
     const auto items = shown.m_workspace->Items();
     const auto frame = std::ranges::find(items, _picture.app->frameItem,

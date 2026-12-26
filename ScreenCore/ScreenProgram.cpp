@@ -346,8 +346,15 @@ void ScreenProgram::Compose() noexcept
     m_next.reset();
     return;
   }
+  // What strangers made is not read while a key is held here: an app's list waits until nothing is.
   auto made = m_sitting.IsUp() ? ShownPicture::MakeSitting(m_sitting.Shown(), m_asked ? m_asked->number : 0, m_fonts, m_size)
-                               : (m_asked ? ShownPicture::Make(*m_asked, m_fonts, m_size) : ShownPicture::MakeWaiting(m_fonts, m_size));
+                               : (m_asked ? ShownPicture::Make(*m_asked, m_fonts, m_size, m_sitting.HoldsAnything())
+                                          : ShownPicture::MakeWaiting(m_fonts, m_size));
+  if (!made && !m_sitting.IsUp())
+  {
+    // A picture that was taken unread while the sitting's page was up, and breaks a rule.
+    made = ShownPicture::MakeWaiting(m_fonts, m_size);
+  }
   if (made)
   {
     m_next = std::move(made);
@@ -501,16 +508,29 @@ bool ScreenProgram::Take(Ipc::ChannelLink& _runtime, const Ipc::CallArrived& _ar
     return false;
   }
   const bool hasSize = m_size.widthPixels > 0 && m_size.heightPixels > 0;
-  auto made = ShownPicture::Make(*picture, m_fonts, hasSize ? m_size : USUAL_WINDOW);
+  if (m_sitting.IsUp())
+  {
+    // The sitting's page stays, and while a person types a key here no list is read, the runtime's neither. The record
+    // is kept and made into a picture when the page goes.
+    m_asked = std::move(*picture);
+    auto taken = Encoding::WriteRuntimeToScreenAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::PictureShown{}});
+    if (!taken || !_runtime.Calls().Answer(_arrived.call, std::move(*taken)))
+    {
+      [[maybe_unused]] const auto refused = _runtime.Calls().Refuse(_arrived.call);
+    }
+    return true;
+  }
+  // An app is not told that its list was left out for this: it broke no rule, and it is shown again once nothing is held.
+  auto made = ShownPicture::Make(*picture, m_fonts, hasSize ? m_size : USUAL_WINDOW, m_sitting.HoldsAnything());
   Encoding::RuntimeToScreenAnswer answer{
     .outcome = PCode::Outcome::Rejected, .detail = static_cast<std::uint32_t>(Encoding::ServiceDetail::PictureRefused), .results = {}};
   if (made)
   {
     answer = {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::PictureShown{.isAppLeftOut = made->IsAppLeftOut()}};
     m_asked = std::move(*picture);
-    if (hasSize && !m_sitting.IsUp())
+    if (hasSize)
     {
-      m_next = std::move(made); // while the person sits with the fallback key, the sitting's page stays
+      m_next = std::move(made);
     }
   }
   auto record = Encoding::WriteRuntimeToScreenAnswer(answer);
