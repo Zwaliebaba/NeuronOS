@@ -82,6 +82,10 @@ enum class ServiceDetail : std::uint32_t
   ApprovalNeeded = 213,       // it takes an approval by a root key, and none that is in force allows it
   TaskSensitive = 214,        // the task is sensitive, and a rented node hosts nothing of one, whatever was approved
   AlreadyEnded = 215,         // what is asked for again was given once and has been withdrawn
+  SwitchWouldNotCount = 222,  // a switch as it was asked for would be void: the wrong fallback key, or no root key of its past
+  RootKeyNotShown = 223,      // a root key that a switch names has not signed it, so nobody is known to hold it (ADR-078)
+  AlgorithmsLockOut = 224,    // under the list asked for this device could sign nothing, or a root key approve nothing (ADR-079)
+  DeviceNotYours = 225,       // this device is no device of yours any more: the event that added it is void (ADR-078)
   TaskMismatch = 230,         // something that is named belongs to another task than the instance was started in (ADR-088)
   DecisionNeeded = 231,       // no export decision that is in force lets these fields leave for that destination (ADR-089)
   EffectNotApproved = 232,    // no approval that is in force lets this principal cause that effect there (ADR-089)

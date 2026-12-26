@@ -27,10 +27,6 @@ inline constexpr std::uint32_t OBJECT_TYPE_COUNTER = 1; // the merge object
 inline constexpr std::uint32_t OBJECT_TYPE_CENTRAL = 2; // the object the central machine decides
 inline constexpr std::uint32_t OBJECT_TYPE_TASK = 3;
 
-/// The fallback key's scheme is not built. Its group is committed to and can never be shown, so a fixture identity
-/// can't switch its root keys.
-inline constexpr std::uint32_t FALLBACK_ALGORITHM_STUB = 2;
-
 /// Certificates, tokens and hosting decisions all last this long from the time that is given.
 inline constexpr std::uint64_t LIFETIME_SECONDS = 365ull * 24 * 60 * 60;
 

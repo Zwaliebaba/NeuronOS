@@ -166,10 +166,40 @@ struct Renewal
          !identity.log.IsCertifiedAfterLifts(self, certificate->position);
 }
 
+/// Says on the console what the log now makes of this device itself, where that stops it. A console that takes nothing
+/// loses the line.
+void SayOwnStanding(ServingParts& _parts) noexcept
+{
+  const LocalIdentity& identity = _parts.identity;
+  const Rules::DeviceStanding standing = Rules::StandingOf(identity.log.Judged(), identity.Self());
+  if (!standing.isYours)
+  {
+    // The event that added it is void or left out: a switch of the root keys did not name it, or what it rested on.
+    static_cast<void>(_parts.port
+                        .WriteLine("This device is no longer a device of yours: the event that added it is void, as after a "
+                                   "switch of your root keys. Nothing it signs counts. Add it again with a root key.")
+                        .has_value());
+    return;
+  }
+  if (identity.signer == nullptr)
+  {
+    return; // a locked device has no working key, and signs nothing whatever its algorithm is (ADR-144)
+  }
+  const Encoding::WorkingKeyCertificate* certificate = identity.log.FindCertificate(identity.signer->Name().certificate);
+  if (certificate != nullptr && !identity.log.AreAlgorithmsAccepted(certificate->workingKeys))
+  {
+    static_cast<void>(_parts.port
+                        .WriteLine("This device's working key is of an algorithm your devices no longer accept, and this "
+                                   "build has no other. Nothing it signs counts until it is updated.")
+                        .has_value());
+  }
+}
+
 } // namespace
 
 void RenewWorkingKeyIfLifted(ServingParts& _parts) noexcept
 {
+  SayOwnStanding(_parts);
   if (_parts.isRenewingKey || !IsDue(_parts))
   {
     return;
