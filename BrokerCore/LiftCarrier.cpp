@@ -116,6 +116,62 @@ void LiftCarrier::FindLifted() noexcept
   m_parts.sessions.SetLifted(names);
 }
 
+void LiftCarrier::FindSwitched() noexcept
+{
+  // The switches that count, and what they name: an addition that a switch brought back is named and not rested on.
+  const LocalIdentity& identity = m_parts.identity;
+  const Rules::JudgedLog& judged = identity.log.Judged();
+  Encoding::LogPosition named;
+  for (std::size_t index = 0; index < judged.events.size(); ++index)
+  {
+    const Rules::KeyEvent& event = judged.events[index];
+    if (event.kind == Rules::KeyEventKind::Switch && judged.standings[index] == Rules::EventStanding::Counts)
+    {
+      named.push_back(event.id);
+      named.insert(named.end(), event.hadSeen.begin(), event.hadSeen.end());
+    }
+  }
+  std::ranges::sort(named);
+  named.erase(std::ranges::unique(named).begin(), named.end());
+  std::map<Crypto::Hash256, Carried> switched;
+  // A device that is no device of yours hands nothing over: what it holds may be the forger's.
+  if (!named.empty() && Rules::StandingOf(judged, identity.Self()).isYours)
+  {
+    const std::uint64_t now = m_parts.port.MonotonicNanoseconds();
+    for (const Crypto::Hash256& device : identity.log.Members())
+    {
+      if (device == identity.Self() || !identity.log.IsAccepted(device))
+      {
+        continue;
+      }
+      Carried carried{.lifts = named, .delivered = {}, .tryAtNanoseconds = now};
+      if (const auto before = m_switched.find(device); before != m_switched.end() && before->second.lifts == carried.lifts)
+      {
+        carried = std::move(before->second);
+      }
+      else if (before != m_switched.end())
+      {
+        carried.isBusy = before->second.isBusy; // what is on its way ends first
+      }
+      switched.emplace(device, std::move(carried));
+    }
+  }
+  m_switched = std::move(switched);
+  // The other end: while this device is void, the devices whose additions it kept may dial it to hand a switch over.
+  std::vector<Crypto::Hash256> answered;
+  if (!Rules::StandingOf(judged, identity.Self()).isYours)
+  {
+    answered = identity.log.ShelvedDeviceNames(SWITCHED_DEVICES_MAX);
+    std::erase(answered, identity.Self());
+  }
+  m_parts.sessions.SetSwitched(answered);
+}
+
+std::map<Crypto::Hash256, LiftCarrier::Carried>& LiftCarrier::DevicesOf(Load _load) noexcept
+{
+  return _load == Load::Lift ? m_devices : m_switched;
+}
+
 void LiftCarrier::Turn() noexcept
 {
   if (!m_hasLooked || m_revision != m_parts.identity.log.Revision())
@@ -123,8 +179,18 @@ void LiftCarrier::Turn() noexcept
     m_hasLooked = true;
     m_revision = m_parts.identity.log.Revision();
     FindLifted();
+    FindSwitched();
   }
   const std::uint64_t now = m_parts.port.MonotonicNanoseconds();
+  for (auto& [device, carried] : m_switched)
+  {
+    // Whether the device was heard says nothing here: one that is void answers a dial, and is no device to itself.
+    if (carried.delivered != carried.lifts && !carried.isBusy && now >= carried.tryAtNanoseconds)
+    {
+      carried.isBusy = true;
+      Read(Load::Switch, device);
+    }
+  }
   for (auto& [device, carried] : m_devices)
   {
     if (carried.delivered == carried.lifts || carried.isBusy)
@@ -144,7 +210,7 @@ void LiftCarrier::Turn() noexcept
     }
     {
       carried.isBusy = true;
-      Read(device);
+      Read(Load::Lift, device);
     }
   }
 }
@@ -152,75 +218,81 @@ void LiftCarrier::Turn() noexcept
 std::uint64_t LiftCarrier::NextWakeNanoseconds() const noexcept
 {
   std::uint64_t next = Platform::WAIT_FOREVER;
-  for (const auto& [device, carried] : m_devices)
+  for (const auto* devices : {&m_devices, &m_switched})
   {
-    if (carried.delivered != carried.lifts && !carried.isBusy)
+    for (const auto& [device, carried] : *devices)
     {
-      next = std::min(next, carried.tryAtNanoseconds);
+      if (carried.delivered != carried.lifts && !carried.isBusy)
+      {
+        next = std::min(next, carried.tryAtNanoseconds);
+      }
     }
   }
   return next;
 }
 
-void LiftCarrier::Read(const Crypto::Hash256& _device) noexcept
+void LiftCarrier::Read(Load _load, const Crypto::Hash256& _device) noexcept
 {
   // The events with their signatures are the store's: the log here holds what they say, and not their bytes.
   ReadStoredKeyEvents(m_parts.port, m_parts.store, CARRIED_LOG_EVENTS_MAX, CARRIED_LOG_BYTES_MAX,
-                      [this, _device](StoredKeyEvents&& _events)
+                      [this, _load, _device](StoredKeyEvents&& _events)
                       {
-                        const auto carried = m_devices.find(_device);
-                        if (carried == m_devices.end())
+                        const auto carried = DevicesOf(_load).find(_device);
+                        if (carried == DevicesOf(_load).end())
                         {
                           return; // the log has changed since: it is no lifted device any more
                         }
                         if (!_events)
                         {
-                          End(_device, false);
+                          End(_load, _device, false);
                           return;
                         }
-                        Send(_device, LiftMessages(*_events, carried->second.lifts));
+                        Send(_load, _device, LiftMessages(*_events, carried->second.lifts));
                       });
 }
 
-void LiftCarrier::Send(const Crypto::Hash256& _device, std::deque<Encoding::PeerKeyEvents>&& _messages) noexcept
+void LiftCarrier::Send(Load _load, const Crypto::Hash256& _device, std::deque<Encoding::PeerKeyEvents>&& _messages) noexcept
 {
   if (_messages.empty())
   {
-    End(_device, false); // the store does not hold the lift that the log names: tried again
+    End(_load, _device, false); // the store does not hold the lift that the log names: tried again
     return;
   }
   auto record = Encoding::WritePeerRequest(Encoding::PeerRequest{std::move(_messages.front())});
   _messages.pop_front();
+  auto onEnded =
+    [this, _load, _device, rest = std::move(_messages)](Session::RequestOutcome _outcome, std::vector<std::uint8_t>&& _answer) mutable
+  {
+    const auto answer = Encoding::ReadPeerAnswer(_answer);
+    if (_outcome != Session::RequestOutcome::Answered || !answer || !std::holds_alternative<Encoding::PeerKeyEventsTaken>(*answer))
+    {
+      End(_load, _device, false);
+    }
+    else if (rest.empty())
+    {
+      End(_load, _device, true);
+    }
+    else
+    {
+      Send(_load, _device, std::move(rest));
+    }
+  };
+  const std::uint64_t deadline = m_parts.port.MonotonicNanoseconds() + MESSAGE_NANOSECONDS;
+  // A lifted device is dialed as one. A switch goes to a device as a device: this end takes it for one, whatever it
+  // takes itself for.
   const bool isAsked =
-    record &&
-    m_parts.sessions.AskLifted(
-      _device, std::move(*record), m_parts.port.MonotonicNanoseconds() + MESSAGE_NANOSECONDS,
-      [this, _device, rest = std::move(_messages)](Session::RequestOutcome _outcome, std::vector<std::uint8_t>&& _answer) mutable
-      {
-        const auto answer = Encoding::ReadPeerAnswer(_answer);
-        if (_outcome != Session::RequestOutcome::Answered || !answer || !std::holds_alternative<Encoding::PeerKeyEventsTaken>(*answer))
-        {
-          End(_device, false);
-        }
-        else if (rest.empty())
-        {
-          End(_device, true);
-        }
-        else
-        {
-          Send(_device, std::move(rest));
-        }
-      });
+    record && (_load == Load::Lift ? m_parts.sessions.AskLifted(_device, std::move(*record), deadline, std::move(onEnded))
+                                   : m_parts.sessions.Ask(_device, std::move(*record), deadline, std::move(onEnded)));
   if (!isAsked)
   {
-    End(_device, false);
+    End(_load, _device, false);
   }
 }
 
-void LiftCarrier::End(const Crypto::Hash256& _device, bool _isDelivered) noexcept
+void LiftCarrier::End(Load _load, const Crypto::Hash256& _device, bool _isDelivered) noexcept
 {
-  const auto carried = m_devices.find(_device);
-  if (carried == m_devices.end())
+  const auto carried = DevicesOf(_load).find(_device);
+  if (carried == DevicesOf(_load).end())
   {
     return;
   }

@@ -928,6 +928,32 @@ const Encoding::AddDevice* KeyLog::FindShelvedDevice(const Crypto::Hash256& _dev
   return found == devices.end() ? nullptr : &found->second;
 }
 
+const Crypto::Hash256* KeyLog::FindShelvedDeviceOf(const Crypto::Hash256& _signingKeys) const noexcept
+{
+  for (const auto& [device, added] : ShelvedDevices())
+  {
+    if (NameOfRead(added.signingKeys) == _signingKeys)
+    {
+      return &device;
+    }
+  }
+  return nullptr;
+}
+
+std::vector<Crypto::Hash256> KeyLog::ShelvedDeviceNames(std::size_t _countMax) const noexcept
+{
+  std::vector<Crypto::Hash256> names;
+  for (const auto& [device, added] : ShelvedDevices())
+  {
+    if (names.size() == _countMax)
+    {
+      break;
+    }
+    names.push_back(device);
+  }
+  return names;
+}
+
 const std::map<Crypto::Hash256, Encoding::AddDevice>& KeyLog::ShelvedDevices() const noexcept
 {
   if (!m_areShelvedDevicesRead)

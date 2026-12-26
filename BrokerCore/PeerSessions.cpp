@@ -206,6 +206,10 @@ void PeerSessions::TellEndpoint() noexcept
   {
     peers.push_back({.kind = Session::PeerKind::Lifted, .name = device});
   }
+  for (const Crypto::Hash256& device : m_switched)
+  {
+    peers.push_back({.kind = Session::PeerKind::Switched, .name = device});
+  }
   if (m_approver)
   {
     peers.push_back(APPROVER);
@@ -359,6 +363,15 @@ void PeerSessions::SetLifted(std::span<const Crypto::Hash256> _devices) noexcept
   if (!std::ranges::equal(m_lifted, _devices))
   {
     m_lifted.assign(_devices.begin(), _devices.end());
+    TellEndpoint();
+  }
+}
+
+void PeerSessions::SetSwitched(std::span<const Crypto::Hash256> _devices) noexcept
+{
+  if (!std::ranges::equal(m_switched, _devices))
+  {
+    m_switched.assign(_devices.begin(), _devices.end());
     TellEndpoint();
   }
 }

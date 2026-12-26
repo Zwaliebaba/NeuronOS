@@ -41,6 +41,11 @@ public:
   /// Reads a request and carries it out. The answer is given once, now or after the store has answered.
   void Serve(std::span<const std::uint8_t> _body, std::uint64_t _deadlineNanoseconds, OnAnswer&& _onAnswer) noexcept;
 
+  /// Takes a switch that another device handed over (ADR-148), as one that sync brought: nobody at this device made
+  /// it, so nobody here is asked to show its new root keys. It counts by its signatures alone. Anything else is not
+  /// taken here. `_onDone` is called once.
+  void TakeCarriedSwitch(Encoding::SignedRecord&& _event, std::function<void()>&& _onDone) noexcept;
+
 private:
   using OnHeirStart = std::function<void(std::optional<Encoding::ItemLink>&&)>;
 

@@ -123,6 +123,10 @@ public:
   /// The addition of a device that the shelf holds, for a broker that starts on a device whose addition was taken away:
   /// it shows which keys the device has, and gives it no standing. The pointer holds until the log next takes or judges.
   [[nodiscard]] const Encoding::AddDevice* FindShelvedDevice(const Crypto::Hash256& _device) const noexcept;
+  /// The device among them that has these signing keys, by the name of the key group. With two, the one of the lower name.
+  [[nodiscard]] const Crypto::Hash256* FindShelvedDeviceOf(const Crypto::Hash256& _signingKeys) const noexcept;
+  /// The devices whose additions the shelf holds, in the order of their names and at most `_countMax`.
+  [[nodiscard]] std::vector<Crypto::Hash256> ShelvedDeviceNames(std::size_t _countMax) const noexcept;
   /// Whether the shelf holds an event of this name.
   [[nodiscard]] bool IsShelved(const Crypto::Hash256& _name) const noexcept;
 

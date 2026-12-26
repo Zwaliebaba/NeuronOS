@@ -560,6 +560,17 @@ void IdentityDesk::SubmitSwitch(Encoding::AskSubmitSwitch&& _asked, OnAnswer&& _
   Take(std::move(_asked.event), std::move(_onAnswer));
 }
 
+void IdentityDesk::TakeCarriedSwitch(Encoding::SignedRecord&& _event, std::function<void()>&& _onDone) noexcept
+{
+  const auto event = Encoding::ReadKeyEvent(_event.record);
+  if (!event || !std::holds_alternative<Encoding::SwitchRootKeys>(event->body))
+  {
+    _onDone();
+    return;
+  }
+  Take(std::move(_event), [onDone = std::move(_onDone)](Encoding::OwnerAnswer&&) { onDone(); });
+}
+
 void IdentityDesk::Take(Encoding::SignedRecord&& _signed, OnAnswer&& _onAnswer) noexcept
 {
   LocalIdentity& identity = m_parts.identity;

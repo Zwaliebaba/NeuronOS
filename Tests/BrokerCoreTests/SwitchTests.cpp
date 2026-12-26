@@ -101,6 +101,13 @@ struct Seat
   {
   }
 
+  /// Two brokers of the household on one network. The desk's questions go to the first.
+  Seat(std::size_t _self, std::size_t _other)
+    : house(Prepared({})),
+      machine(house, {_self, _other})
+  {
+  }
+
   [[nodiscard]] static Household Prepared(const std::function<void(Household&)>& _prepare)
   {
     Household prepared;
@@ -712,6 +719,66 @@ public:
                                                         .nextFallbackCommitment = TestKey(FALLBACK).Name(),
                                                         .notYours = {}}});
     Assert::IsTrue(preview.devicesBack.empty(), L"a device that was left out on purpose would come back");
+  }
+
+  TEST_METHOD(TheSwitchIsHandedToADeviceThatTheForgeryMadeVoidToo)
+  {
+    // Both devices hear the forgery, and each is void in its own log: neither dials the other, nor answers.
+    Seat seat(CENTER, EDGE);
+    const Forgery forgery = Forge(seat, TestKey(66));
+    seat.machine.Start();
+    const auto readyCount = [&seat]
+    {
+      return std::ranges::count_if(seat.machine.Simulation().ConsoleLines(),
+                                   [](const SimulatedPlatform::ConsoleLine& _line) { return _line.text.contains("is ready"); });
+    };
+    Assert::IsTrue(seat.machine.RunUntil([&readyCount] { return readyCount() == 2; }), L"the brokers did not start");
+    for (const std::size_t place : {std::size_t{0}, std::size_t{1}})
+    {
+      const auto taken = seat.machine.AskAsStore(place, Encoding::TakeKeyEvents{{forgery.record}});
+      Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(taken).verdicts == std::vector{RecordVerdict::Taken});
+      seat.machine.At(place).store.events.push_back(forgery.record);
+    }
+    static_cast<void>(seat.machine.RunUntil([] { return false; }, 5 * SECOND));
+    StoreStandIn& edge = seat.machine.At(1).store;
+    const auto edgeHolds = [&edge](const Hash256& _event)
+    {
+      return std::ranges::any_of(edge.events,
+                                 [&_event](const Encoding::SignedRecord& _held) { return NameOfEvent(_held.record) == _event; });
+    };
+    const Hash256 edgeName = seat.house.devices[EDGE].name;
+    Assert::IsFalse(edgeHolds(edgeName));
+
+    // The switch is made at the center. It brings the edge back there, and the center hands the switch to the edge,
+    // which takes it from a machine that it kept the addition of. Its own addition comes back from its own shelf.
+    const Encoding::SwitchPrepared prepared = seat.Switch(WishFor({forgery.name}), 0);
+    const Hash256 change = NameOfEvent(prepared.event);
+    Assert::IsTrue(seat.Knows(edgeName));
+    Assert::IsTrue(seat.machine.RunUntil([&] { return edgeHolds(change) && edgeHolds(edgeName); }, 5 * Machine::MINUTE),
+                   L"the switch did not reach the device that it brought back");
+    Assert::IsFalse(edge.isBroken || seat.Store().isBroken);
+    Assert::IsFalse(seat.machine.At(0).exitStatus.has_value() || seat.machine.At(1).exitStatus.has_value());
+  }
+
+  TEST_METHOD(ADeviceOfYoursLetsNobodyInAsTheKindThatHandsOverASwitch)
+  {
+    // The kind is for a device that is void. A device of yours has no peer of it, whatever is on its shelf: here the
+    // edge's addition, which a switch left out on purpose.
+    Seat seat(CENTER, EDGE);
+    seat.machine.Start();
+    static_cast<void>(seat.machine.RunUntil([] { return false; }, 5 * SECOND));
+    const Hash256 edge = seat.house.devices[EDGE].name;
+    const Encoding::SwitchPrepared prepared = seat.Switch(WishFor({edge}), 0);
+    Assert::IsTrue(prepared.devicesLost == std::vector{edge});
+    static_cast<void>(seat.machine.RunUntil([] { return false; }, 3 * Machine::MINUTE));
+    // The edge, which is void in the center's log, reached nothing at the center, and holds nothing of the switch.
+    Assert::IsFalse(seat.Knows(edge));
+    Assert::IsTrue(seat.machine.At(0).store.syncsServed.empty() || !seat.Knows(edge));
+    const StoreStandIn& edgeStore = seat.machine.At(1).store;
+    Assert::IsFalse(std::ranges::any_of(edgeStore.events, [&prepared](const Encoding::SignedRecord& _held)
+                                        { return NameOfEvent(_held.record) == NameOfEvent(prepared.event); }),
+                    L"a device that a switch left out on purpose was handed the switch");
+    Assert::IsFalse(seat.Store().isBroken || edgeStore.isBroken);
   }
 
   TEST_METHOD(AShelfThatCanNotBeReadStopsNoStartAndIsForgotten)

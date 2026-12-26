@@ -144,6 +144,9 @@ private:
   [[nodiscard]] bool IsKeyAccepted(const Encoding::WorkingKeyCertificate& _certificate) const noexcept;
   [[nodiscard]] bool IsOutside(const Crypto::Hash256& _machineKeys) const noexcept;
   [[nodiscard]] bool IsLifted(const Crypto::Hash256& _device) const noexcept;
+  /// The device whose addition this void device keeps and whose keys these are, where this device is void (ADR-148).
+  [[nodiscard]] std::optional<Crypto::Hash256> FindSwitched(const Encoding::SessionProof& _proof,
+                                                            const Crypto::Hash256& _machineKeys) const noexcept;
   /// Whether the keys signed for the session key, themselves or by way of a working key. Where they did it by a working
   /// key, its certificate is written to `_outCertificate`.
   [[nodiscard]] bool ShowsKey(const Encoding::SessionProof& _proof, const Crypto::Hash256& _machineKeys,
