@@ -8,6 +8,8 @@
 // power cut.
 #pragma once
 
+#include "LauncherCore/SecurityKeyLimit.h"
+#include "Encoding/SecurityKeyRecords.h"
 #include "BrokerCore/PeerSessions.h"
 #include "Encoding/BrokerGateCalls.h"
 #include "Encoding/Datagram.h"
@@ -96,6 +98,9 @@ struct Installation
   std::function<Bytes(std::span<const std::uint8_t>)> securityKey;
   bool isNobodyTouching = false; // nobody touches it, and Windows's window stays
   std::size_t openAskCount = 0;  // the windows that stand
+  /// The launcher's own limit on how often a security key is asked. Without one it always asks.
+  std::optional<LauncherCore::SecurityKeyLimit> securityKeyLimit;
+  bool isKeyAnswered = false; // what the last process that asked would end with
 };
 
 /// The machine that the test plays, by its session.
@@ -427,6 +432,19 @@ private:
     {
       return Encoding::WriteLauncherAnswer(Encoding::LauncherAnswer::NoScreen);
     }
+    if (installation.securityKeyLimit)
+    {
+      if (installation.openAskCount != 0)
+      {
+        return Encoding::WriteLauncherAnswer(Encoding::LauncherAnswer::TooMany);
+      }
+      if (!installation.securityKeyLimit->MayStart(m_port.MonotonicNanoseconds()))
+      {
+        return Encoding::WriteLauncherAnswer(Encoding::LauncherAnswer::TooSoon);
+      }
+      installation.securityKeyLimit->OnStarted(m_port.MonotonicNanoseconds());
+      installation.isKeyAnswered = false;
+    }
     const auto pair = m_port.CreateChannelPair();
     static_cast<void>(m_port.HandChannel(pair->second, m_ends[_place].process, ask->question).has_value());
     m_ends[_place].asking.push_back(pair->first);
@@ -442,11 +460,19 @@ private:
     if (const auto* message = std::get_if<Platform::MessageArrived>(&_event);
         message != nullptr && std::ranges::contains(asking, message->channel) && !installation.isNobodyTouching)
     {
-      static_cast<void>(m_port.Send(message->channel, installation.securityKey(message->bytes)).has_value());
+      const Bytes said = installation.securityKey(message->bytes);
+      const auto answer = Encoding::ReadSecurityKeyAnswer(said);
+      installation.isKeyAnswered = answer && answer->outcome == Encoding::SecurityKeyOutcome::Answered;
+      static_cast<void>(m_port.Send(message->channel, said).has_value());
     }
     if (const auto* closed = std::get_if<Platform::ChannelClosed>(&_event); closed != nullptr)
     {
-      installation.openAskCount -= std::erase(asking, closed->channel);
+      const std::size_t endedCount = std::erase(asking, closed->channel);
+      installation.openAskCount -= endedCount;
+      if (endedCount != 0 && installation.securityKeyLimit)
+      {
+        installation.securityKeyLimit->OnEnded(installation.isKeyAnswered, m_port.MonotonicNanoseconds());
+      }
     }
   }
 

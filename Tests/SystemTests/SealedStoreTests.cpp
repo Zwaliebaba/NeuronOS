@@ -73,8 +73,10 @@ constexpr KeptThing KEPT_THINGS[] = {
   {"entry copy whole", Shown::Readable},
   {"entry chain signatures kept", Shown::Readable},
   {"entry forget intents", Shown::Readable},
-  {"entry day count", Shown::Readable},      // how many days the store counted, and the last times of its clock (ADR-130)
-  {"broker 1 device keys", Shown::Readable}, // as a lock record: which machine and device, and the kind and salt of each lock
+  {"entry day count", Shown::Readable}, // how many days the store counted, and the last times of its clock (ADR-130)
+  // As a lock record: which machine and device, and the kind and salt of each lock. A lock of kind 2 also shows which
+  // root key opens it, and that key's credential for unlocking by its ID and public key.
+  {"broker 1 device keys", Shown::Readable},
   {"broker 2 time floor", Shown::Readable},
   {"broker 3 owner inbox", Shown::Readable},
   {"broker 4 owner outbox", Shown::Readable},

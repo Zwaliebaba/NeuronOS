@@ -998,6 +998,170 @@ public:
     Assert::IsTrue(LockStateOf(scene).standing == Encoding::LockStanding::Locked, L"it opened for nobody");
     Assert::IsTrue(AskSecurityKeyToUnlock(scene).outcome == Outcome::Done, L"after all that the right key did not open it");
   }
+
+  // ---- Attacks of the review of 66b61018 ----
+
+  // The launcher waits longer after each question that no key answered, and the other root key's refusal is such a one.
+  // After two failures the wait is longer than the broker's patience with the launcher, so the second question of every
+  // unlocking comes too soon, and each try makes the wait longer.
+  TEST_METHOD(ReviewTheSecondRootKeysSecurityKeyStillOpensAfterTwoTriesThatFailed)
+  {
+    Scene scene;
+    KnownSecurityKey first(3);
+    KnownSecurityKey second(4);
+    StartUnderSecurityKeys(scene, {&first, &second});
+    scene.machine.At(0).securityKeyLimit.emplace();
+
+    // Somebody closes Windows's window, twice.
+    scene.machine.At(0).securityKey = [](std::span<const std::uint8_t>)
+    {
+      Bytes said(Encoding::SECURITY_KEY_ANSWER_BYTES);
+      Assert::IsTrue(Encoding::WriteSecurityKeyAnswer({.outcome = Encoding::SecurityKeyOutcome::GivenUp},
+                                                      std::span(said).first<Encoding::SECURITY_KEY_ANSWER_BYTES>()));
+      return said;
+    };
+    for (int round = 0; round < 2; ++round)
+    {
+      RequireStillLockedAfter(scene, AskSecurityKeyToUnlock(scene));
+      scene.machine.Wait(Machine::MINUTE);
+    }
+
+    // The person at it has the second root key alone. However long they wait between their tries, one must open it.
+    PlugIn(scene, second);
+    bool isOpen = false;
+    for (int tries = 0; tries < 6 && !isOpen; ++tries)
+    {
+      isOpen = AskSecurityKeyToUnlock(scene).outcome == Outcome::Done;
+      scene.machine.Wait(10 * Machine::MINUTE);
+    }
+    Assert::IsTrue(isOpen, L"the second root key's security key opens this device no more");
+  }
+
+  // A try that came too soon asked no key, so it must not use up the turn of the lock it would have begun with. A
+  // count of tries alone would begin the try after it with the other root key's lock, and so with a refusal again.
+  TEST_METHOD(ATryThatCameTooSoonLeavesTheNextOneToBeginWithTheSameLock)
+  {
+    Scene scene;
+    KnownSecurityKey first(3);
+    KnownSecurityKey second(4);
+    StartUnderSecurityKeys(scene, {&first, &second});
+    scene.machine.At(0).securityKeyLimit.emplace();
+    scene.machine.At(0).securityKey = [](std::span<const std::uint8_t>)
+    {
+      Bytes said(Encoding::SECURITY_KEY_ANSWER_BYTES);
+      Assert::IsTrue(Encoding::WriteSecurityKeyAnswer({.outcome = Encoding::SecurityKeyOutcome::GivenUp},
+                                                      std::span(said).first<Encoding::SECURITY_KEY_ANSWER_BYTES>()));
+      return said;
+    };
+    for (int round = 0; round < 4; ++round)
+    {
+      RequireStillLockedAfter(scene, AskSecurityKeyToUnlock(scene));
+      scene.machine.Wait(10 * Machine::MINUTE);
+    }
+
+    // The second key refuses the first lock's question, and the one for its own lock comes too soon. So does a try
+    // that follows at once.
+    PlugIn(scene, second);
+    RequireStillLockedAfter(scene, AskSecurityKeyToUnlock(scene));
+    RequireStillLockedAfter(scene, AskSecurityKeyToUnlock(scene));
+    scene.machine.Wait(10 * Machine::MINUTE);
+    Assert::IsTrue(AskSecurityKeyToUnlock(scene).outcome == Outcome::Done,
+                   L"the try after one that came too soon began with the other root key's lock again");
+  }
+
+  /// A broker that gets no turn for a time, as when the machine sleeps. What came meanwhile is there when it wakes.
+  class Stalled final : public Platform::Program
+  {
+  public:
+    Stalled(Platform::Port& _port, const bool& _isAsleep)
+      : m_port(_port),
+        m_broker(_port),
+        m_isAsleep(_isAsleep)
+    {
+    }
+    [[nodiscard]] Platform::NextTurn Start() noexcept override
+    {
+      return m_broker.Start();
+    }
+    [[nodiscard]] Platform::NextTurn OnEvent(const Platform::Event& _event) noexcept override
+    {
+      const auto* message = std::get_if<Platform::MessageArrived>(&_event);
+      // It falls asleep with the security key's answer on its way, and with all that came before it done.
+      if (m_isAsleep && (!m_waiting.empty() || (message != nullptr && message->bytes.size() == Encoding::SECURITY_KEY_ANSWER_BYTES)))
+      {
+        if (message != nullptr)
+        {
+          m_waiting.emplace_back(message->channel, Bytes(message->bytes.begin(), message->bytes.end()));
+        }
+        return {.deadlineNanoseconds = m_port.MonotonicNanoseconds() + SECOND};
+      }
+      for (auto& [channel, bytes] : std::exchange(m_waiting, {}))
+      {
+        if (const Platform::NextTurn next = m_broker.OnEvent(Platform::MessageArrived{.channel = channel, .bytes = bytes}); next.exitStatus)
+        {
+          return next;
+        }
+      }
+      return m_broker.OnEvent(_event);
+    }
+
+  private:
+    Platform::Port& m_port;
+    BrokerCore::Broker m_broker;
+    const bool& m_isAsleep;
+    std::vector<std::pair<Platform::ChannelId, Bytes>> m_waiting;
+  };
+
+  TEST_METHOD(ReviewASecurityKeysAnswerThatIsReadAfterTheDeadlineOpensNothing)
+  {
+    const Household house;
+    bool isAsleep = false;
+    Machine machine(house, {EDGE}, false, 1, [&isAsleep](Platform::Port& _port) { return std::make_unique<Stalled>(_port, isAsleep); });
+    KnownSecurityKey key(3);
+    std::array<KnownSecurityKey*, 1> keys{&key};
+    PutUnderSecurityKeys(machine.At(0).store, keys);
+    machine.At(0).securityKey = [&](std::span<const std::uint8_t> _ask)
+    {
+      isAsleep = true;
+      return key.Answer(_ask);
+    };
+    machine.Start();
+    Assert::IsTrue(machine.RunUntil([&machine] { return machine.HasSaid("this machine is locked"); }));
+    const auto lockDesk = [](const Encoding::LockRequest& _request)
+    {
+      return Encoding::OwnerAsks{
+        *Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Lock, .body = *Encoding::WriteLockRequest(_request)})};
+    };
+    RuntimeAsked& asked = machine.At(0).runtimeAsked.emplace_back(
+      RuntimeAsked{.request = lockDesk(Unlocking({}, Encoding::DeviceLockKind::SecurityKeyAfterPin)), .timeLeftNanoseconds = 20 * SECOND});
+    Assert::IsTrue(machine.RunUntil([&isAsleep] { return isAsleep; }), L"no security key was asked");
+    machine.Wait(Machine::MINUTE);
+    Assert::IsTrue(asked.end.index() != 0, L"the call did not end");
+    isAsleep = false;
+    machine.Wait(5 * SECOND);
+
+    const auto state = machine.Ask(0, lockDesk(Encoding::AskLockState{}));
+    Assert::IsTrue(state.outcome == Outcome::Done);
+    const auto shown = Encoding::ReadLockResult(Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(state).answer)->body);
+    Assert::IsTrue(std::get<Encoding::LockStateShown>(*shown).standing == Encoding::LockStanding::Locked,
+                   L"it opened for a person whose question had ended long before");
+  }
+
+  TEST_METHOD(ReviewALockedDeviceServesNothingOfTheRootKeysDesk)
+  {
+    Scene scene;
+    KnownSecurityKey key(3);
+    StartUnderSecurityKeys(scene, {&key});
+    PlugIn(scene, key);
+    for (std::uint8_t kind = 0; kind < 16; ++kind)
+    {
+      const auto answer =
+        scene.machine.Ask(0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::RootKeys, .body = {kind, 0}})});
+      Assert::IsTrue(answer.outcome == Outcome::Rejected, L"a locked device served the desk of the root keys");
+      Assert::AreEqual(static_cast<std::uint32_t>(ServiceDetail::DeviceLocked), answer.detail);
+    }
+    Assert::IsTrue(key.uses.empty());
+  }
 };
 
 } // namespace Neuron::BrokerCoreTests

@@ -172,6 +172,7 @@ private:
   void AskSecurityKeyForNextLock() noexcept;
   void OnSecurityKeyForLock(SecurityKeyResult&& _result) noexcept;
   void EndSecurityKeyUnlock(bool _isOpen) noexcept;
+  void BeginNextTryAfterThisLock() noexcept;
   /// A key event with its signatures, handed in at a locked device that reads its log. False when it is not that.
   [[nodiscard]] bool ServeLockedIdentityDesk(Ipc::IncomingCallId _call, std::span<const std::uint8_t> _ownerRequest) noexcept;
   void AnswerOwner(Ipc::IncomingCallId _call, const Encoding::OwnerAnswer& _answer) noexcept;
@@ -208,15 +209,18 @@ private:
   // nothing, reads nothing a session brings, and answers the desk that unlocks it alone.
   bool m_isLocked = false;
   /// A person asked to unlock with a security key, and the key is being asked. Its locks of kind 2 are tried in the
-  /// record's order, each with a question of its own, because each is asked with its own salt.
+  /// record's order from the one a try begins with, each with a question of its own, because each is asked with its
+  /// own salt.
   struct SecurityKeyUnlock
   {
     Ipc::IncomingCallId call{};
-    std::uint64_t deadlineNanoseconds = 0; // of the call: nothing is asked for somebody who waits no longer
-    std::vector<Encoding::DeviceLock> locks;
+    std::uint64_t deadlineNanoseconds = 0;   // of the call: nothing is asked for somebody who waits no longer
+    std::vector<Encoding::DeviceLock> locks; // turned so that the one this try begins with is the first
+    std::size_t first = 0;                   // which of the record's locks of kind 2 that is
     std::size_t next = 0;
   };
   std::optional<SecurityKeyUnlock> m_securityKeyUnlock;
+  std::size_t m_firstSecurityKeyLock = 0;                    // the next try begins with it: the one after the lock a key last refused
   bool m_wasUnlocked = false;                                // a person opened the lock since this start: such a device gets a standing key
   std::uint64_t m_nextStandingKeyNanoseconds = 0;            // when it makes the next one
   std::uint64_t m_lockAtNanoseconds = 0;                     // when it locks, unless it is told before that somebody is at it

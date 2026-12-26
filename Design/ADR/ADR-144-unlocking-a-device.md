@@ -313,7 +313,8 @@ both stores of the demonstrator as the disk has them, and fails when a store kee
 value that the test's list does not name with what it shows. Of the broker's own values the disk also shows the time
 floor, the machines it knows and serves, the backup's book, and for each lock of the recovery key its root key and
 salt. Of a machine's keys the disk shows the lock record: which machine it is, the identity, the device and the
-certificate, and the kind and salt of each lock. The same test opens the lock records of the two fixture devices,
+certificate, and the kind and salt of each lock. A lock of kind 2 also shows which root key opens it, and that key's
+credential for unlocking by its ID and its public key; two devices that one credential opens can be linked by it. The same test opens the lock records of the two fixture devices,
 whose lock is a stand-in's, and searches everything both stores wrote for each secret key: none is there.
 Sealing more of it under a key from the lock record is possible and is a later decision.
 
@@ -590,12 +591,16 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   hash, of a kind of its own (`HashKind` 64), of the identity, the machine's name, the root key and the lock's salt,
   so the secret is this device's and this lock's. Each lock of kind 2 is asked for by itself, in the record's order,
   until one opens, because each has its own salt: with a lock for both root keys, the second key refuses the first
-  question and answers the second. An answer is checked against the public key in the lock before its secret is
+  question and answers the second. **A try begins with the lock after the one that a key last refused** (the
+  review's finding 44): the launcher waits longer after every question that no key answered, a refusal is such a
+  one, and whoever has the second root key alone would otherwise begin every try with a refusal and be asked for
+  their own lock too soon, for good. A try that came too soon asked no key and changes nothing of that. An answer is checked against the public key in the lock before its secret is
   tried, and whether the secret is right only the lock says. The request carries nothing that was typed, and what
   comes with it all the same is wiped unread: the PIN is the security key's, and Windows asks for it in its own
   window. The runtime waits 130 seconds for this one call, a little longer than the broker waits for the key, and
   **the broker gives the question up when whoever asked waits no longer**, so that no lock opens for nobody and no
-  window of Windows's stays up without an asker. While a key is asked a second request is answered with how the
+  window of Windows's stays up without an asker. An answer that is read after that moment, as after sleep, opens
+  nothing either (finding 45): the deadline is looked at before the answer is. While a key is asked a second request is answered with how the
   lock stands. The lock page has a button for it and says where to look while the key is asked.
   **No device the product makes has such a lock.** A record has stand-in's locks alone or none, so a lock of kind 2
   can't be added to a device of this stage, whose first lock is a stand-in's: tests put a device's keys under one
@@ -604,6 +609,15 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   until then nothing could reach it. **Not tried**: a whole device with the launcher and the screen, which waits for
   the runtime's side of P36, and a real security key (H2). The page does not tell a key that refused from one that
   nobody touched: both are answered with detail 87.
+  **Before the first lock of kind 2 is made** (the review of 66b61018, findings 44 and 46 to 49): the credential for
+  unlocking is made with `credProtect` level 3 and a key that does not confirm it is refused, because some CTAP 2.0
+  keys give the secret without the PIN, and the credential's ID and the salt lie readable in the lock record. One
+  question names the credentials of both root keys with a salt for each, and it is tried with two real keys (H2),
+  since nobody knows yet whether Windows says at once that a key has not the first credential or keeps its window
+  open. A root key that was replaced still opens every device that has its lock, so replacing a stolen one has to
+  drop its locks at each device, which a locked device can't do before it is opened. When another way in opens a
+  device while a key is asked, the question is given up. Asked too soon, closed and no screen get words of their
+  own on the page in place of detail 87 for all. Finding 42 stands for this kind as for every real lock.
 - **A store whose keys lie open is left as it was found**: its broker has no lock and writes its keys back open. That
   is the store of a unit test. The fixture tool writes lock records, with a stand-in's lock. This way in has to go
   before a real identity is made.

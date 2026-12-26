@@ -847,6 +847,11 @@ bool Broker::BeginSecurityKeyUnlock(Ipc::IncomingCallId _call, std::uint64_t _de
   {
     return false;
   }
+  // The launcher waits longer after each question that no key answered, and a refusal is such a one (finding 44 of the
+  // review). So a try begins with the lock after the one that a key last refused: otherwise whoever has the second
+  // root key's security key alone begins every try with a refusal, and the lock of their key is asked for too soon.
+  unlock.first = m_firstSecurityKeyLock % unlock.locks.size();
+  std::ranges::rotate(unlock.locks, unlock.locks.begin() + static_cast<std::ptrdiff_t>(unlock.first));
   m_securityKeyUnlock = std::move(unlock);
   AskSecurityKeyForNextLock();
   return true;
@@ -890,6 +895,13 @@ void Broker::OnSecurityKeyForLock(SecurityKeyResult&& _result) noexcept
   {
     return;
   }
+  // What came while the machine slept, or while the broker had no turn, may be read long after whoever asked was told
+  // no. The deadline is looked at before what could act on it.
+  if (m_port.MonotonicNanoseconds() >= m_securityKeyUnlock->deadlineNanoseconds)
+  {
+    EndSecurityKeyUnlock(false);
+    return;
+  }
   if (_result)
   {
     // The answer was checked against the credential that the lock names (BrokerCore/SecurityKeyQuestion.h). Whether the
@@ -900,6 +912,7 @@ void Broker::OnSecurityKeyForLock(SecurityKeyResult&& _result) noexcept
       EndSecurityKeyUnlock(true);
       return;
     }
+    BeginNextTryAfterThisLock();
     AskSecurityKeyForNextLock();
     return;
   }
@@ -919,7 +932,17 @@ void Broker::OnSecurityKeyForLock(SecurityKeyResult&& _result) noexcept
   case SecurityKeyFault::KeyFull:
     break;
   }
+  BeginNextTryAfterThisLock();
   AskSecurityKeyForNextLock();
+}
+
+void Broker::BeginNextTryAfterThisLock() noexcept
+{
+  // The lock that was asked for last is the one before `next`, counted from where this try began.
+  if (m_securityKeyUnlock && m_securityKeyUnlock->next > 0)
+  {
+    m_firstSecurityKeyLock = (m_securityKeyUnlock->first + m_securityKeyUnlock->next) % m_securityKeyUnlock->locks.size();
+  }
 }
 
 void Broker::EndSecurityKeyUnlock(bool _isOpen) noexcept
