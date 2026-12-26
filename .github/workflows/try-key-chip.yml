@@ -1,0 +1,77 @@
+name: Rehearse TryKeyChip
+# Temporary, on this branch only: builds and rehearses Build/TryKeyChip on real Windows. Never merged.
+on:
+  push:
+    branches: [claude/project-thread-vdsb9m]
+permissions:
+  contents: read
+jobs:
+  rehearse:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2025-vs2026, arch: amd64, name: x64 }
+          - { runner: windows-11-vs2026-arm, arch: arm64, name: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the confined trial
+        shell: pwsh
+        working-directory: Build/TryKeyChip
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $install = & $vswhere -latest -products * -property installationPath
+          $devcmd = Join-Path $install 'Common7\Tools\VsDevCmd.bat'
+          cmd /c "`"$devcmd`" -arch=${{ matrix.arch }} -host_arch=${{ matrix.arch }} -no_logo && cl /nologo /std:c++latest /W4 /WX /EHsc /O2 /MT KeyChipConfined.cpp /Fe:KeyChipConfined-${{ matrix.name }}.exe"
+          if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KeyChipConfined-${{ matrix.name }}
+          path: Build/TryKeyChip/*.exe
+      - name: Rehearse with software keys
+        run: python Build\TryKeyChip\TryKeyChip.py --rehearse
+      - name: The cleanup deletes the test's keys and no other
+        shell: pwsh
+        working-directory: Build/TryKeyChip
+        run: |
+          python -c "import TryKeyChip as t; s = t.KeyStore(t.SOFTWARE_PROVIDER); [s.free(s.create('ECDH_P256', n)) for n in ('NeuronCore test 01234567-89ab-4cde-8f01-23456789abcd key to copy', 'NeuronCore confined trial 123456-789-outer', 'NeuronCore test of somebody else', 'xNeuronCore confined trial 123456-789-outer', 'NeuronCore confined trial 123456-789-outer2')]"
+          if ($LASTEXITCODE) { exit 1 }
+          python TryKeyChip.py --clean --rehearse --yes
+          if ($LASTEXITCODE) { exit 1 }
+          python -c "import TryKeyChip as t; s = t.KeyStore(t.SOFTWARE_PROVIDER); n = sorted(x for x in s.names() if 'NeuronCore' in x); print(n); assert n == ['NeuronCore confined trial 123456-789-outer2', 'NeuronCore test of somebody else', 'xNeuronCore confined trial 123456-789-outer'], n; [s.delete(s.open(x)) for x in n]"
+          if ($LASTEXITCODE) { exit 1 }
+          python TryKeyChip.py --clean --rehearse --yes
+      - name: The confined trial against the TPM's key store, on a machine without a TPM
+        if: always()
+        shell: pwsh
+        run: |
+          & Build\TryKeyChip\KeyChipConfined-${{ matrix.name }}.exe tpm
+          Write-Host "exit status $LASTEXITCODE"
+          exit 0
+      - name: Try this runner's TPM, if it has one
+        if: always()
+        run: |
+          python Build\TryKeyChip\TryKeyChip.py
+          python Build\TryKeyChip\TryKeyChip.py --look
+          exit 0
+  package:
+    needs: rehearse
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: KeyChipConfined-*
+          merge-multiple: true
+          path: Build/TryKeyChip
+      - run: ls -l Build/TryKeyChip && sha256sum Build/TryKeyChip/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TryKeyChip
+          path: |
+            Build/TryKeyChip/TryKeyChip.py
+            Build/TryKeyChip/*.exe
+          if-no-files-found: error
