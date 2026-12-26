@@ -62,6 +62,11 @@ void OwnerDoor::SetBackupDesk(Desk&& _desk) noexcept
   m_backup = std::move(_desk);
 }
 
+void OwnerDoor::SetOutsideDesk(Desk&& _desk) noexcept
+{
+  m_outside = std::move(_desk);
+}
+
 void OwnerDoor::SetPairingDesk(Desk&& _desk) noexcept
 {
   m_pairing = std::move(_desk);
@@ -104,7 +109,15 @@ void OwnerDoor::Ask(std::span<const std::uint8_t> _request, std::uint64_t _deadl
       return;
     }
     break;
+  case Encoding::OwnerDesk::Outside:
+    if (m_outside)
+    {
+      m_outside(request->body, _deadlineNanoseconds, std::move(_onAnswer));
+      return;
+    }
+    break;
   case Encoding::OwnerDesk::Reserved3:
+  case Encoding::OwnerDesk::Reserved6:
     break;
   }
   _onAnswer({.outcome = Outcome::Rejected, .detail = DetailOf(PCode::Detail::BadValue), .body = {}});

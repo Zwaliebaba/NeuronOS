@@ -5,20 +5,6 @@
 
 namespace Neuron::Encoding
 {
-namespace
-{
-
-template <class Archive, class Address> void DescribeAddress(Archive& _archive, Address& _address) noexcept
-{
-  for (auto& octet : _address.ipv6)
-  {
-    _archive.U8(octet);
-  }
-  _archive.U16(_address.portNumber);
-  _archive.Require(_address.portNumber != 0, EncodingFault::Contradiction);
-}
-
-} // namespace
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<DeviceAddresses>& _addresses) noexcept
 {

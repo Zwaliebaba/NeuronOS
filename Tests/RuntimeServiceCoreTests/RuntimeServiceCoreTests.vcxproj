@@ -151,6 +151,7 @@
     <ClCompile Include="RecordTests.cpp" />
     <ClCompile Include="Rig.cpp" />
     <ClCompile Include="SealedStoreTests.cpp" />
+    <ClCompile Include="ResultCheckTests.cpp" />
     <ClCompile Include="ServedCallTests.cpp" />
     <ClCompile Include="SimulatedTests.cpp" />
     <ClCompile Include="TaskPinningTests.cpp" />
@@ -165,6 +166,15 @@
     <ClInclude Include="World.h" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\Tools\OutsideMock\OutsideMock.vcxproj">
+      <Project>{86D7F7F8-3FD4-4B12-833B-5243DA36ACE9}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Tools\Assembler\Assembler.vcxproj">
+      <Project>{360B8DD5-BE79-4906-9FA5-CD9332D3978B}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Tools\ComponentWriter\ComponentWriter.vcxproj">
+      <Project>{39DCD668-A884-48BD-B6A1-B45EA1F77A8E}</Project>
+    </ProjectReference>
     <ProjectReference Include="..\..\AppPackage\AppPackage.vcxproj">
       <Project>{0D97DFD6-0AAF-4A89-A454-4253EC61A171}</Project>
     </ProjectReference>

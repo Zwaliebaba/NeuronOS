@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "Encoding/RuntimeBrokerCalls.h"
 #include "Encoding/ChangeLayouts.h"
+#include "Encoding/OutsideLayouts.h"
 #include "Encoding/ServiceLayouts.h"
 
 namespace Neuron::Encoding
@@ -89,6 +90,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   _archive.List(_found.hosts, 0, HOSTS_MAX, [&_archive](auto& _host) { Describe(_archive, _host); });
   _archive.Enumerated(_found.sensitivity);
+  Describe(_archive, _found.limit);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CapabilitiesFound>& _found) noexcept
@@ -175,6 +177,24 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ViewChanged>& _changed) noexcept
 {
   _archive.U64(_changed.view);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CheckResult>& _check) noexcept
+{
+  _archive.Bytes(_check.component, 1, EFFECT_ORDER_BYTES_MAX);
+  DescribeShape(_archive, _check.shape);
+  DescribeName(_archive, _check.interfaceHash);
+  _archive.U32(_check.operation);
+  _archive.Bytes(_check.values, 0, EFFECT_ORDER_BYTES_MAX);
+  _archive.List(_check.answers, 0, RECORDED_ANSWERS_MAX, [&_archive](auto& _answer) { Describe(_archive, _answer); });
+  DescribeOutcome(_archive, _check.outcome);
+  _archive.U32(_check.detail);
+  _archive.Bytes(_check.result, 0, RECEIPT_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ResultChecked>& _checked) noexcept
+{
+  _archive.Flag(_checked.isSame);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CallServed>& _served) noexcept

@@ -21,11 +21,6 @@ using Encoding::HardwareKind;
 using Encoding::PlacementConstraint;
 using Encoding::PlacementReason;
 
-[[nodiscard]] Encoding::RegionName Region(std::string_view _name)
-{
-  return {_name.begin(), _name.end()};
-}
-
 /// This device, of which nothing was measured.
 [[nodiscard]] Encoding::PlacementCandidate ThisDevice()
 {
@@ -34,7 +29,8 @@ using Encoding::PlacementReason;
           .reachesObjects = Fact::Yes,
           .isCleared = Fact::Unknown,
           .hasCapabilities = Fact::Yes,
-          .holdsData = Fact::No};
+          .holdsData = Fact::No,
+          .isYours = Fact::Yes};
 }
 
 [[nodiscard]] Encoding::RankHosts OneHost()
@@ -66,7 +62,8 @@ using Encoding::PlacementReason;
                  .reachesObjects = Fact::Yes,
                  .isCleared = Fact::Yes,
                  .hasCapabilities = Fact::Yes,
-                 .holdsData = Fact::Yes}};
+                 .holdsData = Fact::Yes,
+                 .isYours = Fact::No}};
   rank.weights = Encoding::RankingWeights{.data = 1000, .latency = 2, .cost = 3, .energy = 4};
   rank.energyHere = EnergyState::Battery;
   rank.chosen = Name(0x14);

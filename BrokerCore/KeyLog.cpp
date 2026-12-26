@@ -488,10 +488,10 @@ bool KeyLog::HoldsAll(std::span<const Crypto::Hash256> _events) const noexcept
   return std::ranges::all_of(_events, [this](const Crypto::Hash256& _name) { return m_events.contains(_name); });
 }
 
-void KeyLog::Hold(const Crypto::Hash256& _name, const Crypto::Hash256& _signer, Encoding::KeyEvent&& _event) noexcept
+void KeyLog::Describe(HeldEvent& _outHeld, const Crypto::Hash256& _name, const Crypto::Hash256& _signer,
+                      Encoding::KeyEvent&& _event) noexcept
 {
-  m_spent.erase(_name); // it is held again, so the store is not to drop it unless the rules leave it out again
-  HeldEvent& held = m_events[_name];
+  HeldEvent& held = _outHeld;
   held.event = std::move(_event);
   held.rules.id = _name;
   held.rules.signer = _signer;
@@ -508,6 +508,13 @@ void KeyLog::Hold(const Crypto::Hash256& _name, const Crypto::Hash256& _signer, 
     }
     held.rules.reaches = held.reaches;
   }
+}
+
+void KeyLog::Hold(const Crypto::Hash256& _name, const Crypto::Hash256& _signer, Encoding::KeyEvent&& _event) noexcept
+{
+  m_spent.erase(_name); // it is held again, so the store is not to drop it unless the rules leave it out again
+  HeldEvent& held = m_events[_name];
+  Describe(held, _name, _signer, std::move(_event));
   Learn(held.event);
   LearnUnwrapping(_name, held.event);
   if (m_isTakingFromOutside)
@@ -814,12 +821,29 @@ Encoding::LogPosition KeyLog::PositionOf(const Crypto::Hash256& _device) const n
   return position;
 }
 
-Encoding::KeyEvent KeyLog::WithLists(Encoding::KeyEvent _event, const Crypto::Hash256& _rootKey) const noexcept
+Encoding::KeyEvent KeyLog::WithLists(Encoding::KeyEvent _event, const Crypto::Hash256& _rootKey,
+                                     std::span<const Crypto::Hash256> _notYours) const noexcept
 {
   Rules::KeyEvent described;
   described.signer = _rootKey;
   WriteBody(described, _event.body, std::make_index_sequence<std::variant_size_v<Encoding::KeyEventBody>>{});
-  Rules::KeyEventLists lists = Rules::ListsFor(m_judged, described);
+  // The log as it was before the events that are not yours: what rested on one of them is not judged there, and so is
+  // not named either.
+  Rules::JudgedLog past;
+  if (!_notYours.empty())
+  {
+    std::vector<Rules::KeyEvent> events;
+    events.reserve(m_events.size());
+    for (const auto& [name, held] : m_events)
+    {
+      if (std::ranges::find(_notYours, name) == _notYours.end())
+      {
+        events.push_back(held.rules);
+      }
+    }
+    past = Rules::JudgeLog(events, m_identity);
+  }
+  Rules::KeyEventLists lists = Rules::ListsFor(_notYours.empty() ? m_judged : past, described);
   std::ranges::sort(lists.restsOn);
   std::ranges::sort(lists.hadSeen);
   _event.restsOn = std::move(lists.restsOn);
@@ -840,6 +864,39 @@ Encoding::KeyEvent KeyLog::WithLists(Encoding::KeyEvent _event, const Crypto::Ha
     }
   }
   return _event;
+}
+
+Rules::JudgedLog KeyLog::JudgedWith(const Encoding::KeyEvent& _event, const Crypto::Hash256& _name,
+                                    const Crypto::Hash256& _rootKey) const noexcept
+{
+  HeldEvent added;
+  Describe(added, _name, _rootKey, Encoding::KeyEvent{_event});
+  std::vector<Rules::KeyEvent> events;
+  events.reserve(m_events.size() + 1);
+  for (const auto& [name, held] : m_events)
+  {
+    if (name != _name)
+    {
+      events.push_back(held.rules);
+    }
+  }
+  events.push_back(added.rules);
+  // As Judge does: what the rules leave out goes, and the rest is judged again until nothing more goes.
+  for (;;)
+  {
+    Rules::JudgedLog judged = Rules::JudgeLog(events, m_identity);
+    const std::size_t before = events.size();
+    std::erase_if(events,
+                  [&judged](const Rules::KeyEvent& _held)
+                  {
+                    const std::size_t index = Rules::FindEvent(judged, _held.id);
+                    return index != Rules::NO_EVENT && judged.isSpent[index] != 0;
+                  });
+    if (events.size() == before)
+    {
+      return judged;
+    }
+  }
 }
 
 const Encoding::KeyGroup* KeyLog::FindRootKey(const Crypto::Hash256& _group) const noexcept

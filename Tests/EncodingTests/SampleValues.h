@@ -7,7 +7,9 @@
 #include "Crypto/HashKind.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/Keys.h"
+#include "Encoding/RegionName.h"
 #include "Encoding/SigningChain.h"
+#include "PCode/ComponentShape.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -66,6 +68,11 @@ inline constexpr std::uint64_t HOUR_NANOSECONDS = 3'600'000'000'000u;
   return {.number = _number, .hash = Name(_fill)};
 }
 
+[[nodiscard]] inline Encoding::RegionName Region(std::string_view _name)
+{
+  return {_name.begin(), _name.end()};
+}
+
 [[nodiscard]] inline std::uint8_t HexDigit(char _digit)
 {
   return static_cast<std::uint8_t>(_digit <= '9' ? _digit - '0' : _digit - 'a' + 10);
@@ -99,6 +106,17 @@ void RequireSample(std::string_view _hex, const Record& _value, Writer _write, R
   const auto read = _read(expected);
   Assert::IsTrue(read.has_value(), L"the sample could not be read");
   Assert::IsTrue(*read == _value, L"the sample was read as another value");
+}
+
+/// A component that exports one interface, with one operation that reads.
+[[nodiscard]] inline PCode::ComponentShape SampleShape()
+{
+  return {.interfaces = {{.role = PCode::InterfaceRole::Exported,
+                          .hash = Name(0x71),
+                          .linkKind = PCode::LinkKind::Splittable,
+                          .operations = {PCode::OperationKind::Read}}},
+          .memoryBytes = 4096,
+          .frameSlotCount = 64};
 }
 
 /// The same, for a record that is named by the hash of its bytes.
