@@ -66,8 +66,8 @@ The owner paused the work, and ended the pause the same day. How to take it up a
 3. **Then one after another:** P37's replacing of a root key, and P50's last pages. Beside them P36's broker side.
 4. **P47 is in** ([ADR-126](ADR/ADR-126-large-content-from-an-app.md),
    [ADR-127](ADR/ADR-127-an-edit-names-what-it-did-not-touch.md)). P62 is in too, with
-   [ADR-147](ADR/ADR-147-a-second-fence-around-a-confined-process.md). Its registry walk ran on the owner's two
-   PCs and showed one limit, and it is to be repeated there to its end. P61 goes on in its branch.
+   [ADR-147](ADR/ADR-147-a-second-fence-around-a-confined-process.md). The walks of the registry and of the
+   system's drive passed on the owner's two PCs. P61 goes on in its branch.
 5. **After the owner's first run:** P26's second run, with suspend, lift, remove and unlock, which ends at M2. After M2
    come P61's merge, P38, P52 and P54. P60 follows P36, P50 and P61.
 6. **Adding a device without an address** (P63 to P67), asked by the owner on 2026-12-26 after the first run. The design
@@ -246,9 +246,10 @@ These mostly own directories of their own, and run side by side where "Needs" al
 
 - **What takes longest is one chain:** P02, then P11, then P14, then P19. P15 comes before P19 too. A day lost there is a day
   lost at M1. P02 merges its change and intent records first, and its rarer ones after.
-- **CI is the brake, not the number of threads.** Each pull request that touches code runs seven Windows
-  jobs, about five at a time. The slowest, `Debug|x64`, took 72 minutes on 2026-12-24, and the slowest
-  part of `Asan` 58. A change to Markdown alone runs none. Push when a piece is whole.
+- **CI is the brake, not the number of threads.** A push to a pull request that touches code starts seven jobs, five of
+  them on Windows, and about twenty jobs run at once. The check took 27 to 38 minutes on 2026-12-26. The suites
+  unoptimized and under `Asan`, ARM64 and fuzzing run every night on `main` instead
+  ([ADR-150](ADR/ADR-150-ci-tests-side-by-side.md)). A change to Markdown alone runs none. Push when a piece is whole.
 
 **ADR numbers.** Each package has numbers of its own, so that parallel pull requests don't collide. A
 number that is not used stays unused.
@@ -267,7 +268,9 @@ number that is not used stays unused.
 1. A package edits only what it owns. Something needed elsewhere is asked of the thread that owns it.
 2. Merge `main` into the branch before merging the pull request, and let CI run on that. Two changes
    that each pass alone can still break together, and nothing on GitHub prevents it.
-3. After merging, look at the run on `main`. Whoever turned it red repairs it before anything else.
+3. After merging, look at the run on `main`. Whoever turned it red repairs it before anything else. The same holds for
+   the nightly run. A change that could break `Asan`, ARM64 or a fuzz target can be tried before it is merged, by
+   starting `nightly.yml` by hand on its branch.
 4. AGENTS.md rules from R29 are numbered when they merge, not before.
 5. Portable code can be read by a second compiler in a Linux container before it is pushed:
    `g++ -std=c++23 -fsyntax-only -I. -I<project> <file>`. On 2026-12-22 g++ 13.3 accepted every `.cpp`

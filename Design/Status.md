@@ -7,9 +7,10 @@ and the date above.
 
 What was built and had not reached `main` by then is [in a table of its own](#built-and-not-on-main).
 Everything else here is about `main`. It was written by reading the design documents, the ADRs and the
-code. CI builds and runs x64 in Debug, Asan and Fuzz, and ARM64 in Debug
-([ADR-139](ADR/ADR-139-arm64-is-built-and-run.md), which says what is not shown there). Release is built
-there for cryptography alone.
+code. CI runs every test on x64 for each change, on optimized code. Every night it runs x64 in Debug, Asan and Fuzz, and
+ARM64 in Debug ([ADR-150](ADR/ADR-150-ci-tests-side-by-side.md), and
+[ADR-139](ADR/ADR-139-arm64-is-built-and-run.md), which says what is not shown on ARM64). Release is built there for
+cryptography alone.
 
 ## In short
 
@@ -62,7 +63,7 @@ yet.** Every key is a public test key, and what can be done without the test too
 |---|---|
 | Waiting, clocks, randomness, memory, console, start-up | Built |
 | Channels | Built |
-| Processes and confinement | Built, with a second fence beside the AppContainer ([ADR-147](ADR/ADR-147-a-second-fence-around-a-confined-process.md)). It held in the registry of the owner's two PCs, whose runs stopped before their end and are to be repeated |
+| Processes and confinement | Built, with a second fence beside the AppContainer ([ADR-147](ADR/ADR-147-a-second-fence-around-a-confined-process.md)). On the owner's two PCs it left nothing open for writing in the registry or on the system's drive, as far as the tests could look |
 | UDP | Built, with the network grant ([ADR-037](ADR/ADR-037-udp-on-windows.md)) |
 | Storage | Built ([ADR-035](ADR/ADR-035-byte-stores-on-windows.md), [ADR-112](ADR/ADR-112-a-damaged-store-is-refused.md), [ADR-113](ADR/ADR-113-reading-back-and-removing.md)) |
 | Display and input | Built ([ADR-122](ADR/ADR-122-a-window-keys-and-the-pointer.md)). `Screen` uses it |
