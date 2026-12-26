@@ -174,6 +174,51 @@ public:
     Assert::IsTrue(ReadAll(world, rig) == Bytes(changed.begin(), changed.begin() + 20'000));
   }
 
+  TEST_METHOD(ContentTheStoreGaveUpIsSaidToBeNotKept)
+  {
+    World world;
+    Rig rig(world, SmallPieces());
+    const Bytes content = MadeContent(60'000, 1);
+    const auto before = world.chunks;
+    Assert::IsTrue(Write(world, rig, 1, WritingOf(content)).outcome == PCode::Outcome::Done);
+    std::set<Crypto::Hash256> written;
+    for (const auto& [name, chunk] : world.chunks)
+    {
+      if (!before.contains(name))
+      {
+        written.insert(name);
+      }
+    }
+    // What the app is told of its read, with nothing of the content in memory.
+    std::uint32_t detail = ~std::uint32_t{0};
+    const auto look = [&world, &rig, &detail]
+    {
+      rig.Crash();
+      world.vaultApp = [&detail](std::uint32_t, std::uint32_t, std::span<const std::uint8_t>,
+                                 const std::vector<AppReply>& _replies) -> AppStep
+      {
+        if (_replies.empty())
+        {
+          return ReadAt(0, 7'000);
+        }
+        detail = _replies.back().detail;
+        return AppReturn{.outcome = _replies.back().outcome, .values = {}};
+      };
+      return AskOnce(rig, READ, Encoding::ReadPurpose{}).outcome;
+    };
+    world.givenUpChunks = written;
+    Assert::IsTrue(look() == PCode::Outcome::NotAvailableOffline);
+    Assert::AreEqual(static_cast<std::uint32_t>(Encoding::ServiceDetail::NotKept), detail, L"the app is told that waiting brings nothing");
+    // A chunk that is only not here says nothing of the kind.
+    world.givenUpChunks.clear();
+    const auto kept = world.chunks;
+    std::erase_if(world.chunks, [&written](const auto& _chunk) { return written.contains(_chunk.first); });
+    Assert::IsTrue(look() == PCode::Outcome::NotAvailableOffline);
+    Assert::AreEqual(std::uint32_t{0}, detail);
+    world.chunks = kept;
+    Assert::IsTrue(ReadAll(world, rig) == content);
+  }
+
   TEST_METHOD(AnEditReadsAndStoresAFewPieces)
   {
     World world;

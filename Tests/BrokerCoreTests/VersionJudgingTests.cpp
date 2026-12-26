@@ -236,6 +236,38 @@ public:
     Assert::IsTrue(seat.Judge(first, second).view > before.view, L"a suspension was taken, and the view has the same number");
   }
 
+  TEST_METHOD(AViewThatMovesWhileTheWritesAreReadIsNoYes)
+  {
+    Household house;
+    std::vector<Bytes> writes{WriteLedger(house, CENTER, house.ledger)};
+    for (int count = 0; count != 7; ++count)
+    {
+      writes.push_back(WriteLedger(house, CENTER, NameOf(writes.back())));
+    }
+    Seat seat(house, writes);
+    seat.Hear(EDGE);
+    seat.Hear(CENTER);
+    AreEqual(VersionsVerdict::Admitted, seat.Judge(writes.front(), writes.back()));
+    // The question is asked, and the edge device is removed while the broker reads the writes page by page. The
+    // removal takes nothing from these versions, and leaves two devices, of which the other one makes the view fresh.
+    Installation& place = seat.machine.At(0);
+    const Encoding::SignedRecord removal =
+      house.RootEvent(Encoding::RemoveDevice{.device = house.devices[EDGE].name, .cut = {}, .heir = {}, .keeps = {}});
+    StoreAsked& judging = place.storeAsked.emplace_back(StoreAsked{
+      .request = Encoding::JudgeVersions{.object = house.ledger, .version = NameOf(writes.front()), .head = NameOf(writes.back())},
+      .timeLeftNanoseconds = 20 * SECOND});
+    StoreAsked& taking =
+      place.storeAsked.emplace_back(StoreAsked{.request = Encoding::TakeKeyEvents{{removal}}, .timeLeftNanoseconds = 20 * SECOND});
+    Assert::IsTrue(seat.machine.RunUntil([&judging, &taking] { return judging.end.index() != 0 && taking.end.index() != 0; }));
+    Assert::AreEqual(
+      static_cast<int>(RecordVerdict::Taken),
+      static_cast<int>(ResultOf<Encoding::KeyEventsTaken>(std::get<Encoding::StoreToBrokerAnswer>(taking.end)).verdicts.front()));
+    AreEqual(VersionsVerdict::NotYet, ResultOf<Encoding::VersionsJudged>(std::get<Encoding::StoreToBrokerAnswer>(judging.end)),
+             L"said on a view that changed while the writes were read");
+    place.store.events.push_back(removal);
+    AreEqual(VersionsVerdict::Admitted, seat.Judge(writes.front(), writes.back()), L"asked again on the view as it is now");
+  }
+
   TEST_METHOD(NothingIsAdmittedWhileTheIdentityIsContested)
   {
     Household house;

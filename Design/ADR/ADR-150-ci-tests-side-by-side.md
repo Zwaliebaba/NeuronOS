@@ -41,6 +41,15 @@ two-machine rehearsal, both checkers, the reference compiler and the timing test
 build of `Debug|x64`. `_DEBUG` and the debug runtime stay, and warnings are still errors. `Build/MakeFilter.py` lets each
 of the two jobs build only what its suites need.
 
+**7. A change also waits for `Fuzz`, `Asan` and `Debug|ARM64` to build,** in two jobs that run nothing. Added the same
+evening, when nightly runs on a branch showed three files on `main` that no longer compiled: `WorkspaceHost.cpp` for the
+fuzz targets and `BackupTests.cpp` under AddressSanitizer (C1128, too many sections), and `BrokerRootKeysTests.cpp` for
+ARM64 and in plain Debug (C4702, unreachable code). `Fuzz` and ARM64 take six minutes each to build and `Asan` 8 to 15,
+which is less than the tests beside them take.
+
+`BrokerCoreTests` and `WorkspaceHost.cpp` are compiled with `/bigobj` for it, in every configuration. `WorkspaceHost.cpp` is
+still to be split.
+
 ## What it showed
 
 Every suite in one job, four processes at once, run 51900196696 on 2026-12-26: all 3,868 tests passed in both, and the 30

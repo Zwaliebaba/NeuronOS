@@ -189,7 +189,12 @@
     <ClCompile Include="RuntimeRecords.cpp" />
     <ClCompile Include="TaskPinning.cpp" />
     <ClCompile Include="ViewHanding.cpp" />
-    <ClCompile Include="WorkspaceHost.cpp" />
+    <!-- With the sanitizer and the fuzzer this file has more sections than a plain object file holds (C1128). The option
+         is there in every configuration, because the configurations differ in nothing else. Split the file, and take it
+         away, once pull requests 198 and 218, which change it, are in. -->
+    <ClCompile Include="WorkspaceHost.cpp">
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="AppFrame.h" />
