@@ -65,6 +65,7 @@
     <ClCompile Include="TrustedClock.cpp" />
     <ClCompile Include="Unwrapper.cpp" />
     <ClCompile Include="VersionCommits.cpp" />
+    <ClCompile Include="VersionJudging.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Introducing.h" />
@@ -134,5 +135,6 @@
     <ClInclude Include="TrustedClock.h" />
     <ClInclude Include="Unwrapper.h" />
     <ClInclude Include="VersionCommits.h" />
+    <ClInclude Include="VersionJudging.h" />
   </ItemGroup>
 </Project>

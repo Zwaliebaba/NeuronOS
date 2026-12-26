@@ -325,8 +325,9 @@ def broker_and_store():
       "EpochRead": done(11, sized(b"\x34") + sized(b"")),
       "EpochReadWithItsGrant": done(11, sized(b"\x34") + sized(b"\x35")),
       "WritesRead": done(12, listed([sized(b"\x31"), sized(b"\x32")]) + u64(6) + YES),
-      "HeldThroughRead": done(13, link(9, 0x49)),
-      "NothingHeldThrough": done(13, link(0, 0)),
+      "HeldThroughRead": done(13, link(9, 0x49) + link(9, 0x49) + listed([])),
+      "HeldThroughWithLaterVersions": done(13, link(4, 0x44) + link(9, 0x49) + listed([sized(b"\x31"), sized(b"\x32")])),
+      "NothingHeldThrough": done(13, link(0, 0) + link(0, 0) + listed([])),
       "OrderHeadStated": done(14),
       "HeirsStated": done(15),
       "NodeServed": done(16, sized(b"\x63")),
@@ -340,6 +341,7 @@ def broker_and_store():
       "TakeChain": request(3, name(0x14) + STRETCH + signatures),
       "CarrySync": request(4, name(0x14) + carried),
       "ReadSyncScope": request(5, name(0x14) + YES),
+      "JudgeVersions": request(6, name(0x68) + name(0x81) + name(0x85)),
     },
     ("StoreToBroker", True): {
       "KeyEventsTaken": done(1, listed([u8(1), u8(2), u8(3), u8(4)])),
@@ -348,6 +350,8 @@ def broker_and_store():
       "SyncCarried": done(4, sized(b"\x51")),
       "SyncScopeRead": done(5, scope),
       "ScopeOfEverythingRead": done(5, everything),
+      "VersionsJudged": done(6, u8(1) + u64(7) + optional(name(0x85)) + optional(name(0x90))),
+      "VersionsNotYetJudged": done(6, u8(3) + u64(7) + optional(None) + optional(None)),
     },
   }
 

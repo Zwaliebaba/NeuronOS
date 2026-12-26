@@ -358,6 +358,34 @@ template <class Held, class Add>
 namespace
 {
 
+/// Whether every chunk and epoch record that a manifest names is here.
+[[nodiscard]] bool HoldsWhatItNames(const StoreIndex& _index, const HeldManifest& _manifest) noexcept
+{
+  return std::ranges::all_of(_manifest.chunks, [&_index](const Crypto::Hash256& _chunk)
+                             { return _index.FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr; }) &&
+         std::ranges::all_of(_manifest.epochs, [&_index](const Crypto::Hash256& _epoch)
+                             { return _index.FindItem(Encoding::ItemKind::EpochRecord, _epoch) != nullptr; });
+}
+
+/// Whether a version whose chunks are not all here is complete all the same: its content was given up here, or it was
+/// taken without content, and every head of its object is here whole (ADR-130). It is neither missing nor whole, and
+/// nothing more of it will come from this store.
+[[nodiscard]] bool IsCompleteWithoutContent(const StoreIndex& _index, const Crypto::Hash256& _change,
+                                            const HeldManifest& _manifest) noexcept
+{
+  const HeldVersionNotes* noted = _index.FindVersionNotes(_change);
+  const HeldObject* object = noted == nullptr || noted->content == VersionContent::Here ? nullptr : _index.FindObject(_manifest.object);
+  return object != nullptr && !object->heads.contains(_change) &&
+         std::ranges::all_of(object->heads,
+                             [&_index](const Crypto::Hash256& _head)
+                             {
+                               const HeldChange* head = _index.FindChange(_head);
+                               const HeldManifest* manifest =
+                                 head == nullptr || !head->manifest ? nullptr : _index.FindManifest(*head->manifest);
+                               return manifest != nullptr && HoldsWhatItNames(_index, *manifest);
+                             });
+}
+
 /// A change and everything it leads to, as sync says what a change leads to (ObjectStoreCore/SyncAnswers.cpp).
 [[nodiscard]] bool HoldsWhole(const StoreIndex& _index, const Crypto::Hash256& _change) noexcept
 {
@@ -377,10 +405,7 @@ namespace
   {
     return false;
   }
-  return std::ranges::all_of(manifest->chunks, [&_index](const Crypto::Hash256& _chunk)
-                             { return _index.FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr; }) &&
-         std::ranges::all_of(manifest->epochs, [&_index](const Crypto::Hash256& _epoch)
-                             { return _index.FindItem(Encoding::ItemKind::EpochRecord, _epoch) != nullptr; });
+  return HoldsWhatItNames(_index, *manifest) || IsCompleteWithoutContent(_index, _change, *manifest);
 }
 
 [[nodiscard]] Encoding::BackupHeld HeldOf(const StoreIndex& _index, const Encoding::AskBackupHeld& _asked) noexcept

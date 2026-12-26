@@ -172,6 +172,7 @@
     <ClCompile Include="SessionProofsTests.cpp" />
     <ClCompile Include="SyncScopeTests.cpp" />
     <ClCompile Include="TaskDecisionsTests.cpp" />
+    <ClCompile Include="VersionJudgingTests.cpp" />
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
