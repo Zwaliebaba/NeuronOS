@@ -8,30 +8,24 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  probe:
+  trial:
+    name: trial ${{ matrix.configuration }}
     runs-on: windows-2025-vs2026
-    timeout-minutes: 20
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [Debug, Asan]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: microsoft/setup-msbuild@v2
-      - shell: pwsh
+      - name: Build
+        shell: pwsh
         run: |
-          Write-Output "processors: $env:NUMBER_OF_PROCESSORS"
-          Get-CimInstance Win32_Processor | Format-List Name, NumberOfCores, NumberOfLogicalProcessors
-          msbuild NeuronCore.slnx "/t:Tests\CoreLibraryTests" /p:Configuration=Debug /p:Platform=x64 /m /nologo /v:minimal
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
-          $dll = "x64\Debug\CoreLibraryTests.dll"
-          Measure-Command { & $vstest $dll /ListFullyQualifiedTests "/ListTestsTargetPath:names.txt" | Out-Host } | Select-Object TotalSeconds
-          $names = @(Get-Content names.txt)
-          Write-Output "names: $($names.Count)"; $names | Select-Object -First 5 | ForEach-Object { "[$_]" }
-          Set-Content some.rsp "/Tests:$($names[0]),$($names[1]),$($names[2])"
-          Write-Output "--- rsp"
-          & $vstest $dll "@some.rsp" /Platform:x64 "/Logger:trx;LogFileName=a.trx" /ResultsDirectory:R1
-          Write-Output "exit $LASTEXITCODE"
-          Write-Output "--- arg"
-          & $vstest $dll "/Tests:$($names[0]),$($names[1])" /Platform:x64 "/Logger:trx;LogFileName=b.trx" /ResultsDirectory:R2
-          Write-Output "exit $LASTEXITCODE"
-          Get-ChildItem R1, R2 -Recurse | ForEach-Object FullName
-          Get-Content R2\b.trx -ErrorAction SilentlyContinue
-          exit 0
+          $parallel = if ('${{ matrix.configuration }}' -eq 'Asan') { '/m:1' } else { '/m' }
+          msbuild NeuronCore.slnx /p:Configuration=${{ matrix.configuration }} /p:Platform=x64 $parallel /nologo /v:minimal /warnaserror
+      - name: Tests
+        run: python Build\RunTests.py --configuration ${{ matrix.configuration }}
