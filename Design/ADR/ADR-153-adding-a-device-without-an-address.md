@@ -5,8 +5,9 @@ one network, with no address** ("What is built"). The rest is a design.
 
 **Reviewed for security once, 2026-12-26, and changed for it.** By numbers on one network (P63) may be built. A device
 that shows the picture, with the code, is sound, and waits for the meeting point (P64). **A new machine that shows
-the picture is the owner's to decide (D27)**, because as first written it undid the owner's decision of 2026-12-23
-that the second number stays. It changes how the pairing of
+the picture was the owner's to decide (D27)**, because as first written it undid the owner's decision of 2026-12-23
+that the second number stays. **Decided by the owner on 2026-12-26: nothing is typed on one network, and the second
+number of six digits is typed where the two meet at a meeting point.** It changes how the pairing of
 [ADR-076](ADR-076-the-owners-door.md) is reached and what a person carries between the two machines, and nothing about
 who may add a device.
 
@@ -95,7 +96,7 @@ This is the owner's example: the phone is a device, and the PC is new.
 2. At the device: *Your devices*, *Add a device*, and point the camera at it.
 3. The device says what it is about to do, and a root key signs.
 4. **Where the two did not meet on one network**, the device shows a second number of six digits, and you type it at
-   the new machine. *Proposed, and the owner's to decide (D27).*
+   the new machine. *Decided by the owner on 2026-12-26 (D27).*
 5. The new machine says whose device it now is.
 
 On one network nothing is typed. What does the three jobs:
