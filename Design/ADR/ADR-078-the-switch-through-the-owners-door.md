@@ -169,7 +169,8 @@ On Linux with g++ 13 under AddressSanitizer and UndefinedBehaviorSanitizer, not 
   additions are dropped, so the switch can't name them. The device that made the switch is still none of yours: it
   prepares no addition, makes no session, so the switch does not leave it by sync, and it does not start again. How
   a first device is added to an identity that has root keys and no device is not built. The owner left it to coming
-  back from a total loss (P50) on 2026-12-26.
+  back from a total loss (P50) on 2026-12-26. [ADR-148](ADR-148-what-a-switch-brings-back.md) says how the devices themselves
+  come back, and is not built.
 - **An event this device has not heard of is void after the switch**, yours or not. The preview can't list it.
 - **`notYours` holds 2,048 names.** A forger who adds more events than that is undone by leaving out the event their
   authority rests on, not each event.

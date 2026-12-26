@@ -6,6 +6,7 @@
 #include "BrokerCore/KeyLog.h"
 #include "Tests/BrokerCoreTests/Books.h"
 #include "Tests/BrokerCoreTests/Household.h"
+#include "Tests/BrokerCoreTests/NodeStoreStandIn.h"
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
@@ -16,6 +17,8 @@ namespace
 
 using BrokerCore::KeyLog;
 using Encoding::RecordVerdict;
+
+constexpr std::uint8_t FALLBACK = 3; // the key the household commits to (Tests/BrokerCoreTests/Household.h)
 
 void AreEqual(RecordVerdict _expected, RecordVerdict _verdict)
 {
@@ -55,6 +58,43 @@ public:
     Assert::IsTrue(log->PositionOf(house.devices[CENTER].name).empty(), L"a device that is no heir has nothing to name");
     Assert::IsTrue(log->FindDevice(house.devices[EDGE].name)->role == Encoding::DeviceRole::Node);
     Assert::IsFalse(log->IsAccepted(Filled(1)));
+  }
+
+  TEST_METHOD(OnlyASwitchThatTheCommittedFallbackKeySignedIsOneByTheFallbackKey)
+  {
+    // What a void device goes by when a machine it only kept the addition of hands it key events (ADR-148): whoever
+    // holds a root key and not the fallback key makes none of these.
+    const Household house;
+    const auto log = LogOf(house);
+    const auto switchBy = [&house](const TestKey& _shown, const TestKey& _signing, Hash256 _next)
+    {
+      std::vector<Encoding::KeyGroup> groups{TestKey(82).Group(), TestKey(83).Group()};
+      std::ranges::sort(groups, {}, [](const Encoding::KeyGroup& _group) { return *Encoding::NameOf(_group); });
+      const Encoding::KeyEvent event = house.author->WithLists(
+        {.restsOn = {},
+         .hadSeen = {},
+         .body = Encoding::SwitchRootKeys{.fallbackKey = _shown.Group(), .rootKeys = std::move(groups), .nextFallbackCommitment = _next}},
+        house.rootKeys[0].Name());
+      Bytes record = *Encoding::WriteKeyEvent(event);
+      Bytes signatures = SignedByAll(Crypto::HashOf(Crypto::HashKind::KeyEvent, record), {house.rootKeys[0], _signing});
+      return Encoding::SignedRecord{.record = std::move(record), .signatures = std::move(signatures)};
+    };
+    const Encoding::SignedRecord yours = switchBy(TestKey(FALLBACK), TestKey(FALLBACK), TestKey(81).Name());
+    Assert::IsTrue(log->IsByTheFallbackKey(yours));
+    // A key of the forger's own that nothing committed to, and the committed key shown without its signature.
+    Assert::IsFalse(log->IsByTheFallbackKey(switchBy(TestKey(66), TestKey(66), TestKey(81).Name())));
+    Assert::IsFalse(log->IsByTheFallbackKey(switchBy(TestKey(FALLBACK), TestKey(66), TestKey(81).Name())));
+    // No other kind, whoever signed it.
+    Assert::IsFalse(log->IsByTheFallbackKey(house.events.back()));
+    Encoding::SignedRecord changed = yours;
+    changed.record.back() ^= 1;
+    Assert::IsFalse(log->IsByTheFallbackKey(changed));
+    // A second switch is signed by the key that the first committed to, which the log need not hold yet.
+    const Encoding::SignedRecord second = switchBy(TestKey(81), TestKey(81), TestKey(84).Name());
+    Assert::IsFalse(log->IsByTheFallbackKey(second));
+    const std::vector<Hash256> committed{TestKey(81).Name()};
+    Assert::IsTrue(log->IsByTheFallbackKey(second, committed));
+    Assert::IsTrue(log->Judged().events.size() == house.events.size(), L"asking took something");
   }
 
   TEST_METHOD(AnotherIdentitysInceptionIsRefused)

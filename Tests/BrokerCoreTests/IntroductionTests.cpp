@@ -678,7 +678,7 @@ public:
     Assert::AreEqual(std::variant_size_v<Encoding::PeerRequest>, ofAnIntroduction.size() + others.size(),
                      L"a new message is on no list until it is put on one");
     const auto kinds = {PeerKind::Device, PeerKind::Machine,    PeerKind::Pairing, PeerKind::Reader,
-                        PeerKind::Lifted, PeerKind::Introduced, PeerKind::Outside};
+                        PeerKind::Lifted, PeerKind::Introduced, PeerKind::Outside, PeerKind::Switched};
     for (const PeerKind kind : kinds)
     {
       const bool mayIntroduce = kind == PeerKind::Machine || kind == PeerKind::Reader;

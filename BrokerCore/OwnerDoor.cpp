@@ -142,6 +142,11 @@ void OwnerDoor::Ask(std::span<const std::uint8_t> _request, std::uint64_t _deadl
   _onAnswer({.outcome = Outcome::Rejected, .detail = DetailOf(PCode::Detail::BadValue), .body = {}});
 }
 
+void OwnerDoor::TakeCarriedSwitch(Encoding::SignedRecord&& _event, std::function<void()>&& _onDone) noexcept
+{
+  m_identity.TakeCarriedSwitch(std::move(_event), std::move(_onDone));
+}
+
 void OwnerDoor::Serve(Ipc::IncomingCallId _call, const Encoding::OwnerAsks& _asked, std::uint64_t _deadlineNanoseconds) noexcept
 {
   Ask(_asked.request, _deadlineNanoseconds,

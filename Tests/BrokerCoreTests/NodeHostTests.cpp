@@ -352,7 +352,7 @@ public:
       Encoding::IntroductionCommit{}, Encoding::IntroductionOpen{}, Encoding::OutsideDo{}, Encoding::OutsideFind{}};
     Assert::AreEqual(std::variant_size_v<Encoding::PeerRequest>, others.size() + 1, L"a new message is on no list until it is put on one");
     const auto kinds = {PeerKind::Device, PeerKind::Machine,    PeerKind::Pairing, PeerKind::Reader,
-                        PeerKind::Lifted, PeerKind::Introduced, PeerKind::Outside};
+                        PeerKind::Lifted, PeerKind::Introduced, PeerKind::Outside, PeerKind::Switched};
     for (const PeerKind kind : kinds)
     {
       for (const Encoding::PeerRequest& request : others)

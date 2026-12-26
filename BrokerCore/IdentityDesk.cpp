@@ -146,6 +146,18 @@ using PCode::Outcome;
       changes.devicesBack.push_back(event.id);
     }
   }
+  // And the devices whose additions a root key's event had taken away, which the switch names from what was kept of
+  // them (ADR-148). They are not in the log before it.
+  for (const Rules::KeyEvent& event : _after.events)
+  {
+    const Rules::DeviceStanding is = Rules::StandingOf(_after, event.id);
+    if (event.kind == Rules::KeyEventKind::AddDevice && Rules::FindEvent(_before, event.id) == Rules::NO_EVENT && is.isYours &&
+        !is.isRemoved && changes.devicesBack.size() < Encoding::KNOWN_DEVICES_MAX)
+    {
+      changes.devicesBack.push_back(event.id);
+    }
+  }
+  std::ranges::sort(changes.devicesBack);
   return changes;
 }
 
@@ -187,9 +199,9 @@ void IdentityDesk::Serve(std::span<const std::uint8_t> _body, std::uint64_t /*_d
   {
     SubmitSwitch(std::move(*change), std::move(_onAnswer));
   }
-  else if (std::holds_alternative<Encoding::AskEvents>(*request))
+  else if (const auto* events = std::get_if<Encoding::AskEvents>(&*request))
   {
-    ListEvents(_onAnswer);
+    ListEvents(events->notYourKeys, _onAnswer);
   }
   else
   {
@@ -455,6 +467,10 @@ void IdentityDesk::PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding
   for (const Crypto::Hash256& name : _wish.notYours)
   {
     const std::size_t index = Rules::FindEvent(judged, name);
+    if (index == Rules::NO_EVENT && identity.log.IsShelved(name))
+    {
+      continue; // one that the broker kept, and that this switch would bring back (ADR-148): it is then left where it is
+    }
     if (index == Rules::NO_EVENT || judged.events[index].kind == Rules::KeyEventKind::Inception ||
         judged.events[index].kind == Rules::KeyEventKind::Suspend)
     {
@@ -462,13 +478,30 @@ void IdentityDesk::PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding
       return;
     }
   }
+  // A key that was not theirs is a root key that this log knows, and a device that is to come back in spite of what
+  // held it is one that is kept and held, with those keys left out.
+  if (!std::ranges::all_of(_wish.notYourKeys,
+                           [&identity](const Crypto::Hash256& _key) { return identity.log.FindRootKey(_key) != nullptr; }))
+  {
+    _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::NotHere)));
+    return;
+  }
+  const std::vector<Crypto::Hash256> heldWithout = identity.log.HeldDevices(_wish.notYours, _wish.notYourKeys, {});
+  if (!std::ranges::all_of(_wish.broughtBack,
+                           [&heldWithout](const Crypto::Hash256& _device) { return std::ranges::binary_search(heldWithout, _device); }))
+  {
+    _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::NotHere)));
+    return;
+  }
+  // Bringing one back may hold another again, which it had suspended: so this is asked anew with them.
+  std::vector<Crypto::Hash256> devicesHeld = identity.log.HeldDevices(_wish.notYours, _wish.notYourKeys, _wish.broughtBack);
   const Encoding::KeyEvent event =
     identity.log.WithLists({.restsOn = {},
                             .hadSeen = {},
                             .body = Encoding::SwitchRootKeys{.fallbackKey = _wish.fallbackKey,
                                                              .rootKeys = _wish.rootKeys,
                                                              .nextFallbackCommitment = _wish.nextFallbackCommitment}},
-                           _rootKey, _wish.notYours);
+                           _rootKey, _wish.notYours, _wish.notYourKeys, _wish.broughtBack);
   auto bytes = Encoding::WriteKeyEvent(event);
   if (!bytes)
   {
@@ -502,6 +535,11 @@ void IdentityDesk::PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding
   }
   Encoding::SwitchPrepared prepared = WhatChanges(judged, after);
   prepared.event = std::move(*bytes);
+  // Only those that the switch could have brought back: one that the person left out by its name is not held, it is
+  // left out.
+  std::erase_if(devicesHeld,
+                [&_wish](const Crypto::Hash256& _device) { return std::ranges::find(_wish.notYours, _device) != _wish.notYours.end(); });
+  prepared.devicesHeld = std::move(devicesHeld);
   prepared.isViewFresh = identity.IsViewFresh();
   _onAnswer(With(Outcome::Done, 0, prepared));
 }
@@ -599,6 +637,17 @@ void IdentityDesk::SubmitSwitch(Encoding::AskSubmitSwitch&& _asked, OnAnswer&& _
     }
   }
   Take(std::move(_asked.event), std::move(_onAnswer));
+}
+
+void IdentityDesk::TakeCarriedSwitch(Encoding::SignedRecord&& _event, std::function<void()>&& _onDone) noexcept
+{
+  const auto event = Encoding::ReadKeyEvent(_event.record);
+  if (!event || !std::holds_alternative<Encoding::SwitchRootKeys>(event->body))
+  {
+    _onDone();
+    return;
+  }
+  Take(std::move(_event), [onDone = std::move(_onDone)](Encoding::OwnerAnswer&&) { onDone(); });
 }
 
 void IdentityDesk::Take(Encoding::SignedRecord&& _signed, OnAnswer&& _onAnswer) noexcept
@@ -746,7 +795,7 @@ void IdentityDesk::Suspend(const Encoding::AskSuspend& _asked, OnAnswer&& _onAns
 
 // ── What this device knows ──
 
-void IdentityDesk::ListEvents(const OnAnswer& _onAnswer) const noexcept
+void IdentityDesk::ListEvents(std::span<const Crypto::Hash256> _notYourKeys, const OnAnswer& _onAnswer) const noexcept
 {
   const Rules::JudgedLog& judged = m_parts.identity.log.Judged();
   Encoding::EventsKnown known;
@@ -763,6 +812,24 @@ void IdentityDesk::ListEvents(const OnAnswer& _onAnswer) const noexcept
                             .counts = judged.standings[index] == Rules::EventStanding::Counts,
                             .isKept = judged.standings[index] == Rules::EventStanding::Kept});
   }
+  // And what the broker kept of the events that a root key's event took away (ADR-148). They count for nothing. A
+  // switch brings them back, so the person has to be able to say of each that it is not theirs.
+  // All of them or none: KeptEvents gives none where they would not all fit, and then a switch is offered none.
+  static_assert(SHELF_SHOWN_EVENTS_MAX == Encoding::SWITCH_NAMES_MAX);
+  for (const KeyLog::KeptEvent& kept : m_parts.identity.log.KeptEvents(_notYourKeys))
+  {
+    if (known.events.size() == Encoding::SWITCH_NAMES_MAX)
+    {
+      break;
+    }
+    known.events.push_back({.event = kept.id,
+                            .kind = static_cast<std::uint8_t>(static_cast<std::uint8_t>(kept.kind) + 1u),
+                            .signer = kept.signer,
+                            .subject = kept.kind == Rules::KeyEventKind::AddDevice ? kept.id : kept.subject,
+                            .counts = false,
+                            .isKept = false});
+  }
+  std::ranges::sort(known.events, {}, &Encoding::KnownEvent::event);
   _onAnswer(With(Outcome::Done, 0, known));
 }
 

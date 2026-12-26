@@ -34,9 +34,11 @@ public:
   /// Takes a stretch that starts at or below the end of what is held. Links that are held already have to be the same:
   /// the first of two branches is the one that stays, unless a root key's cut names a link of the other
   /// (Design/Identity.md, "Device lifecycle"), which then replaces it from where the two part. Returns the last number
-  /// of the stretch that a signature covers, or zero for a stretch of a branch that is not taken.
+  /// of the stretch that a signature covers, or zero for a stretch of a branch that is not taken. The chain of a device
+  /// that the log does not hold is not taken, unless `_isShelvedTaken` says that a device whose addition is on the
+  /// shelf will do (ADR-148): a broker says so for its own chain alone, when it starts.
   std::uint64_t Take(const Crypto::Hash256& _device, const Encoding::ChainStretch& _stretch,
-                     std::span<const std::vector<std::uint8_t>> _signatures) noexcept;
+                     std::span<const std::vector<std::uint8_t>> _signatures, bool _isShelvedTaken = false) noexcept;
 
   /// Adds the link this device has made and signed itself, which follows the end.
   void Append(const Crypto::Hash256& _device, const Crypto::Hash256& _certificate, const Encoding::ItemLink& _link) noexcept;

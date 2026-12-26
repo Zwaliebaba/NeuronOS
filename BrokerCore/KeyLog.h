@@ -9,6 +9,9 @@
 // that count for nothing fills the log, and each layer of events has room for the one that ends a flood in the layer
 // below it.
 //
+// Some of what is left out is kept beside the log, on a shelf (ADR-148): an event that counted here and that a root key's
+// event then took away. A switch can name it, and that brings it back. The rules are never given the shelf.
+//
 // What is signed is checked before it is read. The signature names its key group, the group is one this log knows
 // already, and the hash is taken over the bytes as they are. Two records can't be checked so: the inception, which its
 // name authenticates, and a suspension, whose signature is over a link that only its own fields give.
@@ -17,6 +20,7 @@
 #include "Crypto/Hash256.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/KeyEvent.h"
+#include "Encoding/KeyEventShelf.h"
 #include "Encoding/Keys.h"
 #include "Encoding/ServiceParts.h"
 #include "Encoding/SigningChain.h"
@@ -38,6 +42,28 @@ namespace Neuron::BrokerCore
 /// How many working-key certificates one device key has room for (AGENTS.md R16). A device renews its own, and no other
 /// device can use up its room.
 inline constexpr std::size_t CERTIFICATES_PER_DEVICE_MAX = 64;
+
+/// How many bytes of records the shelf holds for one root key (ADR-148): what one kept value holds, less the room that
+/// writing the list takes. Each root key has that much, and only whoever holds the key can use it up.
+inline constexpr std::size_t SHELF_BYTES_MAX = Encoding::KEPT_BYTES_MAX - 4096;
+/// How many root keys have a room that no held event names, only a kept one: the key that a replacement brought in
+/// which was made void, with what that key signed (ADR-148). Whoever signs replacements gets no more rooms than these.
+inline constexpr std::size_t SHELF_KEPT_KEYS_MAX = 16;
+/// How often the past of a switch is judged again because leaving a device out took the hold from another. After
+/// that every device that is still asked about is left out.
+inline constexpr std::size_t PAST_ROUNDS_MAX = 4;
+/// How far taking a switch follows what it rests on into the shelf.
+inline constexpr std::size_t SHELF_PULL_DEPTH_MAX = 4;
+/// What one mark is counted as in its room: more than it is written with. All the marks a room can hold leave most
+/// of the room to its events.
+inline constexpr std::size_t SHELF_MARK_BYTES = 200;
+static_assert(Encoding::KEY_EVENT_SHELF_MARKS_MAX * SHELF_MARK_BYTES < SHELF_BYTES_MAX);
+/// How many events the person is shown to choose from when a switch is prepared (Encoding::SWITCH_NAMES_MAX). Where
+/// the log's and the kept ones of the keys that are not named as not yours together are more, no kept one is shown,
+/// and so none is offered to a switch: what can't be pointed at is not brought back.
+inline constexpr std::size_t SHELF_SHOWN_EVENTS_MAX = 2048;
+/// What one record on the shelf is counted as beside its own bytes: the two lengths it is written with.
+inline constexpr std::size_t SHELF_RECORD_OVERHEAD_BYTES = 8;
 
 class KeyLog
 {
@@ -82,6 +108,73 @@ public:
   /// An event the store holds and this log could not take is named for the store to drop, like one that is spent.
   void GiveUp(const Crypto::Hash256& _name) noexcept;
 
+  // ── What a root key's event took away (ADR-148) ──
+
+  /// The records that are kept for one root key, in the order in which they were kept.
+  struct Shelf
+  {
+    Crypto::Hash256 rootKey{};
+    std::vector<Encoding::SignedRecord> records;
+    std::vector<Encoding::ShelfMark> marks; // in ascending order of their devices
+  };
+  /// From here on this log keeps a shelf. Only the log of a device's own identity does: a store writes it down there,
+  /// and nowhere else. Without it nothing is kept, and what TakeShelf is given is not taken.
+  void KeepShelf() noexcept;
+  /// Between the two calls the events that are taken are the store's own, read at a start.
+  void ReadStore(bool _isReading) noexcept;
+  /// Every key that an event held here names as a root key, whether it still is one or not, and the keys that a kept
+  /// event names in the room of such a key: the keys that may have a shelf. Taking a shelf can add to them.
+  [[nodiscard]] std::vector<Crypto::Hash256> RootKeyNames() const noexcept;
+  /// Puts back what the store kept of one root key's shelf, at a start. Nothing is checked here: a record is checked as
+  /// every key event is when it is offered to the log.
+  void TakeShelf(const Crypto::Hash256& _rootKey, Encoding::KeyEventShelf&& _shelf) noexcept;
+  /// Offers every record of the shelf to the log again and judges. What the rules then keep is in the log and no longer on
+  /// the shelf, and is handed out by TakeReturnedEvents for the store to hold. TakeEvents does this by itself when it
+  /// took a switch or a replacement of a root key, which are the events that can make void what voided another.
+  void OfferShelf() noexcept;
+  /// The shelves that are not as the store keeps them, each whole. One without records is to be forgotten.
+  [[nodiscard]] std::vector<Shelf> TakeChangedShelves() noexcept;
+  /// The store did not keep them: they are handed out again with the next ones.
+  void ReturnChangedShelves(std::span<const Shelf> _shelves) noexcept;
+  /// The events that came back from the shelf, which the store does not hold yet.
+  [[nodiscard]] std::vector<Encoding::SignedRecord> TakeReturnedEvents() noexcept;
+  void ReturnReturnedEvents(std::vector<Encoding::SignedRecord>&& _events) noexcept;
+  [[nodiscard]] bool HasShelfWork() const noexcept;
+  /// How many records the shelf holds.
+  [[nodiscard]] std::size_t ShelvedCount() const noexcept;
+  /// The addition of a device that the shelf holds, for a broker that starts on a device whose addition was taken away:
+  /// it shows which keys the device has, and gives it no standing. The pointer holds until the log next takes or judges.
+  [[nodiscard]] const Encoding::AddDevice* FindShelvedDevice(const Crypto::Hash256& _device) const noexcept;
+  /// The device among them that has these signing keys, by the name of the key group. With two, the one of the lower name.
+  [[nodiscard]] const Crypto::Hash256* FindShelvedDeviceOf(const Crypto::Hash256& _signingKeys) const noexcept;
+  /// The devices whose additions the shelf holds, in the order of their names and at most `_countMax`.
+  [[nodiscard]] std::vector<Crypto::Hash256> ShelvedDeviceNames(std::size_t _countMax) const noexcept;
+  /// What the shelf holds, as the person is shown it beside the log's events: a switch brings these back unless the
+  /// person says that they are not theirs. In ascending order of their names.
+  struct KeptEvent
+  {
+    Crypto::Hash256 id{};
+    Rules::KeyEventKind kind{};
+    Crypto::Hash256 signer{};
+    Crypto::Hash256 subject{};
+  };
+  /// The kept events that a switch may name, where `_notYourKeys` are the root keys that the person says were not
+  /// theirs: none that one of those keys signed, or a key that one of them brought in by a replacement, and so on
+  /// down. All of them or none: none where they do not all fit the list beside the log's.
+  [[nodiscard]] std::vector<KeptEvent> KeptEvents(std::span<const Crypto::Hash256> _notYourKeys = {}) const noexcept;
+  /// The devices whose addition is among those kept events and that were removed or suspended when the log lost the
+  /// event that said so, whoever signed that: a switch brings none of them back unless the person names it. In
+  /// ascending order.
+  ///
+  /// Whether a device is held is asked of the past that a switch with this wish names, and not of the log as it is: a
+  /// device that is removed there, or suspended there where its mark says only suspended, is not listed, and comes
+  /// back as held as it is there. Nor is one of `_broughtBack`.
+  [[nodiscard]] std::vector<Crypto::Hash256> HeldDevices(std::span<const Crypto::Hash256> _notYours,
+                                                         std::span<const Crypto::Hash256> _notYourKeys,
+                                                         std::span<const Crypto::Hash256> _broughtBack) const noexcept;
+  /// Whether the shelf holds an event of this name.
+  [[nodiscard]] bool IsShelved(const Crypto::Hash256& _name) const noexcept;
+
   /// Rises whenever the events held are others than before.
   [[nodiscard]] std::uint64_t Revision() const noexcept;
 
@@ -104,8 +197,13 @@ public:
   /// key"). So its lists are written from the log without the events in `_notYours`: it names none of them and nothing
   /// that rests on one, and the root key that signs it is one of that past, whatever it is now. For any other kind the
   /// list is empty.
+  ///
+  /// `_notYourKeys` and `_broughtBack` say what of the kept events that past holds (ADR-148): nothing of a key that
+  /// was not yours, and a device that was held when the log lost the hold only if it is to be brought back.
   [[nodiscard]] Encoding::KeyEvent WithLists(Encoding::KeyEvent _event, const Crypto::Hash256& _rootKey,
-                                             std::span<const Crypto::Hash256> _notYours = {}) const noexcept;
+                                             std::span<const Crypto::Hash256> _notYours = {},
+                                             std::span<const Crypto::Hash256> _notYourKeys = {},
+                                             std::span<const Crypto::Hash256> _broughtBack = {}) const noexcept;
 
   /// What the rules would make of this log with one more event that a root key signed, which is not held and is not
   /// taken: judged as Judge does, without what that leaves out. `_name` is the name of the event's bytes. Nothing here
@@ -118,6 +216,12 @@ public:
   /// Whether an event that counts in such a judging made the key group of that name a root key: the inception, a
   /// replacement or a switch.
   [[nodiscard]] bool IsRootKeyNamedIn(const Rules::JudgedLog& _judged, const Crypto::Hash256& _rootKey) const noexcept;
+
+  /// Whether this is a switch that the fallback key signed which it shows, and an inception or a switch that is held
+  /// here, or `_alsoCommitted`, committed to that key. Only who holds the fallback key makes one. Nothing is taken,
+  /// and what the root key's signature beside it is worth is not looked at.
+  [[nodiscard]] bool IsByTheFallbackKey(const Encoding::SignedRecord& _event,
+                                        std::span<const Crypto::Hash256> _alsoCommitted = {}) const noexcept;
 
   /// The event that added a device, whether or not it counts.
   [[nodiscard]] const Encoding::AddDevice* FindDevice(const Crypto::Hash256& _device) const noexcept;
@@ -200,6 +304,19 @@ private:
     Encoding::KeyEvent event;
     std::vector<Rules::SuspensionReach> reaches;
     Rules::KeyEvent rules; // its spans point into `event` and `reaches`
+    /// The record as it was taken, of an event that a root key signed and that is not the inception: what the shelf keeps.
+    Encoding::SignedRecord record;
+    /// It counted or was kept after some judging since this log began to hold it.
+    bool hasCounted = false;
+  };
+  struct ShelvedEvent
+  {
+    Crypto::Hash256 signer{}; // the root key in whose room it is kept
+    Crypto::Hash256 author{}; // who signed it: that root key
+    Rules::KeyEventKind kind{};
+    Crypto::Hash256 subject{}; // the device that a removal or a suspension is about
+    Encoding::SignedRecord record;
+    std::uint64_t order = 0; // rises with each record that is kept
   };
 
   [[nodiscard]] Encoding::RecordVerdict TakeInception(const Crypto::Hash256& _name, const Encoding::SignedRecord& _event,
@@ -218,7 +335,40 @@ private:
   /// Fills in an event as the rules read it. `_outHeld` stays where it is afterwards: the rules' event points into it.
   static void Describe(HeldEvent& _outHeld, const Crypto::Hash256& _name, const Crypto::Hash256& _signer,
                        Encoding::KeyEvent&& _event) noexcept;
-  void Hold(const Crypto::Hash256& _name, const Crypto::Hash256& _signer, Encoding::KeyEvent&& _event) noexcept;
+  void Hold(const Crypto::Hash256& _name, const Crypto::Hash256& _signer, Encoding::KeyEvent&& _event,
+            const Encoding::SignedRecord* _record = nullptr) noexcept;
+  /// Keeps an event that is about to be forgotten, if it counted here and a root key signed it. Of a removal or a
+  /// suspension that was made void, and not used up, a mark is left with the device.
+  void PutOnShelf(const Crypto::Hash256& _name, const HeldEvent& _held, Rules::EventStanding _standing) noexcept;
+  void LeaveMark(const HeldEvent& _held) noexcept;
+  /// Finds the keys that only kept events name (m_keptKeys).
+  void FindKeptKeys() noexcept;
+  /// A root key that a held or a kept event names.
+  [[nodiscard]] const Encoding::KeyGroup* FindSigningKey(const Crypto::Hash256& _name) const noexcept;
+  /// Takes from the shelf the events of these names that are not held, each after what it rests on, so that an event
+  /// which rests on them can be taken. OfferShelf, which follows, settles where they belong.
+  void PullFromShelf(std::span<const Crypto::Hash256> _names, std::size_t _depth) noexcept;
+  /// The root keys that are not yours when `_named` are not: those, and every key that a replacement brought in which
+  /// one of them signed, held or kept.
+  [[nodiscard]] std::set<Crypto::Hash256> KeysNotYours(std::span<const Crypto::Hash256> _named,
+                                                       std::span<const HeldEvent> _shelved) const noexcept;
+  /// Whether a mark keeps a device of this room from coming back.
+  [[nodiscard]] bool IsHeldByAMark(const Crypto::Hash256& _device, const Crypto::Hash256& _room) const noexcept;
+  /// The shelf's events that a switch may name (KeptEvents), as the rules read them, with the devices among them that
+  /// a mark holds, which it may name only if the person says so.
+  void DescribeOffered(std::vector<HeldEvent>& _outHeld, std::vector<Crypto::Hash256>& _outHeldDevices,
+                       std::span<const Crypto::Hash256> _notYourKeys) const noexcept;
+  /// The log as it was before the events that are not yours, with what the shelf gives back to it, judged: the past
+  /// that a switch names. `_outHeldDevices` are the devices with a mark that are left out of it, in ascending order.
+  [[nodiscard]] Rules::JudgedLog PastWith(std::span<const Crypto::Hash256> _notYours, std::span<const Crypto::Hash256> _notYourKeys,
+                                          std::span<const Crypto::Hash256> _broughtBack, std::vector<HeldEvent>& _outShelved,
+                                          std::vector<Crypto::Hash256>& _outHeldDevices) const noexcept;
+  /// Takes from the shelf what belongs to a key that no held event names as a root key any more.
+  void DropShelvesWithoutKey() noexcept;
+  /// The shelf's events as the rules read them, for a judging that changes nothing. A record that can't be read is passed
+  /// over. The rules' events point into `_outHeld`, which must not be changed afterwards.
+  void DescribeShelf(std::vector<HeldEvent>& _outHeld) const noexcept;
+  [[nodiscard]] const std::map<Crypto::Hash256, Encoding::AddDevice>& ShelvedDevices() const noexcept;
   /// Remembers the keys that an event names, which later signatures are checked with.
   void Learn(const Encoding::KeyEvent& _event) noexcept;
   void Know(const Encoding::KeyGroup& _rootKey) noexcept;
@@ -240,10 +390,32 @@ private:
   std::vector<std::vector<std::uint32_t>> m_acceptedAlgorithms; // each list in force
   std::vector<std::vector<std::uint32_t>> m_acceptedWrapping;   // and its ways of wrapping
   Rules::JudgedLog m_judged;
-  std::set<Crypto::Hash256> m_added;      // held since the last call of TakeEvents began
-  std::set<Crypto::Hash256> m_refused;    // of those, the ones that never had authority
-  std::set<Crypto::Hash256> m_spent;      // held before, left out since, and not yet dropped by the store
-  std::set<Crypto::Hash256> m_takenSince; // taken since the store last dropped, and still held
+  std::set<Crypto::Hash256> m_added;               // held since the last call of TakeEvents began
+  std::set<Crypto::Hash256> m_refused;             // of those, the ones that never had authority
+  std::set<Crypto::Hash256> m_spent;               // held before, left out since, and not yet dropped by the store
+  std::set<Crypto::Hash256> m_takenSince;          // taken since the store last dropped, and still held
+  std::map<Crypto::Hash256, ShelvedEvent> m_shelf; // by the event's name
+  std::set<Crypto::Hash256> m_changedShelves;      // the root keys whose shelf the store keeps otherwise
+  std::vector<Encoding::SignedRecord> m_returned;  // back in the log from the shelf, and not yet in the store
+  std::uint64_t m_shelfOrder = 0;
+  /// Root keys that no held event names and a kept one does, which lies in the room of a key that a held event names.
+  std::map<Crypto::Hash256, Encoding::KeyGroup> m_keptKeys;
+  /// Taken from the shelf for an event that rests on them, and still on it.
+  std::set<Crypto::Hash256> m_pulled;
+
+  struct Mark
+  {
+    Crypto::Hash256 room{}; // the root key that added the device
+    Encoding::ShelfMark mark;
+  };
+  /// By device: that it was removed or suspended when the log lost the event that said so.
+  std::map<Crypto::Hash256, Mark> m_marks;
+  std::set<Crypto::Hash256> m_offeredFromStore;                            // offered from the shelf while the store still held them
+  mutable std::map<Crypto::Hash256, Encoding::AddDevice> m_shelvedDevices; // read from the shelf when first asked for
+  mutable bool m_areShelvedDevicesRead = false;
+  bool m_isOffering = false;
+  bool m_isReadingStore = false;
+  bool m_hasShelf = false;
   std::uint64_t m_revision = 0;
   std::vector<Crypto::Hash256> m_withheld;
   Crypto::Hash256 m_withheldBy{};
