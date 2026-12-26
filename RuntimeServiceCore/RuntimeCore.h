@@ -26,6 +26,7 @@
 #include "RuntimeServiceCore/PlacementKnowledge.h"
 #include "RuntimeServiceCore/PlacementPlan.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
+#include "RuntimeServiceCore/ViewHanding.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -151,10 +152,27 @@ struct ViewShown
   std::vector<std::uint8_t> list; // an app wrote it: only the confined screen reads it
 };
 
+/// A view to open: whose, in which task, and what it can be handed there (RuntimeServiceCore/ViewHanding.h).
+/// R8: a public aggregate, so plain fields.
+struct ViewToOpen
+{
+  Crypto::Hash256 app{};
+  Crypto::Hash256 task{};
+  Crypto::Hash256 version{}; // the change that published what was looked at. No other version is run
+  Crypto::Hash256 device{};  // this one, as which it calls
+  bool isNode = false;       // it calls by the tokens it holds
+  std::vector<ViewObject> objects;
+  ViewChoices chosen;
+  std::int32_t widthSteps = 0; // of its frame
+  std::int32_t heightSteps = 0;
+};
+
 /// The view that was open ended, whether it was asked to or not.
 struct ViewEnded
 {
   Crypto::Hash256 app{};
+  PCode::Outcome outcome = PCode::Outcome::Done; // of its run
+  std::uint32_t detail = 0;
 };
 
 /// The runtime has done with an instance's channel.
@@ -245,12 +263,8 @@ public:
   /// How far other devices are, in microseconds there and back, as the broker measured it since this was last asked.
   [[nodiscard]] std::map<Crypto::Hash256, std::uint64_t> TakeMeasuredLatencies() noexcept;
 
-  /// The apps that have a view which can be opened on this device.
-  [[nodiscard]] std::vector<Crypto::Hash256> AppsWithViews() const noexcept;
-
-  /// Opens the view of an app in a frame of this size, in place of the one that is open. It is a new run each time.
-  void OpenView(const Crypto::Hash256& _app, const Crypto::Hash256& _task, std::int32_t _widthSteps, std::int32_t _heightSteps,
-                const Moment& _now) noexcept;
+  /// Opens the view of an app, in place of the one that is open. It is a new run each time.
+  void OpenView(ViewToOpen _view, const Moment& _now) noexcept;
   /// Tells the open view to end, and ends it when it doesn't.
   void CloseView(const Moment& _now) noexcept;
   /// Something the person did in the frame of the view that is open.
@@ -415,7 +429,8 @@ private:
     std::optional<Crypto::Hash256> delivered;        // the kept intent's record this tells the object of
     std::optional<Encoding::StartedProgram> program; // where it is no call but a program the installation starts
     std::uint64_t programNumber = 0;                 // its place in the record, from 1
-    std::optional<Crypto::Hash256> programTask;      // the task a view was opened in, which is its label (ADR-088)
+    std::optional<ViewToOpen> view;                  // where the program is a view, whose task is its label (ADR-088)
+    bool isHanded = false;                           // it knows what its imports lead to
     std::uint64_t deadlineNanoseconds = 0;
     Encoding::ServeCall call;
     Crypto::Hash256 object{};
@@ -592,6 +607,8 @@ private:
   /// Answers a wait for the next event, if one is there.
   void TellView(Serving& _serving) noexcept;
   void AddViewEvent(Serving& _serving, ViewEvent _event) noexcept;
+  /// Hands the view what its manifest asks for of its task, now that both are read.
+  void HandToView(Serving& _serving) noexcept;
   void RefreshWatch(Serving& _serving) noexcept;
   void OnWatchAnswer(Serving& _serving, What _what, std::span<const std::uint8_t> _record) noexcept;
   void OnWatchRead(Serving& _serving, bool _isNotYetSynced) noexcept;
@@ -626,13 +643,7 @@ private:
   std::map<std::uint64_t, Serving> m_servings;
   std::map<std::uint64_t, std::uint64_t> m_instances; // an instance's number, and the call it serves
   std::map<Crypto::Hash256, ObjectQueue> m_objects;
-  std::map<Crypto::Hash256, Kept> m_kept; // by the name of its record
-  struct ViewProgram
-  {
-    std::uint64_t number = 0; // its place in the record of programs
-    Encoding::StartedProgram program;
-  };
-  std::vector<ViewProgram> m_views;
+  std::map<Crypto::Hash256, Kept> m_kept;        // by the name of its record
   std::vector<Crypto::Hash256> m_writtenObjects; // for `TakeWrittenObjects`
   std::uint64_t m_openView = 0;                  // the serving of the one that is open, or zero
   bool m_isStopping = false;
