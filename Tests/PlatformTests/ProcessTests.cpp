@@ -12,6 +12,7 @@
 
 #include <windows.h>
 #include <sddl.h>
+#include <winternl.h>
 
 #include <algorithm>
 #include <array>
@@ -534,8 +535,10 @@ public:
       const auto rights = std::ranges::find_if(refused, [](const std::string& _report) { return _report.starts_with("rights "); });
       Assert::IsTrue(rights != refused.end(), L"what it gets when it asks for all it may have");
       Assert::AreEqual(0ul, std::stoul(rights->substr(rights->find(' ') + 1)) & CHANGING_RIGHTS, L"nothing that changes the key");
-      Assert::IsTrue(std::ranges::any_of(refused, [](const std::string& _report) { return _report.starts_with("linking refused "); }),
-                     L"no key that leads elsewhere, though the second fence leaves the right to make one");
+      for (const std::string_view what : {"linking", "naming"})
+        Assert::IsTrue(std::ranges::contains(refused, std::format("{} refused {}", what, 0xC000'0022u)),
+                       L"no key that leads elsewhere, though the second fence leaves the right to make one");
+      ExpectLinkMade(openKey + L"\\Link"); // or a refusal could be of a call that never works
       const std::vector<std::string> read = Tried(*port, "storage\n" + Utf8(std::filesystem::path(openKey)) + "Reader", isGate);
       Assert::IsTrue(std::ranges::contains(read, "reading allowed"), L"the key that a container may read is there");
       for (const std::string_view what : {"writing", "making", "changing"})
@@ -552,7 +555,7 @@ public:
   /// asserted, but for two folders that are opened here on purpose.
   DRIVE_TEST_METHOD(WhereOnTheDriveAConfinedProcessMayWrite)
   {
-    constexpr std::uint64_t FOLDERS_MILLISECONDS_MAX = 300'000;
+    constexpr std::uint64_t FOLDERS_MILLISECONDS_MAX = 900'000;
     constexpr std::uint64_t FILES_MILLISECONDS_MAX = 900'000;
     constexpr std::size_t SHOWN_MAX = 200;
     const std::filesystem::path open = InstallationFolder() / std::format(L"Open{}", GetCurrentProcessId());
@@ -572,6 +575,7 @@ public:
     const std::wstring root = L"\\\\?\\" + std::wstring(windows.data(), 2);
     ACCESS_MASK onOpen = 0;
     ACCESS_MASK onOwners = 0;
+    bool isCutShort = false;
     for (const bool ofFiles : {false, true})
     {
       const std::uint64_t until = GetTickCount64() + (ofFiles ? FILES_MILLISECONDS_MAX : FOLDERS_MILLISECONDS_MAX);
@@ -626,11 +630,13 @@ public:
                                        ofFiles ? "files" : "folders", found, unread, unlisted,
                                        toVisit.empty() ? "all of them" : "cut short")
                              .c_str());
+      isCutShort = isCutShort || !toVisit.empty();
     }
     port->CloseChannel(pair.first);
     WaitUntil(*port, heard, [&] { return heard.ended.contains(process); });
     Assert::IsTrue(RemoveDirectoryW(open.c_str()) != FALSE);
     Assert::IsTrue(RemoveDirectoryW(ofOwner.c_str()) != FALSE);
+    Assert::IsFalse(isCutShort, L"every folder and file was looked at");
     Assert::IsTrue((onOpen & FILE_WRITE_DATA) != 0, L"the folder that admits it is found");
     Assert::AreEqual<ACCESS_MASK>(WRITE_DAC, onOwners & (WRITE_DAC | FILE_WRITE_DATA | FILE_APPEND_DATA),
                                   L"what the account owns: the list may be changed, and nothing written before that");
@@ -704,6 +710,33 @@ private:
     LocalFree(descriptor);
     Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, making);
     RegCloseKey(made);
+  }
+
+  /// Makes and removes a key that leads elsewhere, by the call with which the probe tries it.
+  static void ExpectLinkMade(std::wstring _path)
+  {
+    using CreateKey = LONG(NTAPI*)(HANDLE*, ACCESS_MASK, OBJECT_ATTRIBUTES*, ULONG, UNICODE_STRING*, ULONG, ULONG*);
+    using DeleteKey = LONG(NTAPI*)(HANDLE);
+    const HMODULE kernel = GetModuleHandleW(L"ntdll.dll");
+    Assert::IsTrue(kernel != nullptr);
+    const auto create = reinterpret_cast<CreateKey>(GetProcAddress(kernel, "NtCreateKey"));
+    const auto remove = reinterpret_cast<DeleteKey>(GetProcAddress(kernel, "NtDeleteKey"));
+    Assert::IsTrue(create != nullptr && remove != nullptr);
+    UNICODE_STRING name{};
+    name.Buffer = _path.data();
+    name.Length = static_cast<USHORT>(_path.size() * sizeof(wchar_t));
+    name.MaximumLength = name.Length;
+    OBJECT_ATTRIBUTES attributes{};
+    attributes.Length = sizeof(attributes);
+    attributes.ObjectName = &name;
+    attributes.Attributes = OBJ_CASE_INSENSITIVE;
+    HANDLE link = nullptr;
+    Assert::IsTrue(create(&link, KEY_SET_VALUE | DELETE, &attributes, 0, nullptr, REG_OPTION_VOLATILE | REG_OPTION_CREATE_LINK, nullptr) >=
+                     0,
+                   L"outside the container the link is made");
+    const LONG removed = remove(link);
+    CloseHandle(link);
+    Assert::IsTrue(removed >= 0, L"and removed");
   }
 
   /// A run that failed leaves its keys until the account signs out, and the next walk would find them.

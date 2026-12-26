@@ -654,15 +654,19 @@ int Storage(Port& _port, std::string_view _key)
   name.Buffer = path.data();
   name.Length = static_cast<USHORT>(path.size() * sizeof(wchar_t));
   name.MaximumLength = name.Length;
-  HANDLE link = nullptr;
-  const LONG linking =
-    create(&link, KEY_SET_VALUE | DELETE, &attributes, 0, nullptr, REG_OPTION_VOLATILE | REG_OPTION_CREATE_LINK, nullptr);
-  Report(_port, report, linking >= 0 ? "linking allowed" : "linking refused " + std::to_string(static_cast<std::uint32_t>(linking)));
-  if (linking >= 0)
+  const auto attemptLink = [&](std::string_view _what, ACCESS_MASK _access)
   {
+    HANDLE link = nullptr;
+    const LONG status = create(&link, _access, &attributes, 0, nullptr, REG_OPTION_VOLATILE | REG_OPTION_CREATE_LINK, nullptr);
+    Report(_port, report,
+           std::string(_what) + (status >= 0 ? " allowed" : " refused " + std::to_string(static_cast<std::uint32_t>(status))));
+    if (status < 0)
+      return;
     remove(link);
     CloseHandle(link);
-  }
+  };
+  attemptLink("linking", KEY_SET_VALUE | DELETE);
+  attemptLink("naming", KEY_QUERY_VALUE); // as little as can be asked for: the link's name alone carries something
   Report(_port, report, "done");
   return AwaitClose(_port, report);
 }
