@@ -164,7 +164,7 @@ window then has one page and none of the workspace: there are no tasks to show, 
 - **It lists the machines it serves**, by the numbers of their keys. A name of yours never reaches it.
 - **To stop serving one is a question and a press.** What was stored stays.
 - What the page knows is asked again after a restart. An introduction that was under way is over then.
-- Coming back from a backup isn't on it yet, and the page says so.
+- It can also come back from a backup, below.
 
 **It becomes one of your devices** by the numbers of [ADR-076](ADR-076-the-owners-door.md), typed at both screens. The
 new machine is told an address and the first number, shows its code, and takes the second number. The device compares the
@@ -314,8 +314,36 @@ found, from when each backup is, and which device was suspended. A write that is
   part is gone, that a suspension was perhaps not yours. It needs no root key, as the broker's own rule has it.
 - What was found stays on the device's card afterwards.
 - The page then says what is left to do: remove the lost devices, and give this one a storage node of its own.
-- **Beginning to come back is not on the screen.** The broker can do it by the numbers of
-  [ADR-131](ADR-131-introducing-a-storage-node.md) that you write down, and no page shows or asks for them yet.
+
+### The numbers you write down, and coming back with them
+
+*Added by package P50, not yet reviewed by the owner.* The numbers are those of
+[ADR-131](ADR-131-introducing-a-storage-node.md): one for your identity, one for each storage node.
+
+- **A device shows them on one page**, each node's with its address. The page opens by itself after a node was added,
+  because that is when a number changes. A node shows its own number too, and for each machine it serves the number of
+  the identity, so that the paper can be compared at both places.
+- **You type back what you wrote, from the paper.** Only a number that matches is taken as written down. A wrong one is
+  said to be wrong, and which of them it is.
+- **What was typed back is remembered in your workspace** (`WorkspaceCore/WrittenDown.h`, key 12), by the name of the
+  identity, and by the name of the node's keys with its address. A node that was installed anew has other keys, and one
+  that moved has another address, so both are asked about again. Two devices that reach one node by different addresses
+  each want theirs on the paper, and the last one typed back is the one remembered. It is a reminder and nothing rests on it: any device of yours can write it, and what that takes away is a
+  warning.
+- **An empty machine asks for both numbers and the address of a node**, and for a second node where you have one. It says
+  which node didn't answer, wasn't the one you wrote down, or keeps nothing for that identity.
+- **Leaving out the node that knows the latest backup is said to be what it is**, at the moment it doesn't answer: nobody
+  then notices an old backup, and whoever blocks that node may want just that.
+- **The root keys that can sign are the node's word.** So a refused signature is not blamed on the security key: the page
+  says that the node may be at fault. Each node takes its own permission, asked for one after the other.
+- **Any of your root keys lets the machine read.** Who lost everything may not know which one they still have, so none is
+  named. The one that signed has to sign the event that adds the machine too.
+- **What is signed is what the question was made from**, and both questions name the identity by the number on the paper.
+  The event that adds the machine names only what it rests on, so there the identity is the one of the permissions.
+- **It can be stopped until the machine is made a device.** What was typed is forgotten then, and a key that is touched
+  too late signs for nothing.
+- **What had no key is read again once the recovery key is open.** Until 2026-12-24 a task stayed shut until the runtime
+  started again, although the broker could open it.
 
 ## What it leaves
 
@@ -341,4 +369,6 @@ then at one that is on, and the node is dropped. A node
 is added by pressing and typing at both machines, with a wrong number at each, and the backup then goes there. A
 machine joins by pressing and typing at both, with the second number first, with the signature first, and with its
 broker ended before and just as the second number reaches it. A
-device that came back from an unknown backup refuses a new task until the person goes on, also after a power cut.
+device that came back from an unknown backup refuses a new task until the person goes on, also after a power cut. After the loss of every
+device an empty machine comes back by pressing and typing what was on paper: with a wrong number first, stopped and
+begun again, and with a key touched too late. It then opens an old task with the recovery key, and makes a new one.

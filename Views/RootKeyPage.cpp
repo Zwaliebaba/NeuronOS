@@ -154,6 +154,10 @@ enum class ApproveFirst : std::uint8_t
   {
     words = Filled("Put in the security key that holds your root key {}, and touch it.", {ShortWords(*_step.rootKey)});
   }
+  else if (!_step.isMaking)
+  {
+    words = "Put in a security key that holds one of your root keys, and touch it. Any of them will do.";
+  }
   else
   {
     words = "Put in a security key that holds none of your root keys, and touch it.";

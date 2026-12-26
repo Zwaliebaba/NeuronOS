@@ -23,7 +23,7 @@ inline constexpr std::uint32_t TASK_BODY_OBJECT_TYPE = 6;
 inline constexpr std::uint32_t FOLDER_OBJECT_TYPE = 8;
 
 /// The first byte of a key. The numbers are part of what is stored and never change. The workspace and a folder have
-/// names, and the workspace has tasks and 9 to 11; the rest is a task body's.
+/// names, and the workspace has tasks and 9 to 12; the rest is a task body's.
 enum class EntryKind : std::uint8_t
 {
   Task = 1,
@@ -36,7 +36,8 @@ enum class EntryKind : std::uint8_t
   Finished = 8,
   Machines = 9, // the three of the workspace's that placement goes by (WorkspaceCore/PlacementChoices.h)
   ChosenMachine = 10,
-  RankingWeights = 11
+  RankingWeights = 11,
+  WrittenDown = 12 // WorkspaceCore/WrittenDown.h
 };
 
 [[nodiscard]] Merge::Value KeyOf(EntryKind _kind) noexcept;

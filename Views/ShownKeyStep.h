@@ -30,7 +30,8 @@ enum class RootKeyStage : std::uint8_t
 
 struct ShownKeyStep
 {
-  std::optional<Crypto::Hash256> rootKey; // that signs. While a new one is made, one of yours that it is compared with
+  std::optional<Crypto::Hash256> rootKey; // that signs, or none where any does. While a new one is made, one of yours that it
+                                          // is compared with
   bool isMaking = false;                  // a new one
   RootKeyStage stage = RootKeyStage::Touch;
   std::uint32_t step = 0; // zero where it isn't said
