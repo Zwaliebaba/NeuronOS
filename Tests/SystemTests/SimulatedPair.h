@@ -85,7 +85,8 @@ public:
   using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
 
   explicit SimulatedPair(std::uint64_t _seed, const SimulatedPlatform::SimulationSettings& _settings = {},
-                         const FixtureCore::FixtureState& _fixture = Fixture(), RuntimeServiceCore::RootKeys* _signer = nullptr)
+                         const FixtureCore::FixtureState& _fixture = Fixture(), RuntimeServiceCore::RootKeys* _signer = nullptr,
+                         RuntimeServiceCore::FallbackKeys* _fallbackKeys = nullptr)
     : m_fixture(_fixture),
       m_choices(_seed),
       m_simulation(m_choices, _settings)
@@ -97,10 +98,10 @@ public:
     AddService<BrokerCore::Broker>("Broker");
     AddService<PlacementCore::PlacementService>("Placement");
     m_simulation.AddProgram("RuntimeService",
-                            [this, _signer](Platform::Port& _port)
+                            [this, _signer, _fallbackKeys](Platform::Port& _port)
                             {
-                              auto runtime =
-                                std::make_unique<RuntimeServiceCore::RuntimeProgram>(_port, RuntimeServiceCore::RuntimeSettings{}, _signer);
+                              auto runtime = std::make_unique<RuntimeServiceCore::RuntimeProgram>(
+                                _port, RuntimeServiceCore::RuntimeSettings{}, _signer, _fallbackKeys);
                               m_runtimes[&_port] = runtime.get();
                               return runtime;
                             });

@@ -27,6 +27,9 @@ constexpr Encoding::ConnectionId ANSWERER_ID = 22;
 
 constexpr Encoding::PeerAddress STRANGER = AddressOf(STRANGER_MACHINE);
 
+constexpr Encoding::PlaceName PLACE{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+constexpr Encoding::PlaceName OTHER_PLACE{16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1};
+
 void ExpectExit(const GateStage& _stage, GateExit _exit)
 {
   const auto status = _stage.GateExitStatus();
@@ -171,6 +174,104 @@ public:
     Assert::IsTrue(stage.sendOutcomes == std::map<Ipc::OutgoingCallId, Outcome>{
                                            {noDatagram, Outcome::Rejected}, {cookie, Outcome::Rejected}, {good, Outcome::Done}});
     Assert::IsTrue(stage.TakeAsStranger().size() == 1);
+  }
+
+  TEST_METHOD(WhoeverAsksForThePlaceTheBrokerWaitsAtIsAnswered)
+  {
+    GateStage stage;
+    stage.StartGate();
+    const Bytes question = Written(Encoding::SeekDatagram{.askingId = 7, .place = PLACE});
+    stage.SendAsStranger(question);
+    stage.RunFor(WHILE_NANOSECONDS);
+    Assert::IsTrue(stage.TakeAsStranger().empty(), L"a gate that waits nowhere answered");
+
+    const auto wait = stage.Tell(Encoding::WaitAtPlace{.place = PLACE});
+    stage.RunFor(WHILE_NANOSECONDS);
+    Assert::IsTrue(stage.sendOutcomes.at(wait) == Outcome::Done);
+    stage.SendAsStranger(question);
+    stage.SendAsStranger(Written(Encoding::SeekDatagram{.askingId = 7, .place = OTHER_PLACE}));
+    stage.RunFor(WHILE_NANOSECONDS);
+    Assert::IsTrue(stage.TakeAsStranger() == std::vector<Bytes>{Written(Encoding::HereDatagram{.askingId = 7, .place = PLACE})});
+    Assert::IsTrue(stage.messages.empty() && stage.placesAnswered.empty(), L"the broker hears nothing of who asks");
+
+    const auto leave = stage.Tell(Encoding::LeavePlaces{});
+    stage.RunFor(WHILE_NANOSECONDS);
+    Assert::IsTrue(stage.sendOutcomes.at(leave) == Outcome::Done);
+    stage.SendAsStranger(question);
+    stage.RunFor(WHILE_NANOSECONDS);
+    Assert::IsTrue(stage.TakeAsStranger().empty());
+  }
+
+  TEST_METHOD(TheGateAsksTheLocalNetworkAndTellsTheBrokerWhoAnswers)
+  {
+    GateStage stage;
+    stage.StartGate();
+    const auto ask = stage.Tell(Encoding::AskForPlace{.place = PLACE});
+    stage.RunFor(3 * SECOND_NANOSECONDS + SECOND_NANOSECONDS / 2);
+    Assert::IsTrue(stage.sendOutcomes.at(ask) == Outcome::Done);
+    // Once a second, to the port number the gate has itself, which is the stranger's too.
+    const std::vector<Bytes> questions = stage.TakeAsStranger();
+    Assert::IsTrue(questions.size() >= 3 && questions.size() <= 5, L"a question goes about once a second");
+    const auto question = Encoding::ReadDatagram(questions.front());
+    Assert::IsTrue(question.has_value());
+    const auto& seek = std::get<Encoding::SeekDatagram>(*question);
+    Assert::IsTrue(seek.place == PLACE && seek.askingId != 0);
+    Assert::IsTrue(std::ranges::all_of(questions, [&](const Bytes& _each) { return _each == questions.front(); }));
+
+    // An answer to another asking, and one for another place, are nobody's.
+    stage.SendAsStranger(Written(Encoding::HereDatagram{.askingId = seek.askingId + 1, .place = PLACE}));
+    stage.SendAsStranger(Written(Encoding::HereDatagram{.askingId = seek.askingId, .place = OTHER_PLACE}));
+    stage.RunFor(WHILE_NANOSECONDS);
+    Assert::IsTrue(stage.placesAnswered.empty());
+
+    const Bytes answer = Written(Encoding::HereDatagram{.askingId = seek.askingId, .place = PLACE});
+    stage.SendAsStranger(answer);
+    stage.SendAsStranger(answer);
+    stage.RunFor(WHILE_NANOSECONDS);
+    Assert::IsTrue(stage.placesAnswered ==
+                     std::vector<Encoding::PlaceAnswered>{Encoding::PlaceAnswered{.place = PLACE, .address = STRANGER}},
+                   L"an address is told once");
+    Assert::IsTrue(stage.messages.empty());
+
+    // Whoever else says so is told too, as far as the bound: the broker is the one that minds.
+    for (std::uint8_t machine = 10; machine < 20; ++machine)
+    {
+      stage.Inject(AddressOf(machine), answer);
+    }
+    stage.RunFor(WHILE_NANOSECONDS);
+    Assert::IsTrue(stage.placesAnswered.size() == Encoding::GATE_PLACE_ANSWERS_MAX);
+
+    static_cast<void>(stage.TakeAsStranger());
+    static_cast<void>(stage.Tell(Encoding::LeavePlaces{}));
+    stage.RunFor(WHILE_NANOSECONDS);
+    static_cast<void>(stage.TakeAsStranger());
+    stage.RunFor(3 * SECOND_NANOSECONDS);
+    Assert::IsTrue(stage.TakeAsStranger().empty(), L"the gate asked on after it was told to leave");
+  }
+
+  TEST_METHOD(AskingEndsByItself)
+  {
+    GateStage stage;
+    stage.StartGate();
+    static_cast<void>(stage.Tell(Encoding::AskForPlace{.place = PLACE}));
+    static_cast<void>(stage.Tell(Encoding::WaitAtPlace{.place = OTHER_PLACE}));
+    stage.RunFor((Encoding::GATE_PLACE_SECONDS_MAX + 2) * SECOND_NANOSECONDS);
+    const std::size_t asked = stage.TakeAsStranger().size();
+    Assert::IsTrue(asked >= Encoding::GATE_PLACE_SECONDS_MAX - 2 && asked <= Encoding::GATE_PLACE_SECONDS_MAX + 2);
+    stage.SendAsStranger(Written(Encoding::SeekDatagram{.askingId = 7, .place = OTHER_PLACE}));
+    stage.RunFor(5 * SECOND_NANOSECONDS);
+    Assert::IsTrue(stage.TakeAsStranger().empty(), L"the gate still asks or still waits");
+  }
+
+  TEST_METHOD(TheBrokerSendsNoQuestionAndNoAnswerOfAPlaceItself)
+  {
+    GateStage stage;
+    stage.StartGate();
+    const auto seek = stage.Send(STRANGER, {Written(Encoding::SeekDatagram{.askingId = 7, .place = PLACE})});
+    const auto here = stage.Send(STRANGER, {Written(Encoding::HereDatagram{.askingId = 7, .place = PLACE})});
+    stage.RunFor(WHILE_NANOSECONDS);
+    Assert::IsTrue(stage.sendOutcomes.at(seek) == Outcome::Rejected && stage.sendOutcomes.at(here) == Outcome::Rejected);
+    Assert::IsTrue(stage.TakeAsStranger().empty());
   }
 
   TEST_METHOD(WhatThePlatformCantSendIsUnreachable)

@@ -245,6 +245,16 @@ std::uint32_t PairingConfirmationOf(const Crypto::Hash256& _commitment, const Cr
   return ExchangeNumberOf(JOINING_KINDS.confirmation, _commitment, BoundOf(_identity, _approverKeys), _approverNonce, _joinerNonce);
 }
 
+Encoding::PlaceName PairingPlaceOf(std::uint32_t _number) noexcept
+{
+  std::array<std::uint8_t, sizeof(std::uint32_t)> bytes{};
+  CoreLibrary::StoreLe32(bytes.data(), _number);
+  const Crypto::Hash256 hash = Crypto::HashOf(Crypto::HashKind::PairingPlace, bytes);
+  Encoding::PlaceName place{};
+  std::copy_n(hash.begin(), place.size(), place.begin());
+  return place;
+}
+
 PairingJoiner::PairingJoiner(PairingOpening _opening) noexcept
   : m_opening(std::move(_opening))
 {

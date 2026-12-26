@@ -108,7 +108,8 @@ passed on. Those of a suspended device are kept: its lift is carried to where it
 - **If a device changes its address while every other device is off, nobody learns it.** The same when two move at
   once. A person then starts one of them with the other's address (`--peer`), which is tried after the old one. There
   is no screen for this yet (P50).
-- Nothing here finds machines on a local network by itself, passes a NAT or uses a relay (P38). A device behind a
+- Nothing here finds machines on a local network by itself, passes a NAT or uses a relay. That is proposed in
+  [ADR-152](ADR-152-finding-a-device-without-an-address.md) (P63, P64). A device behind a
   NAT is seen at the address the NAT gave it, which another device may not be able to dial.
 - After the network between two running devices was cut for long, they find each other up to about 2 minutes after
   it is back, where it was 15 seconds.

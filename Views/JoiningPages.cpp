@@ -67,7 +67,9 @@ std::int32_t WorkspaceView::DrawJoining(ListMaker& _maker, const ShownMachine& _
   {
   case JoinStage::Asking:
     say("Asking your device …", TEXT);
-    say("If this takes long, look whether the address and the number are typed right.", QUIET);
+    say("If this takes long, look whether the number is typed right. With no address typed, your device is looked for on this network: "
+        "both machines have to be on it.",
+        QUIET);
     return act(Control::StopJoining, {}, "Stop");
   case JoinStage::CodeShown:
     say("Type this code at your device:", TEXT);
@@ -86,13 +88,19 @@ std::int32_t WorkspaceView::DrawJoining(ListMaker& _maker, const ShownMachine& _
         "Begin again at your device, which shows a new number.",
         BAD);
     break;
+  case JoinStage::EndedTwoAnswered:
+    say("It has ended, and nothing was added here: two machines on this network say that they showed the number. One of them is not "
+        "your device, and this machine asked neither. Begin again at your device. If it happens again, type your device’s address below.",
+        BAD);
+    break;
   case JoinStage::NotAsked:
     break;
   }
   say("At a device of yours, choose “Add a device” on the page of your devices. It shows a number of eight digits, for five minutes.",
       TEXT);
-  y = DrawField(_maker, Control::JoinAddressField, "Its address, like 192.168.1.20:4100", y, _width);
   y = DrawField(_maker, Control::JoinNumberField, "The number it shows", y, _width);
+  say("Your device is looked for on this network. Only if it is somewhere else, type its address too.", QUIET);
+  y = DrawField(_maker, Control::JoinAddressField, "Its address, if it is not on this network", y, _width);
   y = act(Control::AskToJoin, "Ask it", "Back") + 8;
   say("If your device answers that it suspended or removed this machine, make new keys here first. It then comes as another machine. The "
       "window closes and opens again.",
@@ -140,9 +148,11 @@ std::int32_t WorkspaceView::DrawAddDevice(ListMaker& _maker, const ShownWorkspac
   {
   case PairingStep::Number:
   {
-    say("At the new machine, choose “Make it one of my devices”. Type the address of this device there, and this number:", TEXT);
+    say("At the new machine, choose “Make it one of my devices”, and type this number there:", TEXT);
     say(DigitWords(pairing.number, 8), CODE);
-    say("It is good for five minutes. The new machine then shows a code. Type that here.", TEXT);
+    say("It is good for five minutes. The new machine finds this device by it when both are on one network. Otherwise it asks for "
+        "this device’s address too. The new machine then shows a code. Type that here.",
+        TEXT);
     y = DrawField(_maker, Control::JoinCodeField, "The code, six digits", y, _width);
     ButtonRow row(_maker, MARGIN, y, _width);
     row.Add({.control = Control::TypeJoinCode}, "Compare", ButtonLook::Main);
@@ -216,26 +226,31 @@ bool WorkspaceView::ActOnJoining(Control _control, const ShownWorkspace& _worksp
   case Control::OpenJoining:
     StopTyping();
     m_isAskingToJoin = true;
-    Focus({.control = Control::JoinAddressField});
+    Focus({.control = Control::JoinNumberField});
     return true;
   case Control::AskToJoin:
   {
     std::string_view text = m_fields[{.control = Control::JoinAddressField}].text;
     text.remove_prefix(std::min(text.find_first_not_of(' '), text.size()));
     text.remove_suffix(text.size() - std::min(text.find_last_not_of(' ') + 1, text.size()));
+    // No address means: look for the device on this network.
+    const bool isOnThisNetwork = text.empty();
     const auto address = Encoding::ReadAddressText(text);
     const auto number = digitsOf(Control::JoinNumberField, 8);
-    if (!address)
-    {
-      sayBad("That is no address. One looks like 192.168.1.20:4100 or [2001:db8::4]:4100.", Control::JoinAddressField);
-    }
-    else if (!number)
+    if (!number)
     {
       sayBad("The number has eight digits.", Control::JoinNumberField);
     }
+    else if (!isOnThisNetwork && !address)
+    {
+      sayBad("That is no address. One looks like 192.168.1.20:4100 or [2001:db8::4]:4100. Leave it empty if your device is on this "
+             "network.",
+             Control::JoinAddressField);
+    }
     else
     {
-      m_wish = JoinWish{.asked = {.address = *address, .number = *number}};
+      m_wish =
+        JoinWish{.asked = {.address = address.value_or(Encoding::PeerAddress{}), .number = *number}, .isOnThisNetwork = isOnThisNetwork};
       Focus({.control = Control::SecondNumberField});
     }
     return true;

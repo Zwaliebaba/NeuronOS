@@ -23,6 +23,7 @@
     <ClCompile Include="BrokerRootKeys.cpp" />
     <ClCompile Include="CallBook.cpp" />
     <ClCompile Include="ComingBack.cpp" />
+    <ClCompile Include="Switching.cpp" />
     <ClCompile Include="ContentSeal.cpp" />
     <ClCompile Include="LargeContent.cpp" />
     <ClCompile Include="DeviceAdding.cpp" />
@@ -68,6 +69,8 @@
     <ClInclude Include="ResultCheck.h" />
     <ClInclude Include="RootKeyDesk.h" />
     <ClInclude Include="RootKeys.h" />
+    <ClInclude Include="FallbackKeys.h" />
+    <ClInclude Include="Switching.h" />
     <ClInclude Include="RuntimeCore.h" />
     <ClInclude Include="RuntimeProgram.h" />
     <ClInclude Include="RuntimeRecords.h" />

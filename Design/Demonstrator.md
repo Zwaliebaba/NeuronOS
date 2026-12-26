@@ -137,9 +137,10 @@ gate can act as the other installation.
 ### Two machines that share only the programs
 
 Nothing is copied between the machines. Each builds the software from the same commit, or gets the programs alone from
-the other. Each draws its own device keys. The second machine starts with no identity and joins the first by its address
-and short numbers that you type at both screens. The root keys are still the fixture's public ones: they stand for the
-security key a person carries.
+the other. Each draws its own device keys. The second machine starts with no identity and joins the first by short numbers
+that you type at both screens. On one network it finds the first by those numbers, with no address typed
+([ADR-153](ADR/ADR-153-adding-a-device-without-an-address.md)). **That part has never run on real machines.** The root
+keys are still the fixture's public ones: they stand for the security key a person carries.
 
 Use **one window on each machine** for everything: *Developer Command Prompt for VS 2026*, started with *Run as
 administrator*, in the repository's folder. The first `msbuild` line has the machine's own platform, `x64` or `ARM64`. The
@@ -165,8 +166,11 @@ cd TwoMachines
 2. Each opens a window. The first machine's own program records an amount: `ledger: posted 1, total 1`. The second's
    window says *This machine is no device of yours yet*.
 3. On the first machine's window: **Your devices**, **Add a device**, **Begin**. It shows eight digits.
-4. On the second: **Make it one of my devices**, type the address that its console names, and the eight digits,
-   **Ask it**. It shows a six-digit code.
+4. On the second: **Make it one of my devices**, type the eight digits, **Ask it**. Leave the address empty: the
+   second machine asks its network for the machine that shows that number. It shows a six-digit code within a few
+   seconds. If none comes in twenty seconds, the question did not get through: type the first machine's address, as the
+   second's console names it (`192.168.1.10:4100`), as well and **Ask it** again. If it says that two machines answered,
+   do the same. Write down whether the code came with the address empty, and whether Windows asked anything.
 5. Type the code on the first machine, **Compare**. It shows a second number: type that on the second machine,
    **Go on**.
 6. On the first machine choose **A device with all my work**, **Add it …**, and then **Add it** on the question that

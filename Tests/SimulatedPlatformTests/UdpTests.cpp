@@ -130,6 +130,57 @@ public:
     }
   }
 
+  TEST_METHOD(WhatIsSentToTheLocalNetworkReachesEveryOtherMachineOnItAtThatPortNumber)
+  {
+    TwoMachines two(1);
+    const Platform::UdpAddress addressC = Platform::Ipv4Address({10, 0, 0, 3}, 1);
+    const Platform::UdpAddress addressD = Platform::Ipv4Address({10, 0, 0, 4}, 1);
+    const auto c = two.simulation.AddMachine({&addressC, 1});
+    const auto d = two.simulation.AddMachine({&addressD, 1});
+    Platform::Port& portC = two.simulation.PortOf(two.simulation.Launch(c, BY_HAND, {}));
+    Platform::Port& portD = two.simulation.PortOf(two.simulation.Launch(d, BY_HAND, {}));
+    const auto socketC = *portC.OpenUdp({.portNumber = 1});
+    static_cast<void>(*portD.OpenUdp({.portNumber = 1}));
+    static_cast<void>(*two.portB->OpenUdp({.portNumber = 2}));
+    two.simulation.SetLocalNetwork(d, 7);
+    const auto arrivedAt = [](Platform::Port& _port)
+    {
+      std::vector<Platform::UdpAddress> from;
+      for (;;)
+      {
+        const Platform::Event event = _port.Wait(_port.MonotonicNanoseconds() + SECOND_NANOSECONDS);
+        const auto* const datagram = std::get_if<Platform::DatagramArrived>(&event);
+        if (datagram == nullptr)
+          return from;
+        Assert::IsTrue(std::ranges::equal(datagram->bytes, Bytes("who is there")));
+        from.push_back(datagram->from);
+      }
+    };
+
+    Assert::IsTrue(two.portA->SendToLocalNetwork(two.socketA, 1, Bytes("who is there")).has_value());
+    // Each other machine on the network hears it once, from the sender's own address, and can answer there.
+    Assert::IsTrue(arrivedAt(*two.portB) == std::vector{TwoMachines::AddressA()});
+    Assert::IsTrue(arrivedAt(portC) == std::vector{TwoMachines::AddressA()});
+    Assert::IsTrue(arrivedAt(portD).empty(), L"a machine on another local network heard it");
+    Assert::IsTrue(arrivedAt(*two.portA).empty(), L"the sender heard itself");
+    // A machine on another local network is still reached by its address.
+    Assert::IsTrue(two.portA->SendDatagram(two.socketA, addressD, Bytes("who is there")).has_value());
+    Assert::IsTrue(arrivedAt(portD) == std::vector{TwoMachines::AddressA()});
+
+    // At another port number only who has a socket there hears it.
+    Assert::IsTrue(portC.SendToLocalNetwork(socketC, 2, Bytes("who is there")).has_value());
+    Assert::IsTrue(arrivedAt(*two.portB) == std::vector{addressC});
+    Assert::IsTrue(arrivedAt(*two.portA).empty());
+
+    ExpectFault(two.portA->SendToLocalNetwork(two.socketA, 0, Bytes("x")), Platform::PortFault::Invalid);
+    ExpectFault(two.portA->SendToLocalNetwork(Platform::SocketId{999}, 1, Bytes("x")), Platform::PortFault::Invalid);
+    ExpectFault(two.portA->SendToLocalNetwork(two.socketA, 1, Pattern(Platform::UDP_DATAGRAM_BYTES_MAX + 1, 0)),
+                Platform::PortFault::Invalid);
+    // A socket on the loopback has no local network.
+    const auto loopback = *two.portA->OpenUdp(Loopback4(9));
+    ExpectFault(two.portA->SendToLocalNetwork(loopback, 1, Bytes("x")), Platform::PortFault::Failed);
+  }
+
   TEST_METHOD(WhatCanNotBeSentOrBoundIsRefused)
   {
     HandDriven driven;

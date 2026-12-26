@@ -92,6 +92,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskEvents>& _asked) noexcept
 {
   DescribeNames(_archive, _asked.notYourKeys, 0, NOT_YOUR_KEYS_MAX);
+  DescribeNames(_archive, _asked.keysHere, 0, KEYS_HERE_MAX);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<IdentityRequest>& _request) noexcept
@@ -166,11 +167,31 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                   // All zeros is "none" here, which DescribeName would refuse.
                   _archive.Hash(_event.signer);
                   _archive.Hash(_event.subject);
+                  _archive.Hash(_event.added);
+                  static_assert(std::is_same_v<std::variant_alternative_t<6, KeyEventBody>, ReplaceRootKey>);
+                  _archive.Require(_event.added == Crypto::Hash256{} || _event.kind == 7, EncodingFault::Contradiction);
                   _archive.Flag(_event.counts);
                   _archive.Flag(_event.isKept);
                   _archive.Require(!(_event.counts && _event.isKept), EncodingFault::Contradiction);
                 });
   _archive.Flag(_known.isContested);
+  Crypto::Hash256 previousKey{};
+  _archive.List(_known.rootKeys, 0, KNOWN_ROOT_KEYS_MAX,
+                [&_archive, &previousKey](auto& _rootKey)
+                {
+                  Describe(_archive, _rootKey.group);
+                  const Crypto::Hash256 name = NameOf(_rootKey.group).value_or(Crypto::Hash256{});
+                  _archive.Require(previousKey < name, EncodingFault::NotInOrder);
+                  previousKey = name;
+                  _archive.Flag(_rootKey.counts);
+                  // All zeros is "none" here, which DescribeName would refuse.
+                  _archive.Hash(_rootKey.namedBy);
+                  _archive.Hash(_rootKey.broughtInBy);
+                  _archive.Require(_rootKey.broughtInBy != name, EncodingFault::Contradiction);
+                  _archive.Require((_rootKey.namedBy == Crypto::Hash256{}) == (_rootKey.broughtInBy == Crypto::Hash256{}),
+                                   EncodingFault::Contradiction);
+                });
+  _archive.U32(_known.rootKeysLeftOut);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<IdentityResult>& _result) noexcept

@@ -458,6 +458,8 @@ def owner_records():
     ("AskJoinState", "PairingRequest", VERSION + u8(5)),
     ("JoinStateCodeShown", "PairingResult", VERSION + u8(5) + u8(3) + u32(123_456)),
     ("AskNewKeys", "PairingRequest", VERSION + u8(6)),
+    ("JoinNear", "PairingRequest", VERSION + u8(7) + u32(12_345_678)),
+    ("JoinStateTwoAnswered", "PairingResult", VERSION + u8(5) + u8(6) + u32(0)),
     ("NewKeysMade", "PairingResult", VERSION + u8(6)),
     ("OwnerAnswerDone", "OwnerAnswer", VERSION + u8(1) + u32(0) + sized(b"\x53")),
     ("OwnerAnswerRefused", "OwnerAnswer", VERSION + u8(10) + u32(208) + sized(b"")),
@@ -477,8 +479,8 @@ def owner_records():
     ("AskDevices", "IdentityRequest", VERSION + u8(4)),
     ("SubmitSwitch", "IdentityRequest", VERSION + u8(5) + sized(b"\x54\x55") + sized(b"\x56") + sized(b"\x5c")),
     ("SubmitSwitchNothingShown", "IdentityRequest", VERSION + u8(5) + sized(b"\x54\x55") + sized(b"\x56") + sized(b"")),
-    ("AskEvents", "IdentityRequest", VERSION + u8(6) + listed([])),
-    ("AskEventsWithoutAKey", "IdentityRequest", VERSION + u8(6) + listed([name(0x33)])),
+    ("AskEvents", "IdentityRequest", VERSION + u8(6) + listed([]) + listed([])),
+    ("AskEventsWithoutAKey", "IdentityRequest", VERSION + u8(6) + listed([name(0x33)]) + listed([name(0x31), name(0x32)])),
     ("EventPrepared", "IdentityResult", VERSION + u8(1) + sized(b"\x57")),
     ("EventSubmitted", "IdentityResult", VERSION + u8(2) + u8(1) + u8(1)),
     ("DeviceSuspended", "IdentityResult", VERSION + u8(3) + name(0x48)),
@@ -487,8 +489,14 @@ def owner_records():
      VERSION + u8(5) + sized(b"\x57") + u8(1) + u8(1) + listed([name(0x31), name(0x32)]) + listed([name(0x33)]) +
      listed([name(0x42)]) + listed([]) + listed([name(0x44)]) + listed([name(0x42), name(0x43)])),
     ("EventsKnown", "IdentityResult",
-     VERSION + u8(6) + listed([name(0x21) + u8(1) + name(0x31) + ZEROS + u8(1) + u8(0),
-                               name(0x42) + u8(5) + name(0x31) + name(0x43) + u8(0) + u8(1)]) + u8(0)),
+     VERSION + u8(6) + listed([name(0x21) + u8(1) + name(0x31) + ZEROS + ZEROS + u8(1) + u8(0),
+                               name(0x41) + u8(7) + name(0x31) + name(0x32) + name(0x33) + u8(1) + u8(0),
+                               name(0x42) + u8(5) + name(0x31) + name(0x43) + ZEROS + u8(0) + u8(1)]) + u8(0) + listed([]) +
+     u32(0)),
+    ("EventsKnownWithRootKeys", "IdentityResult",
+     VERSION + u8(6) + listed([]) + u8(1) +
+     listed([key + flags for key, flags in sorted([(ROOT_TWO, u8(1) + ZEROS + ZEROS), (PAIR, u8(0) + name(0x21) + group_name(ROOT_TWO))],
+                                                  key=lambda known: group_name(known[0]))]) + u32(3)),
     ("Inbox", "OwnerInbox", VERSION + listed([u64(1) + sized(b"\x58"), u64(3) + sized(b"\x59\x5a")])),
     ("Outbox", "OwnerOutbox", VERSION + u64(3) + listed([u64(3) + sized(b"\x5b")])),
   ]
@@ -505,6 +513,8 @@ def datagrams():
     "ReplyPiece": VERSION + u8(4) + starter + answerer + u8(0) + u8(1) + b"\xB4" * 5,
     "FinishPiece": VERSION + u8(5) + answerer + u8(1) + u8(3) + b"\xB5" * 1187,
     "Sealed": VERSION + u8(6) + answerer + u8(9) + u64(0x2122232425262728) + b"\xB6" * 17,
+    "Seek": VERSION + u8(7) + starter + bytes(range(0x70, 0x80)),
+    "Here": VERSION + u8(8) + starter + bytes(range(0x70, 0x80)),
   }
 
 

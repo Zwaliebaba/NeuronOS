@@ -109,6 +109,10 @@ bool Configure(SOCKET _socket, const UdpAddress& _bind, bool _ipv4) noexcept
     return false;
   if (!IgnoreIcmp(_socket, SIO_UDP_CONNRESET) || !IgnoreIcmp(_socket, SIO_UDP_NETRESET))
     return false;
+  // Port::SendToLocalNetwork sends to every machine on the link, which the platform refuses a socket that did not say
+  // it would. A socket that may not say so is still a socket: it then fails that one send, and nothing else.
+  const BOOL broadcast = TRUE;
+  static_cast<void>(setsockopt(_socket, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&broadcast), sizeof(broadcast)));
   sockaddr_storage address{};
   const int addressBytes = ToPlatform(_bind, _ipv4, address);
   return bind(_socket, reinterpret_cast<const sockaddr*>(&address), addressBytes) == 0;

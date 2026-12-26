@@ -201,6 +201,9 @@ struct AskEvents
 {
   /// As in a SwitchWish: what is kept of these keys' events is not listed.
   std::vector<Crypto::Hash256> notYourKeys{};
+  /// The root keys that can be asked to sign where the question comes from, in ascending order. They are told of
+  /// before others where not every root key fits the answer.
+  std::vector<Crypto::Hash256> keysHere{};
 
   bool operator==(const AskEvents&) const = default;
 };
@@ -292,16 +295,40 @@ struct KnownEvent
   std::uint8_t kind = 0;
   Crypto::Hash256 signer{};  // the root key, or for a suspension the device
   Crypto::Hash256 subject{}; // the device or the root key it is about; all zeros where it is about none
+  Crypto::Hash256 added{};   // the root key that a replacement brings in; all zeros for every other event
   bool counts = false;
   bool isKept = false; // a removal that is in force only while the identity is contested
 
   bool operator==(const KnownEvent&) const = default;
 };
 
+/// How many root keys the list of events tells of: those that count, and those that the log or a kept event names.
+inline constexpr std::size_t KNOWN_ROOT_KEYS_MAX = 64;
+/// How many root keys a question about the events names as being at hand.
+inline constexpr std::size_t KEYS_HERE_MAX = 16;
+
+/// A root key that this device has heard of, whether it counts or not: for saying which were not yours, and for naming
+/// in a switch the ones that stay.
+struct KnownRootKey
+{
+  KeyGroup group;
+  bool counts = false; // a root key as the log stands
+  /// The replacement that named this one, and of several the one with the lowest name, and the root key that signed
+  /// it. Both all zeros where no replacement that is held or kept names it: the inception's keys, and a switch's.
+  Crypto::Hash256 namedBy{};
+  Crypto::Hash256 broughtInBy{};
+
+  bool operator==(const KnownRootKey&) const = default;
+};
+
 struct EventsKnown
 {
   std::vector<KnownEvent> events; // in ascending order of their names
   bool isContested = false;
+  /// In ascending order of their names. Where there are more than KNOWN_ROOT_KEYS_MAX: those that count, those that
+  /// the inception or a switch that counts named, and those that the question said are at hand, before the others.
+  std::vector<KnownRootKey> rootKeys{};
+  std::uint32_t rootKeysLeftOut = 0; // how many more this device has heard of
 
   bool operator==(const EventsKnown&) const = default;
 };

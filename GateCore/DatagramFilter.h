@@ -10,6 +10,8 @@
 //   reply     the same, and a piece of a message
 //   finish    the same, for a connection the broker answers
 //   sealed    the broker's, with whether its connection ID is one of the broker's own
+//   seek      answered with a here, if the broker waits at the place it asks for (GateCore/Places.h); otherwise dropped
+//   here      told to the broker, if it answers what the broker asks for and its address was not told yet
 //   the rest  dropped
 //
 // It touches no port and reads no clock, so that every ordering can be tried in a test and the whole of it can be fuzzed.
@@ -21,6 +23,7 @@
 #include "GateCore/CookieMaker.h"
 #include "GateCore/HandshakePieces.h"
 #include "GateCore/OwnConnections.h"
+#include "GateCore/Places.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -69,7 +72,13 @@ struct Kept
 {
 };
 
-using Verdict = std::variant<Dropped, AnswerWith, PassOn, Kept>;
+/// The address this came from says that it waits at the place the broker asks for. The broker is told.
+struct PlaceFound
+{
+  Encoding::PlaceName place{};
+};
+
+using Verdict = std::variant<Dropped, AnswerWith, PassOn, Kept, PlaceFound>;
 
 class DatagramFilter
 {
@@ -85,6 +94,9 @@ public:
   /// Forgets the pieces that have waited long enough, and says when to come back.
   void PassTime(std::uint64_t _nowNanoseconds) noexcept;
   [[nodiscard]] std::uint64_t NextDeadlineNanoseconds() const noexcept;
+
+  /// Where this machine waits and what it asks for, as the broker says.
+  [[nodiscard]] Places& LocalPlaces() noexcept;
 
   /// What is counted for messages that have been begun.
   [[nodiscard]] std::size_t HelloBytes() const noexcept;
@@ -111,6 +123,7 @@ private:
   OwnConnections m_own;
   HandshakePieces m_hellos{HELLO_BYTES_MAX};
   HandshakePieces m_awaited{AWAITED_BYTES_MAX};
+  Places m_places;
 };
 
 } // namespace Neuron::GateCore

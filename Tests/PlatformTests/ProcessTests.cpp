@@ -335,7 +335,7 @@ public:
     const std::array handed{pair.second};
     const auto process = StartProbe(*port, "network", handed, false, true);
     Heard heard;
-    WaitUntil(*port, heard, [&] { return heard.messages[pair.first].size() >= 2 || heard.ended.contains(process); });
+    WaitUntil(*port, heard, [&] { return heard.messages[pair.first].size() >= 3 || heard.ended.contains(process); });
     port->CloseChannel(pair.first);
     WaitUntil(*port, heard, [&] { return heard.ended.contains(process); });
 
@@ -343,10 +343,13 @@ public:
     for (const std::string& report : reports)
       Logger::WriteMessage(("PortProbe: " + report + "\n").c_str());
     Assert::AreEqual<std::uint32_t>(0u, heard.ended[process], L"the probe's status");
-    Assert::AreEqual<std::size_t>(2, reports.size());
+    Assert::AreEqual<std::size_t>(3, reports.size());
     Assert::AreEqual(std::string("open done"), reports[0]);
     // A machine with no route at all answers Failed (6), which says nothing about confinement.
     Assert::IsTrue(reports[1] == "send done" || reports[1] == "send 6", std::wstring(reports[1].begin(), reports[1].end()).c_str());
+    // The same for a datagram to the local network (ADR-152). What says that the confinement refuses it is Denied. A
+    // send that the platform takes may still be dropped on its way out: this shows only that the send is not refused.
+    Assert::IsTrue(reports[2] == "local done" || reports[2] == "local 6", std::wstring(reports[2].begin(), reports[2].end()).c_str());
   }
 
   PROBE_TEST_METHOD(AConfinedProcessReachesNothingItWasNotHanded)

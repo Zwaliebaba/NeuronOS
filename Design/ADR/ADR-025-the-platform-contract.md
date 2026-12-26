@@ -308,6 +308,12 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   that an ICMP "port unreachable" does not fail the next receive. The port keeps several receives
   posted on each socket, each with a buffer of `UDP_DATAGRAM_BYTES_MAX`, and drops a datagram that
   arrives cut short.
+- **The local network**, added on 2026-12-26 for [ADR-152](ADR-152-finding-a-device-without-an-address.md).
+  `SendToLocalNetwork` sends one datagram to IPv4's limited broadcast address, `255.255.255.255`, at a port
+  number, from a socket that was allowed to when it was opened (`SO_BROADCAST`). No router passes it on. It
+  promises nothing about who hears it. A socket bound to an IPv6 address alone fails it. Whether a socket
+  bound to one IPv4 address hears such a datagram, and what the firewall makes of it, **was not tried on a
+  real machine**: the contract's test holds the port only to taking or refusing the send.
 - **Loopback, for the first stage.** An AppContainer cannot reach the loopback interface, and no
   capability lifts that. The first stage runs two installations on one machine, so a one-time
   setup by an administrator exempts each installation's gate SID, and no other, with
