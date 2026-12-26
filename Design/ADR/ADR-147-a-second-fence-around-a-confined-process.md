@@ -89,9 +89,10 @@ an AppContainer leaves them. The port's gives them up, which came after the revi
   token holds for denying only. The test now makes one key of each kind on every machine. Where the container may only
   read, the process can't change the list of a key that the account owns.
 - **A registry link was refused** on both PCs, also below a key where the process has every right.
-- **On the ARM64 PC nothing on `C:` was open either.** The walk of the drive took 97,687 folders and 410,314 files to the
-  end and found only the two folders that the test had opened. One of those showed the limit for files: the account owned
-  it, and the process could change its list. It couldn't read the lists of 191 folders and 258 files, nor list 200 folders.
+- **On the owner's PCs nothing on `C:` was open either.** The walk of the drive ran to its end on both: 347,136 folders and
+  2,650,297 files on the x64 PC, 97,687 and 410,314 on the ARM64 one. It found only the two folders that the test had
+  opened. One of those showed the limit for files: the account owned it, and the process could change its list. On x64 it
+  couldn't read the lists of 581 folders and 371 files, nor list 587 folders; on ARM64 that was 191, 258 and 200.
 
 Windows holds services of type `SERVICE_SID_TYPE_RESTRICTED` in much the same way: to the service's own name, *Everyone*,
 the logon, and one more name for this purpose
@@ -133,8 +134,8 @@ needed to start a process with a narrowed copy of one's own token
 - **Pipes, named objects and devices** that Windows opens to everybody. Nobody looked for one that a confined process
   can still write to.
 - **The registry of accounts that are not signed in**, which Windows hasn't loaded.
-- **Folders and files on another PC.** Only the runners' and the owner's ARM64 PC's were looked at, and only drive `C:`.
-  The programs that a person installs bring their own.
+- **Folders and files on another PC.** Only the runners' and those of the owner's two PCs were looked at, and only
+  drive `C:`. The programs that a person installs bring their own.
 - **What the walk of the drive couldn't see.** Where it couldn't read a list, it says nothing about that folder or file,
   and where it couldn't list a folder, nothing about all that lies below. The walk runs as the account, and the process
   has a narrowed copy of that account's token. That makes it unlikely that the process can write there, and it isn't
