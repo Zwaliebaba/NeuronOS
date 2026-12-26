@@ -144,6 +144,7 @@
     <ClCompile Include="PlacementChoicesTests.cpp" />
     <ClCompile Include="TasksTests.cpp" />
     <ClCompile Include="TwoDevicesTests.cpp" />
+    <ClCompile Include="WrittenDownTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />

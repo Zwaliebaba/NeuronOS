@@ -19,6 +19,7 @@ namespace Neuron::Views
 inline constexpr std::int32_t MARGIN = 24;
 inline constexpr std::int32_t CARD_PADDING = 14;
 inline constexpr std::int32_t GAP = 10;
+inline constexpr std::int32_t NUMBER_FIELD_WIDTH = 460; // for 25 signs in groups
 
 inline constexpr TextLook TITLE{.sizeUnits = 24, .weight = 700, .color = Palette::INK};
 inline constexpr TextLook SECTION{.sizeUnits = 13, .weight = 700, .color = Palette::QUIET};

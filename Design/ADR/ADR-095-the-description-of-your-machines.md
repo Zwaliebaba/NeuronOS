@@ -56,6 +56,8 @@ that only showed that the other is there measured nothing yet. A node writes non
 | 10 machine for an object, object | the machine you chose |
 | 11 weights, energy state (0 for all others) | four numbers of two bytes: data, latency, cost, energy, each at most 1000 |
 
+Kind 12 is not one of them: it is what you typed back from paper ([ADR-107](ADR-107-how-neuroncore-asks-you.md)).
+
 **That is the record of an override**: every version of the workspace stays, signed by the device that made it. What is
 not recorded is each placement that followed from it.
 
