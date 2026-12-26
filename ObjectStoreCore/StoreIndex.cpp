@@ -381,11 +381,84 @@ void StoreIndex::TakePart(DroppedChunks& _part) noexcept
 {
   for (const Crypto::Hash256& name : _part.names)
   {
-    const auto found = m_items.find(std::pair(Encoding::ItemKind::Chunk, name));
-    m_chunkBytes -= found->second.itemBytes;
-    m_itemBytes -= found->second.itemBytes;
-    m_items.erase(found);
-    LetGo(RoomForItem(Encoding::ItemKind::Chunk));
+    DropChunk(name);
+  }
+}
+
+void StoreIndex::DropChunk(const Crypto::Hash256& _name) noexcept
+{
+  const auto found = m_items.find(std::pair(Encoding::ItemKind::Chunk, _name));
+  m_chunkBytes -= found->second.itemBytes;
+  m_itemBytes -= found->second.itemBytes;
+  m_items.erase(found);
+  LetGo(RoomForItem(Encoding::ItemKind::Chunk));
+}
+
+void StoreIndex::TakePart(NotedVersions& _part) noexcept
+{
+  const auto forget = [this](const auto& _noted)
+  {
+    const bool isEmpty = _noted.second == HeldVersionNotes{};
+    if (isEmpty)
+    {
+      LetGo(VERSION_NOTES_BYTES);
+    }
+    return isEmpty;
+  };
+  // Another turn of the identity than the one noted: no count from before it stands. The notes beside it come after it.
+  if (_part.identityTurn && _part.identityTurn != m_identityTurn)
+  {
+    m_identityTurn = _part.identityTurn;
+    for (auto& [version, noted] : m_versionNotes)
+    {
+      noted.countBeganDay.reset();
+    }
+    std::erase_if(m_versionNotes, forget);
+  }
+  for (const Encoding::VersionNote& note : _part.notes)
+  {
+    const auto [found, isNew] = m_versionNotes.try_emplace(note.version);
+    if (isNew)
+    {
+      Hold(VERSION_NOTES_BYTES);
+    }
+    HeldVersionNotes& noted = found->second;
+    switch (note.kind)
+    {
+    case Encoding::VersionNoteKind::BecameHead:
+      // The first day stands: a version that becomes the head again was the head before.
+      noted.headSinceDay = noted.headSinceDay.value_or(note.day);
+      break;
+    case Encoding::VersionNoteKind::CountBegan:
+      noted.countBeganDay = note.day;
+      break;
+    case Encoding::VersionNoteKind::CountStopped:
+      noted.countBeganDay.reset();
+      break;
+    case Encoding::VersionNoteKind::StoodLong:
+      noted.hasStoodLong = true;
+      break;
+    case Encoding::VersionNoteKind::StoodLongByWord:
+      noted.stoodLongBy.insert(note.device.value_or(Crypto::Hash256{}));
+      break;
+    case Encoding::VersionNoteKind::WithoutContent:
+      noted.content = VersionContent::WithoutContent;
+      break;
+    case Encoding::VersionNoteKind::GivenUp:
+      noted.content = VersionContent::GivenUp;
+      break;
+    case Encoding::VersionNoteKind::WordPutOut:
+      noted.stoodLongBy.erase(note.device.value_or(Crypto::Hash256{}));
+      break;
+    }
+    if (forget(*found))
+    {
+      m_versionNotes.erase(found);
+    }
+  }
+  for (const Crypto::Hash256& name : _part.chunks)
+  {
+    DropChunk(name);
   }
 }
 
@@ -518,7 +591,8 @@ bool StoreIndex::HoldsTheSameBesideChunksAs(const StoreIndex& _other) const noex
          m_keyEvents == _other.m_keyEvents && m_signedForTheChain == _other.m_signedForTheChain && m_credentials == _other.m_credentials &&
          m_names == _other.m_names && m_intents == _other.m_intents && m_brokerValues == _other.m_brokerValues &&
          m_runtimeValues == _other.m_runtimeValues && m_isCacheStore == _other.m_isCacheStore &&
-         m_forgottenThroughSeconds == _other.m_forgottenThroughSeconds && m_dayCount == _other.m_dayCount;
+         m_forgottenThroughSeconds == _other.m_forgottenThroughSeconds && m_dayCount == _other.m_dayCount &&
+         m_versionNotes == _other.m_versionNotes && m_identityTurn == _other.m_identityTurn;
 }
 
 std::uint64_t StoreIndex::ItemBytes() const noexcept
@@ -529,6 +603,27 @@ std::uint64_t StoreIndex::ItemBytes() const noexcept
 std::uint64_t StoreIndex::HeldBytes() const noexcept
 {
   return m_heldBytes;
+}
+
+const HeldVersionNotes* StoreIndex::FindVersionNotes(const Crypto::Hash256& _version) const noexcept
+{
+  const auto found = m_versionNotes.find(_version);
+  return found == m_versionNotes.end() ? nullptr : &found->second;
+}
+
+const std::map<Crypto::Hash256, HeldVersionNotes>& StoreIndex::VersionNotes() const noexcept
+{
+  return m_versionNotes;
+}
+
+const std::optional<Crypto::Hash256>& StoreIndex::IdentityTurn() const noexcept
+{
+  return m_identityTurn;
+}
+
+const std::map<Crypto::Hash256, HeldManifest>& StoreIndex::Manifests() const noexcept
+{
+  return m_manifests;
 }
 
 const std::optional<Encoding::DayCountEntry>& StoreIndex::DayCountKept() const noexcept

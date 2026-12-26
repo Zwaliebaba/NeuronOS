@@ -275,13 +275,32 @@ public:
     return Next(Encoding::CreateObject{.mode = _mode, .objectType = OBJECT_TYPE, .owningTask = {}, .binding = {}}, {}, {});
   }
 
+  /// An app's value that this device decides, whose every version is the whole of it, so that old ones may go (ADR-130).
+  [[nodiscard]] MadeChange CreateValue()
+  {
+    return Next(
+      Encoding::CreateObject{.mode = Encoding::DecidedByOneDevice{m_device},
+                             .objectType = Encoding::VALUE_OBJECT_TYPE,
+                             .owningTask = {},
+                             .binding =
+                               Encoding::ActiveBinding{.app = Name(0x6C), .component = Name(0x63), .exportedInterface = Name(0x64)},
+                             .isEachVersionWhole = true},
+      {}, {});
+  }
+
+  [[nodiscard]] MadeChange WriteValue(const Hash256& _object, std::vector<Hash256> _follows, const std::vector<Hash256>& _chunks)
+  {
+    return Write(_object, std::move(_follows), _chunks, {}, {}, Encoding::VALUE_OBJECT_TYPE);
+  }
+
   /// The chunks are under the object's epoch of these tests, or under the one that is named.
   [[nodiscard]] MadeChange Write(const Hash256& _object, std::vector<Hash256> _follows, const std::vector<Hash256>& _chunks,
-                                 std::optional<Hash256> _intent = {}, std::optional<Hash256> _epoch = {})
+                                 std::optional<Hash256> _intent = {}, std::optional<Hash256> _epoch = {},
+                                 std::uint32_t _objectType = OBJECT_TYPE)
   {
     const Hash256 epoch = _epoch ? *_epoch : EpochOf(_object).name;
     Encoding::Manifest manifest{
-      .object = _object, .device = m_device, .number = m_last.number + 1, .objectType = OBJECT_TYPE, .contentVersion = 1, .chunks = {}};
+      .object = _object, .device = m_device, .number = m_last.number + 1, .objectType = _objectType, .contentVersion = 1, .chunks = {}};
     for (const Hash256& chunk : _chunks)
     {
       manifest.chunks.push_back({.address = chunk, .epoch = epoch, .writer = m_device});

@@ -357,6 +357,34 @@ public:
     return {};
   }
 
+  /// Notes on versions (ADR-130). What this store read before stands as it was written, and what it is about may come
+  /// after it: a store that was written anew has its notes before its changes. A note that is made now has to fit what
+  /// is here, and the chunks that go with it are held against every version that stays, whoever asked for them to go.
+  [[nodiscard]] Verdict Judge(const Encoding::VersionNotesEntry& _entry) noexcept
+  {
+    NotedVersions noted{.notes = _entry.notes, .chunks = {}, .identityTurn = _entry.identityTurn};
+    if (m_origin == CommitOrigin::Own)
+    {
+      for (const Encoding::VersionNote& note : _entry.notes)
+      {
+        const Verdict verdict = JudgeNote(note);
+        if (!verdict)
+        {
+          return verdict;
+        }
+      }
+      const Verdict verdict = JudgeChunksGivenUp(_entry);
+      if (!verdict)
+      {
+        return verdict;
+      }
+    }
+    std::ranges::copy_if(_entry.chunks, std::back_inserter(noted.chunks),
+                         [this](const Crypto::Hash256& _name) { return m_index.FindItem(Encoding::ItemKind::Chunk, _name) != nullptr; });
+    m_judged.parts.emplace_back(std::move(noted));
+    return {};
+  }
+
   [[nodiscard]] std::expected<JudgedCommit, Refusal> Finish() noexcept
   {
     if (!m_toBeSigned.empty())
@@ -400,7 +428,7 @@ private:
       if (*writer != _change.signer.device)
       {
         const Verdict inherited = JudgeInheritedWrite(_name, _change, _write);
-        return inherited ? JudgeManifest(_change, _write, *creation) : inherited;
+        return inherited ? JudgeManifest(_name, _change, _write, *creation) : inherited;
       }
       const std::set<Crypto::Hash256> heads = HeadsOf(_write.object);
       if (!std::ranges::equal(_write.follows, heads))
@@ -412,7 +440,7 @@ private:
         return std::unexpected(std::move(refusal));
       }
     }
-    return JudgeManifest(_change, _write, *creation);
+    return JudgeManifest(_name, _change, _write, *creation);
   }
 
   /// A write of this device's to an object that another device was to decide or write. Whether this device is its heir
@@ -472,7 +500,125 @@ private:
     return {};
   }
 
-  [[nodiscard]] Verdict JudgeManifest(const Encoding::Change& _change, const Encoding::WriteObject& _write,
+  /// A note that this device makes now.
+  [[nodiscard]] Verdict JudgeNote(const Encoding::VersionNote& _note) const noexcept
+  {
+    const HeldChange* change = m_index.FindChange(_note.version);
+    // The one note that may stand before its change: the change is taken without content because the note says so.
+    if (change == nullptr && _note.kind == Encoding::VersionNoteKind::WithoutContent)
+    {
+      return {};
+    }
+    const HeldObject* object = change == nullptr || !change->manifest ? nullptr : m_index.FindObject(change->object);
+    if (object == nullptr || !object->creation.isEachVersionWhole)
+    {
+      return Refuse(StoreFault::NoOldVersions);
+    }
+    const bool hasDay = _note.kind == Encoding::VersionNoteKind::BecameHead || _note.kind == Encoding::VersionNoteKind::CountBegan;
+    if (hasDay && (!m_index.DayCountKept() || m_index.DayCountKept()->dayCount != _note.day))
+    {
+      return Refuse(StoreFault::NoteOutOfPlace);
+    }
+    // The head never goes, nor anything beside a second head or below a head that is not whole, nor what was never
+    // counted or is kept for having stood long. Whether enough days have passed is for whoever asks (ADR-130).
+    // A version without content may be a head: one that was given up and is the value again, which is asked for anew.
+    if (_note.kind == Encoding::VersionNoteKind::GivenUp)
+    {
+      const HeldVersionNotes* noted = m_index.FindVersionNotes(_note.version);
+      const bool mayGo = !m_index.IsCacheStore() && object->heads.size() == 1 && !object->heads.contains(_note.version) &&
+                         IsWholeHere(*object->heads.begin()) && noted != nullptr && noted->countBeganDay && !noted->hasStoodLong &&
+                         noted->stoodLongBy.empty();
+      if (!mayGo)
+      {
+        return Refuse(StoreFault::NoteOutOfPlace);
+      }
+    }
+    return {};
+  }
+
+  /// Whether a write is here with every chunk its manifest names.
+  [[nodiscard]] bool IsWholeHere(const Crypto::Hash256& _version) const noexcept
+  {
+    const HeldChange* change = m_index.FindChange(_version);
+    const HeldManifest* manifest = change == nullptr || !change->manifest ? nullptr : m_index.FindManifest(*change->manifest);
+    return manifest != nullptr && std::ranges::all_of(manifest->chunks, [this](const Crypto::Hash256& _chunk)
+                                                      { return m_index.FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr; });
+  }
+
+  /// The chunks that go with versions given up now: each is here, is one that those versions name, was not stored again
+  /// in this life of the process, and is named by no manifest in the store but those of versions that are given up.
+  [[nodiscard]] Verdict JudgeChunksGivenUp(const Encoding::VersionNotesEntry& _entry) const noexcept
+  {
+    if (_entry.chunks.empty())
+    {
+      return {};
+    }
+    std::set<Crypto::Hash256> manifestsGivenUp;
+    std::set<Crypto::Hash256> mayGo;
+    const auto manifestOf = [this](const Crypto::Hash256& _version) -> std::optional<Crypto::Hash256>
+    {
+      const HeldChange* change = m_index.FindChange(_version);
+      return change == nullptr ? std::nullopt : change->manifest;
+    };
+    for (const auto& [version, noted] : m_index.VersionNotes())
+    {
+      if (const auto manifest = manifestOf(version); manifest && noted.content == VersionContent::GivenUp)
+      {
+        manifestsGivenUp.insert(*manifest);
+      }
+    }
+    for (const Encoding::VersionNote& note : _entry.notes)
+    {
+      const auto name = note.kind == Encoding::VersionNoteKind::GivenUp ? manifestOf(note.version) : std::nullopt;
+      const HeldManifest* manifest = name ? m_index.FindManifest(*name) : nullptr;
+      if (manifest != nullptr)
+      {
+        manifestsGivenUp.insert(*name);
+        mayGo.insert(manifest->chunks.begin(), manifest->chunks.end());
+      }
+    }
+    for (const Crypto::Hash256& chunk : _entry.chunks)
+    {
+      const HeldItem* item = m_index.FindItem(Encoding::ItemKind::Chunk, chunk);
+      if (item == nullptr || item->wantedMark == WANTED_FOR_LIFE || !mayGo.contains(chunk))
+      {
+        return Refuse(StoreFault::ChunkNamed);
+      }
+    }
+    for (const auto& [name, manifest] : m_index.Manifests())
+    {
+      const bool isKept = !manifestsGivenUp.contains(name);
+      if (isKept && std::ranges::any_of(_entry.chunks, [&manifest](const Crypto::Hash256& _chunk)
+                                        { return std::ranges::binary_search(manifest.chunks, _chunk); }))
+      {
+        return Refuse(StoreFault::ChunkNamed);
+      }
+    }
+    return {};
+  }
+
+  /// Whether a note says that a version's chunks need not be here: one in the index, or one judged before in this commit.
+  [[nodiscard]] bool IsNotedWithoutContent(const Crypto::Hash256& _version) const noexcept
+  {
+    const HeldVersionNotes* held = m_index.FindVersionNotes(_version);
+    if (held != nullptr && held->content != VersionContent::Here)
+    {
+      return true;
+    }
+    const auto says = [&_version](const Encoding::VersionNote& _note)
+    {
+      return _note.version == _version &&
+             (_note.kind == Encoding::VersionNoteKind::WithoutContent || _note.kind == Encoding::VersionNoteKind::GivenUp);
+    };
+    return std::ranges::any_of(m_judged.parts,
+                               [&says](const CommitPart& _part)
+                               {
+                                 const auto* noted = std::get_if<NotedVersions>(&_part);
+                                 return noted != nullptr && std::ranges::any_of(noted->notes, says);
+                               });
+  }
+
+  [[nodiscard]] Verdict JudgeManifest(const Crypto::Hash256& _name, const Encoding::Change& _change, const Encoding::WriteObject& _write,
                                       const Encoding::CreateObject& _creation) const noexcept
   {
     // One that is here already is not read again: the index knows what it names.
@@ -497,7 +643,9 @@ private:
       return Refuse(StoreFault::ManifestDiffers);
     }
     // A cache device takes the versions of others without their chunks. What it writes itself is whole: nobody else has it.
-    const bool mayLack = m_index.IsCacheStore() && m_origin == CommitOrigin::Settled;
+    // So does any device, of an object whose old versions go, for a version it noted as one without content (ADR-130).
+    const bool mayLack =
+      m_origin == CommitOrigin::Settled && (m_index.IsCacheStore() || (_creation.isEachVersionWhole && IsNotedWithoutContent(_name)));
     const bool isWhole = mayLack || std::ranges::all_of(manifest->chunks, [this](const Crypto::Hash256& _chunk)
                                                         { return m_index.FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr; });
     if (!isWhole)
@@ -671,7 +819,8 @@ bool IsDrop(const Encoding::StoreCommit& _commit) noexcept
   return _commit.entries.size() == 1 && (std::holds_alternative<Encoding::DropKeyEventsEntry>(_commit.entries.front()) ||
                                          std::holds_alternative<Encoding::DropChunksEntry>(_commit.entries.front()) ||
                                          std::holds_alternative<Encoding::ForgetIntentsEntry>(_commit.entries.front()) ||
-                                         std::holds_alternative<Encoding::DayCountEntry>(_commit.entries.front()));
+                                         std::holds_alternative<Encoding::DayCountEntry>(_commit.entries.front()) ||
+                                         std::holds_alternative<Encoding::VersionNotesEntry>(_commit.entries.front()));
 }
 
 std::expected<JudgedCommit, Refusal> JudgeCommit(const StoreIndex& _index, const Encoding::StoreCommit& _commit, CommitOrigin _origin,

@@ -241,10 +241,58 @@ struct DayCountEntry
   bool operator==(const DayCountEntry&) const = default;
 };
 
+/// What a store notes of a version of an object whose old versions may go (ADR-130).
+enum class VersionNoteKind : std::uint8_t
+{
+  BecameHead = 1,      // on this day of the store's count it took the version as its object's head
+  CountBegan = 2,      // on this day the broker first said that the version may grow old; a later note takes this one's place
+  CountStopped = 3,    // it no longer grows old: something above it is held or refused, or the head is not one, or not whole
+  StoodLong = 4,       // it was current here for the period or longer, so its content stays for good
+  StoodLongByWord = 5, // a device that sent it said so, and it is one of the versions kept on that device's word
+  WithoutContent = 6,  // the change is taken, or will be, without its chunks: others gave it up, and it is still asked for
+  GivenUp = 7,         // its content is given up here, by this store's own count
+  WordPutOut = 8       // a device's word for it no longer keeps it: the same device's later words took its place
+};
+
+struct VersionNote
+{
+  Crypto::Hash256 version{}; // the change that made it
+  VersionNoteKind kind = VersionNoteKind::BecameHead;
+  std::uint64_t day = 0;                 // of BecameHead and CountBegan; zero for every other kind
+  std::optional<Crypto::Hash256> device; // of StoodLongByWord and WordPutOut, and of no other kind
+
+  bool operator==(const VersionNote&) const = default;
+};
+
+inline constexpr std::size_t VERSION_NOTES_MAX = 1024;
+
+/// Notes on versions, made by this device's store alone, of its own count and of what its broker told it (ADR-130).
+///
+/// `chunks` are no longer here: those that only the versions given up in this entry named. They are written down, so
+/// that reading the store again never works out another set than the one that was dropped.
+///
+/// `identityTurn` names the last event that ended a contest of the identity or switched its root keys, as the broker
+/// said it, where that is another one than was noted before. With it every count begins again: no note of CountBegan
+/// from before it stands.
+///
+/// It is the only entry of its commit, with one exception: notes that are all WithoutContent, with no chunks and no
+/// turn, may stand first in the commit that brings those versions' changes.
+struct VersionNotesEntry
+{
+  std::vector<VersionNote> notes;      // by version, then kind, then device, in ascending order, each once
+  std::vector<Crypto::Hash256> chunks; // in ascending order; none unless a note here gives a version up
+  std::optional<Crypto::Hash256> identityTurn;
+
+  bool operator==(const VersionNotesEntry&) const = default;
+};
+
+/// Whether an entry of notes is one that may come with the changes it is about.
+[[nodiscard]] bool ComesWithItsChanges(const VersionNotesEntry& _entry) noexcept;
+
 /// An entry's kind is its place in this list, counted from 1. A new kind goes at the end, with a new version.
 using StoreEntry = std::variant<ChangeEntry, KeyEventEntry, CredentialEntry, SignatureEntry, ChainLinkEntry, ServedIntentEntry,
                                 KeptValueEntry, DropKeyEventsEntry, CacheStoreEntry, DropChunksEntry, CopyBegunEntry, CopyWholeEntry,
-                                ChainSignaturesKeptEntry, ForgetIntentsEntry, DayCountEntry>;
+                                ChainSignaturesKeptEntry, ForgetIntentsEntry, DayCountEntry, VersionNotesEntry>;
 
 /// Entries that count together or not at all, each after those it rests on.
 struct StoreCommit

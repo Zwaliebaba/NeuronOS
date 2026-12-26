@@ -80,6 +80,9 @@ template <class Detail> [[nodiscard]] constexpr OutcomeAndDetail Say(PCode::Outc
   case StoreFault::RestedOn:
   case StoreFault::NoCacheStore:
   case StoreFault::CopyOutOfPlace:
+  case StoreFault::NoOldVersions:
+  case StoreFault::NoteOutOfPlace:
+  case StoreFault::ChunkNamed:
     break;
   }
   return Say(Outcome::Rejected, PCode::Detail::BadValue);

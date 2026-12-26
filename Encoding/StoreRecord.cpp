@@ -14,6 +14,8 @@
 #include "Encoding/WorkingKeyCertificate.h"
 
 #include <algorithm>
+#include <optional>
+#include <tuple>
 #include <utility>
 
 namespace Neuron::Encoding
@@ -22,6 +24,11 @@ namespace Neuron::Encoding
 template <> struct LastNumber<ItemKind>
 {
   static constexpr ItemKind VALUE = ItemKind::KeyGrant;
+};
+
+template <> struct LastNumber<VersionNoteKind>
+{
+  static constexpr VersionNoteKind VALUE = VersionNoteKind::WordPutOut;
 };
 
 template <> struct LastNumber<KeepingService>
@@ -135,6 +142,47 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.U64(_entry.wallHighestNanoseconds);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<VersionNote>& _note) noexcept
+{
+  DescribeName(_archive, _note.version);
+  _archive.Enumerated(_note.kind);
+  _archive.U64(_note.day);
+  const bool hasDay = _note.kind == VersionNoteKind::BecameHead || _note.kind == VersionNoteKind::CountBegan;
+  _archive.Require(hasDay || _note.day == 0, EncodingFault::Contradiction);
+  const bool hasDevice = _note.kind == VersionNoteKind::StoodLongByWord || _note.kind == VersionNoteKind::WordPutOut;
+  _archive.Implied(_note.device, hasDevice, [&_archive](auto& _device) { DescribeName(_archive, _device); });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<VersionNotesEntry>& _entry) noexcept
+{
+  std::optional<VersionNote> previous;
+  bool givesUp = false;
+  _archive.List(_entry.notes, 0, VERSION_NOTES_MAX,
+                [&_archive, &previous, &givesUp](auto& _note)
+                {
+                  Describe(_archive, _note);
+                  _archive.Require(!previous || std::tie(previous->version, previous->kind, previous->device) <
+                                                  std::tie(_note.version, _note.kind, _note.device),
+                                   EncodingFault::NotInOrder);
+                  previous = _note;
+                  givesUp = givesUp || _note.kind == VersionNoteKind::GivenUp;
+                });
+  DescribeNames(_archive, _entry.chunks, 0, DROPPED_CHUNKS_MAX);
+  _archive.Require(givesUp || _entry.chunks.empty(), EncodingFault::Contradiction);
+  _archive.Optional(_entry.identityTurn, [&_archive](auto& _turn) { DescribeName(_archive, _turn); });
+  _archive.Require(!_entry.notes.empty() || _entry.identityTurn.has_value(), EncodingFault::CountOutOfRange);
+}
+
+/// Notes are alone in their commit, unless they only say which of the changes behind them come without content.
+template <class Archive, class Entries> void RequireNotesInPlace(Archive& _archive, const Entries& _entries) noexcept
+{
+  for (std::size_t index = 0; index < _entries.size(); ++index)
+  {
+    const auto* notes = std::get_if<VersionNotesEntry>(&_entries[index]);
+    _archive.Require(notes == nullptr || _entries.size() == 1 || (index == 0 && ComesWithItsChanges(*notes)), EncodingFault::Contradiction);
+  }
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StoreCommit>& _commit) noexcept
 {
   _archive.List(_commit.entries, 1, STORE_ENTRIES_MAX, [&_archive](auto& _entry) { DescribeChoice(_archive, _entry); });
@@ -146,11 +194,18 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   RequireAlone<ChainSignaturesKeptEntry>(_archive, _commit.entries);
   RequireAlone<ForgetIntentsEntry>(_archive, _commit.entries);
   RequireAlone<DayCountEntry>(_archive, _commit.entries);
+  RequireNotesInPlace(_archive, _commit.entries);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StoreRecord>& _record) noexcept
 {
   DescribeChoice(_archive, _record);
+}
+
+bool ComesWithItsChanges(const VersionNotesEntry& _entry) noexcept
+{
+  return !_entry.notes.empty() && _entry.chunks.empty() && !_entry.identityTurn &&
+         std::ranges::all_of(_entry.notes, [](const VersionNote& _note) { return _note.kind == VersionNoteKind::WithoutContent; });
 }
 
 Crypto::HashKind HashKindOf(ItemKind _kind) noexcept

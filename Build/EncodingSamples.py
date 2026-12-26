@@ -343,6 +343,14 @@ def store_records():
     "CommitOfForgottenIntents":
       VERSION + u8(2) + listed([u8(14) + u64(START // 1_000_000_000) + listed([name(0x72), name(0x73)]) + listed([name(0x77)])]),
     "CommitOfADayCount": VERSION + u8(2) + listed([u8(15) + u64(41) + u64(3 * HOUR) + u64(START) + u64(START + HOUR)]),
+    "CommitOfVersionNotes":
+      VERSION + u8(2) + listed([
+        u8(16) + listed([
+          name(0x51) + u8(1) + u64(12),
+          name(0x51) + u8(2) + u64(40),
+          name(0x52) + u8(5) + u64(0) + name(0x61),
+          name(0x53) + u8(7) + u64(0),
+        ]) + listed([name(0x81), name(0x82)]) + optional(name(0x91))]),
   }
 
 

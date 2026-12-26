@@ -1,11 +1,14 @@
 // Tests/ObjectStoreCoreTests/CommitJudgeTests.cpp
 #include "pch.h"
 #include "ObjectStoreCore/CommitJudge.h"
+#include "ObjectStoreCore/IndexRecords.h"
 #include "Tests/ObjectStoreCoreTests/StoreFixtures.h"
 
 #include <cstdint>
 #include <format>
 #include <initializer_list>
+#include <map>
+#include <optional>
 #include <set>
 #include <utility>
 #include <vector>
@@ -70,10 +73,27 @@ struct Bench
     const Bytes chunk = ChunkOf(_text);
     const Hash256 name = ChunkName(chunk);
     index.TakeItem(Encoding::ItemKind::Chunk, name, chunk, ++takenCount);
+    chunks.try_emplace(name, chunk);
     return name;
   }
 
+  /// Notes on versions, as the store makes them itself.
+  [[nodiscard]] std::expected<std::size_t, Refusal> Note(std::vector<Encoding::VersionNote> _notes, std::vector<Hash256> _chunks = {},
+                                                         std::optional<Hash256> _identityTurn = {})
+  {
+    return Put(StoreCommit{
+      .entries = {Encoding::VersionNotesEntry{.notes = std::move(_notes), .chunks = std::move(_chunks), .identityTurn = _identityTurn}}});
+  }
+
+  void CountDaysTo(std::uint64_t _day)
+  {
+    Assert::IsTrue(Put(StoreCommit{.entries = {Encoding::DayCountEntry{
+                                     .dayCount = _day, .partNanoseconds = 0, .wallAtDayNanoseconds = 0, .wallHighestNanoseconds = 0}}})
+                     .has_value());
+  }
+
   StoreIndex index;
+  std::map<Hash256, Bytes> chunks;                // every chunk that was kept, by its name
   std::uint64_t takenCount = 0;                   // of items, each as one record of a store there is none of
   ObjectStoreCore::InheritedHeads inheritedHeads; // what the broker states with the commits that follow
   bool hasEpochs = true;                          // the record of each written object's epoch is here before its first write
@@ -91,7 +111,306 @@ Refusal RequireRefused(StoreFault _fault, std::expected<std::size_t, Refusal> _p
   return std::move(_put.error());
 }
 
+using Encoding::VersionNoteKind;
+using ObjectStoreCore::VersionContent;
+
+[[nodiscard]] Encoding::VersionNote NoteOf(const Hash256& _version, VersionNoteKind _kind, std::uint64_t _day = 0,
+                                           std::optional<Hash256> _device = {})
+{
+  return {.version = _version, .kind = _kind, .day = _day, .device = _device};
+}
+
+/// An app's value with two versions: the first names chunks a and b, and the second, which is the head, b and c.
+struct ValueOfTwo
+{
+  explicit ValueOfTwo(Bench& _bench)
+    : a(_bench.KeepChunk("a")),
+      b(_bench.KeepChunk("b")),
+      c(_bench.KeepChunk("c")),
+      creation(device.CreateValue()),
+      first(device.WriteValue(creation.name, {creation.name}, {a, b})),
+      second(device.WriteValue(creation.name, {first.name}, {b, c}))
+  {
+    RequireTaken(_bench.Put({creation}));
+    RequireTaken(_bench.Put({first}));
+    RequireTaken(_bench.Put({second}));
+  }
+
+  DeviceChain device{0x11};
+  Hash256 a;
+  Hash256 b;
+  Hash256 c;
+  MadeChange creation;
+  MadeChange first;
+  MadeChange second;
+};
+
 } // namespace
+
+TEST_CLASS(VersionNotesTests)
+{
+public:
+  TEST_METHOD(ANoteIsOfAVersionOfAnObjectWhoseOldVersionsGo)
+  {
+    Bench bench;
+    bench.CountDaysTo(5);
+    ValueOfTwo value(bench);
+    DeviceChain& device = value.device;
+    const MadeChange creation = device.Create(Encoding::DecidedByOneDevice{device.Device()});
+    RequireTaken(bench.Put({creation}));
+    const MadeChange write = device.Write(creation.name, {creation.name}, {bench.KeepChunk("one")});
+    RequireTaken(bench.Put({write}));
+
+    RequireRefused(StoreFault::NoOldVersions, bench.Note({NoteOf(write.name, VersionNoteKind::CountBegan, 5)}));
+    RequireRefused(StoreFault::NoOldVersions, bench.Note({NoteOf(write.name, VersionNoteKind::WithoutContent)}));
+    RequireRefused(StoreFault::NoOldVersions, bench.Note({NoteOf(Name(0x99), VersionNoteKind::StoodLong)}));
+    // A creation is no version: it has no content.
+    RequireRefused(StoreFault::NoOldVersions, bench.Note({NoteOf(value.creation.name, VersionNoteKind::StoodLong)}));
+    Assert::IsTrue(bench.index.VersionNotes().empty());
+
+    // A change that is yet to come may be noted as one that comes without content, and nothing else may be said of it.
+    RequireTaken(bench.Note({NoteOf(Name(0x99), VersionNoteKind::WithoutContent)}));
+    Assert::IsTrue(bench.index.FindVersionNotes(Name(0x99))->content == VersionContent::WithoutContent);
+  }
+
+  TEST_METHOD(ADayIsTheDayOfTheStoresOwnCount)
+  {
+    Bench bench;
+    const ValueOfTwo value(bench);
+    const Hash256& version = value.first.name;
+    RequireRefused(StoreFault::NoteOutOfPlace, bench.Note({NoteOf(version, VersionNoteKind::CountBegan, 0)}));
+    bench.CountDaysTo(5);
+    RequireRefused(StoreFault::NoteOutOfPlace, bench.Note({NoteOf(version, VersionNoteKind::CountBegan, 4)}));
+    RequireRefused(StoreFault::NoteOutOfPlace, bench.Note({NoteOf(version, VersionNoteKind::BecameHead, 6)}));
+    Assert::IsNull(bench.index.FindVersionNotes(version));
+
+    RequireTaken(bench.Note({NoteOf(version, VersionNoteKind::BecameHead, 5), NoteOf(version, VersionNoteKind::CountBegan, 5)}));
+    bench.CountDaysTo(9);
+    // The day a version first became the head stands. A count that begins again begins on the later day.
+    RequireTaken(bench.Note({NoteOf(version, VersionNoteKind::BecameHead, 9), NoteOf(version, VersionNoteKind::CountBegan, 9)}));
+    const auto* noted = bench.index.FindVersionNotes(version);
+    Assert::IsNotNull(noted);
+    Assert::IsTrue(noted->headSinceDay == std::uint64_t{5} && noted->countBeganDay == std::uint64_t{9});
+
+    RequireTaken(bench.Note({NoteOf(version, VersionNoteKind::CountStopped)}));
+    Assert::IsFalse(bench.index.FindVersionNotes(version)->countBeganDay.has_value());
+    // A version of which nothing is left to say is not held.
+    RequireTaken(bench.Note({NoteOf(value.second.name, VersionNoteKind::CountBegan, 9)}));
+    const std::uint64_t heldWith = bench.index.HeldBytes();
+    RequireTaken(bench.Note({NoteOf(value.second.name, VersionNoteKind::CountStopped)}));
+    Assert::IsNull(bench.index.FindVersionNotes(value.second.name));
+    Assert::AreEqual(heldWith - ObjectStoreCore::VERSION_NOTES_BYTES, bench.index.HeldBytes());
+  }
+
+  TEST_METHOD(AVersionIsGivenUpOnlyWhenItMayGoAndTakesOnlyItsOwnChunks)
+  {
+    Bench bench;
+    bench.CountDaysTo(5);
+    const ValueOfTwo value(bench);
+    const Hash256& old = value.first.name;
+    const auto giveUp = [&bench](const Hash256& _version, std::vector<Hash256> _chunks)
+    { return bench.Note({NoteOf(_version, VersionNoteKind::GivenUp)}, std::move(_chunks)); };
+
+    // Never the head, and nothing that was not counted.
+    RequireTaken(bench.Note({NoteOf(value.second.name, VersionNoteKind::CountBegan, 5)}));
+    RequireRefused(StoreFault::NoteOutOfPlace, giveUp(value.second.name, {}));
+    RequireRefused(StoreFault::NoteOutOfPlace, giveUp(old, {value.a}));
+    RequireTaken(bench.Note({NoteOf(old, VersionNoteKind::CountBegan, 5)}));
+
+    // The head names b, a chunk that is not this version's is not its to take, and one that was stored again is wanted.
+    RequireRefused(StoreFault::ChunkNamed, giveUp(old, {value.a, value.b}));
+    RequireRefused(StoreFault::ChunkNamed, giveUp(old, {bench.KeepChunk("d")}));
+    RequireRefused(StoreFault::ChunkNamed, giveUp(old, {Name(0x99)}));
+    Bench storedAgain = bench;
+    storedAgain.index.MarkWanted(value.a, ObjectStoreCore::WANTED_FOR_LIFE);
+    RequireRefused(StoreFault::ChunkNamed, storedAgain.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
+    Assert::IsTrue(bench.index.FindVersionNotes(old)->content == VersionContent::Here);
+
+    // What stood long stays, by this store's count or on a device's word, until that device's word is put out.
+    RequireTaken(bench.Note({NoteOf(old, VersionNoteKind::StoodLongByWord, 0, Name(0x12))}));
+    RequireRefused(StoreFault::NoteOutOfPlace, giveUp(old, {value.a}));
+    RequireTaken(bench.Note({NoteOf(old, VersionNoteKind::WordPutOut, 0, Name(0x12))}));
+
+    const std::uint64_t chunkBytes = bench.index.ChunkBytes();
+    RequireTaken(giveUp(old, {value.a}));
+    Assert::IsTrue(bench.index.FindVersionNotes(old)->content == VersionContent::GivenUp);
+    Assert::IsNull(bench.index.FindItem(Encoding::ItemKind::Chunk, value.a));
+    Assert::IsNotNull(bench.index.FindItem(Encoding::ItemKind::Chunk, value.b));
+    Assert::IsNotNull(bench.index.FindItem(Encoding::ItemKind::Chunk, value.c));
+    Assert::IsTrue(bench.index.ChunkBytes() < chunkBytes);
+    // The change, its manifest and its place in the object stay.
+    Assert::IsNotNull(bench.index.FindChange(old));
+    Assert::IsNotNull(bench.index.FindManifest(*bench.index.FindChange(old)->manifest));
+    Assert::IsTrue(bench.index.FindObject(value.creation.name)->writes == std::vector{old, value.second.name});
+  }
+
+  TEST_METHOD(AVersionThatStoodLongByThisStoresCountIsNotGivenUp)
+  {
+    Bench bench;
+    bench.CountDaysTo(5);
+    const ValueOfTwo value(bench);
+    RequireTaken(
+      bench.Note({NoteOf(value.first.name, VersionNoteKind::CountBegan, 5), NoteOf(value.first.name, VersionNoteKind::StoodLong)}));
+    RequireRefused(StoreFault::NoteOutOfPlace, bench.Note({NoteOf(value.first.name, VersionNoteKind::GivenUp)}, {value.a}));
+  }
+
+  TEST_METHOD(AChunkThatAnyManifestOfAVersionThatStaysNamesIsNotTaken)
+  {
+    Bench bench;
+    bench.CountDaysTo(5);
+    const ValueOfTwo value(bench);
+    RequireTaken(bench.Note({NoteOf(value.first.name, VersionNoteKind::CountBegan, 5)}));
+
+    // A manifest that is here before its change: the version it is of is on its way.
+    DeviceChain other(0x13);
+    const MadeChange creation = other.Create(Encoding::DecidedByOneDevice{other.Device()});
+    const MadeChange write = other.Write(creation.name, {creation.name}, {value.a});
+    bench.index.TakeItem(Encoding::ItemKind::Manifest, Encoding::NameOfItem(Encoding::ItemKind::Manifest, write.entry.manifest),
+                         write.entry.manifest, ++bench.takenCount);
+    RequireRefused(StoreFault::ChunkNamed, bench.Note({NoteOf(value.first.name, VersionNoteKind::GivenUp)}, {value.a}));
+    // And so with its change, in an object that is another one and drops nothing itself.
+    RequireTaken(bench.Put({creation}, CommitOrigin::Settled));
+    RequireTaken(bench.Put({write}, CommitOrigin::Settled));
+    RequireRefused(StoreFault::ChunkNamed, bench.Note({NoteOf(value.first.name, VersionNoteKind::GivenUp)}, {value.a}));
+    Assert::IsNotNull(bench.index.FindItem(Encoding::ItemKind::Chunk, value.a));
+  }
+
+  TEST_METHOD(NothingIsGivenUpOnACacheDeviceOrBelowAHeadThatIsNotWhole)
+  {
+    Bench bench;
+    bench.CountDaysTo(5);
+    const ValueOfTwo value(bench);
+    RequireTaken(bench.Note({NoteOf(value.first.name, VersionNoteKind::CountBegan, 5)}));
+    Bench home = bench;
+    RequireTaken(home.Note({NoteOf(value.first.name, VersionNoteKind::GivenUp)}, {value.a}));
+
+    // A cache device lets content go by another rule (ADR-117), and may hold its head without the chunks.
+    RequireTaken(bench.Put(StoreCommit{.entries = {Encoding::CacheStoreEntry{}}}));
+    RequireRefused(StoreFault::NoteOutOfPlace, bench.Note({NoteOf(value.first.name, VersionNoteKind::GivenUp)}, {value.a}));
+    RequireTaken(bench.Put(StoreCommit{.entries = {Encoding::DropChunksEntry{.names = {value.c}}}}));
+    RequireRefused(StoreFault::NoteOutOfPlace, bench.Note({NoteOf(value.first.name, VersionNoteKind::GivenUp)}, {value.a}));
+    Assert::IsNotNull(bench.index.FindItem(Encoding::ItemKind::Chunk, value.a));
+  }
+
+  TEST_METHOD(AnotherTurnOfTheIdentityStartsEveryCountAgain)
+  {
+    Bench bench;
+    bench.CountDaysTo(5);
+    const ValueOfTwo value(bench);
+    const Hash256& old = value.first.name;
+    RequireTaken(bench.Note({NoteOf(old, VersionNoteKind::BecameHead, 5), NoteOf(old, VersionNoteKind::CountBegan, 5)}, {}, Name(0x91)));
+    // The count that comes with the turn stands, and the same turn named again changes nothing.
+    Assert::IsTrue(bench.index.FindVersionNotes(old)->countBeganDay == std::uint64_t{5});
+    RequireTaken(bench.Note({}, {}, Name(0x91)));
+    Assert::IsTrue(bench.index.FindVersionNotes(old)->countBeganDay == std::uint64_t{5});
+
+    RequireTaken(bench.Note({}, {}, Name(0x92)));
+    Assert::IsTrue(bench.index.IdentityTurn() == Name(0x92));
+    Assert::IsFalse(bench.index.FindVersionNotes(old)->countBeganDay.has_value());
+    Assert::IsTrue(bench.index.FindVersionNotes(old)->headSinceDay == std::uint64_t{5});
+    RequireRefused(StoreFault::NoteOutOfPlace, bench.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
+  }
+
+  TEST_METHOD(AVersionNotedAsWithoutContentIsTakenWithoutItsChunks)
+  {
+    Bench bench;
+    DeviceChain other(0x13);
+    const MadeChange creation = other.CreateValue();
+    const MadeChange old = other.WriteValue(creation.name, {creation.name}, {Name(0x98)});
+    const MadeChange head = other.WriteValue(creation.name, {old.name}, {bench.KeepChunk("head")});
+    RequireTaken(bench.Put({creation}, CommitOrigin::Settled));
+    RequireRefused(StoreFault::ChunkMissing, bench.Put({old}, CommitOrigin::Settled));
+
+    const auto withNote = [&bench](const MadeChange& _change, CommitOrigin _origin)
+    {
+      StoreCommit commit{.entries = {Encoding::VersionNotesEntry{
+                                       .notes = {NoteOf(_change.name, VersionNoteKind::WithoutContent)}, .chunks = {}, .identityTurn = {}},
+                                     Encoding::ChangeEntry{_change.entry.change}}};
+      const FixtureEpoch epoch = EpochOf(Encoding::ReadManifest(_change.entry.manifest)->object);
+      bench.index.TakeItem(Encoding::ItemKind::EpochRecord, epoch.name, epoch.record, ++bench.takenCount);
+      return bench.Put(commit, {{Encoding::NameOfItem(Encoding::ItemKind::Manifest, _change.entry.manifest), _change.entry.manifest}},
+                       _origin);
+    };
+    RequireTaken(withNote(old, CommitOrigin::Settled));
+    RequireTaken(bench.Put({head}, CommitOrigin::Settled));
+    Assert::IsTrue(bench.index.FindVersionNotes(old.name)->content == VersionContent::WithoutContent);
+    Assert::IsTrue(bench.index.FindObject(creation.name)->heads == std::set{head.name});
+
+    // The note is no way to take a version of any other object without its chunks, nor to write one's own so.
+    DeviceChain plain(0x14);
+    const MadeChange log = plain.Create(Encoding::SingleWriter{plain.Device()});
+    RequireTaken(bench.Put({log}, CommitOrigin::Settled));
+    RequireRefused(StoreFault::ChunkMissing, withNote(plain.Write(log.name, {log.name}, {Name(0x97)}), CommitOrigin::Settled));
+    DeviceChain own(0x11);
+    const MadeChange mine = own.CreateValue();
+    RequireTaken(bench.Put({mine}));
+    RequireRefused(StoreFault::ChunkMissing, withNote(own.WriteValue(mine.name, {mine.name}, {Name(0x96)}), CommitOrigin::Own));
+  }
+
+  TEST_METHOD(ARecordOfTheNotesGivesTheSameIndexWithTheNotesBeforeTheChanges)
+  {
+    Bench bench;
+    bench.CountDaysTo(5);
+    const ValueOfTwo value(bench);
+    const Hash256& old = value.first.name;
+    RequireTaken(bench.Note({NoteOf(old, VersionNoteKind::BecameHead, 5), NoteOf(old, VersionNoteKind::CountBegan, 5)}, {}, Name(0x91)));
+    RequireTaken(bench.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
+    RequireTaken(
+      bench.Note({NoteOf(value.second.name, VersionNoteKind::BecameHead, 5), NoteOf(value.second.name, VersionNoteKind::StoodLong),
+                  NoteOf(value.second.name, VersionNoteKind::StoodLongByWord, 0, Name(0x12)),
+                  NoteOf(value.second.name, VersionNoteKind::StoodLongByWord, 0, Name(0x13))}));
+
+    // As a store is written anew: the items that are here, then what the index holds beside them.
+    const auto withItems = [&bench, &value]()
+    {
+      StoreIndex index;
+      std::uint64_t taken = 0;
+      for (const auto& [name, chunk] : bench.chunks)
+      {
+        if (bench.index.FindItem(Encoding::ItemKind::Chunk, name) != nullptr)
+        {
+          index.TakeItem(Encoding::ItemKind::Chunk, name, chunk, ++taken);
+        }
+      }
+      const FixtureEpoch epoch = EpochOf(value.creation.name);
+      index.TakeItem(Encoding::ItemKind::EpochRecord, epoch.name, epoch.record, ++taken);
+      for (const MadeChange* write : {&value.first, &value.second})
+      {
+        index.TakeItem(Encoding::ItemKind::Manifest, Encoding::NameOfItem(Encoding::ItemKind::Manifest, write->entry.manifest),
+                       write->entry.manifest, ++taken);
+      }
+      return index;
+    };
+    // The fault that stops the records, or none. `_isWithNotes` false leaves the notes out.
+    const auto take = [&bench](StoreIndex& _index, bool _isWithNotes) -> std::optional<StoreFault>
+    {
+      ObjectStoreCore::IndexRecords writer(bench.index);
+      for (auto record = writer.Next(); record && *record; record = writer.Next())
+      {
+        const auto read = Encoding::ReadStoreRecord(**record);
+        const auto* commit = read ? std::get_if<StoreCommit>(&*read) : nullptr;
+        if (!_isWithNotes && commit != nullptr && std::holds_alternative<Encoding::VersionNotesEntry>(commit->entries.front()))
+        {
+          continue;
+        }
+        if (const auto taken = _index.TakeRecord(**record); !taken)
+        {
+          return taken.error();
+        }
+      }
+      return std::nullopt;
+    };
+    StoreIndex copy = withItems();
+    Assert::IsFalse(take(copy, true).has_value(), L"the index does not take what an index wrote");
+    Assert::IsTrue(copy.HoldsTheSameAs(bench.index));
+    Assert::IsTrue(copy.FindVersionNotes(old)->content == VersionContent::GivenUp);
+    Assert::IsTrue(copy.IdentityTurn() == Name(0x91));
+
+    // Without the notes the same records are no store: a version on a home device lacks a chunk.
+    StoreIndex bare = withItems();
+    Assert::IsTrue(take(bare, false) == StoreFault::ChunkMissing);
+  }
+};
 
 TEST_CLASS(CommitJudgeTests)
 {

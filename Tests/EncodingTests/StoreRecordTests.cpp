@@ -204,6 +204,54 @@ public:
     Assert::IsTrue(markAlone.has_value() && Encoding::ReadStoreRecord(*markAlone).has_value());
   }
 
+  TEST_METHOD(NotesOnVersionsGoAloneUnlessTheyOnlySayWhichChangesComeWithoutContent)
+  {
+    using Encoding::VersionNote;
+    using Encoding::VersionNoteKind;
+    const auto note = [](std::uint8_t _version, VersionNoteKind _kind, std::uint64_t _day = 0, std::optional<Crypto::Hash256> _device = {})
+    { return VersionNote{.version = Name(_version), .kind = _kind, .day = _day, .device = _device}; };
+    const Encoding::VersionNotesEntry notes{
+      .notes = {note(0x51, VersionNoteKind::BecameHead, 12), note(0x51, VersionNoteKind::CountBegan, 40),
+                note(0x52, VersionNoteKind::StoodLongByWord, 0, Name(0x61)), note(0x53, VersionNoteKind::GivenUp)},
+      .chunks = {Name(0x81), Name(0x82)},
+      .identityTurn = Name(0x91)};
+    RequireSample(SAMPLE_COMMIT_OF_VERSION_NOTES, Encoding::StoreRecord(Encoding::StoreCommit{.entries = {notes}}),
+                  Encoding::WriteStoreRecord, Encoding::ReadStoreRecord);
+
+    const auto entryOf = [](std::vector<VersionNote> _notes, std::vector<Crypto::Hash256> _chunks = {})
+    { return Encoding::VersionNotesEntry{.notes = std::move(_notes), .chunks = std::move(_chunks), .identityTurn = {}}; };
+    const auto commitOf = [](std::vector<Encoding::StoreEntry> _entries) { return Encoding::StoreCommit{.entries = std::move(_entries)}; };
+    const Encoding::KeptValueEntry value{.service = Encoding::KeepingService::Broker, .name = Name(0x76), .value = {}};
+    const Encoding::VersionNotesEntry without = entryOf({note(0x51, VersionNoteKind::WithoutContent)});
+
+    // Notes that only say which changes come without content may stand first, before those changes.
+    Assert::IsTrue(Encoding::WriteStoreRecord(Encoding::StoreRecord(commitOf({without, value}))).has_value());
+    RequireRefused(EncodingFault::Contradiction, commitOf({value, without}));
+    RequireRefused(EncodingFault::Contradiction, commitOf({notes, value}));
+    RequireRefused(EncodingFault::Contradiction, commitOf({entryOf({note(0x51, VersionNoteKind::StoodLong)}), value}));
+    Encoding::VersionNotesEntry withTurn = without;
+    withTurn.identityTurn = Name(0x91);
+    RequireRefused(EncodingFault::Contradiction, commitOf({withTurn, value}));
+
+    // Each note once, in order. Two devices may speak for one version.
+    RequireRefused(EncodingFault::NotInOrder,
+                   commitOf({entryOf({note(0x52, VersionNoteKind::StoodLong), note(0x51, VersionNoteKind::StoodLong)})}));
+    RequireRefused(EncodingFault::NotInOrder,
+                   commitOf({entryOf({note(0x51, VersionNoteKind::StoodLong), note(0x51, VersionNoteKind::StoodLong)})}));
+    Assert::IsTrue(
+      Encoding::WriteStoreRecord(Encoding::StoreRecord(commitOf({entryOf({note(0x51, VersionNoteKind::StoodLongByWord, 0, Name(0x61)),
+                                                                          note(0x51, VersionNoteKind::StoodLongByWord, 0, Name(0x62))})})))
+        .has_value());
+    // A day belongs to the two notes that have one, and a device to the two that are a device's word.
+    RequireRefused(EncodingFault::Contradiction, commitOf({entryOf({note(0x51, VersionNoteKind::StoodLong, 3)})}));
+    // Chunks go only with a version that is given up, and an entry says something.
+    RequireRefused(EncodingFault::Contradiction, commitOf({entryOf({note(0x51, VersionNoteKind::StoodLong)}, {Name(0x81)})}));
+    RequireRefused(EncodingFault::CountOutOfRange, commitOf({entryOf({})}));
+    Assert::IsTrue(Encoding::WriteStoreRecord(
+                     Encoding::StoreRecord(commitOf({Encoding::VersionNotesEntry{.notes = {}, .chunks = {}, .identityTurn = Name(0x91)}})))
+                     .has_value());
+  }
+
   TEST_METHOD(ACommitThatWouldNotFitInOneRecordIsRefused)
   {
     // Four values at their largest, each allowed by itself.
