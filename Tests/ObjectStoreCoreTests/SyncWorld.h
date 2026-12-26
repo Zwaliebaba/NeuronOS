@@ -1308,7 +1308,12 @@ inline Encoding::KeyEventsTaken RestOfInstallation::Judge(const Encoding::TakeKe
         subject = Encoding::LinkOf(suspension->signer.device, suspension->place, Encoding::LinkKind::KeyEvent, name);
       }
     }
-    if (!event || node.refusedRecords.contains(name) || !HoldsSignatures(shown.signatures, subject))
+    if (node.knownKeyEvents.contains(name))
+    {
+      // A name it holds is taken whatever came with it, so that the store is tested without the broker's help.
+      taken.verdicts.push_back(Encoding::RecordVerdict::Taken);
+    }
+    else if (!event || node.refusedRecords.contains(name) || !HoldsSignatures(shown.signatures, subject))
     {
       taken.verdicts.push_back(Encoding::RecordVerdict::Refused);
     }

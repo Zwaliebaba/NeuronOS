@@ -490,6 +490,12 @@ void SyncRound::AskForWhatItRestsOn(const Sync::FetchedRecord& _waiting) noexcep
 
 void SyncRound::KeepRecord(const Sync::FetchedRecord& _record) noexcept
 {
+  if (Index().HoldsRecord(NameOfRecord(_record)))
+  {
+    // It came another way while the answer was under way. What is held keeps the signatures it was taken with: a commit
+    // would write these over them, and nobody has looked at these.
+    return;
+  }
   Encoding::StoreCommit commit;
   if (_record.kind == Sync::RecordKind::KeyEvent)
   {
@@ -1048,7 +1054,8 @@ void SyncRound::CommitBatch() noexcept
       unit.entries.emplace_back(Encoding::ChainLinkEntry{.device = m_device, .link = entry});
     }
   }
-  if (m_batchEnd == m_entries.size() && m_reachesSignature)
+  // A signature that is held stays: it may be the one that a suspension on this link was taken with.
+  if (m_batchEnd == m_entries.size() && m_reachesSignature && Index().FindSignatures(LinkOf(m_device, m_entries.back())) == nullptr)
   {
     unit.entries.emplace_back(Encoding::SignatureEntry{m_signatures});
   }
