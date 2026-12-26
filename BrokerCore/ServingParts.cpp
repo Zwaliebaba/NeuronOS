@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "BrokerCore/ServingParts.h"
 #include "BrokerCore/KeyRenewal.h"
+#include "Encoding/KeyEventShelf.h"
 
 #include <optional>
 #include <utility>
@@ -159,31 +160,79 @@ void DropSpentKeyEvents(ServingParts& _parts) noexcept
 {
   constexpr std::size_t DROPPED_NAMES_MAX = 1024;
   KeyLog& log = _parts.identity.log;
-  if (!log.HasSpentEvents())
+  if (!log.HasSpentEvents() && !log.HasShelfWork())
   {
     return;
   }
-  // The commit is built when its turn comes, so that it names what is spent then.
+  // The commit is built when its turn comes, so that it holds what is to be done then. One commit does one thing, in
+  // this order (ADR-148): an event that came back from the shelf is held by the store before the shelf is written
+  // without it, and a shelf is written before the store drops what it now holds. So an event that the shelf keeps is
+  // at no moment in neither. A drop is built only when nothing of the shelf waits, whoever asked for it.
   _parts.committer.Commit(
     [&_parts, &log](const Encoding::ChainPlace&) -> std::optional<CommitPlan>
     {
+      CommitPlan plan;
+      if (std::vector<Encoding::SignedRecord> returned = log.TakeReturnedEvents(); !returned.empty())
+      {
+        // As many as one commit has entries and room for. The rest is handed back, and follows.
+        constexpr std::size_t RETURNED_BYTES_MAX = std::size_t{2} * 1024 * 1024;
+        std::size_t count = 0;
+        std::size_t sizeBytes = 0;
+        for (; count < returned.size() && (count + 1) * 2 <= Encoding::COMMIT_ENTRIES_MAX; ++count)
+        {
+          sizeBytes += returned[count].record.size() + returned[count].signatures.size();
+          if (count != 0 && sizeBytes > RETURNED_BYTES_MAX)
+          {
+            break;
+          }
+          plan.entries.emplace_back(Encoding::CommitKeyEvent{returned[count].record});
+          plan.entries.emplace_back(Encoding::CommitSignatures{returned[count].signatures});
+        }
+        log.ReturnReturnedEvents(
+          {std::make_move_iterator(returned.begin() + static_cast<std::ptrdiff_t>(count)), std::make_move_iterator(returned.end())});
+        returned.resize(count);
+        _parts.returningKeyEvents = std::move(returned);
+        return plan;
+      }
+      if (std::vector<KeyLog::Shelf> shelves = log.TakeChangedShelves(); !shelves.empty())
+      {
+        // One shelf fills a kept value, so each has a commit of its own.
+        log.ReturnChangedShelves(std::span(shelves).subspan(1));
+        shelves.resize(1);
+        const Crypto::Hash256 name = Encoding::KeptShelfName(shelves.front().rootKey);
+        auto written = Encoding::WriteKeyEventShelf({.events = shelves.front().records});
+        if (written)
+        {
+          plan.entries.emplace_back(
+            Encoding::CommitKeptValue{.owner = Encoding::KeptValueOwner::Broker, .value = {.name = name, .bytes = std::move(*written)}});
+        }
+        else
+        {
+          // It holds nothing, or the log kept more than a kept value holds, which it does not do.
+          plan.entries.emplace_back(Encoding::ForgetKeptValue{name});
+        }
+        _parts.keepingShelves = std::move(shelves);
+        return plan;
+      }
       KeyLog::SpentEvents events = log.TakeSpentEvents(DROPPED_NAMES_MAX);
       if (events.after.empty() && events.names.empty())
       {
         return std::nullopt;
       }
       _parts.droppingKeyEvents = events;
-      CommitPlan plan;
       plan.entries.emplace_back(Encoding::DropKeyEvents{.after = std::move(events.after), .names = std::move(events.names)});
       return plan;
     },
     [&_parts, &log](CommitEnd&& _end)
     {
-      KeyLog::SpentEvents events = std::move(_parts.droppingKeyEvents);
-      _parts.droppingKeyEvents = {};
+      KeyLog::SpentEvents events = std::exchange(_parts.droppingKeyEvents, {});
+      std::vector<Encoding::SignedRecord> returned = std::exchange(_parts.returningKeyEvents, {});
+      const std::vector<KeyLog::Shelf> shelves = std::exchange(_parts.keepingShelves, {});
       if (PCode::EffectOf(_end.outcome) != PCode::Effect::Done)
       {
         log.ReturnSpentEvents(std::move(events));
+        log.ReturnReturnedEvents(std::move(returned));
+        log.ReturnChangedShelves(shelves);
         return;
       }
       // More than one commit holds: the rest follows.

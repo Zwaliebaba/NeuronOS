@@ -8,6 +8,7 @@
 #include "BrokerCore/Broker.h"
 #include "BrokerCore/ServingParts.h"
 #include "Encoding/EpochRecord.h"
+#include "Encoding/KeyEventShelf.h"
 #include "Encoding/OwnerRequest.h"
 #include "Tests/BrokerCoreTests/Household.h"
 #include "Tests/BrokerCoreTests/Machine.h"
@@ -565,17 +566,163 @@ public:
                  DetailOf(ServiceDetail::DeviceNotYours));
 
     // The switch is the one event such a device still prepares, signed by the root key that the forgery replaced. It
-    // ends the forger's key. The devices do not come back: what was void for good is not held any more.
+    // ends the forger's key. The additions are no longer in the log, and the broker kept them: the switch names them,
+    // and every device is the device it was (ADR-148).
+    std::vector<Hash256> devices;
+    for (const auto& device : seat.house.devices)
+    {
+      devices.push_back(device.name);
+      Assert::IsFalse(seat.StoreHolds(device.name));
+    }
     const Encoding::SwitchPrepared prepared = seat.Switch(WishFor({replacement}), 0);
     Assert::IsTrue(prepared.rootKeysEnded == Sorted({forgers.Name(), seat.house.rootKeys[1].Name()}));
     Assert::IsTrue(prepared.eventsVoided == std::vector{replacement});
-    Assert::IsTrue(prepared.devicesLost.empty() && prepared.devicesBack.empty());
+    Assert::IsTrue(prepared.devicesLost.empty());
+    Assert::IsTrue(prepared.devicesBack == Sorted(devices));
     Assert::IsTrue(seat.Devices().rootKeys == prepared.rootKeys);
-    Assert::IsFalse(seat.Knows(seat.house.devices[CENTER].name));
     Assert::IsFalse(seat.StoreHolds(replacement));
     Assert::IsTrue(seat.StoreHolds(NameOfEvent(prepared.event)));
-    seat.Refuses(Encoding::AskPrepare{.rootKey = TestKey(NEW_ROOT_ONE).Name(), .wish = Encoding::LowerTimeFloor{WALL_START}},
-                 DetailOf(ServiceDetail::DeviceNotYours));
+    for (const Hash256& device : devices)
+    {
+      Assert::IsTrue(seat.Knows(device));
+      Assert::IsTrue(seat.StoreHolds(device), L"the store holds the addition again, so that a start finds it");
+    }
+    // Nothing is left on the shelf, and the store was told so.
+    Assert::IsFalse(seat.Store().brokerValues.contains(Encoding::KeptShelfName(seat.house.rootKeys[0].Name())));
+    Assert::IsFalse(seat.Store().isBroken);
+  }
+
+  /// The devices' additions as a forged replacement of the root key that signed them leaves them: out of the log.
+  struct Forgery
+  {
+    Encoding::SignedRecord record;
+    Hash256 name{};
+    std::vector<Hash256> devices;
+  };
+  [[nodiscard]] static Forgery Forge(Seat& _seat, const TestKey& _forgers)
+  {
+    Encoding::KeyEvent event = _seat.house.author->WithLists(
+      {.restsOn = {},
+       .hadSeen = {},
+       .body = Encoding::ReplaceRootKey{.removedKey = _seat.house.rootKeys[0].Name(), .addedKey = _forgers.Group()}},
+      _seat.house.rootKeys[1].Name());
+    event.hadSeen.clear();
+    Forgery forgery{.record = _seat.house.RootSigned(event, _seat.house.rootKeys[1]), .name = {}, .devices = {}};
+    forgery.name = NameOfEvent(forgery.record.record);
+    for (const auto& device : _seat.house.devices)
+    {
+      forgery.devices.push_back(device.name);
+    }
+    forgery.devices = Sorted(std::move(forgery.devices));
+    return forgery;
+  }
+  static void Take(Seat& _seat, const Encoding::SignedRecord& _event)
+  {
+    const auto taken = _seat.machine.AskAsStore(0, Encoding::TakeKeyEvents{{_event}});
+    Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(taken).verdicts == std::vector{RecordVerdict::Taken});
+    _seat.Store().events.push_back(_event);
+    static_cast<void>(_seat.machine.RunUntil([] { return false; }, SECOND));
+  }
+  [[nodiscard]] static std::size_t ShelvedCount(Seat& _seat, std::size_t _rootKey)
+  {
+    const auto kept = _seat.Store().brokerValues.find(Encoding::KeptShelfName(_seat.house.rootKeys[_rootKey].Name()));
+    if (kept == _seat.Store().brokerValues.end())
+    {
+      return 0;
+    }
+    const auto shelf = Encoding::ReadKeyEventShelf(kept->second);
+    Assert::IsTrue(shelf.has_value(), L"what the store keeps of the shelf can't be read");
+    return shelf->events.size();
+  }
+
+  TEST_METHOD(WhatAForgeryTookAwayIsKeptBeforeTheStoreDropsItAndOutlivesAStart)
+  {
+    Seat seat(CENTER);
+    const Forgery forgery = Forge(seat, TestKey(66));
+    seat.Start();
+    Take(seat, forgery.record);
+    // The store no longer holds the additions, and holds what the broker kept of them, under the name of the key that
+    // signed them. The forger's key signed none of it and has nothing kept.
+    for (const Hash256& device : forgery.devices)
+    {
+      Assert::IsFalse(seat.StoreHolds(device));
+    }
+    Assert::AreEqual(forgery.devices.size(), ShelvedCount(seat, 0));
+    Assert::AreEqual(std::size_t{0}, ShelvedCount(seat, 1));
+    Assert::IsFalse(seat.Store().brokerValues.contains(Encoding::KeptShelfName(TestKey(66).Name())));
+
+    // A start reads it again, and the switch brings every device back.
+    seat.machine.At(0).isStopAsked = true;
+    Assert::IsTrue(seat.machine.RunUntil([&seat] { return seat.machine.At(0).exitStatus.has_value(); }));
+    seat.machine.At(0).isStopAsked = false;
+    seat.machine.At(0).isRestartAsked = true;
+    Assert::IsTrue(seat.machine.RunUntil([&seat] { return !seat.machine.At(0).isRestartAsked; }));
+    static_cast<void>(seat.machine.RunUntil([] { return false; }, 5 * SECOND));
+    Assert::IsFalse(seat.Knows(seat.house.devices[CENTER].name));
+    Assert::AreEqual(forgery.devices.size(), ShelvedCount(seat, 0));
+    const Encoding::SwitchPrepared prepared = seat.Switch(WishFor({forgery.name}), 0);
+    Assert::IsTrue(prepared.devicesBack == forgery.devices);
+    for (const Hash256& device : forgery.devices)
+    {
+      Assert::IsTrue(seat.Knows(device) && seat.StoreHolds(device));
+    }
+    Assert::AreEqual(std::size_t{0}, ShelvedCount(seat, 0));
+    Assert::IsFalse(seat.Store().isBroken);
+  }
+
+  TEST_METHOD(WhatTheForgerSignsNextEmptiesNothingThatWasKept)
+  {
+    // The forger's key is a root key now. It replaces the other root key too, and that event counts. Nothing it signs
+    // takes from what is kept under the key that signed the additions.
+    const TestKey forgers(66);
+    Seat seat(CENTER);
+    const Forgery forgery = Forge(seat, forgers);
+    Encoding::KeyEvent next = *Encoding::ReadKeyEvent(forgery.record.record);
+    next.restsOn.push_back(forgery.name);
+    next.restsOn = Sorted(std::move(next.restsOn));
+    next.body = Encoding::ReplaceRootKey{.removedKey = seat.house.rootKeys[1].Name(), .addedKey = TestKey(67).Group()};
+    const Encoding::SignedRecord second = seat.house.RootSigned(next, forgers);
+    seat.Start();
+    Take(seat, forgery.record);
+    Take(seat, second);
+    Assert::IsTrue(std::ranges::contains(seat.Devices().rootKeys, TestKey(67).Name()), L"the forger's second event does not count");
+    Assert::AreEqual(forgery.devices.size(), ShelvedCount(seat, 0));
+
+    const Encoding::SwitchPrepared prepared = seat.Switch(WishFor({forgery.name, NameOfEvent(second.record)}), 0);
+    Assert::IsTrue(prepared.devicesBack == forgery.devices);
+    Assert::IsTrue(seat.Knows(seat.house.devices[CENTER].name));
+    Assert::IsFalse(std::ranges::contains(seat.Devices().rootKeys, forgers.Name()));
+    Assert::IsFalse(std::ranges::contains(seat.Devices().rootKeys, TestKey(67).Name()));
+    Assert::IsFalse(seat.Store().isBroken);
+  }
+
+  TEST_METHOD(ASwitchThatLeavesAnAdditionOutOnPurposeDoesNotBringItBackLater)
+  {
+    // What the person said is not theirs stays out: a later switch does not name it from what was kept.
+    Seat seat(CENTER);
+    seat.Start();
+    const Hash256 edge = seat.house.devices[EDGE].name;
+    const Encoding::SwitchPrepared first = seat.Switch(WishFor({edge}), 0);
+    Assert::IsTrue(first.devicesLost == std::vector{edge});
+    Assert::IsFalse(seat.Knows(edge));
+    const Encoding::SwitchPrepared preview = seat.Done<Encoding::SwitchPrepared>(
+      Encoding::AskPrepare{.rootKey = TestKey(NEW_ROOT_ONE).Name(),
+                           .wish = Encoding::SwitchWish{.fallbackKey = TestKey(NEXT_FALLBACK).Group(),
+                                                        .rootKeys = ByName({TestKey(NEW_ROOT_ONE).Group(), TestKey(NEW_ROOT_TWO).Group()}),
+                                                        .nextFallbackCommitment = TestKey(FALLBACK).Name(),
+                                                        .notYours = {}}});
+    Assert::IsTrue(preview.devicesBack.empty(), L"a device that was left out on purpose would come back");
+  }
+
+  TEST_METHOD(AShelfThatCanNotBeReadStopsNoStartAndIsForgotten)
+  {
+    Seat seat(CENTER);
+    const Hash256 name = Encoding::KeptShelfName(seat.house.rootKeys[0].Name());
+    seat.Store().brokerValues[name] = Bytes{1, 2, 3};
+    seat.Start();
+    Assert::IsTrue(seat.Knows(seat.house.devices[CENTER].name));
+    Assert::IsTrue(seat.machine.RunUntil([&seat, &name] { return !seat.Store().brokerValues.contains(name); }),
+                   L"what can't be read stayed in the store");
     Assert::IsFalse(seat.Store().isBroken);
   }
 

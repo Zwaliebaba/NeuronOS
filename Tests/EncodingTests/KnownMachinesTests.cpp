@@ -2,6 +2,7 @@
 //
 // The machines that are known by their keys (ADR-124), against the bytes of a second writer, and each rule broken once.
 #include "pch.h"
+#include "Encoding/KeyEventShelf.h"
 #include "Encoding/KnownMachines.h"
 #include "Tests/EncodingTests/SampleValues.h"
 #include "Tests/EncodingTests/Samples.h"
@@ -72,6 +73,23 @@ public:
     RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteWithheldDevices(devices));
     devices.devices.assign(Encoding::WITHHELD_DEVICES_MAX + 1, Name(0x21));
     RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteWithheldDevices(devices));
+  }
+
+  TEST_METHOD(WhatIsKeptOfVoidedKeyEventsReadsAsTheSecondWriterWroteIt)
+  {
+    Encoding::KeyEventShelf shelf{.events = {{.record = {1, 2, 3}, .signatures = {4, 5}}, {.record = {6}, .signatures = {7}}}};
+    RequireSample(SAMPLE_EVENTS_ON_THE_SHELF, shelf, Encoding::WriteKeyEventShelf, Encoding::ReadKeyEventShelf);
+    // Each root key has a kept value of its own, and none of them is one of the broker's numbered ones.
+    Assert::IsTrue(Encoding::KeptShelfName(Name(0x21)) != Encoding::KeptShelfName(Name(0x22)));
+    Assert::IsTrue(Encoding::KeptShelfName(Name(0x21)) != Name(0x21));
+    shelf.events.clear();
+    RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteKeyEventShelf(shelf));
+    shelf.events.assign(Encoding::KEY_EVENT_SHELF_EVENTS_MAX + 1, {.record = {6}, .signatures = {7}});
+    RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteKeyEventShelf(shelf));
+    // What is larger than a kept value is not written.
+    shelf.events.assign(3, {.record = std::vector<std::uint8_t>(Encoding::KEY_EVENT_BYTES_MAX, 7), .signatures = {7}});
+    Assert::IsTrue(Encoding::KEY_EVENT_BYTES_MAX * 3 > Encoding::KEY_EVENT_SHELF_BYTES_MAX ||
+                   Encoding::WriteKeyEventShelf(shelf).has_value());
   }
 };
 

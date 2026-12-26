@@ -47,15 +47,17 @@ struct ServingParts
   PeerSessions& sessions;
   DeviceWatch& watch;
   IdentityView& view;
-  Restoring* restoring = nullptr;               // set once it is made: a device that came back from a backup
-  RecoveryKey* recoveryKey = nullptr;           // set once it is made: the recovery key's private half, when it is open
-  EpochKeys* epochs = nullptr;                  // set once it is made, which takes the parts
-  AuditLog* audit = nullptr;                    // set once it is made: what agents use here is noted in it
-  Outside* outside = nullptr;                   // the way to machines that are not yours (BrokerCore/Outside.h)
-  KeyLog::SpentEvents droppingKeyEvents{};      // what the commit under way has the store drop
-  std::optional<Encoding::StateHeirs> stated{}; // what the store was told last (StateHeirs)
-  bool isRenewingKey = false;                   // a new working key is being made and kept (BrokerCore/KeyRenewal.h)
-  bool hasNewKey = false;                       // and it is kept: the broker ends, and starts again under it
+  Restoring* restoring = nullptr;                           // set once it is made: a device that came back from a backup
+  RecoveryKey* recoveryKey = nullptr;                       // set once it is made: the recovery key's private half, when it is open
+  EpochKeys* epochs = nullptr;                              // set once it is made, which takes the parts
+  AuditLog* audit = nullptr;                                // set once it is made: what agents use here is noted in it
+  Outside* outside = nullptr;                               // the way to machines that are not yours (BrokerCore/Outside.h)
+  KeyLog::SpentEvents droppingKeyEvents{};                  // what the commit under way has the store drop
+  std::vector<Encoding::SignedRecord> returningKeyEvents{}; // or hold again, from the shelf (ADR-148)
+  std::vector<KeyLog::Shelf> keepingShelves{};              // or keep of the shelf
+  std::optional<Encoding::StateHeirs> stated{};             // what the store was told last (StateHeirs)
+  bool isRenewingKey = false;                               // a new working key is being made and kept (BrokerCore/KeyRenewal.h)
+  bool hasNewKey = false;                                   // and it is kept: the broker ends, and starts again under it
 };
 
 /// How a check's refusal reads to whoever asked: a PCode::Detail where the app is meant, and else a ServiceDetail.

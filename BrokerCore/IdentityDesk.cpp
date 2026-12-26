@@ -145,6 +145,18 @@ using PCode::Outcome;
       changes.devicesBack.push_back(event.id);
     }
   }
+  // And the devices whose additions a root key's event had taken away, which the switch names from what was kept of
+  // them (ADR-148). They are not in the log before it.
+  for (const Rules::KeyEvent& event : _after.events)
+  {
+    const Rules::DeviceStanding is = Rules::StandingOf(_after, event.id);
+    if (event.kind == Rules::KeyEventKind::AddDevice && Rules::FindEvent(_before, event.id) == Rules::NO_EVENT && is.isYours &&
+        !is.isRemoved && changes.devicesBack.size() < Encoding::KNOWN_DEVICES_MAX)
+    {
+      changes.devicesBack.push_back(event.id);
+    }
+  }
+  std::ranges::sort(changes.devicesBack);
   return changes;
 }
 

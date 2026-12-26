@@ -1,9 +1,10 @@
 # ADR-148 — What a switch brings back, and how it reaches a device that is void
 
 **Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-26
-(package P50, for the limit that [ADR-078](ADR-078-the-switch-through-the-owners-door.md#limits) left to it). **Nothing
-of it is built yet.** It changes what a broker keeps of the key-event log, so it is reviewed for security before its
-code is merged.
+(package P50, for the limit that [ADR-078](ADR-078-the-switch-through-the-owners-door.md#limits) left to it). **Built:
+the shelf, the switch that names it, and the start of a device that is void. Not built: the carrier, and adding a first
+device anew.** It changes what a broker keeps of the key-event log, so it is reviewed for security before its code is
+merged. That review has not been done.
 
 ## Context
 
@@ -35,27 +36,34 @@ additions, named by the switch, do: then each device is the device it was, with 
 the one that ends a flood in the layer below it.
 
 **A broker keeps some of it beside the log, on a shelf.** When judging leaves out an event that counted on this device
-until then, and that rests on root authority, the broker keeps the signed record. It does so for an event that an
-event which counts or is kept voids, and for one that rests on such an event. It does not for an event that nobody had
-the authority to sign, for one that was void when it arrived, for a suspension or for a surplus event: none of these
-ever counted here, or nothing rests on them.
+until then, and that rests on root authority, the broker keeps the signed record (`BrokerCore/KeyLog.h`). It keeps
+an event that a root key signed and that counted or was kept at some judging here. It does not keep one that never
+did, such as one that nobody had the authority to sign or that was void when it arrived, nor a suspension, which a
+device signs. At a start the store's events all pass for ones that counted: the store holds only what this log held.
 
 - **The shelf is no part of the log.** The rules are not given it, sync does not list it, and nothing is allowed or
   refused by it. A name on the shelf is a name that is not held (rule 3).
-- **It is kept values of the broker**, number 18: one for each root key that signed something on the shelf, named by
-  18 and that key's name. A store has an entry that drops key events alone in its commit
+- **It is kept values of the broker**, number 18: one for each root key that signed something on the shelf
+  (`Encoding/KeyEventShelf.h`). Its name is the key's name with 18 worked into the first byte. A store has an entry that drops key events alone in its commit
   (`Encoding/StoreRecord.h`), so the shelf is written first and the events are dropped after. A power cut leaves an
   event in the log, on the shelf or in both, and never in neither. One that is in both is the log's.
 - **Each root key has room of its own**, which is one kept value: 1 MiB (`KEPT_BYTES_MAX`). Only whoever holds a key
   can use its room up. A forger who makes events count and voids them again fills the room of the keys they hold and
-  of none of yours. When a key's room is full, the event that was kept first goes. An addition of a device is about 200
-  bytes and the names of what its signer had seen, 32 bytes each, so a household's additions fit many times over.
+  of none of yours. When a key's room is full, the event that was kept first goes. In the tests an addition
+  of a device is 1.5 KB with its signature, so a key's room holds some 690 of them. A root key that signs with
+  SLH-DSA adds 7.9 KB to each, and then it holds about 110.
 - **The shelves together have a ceiling that follows from the log's** (AGENTS.md R16). A key gets a shelf only while an
   event that is held names it as a root key, and the log holds 32 switches and 512 replacements. With the two of the inception and two for each switch that is 578 keys at most,
   and so 578 MiB, for whoever holds a root key and signs five hundred events to get there. The log itself lets the
   same person store 400 MiB. Each shelf is read when the broker starts.
-- **An event leaves the shelf** when it is taken into the log again, and when a switch that counts on this device does
-  not name it: from then on no later switch can name it either, since a switch rests on the one before.
+- **An event leaves the shelf** when it is in the log again, when its key's room is full and it was kept first, and
+  when no held event names its signer as a root key any more. Nothing else takes it off. A first draft also took off
+  what a counting switch did not name. That was wrong: the forger signs a second event that counts, and what you would
+  have needed is gone. A switch that counts can itself be left unnamed by a later one, so no held event says that
+  something is gone for good. What you left out on purpose therefore stays on the shelf, and comes back only if you
+  later say that the switch which left it out was not yours.
+- **A shelf that can't be read is forgotten**, and stops no start. It gives nothing any standing, so the log is then
+  as it would be had nothing been kept.
 
 ### The shelf is offered again when a root key's event is taken
 
@@ -80,11 +88,26 @@ Those are named in the switch, beside the events of the log that it names.
   removed again.
 - **What the person said is not theirs comes back in no way.** An event on the shelf that rests on an event of
   `notYours` is not offered. A device that the forger added and then voided themselves is therefore not brought back.
-- **A switch names 2,048 events** (`HAD_SEEN_CEILING`). The log's events go first, then the shelf's additions of
-  devices, then the rest of the shelf. The preview says how many were left out.
-- **Taking the switch takes the named records too**, in one commit with the switch: the records are added, then the
-  switch, and the log is judged once. The device that made the switch is a device of yours again when its own addition
-  was among them. Its signer opens as before, since the log names the device by the same event.
+- **A switch names 2,048 events** (`HAD_SEEN_CEILING`). Where that is too few, what comes from the shelf makes
+  way first, and of that the additions of devices last.
+- **Taking the switch offers the shelf again**, as taking any switch or replacement of a root key does. The store is
+  given the switch first, then the events that came back, then the shelf without them, and only then drops what the
+  switch made void: one commit each, in that order (`DropSpentKeyEvents`). A power cut in between leaves an event on
+  the shelf, and the next start offers it again. The device that made the switch is a device of yours again when its
+  own addition was among them.
+
+### A device that is void starts again
+
+Until now a broker did not start on a device that its log does not name. A forgery is noticed days later, and by then
+the machine has been switched off and on. **A broker whose own addition is on the shelf starts as the device it
+was**, which is no device of yours: it signs nothing that counts and makes no session, and it prepares a switch.
+
+- The signer and the unwrapper compare the device's keys with the addition on the shelf, where the log has none.
+- The device's own signing chain is read, so that what it commits goes on from its end. No other device's chain is
+  taken on the word of a shelf.
+- While the store is read, the certificates of devices whose additions are on the shelf are held again, as a broker
+  holds them that did not start anew. A device that a switch brings back then has its certificate. After the start
+  such a certificate is set aside as before.
 
 ### A switch is carried to the devices it brought back
 
@@ -126,8 +149,13 @@ device of a new identity (P60), which needs the same step. The device is new and
 
 - **The shelf holds what counted on this device.** An addition that this device never held, or that it dropped before
   this was built, is not on it. Another device's shelf may hold it, and the carried switch brings it.
+- **Until the carrier is built, a switch brings back the devices on the machine where it is made.** Each other device
+  still holds the forger's log, and has to make the same switch at its own screen.
+- **A key that was named as a root key after the last event was read at a start has its shelf read at the next one.**
+  The keys are taken from the events that were held when the shelves were asked for.
 - **The room is the forger's to fill for the keys they hold.** If the forger holds the key that added your devices, the
-  additions that were kept first go first. With 128 for each key that takes more devices than anyone has.
+  additions that were kept first go first. That takes more
+  additions than a household has devices, and each has to count before it is voided.
 - **A forgery and the loss of every device together are not covered.** The empty machine asks a storage node, and the
   node holds the forger's log, so it refuses a permission that your replaced root key signed
   ([ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md#limits-of-coming-back) says the same of a contested

@@ -35,6 +35,7 @@
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
+#include "Encoding/KeyEventShelf.h"
 #include "Encoding/KnownMachines.h"
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
@@ -242,6 +243,7 @@ constexpr std::array<Check, 84> CHECKS{
   CheckRecord<Encoding::ReadMachineKeys, Encoding::WriteMachineKeys>,
   CheckRecord<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>,
   CheckRecord<Encoding::ReadWithheldDevices, Encoding::WriteWithheldDevices>,
+  CheckRecord<Encoding::ReadKeyEventShelf, Encoding::WriteKeyEventShelf>,
   CheckRecord<Encoding::ReadDeviceAddresses, Encoding::WriteDeviceAddresses>,
   CheckRecord<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>,
   CheckRecord<Encoding::ReadPairingResult, Encoding::WritePairingResult>,

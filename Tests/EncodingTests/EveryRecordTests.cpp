@@ -20,6 +20,7 @@
 #include "Encoding/DeviceAddresses.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/Effect.h"
+#include "Encoding/KeyEventShelf.h"
 #include "Encoding/KnownMachines.h"
 #include "Encoding/EpochRecord.h"
 #include "Encoding/HostingDecision.h"
@@ -182,6 +183,7 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_MACHINES_KNOWN, ReadAndWrite<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>},
   Sample{SAMPLE_NO_MACHINE_KNOWN, ReadAndWrite<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>},
   Sample{SAMPLE_DEVICES_WITHHELD, ReadAndWrite<Encoding::ReadWithheldDevices, Encoding::WriteWithheldDevices>},
+  Sample{SAMPLE_EVENTS_ON_THE_SHELF, ReadAndWrite<Encoding::ReadKeyEventShelf, Encoding::WriteKeyEventShelf>},
   Sample{SAMPLE_ADDRESSES_OF_DEVICES, ReadAndWrite<Encoding::ReadDeviceAddresses, Encoding::WriteDeviceAddresses>},
   Sample{SAMPLE_NO_ADDRESS_KNOWN, ReadAndWrite<Encoding::ReadDeviceAddresses, Encoding::WriteDeviceAddresses>},
   Sample{SAMPLE_OWNER_ASKS_IDENTITY, ReadAndWrite<Encoding::ReadOwnerRequest, Encoding::WriteOwnerRequest>},

@@ -46,7 +46,7 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "OwnerRequest", "OwnerAnswer", "IdentityRequest", "IdentityResult", "OwnerInbox", "OwnerOutbox",
            "Approval", "ApprovalWithdrawal", "TaskRequest", "TaskAnswer",
            "DeviceScreen",
-           "MachineSessionCertificate", "MachineKeys", "KnownMachines", "WithheldDevices", "DeviceAddresses",
+           "MachineSessionCertificate", "MachineKeys", "KnownMachines", "WithheldDevices", "KeyEventShelf", "DeviceAddresses",
            "PairingRequest", "PairingResult",
            "NodeRequest", "NodeAnswer", "BackupPermit", "NodeStoreCall", "NodeStoreAnswer", "NodeRecord",
            "ServedMachines", "BackupRequest", "BackupResult",
@@ -375,6 +375,8 @@ def broker_records():
     ("MachinesOutside", "KnownMachines", VERSION + listed([]) + listed(outside_machines())),
     ("NoMachineKnown", "KnownMachines", VERSION + listed([]) + listed([])),
     ("DevicesWithheld", "WithheldDevices", VERSION + name(0x20) + listed([name(0x21), name(0x22)])),
+    ("EventsOnTheShelf", "KeyEventShelf", VERSION + listed([signed_record(b"\x01\x02\x03", b"\x04\x05"),
+                                                            signed_record(b"\x06", b"\x07")])),
     ("AddressesOfDevices", "DeviceAddresses", VERSION + listed([
       name(0x21) + listed([bytes(10) + b"\xff\xff\x0a\x00\x00\x02" + u16(4100)]) + listed([]),
       name(0x22) + listed([]) + listed([name(0x21) + bytes(15) + u8(1) + u16(4200), name(0x22) + bytes(15) + u8(2) + u16(4201)])])),

@@ -32,7 +32,7 @@ ChainBook::ChainBook(const KeyLog& _log) noexcept
 }
 
 std::uint64_t ChainBook::Take(const Crypto::Hash256& _device, const Encoding::ChainStretch& _stretch,
-                              std::span<const std::vector<std::uint8_t>> _signatures) noexcept
+                              std::span<const std::vector<std::uint8_t>> _signatures, bool _isShelvedTaken) noexcept
 {
   const auto signedNumber = [this, &_device]
   {
@@ -53,7 +53,8 @@ std::uint64_t ChainBook::Take(const Crypto::Hash256& _device, const Encoding::Ch
   const std::uint64_t startNumber = _stretch.start.number;
   const bool isStartHeld =
     startNumber == 0 ? _stretch.start.hash == Crypto::Hash256{} : LinkAt(_device, startNumber) == std::optional(_stretch.start.hash);
-  if (m_log.FindDevice(_device) == nullptr || !isStartHeld)
+  const bool isKnown = m_log.FindDevice(_device) != nullptr || (_isShelvedTaken && m_log.FindShelvedDevice(_device) != nullptr);
+  if (!isKnown || !isStartHeld)
   {
     return 0;
   }

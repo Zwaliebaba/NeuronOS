@@ -256,6 +256,20 @@ std::vector<RecordVerdict> KeyLog::TakeEvents(std::span<const Encoding::SignedRe
     names.push_back(Crypto::HashOf(Crypto::HashKind::KeyEvent, event.record));
     verdicts.push_back(TakeEvent(event));
   }
+  // What voided an event can itself be made void by a switch or by the replacement of a root key, and by nothing else a
+  // root key signs. So when one of those was taken, what was kept of such events is offered again (ADR-148).
+  const bool mayBringBack =
+    std::ranges::any_of(names,
+                        [&](const Crypto::Hash256& _name)
+                        {
+                          const auto held = m_events.find(_name);
+                          return held != m_events.end() && m_added.contains(_name) && !held->second.record.record.empty() &&
+                                 Rules::LayerOf(held->second.rules.kind) <= Rules::LayerOf(Rules::KeyEventKind::ReplaceRootKey);
+                        });
+  if (mayBringBack)
+  {
+    OfferShelf();
+  }
   Judge();
   for (std::size_t index = 0; index < names.size(); ++index)
   {
@@ -355,7 +369,7 @@ RecordVerdict KeyLog::TakeRootSigned(const Crypto::Hash256& _name, const Encodin
   {
     return RecordVerdict::NotYet;
   }
-  Hold(_name, rootSignature->keyGroup, std::move(*event));
+  Hold(_name, rootSignature->keyGroup, std::move(*event), &_event);
   return RecordVerdict::Taken;
 }
 
@@ -459,14 +473,36 @@ void KeyLog::Describe(HeldEvent& _outHeld, const Crypto::Hash256& _name, const C
   }
 }
 
-void KeyLog::Hold(const Crypto::Hash256& _name, const Crypto::Hash256& _signer, Encoding::KeyEvent&& _event) noexcept
+void KeyLog::Hold(const Crypto::Hash256& _name, const Crypto::Hash256& _signer, Encoding::KeyEvent&& _event,
+                  const Encoding::SignedRecord* _record) noexcept
 {
-  m_spent.erase(_name); // it is held again, so the store is not to drop it unless the rules leave it out again
+  // It is held again, so the store is not to drop it unless the rules leave it out again.
+  const bool isInStore = m_spent.erase(_name) != 0;
   HeldEvent& held = m_events[_name];
   Describe(held, _name, _signer, std::move(_event));
+  if (_record != nullptr)
+  {
+    held.record = *_record;
+  }
+  // The store holds only what this log held. So what a start reads from it is kept if the rules now leave it out, as
+  // it would have been had the power not gone before the shelf was written.
+  held.hasCounted = m_isReadingStore;
   Learn(held.event);
   LearnUnwrapping(_name, held.event);
-  if (m_isTakingFromOutside)
+  if (m_isOffering)
+  {
+    // The store does not hold what comes from the shelf, so it is not asked to drop it if the rules leave it out again.
+    // Unless it was about to drop it: then it holds it still.
+    if (isInStore)
+    {
+      m_offeredFromStore.insert(_name);
+    }
+    else
+    {
+      m_added.insert(_name);
+    }
+  }
+  else if (m_isTakingFromOutside)
   {
     // What is read from the store at a start is there already.
     m_added.insert(_name);
@@ -582,7 +618,9 @@ void KeyLog::Judge() noexcept
         m_spent.insert(name);
       }
       m_takenSince.erase(name);
-      m_events.erase(name);
+      const auto held = m_events.find(name);
+      PutOnShelf(name, held->second);
+      m_events.erase(held);
     }
     m_revision += m_isTakingFromOutside ? 0u : 1u;
     // Nor may the keys stay that only they had named.
@@ -595,6 +633,14 @@ void KeyLog::Judge() noexcept
       LearnUnwrapping(name, held.event);
     }
   }
+  for (std::size_t index = 0; index < m_judged.events.size(); ++index)
+  {
+    if (m_judged.standings[index] == Rules::EventStanding::Counts || m_judged.standings[index] == Rules::EventStanding::Kept)
+    {
+      m_events.at(m_judged.events[index].id).hasCounted = true;
+    }
+  }
+  DropShelvesWithoutKey();
   // Last, because it points into the events that are left.
   FindRecoveryKey();
   m_isJudged = true;
@@ -643,8 +689,27 @@ RecordVerdict KeyLog::TakeCertificate(std::span<const std::uint8_t> _item, std::
     return RecordVerdict::Refused;
   }
   const Encoding::GroupSignature& signature = signatures->groups[0];
-  const auto deviceKeys = m_deviceKeys.find(signature.keyGroup);
-  if (deviceKeys == m_deviceKeys.end())
+  const auto knownKeys = m_deviceKeys.find(signature.keyGroup);
+  const Encoding::KeyGroup* deviceKeys = knownKeys == m_deviceKeys.end() ? nullptr : &knownKeys->second;
+  // At a start the store may hold the certificates of devices whose additions are on the shelf (ADR-148): this log took
+  // them when those counted. They are held again, as they are in a broker that did not start anew, so that a device
+  // that a switch brings back has its certificate. They give a device that is not yours nothing.
+  const Encoding::AddDevice* shelvedDevice = nullptr;
+  Crypto::Hash256 shelvedName{};
+  if (deviceKeys == nullptr && m_isReadingStore)
+  {
+    for (const auto& [device, added] : ShelvedDevices())
+    {
+      if (NameOfRead(added.signingKeys) == signature.keyGroup)
+      {
+        shelvedDevice = &added;
+        shelvedName = device;
+        deviceKeys = &added.signingKeys;
+        break;
+      }
+    }
+  }
+  if (deviceKeys == nullptr)
   {
     // No device of the log has this key. A round of sync reads the key events first, so the device is one the log
     // has no use for as it stands, such as one a replaced root key added. Nobody waits for it, and it is shown again
@@ -664,7 +729,7 @@ RecordVerdict KeyLog::TakeCertificate(std::span<const std::uint8_t> _item, std::
   {
     return RecordVerdict::Spent;
   }
-  const RecordVerdict verdict = ToRecord(CheckGroup(deviceKeys->second, name, signature));
+  const RecordVerdict verdict = ToRecord(CheckGroup(*deviceKeys, name, signature));
   if (verdict != RecordVerdict::Taken)
   {
     return verdict;
@@ -672,11 +737,15 @@ RecordVerdict KeyLog::TakeCertificate(std::span<const std::uint8_t> _item, std::
   // The position may name events that are not held, or never will be: a lift that became void is dropped (ADR-033),
   // and the device that named it has no other certificate. A name that is not held is a name that does not count.
   const Encoding::AddDevice* device = FindDevice(certificate->device);
+  if (device == nullptr && shelvedDevice != nullptr && certificate->device == shelvedName)
+  {
+    device = shelvedDevice;
+  }
   if (device == nullptr)
   {
     return RecordVerdict::Spent; // as above: the device it names is not in the log
   }
-  if (device->signingKeys != deviceKeys->second)
+  if (device->signingKeys != *deviceKeys)
   {
     return RecordVerdict::Refused;
   }
@@ -693,6 +762,278 @@ RecordVerdict KeyLog::TakeCertificate(std::span<const std::uint8_t> _item, std::
 const Rules::JudgedLog& KeyLog::Judged() const noexcept
 {
   return m_judged;
+}
+
+// ── What a root key's event took away (ADR-148) ──
+
+void KeyLog::PutOnShelf(const Crypto::Hash256& _name, const HeldEvent& _held) noexcept
+{
+  const std::size_t sizeBytes = _held.record.record.size() + _held.record.signatures.size() + SHELF_RECORD_OVERHEAD_BYTES;
+  if (!_held.hasCounted || _held.record.record.empty() || sizeBytes > SHELF_BYTES_MAX)
+  {
+    return;
+  }
+  const Crypto::Hash256 signer = _held.rules.signer;
+  m_shelf[_name] = ShelvedEvent{.signer = signer, .record = _held.record, .order = ++m_shelfOrder};
+  m_areShelvedDevicesRead = false;
+  m_changedShelves.insert(signer);
+  // Each root key has room of its own, and when that is full the record that was kept first goes.
+  for (;;)
+  {
+    std::size_t heldBytes = 0;
+    auto first = m_shelf.end();
+    for (auto shelved = m_shelf.begin(); shelved != m_shelf.end(); ++shelved)
+    {
+      if (shelved->second.signer != signer)
+      {
+        continue;
+      }
+      heldBytes += shelved->second.record.record.size() + shelved->second.record.signatures.size() + SHELF_RECORD_OVERHEAD_BYTES;
+      if (first == m_shelf.end() || shelved->second.order < first->second.order)
+      {
+        first = shelved;
+      }
+    }
+    if (heldBytes <= SHELF_BYTES_MAX || first == m_shelf.end())
+    {
+      return;
+    }
+    m_areShelvedDevicesRead = false;
+    m_shelf.erase(first);
+  }
+}
+
+void KeyLog::DropShelvesWithoutKey() noexcept
+{
+  for (auto shelved = m_shelf.begin(); shelved != m_shelf.end();)
+  {
+    if (m_rootKeys.contains(shelved->second.signer))
+    {
+      ++shelved;
+      continue;
+    }
+    m_changedShelves.insert(shelved->second.signer);
+    m_areShelvedDevicesRead = false;
+    shelved = m_shelf.erase(shelved);
+  }
+}
+
+void KeyLog::TakeShelf(const Crypto::Hash256& _rootKey, std::vector<Encoding::SignedRecord>&& _records) noexcept
+{
+  if (_records.empty())
+  {
+    // The store keeps something under the shelf's name that holds no record: it is told to forget it.
+    m_changedShelves.insert(_rootKey);
+  }
+  std::size_t heldBytes = 0;
+  for (Encoding::SignedRecord& record : _records)
+  {
+    heldBytes += record.record.size() + record.signatures.size() + SHELF_RECORD_OVERHEAD_BYTES;
+    if (record.record.empty() || record.record.size() > Encoding::KEY_EVENT_BYTES_MAX || heldBytes > SHELF_BYTES_MAX)
+    {
+      // Not what this log wrote. The store is told the shelf as it is taken here.
+      m_changedShelves.insert(_rootKey);
+      break;
+    }
+    const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, record.record);
+    m_shelf[name] = ShelvedEvent{.signer = _rootKey, .record = std::move(record), .order = ++m_shelfOrder};
+    m_areShelvedDevicesRead = false;
+  }
+}
+
+void KeyLog::OfferShelf() noexcept
+{
+  if (m_shelf.empty())
+  {
+    return;
+  }
+  // After a power cut an event can be in the log and on the shelf. It is the log's.
+  for (auto shelved = m_shelf.begin(); shelved != m_shelf.end();)
+  {
+    if (!m_events.contains(shelved->first))
+    {
+      ++shelved;
+      continue;
+    }
+    m_changedShelves.insert(shelved->second.signer);
+    m_areShelvedDevicesRead = false;
+    shelved = m_shelf.erase(shelved);
+  }
+  // An event is taken only once what it rests on is held, so this goes round until a round takes nothing more.
+  std::vector<Crypto::Hash256> offered; // in the order in which the log took them, so each after what it rests on
+  // Taking an event may judge, and judging may put something on the shelf: so the names are listed first.
+  std::vector<Crypto::Hash256> names;
+  names.reserve(m_shelf.size());
+  for (const auto& [name, shelved] : m_shelf)
+  {
+    names.push_back(name);
+  }
+  m_isOffering = true;
+  for (bool hasTaken = true; hasTaken;)
+  {
+    hasTaken = false;
+    for (const Crypto::Hash256& name : names)
+    {
+      const auto shelved = m_shelf.find(name);
+      if (shelved == m_shelf.end() || m_events.contains(name))
+      {
+        continue;
+      }
+      // A copy: the shelf may change while the log takes it.
+      const Encoding::SignedRecord record = shelved->second.record;
+      if (TakeEvent(record) == RecordVerdict::Taken && m_events.contains(name))
+      {
+        offered.push_back(name);
+        hasTaken = true;
+      }
+    }
+  }
+  m_isOffering = false;
+  if (offered.empty())
+  {
+    return;
+  }
+  Judge();
+  for (const Crypto::Hash256& name : offered)
+  {
+    const auto shelved = m_shelf.find(name);
+    if (shelved == m_shelf.end())
+    {
+      continue;
+    }
+    if (m_events.contains(name))
+    {
+      if (!m_offeredFromStore.contains(name))
+      {
+        m_returned.push_back(std::move(shelved->second.record));
+      }
+      m_changedShelves.insert(shelved->second.signer);
+      m_areShelvedDevicesRead = false;
+      m_shelf.erase(shelved);
+    }
+    // Left out again. It stays on the shelf: no event that is held can say that it is gone for good, since a switch
+    // that does not name it can itself be made void by a later one.
+  }
+  for (const Crypto::Hash256& name : offered)
+  {
+    m_added.erase(name);
+  }
+  m_offeredFromStore.clear();
+}
+
+const Encoding::AddDevice* KeyLog::FindShelvedDevice(const Crypto::Hash256& _device) const noexcept
+{
+  const auto& devices = ShelvedDevices();
+  const auto found = devices.find(_device);
+  return found == devices.end() ? nullptr : &found->second;
+}
+
+const std::map<Crypto::Hash256, Encoding::AddDevice>& KeyLog::ShelvedDevices() const noexcept
+{
+  if (!m_areShelvedDevicesRead)
+  {
+    m_shelvedDevices.clear();
+    for (const auto& [name, shelved] : m_shelf)
+    {
+      auto event = Encoding::ReadKeyEvent(shelved.record.record);
+      if (event && std::holds_alternative<Encoding::AddDevice>(event->body))
+      {
+        m_shelvedDevices.emplace(name, std::move(std::get<Encoding::AddDevice>(event->body)));
+      }
+    }
+    m_areShelvedDevicesRead = true;
+  }
+  return m_shelvedDevices;
+}
+
+void KeyLog::ReadStore(bool _isReading) noexcept
+{
+  m_isReadingStore = _isReading;
+}
+
+std::vector<Crypto::Hash256> KeyLog::RootKeyNames() const noexcept
+{
+  std::vector<Crypto::Hash256> names;
+  names.reserve(m_rootKeys.size());
+  for (const auto& [name, key] : m_rootKeys)
+  {
+    names.push_back(name);
+  }
+  return names;
+}
+
+std::vector<KeyLog::Shelf> KeyLog::TakeChangedShelves() noexcept
+{
+  std::vector<Shelf> shelves;
+  for (const Crypto::Hash256& rootKey : m_changedShelves)
+  {
+    Shelf shelf{.rootKey = rootKey, .records = {}};
+    std::vector<const ShelvedEvent*> kept;
+    for (const auto& [name, shelved] : m_shelf)
+    {
+      if (shelved.signer == rootKey)
+      {
+        kept.push_back(&shelved);
+      }
+    }
+    std::ranges::sort(kept, {}, &ShelvedEvent::order);
+    for (const ShelvedEvent* shelved : kept)
+    {
+      shelf.records.push_back(shelved->record);
+    }
+    shelves.push_back(std::move(shelf));
+  }
+  m_changedShelves.clear();
+  return shelves;
+}
+
+void KeyLog::ReturnChangedShelves(std::span<const Shelf> _shelves) noexcept
+{
+  for (const Shelf& shelf : _shelves)
+  {
+    m_changedShelves.insert(shelf.rootKey);
+  }
+}
+
+std::vector<Encoding::SignedRecord> KeyLog::TakeReturnedEvents() noexcept
+{
+  return std::exchange(m_returned, {});
+}
+
+void KeyLog::ReturnReturnedEvents(std::vector<Encoding::SignedRecord>&& _events) noexcept
+{
+  // In front, so that the order stays the one in which the log took them.
+  m_returned.insert(m_returned.begin(), std::make_move_iterator(_events.begin()), std::make_move_iterator(_events.end()));
+}
+
+bool KeyLog::HasShelfWork() const noexcept
+{
+  return !m_changedShelves.empty() || !m_returned.empty();
+}
+
+std::size_t KeyLog::ShelvedCount() const noexcept
+{
+  return m_shelf.size();
+}
+
+bool KeyLog::IsShelved(const Crypto::Hash256& _name) const noexcept
+{
+  return m_shelf.contains(_name);
+}
+
+void KeyLog::DescribeShelf(std::vector<HeldEvent>& _outHeld) const noexcept
+{
+  _outHeld.clear();
+  _outHeld.reserve(m_shelf.size()); // so that nothing moves: the rules' events point into it
+  for (const auto& [name, shelved] : m_shelf)
+  {
+    auto event = Encoding::ReadKeyEvent(shelved.record.record);
+    if (!event || m_events.contains(name))
+    {
+      continue;
+    }
+    Describe(_outHeld.emplace_back(), name, shelved.signer, std::move(*event));
+  }
 }
 
 KeyLog::SpentEvents KeyLog::TakeSpentEvents(std::size_t _namesMax) noexcept
@@ -770,10 +1111,11 @@ Encoding::KeyEvent KeyLog::WithLists(Encoding::KeyEvent _event, const Crypto::Ha
   // The log as it was before the events that are not yours: what rested on one of them is not judged there, and so is
   // not named either.
   Rules::JudgedLog past;
+  std::vector<HeldEvent> shelved;
   if (!_notYours.empty())
   {
     std::vector<Rules::KeyEvent> events;
-    events.reserve(m_events.size());
+    events.reserve(m_events.size() + m_shelf.size());
     for (const auto& [name, held] : m_events)
     {
       if (std::ranges::find(_notYours, name) == _notYours.end())
@@ -781,9 +1123,44 @@ Encoding::KeyEvent KeyLog::WithLists(Encoding::KeyEvent _event, const Crypto::Ha
         events.push_back(held.rules);
       }
     }
-    past = Rules::JudgeLog(events, m_identity);
+    // And what was kept of the events that a root key's event took away (ADR-148): in that past they may count, and
+    // then the switch names them and they are back. One that the rules leave out there, or that waits for something
+    // that is not in that past, is not named.
+    DescribeShelf(shelved);
+    for (const HeldEvent& held : shelved)
+    {
+      events.push_back(held.rules);
+    }
+    for (;;)
+    {
+      past = Rules::JudgeLog(events, m_identity);
+      const std::size_t before = events.size();
+      std::erase_if(events,
+                    [&](const Rules::KeyEvent& _held)
+                    {
+                      const std::size_t index = Rules::FindEvent(past, _held.id);
+                      return m_shelf.contains(_held.id) && (index == Rules::NO_EVENT || past.isSpent[index] != 0 ||
+                                                            past.standings[index] == Rules::EventStanding::Incomplete);
+                    });
+      if (events.size() == before)
+      {
+        break;
+      }
+    }
   }
   Rules::KeyEventLists lists = Rules::ListsFor(_notYours.empty() ? m_judged : past, described);
+  // A switch names so many events and no more. What comes from the shelf makes way first, and of that an addition of a
+  // device last.
+  for (const bool isAdditionKept : {true, false})
+  {
+    for (auto held = shelved.rbegin(); held != shelved.rend() && lists.hadSeen.size() > Rules::HAD_SEEN_CEILING; ++held)
+    {
+      if (!isAdditionKept || held->rules.kind != Rules::KeyEventKind::AddDevice)
+      {
+        std::erase(lists.hadSeen, held->rules.id);
+      }
+    }
+  }
   std::ranges::sort(lists.restsOn);
   std::ranges::sort(lists.hadSeen);
   _event.restsOn = std::move(lists.restsOn);
@@ -821,6 +1198,17 @@ Rules::JudgedLog KeyLog::JudgedWith(const Encoding::KeyEvent& _event, const Cryp
     }
   }
   events.push_back(added.rules);
+  // What the event names of the shelf comes back with it, if the rules then keep it (ADR-148).
+  std::vector<HeldEvent> shelved;
+  DescribeShelf(shelved);
+  for (const HeldEvent& held : shelved)
+  {
+    if (std::ranges::find(_event.hadSeen, held.rules.id) != _event.hadSeen.end() ||
+        std::ranges::find(_event.restsOn, held.rules.id) != _event.restsOn.end())
+    {
+      events.push_back(held.rules);
+    }
+  }
   // As Judge does: what the rules leave out goes, and the rest is judged again until nothing more goes.
   for (;;)
   {

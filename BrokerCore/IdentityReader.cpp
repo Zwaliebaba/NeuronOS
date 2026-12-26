@@ -5,6 +5,7 @@
 #include "Crypto/SecureWipe.h"
 #include "Encoding/KeptCalls.h"
 #include "Encoding/KeyEvent.h"
+#include "Encoding/KeyEventShelf.h"
 #include "Encoding/ServiceAnswer.h"
 
 #include <algorithm>
@@ -264,6 +265,7 @@ void IdentityReader::ReadFloor() noexcept
                                    floor = *kept;
                                  }
                                  m_identity = std::make_unique<LocalIdentity>(m_port, m_keys->identity, floor);
+                                 m_identity->log.ReadStore(true);
                                  ReadEvents(0);
                                });
 }
@@ -322,13 +324,39 @@ void IdentityReader::ReadCredentials(std::uint64_t _start) noexcept
       }
       if (_read.isLast)
       {
-        SettleLog();
+        m_shelvesToRead = m_identity->log.RootKeyNames();
+        ReadShelves();
       }
       else
       {
         ReadCredentials(_read.next);
       }
     });
+}
+
+void IdentityReader::ReadShelves() noexcept
+{
+  // What was kept of the events that a root key's event took away (ADR-148), for each key that the events name as a
+  // root key. A shelf gives nothing any standing, so one that can't be read is passed over: the log is then as it
+  // would be had nothing been kept.
+  if (m_shelvesToRead.empty())
+  {
+    SettleLog();
+    return;
+  }
+  const Crypto::Hash256 rootKey = m_shelvesToRead.back();
+  m_shelvesToRead.pop_back();
+  Ask<Encoding::KeptValueRead>(Encoding::ReadKeptValue{Encoding::KeptShelfName(rootKey)},
+                               [this, rootKey](Encoding::KeptValueRead&& _read)
+                               {
+                                 if (_read.bytes)
+                                 {
+                                   auto shelf = Encoding::ReadKeyEventShelf(*_read.bytes);
+                                   m_identity->log.TakeShelf(rootKey,
+                                                             shelf ? std::move(shelf->events) : std::vector<Encoding::SignedRecord>{});
+                                 }
+                                 ReadShelves();
+                               });
 }
 
 void IdentityReader::SettleLog() noexcept
@@ -367,6 +395,9 @@ void IdentityReader::SettleLog() noexcept
                 });
 
   m_identity->log.Judge();
+  // After a power cut the store can hold again what makes an event on the shelf count.
+  m_identity->log.OfferShelf();
+  m_identity->log.ReadStore(false);
   if (!m_waitingEvents.empty() || !m_identity->log.Judged().hasInception)
   {
     // The store keeps only what this broker took. One that no longer holds means that the store or this build is not
@@ -398,6 +429,11 @@ void IdentityReader::SettleLog() noexcept
     {
       m_chainsToRead.push_back(event.id);
     }
+  }
+  if (m_identity->log.FindDevice(m_identity->Self()) == nullptr)
+  {
+    // This device's addition is on the shelf. Its own chain is read all the same: what it commits goes on from there.
+    m_chainsToRead.push_back(m_identity->Self());
   }
   ReadChains();
 }
@@ -445,7 +481,7 @@ void IdentityReader::FinishChain() noexcept
 {
   const Crypto::Hash256 device = m_chainsToRead.back();
   m_chainsToRead.pop_back();
-  static_cast<void>(m_identity->chains.Take(device, m_stretch, m_chainSignatures));
+  static_cast<void>(m_identity->chains.Take(device, m_stretch, m_chainSignatures, device == m_identity->Self()));
   // This device signs the last link of every commit. If the end of its chain is not one that it signed, then a number
   // would be given to a chain that is not its own, and the next signature would vouch for all of it.
   if (device == m_identity->Self() && m_identity->chains.EndOf(device).number != m_stretch.items.size())

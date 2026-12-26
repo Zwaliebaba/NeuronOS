@@ -178,6 +178,7 @@
     <ClCompile Include="HostingDecision.cpp" />
     <ClCompile Include="KeyEvent.cpp" />
     <ClCompile Include="Keys.cpp" />
+    <ClCompile Include="KeyEventShelf.cpp" />
     <ClCompile Include="KnownMachines.cpp" />
     <ClCompile Include="LauncherRecords.cpp" />
     <ClCompile Include="SecurityKeyRecords.cpp" />
@@ -249,6 +250,7 @@
     <ClInclude Include="KeptCalls.h" />
     <ClInclude Include="KeyEvent.h" />
     <ClInclude Include="Keys.h" />
+    <ClInclude Include="KeyEventShelf.h" />
     <ClInclude Include="KnownMachines.h" />
     <ClInclude Include="LauncherRecords.h" />
     <ClInclude Include="SecurityKeyRecords.h" />
