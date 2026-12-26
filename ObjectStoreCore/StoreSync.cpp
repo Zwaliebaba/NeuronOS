@@ -434,6 +434,7 @@ void StoreSync::Advance(std::uint64_t _nowNanoseconds, Ipc::Connection& _broker,
   }
   m_fetching.KeepWhole();
   FindSelf();
+  m_keeping.NoteReachable(PeerNames());
   m_keeping.Advance(_nowNanoseconds, [this] { return ShownByHomes(); });
   if (std::set<Crypto::Hash256> changed = m_keeping.TakeChangedTasks(); !changed.empty())
   {

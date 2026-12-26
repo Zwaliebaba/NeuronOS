@@ -1135,6 +1135,57 @@ public:
     }
   }
 
+  TEST_METHOD(ContentComesFromTheDeviceThatKeptItWhileAnotherThatGaveItUpAnswersToo)
+  {
+    // The writer gave its old versions up and says so at once. A third device kept them, and both are in reach. There
+    // are more chunks than are asked for at once. A chunk must not make way because the writer has none.
+    SyncWorld world(85, 3);
+    world.StartAll();
+    const Hash256 object = world.MustCreateValue(0);
+    Assert::IsTrue(world.Write(0, object));
+    Assert::IsTrue(world.RunUntilHolds(1, object, 1, 5 * MINUTE));
+    world.Cut(0, 1);
+    world.Cut(1, 2);
+    const std::size_t largeChunkCount = ObjectStoreCore::KEEPING_FETCH_MAX + 44;
+    for (std::size_t large = 0; large != 2; ++large)
+    {
+      std::vector<Bytes> chunks;
+      for (std::size_t chunk = 0; chunk != largeChunkCount; ++chunk)
+      {
+        chunks.push_back(ChunkOf(std::format("kept {} chunk {}", large, chunk)));
+      }
+      Assert::IsTrue(world.Write(0, object, chunks));
+    }
+    Assert::IsTrue(world.Write(0, object));
+    Assert::IsTrue(world.RunUntilHolds(2, object, 4, 20 * MINUTE));
+    const std::vector<Hash256> writes = world.Index(0)->FindObject(object)->writes;
+    const std::set<Hash256> old(writes.begin() + 1, writes.begin() + 3);
+    SyncWorld::Require(1, world.Ask(1, Encoding::RuntimeToStore{Encoding::StatePinned{}}));
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(old, writes.back());
+    world.NodeAt(1).rewriteFrom = 0;
+    // The third device is slow to be met: the old versions are here without content first.
+    constexpr std::size_t STEPS_MAX = 24; // two minutes; it takes one step here
+    world.Cut(0, 1, false);
+    Assert::IsTrue(world.RunUntilHolds(1, object, 4, 20 * MINUTE));
+    Assert::IsTrue(std::ranges::all_of(old, [&world](const Hash256& _version) { return world.Index(1)->LacksContent(_version); }));
+    world.Cut(1, 2, false);
+    const auto isWhole = [&world, &old]
+    { return std::ranges::all_of(old, [&world](const Hash256& _version) { return AwayFromAValue::IsWhole(*world.Index(1), _version); }); };
+    std::size_t steps = 0;
+    for (; steps != STEPS_MAX && !isWhole(); ++steps)
+    {
+      world.RunFor(5 * SECOND);
+    }
+    Logger::WriteMessage(std::format("whole after {} steps of five seconds", steps).c_str());
+    const auto index = world.Index(1);
+    for (const Hash256& version : old)
+    {
+      Assert::IsTrue(AwayFromAValue::IsWhole(*index, version), L"a device in reach kept the content, and it is not here in time");
+      const ObjectStoreCore::HeldVersionNotes* noted = index->FindVersionNotes(version);
+      Assert::IsTrue(noted == nullptr || noted->content == ObjectStoreCore::VersionContent::Here);
+    }
+  }
+
   TEST_METHOD(OneVersionMoreThanIsHeldBackStillArrives)
   {
     // Four versions come without content, and three are held back. The first three are then taken as they are, so

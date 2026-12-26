@@ -302,6 +302,51 @@ jobs:
           path: TestResults
           if-no-files-found: ignore
 
+  # What nightly.yml runs in configurations that nothing else here builds: built, and not run. On 2026-12-26, the first day
+  # that these waited for the night, one file no longer compiled for the fuzz targets, one not for ARM64 and one not under
+  # AddressSanitizer (ADR-150). Asan is built one project at a time (ADR-013).
+  builds:
+    name: ${{ matrix.name }}
+    needs: tested
+    if: needs.tested.outputs.tested != 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Fuzz and Asan build
+            configurations: Fuzz Asan
+            platform: x64
+            runner: windows-2025-vs2026
+            msbuild: x64
+          - name: Debug|ARM64 builds
+            configurations: Debug
+            platform: ARM64
+            runner: windows-11-vs2026-arm
+            msbuild: arm64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: ${{ matrix.msbuild }}
+
+      - name: Build
+        shell: pwsh
+        run: |
+          $failed = @()
+          foreach ($configuration in '${{ matrix.configurations }}' -split ' ') {
+            $parallel = if ($configuration -eq 'Asan') { '/m:1' } else { '/m' }
+            msbuild $env:SOLUTION /p:Configuration=$configuration /p:Platform=${{ matrix.platform }} `
+              $parallel /nologo /v:minimal /warnaserror
+            if ($LASTEXITCODE -ne 0) { $failed += $configuration }
+          }
+          if ($failed.Count -ne 0) { throw "these did not build: $($failed -join ', ')" }
+
   # clang-tidy in a job of its own: it needs no build, so a finding is reported in minutes and not after the suites.
   tidy:
     name: clang-tidy (${{ matrix.part }} of 2)
@@ -454,7 +499,7 @@ jobs:
   # skipped keeps this one from running.
   passed:
     name: Passed
-    needs: [tested, windows, crypto, tidy, format, reference]
+    needs: [tested, windows, crypto, builds, tidy, format, reference]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
 

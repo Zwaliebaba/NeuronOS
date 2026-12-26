@@ -321,9 +321,11 @@ void WindowsSecurityKey::Asking::Make(const Functions& _functions, HWND _window,
                                                .pwszCredentialType = WEBAUTHN_CREDENTIAL_TYPE_PUBLIC_KEY,
                                                .lAlg = WEBAUTHN_COSE_ALGORITHM_ECDSA_P256_WITH_SHA256};
   const WEBAUTHN_COSE_CREDENTIAL_PARAMETERS algorithms{.cCredentialParameters = 1, .pCredentialParameters = &algorithm};
-  // Whoever finds the key gets nothing from it with a touch alone, unless they know the credential's ID (ADR-146).
-  WEBAUTHN_CRED_PROTECT_EXTENSION_IN protection{.dwCredProtect = WEBAUTHN_USER_VERIFICATION_OPTIONAL_WITH_CREDENTIAL_ID_LIST,
-                                                .bRequireCredProtect = TRUE};
+  // Whoever finds the key gets nothing from the credential that signs with a touch alone, unless they know its ID. One that
+  // gives secrets has its ID readable in a lock, so the key must never use it without the PIN (ADR-146).
+  const DWORD level =
+    static_cast<DWORD>(isDiscoverable ? WEBAUTHN_USER_VERIFICATION_OPTIONAL_WITH_CREDENTIAL_ID_LIST : WEBAUTHN_USER_VERIFICATION_REQUIRED);
+  WEBAUTHN_CRED_PROTECT_EXTENSION_IN protection{.dwCredProtect = level, .bRequireCredProtect = TRUE};
   WEBAUTHN_EXTENSION extension{
     .pwszExtensionIdentifier = WEBAUTHN_EXTENSIONS_IDENTIFIER_CRED_PROTECT, .cbExtension = sizeof(protection), .pvExtension = &protection};
   const WEBAUTHN_EXTENSIONS extensions{.cExtensions = 1, .pExtensions = &extension};
@@ -331,7 +333,7 @@ void WindowsSecurityKey::Asking::Make(const Functions& _functions, HWND _window,
   options.dwVersion = WEBAUTHN_AUTHENTICATOR_MAKE_CREDENTIAL_OPTIONS_VERSION_6;
   options.dwTimeoutMilliseconds = ASK_MILLISECONDS;
   options.dwAuthenticatorAttachment = WEBAUTHN_AUTHENTICATOR_ATTACHMENT_CROSS_PLATFORM;
-  options.Extensions = isDiscoverable ? extensions : WEBAUTHN_EXTENSIONS{};
+  options.Extensions = extensions;
   options.bRequireResidentKey = isDiscoverable ? TRUE : FALSE;
   options.dwUserVerificationRequirement = WEBAUTHN_USER_VERIFICATION_REQUIREMENT_REQUIRED;
   options.dwAttestationConveyancePreference = WEBAUTHN_ATTESTATION_CONVEYANCE_PREFERENCE_NONE;
