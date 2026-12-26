@@ -48,7 +48,8 @@ inline constexpr std::size_t BACKUP_CREDENTIAL_LISTS_MAX = 1024;
 /// those before it, as long as something is still wrapped for them alone (ADR-137).
 inline constexpr std::size_t BACKUP_LOCK_RECORDS_MAX = 4;
 /// How many suspensions one record holds, how many of those records a manifest names, and how many bytes they have
-/// together. A log has room for 512 suspensions of a few kilobytes each. The rest is for signatures of other sizes.
+/// together. A log has room for 512 suspensions. With their signatures they have at most about 10 KB each, so a full log
+/// fits. An algorithm with larger signatures needs a larger bound here, or the backup of a full log is too large.
 inline constexpr std::size_t BACKUP_LISTED_SUSPENSIONS_MAX = 64;
 inline constexpr std::size_t BACKUP_SUSPENSION_LISTS_MAX = 32;
 inline constexpr std::size_t BACKUP_SUSPENSION_BYTES_MAX = std::size_t{8} * 1024 * 1024;
