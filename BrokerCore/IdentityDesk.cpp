@@ -449,15 +449,15 @@ void IdentityDesk::PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding
     _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::NotHere)));
     return;
   }
-  std::vector<Crypto::Hash256> devicesHeld = identity.log.HeldDevices(_wish.notYourKeys);
-  for (const Crypto::Hash256& device : _wish.broughtBack)
+  const std::vector<Crypto::Hash256> heldWithout = identity.log.HeldDevices(_wish.notYours, _wish.notYourKeys, {});
+  if (!std::ranges::all_of(_wish.broughtBack,
+                           [&heldWithout](const Crypto::Hash256& _device) { return std::ranges::binary_search(heldWithout, _device); }))
   {
-    if (std::erase(devicesHeld, device) == 0)
-    {
-      _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::NotHere)));
-      return;
-    }
+    _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::NotHere)));
+    return;
   }
+  // Bringing one back may hold another again, which it had suspended: so this is asked anew with them.
+  std::vector<Crypto::Hash256> devicesHeld = identity.log.HeldDevices(_wish.notYours, _wish.notYourKeys, _wish.broughtBack);
   const Encoding::KeyEvent event =
     identity.log.WithLists({.restsOn = {},
                             .hadSeen = {},

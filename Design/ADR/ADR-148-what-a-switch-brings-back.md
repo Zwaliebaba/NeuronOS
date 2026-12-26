@@ -80,14 +80,17 @@ device signs. At a start the store's events all pass for ones that counted: the 
   A mark has one size whatever was signed and however often, a room holds 4,096 of them, and they leave most of the
   room to events. A room that is full of marks holds every device in it. The mark is written whether the addition is
   kept or still in the log, and it is stored with the shelf and so outlives a start.
-- **A mark holds, whoever signed what it stands for, and wherever the device's addition is.** A device with a mark
-  is no part of the past that a switch names, whether its addition is kept or still in the log, unless the person
-  names it. So a stolen machine whose suspension a forged removal of the suspending device made void does not stay a
-  device of yours through the switch. See "The person names the root keys that were not theirs" for why the key
-  behind a mark decides nothing.
+- **A mark holds, whoever signed what it stands for, and wherever the device's addition is.** Whether a device with
+  a mark is held again is asked of the past that the switch names, and not of the log as it is, which does not say
+  whose a hold is that stands now. Where the device is removed in that past, or suspended there and its mark says
+  only suspended, it is a part of that past and comes back as held as it is there. Where it is not, it is left out,
+  whether its addition is kept or still in the log, unless the person names it. So a stolen machine whose
+  suspension a forged removal of the suspending device made void does not stay a device of yours through the
+  switch, and a hold that the forger signs in its place, which the person names as not theirs, changes nothing.
+  See "The person names the root keys that were not theirs" for why the key behind a mark decides nothing.
 - **Only the person lifts a mark.** It goes when a switch that counts names the device, which nobody makes without
-  the fallback key and which this log writes only when told to bring the device back, or when what it stands for
-  counts again. An addition that comes back into the log by any other event keeps its mark.
+  the fallback key and which this log writes only for a device that is held in its past or that it was told to
+  bring back. Nothing else in the log takes a mark away.
 - **Each record of a room is checked against the room's key when a start reads it.** A mark is not signed: see
   Limits.
 - **A key that only a kept event names has a room too**, if that event is a replacement and lies in the room of a key
@@ -251,7 +254,8 @@ small records that were kept with the owner's devices.
 - **Between the forgery and the switch a mark holds nothing.** A device whose suspension was made void is a device
   of yours in the log until the switch is made. That is the rules' answer and the same on `main`.
 - **A mark is this device's own knowledge.** A device that never held the hold, or held it and never saw it count,
-  has no mark, and a switch prepared there names the device.
+  has no mark, and a switch prepared there names the device. A switch that counts decides, so it lifts the mark on
+  every device that takes it. A switch should be prepared on a device that saw the hold.
 - **A device that was removed long ago loses its past work with a mark**, unless the person brings it back: its
   addition is then void, and with it what it signed before the cut. Where the removal itself is still kept, bringing
   the device back names both, and it is removed as it was; where it is not, the device is live. The page that asks

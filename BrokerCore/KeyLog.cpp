@@ -761,19 +761,6 @@ void KeyLog::Judge() noexcept
     }
   }
   DropShelvesWithoutKey();
-  // A mark stands for a hold that was lost. Where what it stands for counts again, it has nothing left to say.
-  std::erase_if(m_marks,
-                [this](const auto& _mark)
-                {
-                  const Rules::DeviceStanding standing = Rules::StandingOf(m_judged, _mark.first);
-                  const Encoding::ShelfMark& mark = _mark.second.mark;
-                  const bool isHeldAgain = standing.isYours && (standing.isRemoved || (!mark.wasRemoved && standing.isSuspended));
-                  if (isHeldAgain)
-                  {
-                    m_changedShelves.insert(_mark.second.room);
-                  }
-                  return isHeldAgain;
-                });
   // Last, because it points into the events that are left.
   FindRecoveryKey();
   m_isJudged = true;
@@ -1395,23 +1382,99 @@ std::vector<KeyLog::KeptEvent> KeyLog::KeptEvents(std::span<const Crypto::Hash25
   return kept;
 }
 
-std::vector<Crypto::Hash256> KeyLog::HeldDevices(std::span<const Crypto::Hash256> _notYourKeys) const noexcept
+std::vector<Crypto::Hash256> KeyLog::HeldDevices(std::span<const Crypto::Hash256> _notYours, std::span<const Crypto::Hash256> _notYourKeys,
+                                                 std::span<const Crypto::Hash256> _broughtBack) const noexcept
 {
   std::vector<HeldEvent> shelved;
   std::vector<Crypto::Hash256> heldDevices;
-  DescribeOffered(shelved, heldDevices, _notYourKeys);
-  // And those whose addition never left the log, or came back into it by an event that the person did not ask for.
+  static_cast<void>(PastWith(_notYours, _notYourKeys, _broughtBack, shelved, heldDevices));
+  return heldDevices;
+}
+
+Rules::JudgedLog KeyLog::PastWith(std::span<const Crypto::Hash256> _notYours, std::span<const Crypto::Hash256> _notYourKeys,
+                                  std::span<const Crypto::Hash256> _broughtBack, std::vector<HeldEvent>& _outShelved,
+                                  std::vector<Crypto::Hash256>& _outHeldDevices) const noexcept
+{
+  // What was kept of the events that a root key's event took away (ADR-148): in that past they may count, and then
+  // the switch names them and they are back. Not what a key signed that was not theirs.
+  std::vector<Crypto::Hash256> marked;
+  DescribeOffered(_outShelved, marked, _notYourKeys);
+  // A device that has a mark, whether its addition is kept or held. What held it was lost, and the log as it is does
+  // not say whose a hold is that stands now. So it is asked of the past that the person says was theirs: where the
+  // device is held there as the mark says, it is a part of that past, and comes back as held as it is there. Where it
+  // is not, it is left out, unless the person says that it is to come back.
   for (const auto& [device, mark] : m_marks)
   {
     const auto held = m_events.find(device);
     if (held != m_events.end() && held->second.rules.kind == Rules::KeyEventKind::AddDevice)
     {
-      heldDevices.push_back(device);
+      marked.push_back(device);
     }
   }
-  std::ranges::sort(heldDevices);
-  heldDevices.erase(std::ranges::unique(heldDevices).begin(), heldDevices.end());
-  return heldDevices;
+  std::erase_if(marked, [&](const Crypto::Hash256& _device) { return std::ranges::find(_broughtBack, _device) != _broughtBack.end(); });
+  std::ranges::sort(marked);
+  marked.erase(std::ranges::unique(marked).begin(), marked.end());
+
+  _outHeldDevices.clear();
+  const auto isLeftOut = [&](const Crypto::Hash256& _name)
+  { return std::ranges::find(_notYours, _name) != _notYours.end() || std::ranges::binary_search(_outHeldDevices, _name); };
+  Rules::JudgedLog past;
+  // Leaving one device out may take the hold from another, which it signed: so this goes round until none is added.
+  for (;;)
+  {
+    std::vector<Rules::KeyEvent> events;
+    events.reserve(m_events.size() + _outShelved.size());
+    for (const auto& [name, held] : m_events)
+    {
+      if (!isLeftOut(name))
+      {
+        events.push_back(held.rules);
+      }
+    }
+    for (const HeldEvent& held : _outShelved)
+    {
+      if (!isLeftOut(held.rules.id))
+      {
+        events.push_back(held.rules);
+      }
+    }
+    // A kept event that the rules leave out there, or that waits for something that is not in that past, is not named.
+    for (;;)
+    {
+      past = Rules::JudgeLog(events, m_identity);
+      const std::size_t before = events.size();
+      std::erase_if(events,
+                    [&](const Rules::KeyEvent& _held)
+                    {
+                      const std::size_t index = Rules::FindEvent(past, _held.id);
+                      return m_shelf.contains(_held.id) && (index == Rules::NO_EVENT || past.isSpent[index] != 0 ||
+                                                            past.standings[index] == Rules::EventStanding::Incomplete);
+                    });
+      if (events.size() == before)
+      {
+        break;
+      }
+    }
+    const std::size_t before = _outHeldDevices.size();
+    for (const Crypto::Hash256& device : marked)
+    {
+      if (std::ranges::binary_search(_outHeldDevices, device))
+      {
+        continue;
+      }
+      const Rules::DeviceStanding standing = Rules::StandingOf(past, device);
+      const auto mark = m_marks.find(device);
+      const bool isOnlySuspended = mark != m_marks.end() && !mark->second.mark.wasRemoved;
+      if (!(standing.isYours && (standing.isRemoved || (isOnlySuspended && standing.isSuspended))))
+      {
+        _outHeldDevices.insert(std::ranges::upper_bound(_outHeldDevices, device), device);
+      }
+    }
+    if (_outHeldDevices.size() == before)
+    {
+      return past;
+    }
+  }
 }
 
 void KeyLog::KeepShelf() noexcept
@@ -1593,73 +1656,16 @@ Encoding::KeyEvent KeyLog::WithLists(Encoding::KeyEvent _event, const Crypto::Ha
   Rules::KeyEvent described;
   described.signer = _rootKey;
   WriteBody(described, _event.body, std::make_index_sequence<std::variant_size_v<Encoding::KeyEventBody>>{});
-  // The log as it was before the events that are not yours: what rested on one of them is not judged there, and so is
-  // not named either.
   Rules::JudgedLog past;
   std::vector<HeldEvent> shelved;
-  // A device that has a mark is no part of the past a switch names, whether its addition is kept or held, unless the
-  // person says that it is to come back: what held it is gone, and nobody but them can say that it was not theirs.
-  std::vector<Crypto::Hash256> heldInLog;
-  if (described.kind == Rules::KeyEventKind::Switch)
-  {
-    for (const auto& [device, mark] : m_marks)
-    {
-      const auto held = m_events.find(device);
-      if (held != m_events.end() && held->second.rules.kind == Rules::KeyEventKind::AddDevice &&
-          std::ranges::find(_broughtBack, device) == _broughtBack.end())
-      {
-        heldInLog.push_back(device);
-      }
-    }
-  }
-  const bool isOfAPast = !_notYours.empty() || !_notYourKeys.empty() || !_broughtBack.empty() || !heldInLog.empty();
+  // The log as it was before the events that are not yours: what rested on one of them is not judged there, and so is
+  // not named either. A switch asks it also where devices have marks, which it may have to leave out.
+  const bool isOfAPast = !_notYours.empty() || !_notYourKeys.empty() || !_broughtBack.empty() ||
+                         (described.kind == Rules::KeyEventKind::Switch && !m_marks.empty());
+  std::vector<Crypto::Hash256> heldDevices;
   if (isOfAPast)
   {
-    std::vector<Rules::KeyEvent> events;
-    events.reserve(m_events.size() + m_shelf.size());
-    for (const auto& [name, held] : m_events)
-    {
-      if (std::ranges::find(_notYours, name) == _notYours.end() && !std::ranges::binary_search(heldInLog, name))
-      {
-        events.push_back(held.rules);
-      }
-    }
-    // And what was kept of the events that a root key's event took away (ADR-148): in that past they may count, and
-    // then the switch names them and they are back. One that the rules leave out there, or that waits for something
-    // that is not in that past, is not named.
-    // What the person said is not theirs is no part of that past, kept or held, and so nothing that rests on it is.
-    // Nor is what a key signed that was not theirs, nor a device that was held when the log lost the hold, unless
-    // they say that it is to come back.
-    std::vector<Crypto::Hash256> heldDevices;
-    DescribeOffered(shelved, heldDevices, _notYourKeys);
-    const auto isLeftOut = [&](const Crypto::Hash256& _name)
-    {
-      return std::ranges::find(_notYours, _name) != _notYours.end() ||
-             (std::ranges::binary_search(heldDevices, _name) && std::ranges::find(_broughtBack, _name) == _broughtBack.end());
-    };
-    for (const HeldEvent& held : shelved)
-    {
-      if (!isLeftOut(held.rules.id))
-      {
-        events.push_back(held.rules);
-      }
-    }
-    for (;;)
-    {
-      past = Rules::JudgeLog(events, m_identity);
-      const std::size_t before = events.size();
-      std::erase_if(events,
-                    [&](const Rules::KeyEvent& _held)
-                    {
-                      const std::size_t index = Rules::FindEvent(past, _held.id);
-                      return m_shelf.contains(_held.id) && (index == Rules::NO_EVENT || past.isSpent[index] != 0 ||
-                                                            past.standings[index] == Rules::EventStanding::Incomplete);
-                    });
-      if (events.size() == before)
-      {
-        break;
-      }
-    }
+    past = PastWith(_notYours, _notYourKeys, _broughtBack, shelved, heldDevices);
   }
   Rules::KeyEventLists lists = Rules::ListsFor(isOfAPast ? past : m_judged, described);
   // A switch names so many events and no more. Where that is too few, nothing comes from the shelf: a part of it

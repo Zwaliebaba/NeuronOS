@@ -162,7 +162,13 @@ public:
   /// The devices whose addition is among those kept events and that were removed or suspended when the log lost the
   /// event that said so, whoever signed that: a switch brings none of them back unless the person names it. In
   /// ascending order.
-  [[nodiscard]] std::vector<Crypto::Hash256> HeldDevices(std::span<const Crypto::Hash256> _notYourKeys) const noexcept;
+  ///
+  /// Whether a device is held is asked of the past that a switch with this wish names, and not of the log as it is: a
+  /// device that is removed there, or suspended there where its mark says only suspended, is not listed, and comes
+  /// back as held as it is there. Nor is one of `_broughtBack`.
+  [[nodiscard]] std::vector<Crypto::Hash256> HeldDevices(std::span<const Crypto::Hash256> _notYours,
+                                                         std::span<const Crypto::Hash256> _notYourKeys,
+                                                         std::span<const Crypto::Hash256> _broughtBack) const noexcept;
   /// Whether the shelf holds an event of this name.
   [[nodiscard]] bool IsShelved(const Crypto::Hash256& _name) const noexcept;
 
@@ -334,6 +340,11 @@ private:
   /// a mark holds, which it may name only if the person says so.
   void DescribeOffered(std::vector<HeldEvent>& _outHeld, std::vector<Crypto::Hash256>& _outHeldDevices,
                        std::span<const Crypto::Hash256> _notYourKeys) const noexcept;
+  /// The log as it was before the events that are not yours, with what the shelf gives back to it, judged: the past
+  /// that a switch names. `_outHeldDevices` are the devices with a mark that are left out of it, in ascending order.
+  [[nodiscard]] Rules::JudgedLog PastWith(std::span<const Crypto::Hash256> _notYours, std::span<const Crypto::Hash256> _notYourKeys,
+                                          std::span<const Crypto::Hash256> _broughtBack, std::vector<HeldEvent>& _outShelved,
+                                          std::vector<Crypto::Hash256>& _outHeldDevices) const noexcept;
   /// Takes from the shelf what belongs to a key that no held event names as a root key any more.
   void DropShelvesWithoutKey() noexcept;
   /// The shelf's events as the rules read them, for a judging that changes nothing. A record that can't be read is passed

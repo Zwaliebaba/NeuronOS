@@ -1040,6 +1040,45 @@ public:
     Assert::IsTrue(isHeld || isSuspended(), L"the stolen machine is a device of yours again, and neither suspended nor held");
   }
 
+  TEST_METHOD(FifthLookAHoldByTheForgerDoesNotLiftTheMark)
+  {
+    // As the fourth look's test, but the forger first removes the stolen machine itself. The mark goes, because the
+    // machine is "removed again". The person then says of both removals that they were not theirs.
+    Seat seat(CENTER,
+              [](Household& _house)
+              {
+                _house.events.push_back(_house.Suspension(LAPTOP, EDGE, {}));
+                _house.Show(_house.events.back());
+              });
+    seat.Start();
+    const Hash256 edge = seat.house.devices[EDGE].name;
+    const Hash256 laptop = seat.house.devices[LAPTOP].name;
+    const auto isSuspended = [&seat, &edge]
+    {
+      const auto devices = seat.Devices().devices;
+      const auto found = std::ranges::find(devices, edge, &Encoding::KnownDevice::device);
+      return found != devices.end() && found->isSuspended;
+    };
+    const TestKey& stolen = seat.house.rootKeys[1];
+    const auto remove = [&](const Hash256& _device)
+    {
+      const auto removal = seat.Done<Encoding::EventPrepared>(
+        Encoding::AskPrepare{.rootKey = stolen.Name(), .wish = Encoding::RemoveWish{.device = _device, .isInherited = false, .keeps = {}}});
+      const auto submitted = seat.Done<Encoding::EventSubmitted>(
+        Encoding::AskSubmit{{.record = removal.event, .signatures = stolen.Sign(NameOfEvent(removal.event))}});
+      Assert::IsTrue(submitted.verdict == RecordVerdict::Taken);
+      static_cast<void>(seat.machine.RunUntil([] { return false; }, SECOND));
+      return NameOfEvent(removal.event);
+    };
+    const Hash256 first = remove(edge);
+    const Hash256 second = remove(laptop);
+    const Encoding::SwitchPrepared prepared = seat.Switch(WishFor({first, second}), 0);
+    Assert::IsFalse(seat.IsRemoved(laptop));
+    const bool isHeld = std::ranges::contains(prepared.devicesHeld, edge);
+    Assert::IsTrue(isHeld || isSuspended() || !seat.Knows(edge),
+                   L"the stolen machine is a device of yours again, and neither suspended nor held");
+  }
+
   TEST_METHOD(ADeviceThatWasHeldComesBackOnlyWhenThePersonNamesIt)
   {
     Seat seat(CENTER,
