@@ -7,8 +7,12 @@
 // launcher lets it, and no more than that: a root key signs only a record that this broker prepared for it, and a new root
 // key counts for nothing before an event that a standing one signed.
 //
-// Which credentials belong to which root key is kept as the broker's kept value 16, for this device alone: it is written
-// before anybody is told of a new root key, because two of the three can't be found again without their IDs.
+// Which credentials belong to which root key is kept as the broker's kept value 17, for this device alone: it is written
+// before anybody is told of a new root key, because two of the three can't be found again without their IDs. For the same
+// reason a book that this broker can't read, or of which the store said nothing, is never written over: until the broker
+// starts again it keeps nothing and makes no root key, and every root key still signs, after its PIN.
+//
+// Nothing signs the ID that comes with an answer. One that was learned so is forgotten when an ask that names it fails.
 //
 // No real security key has been near this.
 #pragma once
@@ -58,8 +62,10 @@ public:
     std::function<bool()> areSecurityKeysAccepted;
     /// Whether this broker prepared that record, the last, for the root key of that name.
     std::function<bool(Encoding::RootKeySigns, const Crypto::Hash256&, std::span<const std::uint8_t>)> isPrepared;
-    /// Reads the kept book, and writes it and says whether it is kept. A machine without an identity has neither: it keeps nothing and makes no root key.
-    std::function<void(std::function<void(std::optional<std::vector<std::uint8_t>>&&)>&&)> read;
+    /// Reads the kept book, and writes it and says whether it is kept. A machine without an identity has neither: it keeps
+    /// nothing and makes no root key. What reads is told whether the store said anything, and then the book or that there
+    /// is none.
+    std::function<void(std::function<void(bool, std::optional<std::vector<std::uint8_t>>&&)>&&)> read;
     std::function<void(std::vector<std::uint8_t>&&, std::function<void(bool)>&&)> keep;
   };
 
@@ -99,6 +105,8 @@ private:
 
   [[nodiscard]] const Encoding::KeptRootKey* FindKept(const Encoding::KeyGroup& _rootKey) const noexcept;
   void Learn(const Encoding::KeyGroup& _rootKey, const std::vector<std::uint8_t>& _id) noexcept;
+  /// Forgets an ID that was learned from an answer, which nothing proved. One of a key that was made here stays.
+  void ForgetLearned(const Encoding::KeyGroup& _rootKey) noexcept;
   /// Adds or replaces an entry, and leaves out what there is no room for.
   void PutKept(Encoding::KeptRootKey&& _rootKey) noexcept;
   void KeepBook(std::function<void(bool)>&& _onKept) noexcept;
@@ -108,6 +116,7 @@ private:
   RootKeyMaker m_maker;
   Encoding::RootKeyBook m_book;
   bool m_isRead = false;
+  bool m_isBookOurs = false;          // there was none, or one that reads: only then is it written
   std::optional<Progress> m_progress; // of the last that was begun and not given up
   bool m_isSigning = false;
   std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);

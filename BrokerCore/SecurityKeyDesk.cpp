@@ -141,18 +141,24 @@ void SecurityKeyDesk::Start() noexcept
     return;
   }
   m_host.read(
-    [this, alive = std::weak_ptr<bool>(m_alive)](std::optional<std::vector<std::uint8_t>>&& _bytes)
+    [this, alive = std::weak_ptr<bool>(m_alive)](bool _hasStoreSaid, std::optional<std::vector<std::uint8_t>>&& _bytes)
     {
       if (alive.expired())
       {
         return;
       }
-      // A book that doesn't read is none. Every root key still signs, after its PIN.
-      if (auto book =
-            _bytes ? Encoding::ReadRootKeyBook(*_bytes)
-                   : std::expected<Encoding::RootKeyBook, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated)))
+      // A book that doesn't read may be a newer NeuronCore's, and one that the store was silent about may be there. Neither is
+      // an empty one: the IDs in it are nowhere else. It is left as it is, and every root key still signs, after its PIN.
+      if (_hasStoreSaid && !_bytes)
+      {
+        m_isBookOurs = true;
+      }
+      else if (auto book = _hasStoreSaid ? Encoding::ReadRootKeyBook(*_bytes)
+                                         : std::expected<Encoding::RootKeyBook, Encoding::EncodingFault>(
+                                             std::unexpected(Encoding::EncodingFault::Truncated)))
       {
         m_book = std::move(*book);
+        m_isBookOurs = true;
       }
       m_isRead = true;
     });
@@ -276,6 +282,12 @@ void SecurityKeyDesk::Make(const Encoding::AskMakeRootKey& _asked) noexcept
     Fail(RootKeyTrouble::NotAccepted);
     return;
   }
+  // Its credentials could not be kept, so it is said before the first touch and not after the sixth.
+  if (!m_isBookOurs)
+  {
+    Fail(RootKeyTrouble::NotKept);
+    return;
+  }
   std::vector<KnownRootKey> known;
   for (const RootKey& rootKey : SecurityKeys())
   {
@@ -295,9 +307,23 @@ void SecurityKeyDesk::Make(const Encoding::AskMakeRootKey& _asked) noexcept
 void SecurityKeyDesk::Sign(const Encoding::AskSignWithRootKey& _asked) noexcept
 {
   Begin(_asked.number);
-  const std::vector<RootKey> rootKeys = SecurityKeys();
-  const auto found = std::ranges::find_if(rootKeys, [&_asked](const RootKey& _rootKey)
-                                          { return _rootKey.isStanding && NameOfGroup(_rootKey.keys) == _asked.rootKey; });
+  std::vector<RootKey> rootKeys = SecurityKeys();
+  // A key event is prepared for a root key that stands, and a switch also for the root key of its past, which may stand no
+  // more, and for those that it names, of which one may be made here and in no log so far (ADR-078). Whichever it is, the
+  // broker judged the event before it noted it for that key. Nothing else is prepared for a key that doesn't stand.
+  if (_asked.kind == Encoding::RootKeySigns::KeyEvent)
+  {
+    for (const Encoding::KeptRootKey& kept : m_book.keys)
+    {
+      if (Encoding::KeyGroup made = GroupOf(FromKept(kept.signing)); IsMadeHere(made))
+      {
+        rootKeys.push_back({.keys = std::move(made), .isStanding = false});
+      }
+    }
+  }
+  const auto found = std::ranges::find_if(
+    rootKeys, [&_asked](const RootKey& _rootKey)
+    { return (_rootKey.isStanding || _asked.kind == Encoding::RootKeySigns::KeyEvent) && NameOfGroup(_rootKey.keys) == _asked.rootKey; });
   if (found == rootKeys.end() || !m_host.isPrepared(_asked.kind, _asked.rootKey, _asked.record))
   {
     Fail(RootKeyTrouble::NotPrepared);
@@ -395,6 +421,13 @@ void SecurityKeyDesk::OnSigned(const std::vector<Encoding::KeyGroup>& _asked, co
   {
     // Without an ID any security key that holds a root key may answer, also one of somebody else's or one that was replaced.
     const bool isOther = !_result && _result.error() == SecurityKeyFault::NotAnAnswer && _hasNoId;
+    // Whoever had the asking process once could put a false ID beside a true signature. The key refuses every ask that names
+    // it, so it goes, and the next ask is without an ID and with the PIN.
+    if (!_hasNoId && (_result || _result.error() == SecurityKeyFault::Refused || _result.error() == SecurityKeyFault::GivenUp ||
+                      _result.error() == SecurityKeyFault::NotAnAnswer))
+    {
+      ForgetLearned(_asked.front());
+    }
     Fail(isOther ? RootKeyTrouble::OtherKey : _result ? RootKeyTrouble::NotRight : TroubleOf(_result.error()));
     return;
   }
@@ -443,12 +476,23 @@ const Encoding::KeptRootKey* SecurityKeyDesk::FindKept(const Encoding::KeyGroup&
 void SecurityKeyDesk::Learn(const Encoding::KeyGroup& _rootKey, const std::vector<std::uint8_t>& _id) noexcept
 {
   // A machine without an identity knows its root keys from storage nodes alone, and keeps nothing on their word.
-  if (!m_host.keep || FindKept(_rootKey) != nullptr)
+  if (!m_host.keep || !m_isBookOurs || FindKept(_rootKey) != nullptr)
   {
     return;
   }
   PutKept({.signing = {.id = _id, .publicKey = _rootKey.keys[0].bytes}});
   KeepBook([](bool) {}); // where the store didn't, it is learned again
+}
+
+void SecurityKeyDesk::ForgetLearned(const Encoding::KeyGroup& _rootKey) noexcept
+{
+  const Encoding::KeptRootKey* const kept = FindKept(_rootKey);
+  if (kept == nullptr || kept->recovery || kept->unlocking || !m_host.keep || !m_isBookOurs)
+  {
+    return;
+  }
+  std::erase_if(m_book.keys, [&_rootKey](const Encoding::KeptRootKey& _kept) { return IsOf(_kept, _rootKey); });
+  KeepBook([](bool) {}); // where the store didn't, the next ask that names it fails and forgets it again
 }
 
 void SecurityKeyDesk::PutKept(Encoding::KeptRootKey&& _rootKey) noexcept

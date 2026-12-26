@@ -28,6 +28,9 @@ namespace Neuron::BrokerCore
 /// Reads one of the broker's kept values. None where there is none, or where the store did not say.
 void ReadKept(Neighbor& _store, const Crypto::Hash256& _name,
               std::function<void(std::optional<std::vector<std::uint8_t>>&&)>&& _onRead) noexcept;
+/// The same, for whoever must not take a store that did not say for a value that is not there: false then, and none.
+void ReadKeptOrSilence(Neighbor& _store, const Crypto::Hash256& _name,
+                       std::function<void(bool _hasStoreSaid, std::optional<std::vector<std::uint8_t>>&&)>&& _onRead) noexcept;
 
 class OwnerDoor
 {

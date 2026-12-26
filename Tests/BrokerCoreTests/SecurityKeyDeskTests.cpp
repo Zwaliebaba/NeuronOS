@@ -363,6 +363,119 @@ public:
     Assert::AreEqual<std::size_t>(1, key.uses.back().namedCount);
   }
 
+  TEST_METHOD(ReviewABookThatThisBrokerCannotReadIsNotWrittenOver)
+  {
+    Desk desk;
+    desk.Start();
+    KnownSecurityKey key(1);
+    desk.PlugIn(key);
+    const Encoding::KeyGroup made = desk.Made(1);
+    desk.Replace(made);
+    desk.Around().CutPower();
+    // A newer NeuronCore wrote it. The IDs of the two credentials that give secrets are nowhere else.
+    Bytes& kept = desk.Installed().store.brokerValues[Encoding::KEPT_ROOT_KEY_BOOK];
+    Assert::IsTrue(kept[0] == 1 || kept[1] == 1);
+    kept[kept[0] == 1 ? 0 : 1] = 2;
+    const Bytes newer = kept;
+    Assert::IsFalse(Encoding::ReadRootKeyBook(newer).has_value());
+    desk.Start();
+    Assert::IsTrue(desk.Settled(ToSign(2, made, desk.PreparedFloor(made))).stage == RootKeyStage::Done);
+    Assert::IsTrue(desk.Installed().store.brokerValues[Encoding::KEPT_ROOT_KEY_BOOK] == newer, L"the book was written over");
+  }
+
+  TEST_METHOD(ReviewAFalseIdOfOneAnswerDoesNotEndARootKey)
+  {
+    Desk desk;
+    KnownSecurityKey key(1);
+    const Encoding::KeyGroup group = BrokerCore::GroupOf(MadeElsewhere(key));
+    desk.house.AddRootEvent(Encoding::ReplaceRootKey{.removedKey = desk.house.rootKeys[1].Name(), .addedKey = group});
+    desk.Installed().store = StoreStandIn(desk.house, LAPTOP);
+    desk.Start();
+    // Whoever has the asking process once, puts another ID beside a signature that holds. Nothing signs the ID.
+    desk.Installed().securityKey = [&key](std::span<const std::uint8_t> _ask)
+    {
+      const Bytes honest = key.Answer(_ask);
+      auto answer = Encoding::ReadSecurityKeyAnswer(honest);
+      const Bytes falseId(16, 0xEE);
+      answer->credential = falseId;
+      Bytes changed(Encoding::SECURITY_KEY_ANSWER_BYTES);
+      Assert::IsTrue(Encoding::WriteSecurityKeyAnswer(*answer, std::span(changed).first<Encoding::SECURITY_KEY_ANSWER_BYTES>()));
+      return changed;
+    };
+    Assert::IsTrue(desk.Settled(ToSign(1, group, desk.PreparedFloor(group))).stage == RootKeyStage::Done);
+    // From now on all is honest, and the broker starts again too.
+    desk.PlugIn(key);
+    desk.Around().CutPower();
+    desk.Start();
+    bool isSigned = false;
+    for (std::uint64_t number = 2; number < 5 && !isSigned; ++number)
+    {
+      isSigned = desk.Settled(ToSign(number, group, desk.PreparedFloor(group))).stage == RootKeyStage::Done;
+    }
+    Assert::IsTrue(isSigned, L"this root key never signs here again");
+  }
+
+  TEST_METHOD(ASwitchIsSignedByTheSecurityKeysItNamesAndByOneThatStandsNoMore)
+  {
+    Desk desk;
+    desk.Start();
+    KnownSecurityKey key(1);
+    desk.PlugIn(key);
+    const Encoding::KeyGroup first = desk.Made(1);
+    desk.Replace(first);
+    // A forger signs as the root key in software, and puts a key of their own in the place of the security key.
+    const TestKey forgers(66);
+    const Bytes replacement =
+      Held(desk.Prepared({.rootKey = desk.house.rootKeys[0].Name(),
+                          .wish = Encoding::ReplaceRootKey{.removedKey = *Encoding::NameOf(first), .addedKey = forgers.Group()}}));
+    const Hash256 replacementName = Crypto::HashOf(Crypto::HashKind::KeyEvent, replacement);
+    Assert::IsTrue(desk.Counts(replacement, desk.house.rootKeys[0].Sign(replacementName)));
+    Assert::IsTrue(desk.RootKeysHere().empty());
+    // The first key stands no more, and the second is made here and is in no log. Neither signs an event like any other.
+    KnownSecurityKey other(2);
+    desk.PlugIn(other);
+    const Encoding::KeyGroup second = desk.Made(2);
+    RequireFailed(desk.Settled(ToSign(3, second, desk.PreparedFloor(desk.house.rootKeys[0].Group()))), RootKeyTrouble::NotPrepared);
+    Assert::IsFalse(desk.Prepared({.rootKey = *Encoding::NameOf(first), .wish = Encoding::LowerTimeFloor{WALL_START - DAY}}).has_value());
+
+    // The switch names both, and its past is the one in which the first still stood.
+    std::vector<Encoding::KeyGroup> named{first, second};
+    std::ranges::sort(named, {}, [](const Encoding::KeyGroup& _group) { return *Encoding::NameOf(_group); });
+    const Encoding::OwnerAnswer answer = desk.AskDesk(
+      Encoding::OwnerDesk::Identity,
+      *Encoding::WriteIdentityRequest(Encoding::AskPrepare{.rootKey = *Encoding::NameOf(first),
+                                                           .wish = Encoding::SwitchWish{.fallbackKey = TestKey(3).Group(),
+                                                                                        .rootKeys = named,
+                                                                                        .nextFallbackCommitment = TestKey(9).Name(),
+                                                                                        .notYours = {replacementName}}}));
+    Assert::IsTrue(answer.outcome == Outcome::Done, L"the switch was not prepared");
+    const Bytes event = std::get<Encoding::SwitchPrepared>(*Encoding::ReadIdentityResult(answer.body)).event;
+    const Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, event);
+    // Changed by one bit it is no switch that the broker prepared.
+    Bytes changed = event;
+    changed.back() ^= 1u;
+    RequireFailed(desk.Settled(ToSign(4, second, changed)), RootKeyTrouble::NotPrepared);
+    const RootKeyProgress bySecond = desk.Settled(ToSign(5, second, event));
+    Assert::IsTrue(bySecond.stage == RootKeyStage::Done, L"the new root key did not sign the switch");
+    Assert::IsTrue(other.uses.back().isPinAsked && other.uses.back().namedCount == 1);
+    desk.PlugIn(key);
+    const RootKeyProgress byFirst = desk.Settled(ToSign(6, first, event));
+    Assert::IsTrue(byFirst.stage == RootKeyStage::Done, L"the root key of the past did not sign the switch");
+
+    Encoding::SignatureRecord beside = *Encoding::ReadSignatureRecord(TestKey(3).Sign(name));
+    beside.groups.push_back(Encoding::ReadSignatureRecord(byFirst.signatures)->groups.front());
+    std::ranges::sort(beside.groups, {}, &Encoding::GroupSignature::keyGroup);
+    const Encoding::OwnerAnswer taken =
+      desk.AskDesk(Encoding::OwnerDesk::Identity,
+                   *Encoding::WriteIdentityRequest(Encoding::AskSubmitSwitch{
+                     .event = {.record = event, .signatures = *Encoding::WriteSignatureRecord(beside)}, .shown = bySecond.signatures}));
+    Assert::IsTrue(taken.outcome == Outcome::Done && std::get<Encoding::EventSubmitted>(*Encoding::ReadIdentityResult(taken.body)).counts,
+                   L"the switch does not count");
+    std::vector<Hash256> names{*Encoding::NameOf(first), *Encoding::NameOf(second)};
+    std::ranges::sort(names);
+    Assert::IsTrue(desk.RootKeysHere() == names);
+  }
+
   TEST_METHOD(AMachineWithoutAnIdentitySignsToComeBackAndMakesNoRootKey)
   {
     // The household lost everything but its nodes and its root keys, which are on security keys.

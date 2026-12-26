@@ -224,10 +224,22 @@ number again changes nothing, so an answer that got lost costs no touch.
 - **It makes and adds no root key whose algorithm the log doesn't accept.** A key event counts whatever its root key signs
   with. An approval and a permission to read a backup don't. So such a root key would work until the day that it is
   needed most. **The first event of an identity therefore accepts number 4**, `SecurityKeyP256` (ADR-104), from the start.
-- **The IDs are kept before anybody is told of the new key**, as the broker's kept value 16. It holds the three credentials
+- **The IDs are kept before anybody is told of the new key**, as the broker's kept value 17. It holds the three credentials
   of each root key, and at most four keys that no log names. A store that doesn't keep them means that no key was made. Of a
   value that is lost, the first ID comes back at the next signature, which then takes the PIN. The two that give secrets don't:
   they have to stand in the locks before a lock rests on them.
+- **A book that this broker can't read is left as it is**, and so is one of which the store said nothing. It may be a newer
+  NeuronCore's, and the IDs of the two credentials that give secrets are nowhere else. Until the broker starts again it keeps
+  nothing and makes no root key, which it says before the first touch. Every root key still signs, after its PIN.
+- **Nothing signs the ID that comes with an answer**, so one that was learned so is not proven. Whoever has the asking process
+  once can put a false one beside a true signature. It is forgotten when an ask that names it ends refused, given up or with
+  no answer, and the next ask goes without an ID and with the PIN. The IDs of a key that was made here are proven by their
+  use after the making, and stay. **A limit:** until such an ask has failed, a false ID also stands in the list of what a
+  new root key must not be made beside, so the security key it belongs to is not excluded there.
+- **A switch ([ADR-078](ADR-078-switching-to-new-root-keys.md)) is signed like any key event, by more keys.** The broker
+  notes the switch it prepared for the root key of its past, which may stand no more, and for each root key that it names,
+  of which one may be made here and in no log so far. Those sign exactly that switch and nothing else. A root key that the
+  log never named has to be made here, as where one is replaced, and its algorithm accepted.
 - **A machine that comes back from a total loss makes none and keeps nothing.** It signs the permissions with whichever root
   key is plugged in, because nobody knows the names of theirs, and then the event that adds the machine, with the same one.
 

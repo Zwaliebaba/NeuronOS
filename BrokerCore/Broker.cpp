@@ -413,8 +413,8 @@ void Broker::OpenRootKeysDesk() noexcept
     { return m_service->parts.prepared.Has(_kind, _rootKey, _record); };
     host.areSecurityKeysAccepted = [this]
     { return m_service->identity->log.IsAlgorithmAccepted(static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::SecurityKeyP256)); };
-    host.read = [this](std::function<void(std::optional<std::vector<std::uint8_t>>&&)>&& _onRead)
-    { ReadKept(*m_store, Encoding::KEPT_ROOT_KEY_BOOK, std::move(_onRead)); };
+    host.read = [this](std::function<void(bool, std::optional<std::vector<std::uint8_t>>&&)>&& _onRead)
+    { ReadKeptOrSilence(*m_store, Encoding::KEPT_ROOT_KEY_BOOK, std::move(_onRead)); };
     host.keep = [this](std::vector<std::uint8_t>&& _book, std::function<void(bool)>&& _onKept)
     {
       m_service->committer.Commit(

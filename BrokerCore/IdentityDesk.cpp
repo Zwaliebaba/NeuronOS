@@ -412,8 +412,7 @@ bool IdentityDesk::LeavesSigners(const Encoding::AcceptedAlgorithms& _algorithms
 
 // ── A switch, for the fallback key and a root key to sign ──
 
-void IdentityDesk::PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding::SwitchWish& _wish,
-                                 const OnAnswer& _onAnswer) const noexcept
+void IdentityDesk::PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding::SwitchWish& _wish, const OnAnswer& _onAnswer) noexcept
 {
   constexpr std::size_t ROOT_KEYS_JUDGED = 2; // the rules judge two root keys, and the encoding has room for more
   const LocalIdentity& identity = m_parts.identity;
@@ -422,6 +421,18 @@ void IdentityDesk::PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding
   {
     _onAnswer(BadValue());
     return;
+  }
+  // A root key that the log never named is one that this broker made on a security key, or a fixture's, as where one is
+  // replaced. And one whose signatures the log doesn't accept would sign key events, and then no approval and no permit.
+  for (const Encoding::KeyGroup& rootKey : _wish.rootKeys)
+  {
+    const bool isKnown = identity.log.FindRootKey(Encoding::NameOf(rootKey).value_or(Crypto::Hash256{})) != nullptr;
+    const bool isMadeHere = m_parts.securityKeys != nullptr && m_parts.securityKeys->IsMadeHere(rootKey);
+    if ((!isKnown && !isMadeHere && !identity.hasFixtureKeys) || !identity.log.AreAlgorithmsAccepted(rootKey))
+    {
+      _onAnswer(BadValue());
+      return;
+    }
   }
   // What is to be left unnamed has to be an event that is held here and that a root key signed. Anything else is a
   // mistake in the list, and a switch is not made from a list with a mistake in it.
@@ -457,6 +468,12 @@ void IdentityDesk::PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding
     // The fallback key is not the one that was committed to, or the root key is none in the past the switch names.
     _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::SwitchWouldNotCount)));
     return;
+  }
+  // The root key of the past signs it beside the fallback key, and each root key that it names signs it too (SubmitSwitch).
+  m_parts.prepared.Note(Encoding::RootKeySigns::KeyEvent, _rootKey, *bytes);
+  for (const Encoding::KeyGroup& rootKey : _wish.rootKeys)
+  {
+    m_parts.prepared.Note(Encoding::RootKeySigns::KeyEvent, Encoding::NameOf(rootKey).value_or(Crypto::Hash256{}), *bytes);
   }
   Encoding::SwitchPrepared prepared = WhatChanges(judged, after);
   prepared.event = std::move(*bytes);

@@ -50,7 +50,7 @@ private:
   void FindHeirStart(const Crypto::Hash256& _removedDevice, const Encoding::ItemLink& _cut, OnHeirStart&& _onStart) noexcept;
   void PrepareWith(const Crypto::Hash256& _rootKey, Encoding::KeyEventBody&& _body, const OnAnswer& _onAnswer) noexcept;
   /// A switch as the fallback key and a root key are to sign it, with what it would void (ADR-078).
-  void PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding::SwitchWish& _wish, const OnAnswer& _onAnswer) const noexcept;
+  void PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding::SwitchWish& _wish, const OnAnswer& _onAnswer) noexcept;
   /// Whether this device could still sign, and every root key still approve, under a list of algorithms (ADR-079).
   [[nodiscard]] bool LeavesSigners(const Encoding::AcceptedAlgorithms& _algorithms) const noexcept;
   void Submit(Encoding::AskSubmit&& _asked, OnAnswer&& _onAnswer) noexcept;

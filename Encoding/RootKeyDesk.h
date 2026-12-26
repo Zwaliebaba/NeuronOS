@@ -114,7 +114,7 @@ enum class RootKeyTrouble : std::uint8_t
   NotAsked,    // this machine couldn't ask
   KeyFull,     // the security key has no room for another credential
   NotPrepared, // the record isn't one that this broker prepared for that root key: nothing was asked
-  NotKept,     // the store didn't keep which credentials the new key has, so it can't be used
+  NotKept,     // the store didn't keep which credentials the new key has, so it can't be used, or can't, and nothing was asked
   NotAccepted, // this identity's log doesn't accept what security keys sign with, so nothing was asked
   OtherKey     // the security key that answered is none of those that were asked
 };
@@ -161,7 +161,7 @@ using RootKeyResult = std::variant<RootKeyProgress, RootKeysHere>;
 // The key log has the public half of the credential that a root key signs with, and nothing else of a security key. What a
 // device learned beside that, it keeps for itself. None of it is secret. Without it a root key still signs, after its PIN.
 
-inline constexpr Crypto::Hash256 KEPT_ROOT_KEY_BOOK{16};
+inline constexpr Crypto::Hash256 KEPT_ROOT_KEY_BOOK{17};
 inline constexpr std::uint16_t ROOT_KEY_BOOK_VERSION = 1;
 inline constexpr std::size_t ROOT_KEY_BOOK_KEYS_MAX = 32;
 inline constexpr std::size_t ROOT_KEY_BOOK_BYTES_MAX = std::size_t{64} * 1024;
