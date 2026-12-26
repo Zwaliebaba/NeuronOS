@@ -5,6 +5,7 @@
 #include "Tests/ViewsTests/Person.h"
 #include "Views/ShownWorkspace.h"
 #include "Views/SigningText.h"
+#include "Views/WhatStops.h"
 #include "Views/WorkspaceView.h"
 
 #include <algorithm>
@@ -702,6 +703,127 @@ public:
     Assert::IsTrue(text.contains("Whether it opens shows only") && text.contains("protects nothing") &&
                    text.contains("no root key any more"));
     Assert::IsTrue(Views::TextOfLockingRecoveryKey(Named(80), seat.workspace).lines.back().text.contains("left out"));
+  }
+
+  TEST_METHOD(ARootKeyIsReplacedWithEverythingInViewThatStops)
+  {
+    Seat seat;
+    seat.Press("Your devices");
+    seat.Press("Replace it …", 1);
+    Assert::IsTrue(seat.Wanted<Views::LookAtRootKeyWish>().rootKey == Named(91));
+    Assert::IsTrue(TextIn(seat.Look()).contains("looking up what you approved"), L"it says nothing stops before it knows");
+    // What was told of the other key is not this one's.
+    seat.workspace.resting = Views::ShownResting{.rootKey = Named(90), .stops = {}};
+    Assert::IsTrue(TextIn(seat.Look()).contains("looking up what you approved"));
+    seat.workspace.resting->rootKey = Named(91);
+    Assert::IsTrue(TextIn(seat.Look()).contains("Nothing that this device has heard of"));
+    seat.workspace.resting->stops = Views::WhatStopsOf(RestingOnAKey());
+    const std::string text = TextIn(seat.Look());
+    for (const std::string_view words : {"1 task is sensitive again", "“Book a trip”", "2 objects that a node may run", "on “Edge”",
+                                         "It does not run there now", "1 amount that may be spent", "Up to 3 cents for payments"})
+      Assert::IsTrue(text.contains(words), L"something that stops is not on the page");
+
+    // Each of them can be approved with the other key first, but for the money.
+    constexpr std::string_view FIRST = "Approve it with another root key …";
+    Assert::AreEqual(std::size_t{1}, ButtonsIn(seat.Look(), FIRST).size());
+    Assert::IsTrue(text.contains("It goes on once its task is approved") && text.contains("Money can’t be approved beforehand") &&
+                   text.contains("Not if somebody else may have the key"));
+    seat.Press(FIRST);
+    Assert::IsTrue(seat.Wanted<Views::ApproveFirstWish>() == Views::ApproveFirstWish{.rootKey = Named(91), .what = Named(10), .host = {}});
+    seat.workspace.resting->stops.tasks.clear();
+    Assert::AreEqual(std::size_t{2}, ButtonsIn(seat.Look(), FIRST).size());
+    seat.Press(FIRST);
+    Assert::IsTrue(seat.Wanted<Views::ApproveFirstWish>() ==
+                   Views::ApproveFirstWish{.rootKey = Named(91), .what = Named(20), .host = Named(3)});
+    seat.workspace.tasks[0].isDecidedHere = false;
+    Assert::IsTrue(ButtonsIn(seat.Look(), FIRST).empty() && TextIn(seat.Look()).contains("can take an approval for it"));
+    seat.workspace.tasks[0].isDecidedHere = true;
+    seat.workspace.rootKeys = {Named(91)};
+    Assert::IsTrue(ButtonsIn(seat.Look(), FIRST).empty(), L"there is no other key");
+    seat.workspace.rootKeys = {Named(90), Named(91)};
+
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Replace the old key …").empty(), L"there is no new key yet");
+    seat.Press("Make the new key");
+    Assert::IsTrue(seat.Wanted<Views::MakeRootKeyWish>().replaced == Named(91));
+    Assert::IsTrue(ButtonsIn(seat.Look(), "I’m sure, make it anyway").empty());
+    seat.workspace.isNewKeyUnsure = true;
+    Assert::IsTrue(TextIn(seat.Look()).contains("you lose both at once"));
+    seat.Press("I’m sure, make it anyway");
+    Assert::IsTrue(seat.Wanted<Views::MakeRootKeyWish>() == Views::MakeRootKeyWish{.replaced = Named(91), .isUnsureAllowed = true});
+    seat.workspace.newRootKey = Named(92);
+    Assert::IsTrue(ButtonsIn(seat.Look(), "I’m sure, make it anyway").empty());
+    seat.Press("Replace the old key …");
+    Assert::IsTrue(seat.Wanted<Views::ReplaceRootKeyWish>().replaced == Named(91));
+
+    // Afterwards the same page says what is not finished.
+    seat.workspace.rootKeys = {Named(90), Named(92)};
+    seat.workspace.newRootKey.reset();
+    Assert::IsTrue(TextIn(seat.Look()).contains("is not known here"), L"what is not known is said to be done");
+    seat.workspace.recoveryKey = Encoding::RecoveryKeyState{};
+    seat.workspace.recoveryKey->locks = {
+      {.rootKey = Named(90), .kind = Encoding::LockSecretKind::StandIn, .salt = Named(1), .isOfRootKey = true, .ofDevice = {}}};
+    seat.workspace.waiting = Views::WhatStopsOf(RestingOnAKey());
+    const std::string after = TextIn(seat.Look());
+    Assert::IsTrue(after.contains("counts no more") && after.contains("for 1 of your root keys") &&
+                   after.contains("waits until you approve it again") && after.contains("1 task is sensitive again"));
+    // A lock that another device brought is not taken for the end of it.
+    seat.workspace.recoveryKey->locks.push_back(
+      {.rootKey = Named(92), .kind = Encoding::LockSecretKind::StandIn, .salt = Named(2), .isOfRootKey = true, .ofDevice = Named(2)});
+    seat.Press("Make the lock");
+    Assert::IsTrue(TextIn(seat.Look()).contains("The recovery key"));
+  }
+
+  TEST_METHOD(WhatAThingWaitsForIsSaidOnItWithAWayToLetItBe)
+  {
+    Seat seat;
+    seat.workspace.tasks[0].states = {{.kind = StateKind::WaitingForApproval}, {.kind = StateKind::WaitingForApproval, .count = 2}};
+    seat.workspace.tasks[0].isSensitive = true;
+    seat.workspace.tasks[0].objects[0].states = {{.kind = StateKind::WaitingForApproval, .device = Named(3)}};
+    const std::string text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains("Sensitive again: waiting for your approval") && text.contains("Stopped on “Edge”: waiting") &&
+                   text.contains("Nothing is spent, waiting for your approval: 2 amounts"));
+    Assert::IsFalse(ButtonsIn(seat.Look(), "Mark not sensitive …").empty() || ButtonsIn(seat.Look(), "Let “Edge” run it …").empty());
+    seat.Press("Leave it sensitive …");
+    Assert::IsTrue(seat.Wanted<Views::MarkSensitiveWish>() == Views::MarkSensitiveWish{.task = Named(10), .isSensitive = true});
+    seat.Press("Leave it stopped on “Edge” …");
+    Assert::IsTrue(seat.Wanted<Views::StopHostingWish>() == Views::StopHostingWish{.object = Named(20), .host = Named(3)});
+    // It may run there again before the last answer about what waits: two buttons for one thing would be no picture.
+    seat.workspace.tasks[0].objects[0].hostings = {{.host = Named(3), .expiresAtNanoseconds = 1}};
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Leave it stopped on “Edge” …").empty());
+    seat.workspace.tasks[0].isDecidedHere = false;
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Leave it sensitive …").empty());
+  }
+
+  TEST_METHOD(WhatToDoWithASecurityKeyIsBelowEveryPage)
+  {
+    Seat seat;
+    seat.workspace.keyStep = Views::ShownKeyStep{.rootKey = Named(90), .step = 2, .stepCount = 6};
+    for (const std::string_view page : {"Names", "Your devices", "Book a trip"})
+    {
+      seat.Press(page);
+      seat.view.Say("Something was done.", false);
+      const std::string text = TextIn(seat.Look());
+      Assert::IsTrue(text.contains(Views::ShortWords(Named(90))) && text.contains("step 2 of 6") && text.contains("Something was done."));
+    }
+    Assert::IsTrue(ButtonsIn(seat.Look(), "The other one is in").empty() && ButtonsIn(seat.Look(), "I have the other one here").empty());
+    seat.workspace.keyStep->hasOther = true;
+    seat.Press("I have the other one here");
+    static_cast<void>(seat.Wanted<Views::UseOtherKeyWish>());
+    seat.workspace.keyStep = Views::ShownKeyStep{.rootKey = std::nullopt, .stage = Views::RootKeyStage::SwapKeys};
+    seat.Press("The other one is in");
+    static_cast<void>(seat.Wanted<Views::GoOnWithKeyWish>());
+    seat.Press("Give it up");
+    static_cast<void>(seat.Wanted<Views::GiveUpKeyWish>());
+    // One of yours that the new one is compared with is named, in both steps.
+    seat.workspace.keyStep = Views::ShownKeyStep{.rootKey = Named(90), .isMaking = true, .stage = Views::RootKeyStage::SwapKeys};
+    Assert::IsTrue(TextIn(seat.Look()).contains("put in the one that holds your root key " + Views::ShortWords(Named(90))));
+    seat.workspace.keyStep->stage = Views::RootKeyStage::Touch;
+    Assert::IsTrue(TextIn(seat.Look()).contains("the new root key gets another one"));
+    for (const Views::Room room : {Views::Room{1, 1}, {30, 2000}, {4000, 20}, {300, 300}})
+    {
+      seat.view.SetRoom(room);
+      static_cast<void>(seat.Look());
+    }
   }
 
   TEST_METHOD(AnAppIsBroughtInOnlyWhereYouSitAtAllYourWork)

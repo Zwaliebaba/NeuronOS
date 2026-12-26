@@ -20,7 +20,7 @@
 #include "ObjectStoreCore/ObjectStore.h"
 #include "PlacementCore/PlacementService.h"
 #include "Platform/UdpAddress.h"
-#include "RuntimeServiceCore/RootKeySigner.h"
+#include "RuntimeServiceCore/RootKeys.h"
 #include "RuntimeServiceCore/RuntimeProgram.h"
 #include "ScreenCore/ScreenProgram.h"
 #include "Tests/SystemTests/DemonstratorComponents.h"
@@ -85,7 +85,7 @@ public:
   using Assert = Microsoft::VisualStudio::CppUnitTestFramework::Assert;
 
   explicit SimulatedPair(std::uint64_t _seed, const SimulatedPlatform::SimulationSettings& _settings = {},
-                         const FixtureCore::FixtureState& _fixture = Fixture(), RuntimeServiceCore::RootKeySigner* _signer = nullptr)
+                         const FixtureCore::FixtureState& _fixture = Fixture(), RuntimeServiceCore::RootKeys* _signer = nullptr)
     : m_fixture(_fixture),
       m_choices(_seed),
       m_simulation(m_choices, _settings)

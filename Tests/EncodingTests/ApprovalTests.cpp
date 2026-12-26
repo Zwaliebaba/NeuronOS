@@ -124,6 +124,16 @@ void RequireAnswer(std::string_view _hex, const Encoding::TaskAnswer& _answer)
                       .scope = SampleScope()}}};
 }
 
+[[nodiscard]] Encoding::WhatRestsOn SampleResting()
+{
+  return {.approvals = {{.approval = Name(0x95), .task = Name(0x93), .body = SampleHosting()},
+                        {.approval = Name(0x96), .task = Name(0x98), .body = Encoding::MarkNotSensitive{}},
+                        {.approval = Name(0x97), .task = Name(0x98), .body = SampleSpending()}},
+          .approvalCount = 5,
+          .hostings = {SampleTasks().hostings.front()},
+          .hostingCount = 1};
+}
+
 } // namespace
 
 TEST_CLASS(ApprovalTests)
@@ -213,6 +223,8 @@ public:
     RequireRequest(SAMPLE_ASK_TASKS, Encoding::AskTasks{.tasks = {Name(0x93), Name(0x98)}});
     RequireRequest(SAMPLE_DELEGATE_TO_AGENT, Encoding::DelegateToAgent{.agent = Name(0x98), .scope = SampleScope()});
     RequireRequest(SAMPLE_STOP_AGENT, Encoding::StopAgent{.agent = Name(0x98)});
+    RequireRequest(SAMPLE_ASK_WHAT_RESTS_ON_A_KEY, Encoding::AskWhatRestsOn{.rootKey = RootKey()});
+    RequireRequest(SAMPLE_ASK_WHAT_RESTS_ON_NONE, Encoding::AskWhatRestsOn{});
   }
 
   TEST_METHOD(AnswersAboutATask)
@@ -225,6 +237,7 @@ public:
     RequireAnswer(SAMPLE_TASKS_KNOWN, SampleTasks());
     RequireAnswer(SAMPLE_AGENT_DELEGATED, Encoding::AgentDelegated{.delegation = Name(0x97)});
     RequireAnswer(SAMPLE_AGENT_STOPPED, Encoding::AgentStopped{});
+    RequireAnswer(SAMPLE_WHAT_RESTS_ON, SampleResting());
   }
 
   TEST_METHOD(ADelegationToAnAgent)
@@ -277,6 +290,22 @@ public:
     known = SampleTasks();
     known.hostings[1].decision = known.hostings[0].decision;
     RequireFault(EncodingFault::NotInOrder, Encoding::WriteTaskAnswer(known));
+  }
+
+  TEST_METHOD(WhatRestsOnAKeyIsInOrderAndCountedWhole)
+  {
+    Encoding::WhatRestsOn resting = SampleResting();
+    std::swap(resting.approvals[0], resting.approvals[1]);
+    RequireFault(EncodingFault::NotInOrder, Encoding::WriteTaskAnswer(resting));
+    resting = SampleResting();
+    resting.approvalCount = 2;
+    RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteTaskAnswer(resting));
+    resting = SampleResting();
+    resting.hostingCount = 0;
+    RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteTaskAnswer(resting));
+    resting = SampleResting();
+    resting.approvals.resize(Encoding::RESTING_APPROVALS_MAX + 1);
+    RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteTaskAnswer(resting));
   }
 };
 

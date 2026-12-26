@@ -205,9 +205,10 @@ FixtureRootKeys::FixtureRootKeys(FixtureSeed _seed) noexcept
 std::vector<Crypto::Hash256> FixtureRootKeys::Keys() const noexcept
 {
   std::vector<Crypto::Hash256> names;
-  for (const FixtureRootKey key : {FixtureRootKey::One, FixtureRootKey::Two})
+  names.reserve(3);
+  for (const FixtureRootKey key : {FixtureRootKey::One, FixtureRootKey::Two, FixtureRootKey::Three})
   {
-    if (const auto name = RootKeyName(m_seed, key))
+    if (const auto name = RootKeyName(m_seed, key); name && (key != FixtureRootKey::Three || m_isThirdMade))
     {
       names.push_back(*name);
     }
@@ -220,33 +221,55 @@ bool FixtureRootKeys::IsStandIn() const noexcept
   return true;
 }
 
-std::optional<std::vector<std::uint8_t>> FixtureRootKeys::Sign(const Crypto::Hash256& _rootKey, const Crypto::Hash256& _subject) noexcept
+std::optional<FixtureRootKey> FixtureRootKeys::Find(const Crypto::Hash256& _rootKey) const noexcept
 {
-  for (const FixtureRootKey key : {FixtureRootKey::One, FixtureRootKey::Two})
+  for (const FixtureRootKey key : {FixtureRootKey::One, FixtureRootKey::Two, FixtureRootKey::Three})
   {
-    if (RootKeyName(m_seed, key) == _rootKey)
+    if (RootKeyName(m_seed, key) == _rootKey && (key != FixtureRootKey::Three || m_isThirdMade))
     {
-      auto signatures = SignNameWithRootKey(m_seed, key, _subject);
-      return signatures ? std::optional(*std::move(signatures)) : std::nullopt;
+      return key;
     }
   }
   return std::nullopt;
 }
 
+void FixtureRootKeys::Make(bool /*isUnsureAllowed*/, OnMade _onProgress) noexcept
+{
+  if (std::exchange(m_isThirdMade, true))
+  {
+    _onProgress({.stage = Views::RootKeyStage::AlreadyYours}, nullptr);
+    return;
+  }
+  const Encoding::KeyGroup group = GroupOf(Crypto::SigningKey(FixtureSecret(m_seed, PurposeOf(FixtureRootKey::Three))));
+  _onProgress({.stage = Views::RootKeyStage::Done}, &group);
+}
+
+void FixtureRootKeys::Sign(const Crypto::Hash256& _rootKey, RuntimeServiceCore::SignedKind _kind, std::span<const std::uint8_t> _record,
+                           OnSigned _onProgress) noexcept
+{
+  const auto key = Find(_rootKey);
+  const auto kind = _kind == RuntimeServiceCore::SignedKind::KeyEvent ? Crypto::HashKind::KeyEvent : Crypto::HashKind::Approval;
+  const auto signatures = key ? SignNameWithRootKey(m_seed, *key, Crypto::HashOf(kind, _record))
+                              : std::expected<std::vector<std::uint8_t>, FixtureFault>(std::unexpected(FixtureFault::NotEncoded));
+  _onProgress({.stage = signatures ? Views::RootKeyStage::Done : Views::RootKeyStage::NotUsable}, signatures ? &*signatures : nullptr);
+}
+
+void FixtureRootKeys::GoOn() noexcept {}
+
+void FixtureRootKeys::GiveUp() noexcept {}
+
 std::optional<RuntimeServiceCore::LockSecret> FixtureRootKeys::SecretOfLock(const Crypto::Hash256& _rootKey,
                                                                             const Crypto::Hash256& _salt) noexcept
 {
-  for (const FixtureRootKey key : {FixtureRootKey::One, FixtureRootKey::Two})
+  const auto key = Find(_rootKey);
+  if (!key)
   {
-    if (RootKeyName(m_seed, key) == _rootKey)
-    {
-      const Crypto::Hash256 secret =
-        FixtureSecret(m_seed, key == FixtureRootKey::One ? LOCK_SECRET_OF_ROOT_KEY_ONE : LOCK_SECRET_OF_ROOT_KEY_TWO);
-      return RuntimeServiceCore::LockSecret{
-        .salt = _salt, .kind = Encoding::LockSecretKind::StandIn, .secret = {secret.begin(), secret.end()}};
-    }
+    return std::nullopt;
   }
-  return std::nullopt;
+  const Crypto::Hash256 secret = FixtureSecret(m_seed, *key == FixtureRootKey::One   ? LOCK_SECRET_OF_ROOT_KEY_ONE
+                                                       : *key == FixtureRootKey::Two ? LOCK_SECRET_OF_ROOT_KEY_TWO
+                                                                                     : LOCK_SECRET_OF_ROOT_KEY_THREE);
+  return RuntimeServiceCore::LockSecret{.salt = _salt, .kind = Encoding::LockSecretKind::StandIn, .secret = {secret.begin(), secret.end()}};
 }
 
 std::optional<RuntimeServiceCore::LockSecret> FixtureRootKeys::SecretForNewLock(const Crypto::Hash256& _rootKey) noexcept

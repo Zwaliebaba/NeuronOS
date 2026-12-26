@@ -13,7 +13,7 @@
 #include "Platform/Event.h"
 #include "Platform/Port.h"
 #include "Platform/Program.h"
-#include "RuntimeServiceCore/RootKeySigner.h"
+#include "RuntimeServiceCore/RootKeys.h"
 #include "RuntimeServiceCore/RuntimeCore.h"
 #include "RuntimeServiceCore/WorkspaceHost.h"
 
@@ -70,8 +70,8 @@ inline constexpr std::size_t WAITING_CALLS_MAX = 1024;
 class RuntimeProgram final : public Platform::Program
 {
 public:
-  /// `_signer` outlives the program, and is nothing in the product until a security key can sign (RootKeySigner.h).
-  explicit RuntimeProgram(Platform::Port& _port, const RuntimeSettings& _settings = {}, RootKeySigner* _signer = nullptr) noexcept;
+  /// `_rootKeys` outlives the program, and is nothing in the product until a security key can sign (RootKeys.h).
+  explicit RuntimeProgram(Platform::Port& _port, const RuntimeSettings& _settings = {}, RootKeys* _rootKeys = nullptr) noexcept;
 
   [[nodiscard]] Platform::NextTurn Start() noexcept override;
   [[nodiscard]] Platform::NextTurn OnEvent(const Platform::Event& _event) noexcept override;

@@ -28,6 +28,7 @@ using FixtureSeed = std::uint64_t;
 /// that it is one (Encoding::LockSecretKind::StandIn), and a broker takes it only where its keys are fixture keys.
 inline constexpr std::string_view LOCK_SECRET_OF_ROOT_KEY_ONE = "recovery key lock secret, root key one";
 inline constexpr std::string_view LOCK_SECRET_OF_ROOT_KEY_TWO = "recovery key lock secret, root key two";
+inline constexpr std::string_view LOCK_SECRET_OF_ROOT_KEY_THREE = "recovery key lock secret, root key three"; // for no lock yet
 
 /// The fallback key of every fixture identity (ADR-078): one key, whatever the number, because making a hash-based key
 /// costs seconds in an unoptimized build and a fixture is made in most tests. The secret half is here, in the open,

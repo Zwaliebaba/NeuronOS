@@ -499,17 +499,28 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 **The tooling is part of the tree.** `NeuronCore.slnx`, `Build/CheckFormat.py`, `Build/CheckProjectFiles.py` and `Build/RunClangTidy.py` are what §1, §2 and §3 lean on. The three scripts were ported from the sibling repository `Nomad-Commander`, which has the same toolchain, and adapted to the rules here (owner decision, 2026-12-19). A rule added to this file that a script could check is added to the script in the same change; until then it is review's job.
 
-**What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) has seven jobs:
+**What CI runs.** [`.github/workflows/build.yml`](.github/workflows/build.yml) runs on every pull request and on `main`, and is what a merge waits for:
 
 | Job | Steps |
 |---|---|
-| **Windows**, **Debug\|x64**, run as three jobs | `CheckProjectFiles.py` → build the solution → each app's component is there (ADR-027) → `vstest.console.exe` over each test suite in turn: the suites named in `SLOW_SUITES` in one job, those in `BROKER_SUITES` in a second, every other suite in the third, which goes on with the demonstrator → the two-machine package for ARM64, and the rehearsal of the two-machine test. A notice on each job says how many minutes each suite took |
-| **Windows**, **Debug\|ARM64** | build the solution on an ARM64 runner → the ARM64 ncc makes each app's component byte for byte as the x64 ncc does → the suites whose result can differ by processor → the demonstrator → the two-machine rehearsal → build `CryptoTests` in `Release` and run it (ADR-139) |
-| **Windows**, **clang-tidy** | `RunClangTidy.py` over the whole tree; it builds nothing |
-| **Windows**, **Asan\|x64**, run as three jobs | build the solution in `Asan`, one project at a time → `vstest.console.exe` over each test suite in turn, in the same three parts as Debug, with the same notice; the third then builds `Crypto` unoptimized and runs `CryptoTests` once more (ADR-141) |
-| **Windows**, **Fuzz\|x64** | build ncc and Pasm → build the solution in `Fuzz` → `RunFuzz.py`: each fuzz target for 60 s from seeds ncc and Pasm make (ADR-022) → build `CryptoTests` in `Release` and run it ([ADR-101](Design/ADR/ADR-101-secrets-and-the-optimized-build.md)) |
+| **Linux**, Tested before | `FindTestedTree.py`: when a run has passed on exactly these files, Markdown aside, every other job is skipped ([ADR-150](Design/ADR/ADR-150-ci-tests-side-by-side.md)) |
+| **Windows**, **Tests**, run as two jobs | `CheckProjectFiles.py` → build the part of the solution that the job's suites need, in `Debug\|x64` with every project optimized (`Build/Optimized.props`) → each app's component is there (ADR-027) → `RunTests.py`: every test suite, several `vstest.console.exe` processes at a time: those named in `SERVICE_SUITES` in one job, every other in the second, which goes on with the demonstrator and the rehearsal of the two-machine test. A notice on the job says how many minutes of tests each suite holds |
+| **Windows**, Crypto in Release | build `CryptoTests` in `Release` and run it ([ADR-101](Design/ADR/ADR-101-secrets-and-the-optimized-build.md)) |
+| **Windows**, **clang-tidy**, run as two jobs | `RunClangTidy.py` over the whole tree, half in each; it builds nothing |
 | **Linux**, clang-format | `CheckFormat.py`, on the pinned clang-format |
 | **Linux**, Reference | `RunReferenceTests.py`, on the pinned clang: the compiler tests on the reference compiler (ADR-015) |
+| **Linux**, Passed | runs only when every other job passed, and leaves the word that `FindTestedTree.py` looks for |
+
+[`.github/workflows/nightly.yml`](.github/workflows/nightly.yml) runs every night on `main` (owner decision, 2026-12-26; ADR-150), and has the first and the last of those jobs as well:
+
+| Job | Steps |
+|---|---|
+| **Windows**, **Debug\|x64**, run as two jobs | `CheckProjectFiles.py` → build the solution as the projects say → `RunTests.py`, in the same two parts → the demonstrator → the two-machine package for ARM64, and the rehearsal of the two-machine test |
+| **Windows**, **Debug\|ARM64** | build the solution on an ARM64 runner → the ARM64 ncc makes each app's component byte for byte as the x64 ncc does → the suites whose result can differ by processor → the demonstrator → the two-machine rehearsal → build `CryptoTests` in `Release` and run it (ADR-139) |
+| **Windows**, **Asan\|x64**, run as two jobs | build the solution in `Asan`, one project at a time → `RunTests.py`, in the same two parts; the second then builds `Crypto` unoptimized and runs `CryptoTests` once more (ADR-141) |
+| **Windows**, **Fuzz\|x64** | build ncc and Pasm → build the solution in `Fuzz` → `RunFuzz.py`: each fuzz target for 60 s from seeds ncc and Pasm make (ADR-022) |
+
+**A red night is repaired before anything else is merged.** What only the nightly jobs find can be on `main` for up to a day. A change that touches memory by hand, a parser, a port, an atomic or what is specific to ARM64 can be tried before it is merged: start `nightly.yml` by hand on its branch.
 
 **A change that touches only Markdown runs no job** ([`build.yml`](.github/workflows/build.yml)'s `paths-ignore`): no check reads a document. A check that comes to read one removes that line in the same change.
 

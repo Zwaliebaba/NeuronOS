@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Views/ListMaker.h"
+#include "Views/ShownKeyStep.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -67,6 +68,10 @@ private:
   std::int32_t m_y;
   std::int32_t m_width;
 };
+
+/// What the person is to do with a security key, and how high that is.
+[[nodiscard]] std::int32_t KeyStepHeight(const ShownKeyStep& _step, std::int32_t _width) noexcept;
+void DrawKeyStep(ListMaker& _maker, const ShownKeyStep& _step, std::int32_t _x, std::int32_t _y, std::int32_t _width) noexcept;
 
 /// Without the spaces around it.
 [[nodiscard]] inline std::string Trimmed(std::string_view _text) noexcept
