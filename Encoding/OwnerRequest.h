@@ -137,9 +137,9 @@ struct SwitchWish
   std::vector<Crypto::Hash256> notYours;    // the events held here that the switch leaves unnamed, in ascending order
   /// Root keys that were not yours, by name and in ascending order (ADR-148). Nothing that is kept of what one of them
   /// signed comes back, nor of a key that one of them brought in.
-  std::vector<Crypto::Hash256> notYourKeys;
+  std::vector<Crypto::Hash256> notYourKeys{};
   /// Devices that are to come back although they were removed or suspended when the log lost them, in ascending order.
-  std::vector<Crypto::Hash256> broughtBack;
+  std::vector<Crypto::Hash256> broughtBack{};
 
   bool operator==(const SwitchWish&) const = default;
 };
@@ -200,7 +200,7 @@ struct AskSubmitSwitch
 struct AskEvents
 {
   /// As in a SwitchWish: what is kept of these keys' events is not listed.
-  std::vector<Crypto::Hash256> notYourKeys;
+  std::vector<Crypto::Hash256> notYourKeys{};
 
   bool operator==(const AskEvents&) const = default;
 };
@@ -279,7 +279,7 @@ struct SwitchPrepared
   std::vector<Crypto::Hash256> devicesBack;   // removed now, and after it not: remove again what is to stay removed
   /// Kept, and not brought back: they were removed or suspended when the log lost the event that said so.
   /// SwitchWish::broughtBack brings one back, as a device like any other.
-  std::vector<Crypto::Hash256> devicesHeld;
+  std::vector<Crypto::Hash256> devicesHeld{};
   std::vector<Crypto::Hash256> eventsVoided; // every event that counts or is kept now and would not, the above included
 
   bool operator==(const SwitchPrepared&) const = default;

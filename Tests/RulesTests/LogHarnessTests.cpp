@@ -643,9 +643,9 @@ struct Explorer
         {
           // Until a round of the shelf takes nothing more: one that comes back may be what another rests on.
           isOfferingShelf = true;
-          for (std::uint32_t before = held + 1; before != held;)
+          for (std::uint32_t heldBefore = held + 1; heldBefore != held;)
           {
-            before = held;
+            heldBefore = held;
             for (std::size_t place = 0; place < all.size(); ++place)
             {
               const std::uint32_t shelved = remembered & counted & ~held;

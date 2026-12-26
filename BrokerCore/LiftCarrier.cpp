@@ -355,11 +355,12 @@ void LiftCarrier::Receive(Encoding::PeerKeyEvents&& _sent, bool _isOfASwitch, On
       const auto read = log.IsByTheFallbackKey(event, committed)
                           ? Encoding::ReadKeyEvent(event.record)
                           : std::expected<Encoding::KeyEvent, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
-      if (!read)
+      const Encoding::SwitchRootKeys* switched = read ? std::get_if<Encoding::SwitchRootKeys>(&read->body) : nullptr;
+      if (switched == nullptr)
       {
         continue;
       }
-      committed.push_back(std::get<Encoding::SwitchRootKeys>(read->body).nextFallbackCommitment);
+      committed.push_back(switched->nextFallbackCommitment);
       named.insert(NameOf(event));
       named.insert(read->restsOn.begin(), read->restsOn.end());
       named.insert(read->hadSeen.begin(), read->hadSeen.end());

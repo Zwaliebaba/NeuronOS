@@ -115,7 +115,7 @@ public:
   {
     Crypto::Hash256 rootKey{};
     std::vector<Encoding::SignedRecord> records;
-    std::vector<Encoding::ShelfMark> marks; // in ascending order of their devices
+    std::vector<Encoding::ShelfMark> marks{}; // in ascending order of their devices
   };
   /// From here on this log keeps a shelf. Only the log of a device's own identity does: a store writes it down there,
   /// and nowhere else. Without it nothing is kept, and what TakeShelf is given is not taken.

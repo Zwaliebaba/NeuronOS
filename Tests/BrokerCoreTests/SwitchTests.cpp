@@ -1339,7 +1339,7 @@ public:
                   for (std::size_t name = 0; name < Encoding::HAD_SEEN_EVENTS_MAX; ++name)
                   {
                     Hash256 unknown = Filled(0xEE);
-                    unknown[0] = static_cast<std::uint8_t>(name >> 8);
+                    unknown[0] = static_cast<std::uint8_t>(name >> 8u);
                     unknown[1] = static_cast<std::uint8_t>(name);
                     event.hadSeen.push_back(unknown);
                   }

@@ -1306,9 +1306,13 @@ const std::map<Crypto::Hash256, Encoding::AddDevice>& KeyLog::ShelvedDevices() c
     for (const auto& [name, shelved] : m_shelf)
     {
       auto event = Encoding::ReadKeyEvent(shelved.record.record);
-      if (event && std::holds_alternative<Encoding::AddDevice>(event->body))
+      if (!event)
       {
-        m_shelvedDevices.emplace(name, std::move(std::get<Encoding::AddDevice>(event->body)));
+        continue;
+      }
+      if (Encoding::AddDevice* added = std::get_if<Encoding::AddDevice>(&event->body))
+      {
+        m_shelvedDevices.emplace(name, std::move(*added));
       }
     }
     m_areShelvedDevicesRead = true;

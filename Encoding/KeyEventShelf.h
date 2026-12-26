@@ -50,7 +50,7 @@ struct ShelfMark
   bool wasSuspended = false; // one of the two at least
   /// The root keys behind it, in ascending order: of a removal its signer, of a suspension the key that added the
   /// device that suspended.
-  std::vector<Crypto::Hash256> keys;
+  std::vector<Crypto::Hash256> keys{};
   bool hasMoreKeys = false; // and others, which found no place
 
   bool operator==(const ShelfMark&) const = default;
@@ -60,7 +60,7 @@ struct KeyEventShelf
 {
   std::vector<SignedRecord> events; // in the order in which they were kept
   /// Of devices that this root key added, in ascending order of the devices. With `events`, at least one entry.
-  std::vector<ShelfMark> marks;
+  std::vector<ShelfMark> marks{};
 
   bool operator==(const KeyEventShelf&) const = default;
 };

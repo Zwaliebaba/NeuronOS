@@ -87,7 +87,7 @@ public:
     // No other kind, whoever signed it.
     Assert::IsFalse(log->IsByTheFallbackKey(house.events.back()));
     Encoding::SignedRecord changed = yours;
-    changed.record.back() ^= 1;
+    changed.record.back() ^= 1u;
     Assert::IsFalse(log->IsByTheFallbackKey(changed));
     // A second switch is signed by the key that the first committed to, which the log need not hold yet.
     const Encoding::SignedRecord second = switchBy(TestKey(81), TestKey(81), TestKey(84).Name());
