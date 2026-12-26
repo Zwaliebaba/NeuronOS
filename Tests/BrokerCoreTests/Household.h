@@ -521,7 +521,7 @@ private:
   {
     const Encoding::ActiveBinding binding{.app = Filled(0x50), .component = Filled(0x51), .exportedInterface = Filled(0x52)};
     const Encoding::DecidedByOneDevice byCenter{devices[CENTER].name};
-    task = Create({.mode = byCenter, .objectType = 1, .owningTask = {}, .binding = {}});
+    task = Create({.mode = byCenter, .objectType = Encoding::TASK_OBJECT_TYPE, .owningTask = {}, .binding = {}});
     counter = Create({.mode = Encoding::MergeMode{}, .objectType = 2, .owningTask = task, .binding = binding});
     ledger = Create({.mode = byCenter, .objectType = 3, .owningTask = task, .binding = binding});
     starter = Create({.mode = Encoding::MergeMode{}, .objectType = 6, .owningTask = task, .binding = binding});

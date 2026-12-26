@@ -34,9 +34,13 @@ struct KindOfThing
   std::string_view one;     // "device"
   std::string_view nameIs;  // "is called"
   std::string_view unnamed; // "No name"
+  std::string_view whose = "of yours";
 };
 constexpr KindOfThing DEVICES{.one = "device", .nameIs = "is called", .unnamed = "A device without a name"};
 constexpr KindOfThing TASKS{.one = "task", .nameIs = "says", .unnamed = "A task without a goal"};
+constexpr KindOfThing APPS{.one = "app", .nameIs = "calls itself", .unnamed = "An app without a name"};
+constexpr KindOfThing PUBLISHERS{
+  .one = "publisher", .nameIs = "calls itself", .unnamed = "A publisher without a name", .whose = "you know"};
 constexpr KindOfThing OBJECTS{.one = "object", .nameIs = "is called", .unnamed = "An object without a name"};
 
 [[nodiscard]] std::string Quoted(std::string_view _name) noexcept
@@ -115,8 +119,8 @@ void AddThing(QuestionText& _text, std::string_view _label, const Known& _thing,
       continue;
     }
     const bool isSame = std::ranges::contains(_thing.names, *alike);
-    AddWarning(_text, Filled(isSame ? "Another {} of yours {} the same: {}, {}" : "This is not the {} of yours that {} {}, {}",
-                             {_kind.one, _kind.nameIs, QuotedStart(*alike), ShortWords(other.thing)}));
+    AddWarning(_text, Filled(isSame ? "Another {} {} {} the same: {}, {}" : "This is not the {} {} that {} {}, {}",
+                             {_kind.one, _kind.whose, _kind.nameIs, QuotedStart(*alike), ShortWords(other.thing)}));
   }
   if (alikeCount > WARNING_COUNT_MAX)
   {
@@ -401,6 +405,195 @@ std::optional<QuestionText> TextOfApproval(std::span<const std::uint8_t> _approv
     return std::nullopt; // nothing is asked for that can't be said
   }
   text.lines.push_back(KeyLine(approval->approvedBy));
+  return text;
+}
+
+namespace
+{
+
+/// At most so many of a list go into a question about an app, and then how many more there are.
+constexpr std::size_t APP_LINES_MAX = 8;
+
+[[nodiscard]] Known& KnownIn(std::vector<Known>& _all, const Crypto::Hash256& _thing) noexcept
+{
+  const auto found = std::ranges::find(_all, _thing, &Known::thing);
+  return found != _all.end() ? *found : _all.emplace_back(Known{.thing = _thing, .names = {}});
+}
+
+/// Who made the app: a key, and what its holder calls itself.
+void AddPublisher(QuestionText& _text, const Encoding::AppPublisher& _publisher, const PackageFacts& _facts) noexcept
+{
+  std::vector<Known> others;
+  for (const Encoding::AppPublisher& known : _facts.knownPublishers)
+  {
+    KnownIn(others, known.keys).names.push_back(known.name);
+  }
+  AddThing(_text, "Made by", {.thing = _publisher.keys, .names = {_publisher.name}},
+           _facts.isPublisherKnown ? "That is its own word. One of your devices published something with this key before:"
+                                   : "That is its own word. Its key:",
+           PUBLISHERS, others);
+  if (!_facts.isPublisherKnown)
+  {
+    AddWarning(_text, "None of the apps you have is by this publisher.");
+    return;
+  }
+  const Known& same = KnownIn(others, _publisher.keys);
+  if (!same.names.empty() && !std::ranges::contains(same.names, _publisher.name))
+  {
+    AddWarning(_text, Filled("The holder of this key called itself {} before.", {QuotedStart(same.names.front())}));
+  }
+}
+
+/// Which app it is a version of, or that it is a new one.
+void AddPlaceOfVersion(QuestionText& _text, const PackageFacts& _facts) noexcept
+{
+  if (!_facts.app)
+  {
+    _text.lines.push_back({.label = "Which app it is", .text = "A new one, that you don’t have yet"});
+    if (!_facts.candidates.empty())
+    {
+      AddWarning(_text, "You have an app like it that nobody signed either. This becomes a second one beside it. If it is meant to be a "
+                        "version of that one, answer “Not now” and say so first.");
+    }
+  }
+  else
+  {
+    _text.lines.push_back({.label = "Which app it is", .text = Filled("A version of one that you have:\n{}", {LongWords(*_facts.app)})});
+    for (const PackageVersion& before : _facts.before)
+    {
+      _text.lines.push_back(
+        {.label = "Takes the place of",
+         .text = Filled("{}, version {}\n{}", {QuotedStart(before.name), std::to_string(before.version), LongWords(before.number)})});
+    }
+    if (!_facts.manifest.publisher && !_facts.isFromStore)
+    {
+      AddWarning(_text, "You said that it is a version of this app. Nothing shows that it is by the same maker.");
+    }
+    if (_facts.isLowerThanYours)
+    {
+      AddWarning(_text, "By its maker’s own count it is older than what you have.");
+    }
+    if (!_facts.isFromStore && _facts.candidates.size() > 1)
+    {
+      AddWarning(_text, Filled("You have this app {} times. It becomes a version of the one above, and not of the others.",
+                               {std::to_string(_facts.candidates.size())}));
+    }
+  }
+  if (_facts.unreadAppCount != 0)
+  {
+    AddWarning(_text, Filled("Of your apps, {} can’t be read here now. It may be a version of one of those.",
+                             {std::to_string(_facts.unreadAppCount)}));
+  }
+}
+
+/// What a yes hands to its code.
+void AddWhatItGets(QuestionText& _text, const PackageFacts& _facts, const ShownWorkspace& _workspace) noexcept
+{
+  if (!_facts.app)
+  {
+    _text.lines.push_back({.label = "Your yes gives it",
+                           .text = "Nothing yet. What it may reach is decided when you open it, or when an object is made for it."});
+    AddTask(_text, _facts.task, _workspace);
+    return;
+  }
+  _text.lines.push_back({.label = "Your yes gives it",
+                         .text = "Everything that the objects you made for this app may reach. Its code runs in them from now on, on every "
+                                 "device that runs them, and in those that are made later.",
+                         .isWarning = true});
+  // Those that could not be read stand last.
+  const auto readCount = static_cast<std::size_t>(std::ranges::count(_facts.objects, true, &PackageObject::isRead));
+  const std::size_t namedCount = std::min(readCount, APP_LINES_MAX);
+  const std::span<const PackageObject> read = std::span(_facts.objects).first(readCount);
+  for (const PackageObject& object : read.first(namedCount))
+  {
+    AddObject(_text, "It runs in", object.object, _workspace);
+    if (object.isTaskSensitive || object.mayRunOnNode)
+    {
+      AddWarning(_text, object.isTaskSensitive && object.mayRunOnNode ? "That task is sensitive, and a node may run this object."
+                        : object.isTaskSensitive                      ? "That task is sensitive."
+                                                                      : "A node may run this object.");
+    }
+  }
+  if (const auto more = read.subspan(namedCount); !more.empty())
+  {
+    const auto sensitiveCount = std::ranges::count(more, true, &PackageObject::isTaskSensitive);
+    const auto nodeCount = std::ranges::count(more, true, &PackageObject::mayRunOnNode);
+    _text.lines.push_back({.label = "And in",
+                           .text = Filled("{} more objects. In sensitive tasks: {}. A node may run: {}.",
+                                          {std::to_string(more.size()), std::to_string(sensitiveCount), std::to_string(nodeCount)}),
+                           .isWarning = sensitiveCount != 0 || nodeCount != 0});
+  }
+  if (readCount == 0)
+  {
+    _text.lines.push_back({.label = "It runs in", .text = "No object that this device knows of"});
+  }
+  if (readCount != _facts.objects.size())
+  {
+    AddWarning(_text, Filled("Of the objects in your tasks, {} can’t be read here now. It runs in those of them too that were made for it.",
+                             {std::to_string(_facts.objects.size() - readCount)}));
+  }
+}
+
+} // namespace
+
+std::optional<QuestionText> TextOfPackage(const PackageFacts& _facts, const ShownWorkspace& _workspace) noexcept
+{
+  QuestionText text;
+  text.title = !_facts.app          ? "Bring in an app?"
+               : _facts.isFromStore ? "Publish this version of an app once more?"
+                                    : "Bring in another version of an app?";
+  text.approveLabel = _facts.isFromStore ? "Publish it" : "Bring it in";
+  // First what a forger would rather not have you read.
+  if (!_facts.manifest.publisher)
+  {
+    AddWarning(text, "Nobody signed this, so nobody says who made it. With your yes it counts as your own.");
+  }
+  for (std::size_t index = 0; index < std::min(_facts.bearsMarkOf.size(), WARNING_COUNT_MAX); ++index)
+  {
+    const PackageApp& app = _facts.bearsMarkOf[index];
+    AddWarning(text, Filled("It bears the mark of an app that you have, and is not by that app’s maker: {}, {}",
+                            {QuotedStart(app.name), ShortWords(app.app)}));
+  }
+  if (_facts.bearsMarkOf.size() > WARNING_COUNT_MAX)
+  {
+    AddWarning(text, Filled("It bears the mark of {} more.", {std::to_string(_facts.bearsMarkOf.size() - WARNING_COUNT_MAX)}));
+  }
+
+  std::vector<Known> others;
+  others.reserve(_facts.knownApps.size());
+  for (const PackageAppNames& app : _facts.knownApps)
+  {
+    if (app.app != _facts.app)
+    {
+      others.push_back({.thing = app.app, .names = app.names});
+    }
+  }
+  AddThing(text, "App", {.thing = _facts.number, .names = {_facts.manifest.name}},
+           Filled("Version {} by its maker’s count. The number of {}:",
+                  {std::to_string(_facts.manifest.version), _facts.isFromStore ? "that version" : "the package, which HandIn printed too"}),
+           APPS, others);
+  AddPlaceOfVersion(text, _facts);
+  if (_facts.manifest.publisher)
+  {
+    AddPublisher(text, *_facts.manifest.publisher, _facts);
+  }
+  for (const PackageImport& import : _facts.imports)
+  {
+    auto words = ImportWords(import, _workspace);
+    if (!words)
+    {
+      return std::nullopt;
+    }
+    text.lines.push_back(
+      {.label = import.isNew ? "Asks for what it didn’t before" : "Asks for", .text = *std::move(words), .isWarning = import.isNew});
+  }
+  if (_facts.imports.empty())
+  {
+    text.lines.push_back({.label = "Asks for", .text = "Nothing"});
+  }
+  AddWhatItGets(text, _facts, _workspace);
+  text.lines.push_back(
+    {.label = "Security key", .text = "None was touched for this. Whoever uses this device can answer it as well as you."});
   return text;
 }
 

@@ -41,6 +41,10 @@ void LeaveToTheRanking(Edit& _edit, const Crypto::Hash256& _object) noexcept;
 /// has none of its own. False, with nothing added to the edit, when a weight is over its ceiling.
 [[nodiscard]] bool SetRankingWeights(Edit& _edit, std::optional<Encoding::EnergyState> _energyHere,
                                      const Encoding::RankingWeights& _weights) noexcept;
+/// Takes back the weights for every state that has none of its own, so that the scheduler's default counts again.
+void LeaveWeightsToTheDefault(Edit& _edit) noexcept;
+/// The weights that stand there for every state that has none of its own, each once: several where devices set them apart.
+[[nodiscard]] std::vector<Encoding::RankingWeights> WeightsWritten(const MergeDocument& _workspace) noexcept;
 /// Your weights for a device in this energy state. None where you set none or two devices set different ones apart, and
 /// the scheduler then takes its default.
 [[nodiscard]] std::optional<Encoding::RankingWeights> RankingWeightsFor(const MergeDocument& _workspace,

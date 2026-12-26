@@ -48,6 +48,20 @@ constexpr std::array HARDWARE_KINDS{Encoding::HardwareKind::Gpu};
   return value;
 }
 
+[[nodiscard]] std::optional<std::uint64_t> NumberIn(Merge::ValueView _value) noexcept
+{
+  if (_value.size() != sizeof(std::uint64_t))
+  {
+    return std::nullopt;
+  }
+  std::uint64_t number = 0;
+  for (std::size_t index = _value.size(); index != 0; --index)
+  {
+    number = (number << 8U) | _value[index - 1];
+  }
+  return number;
+}
+
 [[nodiscard]] bool Put(Edit& _edit, MachineEntry _entry, const Hash256& _machine, Merge::Value _value) noexcept
 {
   if (_machine == Hash256{})
@@ -73,16 +87,7 @@ constexpr std::array HARDWARE_KINDS{Encoding::HardwareKind::Gpu};
 [[nodiscard]] std::optional<std::uint64_t> AgreedNumber(const MergeDocument& _machines, const Merge::Value& _key) noexcept
 {
   const auto value = AgreedValue(_machines, _key);
-  if (!value || value->size() != sizeof(std::uint64_t))
-  {
-    return std::nullopt;
-  }
-  std::uint64_t number = 0;
-  for (std::size_t index = value->size(); index != 0; --index)
-  {
-    number = (number << 8U) | (*value)[index - 1];
-  }
-  return number;
+  return value ? NumberIn(*value) : std::nullopt;
 }
 
 } // namespace
@@ -152,6 +157,40 @@ Encoding::MachineMeasurements MeasurementsOf(const MergeDocument& _machines, con
     measured.energy = static_cast<Encoding::EnergyState>(energy->front());
   }
   return measured;
+}
+
+WrittenOfMachine WrittenOf(const MergeDocument& _machines, const Hash256& _machine) noexcept
+{
+  WrittenOfMachine written;
+  const auto add = [](auto& _values, auto&& _value)
+  {
+    if (!std::ranges::contains(_values, _value))
+    {
+      _values.push_back(std::forward<decltype(_value)>(_value));
+    }
+  };
+  for (const Merge::ValueView region : _machines.ValuesAt(KeyFor(MachineEntry::Region, _machine)))
+  {
+    if (Encoding::IsRegionName(region))
+    {
+      add(written.regions, Encoding::RegionName(region.begin(), region.end()));
+    }
+  }
+  for (const Merge::ValueView cost : _machines.ValuesAt(KeyFor(MachineEntry::Cost, _machine)))
+  {
+    if (const auto number = NumberIn(cost))
+    {
+      add(written.costsMicrocentsPerHour, *number);
+    }
+  }
+  for (const Merge::ValueView energy : _machines.ValuesAt(KeyFor(MachineEntry::Energy, _machine)))
+  {
+    if (energy.size() == 1 && Encoding::IsEnergyState(energy.front()))
+    {
+      add(written.energies, static_cast<Encoding::EnergyState>(energy.front()));
+    }
+  }
+  return written;
 }
 
 bool IsLatencyWorthWriting(std::optional<std::uint64_t> _writtenMicroseconds, std::uint64_t _measuredMicroseconds) noexcept

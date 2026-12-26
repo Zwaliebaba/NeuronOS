@@ -9,6 +9,9 @@
 #include "Encoding/KeyEvent.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerAddress.h"
+#include "Encoding/RuntimePlacementCalls.h"
+#include "Views/ShownPackage.h"
+#include "WorkspaceCore/Machines.h"
 
 #include <cstdint>
 #include <initializer_list>
@@ -68,6 +71,16 @@ struct ShownHosting
   bool operator==(const ShownHosting&) const = default;
 };
 
+/// Why the last call from this device to an object went where it did, or nowhere (ADR-094).
+struct ShownPlacement
+{
+  Encoding::HostsRanked ranked;
+  bool isDescriptionWhole = true; // else the description of your machines is there, and was not counted
+  bool areNeedsKnown = true;      // what its app needs of a machine
+
+  bool operator==(const ShownPlacement&) const = default;
+};
+
 struct ShownObject
 {
   Crypto::Hash256 object{};
@@ -76,6 +89,8 @@ struct ShownObject
   bool hasOnePlace = false;               // one device decides it, and it runs there alone
   std::optional<Crypto::Hash256> ownedBy; // another task, where this one only refers to it
   std::vector<ShownHosting> hostings;
+  std::vector<Crypto::Hash256> preferred; // the machine you chose for it, or several where devices chose apart
+  std::optional<ShownPlacement> placement;
   std::vector<ShownState> states;
 
   bool operator==(const ShownObject&) const = default;
@@ -91,6 +106,7 @@ struct ShownTask
   Crypto::Hash256 decidedBy{};
   std::vector<ShownObject> objects;
   std::vector<Crypto::Hash256> apps;
+  std::vector<ShownView> views; // of those that have one
   std::vector<ShownState> states;
 
   bool operator==(const ShownTask&) const = default;
@@ -105,6 +121,15 @@ struct ShownName
   bool operator==(const ShownName&) const = default;
 };
 
+/// What your devices say of one of your machines (ADR-095). None of it lets a machine run anything.
+struct ShownDescription
+{
+  WorkspaceCore::WrittenOfMachine written;          // by a person
+  std::optional<std::uint64_t> latencyMicroseconds; // measured from this device, there and back
+
+  bool operator==(const ShownDescription&) const = default;
+};
+
 struct ShownDevice
 {
   Crypto::Hash256 device{};
@@ -113,6 +138,7 @@ struct ShownDevice
   bool isThisDevice = false;
   bool isRemoved = false;
   bool isSuspended = false;
+  ShownDescription description;
   std::vector<ShownState> states;
 
   bool operator==(const ShownDevice&) const = default;
@@ -216,11 +242,11 @@ struct ShownMachine
 
 struct ShownWorkspace
 {
-  bool isLoaded = false;                   // all that this device has of it was read once
-  std::vector<Crypto::Hash256> appsToOpen; // those with a view that can be opened here
+  bool isLoaded = false; // all that this device has of it was read once
   std::vector<ShownTask> tasks;
   std::vector<ShownName> names; // in the order of their bytes
   std::vector<ShownDevice> devices;
+  std::vector<Encoding::RankingWeights> weights; // yours: none, or several where devices set them apart
   std::vector<Crypto::Hash256> rootKeys;
   std::vector<ShownState> identityStates;
   std::vector<ShownState> states;    // of the workspace itself
@@ -230,6 +256,10 @@ struct ShownWorkspace
   std::optional<Encoding::RecoveryKeyState> recoveryKey; // at a home device (ADR-136)
   std::optional<ShownPairing> pairing;
   std::optional<ShownMachine> machine; // then there is nothing else
+  ShownPackage package;                // an app that somebody brings in here (ADR-142)
+  std::string packageTrouble;          // why publishing it did not work the last time, in words
+  std::vector<ShownApp> apps;          // those whose versions could be read here
+  std::vector<KnownInterface> interfaces;
 
   bool operator==(const ShownWorkspace&) const = default;
 };
@@ -241,7 +271,21 @@ void AddHosting(ShownObject& _outObject, const ShownHosting& _hosting) noexcept;
 [[nodiscard]] std::size_t RootKeysWithoutLock(const ShownWorkspace& _workspace) noexcept;
 [[nodiscard]] const ShownDevice* FindDevice(const ShownWorkspace& _workspace, const Crypto::Hash256& _device) noexcept;
 
+[[nodiscard]] const ShownApp* FindApp(const ShownWorkspace& _workspace, const Crypto::Hash256& _app) noexcept;
+/// Whether an app may be brought in or published at this device: one that keeps all your work and that you sit at.
+/// The view of an app in a task, where it has one there.
+[[nodiscard]] const ShownView* FindView(const ShownTask& _task, const Crypto::Hash256& _app) noexcept;
+/// Whether there is everything that it asks for.
+[[nodiscard]] bool CanBeOpened(const ShownView& _view) noexcept;
+[[nodiscard]] bool MayPublishHere(const ShownWorkspace& _workspace) noexcept;
+
 // ── In words ──
+
+/// What an app gets with an import that leads out of it. Nothing where it is of an interface of NeuronCore's that this
+/// build has no words for.
+[[nodiscard]] std::optional<std::string> ImportWords(const PackageImport& _import, const ShownWorkspace& _workspace) noexcept;
+/// Why there is no package here, and nothing where there is no reason to say.
+[[nodiscard]] std::string_view PackageEndWords(PackageEnd _end) noexcept;
 
 /// The pattern, with the parts where it has {}, in order. What is in a part is only text.
 [[nodiscard]] std::string Filled(std::string_view _pattern, std::initializer_list<std::string_view> _parts) noexcept;
@@ -254,6 +298,8 @@ void AddHosting(ShownObject& _outObject, const ShownHosting& _hosting) noexcept;
 
 /// The names that lead to it, each in quotes, or nothing.
 [[nodiscard]] std::string NamesOf(const ShownWorkspace& _workspace, const Crypto::Hash256& _target) noexcept;
+/// What counts of what is known of a machine, on one line. Empty for nothing.
+[[nodiscard]] std::string DescriptionWords(const ShownDescription& _description) noexcept;
 /// Its name, or what kind of thing it is with its short words.
 [[nodiscard]] std::string DeviceWords(const ShownWorkspace& _workspace, const Crypto::Hash256& _device) noexcept;
 [[nodiscard]] std::string ObjectWords(const ShownWorkspace& _workspace, const ShownObject& _object) noexcept;

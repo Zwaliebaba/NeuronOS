@@ -307,7 +307,7 @@ public:
     World& world = started.world;
     std::vector<std::vector<std::uint8_t>> files = EveryComponent();
     files.push_back({VIEW_COMPONENT});
-    world.Publish(MakeApp(files, 2));
+    const Crypto::Hash256 version = world.Publish(MakeApp(files, 2));
     world.callerApp = [](std::uint32_t, std::uint32_t, std::span<const std::uint8_t>, const std::vector<AppReply>& _replies)
     {
       return !_replies.empty() ? Status(0)
@@ -318,28 +318,44 @@ public:
                                                  .attempt = PCode::CallAttempt::First}};
     };
     world.StartCaller(); // which is in no task
-    auto programs = Encoding::ReadStartedPrograms(world.kept[Encoding::STARTED_PROGRAMS_NAME]);
-    Assert::IsTrue(programs.has_value() && programs->programs.size() == 1);
-    if (!programs)
-    {
-      return;
-    }
-    Encoding::StartedProgram view = programs->programs[0];
-    view.component = ComponentName(VIEW_COMPONENT);
-    view.imports = {Encoding::ViewImport{}, view.imports[1]};
-    programs->programs.push_back(std::move(view));
-    world.kept[Encoding::STARTED_PROGRAMS_NAME] = Encoding::WriteStartedPrograms(*programs).value_or(std::vector<std::uint8_t>{});
 
     Rig rig(world);
     rig.Run(10 * ONE_SECOND);
     Assert::AreEqual(std::size_t{1}, world.localSendTasks.size(), L"a view was started before anybody opened it");
     Assert::IsFalse(world.localSendTasks[0].has_value(), L"a program that is in no task named one");
-    rig.OpenView(APP, NameOf(30, 1));
+    rig.OpenView(APP, NameOf(30, 1), version);
     rig.PassQuietly(10 * ONE_SECOND); // each opening is a run of its own by its time
-    rig.OpenView(APP, NameOf(30, 2));
+    rig.OpenView(APP, NameOf(30, 2), version);
     rig.Run(10 * ONE_SECOND);
     Assert::AreEqual(std::size_t{3}, world.localSendTasks.size());
     Assert::IsTrue(world.localSendTasks[1] == std::optional(NameOf(30, 1)) && world.localSendTasks[2] == std::optional(NameOf(30, 2)));
+  }
+
+  /// Any home device can publish a version of an app, also one that was taken over. The page shows no such version, so what
+  /// is opened is always one that it did show.
+  TEST_METHOD(OnlyTheVersionThatThePageShowedIsOpened)
+  {
+    Started started(true);
+    World& world = started.world;
+    std::vector<std::vector<std::uint8_t>> files = EveryComponent();
+    files.push_back({VIEW_COMPONENT});
+    const Crypto::Hash256 shown = world.Publish(MakeApp(files, 2));
+    AppToPublish forged = MakeApp(files, 3);
+    forged.manifest.mark = NameOf(77, 1);
+    const Crypto::Hash256 later = world.Publish(forged);
+    world.callerApp = [](std::uint32_t, std::uint32_t, std::span<const std::uint8_t>, const std::vector<AppReply>&) { return Status(0); };
+    Rig rig(world);
+    rig.Run(10 * ONE_SECOND);
+    const std::size_t before = world.started.size();
+    for (const Crypto::Hash256& version : {shown, Crypto::Hash256{}})
+    {
+      rig.OpenView(APP, NameOf(30, 1), version);
+      rig.Run(10 * ONE_SECOND);
+      Assert::AreEqual(before, world.started.size(), L"another version than the one that was shown ran as the view of the app");
+    }
+    rig.OpenView(APP, NameOf(30, 1), later);
+    rig.Run(10 * ONE_SECOND);
+    Assert::AreEqual(before + 1, world.started.size(), L"this one was asked for by its name");
   }
 
   TEST_METHOD(TwoInstallationsDoNotShareAProgramsIntent)

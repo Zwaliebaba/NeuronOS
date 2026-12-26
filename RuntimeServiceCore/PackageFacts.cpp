@@ -40,6 +40,23 @@ constexpr std::size_t KNOWN_PUBLISHERS_MAX = 256;
                                                .version = newest->manifest.version};
 }
 
+void AddNames(const SurveyedApps& _apps, Views::PackageFacts& _outFacts) noexcept
+{
+  _outFacts.knownApps.reserve(_apps.apps.size());
+  for (const SurveyedApp& app : _apps.apps)
+  {
+    Views::PackageAppNames known{.app = app.app, .names = {}};
+    for (const SurveyedVersion& version : app.versions)
+    {
+      if (!std::ranges::contains(known.names, version.manifest.name))
+      {
+        known.names.push_back(version.manifest.name);
+      }
+    }
+    _outFacts.knownApps.push_back(std::move(known));
+  }
+}
+
 void AddPublishers(const SurveyedApps& _apps, Views::PackageFacts& _outFacts) noexcept
 {
   std::vector<Encoding::AppPublisher>& known = _outFacts.knownPublishers;
@@ -48,9 +65,9 @@ void AddPublishers(const SurveyedApps& _apps, Views::PackageFacts& _outFacts) no
     for (const SurveyedVersion& version : app.versions)
     {
       const std::optional<Encoding::AppPublisher>& publisher = version.manifest.publisher;
-      if (!publisher)
+      if (!publisher || app.origin != OriginOf(version.manifest))
       {
-        continue;
+        continue; // a device that was taken over can write a version of any app, by whomever it likes
       }
       _outFacts.isPublisherKnown =
         _outFacts.isPublisherKnown || (_outFacts.manifest.publisher && _outFacts.manifest.publisher->keys == publisher->keys);
@@ -123,6 +140,7 @@ std::expected<Views::PackageFacts, PackageEnd> FactsOf(const AppPackage::Package
   facts.isFromStore = _wish.storedIn.has_value();
   facts.unreadAppCount = _apps.unreadCount;
   AddPublishers(_apps, facts);
+  AddNames(_apps, facts);
 
   // Anybody can copy a mark, so one is a version of an app only by the hand that made the app.
   const AppOrigin origin = OriginOf(facts.manifest);
@@ -179,8 +197,9 @@ std::expected<Views::PackageFacts, PackageEnd> FactsOf(const AppPackage::Package
     }
     facts.objects = _objectsOf(app->app);
     // First those that matter most.
-    std::ranges::sort(facts.objects, {}, [](const Views::PackageObject& _object)
-                      { return std::tuple(!_object.isTaskSensitive, !_object.mayRunOnNode, _object.task, _object.object); });
+    std::ranges::sort(
+      facts.objects, {}, [](const Views::PackageObject& _object)
+      { return std::tuple(!_object.isRead, !_object.isTaskSensitive, !_object.mayRunOnNode, _object.task, _object.object); });
   }
   for (const auto& [hash, shape] : ImportsOutOf(facts.manifest))
   {
