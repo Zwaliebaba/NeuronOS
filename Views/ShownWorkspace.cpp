@@ -177,7 +177,13 @@ std::string StateWords(const ShownWorkspace& _workspace, const ShownState& _stat
   case StateKind::NotConfirmed:
     return withDevice("Not confirmed", "by");
   case StateKind::WaitingForApproval:
-    return "Waiting for your approval";
+    // It stopped when a root key was replaced. A task alone is one that this key had marked not sensitive.
+    if (_state.device != Crypto::Hash256{})
+    {
+      return Filled("Stopped on {}: waiting for your approval", {DeviceWords(_workspace, _state.device)});
+    }
+    return _state.count == 0 ? std::string("Sensitive again: waiting for your approval")
+                             : withCount("Nothing is spent, waiting for your approval", "amount", "amounts");
   case StateKind::NotAvailableOffline:
     return "Not available offline";
   case StateKind::ReadyOffline:

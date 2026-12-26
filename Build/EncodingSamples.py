@@ -295,6 +295,8 @@ def task_records():
     ("DelegateToAgent", "TaskRequest", VERSION + u8(7) + name(0x98) + agent_scope()),
     ("StopAgent", "TaskRequest", VERSION + u8(8) + name(0x98)),
     ("WriteTrail", "TaskRequest", VERSION + u8(9)),
+    ("AskWhatRestsOnAKey", "TaskRequest", VERSION + u8(10) + optional(root_key)),
+    ("AskWhatRestsOnNone", "TaskRequest", VERSION + u8(10) + u8(0)),
     ("ApprovalDrafted", "TaskAnswer", VERSION + u8(1) + sized(b"\x01\x02\x03")),
     ("ApprovalGiven", "TaskAnswer", VERSION + u8(2) + name(0x95)),
     ("ObjectHosted", "TaskAnswer", VERSION + u8(3) + name(0x97)),
@@ -307,6 +309,10 @@ def task_records():
     ("AgentDelegated", "TaskAnswer", VERSION + u8(7) + name(0x97)),
     ("AgentStopped", "TaskAnswer", VERSION + u8(8)),
     ("TrailWritten", "TaskAnswer", VERSION + u8(9)),
+    ("WhatRestsOn", "TaskAnswer", VERSION + u8(10)
+     + listed([name(0x95) + name(0x93) + u8(1) + allow_hosting(), name(0x96) + name(0x98) + u8(2),
+               name(0x97) + name(0x98) + u8(3) + allow_spending()]) + u32(5)
+     + listed([name(0x97) + name(0x93) + name(0x91) + name(0x92) + optional(name(0x95)) + u64(START + HOUR)]) + u32(1)),
   ]
 
 

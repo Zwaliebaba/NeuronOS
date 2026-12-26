@@ -90,6 +90,148 @@ public:
     Assert::IsTrue(ask({office.house.otherTask}).tasks.at(0).isSensitive);
   }
 
+  TEST_METHOD(WhatRestsOnARootKeyIsToldBeforeAndAfterItIsReplaced)
+  {
+    Office office;
+    const Hash256& object = office.house.stranger;
+    const Hash256& task = office.house.otherTask;
+    const auto restsOn = [&office](std::optional<Hash256> _key)
+    {
+      auto resting = office.Done<Encoding::WhatRestsOn>(Encoding::AskWhatRestsOn{.rootKey = _key});
+      // The household's first key marked its other task from the start.
+      const auto isOfTheHouse = [&office](const auto& _one) { return _one.task == office.house.task; };
+      resting.approvalCount -= static_cast<std::uint32_t>(std::erase_if(resting.approvals, isOfTheHouse));
+      resting.hostingCount -= static_cast<std::uint32_t>(std::erase_if(resting.hostings, isOfTheHouse));
+      return resting;
+    };
+    const Hash256 one = TestKey(1).Name();
+    const Hash256 two = TestKey(2).Name();
+    Assert::IsTrue(restsOn(one) == Encoding::WhatRestsOn{});
+
+    const AllowHosting allowed = office.ForThe(EDGE, {object});
+    const Hash256 hosting = office.Approve(allowed, 1);
+    const Hash256 decision = office.Done<Encoding::ObjectHosted>(office.Hosting(object)).decision;
+    Encoding::AllowSpending spending{.who = {.kind = Encoding::PrincipalKind::Device, .name = office.house.devices[CENTER].name},
+                                     .kind = 4,
+                                     .destination = Filled(9),
+                                     .costMicrocentsMax = 100,
+                                     .expiresAtNanoseconds = WALL_START + 5 * DAY};
+    const Hash256 paying = office.Approve(spending, 1);
+    spending.costMicrocentsMax = 7;
+    const Hash256 other = office.Approve(spending, 2);
+    // Each amount ends with its own key, also where the other key approved one beside it.
+    Encoding::WhatRestsOn resting = restsOn(one);
+    std::vector<Hash256> names{hosting, paying};
+    std::ranges::sort(names);
+    Assert::IsTrue(resting.approvalCount == 2 && resting.approvals.at(0).approval == names[0] &&
+                   resting.approvals.at(1).approval == names[1]);
+    Assert::IsTrue(resting.hostingCount == 1 && resting.hostings.at(0).decision == decision && resting.hostings.at(0).approval == hosting);
+    resting = restsOn(two);
+    Assert::IsTrue(resting.approvalCount == 1 && resting.approvals.at(0).approval == other && resting.hostingCount == 0);
+    Assert::IsTrue(restsOn(std::nullopt) == Encoding::WhatRestsOn{}, L"both keys count, so nothing waits");
+    Assert::IsTrue(restsOn(TestKey(5).Name()) == Encoding::WhatRestsOn{}, L"that is no root key");
+
+    // The other key allows the same: then the approval doesn't stop anything. The decision that goes by it still does.
+    const Hash256 same = office.Approve(allowed, 2);
+    resting = restsOn(one);
+    Assert::IsTrue(resting.approvalCount == 1 && resting.approvals.at(0).approval == paying && resting.hostingCount == 1);
+    // What you took back yourself is no loss.
+    static_cast<void>(office.Done<Encoding::HostingStopped>(office.Stopping(object)));
+    resting = restsOn(one);
+    Assert::IsTrue(resting.approvalCount == 1 && resting.hostingCount == 0);
+    Assert::IsFalse(std::ranges::contains(restsOn(two).approvals, same, &Encoding::RestingApproval::approval));
+
+    const Hash256 marked = office.Approve(MarkNotSensitive{}, 1);
+    static_cast<void>(office.Done<Encoding::ObjectHosted>({Encoding::HostObject{.object = object,
+                                                                                .host = office.house.devices[EDGE].name,
+                                                                                .issuedAtNanoseconds = WALL_START + 1,
+                                                                                .expiresAtNanoseconds = WALL_START + 30 * DAY}}));
+    const Encoding::WhatRestsOn before = restsOn(one);
+    Assert::IsTrue(before.approvalCount == 2 && std::ranges::contains(before.approvals, marked, &Encoding::RestingApproval::approval));
+    Assert::AreEqual(1u, before.hostingCount);
+    const auto known = [&] { return office.Done<Encoding::TasksKnown>(Encoding::AskTasks{.tasks = {task}}); };
+    const std::vector<Encoding::KnownHosting> hostedBefore = known().hostings;
+    Assert::IsFalse(known().tasks.at(0).isSensitive);
+
+    // The first key is replaced. The same list now waits for another approval, but for the money, of which some may be spent.
+    office.talk.heard = {
+      office.house.RootEvent(Encoding::ReplaceRootKey{.removedKey = office.house.rootKeys[0].Name(), .addedKey = TestKey(6).Group()}, 1)};
+    office.Restart();
+    const Encoding::WhatRestsOn after = restsOn(std::nullopt);
+    Assert::IsTrue(after.approvalCount == 1 &&
+                   after.approvals.at(0) == Encoding::RestingApproval{.approval = marked, .task = task, .body = MarkNotSensitive{}});
+    Assert::IsTrue(after.hostings == before.hostings);
+    // And what the list said is what really stopped, no less and no more.
+    std::vector<Encoding::KnownHosting> stopped = hostedBefore;
+    std::erase_if(stopped, [still = known().hostings](const Encoding::KnownHosting& _one)
+                  { return std::ranges::contains(still, _one.decision, &Encoding::KnownHosting::decision); });
+    Assert::IsTrue(stopped == before.hostings && known().tasks.at(0).isSensitive);
+    // The other key gives it again.
+    static_cast<void>(office.Approve(MarkNotSensitive{}, 2));
+    Assert::AreEqual(0u, restsOn(std::nullopt).approvalCount);
+    Assert::AreEqual(1u, restsOn(std::nullopt).hostingCount, L"nobody let the node run it anew");
+  }
+
+  /// The other key lets the node host for a day only, and the replaced one for much longer: that stops, a day from now.
+  TEST_METHOD(AnApprovalThatEndsSoonerHidesNothingThatStops)
+  {
+    Office office;
+    AllowHosting allowed = office.ForThe(EDGE, {office.house.stranger});
+    const Hash256 lasting = office.Approve(allowed, 1);
+    allowed.expiresAtNanoseconds = WALL_START + 1 * DAY;
+    static_cast<void>(office.Approve(allowed, 2));
+    const auto resting = office.Done<Encoding::WhatRestsOn>(Encoding::AskWhatRestsOn{.rootKey = TestKey(1).Name()});
+    Assert::IsTrue(std::ranges::contains(resting.approvals, lasting, &Encoding::RestingApproval::approval),
+                   L"what stops with the key is not on the list");
+  }
+
+  /// What the screen asks for where the key is in hand: each thing approved by the other one first, for longer.
+  TEST_METHOD(WhatTheOtherKeyApprovedFirstGoesOnWithoutAStop)
+  {
+    Office office;
+    const Hash256& object = office.house.stranger;
+    // One way: the task is not sensitive, and what the node runs rests on that.
+    static_cast<void>(office.Approve(MarkNotSensitive{}, 1));
+    const Hash256 old = office.Done<Encoding::ObjectHosted>(office.Hosting(object, EDGE, 60)).decision;
+    Assert::IsFalse(office.machine.RunUntil([] { return false; }, SECOND)); // the second is given later, by the clock
+    static_cast<void>(office.Approve(MarkNotSensitive{}, 2));
+    Encoding::HostObject again = office.Hosting(object, EDGE, 61);
+    again.issuedAtNanoseconds += 1;
+    const Hash256 decision = office.Done<Encoding::ObjectHosted>(again).decision;
+    Assert::IsTrue(decision != old);
+    const auto isOfTheTask = [&office](const auto& _one) { return _one.task == office.house.otherTask; };
+    const auto resting = office.Done<Encoding::WhatRestsOn>(Encoding::AskWhatRestsOn{.rootKey = TestKey(1).Name()});
+    Assert::IsTrue(std::ranges::none_of(resting.approvals, isOfTheTask) && resting.hostingCount == 0);
+
+    office.talk.heard = {
+      office.house.RootEvent(Encoding::ReplaceRootKey{.removedKey = office.house.rootKeys[0].Name(), .addedKey = TestKey(6).Group()}, 1)};
+    office.Restart();
+    const auto known = office.Done<Encoding::TasksKnown>(Encoding::AskTasks{.tasks = {office.house.otherTask}});
+    Assert::IsFalse(known.tasks.at(0).isSensitive);
+    Assert::IsTrue(known.hostings.size() == 1 && known.hostings.at(0).decision == decision && known.hostings.at(0).object == object);
+    const auto waiting = office.Done<Encoding::WhatRestsOn>(Encoding::AskWhatRestsOn{});
+    Assert::IsTrue(std::ranges::none_of(waiting.approvals, isOfTheTask) && waiting.hostingCount == 0);
+  }
+
+  /// The approval is here and its task isn't yet. It may count, so nobody is told that nothing stops.
+  TEST_METHOD(WhatCannotBeJudgedIsCountedAndNotNamed)
+  {
+    Office office;
+    static_cast<void>(office.Approve(office.ForThe(EDGE, {office.house.stranger}), 1));
+    static_cast<void>(office.Done<Encoding::ObjectHosted>(office.Hosting(office.house.stranger)));
+    static_cast<void>(office.Approve(MarkNotSensitive{}, 1));
+    const Encoding::AskWhatRestsOn ask{.rootKey = TestKey(1).Name()};
+    const auto known = office.Done<Encoding::WhatRestsOn>(ask);
+    // The household's first key marked its other task from the start, which makes three.
+    Assert::IsTrue(known.approvals.size() == 3 && known.approvalCount == 3 && known.hostings.size() == 1 && known.hostingCount == 1);
+    office.Store().creations.erase(office.house.otherTask);
+    office.Restart();
+    const auto resting = office.Done<Encoding::WhatRestsOn>(ask);
+    Assert::IsTrue(resting.approvals.size() == 1 && resting.approvals.at(0).task == office.house.task && resting.hostings.empty());
+    Assert::AreEqual(3u, resting.approvalCount);
+    Assert::AreEqual(1u, resting.hostingCount);
+  }
+
   TEST_METHOD(NoClickReplacesARootKey)
   {
     Office office;

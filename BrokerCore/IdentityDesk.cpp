@@ -371,11 +371,16 @@ void IdentityDesk::Prepare(const Encoding::AskPrepare& _asked, OnAnswer&& _onAns
     // A new root key is one that this broker made on a security key, or a fixture's. Another one's public half looks no
     // different on a page, and whoever holds it would be this identity.
     const bool isMadeHere = m_parts.securityKeys != nullptr && m_parts.securityKeys->IsMadeHere(replaced->addedKey);
-    // One whose signatures the log doesn't accept would sign key events, and then no approval and no permit for a backup.
-    if (!MayBecomeRootKey(Encoding::NameOf(replaced->addedKey).value_or(Crypto::Hash256{}), {}, isMadeHere, identity.hasFixtureKeys) ||
-        !identity.log.AreAlgorithmsAccepted(replaced->addedKey))
+    if (!MayBecomeRootKey(Encoding::NameOf(replaced->addedKey).value_or(Crypto::Hash256{}), {}, isMadeHere, identity.hasFixtureKeys))
     {
       _onAnswer(BadValue());
+      return;
+    }
+    // One whose signatures the log doesn't accept would sign key events, and then nothing it approves would count, nor
+    // would a storage node take its permit (ADR-079). The answer says so, so that the page can.
+    if (!identity.log.AreAlgorithmsAccepted(replaced->addedKey))
+    {
+      _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::AlgorithmsLockOut)));
       return;
     }
     PrepareWith(_asked.rootKey, Encoding::KeyEventBody{*replaced}, _onAnswer);
