@@ -517,6 +517,61 @@ public:
     Assert::IsTrue(held != nullptr && *held == SignaturesOver(name), L"a forged signature took the place of the one that was checked");
   }
 
+  // The same of a chain that is shown again: a signature that is held over its last link stays.
+  TEST_METHOD(ReviewAChainShownAgainDoesNotReplaceASignatureThatIsHeld)
+  {
+    SyncWorld world(64, 3);
+    world.Cut(0, 1);
+    world.Cut(0, 2);
+    world.Cut(1, 2);
+    world.StartAll();
+    static_cast<void>(world.MustCreate(1));
+    Author& author = world.AuthorOf(1);
+    const Encoding::ChainPlace place{.number = author.Last().number + 1, .previous = author.Last().hash};
+    const Bytes event = Written(Encoding::WriteKeyEvent(
+      {.restsOn = {},
+       .hadSeen = {},
+       .body = Encoding::SuspendDevice{
+         .signer = {.device = author.Device(), .certificate = Name(0x12)}, .place = place, .device = world.NodeAt(2).device, .cut = {}}}));
+    const Hash256 link = Encoding::LinkOf(author.Device(), place, Encoding::LinkKind::KeyEvent, KeyEventName(event));
+    SyncWorld::Require(1, world.Ask(1, Encoding::BrokerToStore{Encoding::CommitEntries{
+                                         {Encoding::CommitKeyEvent{event}, Encoding::CommitSignatures{SignaturesOver(link)}}}}));
+    // What the chain was shown to be signed before counts, whatever is shown now, so that the store is tested alone.
+    std::uint64_t known = 0;
+    world.NodeAt(0).signedUpTo = [&known](const Encoding::TakeChain& _shown, std::uint64_t _honest)
+    {
+      known = std::max(known, _honest);
+      return std::min<std::uint64_t>(known, _shown.stretch.start.number + _shown.stretch.items.size());
+    };
+    bool wasHeldBack = false;
+    world.NodeAt(0).rewriteAnswer = [&wasHeldBack, link](const Bytes&, Bytes _answer)
+    {
+      auto answer = Sync::ReadSyncAnswer(_answer);
+      if (auto* changes = answer ? std::get_if<Sync::ChangesFetched>(&*answer) : nullptr; changes != nullptr && !wasHeldBack)
+      {
+        wasHeldBack = true;
+        changes->changes.clear();
+        return Sync::WriteSyncAnswer(*answer).value_or(_answer);
+      }
+      if (auto* compared = answer ? std::get_if<Sync::ChainsCompared>(&*answer) : nullptr; compared != nullptr && wasHeldBack)
+      {
+        for (Sync::Stretch& stretch : compared->stretches)
+        {
+          stretch.signatures = stretch.signatures == SignaturesOver(link) ? ForgedSignaturesOver(link) : stretch.signatures;
+        }
+        return Sync::WriteSyncAnswer(*answer).value_or(_answer);
+      }
+      return _answer;
+    };
+    world.Cut(0, 1, false);
+    world.RunFor(10 * MINUTE);
+    const auto index = world.Index(0);
+    Assert::IsTrue(wasHeldBack && index->HoldsRecord(KeyEventName(event)), L"the suspension did not come");
+    const auto* held = index->FindSignatures(link);
+    Assert::IsTrue(held != nullptr && *held == SignaturesOver(link),
+                   L"a forged signature of a chain took the place of the one the suspension was taken with");
+  }
+
   TEST_METHOD(ALaterStatementReplacesTheOneBeforeIt)
   {
     // A device whose store was set back to an older state says less than it said before, and is taken at its word.

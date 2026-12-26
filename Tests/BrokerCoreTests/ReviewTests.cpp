@@ -766,6 +766,43 @@ public:
     Assert::IsTrue(verdictOn(resigned(house.released, certificate.signatures)) != RecordVerdict::Taken,
                    L"an approval was taken under a signature that does not hold");
   }
+
+  // The same of a chain that is known: it is said to be signed as far as the signature shown holds.
+  TEST_METHOD(ReviewAChainThatIsKnownIsVouchedForOnlyAsItIsSigned)
+  {
+    Household house;
+    Seat seat(house, CENTER);
+    Assert::IsTrue(seat.Starts());
+    const Encoding::SignedRecord suspension = house.Suspension(LAPTOP, EDGE, house.chains[EDGE].end);
+    AreEqual(RecordVerdict::Taken, seat.Offer(suspension));
+    Assert::IsTrue(seat.Known(EDGE).isSuspended);
+    house.Extend(LAPTOP, NameOfEvent(suspension), Encoding::LinkKind::KeyEvent);
+    const Household::Chain chain = house.chains[LAPTOP];
+    const auto show = [&seat, &house, &chain](const Bytes& _signatures)
+    {
+      return ResultOf<Encoding::ChainTaken>(seat.machine.AskAsStore(0, Encoding::TakeChain{.device = house.devices[LAPTOP].name,
+                                                                                           .stretch = {.start = {}, .items = chain.items},
+                                                                                           .signatures = {_signatures}}))
+        .signedUpTo;
+    };
+    Assert::AreEqual(chain.end.number, show(chain.signatures));
+    auto forged = *Encoding::ReadSignatureRecord(house.devices[LAPTOP].certificate.signatures);
+    forged.subject = chain.end.hash;
+    const Bytes bad = *Encoding::WriteSignatureRecord(forged);
+    const std::uint64_t vouched = show(bad);
+    Household::Chain kept = chain;
+    if (vouched == chain.end.number)
+    {
+      kept.signatures = bad;
+      std::ranges::find(seat.Store().events, suspension.record, &Encoding::SignedRecord::record)->signatures = bad;
+    }
+    seat.Store().chains[house.devices[LAPTOP].name] = kept;
+    Seat again(house, CENTER);
+    again.Store() = seat.Store();
+    Assert::IsTrue(again.Starts(), L"the broker does not start any more");
+    Assert::IsTrue(again.Known(EDGE).isSuspended, L"nobody lifted the suspension");
+    Assert::IsTrue(vouched < chain.end.number, L"a chain was vouched for under a signature that does not hold");
+  }
 };
 
 } // namespace Neuron::BrokerCoreTests
