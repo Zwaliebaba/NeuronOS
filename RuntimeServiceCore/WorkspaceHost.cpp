@@ -2718,6 +2718,11 @@ void WorkspaceHost::TakeInput(const Encoding::TakeInput& _taken) noexcept
     }
     return;
   }
+  const auto* key = std::get_if<Encoding::KeyPressed>(&_taken.input);
+  if (!std::holds_alternative<Encoding::PressesLost>(_taken.input) && (key == nullptr || !key->isRepeated))
+  {
+    m_lock.OnInput(); // somebody is here, whether the workspace, an app or a question takes it
+  }
   if (!m_question)
   {
     if (_taken.picture < m_inputSince && !std::holds_alternative<Encoding::PressesLost>(_taken.input))
@@ -2729,10 +2734,6 @@ void WorkspaceHost::TakeInput(const Encoding::TakeInput& _taken) noexcept
       return;
     }
     m_isDirty = m_view.Take(_taken.input, m_shown) || m_isDirty;
-    if (!std::holds_alternative<Encoding::PressesLost>(_taken.input))
-    {
-      m_lock.OnInput(); // somebody is here
-    }
     if (const auto wish = m_view.TakeWish())
     {
       CarryOut(*wish);

@@ -412,6 +412,61 @@ public:
     Assert::IsTrue(scene.machine.HasSaid("nobody was at it"));
   }
 
+  // Attack on 97d484e. The monotonic clock goes on while a machine sleeps (QueryInterruptTimePrecise), and no process
+  // gets a turn meanwhile. What wakes it is also what the runtime takes for a person.
+  class Sleeper final : public Platform::Program
+  {
+  public:
+    Sleeper(Platform::Port& _port, const std::uint64_t& _untilNanoseconds)
+      : m_port(_port),
+        m_broker(_port),
+        m_untilNanoseconds(_untilNanoseconds)
+    {
+    }
+    [[nodiscard]] Platform::NextTurn Start() noexcept override
+    {
+      return m_broker.Start();
+    }
+    [[nodiscard]] Platform::NextTurn OnEvent(const Platform::Event& _event) noexcept override
+    {
+      if (std::holds_alternative<Platform::TimedOut>(_event) && m_port.MonotonicNanoseconds() < m_untilNanoseconds)
+      {
+        return {.deadlineNanoseconds = m_untilNanoseconds + 10 * SECOND}; // asleep: nothing runs, and time goes on
+      }
+      return m_broker.OnEvent(_event);
+    }
+
+  private:
+    Platform::Port& m_port;
+    BrokerCore::Broker m_broker;
+    const std::uint64_t& m_untilNanoseconds;
+  };
+
+  TEST_METHOD(ADeviceThatSleptLongerThanAQuarterOfAnHourLocksWhateverWakesIt)
+  {
+    const Household house;
+    std::uint64_t asleepUntil = 0;
+    Machine machine(house, {EDGE}, false, 1,
+                    [&asleepUntil](Platform::Port& _port) { return std::make_unique<Sleeper>(_port, asleepUntil); });
+    PutUnderLock(machine.At(0).store, SecretOfTheTest());
+    machine.Start();
+    Assert::IsTrue(machine.RunUntil([&machine] { return machine.HasSaid("this machine is locked"); }));
+    const auto lock = machine.Ask(0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest(
+                                       {.desk = Encoding::OwnerDesk::Lock, .body = *Encoding::WriteLockRequest(Unlocking())})});
+    Assert::IsTrue(lock.outcome == Outcome::Done);
+    Assert::IsTrue(machine.Ask(0, Encoding::TellSeat{.seat = Encoding::SeatState::Taken}).outcome == Outcome::Done);
+    machine.Wait(Machine::MINUTE);
+
+    // The lid is closed for eight hours, and then somebody touches the pointer.
+    asleepUntil = UINT64_MAX / 2;
+    machine.Wait(8 * HOUR);
+    machine.At(0).runtimeAsked.emplace_back(
+      RuntimeAsked{.request = Encoding::TellSeat{.seat = Encoding::SeatState::Taken}, .timeLeftNanoseconds = 20 * SECOND});
+    Assert::IsTrue(machine.RunUntil([&machine] { return machine.At(0).exitStatus.has_value(); }),
+                   L"a device that nobody was at for eight hours stayed open for whoever woke it");
+    Assert::AreEqual(BrokerCore::EXIT_LOCKED, Held(machine.At(0).exitStatus));
+  }
+
   TEST_METHOD(ADeviceWhoseLockOpensByItselfHasNothingToLockWith)
   {
     // A node, a cache device that nobody sits at, and in this stage every device the product makes. It would only start

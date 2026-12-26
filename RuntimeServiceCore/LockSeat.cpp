@@ -164,7 +164,8 @@ void LockSeat::LockNow() noexcept
                   {
                     if (!_isKept)
                     {
-                      m_host.say("No answer came. This device is not locked.", true);
+                      // The broker may have ended before its answer was sent, so nothing is said of the lock itself.
+                      m_host.say("No answer came. If this device does not lock, try again.", true);
                     }
                     else if (!*_isKept)
                     {

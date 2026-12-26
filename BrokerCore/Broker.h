@@ -65,6 +65,8 @@ inline constexpr std::uint32_t EXIT_LOCKED = Encoding::STATUS_DEVICE_LOCKS;
 /// How long a device that a person unlocked stays so while the runtime does not say that somebody is at it (ADR-144,
 /// "Two layers"). It is kept here, by what holds the keys, so that a screen or a runtime that hangs keeps no device open.
 inline constexpr std::uint64_t SEAT_IDLE_NANOSECONDS = 900 * NANOSECONDS_PER_SECOND;
+/// The longest that the broker of such a device waits before it looks at that time again.
+inline constexpr std::uint64_t SEAT_LOOK_NANOSECONDS = 5 * NANOSECONDS_PER_SECOND;
 
 class Broker final : public Platform::Program
 {

@@ -838,6 +838,14 @@ void Broker::AnswerOwner(Ipc::IncomingCallId _call, const Encoding::OwnerAnswer&
 
 Platform::NextTurn Broker::EndTurn() noexcept
 {
+  if (m_wasUnlocked && m_port.MonotonicNanoseconds() >= m_lockAtNanoseconds)
+  {
+    // Nobody was at it, or what would say so hangs. Either way it is not left open (ADR-144). Looked at before any call
+    // is taken: the clock goes on while the machine sleeps and the wait for the deadline does not, so the first thing
+    // the broker hears may be of whoever woke it, and that opens nothing.
+    Say("The identity broker stops, and this machine locks: nobody was at it for a quarter of an hour.");
+    return {.exitStatus = m_exitStatus.value_or(EXIT_LOCKED)};
+  }
   TakeCalls();
   if (m_joining)
   {
@@ -923,12 +931,6 @@ Platform::NextTurn Broker::EndTurn() noexcept
     }
   }
   const std::uint64_t now = m_port.MonotonicNanoseconds();
-  if (m_wasUnlocked && !m_exitStatus && now >= m_lockAtNanoseconds)
-  {
-    // Nobody is at it, or what would say so hangs. Either way it is not left open (ADR-144).
-    Say("The identity broker stops, and this machine locks: nobody was at it for a quarter of an hour.");
-    m_exitStatus = EXIT_LOCKED;
-  }
   for (Neighbor* neighbor : {m_launcher.get(), m_gate.get(), m_store.get(), m_runtime.get()})
   {
     neighbor->Send(now);
@@ -1268,7 +1270,9 @@ std::uint64_t Broker::NextWakeNanoseconds() noexcept
   }
   if (m_wasUnlocked)
   {
-    next = std::min(next, m_lockAtNanoseconds);
+    // Never a long wait: the clock goes on while the machine sleeps and a platform's wait may not, so after waking the
+    // broker would learn only when the rest of its wait has passed that the time is long over (ADR-144).
+    next = std::min({next, m_lockAtNanoseconds, m_port.MonotonicNanoseconds() + SEAT_LOOK_NANOSECONDS});
   }
   return next;
 }

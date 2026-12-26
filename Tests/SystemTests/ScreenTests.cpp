@@ -1552,6 +1552,24 @@ public:
     desk.Await(Side::Center, "This device is locked");
   }
 
+  // Attacks on 97d484e: somebody is at the device, and what they do goes elsewhere than to the workspace.
+  TEST_METHOD(ADeviceStaysOpenForSomebodyWhoIsAnsweringAQuestion)
+  {
+    Desk desk(72, Desk::WithLockedCenter{});
+    desk.Await(Side::Center, "This device is locked");
+    desk.Type(Side::Center, PIN_OF_THE_CENTER);
+    desk.Press(Side::Center, "Unlock");
+    desk.Press(Side::Center, "Your devices");
+    desk.Press(Side::Center, "Remove …");
+    desk.Await(Side::Center, "Not now", ScreenLayer::Request);
+    for (int minute = 0; minute < 20; ++minute)
+    {
+      desk.pair.Simulation().RunFor(60 * SECOND);
+      Assert::IsFalse(desk.Sees(Side::Center, "This device is locked"), L"it locked under somebody who was reading a question");
+      desk.Hit(Side::Center, Platform::Key::Tab);
+    }
+  }
+
   TEST_METHOD(TheScreenComesBackWhenItsProcessEndsAndTheRuntimeShowsItAgain)
   {
     Desk desk(5);

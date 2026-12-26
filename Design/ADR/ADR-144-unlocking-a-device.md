@@ -549,8 +549,15 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
     every service again when one of them ends (ADR-057), because the others hold the ends of its channels. Neither
     holds a key, so nothing is lost by it.
   - **The quarter of an hour is fixed.** Setting it shorter is not built.
+  - **The time is looked at before any call is taken, and at least every five seconds** (finding 37). The clock goes
+    on while a machine sleeps and Windows's wait does not, so the first thing the broker hears after waking may be of
+    whoever woke the machine. A device whose time is over locks whatever it hears, and it learns within five seconds
+    of waking that the time is over. Holding sleep back is still the real answer, and is the port's.
+  - **Whatever a person does counts as being there** (finding 38): what an app's view takes and what a question takes
+    as much as what the workspace takes. A key that is held down does not (finding 40).
   - **No new standing key is made at the moment of locking.** The one in the store was renewed at half its life, so
-    it is good for 15 days at least.
+    it is good for up to 15 days more, and for less where the working key's certificate ends sooner: the device then
+    syncs less long while it is locked (finding 41).
   - **The platform's word that the seat was left** (its own lock screen, sleep, another user) **is not built**, and
     neither is holding sleep back. Both are the port's, with P36.
 - **The lock page** (`Views/LockPage.cpp`, `RuntimeServiceCore/LockSeat.h`). Not yet reviewed by the owner or for
@@ -564,7 +571,9 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   **What is typed is not wiped everywhere.** It is wiped in the view, in the wish, in the request as the runtime
   writes it and in the broker. It is not wiped in the input the screen's process sends, in the runtime's book of
   calls that wait to be sent, or in the buffers of the channels (ADR-072, what it does not do). All of these end
-  with their processes when the device locks.
+  with their processes when the device locks. **That is acceptable for a stand-in's lock alone** (finding 39): before
+  a lock of kind 1 to 3 is made, these three are wiped once the request has gone and kept out of dumps and the page
+  file, and a test searches the processes' memory for the PIN after unlocking.
   **Not yet**: a way in of kind 1 to 3 has no button, and the page says that this version can't ask the chip or a
   security key. The page does not say how long ago the device synced, how long to wait after too many tries, that
   the chip's keys are gone, or that the device was suspended or removed. The workspace of another device does not
