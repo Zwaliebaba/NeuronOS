@@ -1,7 +1,9 @@
 // Encoding/KnownMachines.cpp
 #include "pch.h"
 #include "Encoding/KnownMachines.h"
-#include "Encoding/SharedLayouts.h"
+#include "Encoding/MachineLayouts.h"
+
+#include <algorithm>
 
 namespace Neuron::Encoding
 {
@@ -16,12 +18,20 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                   const Crypto::Hash256 name = NameOf(_machine.keys).value_or(Crypto::Hash256{});
                   _archive.Require(previous < name, EncodingFault::NotInOrder);
                   previous = name;
-                  for (auto& octet : _machine.address.ipv6)
-                  {
-                    _archive.U8(octet);
-                  }
-                  _archive.U16(_machine.address.portNumber);
-                  _archive.Require(_machine.address.portNumber != 0, EncodingFault::Contradiction);
+                  DescribeAddress(_archive, _machine.address);
+                });
+  Crypto::Hash256 previousOutside{};
+  _archive.List(_machines.outside, 0, OUTSIDE_MACHINES_MAX,
+                [&_archive, &_machines, &previousOutside](auto& _machine)
+                {
+                  Describe(_archive, _machine);
+                  const Crypto::Hash256 name = NameOf(_machine.keys).value_or(Crypto::Hash256{});
+                  _archive.Require(previousOutside < name, EncodingFault::NotInOrder);
+                  previousOutside = name;
+                  // A storage node is none of these: the two are sent different things.
+                  _archive.Require(std::ranges::none_of(_machines.machines,
+                                                        [&_machine](const KnownMachine& _known) { return _known.keys == _machine.keys; }),
+                                   EncodingFault::Contradiction);
                 });
 }
 

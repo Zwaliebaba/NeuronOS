@@ -53,6 +53,8 @@ public:
   void SetRootKeysDesk(Desk&& _desk) noexcept;
   /// The desk for storage nodes and the backup (BrokerCore/BackupDesk.h), set the same way.
   void SetBackupDesk(Desk&& _desk) noexcept;
+  /// The desk for machines that are not yours and the regions of a task (BrokerCore/OutsideDesk.h), set the same way.
+  void SetOutsideDesk(Desk&& _desk) noexcept;
 
   /// Reads a request and hands it to its desk. The answer is given once.
   void Ask(std::span<const std::uint8_t> _request, std::uint64_t _deadlineNanoseconds, OnAnswer&& _onAnswer) noexcept;
@@ -72,6 +74,7 @@ private:
   Desk m_tasks;
   Desk m_pairing;
   Desk m_backup;
+  Desk m_outside;
   Desk m_rootKeys;
   std::deque<Encoding::NumberedRecord> m_waiting; // of the inbox, not carried out yet
   Encoding::OwnerOutbox m_outbox;

@@ -49,6 +49,7 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
     checks(_store, identity->creations, identity->orders),
     sessions(_port, _gate, SessionSelf{.identity = identity.get(), .machine = nullptr, .clock = &identity->clock}, _peerAddress,
              [this](Session::RequestArrived&& _request) { OnRequest(std::move(_request)); }),
+    outsideMachines(_port, sessions),
     watch(_port, sessions),
     view(_runtime),
     parts{.port = _port,
@@ -61,7 +62,7 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
           .watch = watch,
           .view = view,
           .epochs = nullptr,
-          .outside = _outside},
+          .outside = _outside != nullptr ? _outside : &outsideMachines},
     epochs(parts),
     runtimeQuestions(parts),
     versions(parts),
@@ -89,7 +90,8 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
             }
             door.Ask(*request, Ipc::NO_DEADLINE, [onDone = std::move(_onDone)](Encoding::OwnerAnswer&&) { onDone(); });
           }),
-    tasks(parts)
+    tasks(parts),
+    outsideDesk(parts, outsideMachines)
 {
   parts.epochs = &epochs;
   parts.restoring = &restoring;
@@ -165,6 +167,8 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
                     onAnswer(std::move(answer));
                   });
     });
+  door.SetOutsideDesk([this](std::span<const std::uint8_t> _body, std::uint64_t _deadlineNanoseconds, OwnerDoor::OnAnswer&& _onAnswer)
+                      { outsideDesk.Serve(_body, _deadlineNanoseconds, std::move(_onAnswer)); });
   RenewWorkingKeyIfLifted(parts);
   door.ReadInbox();
 }
@@ -374,6 +378,8 @@ void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::str
   m_service->sessions.SetQuiet(m_service->restoring.IsReading());
   m_service->sessions.SetMachines(machines);
   m_service->backup.Start(machines);
+  // After the storage nodes: no machine is both.
+  m_service->outsideDesk.Start(m_reader->Machines());
   OpenRootKeysDesk();
   Say("The identity broker is ready. This is a first-stage build: its keys are fixture keys that lie open in the store,");
   Say("and no independent expert has reviewed how objects and sessions are encrypted. Don't use it for real data.");

@@ -95,7 +95,8 @@ void RequireRefused(EncodingFault _fault, const Token& _token)
                                               Signed(Encoding::CredentialKind::Token, SAMPLE_TOKEN_FROM_DEVICE),
                                               Signed(Encoding::CredentialKind::HostingDecision, SAMPLE_HOSTING),
                                               Signed(Encoding::CredentialKind::Approval, SAMPLE_MARK_NOT_SENSITIVE),
-                                              Signed(Encoding::CredentialKind::Withdrawal, SAMPLE_TASK_IS_SENSITIVE)}};
+                                              Signed(Encoding::CredentialKind::Withdrawal, SAMPLE_TASK_IS_SENSITIVE),
+                                              Signed(Encoding::CredentialKind::TaskRegions, SAMPLE_TASK_REGIONS)}};
   std::ranges::sort(credentials.items, {}, [](const Encoding::Credential& _item) { return Encoding::NameOf(_item); });
   return credentials;
 }
@@ -125,6 +126,16 @@ public:
                   Encoding::ReadToken);
     RequireSample(SAMPLE_TOKEN_FROM_ACTIVE_OBJECT, SAMPLE_TOKEN_FROM_ACTIVE_OBJECT_HASH, Crypto::HashKind::Token, TokenFromActiveObject(),
                   Encoding::WriteToken, Encoding::ReadToken);
+  }
+
+  TEST_METHOD(ANumberBetweenTheKindsIsNoCredential)
+  {
+    for (std::uint8_t number = 0; number < 16; ++number)
+    {
+      Encoding::Credential credential = Signed(Encoding::CredentialKind::Token, SAMPLE_TOKEN_FROM_DEVICE);
+      credential.kind = static_cast<Encoding::CredentialKind>(number);
+      Assert::AreEqual((number >= 1 && number <= 5) || number == 10, Encoding::WriteCredentials({.items = {credential}}).has_value());
+    }
   }
 
   TEST_METHOD(CredentialsOfEachKind)

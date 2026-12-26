@@ -115,7 +115,7 @@ struct Empty
     store.brokerValues.clear();
     store.brokerValues[Encoding::KEPT_MACHINE_KEYS] = *Encoding::WriteMachineKeys(KeysOf(own));
     store.brokerValues[Encoding::KEPT_KNOWN_MACHINES] =
-      *Encoding::WriteKnownMachines({.machines = {{.keys = known.Group(), .address = AddressAt(1)}}});
+      *Encoding::WriteKnownMachines({.machines = {{.keys = known.Group(), .address = AddressAt(1)}}, .outside = {}});
     Held(machine.around.stranger).machineKey = _stranger;
     Held(machine.around.stranger).alsoPeers = {MachineNamed(own)};
   }
@@ -287,8 +287,9 @@ public:
     const std::vector<Encoding::PeerRequest> ofAPairing{Encoding::PairingCommit{}, Encoding::PairingOpen{}, Encoding::PairingFetch{}};
     // Key events that a device hands another are the seventh (Tests/BrokerCoreTests/LiftTests.cpp).
     // What is asked of a storage node is the eighth (Tests/BrokerCoreTests/NodeHostTests.cpp).
-    // What a device sends a machine it asks to store for it are the last two (Tests/BrokerCoreTests/IntroductionTests.cpp).
-    Assert::AreEqual(std::variant_size_v<Encoding::PeerRequest>, ofDevices.size() + ofAPairing.size() + 4,
+    // What a device sends a machine it asks to store for it are two more (Tests/BrokerCoreTests/IntroductionTests.cpp).
+    // What a machine that is not yours is sent are the last two, and nobody takes them (Tests/BrokerCoreTests/OutsideTests.cpp).
+    Assert::AreEqual(std::variant_size_v<Encoding::PeerRequest>, ofDevices.size() + ofAPairing.size() + 6,
                      L"a new message is on no list until it is put on one");
     for (const bool isOfDevices : {true, false})
     {
@@ -308,7 +309,7 @@ public:
     Machine machine(house, {CENTER}, true);
     const TestKey node(91);
     machine.At(0).store.brokerValues[Encoding::KEPT_KNOWN_MACHINES] =
-      *Encoding::WriteKnownMachines({.machines = {{.keys = node.Group(), .address = AddressAt(1)}}});
+      *Encoding::WriteKnownMachines({.machines = {{.keys = node.Group(), .address = AddressAt(1)}}, .outside = {}});
     Held(machine.around.stranger).machineKey = node;
     machine.Start();
     Assert::IsTrue(machine.ReachAsStranger(0), L"a machine known by its key made no session");

@@ -211,7 +211,8 @@ whose results are to be checked must run deterministically**:
   a result can never book a second hotel.
 
 Results from untrusted compute are **proposals**: a device of yours checks them against the caller's
-policy and only then commits them ([Failure.md](Failure.md#evidence-for-results)).
+policy and only then commits them ([Failure.md](Failure.md#evidence-for-results)). How a check runs is
+in [ADR-092](ADR/ADR-092-evidence-and-what-each-policy-checks.md) (not yet reviewed).
 
 ## The runtime
 
@@ -236,8 +237,8 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   don't fully trust.
 - **An instance that holds two tasks' objects**, with the two rules it needs ([Egress](#egress)).
 - **Measurement.** How latency, cost and energy are measured, and how often.
-- **Untrusted compute.** How it is found, paid for and connected to. For the prototype it can be a
-  machine you label untrusted.
-- **Residency.** How regions are named, and how a machine's claimed region is believed.
+- **Untrusted compute.** How it is found and paid for. It is a machine you add by hand, and a mock
+  ([ADR-093](ADR/ADR-093-machines-that-are-not-yours.md)). How a region is named and how far a
+  machine's word for it goes is there too.
 - **Translating P-code to the machine's own instructions**, and when it is worth having.
 - **Accelerators.** GPU and other accelerator access.

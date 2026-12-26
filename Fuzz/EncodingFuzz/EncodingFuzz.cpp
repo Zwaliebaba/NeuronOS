@@ -38,6 +38,8 @@
 #include "Encoding/Manifest.h"
 #include "Encoding/NodeCalls.h"
 #include "Encoding/NodeRecord.h"
+#include "Encoding/OutsideDesk.h"
+#include "Encoding/OutsideMessages.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
@@ -50,6 +52,7 @@
 #include "Encoding/SessionContent.h"
 #include "Encoding/StartedPrograms.h"
 #include "Encoding/StoreRecord.h"
+#include "Encoding/TaskRegions.h"
 #include "Encoding/TaskRequests.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
@@ -191,7 +194,7 @@ void CheckSecurityKeySignature(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 78> CHECKS{
+constexpr std::array<Check, 84> CHECKS{
   CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
   CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
   CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
@@ -267,6 +270,12 @@ constexpr std::array<Check, 78> CHECKS{
   CheckRecord<Encoding::ReadToldLocks, Encoding::WriteToldLocks>,
   CheckRoomRecord<Encoding::SECURITY_KEY_ASK_BYTES, Encoding::ReadSecurityKeyAsk, Encoding::WriteSecurityKeyAsk>,
   CheckRoomRecord<Encoding::SECURITY_KEY_ANSWER_BYTES, Encoding::ReadSecurityKeyAnswer, Encoding::WriteSecurityKeyAnswer>,
+  CheckRecord<Encoding::ReadOutsideQuestion, Encoding::WriteOutsideQuestion>,
+  CheckRecord<Encoding::ReadOutsideStatement, Encoding::WriteOutsideStatement>,
+  CheckRecord<Encoding::ReadRunTerms, Encoding::WriteRunTerms>,
+  CheckRecord<Encoding::ReadOutsideRequest, Encoding::WriteOutsideRequest>,
+  CheckRecord<Encoding::ReadOutsideResult, Encoding::WriteOutsideResult>,
+  CheckRecord<Encoding::ReadTaskRegions, Encoding::WriteTaskRegions>,
   CheckRecord<Encoding::ReadRootKeyRequest, Encoding::WriteRootKeyRequest>,
   CheckRecord<Encoding::ReadRootKeyResult, Encoding::WriteRootKeyResult>,
   CheckRecord<Encoding::ReadRootKeyBook, Encoding::WriteRootKeyBook>};

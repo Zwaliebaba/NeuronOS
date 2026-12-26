@@ -62,6 +62,12 @@ using Encoding::RecordVerdict;
       return approval->signer;
     }
     break;
+  case CredentialKind::TaskRegions:
+    if (const auto limit = Encoding::ReadTaskRegions(_item.item))
+    {
+      return limit->signer;
+    }
+    break;
   case CredentialKind::WorkingKeyCertificate:
     break;
   }
@@ -235,6 +241,16 @@ RecordVerdict CredentialBook::TakeSigned(const Crypto::Hash256& _name, const Enc
     break;
   case CredentialKind::Withdrawal:
     return TakeWithdrawal(_name, _item, *workingKeys);
+  case CredentialKind::TaskRegions:
+    if (auto limit = Encoding::ReadTaskRegions(_item.item); limit)
+    {
+      verdict = Admit(limit->signer, *workingKeys, _item);
+      if (verdict == RecordVerdict::Taken)
+      {
+        m_taskRegions[limit->task][_name] = std::move(*limit);
+      }
+    }
+    break;
   case CredentialKind::WorkingKeyCertificate:
   case CredentialKind::Approval:
     break; // taken elsewhere
@@ -390,6 +406,12 @@ const Encoding::Approval* CredentialBook::FindApproval(const Crypto::Hash256& _n
 const std::map<Crypto::Hash256, Encoding::Approval>& CredentialBook::Approvals() const noexcept
 {
   return m_approvals;
+}
+
+const std::map<Crypto::Hash256, Encoding::TaskRegions>* CredentialBook::FindTaskRegions(const Crypto::Hash256& _task) const noexcept
+{
+  const auto found = m_taskRegions.find(_task);
+  return found == m_taskRegions.end() ? nullptr : &found->second;
 }
 
 bool CredentialBook::IsWithdrawn(const Crypto::Hash256& _name) const noexcept
