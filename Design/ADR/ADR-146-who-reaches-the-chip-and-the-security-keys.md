@@ -247,7 +247,11 @@ number again changes nothing, so an answer that got lost costs no touch.
 - **A switch names a root key that stood in the past it names, or one that was made here.** That the log named a key once
   is not enough, because the forgery that a switch undoes named the forger's. A key that was made here is one that the book
   has and that no event of that past made a root key: an event that the switch leaves out may have named it, and one that
-  was a root key and was replaced since may be in a thief's hand. Its algorithm has to be accepted by the log
+  was a root key and was replaced since may be in a thief's hand. **A limit:** the runtime writes the list of events that a
+  switch leaves out. If it leaves out the replacement of a stolen key, that key stands in the past again and the switch may
+  name it, and the broker can't tell this from an honest switch away from a forged replacement. So the check stops a mistake
+  and the direct way, and not a runtime that was taken over and chooses the list. The screen has to show a root key that a
+  switch brings back as one that comes back. Its algorithm has to be accepted by the log
   with the switch in it: a list that a forger stated goes with the events that the switch leaves out, and must not stop it.
   For the same reason a root key can be made wherever any list that the log holds has number 4.
 - **A machine that comes back from a total loss makes none and keeps nothing.** It signs the permissions with whichever root
