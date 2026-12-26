@@ -149,8 +149,10 @@ device of a new identity (P60), which needs the same step. The device is new and
 
 - **The shelf holds what counted on this device.** An addition that this device never held, or that it dropped before
   this was built, is not on it. Another device's shelf may hold it, and the carried switch brings it.
-- **Until the carrier is built, a switch brings back the devices on the machine where it is made.** Each other device
-  still holds the forger's log, and has to make the same switch at its own screen.
+- **Until the carrier is built, a switch brings the devices back on the machine where it is made, and nowhere else.**
+  Each other device still holds the forger's log and is no device there. A second switch made at another device's
+  screen is not the way out: it is another event, signed with the same fallback key, and what the rules make of the
+  two has not been tried. The one switch has to reach the others.
 - **A key that was named as a root key after the last event was read at a start has its shelf read at the next one.**
   The keys are taken from the events that were held when the shelves were asked for.
 - **The room is the forger's to fill for the keys they hold.** If the forger holds the key that added your devices, the
