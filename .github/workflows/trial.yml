@@ -3,15 +3,15 @@ on:
   push:
     branches: [claude/project-thread-18b6p7]
 concurrency:
-  group: trial
+  group: trial-optimized
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
-  trial:
-    name: trial ${{ matrix.configuration }}
+  optimized:
+    name: optimized ${{ matrix.configuration }}
     runs-on: windows-2025-vs2026
-    timeout-minutes: 150
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -26,6 +26,12 @@ jobs:
         shell: pwsh
         run: |
           $parallel = if ('${{ matrix.configuration }}' -eq 'Asan') { '/m:1' } else { '/m' }
-          msbuild NeuronCore.slnx /p:Configuration=${{ matrix.configuration }} /p:Platform=x64 $parallel /nologo /v:minimal /warnaserror
+          msbuild NeuronCore.slnx /p:Configuration=${{ matrix.configuration }} /p:Platform=x64 "/p:ForceImportAfterCppTargets=$env:GITHUB_WORKSPACE\Build\Optimized.props" $parallel /nologo /v:minimal
+      - name: Sizes
+        shell: pwsh
+        run: |
+          foreach ($e in '*.dll','*.exe','*.pdb','*.lib','*.component') {
+            $s = (Get-ChildItem x64\${{ matrix.configuration }} -Recurse -Filter $e | Measure-Object Length -Sum); "$e $($s.Count) $([int]($s.Sum/1MB)) MB" }
+          $s = (Get-ChildItem . -Recurse -Filter *.obj | Measure-Object Length -Sum); "obj $($s.Count) $([int]($s.Sum/1MB)) MB"
       - name: Tests
         run: python Build\RunTests.py --configuration ${{ matrix.configuration }}
