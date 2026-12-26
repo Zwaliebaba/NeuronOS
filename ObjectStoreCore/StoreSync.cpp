@@ -591,6 +591,7 @@ void StoreSync::TakeItemsAnswer(const Crypto::Hash256& _device, std::span<const 
     return;
   }
   m_fetching.TakeAnswer(_device, *fetched);
+  m_keeping.NoteFetchAnswered();
 }
 
 void StoreSync::RunRound(const Crypto::Hash256& _device, Peer& _peer, std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept
@@ -630,6 +631,7 @@ void StoreSync::RunRound(const Crypto::Hash256& _device, Peer& _peer, std::uint6
           if (!_peer.round->HasPeerBroken())
           {
             m_fetching.NoteHeard(_device);
+            m_keeping.NoteHeard();
           }
           EndRound(_peer, _peer.round->HasPeerBroken() ? RoundEnd::Refused : RoundEnd::Finished, _nowNanoseconds);
         }

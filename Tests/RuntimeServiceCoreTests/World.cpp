@@ -451,7 +451,11 @@ std::vector<std::uint8_t> World::ServeStore(const Encoding::RuntimeToStore& _req
   }
   else if (const auto* item = std::get_if<Encoding::ReadItem>(&_request))
   {
-    if (const auto found = chunks.find(item->name); found != chunks.end() && item->kind == Encoding::StoredItemKind::Chunk)
+    if (givenUpChunks.contains(item->name) && item->kind == Encoding::StoredItemKind::Chunk)
+    {
+      answer = Refused<Answer>(PCode::Outcome::NotAvailableOffline, Encoding::ServiceDetail::NotKept);
+    }
+    else if (const auto found = chunks.find(item->name); found != chunks.end() && item->kind == Encoding::StoredItemKind::Chunk)
     {
       ++reads[item->name];
       droppedChunks.erase(item->name);

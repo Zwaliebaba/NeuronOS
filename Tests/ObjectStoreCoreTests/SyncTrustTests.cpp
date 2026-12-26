@@ -935,6 +935,118 @@ public:
     Assert::IsTrue(ObjectStoreCore::SpansWithoutContent(*index).empty());
   }
 
+  TEST_METHOD(ContentThatAnotherDeviceKeptIsFetchedAndNotedAsHere)
+  {
+    // The second device takes four old versions without content from the writer, which gave them up. A third device
+    // kept everything. Once the second meets it, the content comes after all, and the versions count as whole again.
+    SyncWorld world(81, 3);
+    world.StartAll();
+    const Hash256 object = world.MustCreateValue(0);
+    Assert::IsTrue(world.Write(0, object));
+    Assert::IsTrue(world.RunUntilHolds(1, object, 1, 5 * MINUTE));
+    world.Cut(0, 1);
+    world.Cut(1, 2);
+    for (std::size_t round = 0; round != 5; ++round)
+    {
+      Assert::IsTrue(world.Write(0, object));
+    }
+    Assert::IsTrue(world.RunUntilHolds(2, object, 6, 10 * MINUTE));
+    const std::vector<Hash256> writes = world.Index(0)->FindObject(object)->writes;
+    const std::set<Hash256> old(writes.begin() + 1, writes.begin() + 5);
+    SyncWorld::Require(1, world.Ask(1, Encoding::RuntimeToStore{Encoding::StatePinned{}})); // as a runtime does when it starts
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(old, writes.back());
+    world.Cut(0, 1, false);
+    Assert::IsTrue(world.RunUntilHolds(1, object, 6, 10 * MINUTE));
+    world.RunFor(MINUTE);
+    for (const Hash256& version : old)
+    {
+      Assert::IsTrue(world.Index(1)->LacksContent(version), L"the writer gave nothing of it, and it is here");
+    }
+    Assert::IsFalse(ObjectStoreCore::SpansWithoutContent(*world.Index(1)).empty());
+
+    world.Cut(0, 1);
+    world.NodeAt(1).rewriteAnswer = {};
+    world.Cut(1, 2, false);
+    world.RunFor(10 * MINUTE);
+    const auto index = world.Index(1);
+    for (const Hash256& version : old)
+    {
+      Assert::IsTrue(AwayFromAValue::IsWhole(*index, version), L"a device that kept the content was met, and it did not come");
+      const ObjectStoreCore::HeldVersionNotes* noted = index->FindVersionNotes(version);
+      Assert::IsTrue(noted == nullptr || noted->content == ObjectStoreCore::VersionContent::Here,
+                     L"the content is here, and the version is still noted as without it");
+    }
+    Assert::IsTrue(ObjectStoreCore::SpansWithoutContent(*index).empty());
+    // It is in the store's records, and so it is after a start.
+    world.SwitchOff(1);
+    world.SwitchOn(1);
+    world.RunFor(MINUTE);
+    for (const Hash256& version : old)
+    {
+      const ObjectStoreCore::HeldVersionNotes* noted = world.Index(1)->FindVersionNotes(version);
+      Assert::IsTrue(noted == nullptr || noted->content == ObjectStoreCore::VersionContent::Here);
+    }
+  }
+
+  TEST_METHOD(ContentThatNobodyKeptDoesNotStandInTheWayOfContentThatSomebodyKept)
+  {
+    // Two large old versions are kept by nobody: the third device took them without content as well. Three small ones
+    // it kept. The second device asks for more chunks than it asks for at once, and must get to the small ones.
+    SyncWorld world(83, 3);
+    world.StartAll();
+    const Hash256 object = world.MustCreateValue(0);
+    Assert::IsTrue(world.Write(0, object));
+    Assert::IsTrue(world.RunUntilHolds(1, object, 1, 5 * MINUTE));
+    Assert::IsTrue(world.RunUntilHolds(2, object, 1, 5 * MINUTE));
+    world.Cut(0, 1);
+    world.Cut(1, 2);
+    world.Cut(0, 2);
+    const std::size_t largeChunkCount = ObjectStoreCore::KEEPING_FETCH_MAX + 44;
+    for (std::size_t large = 0; large != 2; ++large)
+    {
+      std::vector<Bytes> chunks;
+      for (std::size_t chunk = 0; chunk != largeChunkCount; ++chunk)
+      {
+        chunks.push_back(ChunkOf(std::format("large {} chunk {}", large, chunk)));
+      }
+      Assert::IsTrue(world.Write(0, object, chunks));
+    }
+    for (std::size_t round = 0; round != 4; ++round)
+    {
+      Assert::IsTrue(world.Write(0, object));
+    }
+    const std::vector<Hash256> writes = world.Index(0)->FindObject(object)->writes;
+    Assert::AreEqual(std::size_t{7}, writes.size());
+    const std::set<Hash256> large(writes.begin() + 1, writes.begin() + 3);
+    const std::set<Hash256> smallOnes(writes.begin() + 3, writes.begin() + 6);
+    std::set<Hash256> old = large;
+    old.insert(smallOnes.begin(), smallOnes.end());
+    // The order of the names is the order in which the chunks are asked for: a small one has to lie behind a large one.
+    Assert::IsTrue(*smallOnes.rbegin() > *large.begin(), L"this seed shows nothing: every small version is asked for first");
+
+    world.NodeAt(2).rewriteAnswer = AnswerGivenUp(large, writes.back());
+    world.Cut(0, 2, false);
+    Assert::IsTrue(world.RunUntilHolds(2, object, 7, 20 * MINUTE));
+    world.Cut(0, 2);
+    SyncWorld::Require(1, world.Ask(1, Encoding::RuntimeToStore{Encoding::StatePinned{}}));
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(old, writes.back());
+    world.Cut(0, 1, false);
+    Assert::IsTrue(world.RunUntilHolds(1, object, 7, 20 * MINUTE));
+    world.Cut(0, 1);
+    world.NodeAt(1).rewriteAnswer = {};
+    world.Cut(1, 2, false);
+    world.RunFor(20 * MINUTE);
+    const auto index = world.Index(1);
+    for (const Hash256& version : smallOnes)
+    {
+      Assert::IsTrue(AwayFromAValue::IsWhole(*index, version), L"content that a device kept waits behind content that nobody kept");
+    }
+    for (const Hash256& version : large)
+    {
+      Assert::IsTrue(index->LacksContent(version));
+    }
+  }
+
   TEST_METHOD(OneVersionMoreThanIsHeldBackStillArrives)
   {
     // Four versions come without content, and three are held back. The first three are then taken as they are, so
