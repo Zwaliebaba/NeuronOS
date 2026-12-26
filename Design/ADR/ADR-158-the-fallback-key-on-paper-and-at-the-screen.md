@@ -1,9 +1,9 @@
 # ADR-158 — The fallback key on paper and at the screen
 
 **Status:** chosen by the owner on 2026-12-26, from a proposal: eight lines of twelve signs, typed and signed in the
-process that holds the window, and the next key typed back in full. The text is not yet reviewed by the owner. Of what is
-decided here, the form on paper is built. The pages, the signing and the order of a sitting are not, and until they are
-nothing in the product takes a fallback key ([ADR-157](ADR-157-the-page-of-the-switch.md)).
+process that holds the window, and the next key typed back in full. The text is not yet reviewed by the owner. It is
+built, and run with fixture keys on Linux alone: nobody has typed a key into the window on Windows. Decision 6 differs
+from the proposal that the owner chose from, and says how.
 
 ## Context
 
@@ -27,8 +27,11 @@ wrong signs, and two signs that changed places, are never taken for the line. A 
 told with its own number. A recovery number has 20 or 25 signs and a check of its own, and is told by its name.
 
 **3. No check covers the whole key, because the log does.** The identity commits to the hash of the fallback key's
-public key. So after eight good lines the screen makes the public key and says whether this is the fallback key of this
-identity, before anything is signed.
+public key. The broker tells the runtime every such commitment that could still count: the one of the inception and the
+one of each switch that it holds, at most 16 (`KeyLog::FallbackCommitments`). There can be more than one, because after
+a thief's switch the owner's key is the one that an older event committed to. After eight good lines `Screen` makes the
+public key and says whether any of them commits to it, before anything is signed. That is help for the person and no
+check: the runtime hands the list to `Screen`, and the broker judges the switch whatever `Screen` said.
 
 **4. The key is typed, and signs, in `Screen`.** Whatever is typed into a window passes the process that holds it, so a
 second process would only be a second reader. [ADR-123](ADR-123-who-holds-the-window.md) says that a `Screen` that was
@@ -39,9 +42,16 @@ into it, which counts only together with a root security key.
 full before its commitment leaves `Screen`. However often the switch is prepared again in that sitting, the next key
 stays the same.
 
-**6. The root keys sign first, and the broker checks each of their signatures before the fallback key is asked.** The
-fallback key then signs once and is wiped. `Screen` keeps the signature, which is no secret, until the broker has
-answered, so a second try needs no key.
+**6. The root keys sign first and the fallback key last. It signs once and is wiped, and `Screen` keeps the signature.**
+A root key that is not at hand so costs no typing. The signature is no secret. Asked again for the same switch, `Screen`
+gives the kept one, so a try that the broker did not take needs no key and no second signature. The proposal had the
+broker check every root signature before the fallback key is asked. That is not built: it would be a second call to the
+broker's desk for what the kept signature already gives, which is that a switch that fails for another reason does not
+have the person type 96 signs again. What it does not give is in the limits.
+
+**6a. Between the pages of a sitting the window is the runtime's again.** While a typed key is held and nothing is asked,
+`Screen` shows what the runtime sends, so the person reads the switch they are about to sign. What is typed then goes
+to the runtime as always, and the key takes no typing until `Screen` shows its own page again.
 
 **7. What is spent is what the log says.** A sitting that stops before the signature leaves the old paper as it was, and
 the page says to destroy the new one. A switch that was signed and not taken does too. Once the switch counts, the page
@@ -71,8 +81,27 @@ the 372 single wrong signs of a line is a slip, on all eight lines; of the 63,42
 is taken for the line; no two signs that changed places are; a line in another place is told with its number; both
 recovery numbers are told by name; and the two spare bits must be zero.
 
+Also on Linux: the sitting by itself (`Tests/ScreenCoreTests/KeySittingTests.cpp`); that nothing of a typed key reaches
+the runtime, and that a sitting that is given up leaves nothing (`ScreenProgramTests.cpp`); what the runtime makes of
+what the screen says (`Tests/RuntimeServiceCoreTests/ScreenFallbackKeysTests.cpp`); which commitments the broker tells
+(`Tests/BrokerCoreTests/SwitchTests.cpp`); and one whole switch that a root key and a typed fallback key sign, with the
+next key written and typed back, through runtime, broker and screen (`Tests/SystemTests/ScreenTests.cpp`).
+
 ## Limits
 
+- **A runtime that was taken over can have `Screen` ask for the key at any time.** `Screen` can't know whether a person
+  began a switch. Its page says what the key is for, and no more. A key typed then still signs only what `Screen` is
+  handed, and that counts only with a root security key and its PIN.
+- **`Screen` signs a name that it can't read.** It is handed the hash of the switch, not the switch. What the person
+  approved is shown by the runtime, as for every approval ([ADR-123](ADR-123-who-holds-the-window.md)).
+- **A switch that changed after the fallback key signed needs the key typed again.** The kept signature is for one name.
+  The broker does not check the root keys' signatures before the fallback key is asked.
+- **The next key lies in `Screen`'s memory as text and as a picture while it is shown**, in strings and a bitmap that
+  are not wiped. The key's bytes themselves are held in memory that is wiped (`Crypto::SecretBytes`).
+- **`Screen` does not answer while it makes a key or signs**: about a second each, and many in a build for debugging.
+  The page says *Working* first.
+- **Not tried on Windows.** The checks ran on Linux with keys from the fixtures. Typing through the real window,
+  the look of the page, and how long a person needs are not known.
 - **Windows can read along.** `Screen` is confined, but other programs in the person's session can watch the keyboard
   and capture the screen. Whether Windows can be kept from it during a sitting has not been tried. On a PC that runs
   somebody else's program, the fallback key and the next one can be read, and what is left is that neither is of use

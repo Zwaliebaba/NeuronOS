@@ -2,8 +2,6 @@
 #include "pch.h"
 #include "RuntimeServiceCore/ScreenFallbackKeys.h"
 
-#include "PCode/Outcome.h"
-
 #include <algorithm>
 #include <utility>
 #include <variant>
@@ -12,8 +10,8 @@
 namespace Neuron::RuntimeServiceCore
 {
 
-ScreenFallbackKeys::ScreenFallbackKeys(CallBook& _calls) noexcept
-  : m_calls(_calls)
+ScreenFallbackKeys::ScreenFallbackKeys(AskScreen _ask) noexcept
+  : m_ask(std::move(_ask))
 {
 }
 
@@ -24,14 +22,14 @@ bool ScreenFallbackKeys::IsStandIn() const noexcept
 
 void ScreenFallbackKeys::Ask(const Encoding::RuntimeToScreen& _request) noexcept
 {
-  m_calls.AskScreen(_request,
-                    [this](std::optional<Encoding::RuntimeToScreenAnswer>&& _answer)
-                    {
-                      if (!_answer || _answer->outcome != PCode::Outcome::Done)
-                      {
-                        Fail(); // no screen, or one that knows nothing of it
-                      }
-                    });
+  m_ask(_request,
+        [this](bool _isHeard)
+        {
+          if (!_isHeard)
+          {
+            Fail(); // no screen, or one that knows nothing of it
+          }
+        });
 }
 
 void ScreenFallbackKeys::Fail() noexcept
@@ -98,7 +96,7 @@ void ScreenFallbackKeys::GiveUp() noexcept
   m_onOpened = nullptr;
   m_onNext = nullptr;
   m_onSigned = nullptr;
-  m_calls.AskScreen(Encoding::ForgetFallbackKey{}, [](std::optional<Encoding::RuntimeToScreenAnswer>&&) {});
+  m_ask(Encoding::ForgetFallbackKey{}, [](bool /*_isHeard*/) {});
 }
 
 void ScreenFallbackKeys::OnSaid(const Encoding::ScreenToRuntime& _said) noexcept

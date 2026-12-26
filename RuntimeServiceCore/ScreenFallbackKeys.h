@@ -11,9 +11,9 @@
 #include "Crypto/Hash256.h"
 #include "Encoding/Keys.h"
 #include "Encoding/RuntimeScreenCalls.h"
-#include "RuntimeServiceCore/CallBook.h"
 #include "RuntimeServiceCore/FallbackKeys.h"
 
+#include <functional>
 #include <optional>
 #include <span>
 
@@ -23,8 +23,12 @@ namespace Neuron::RuntimeServiceCore
 class ScreenFallbackKeys final : public FallbackKeys
 {
 public:
-  /// The calls outlive this.
-  explicit ScreenFallbackKeys(CallBook& _calls) noexcept;
+  /// Whether the screen heard what was asked. It says nothing of what comes of it.
+  using OnHeard = std::function<void(bool)>;
+  /// Asks the screen. The answer comes later, and where there is no screen it is that nothing was heard.
+  using AskScreen = std::function<void(const Encoding::RuntimeToScreen&, OnHeard)>;
+
+  explicit ScreenFallbackKeys(AskScreen _ask) noexcept;
 
   [[nodiscard]] bool IsStandIn() const noexcept override;
   void Open(std::span<const Crypto::Hash256> _commitments, OnOpened _onOpened) noexcept override;
@@ -42,7 +46,7 @@ private:
   /// Answers everything that waits with nothing, and holds nothing for opened.
   void Fail() noexcept;
 
-  CallBook& m_calls;
+  AskScreen m_ask;
   std::optional<Encoding::KeyGroup> m_opened;
   OnOpened m_onOpened;
   OnNext m_onNext;

@@ -175,8 +175,11 @@ profile for each confined program, and nothing removes those yet.
 - Set up an installation with keys of your own, add or remove a device, or come back after losing every device, without
   the test tools.
 - Use a security key, or the chip in your PC, for your keys.
-- Switch to new root keys after one was stolen. The page is there, under *Your devices*, and nothing takes your fallback
-  key yet ([ADR-157](ADR/ADR-157-the-page-of-the-switch.md)).
+- Switch to new root keys after one was stolen, with keys of your own. The page is there, under *Your devices*, and the
+  window takes a fallback key from paper: eight numbered lines, typed line by line, and a new one to write down and type
+  back ([ADR-158](ADR/ADR-158-the-fallback-key-on-paper-and-at-the-screen.md)). But the test tools sign with a key in
+  software in its place, and say so in the question, and nothing yet sets up an installation whose fallback key is on
+  paper. Nobody has typed one into the window on Windows.
 - Bring in an app, or open one other than those the test tools put in. The programs for it are there, and the button is
   not.
 - Lock NeuronCore with a PIN. Whoever sits at a device that runs can read what is on it.

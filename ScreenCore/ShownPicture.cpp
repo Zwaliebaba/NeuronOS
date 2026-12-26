@@ -236,7 +236,8 @@ constexpr std::int32_t PAGE_ROW_STEPS = 30 * STEPS_PER_UNIT;
     return "It signs one switch and is then forgotten. Nothing is typed here now.";
   case SittingStage::WritingNext:
     return "Write these eight lines on paper, under the heading “Fallback key. Secret. Only for a stolen root key.” No device "
-           "keeps them. Keep the paper you typed from until you are told that the switch counts.";
+           "keeps them. Keep the paper you typed from until you are told that the switch counts. If the switch is not made, destroy "
+           "this new one.";
   case SittingStage::TypingNext:
     return "Line by line, so that a slip of the pen is found now and not on the day you need the key.";
   case SittingStage::None:

@@ -182,7 +182,12 @@ WorkspaceHost::WorkspaceHost(RootKeys* _rootKeys, FallbackKeys* _fallbackKeys) n
                      m_fallbackKeys->GiveUp(); // the sitting is over: what signed is spent, and nothing of it is held
                    }
                  }}),
-    m_screenKeys(m_calls),
+    m_screenKeys(
+      [this](const Encoding::RuntimeToScreen& _request, ScreenFallbackKeys::OnHeard _onHeard)
+      {
+        m_calls.AskScreen(_request, [onHeard = std::move(_onHeard)](std::optional<Encoding::RuntimeToScreenAnswer>&& _answer)
+                          { onHeard(_answer && _answer->outcome == PCode::Outcome::Done); });
+      }),
     m_fallbackKeys(_fallbackKeys != nullptr ? _fallbackKeys : &m_screenKeys),
     m_adding(
       {.ask = [this](const Encoding::PairingRequest& _request, DeviceAdding::OnAnswer _then) { AskPairing(_request, std::move(_then)); },

@@ -12,6 +12,7 @@
 #include "Drawing/DrawList.h"
 #include "Encoding/BackupBook.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/FallbackKeyText.h"
 #include "Encoding/RecoveryNote.h"
 #include "Encoding/RecoveryNumbers.h"
 #include "Encoding/RuntimeScreenCalls.h"
@@ -427,6 +428,17 @@ struct Desk
     pair.CutLink();
     pair.Launch(Side::Center);
     pair.LaunchWithScreen(Side::Edge);
+  }
+  struct WithTypedFallbackKey
+  {
+  };
+  /// The first stage's machines with root keys in software and no fallback key in software: it is typed at the screen.
+  Desk(std::uint64_t _seed, WithTypedFallbackKey /*unused*/)
+    : keys(1),
+      pair(_seed, WithTallWindows(), Fixture(), &keys, nullptr)
+  {
+    pair.LaunchWithScreen(Side::Center);
+    pair.Launch(Side::Edge);
   }
   struct WithoutStandIn
   {
@@ -1921,6 +1933,77 @@ public:
     desk.Await(Side::Center, Views::LongWords(three));
     desk.Await(Side::Center, Views::LongWords(std::min(one, two)));
     Assert::IsFalse(desk.Sees(Side::Center, Views::LongWords(std::max(one, two))));
+  }
+
+  TEST_METHOD(ASwitchIsSignedByAFallbackKeyThatIsTypedAtTheScreen)
+  {
+    const Crypto::Hash256 three = FixtureCore::RootKeyName(1, FixtureCore::FixtureRootKey::Three).value_or(Crypto::Hash256{});
+    const auto linesOf = [](std::span<const std::uint8_t, Encoding::FALLBACK_KEY_BYTES> _key)
+    {
+      std::array<std::string, Encoding::FALLBACK_LINE_COUNT> lines;
+      for (std::size_t line = 0; line != lines.size(); ++line)
+      {
+        std::array<char, Encoding::FALLBACK_LINE_TEXT_BYTES> text{};
+        Encoding::WriteFallbackKeyLine(_key.subspan(line * Encoding::FALLBACK_LINE_BYTES).first<Encoding::FALLBACK_LINE_BYTES>(), line,
+                                       text);
+        lines[line].assign(text.begin(), text.end());
+      }
+      return lines;
+    };
+    Desk desk(53, Desk::WithTypedFallbackKey{});
+    desk.Press(Side::Center, "Your devices");
+    desk.Press(Side::Center, "Switch to new root keys …");
+    desk.Await(Side::Center, "ROOT KEYS THIS DEVICE HAS HEARD OF");
+    desk.Press(Side::Center, "One of mine afterwards");
+    desk.Await(Side::Center, "1 of them are yours afterwards");
+    desk.Press(Side::Center, "Make a new root key");
+    desk.Await(Side::Center, Views::LongWords(three));
+
+    // The page is the screen's own from here, and nothing of the workspace is on it.
+    desk.Press(Side::Center, "Go on with the fallback key …");
+    desk.Await(Side::Center, "Type your fallback key", ScreenLayer::None);
+    Assert::IsFalse(desk.Sees(Side::Center, "ROOT KEYS THIS DEVICE HAS HEARD OF"));
+    // Another key, however well it is typed, is not this identity's.
+    std::array<std::uint8_t, Encoding::FALLBACK_KEY_BYTES> other = FixtureCore::FIXTURE_FALLBACK_SECRET;
+    other[0] = static_cast<std::uint8_t>(other[0] ^ 1U);
+    for (const std::string& line : linesOf(other))
+    {
+      desk.Type(Side::Center, line);
+    }
+    desk.Await(Side::Center, "not the fallback key of this identity", ScreenLayer::None);
+    for (const std::string& line : linesOf(FixtureCore::FIXTURE_FALLBACK_SECRET))
+    {
+      desk.Type(Side::Center, line);
+    }
+    // The next key: written down, and typed back from the paper.
+    desk.Await(Side::Center, "Write down your next fallback key", ScreenLayer::None);
+    const std::string shown = desk.Seen(Side::Center, "Write down your next fallback key", ScreenLayer::None).front().text;
+    std::array<std::string, Encoding::FALLBACK_LINE_COUNT> next;
+    for (std::size_t line = 0; line != next.size(); ++line)
+    {
+      const std::size_t at = shown.find("\n" + std::to_string(line + 1) + "   ");
+      Assert::IsTrue(at != std::string::npos);
+      next[line] = shown.substr(at + 5, Encoding::FALLBACK_LINE_TEXT_BYTES);
+    }
+    desk.Hit(Side::Center, Platform::Key::Enter);
+    desk.Await(Side::Center, "Type the new key back", ScreenLayer::None);
+    for (const std::string& line : next)
+    {
+      desk.Type(Side::Center, line);
+    }
+    // The window is the workspace's again, with what the broker says the switch would do.
+    desk.Await(Side::Center, "WHAT THE SWITCH WOULD DO");
+    Assert::IsFalse(desk.Sees(Side::Center, "fallback key", ScreenLayer::None));
+    desk.Press(Side::Center, "Sign the switch …");
+    desk.Await(Side::Center, "Switch to these root keys?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Switch");
+    desk.Await(Side::Center, "The switch counts here.");
+    desk.PressLast(Side::Center, "Back");
+    desk.Await(Side::Center, "ROOT KEYS THAT COUNT");
+    desk.Await(Side::Center, Views::LongWords(three));
+    // What is typed now is the workspace's, and no page of the screen's comes back.
+    desk.pair.Simulation().RunFor(2 * SECOND);
+    Assert::IsFalse(desk.Sees(Side::Center, "fallback key", ScreenLayer::None));
   }
 
   TEST_METHOD(AnAppIsBroughtInByPressingAndGoesBackToTheVersionBefore)

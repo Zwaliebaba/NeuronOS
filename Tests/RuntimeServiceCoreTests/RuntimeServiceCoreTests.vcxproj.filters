@@ -19,6 +19,7 @@
     <ClCompile Include="Rig.cpp" />
     <ClCompile Include="RootKeyDeskTests.cpp" />
     <ClCompile Include="SwitchingTests.cpp" />
+    <ClCompile Include="ScreenFallbackKeysTests.cpp" />
     <ClCompile Include="SealedStoreTests.cpp" />
     <ClCompile Include="ResultCheckTests.cpp" />
     <ClCompile Include="ServedCallTests.cpp" />

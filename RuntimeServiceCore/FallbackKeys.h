@@ -2,8 +2,8 @@
 //
 // What holds the fallback key while a switch is made (ADR-078, "Where the fallback key is typed in"): it takes the key
 // that the person wrote down, makes the next one for them to write down, and signs the one switch. In the product that
-// is the process that holds the window, and until that is built nothing: a switch can't be made at the screen then. A
-// test and an installation of fixtures hand in a key in software.
+// is the process that holds the window (ScreenFallbackKeys, ADR-158). A test and an installation of fixtures hand in a
+// key in software.
 //
 // A person types and writes, so every answer comes later, and maybe never. Switching's host is the one caller.
 #pragma once
