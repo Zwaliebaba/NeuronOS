@@ -248,6 +248,33 @@ public:
     Assert::IsFalse(isKept("a16b686d61632d736563726574f5"), L"another extension");
   }
 
+  /// Written by hand from CTAP's text, and never said by a real key.
+  TEST_METHOD(TwoExtensionsInOneSpellingSayThatACredentialIsOnlyUsedWithThePin)
+  {
+    const auto isOnlyWithPin = [](const std::string& _extensionsInHex)
+    {
+      Bytes data = PlainCredential();
+      const Bytes extensions = BytesFromHex(_extensionsInHex);
+      data.insert(data.end(), extensions.begin(), extensions.end());
+      data[FLAGS_OFFSET] = extensions.empty() ? 0x45 : 0xC5;
+      const auto credential = Crypto::ReadNewCredential(data, NAME_HASH);
+      Assert::IsTrue(credential.has_value());
+      Assert::IsFalse(credential && credential->isKeptBehindPin && credential->isOnlyUsedWithPin, L"both at once");
+      return credential && credential->isOnlyUsedWithPin;
+    };
+    Assert::IsTrue(isOnlyWithPin("a26b6372656450726f74656374036b686d61632d736563726574f5"));
+    Assert::IsFalse(isOnlyWithPin(""), L"no extension");
+    Assert::IsFalse(isOnlyWithPin("a16b686d61632d736563726574f5"), L"secrets, and no word on the PIN");
+    Assert::IsFalse(isOnlyWithPin("a26b6372656450726f74656374026b686d61632d736563726574f5"), L"the PIN only where the ID isn't shown");
+    Assert::IsFalse(isOnlyWithPin("a26b6372656450726f74656374016b686d61632d736563726574f5"), L"a touch alone");
+    Assert::IsFalse(isOnlyWithPin("a16b6372656450726f7465637403"), L"the PIN always, and no secrets");
+    Assert::IsFalse(isOnlyWithPin("a26b6372656450726f74656374036b686d61632d736563726574f4"), L"it says that it gives no secrets");
+    Assert::IsFalse(isOnlyWithPin("a26b686d61632d736563726574f56b6372656450726f7465637403"), L"the other order");
+    Assert::IsFalse(isOnlyWithPin("a26b6372656450726f7465637418036b686d61632d736563726574f5"), L"another spelling of 3");
+    Assert::IsFalse(isOnlyWithPin("a26b6372656450726f74656374036b686d61632d736563726574f500"), L"something behind it");
+    Assert::IsFalse(isOnlyWithPin("a36b6372656450726f74656374036b686d61632d736563726574f5616101"), L"a third extension");
+  }
+
   TEST_METHOD(AnIdHasACeiling)
   {
     const auto withId = [](std::size_t _idBytes)

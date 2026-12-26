@@ -2323,6 +2323,18 @@ std::optional<Crypto::Hash256> WorkspaceHost::RootKeyToSignWith(const std::optio
   return other != keys.end() ? *other : keys.front();
 }
 
+bool WorkspaceHost::CanTakeLockSecrets(std::string_view _whatWasNotDone) noexcept
+{
+  // The broker asks a security key for a signature, and nothing asks one yet for the secret of a lock (ADR-146). So it is
+  // said before any question, and not after a yes that nothing could follow.
+  if (m_areKeysTheBrokers)
+  {
+    m_view.Say(std::string("This build can’t use a security key for the recovery key’s locks yet. ").append(_whatWasNotDone), true);
+    m_isDirty = true;
+  }
+  return !m_areKeysTheBrokers;
+}
+
 bool WorkspaceHost::HasRootKey(const Crypto::Hash256& _rootKey) noexcept
 {
   if (!m_keys.IsReady())
@@ -2843,14 +2855,14 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   }
   else if (const auto* open = std::get_if<Views::OpenRecoveryKeyWish>(&_wish))
   {
-    if (HasRootKey(open->rootKey))
+    if (CanTakeLockSecrets("Nothing was opened.") && HasRootKey(open->rootKey))
     {
       Ask(Views::TextOfOpeningRecoveryKey(open->rootKey), [this, rootKey = open->rootKey] { m_recoveryKey.Open(rootKey); });
     }
   }
   else if (const auto* lock = std::get_if<Views::LockRecoveryKeyWish>(&_wish))
   {
-    if (HasRootKey(lock->rootKey))
+    if (CanTakeLockSecrets("No lock was made.") && HasRootKey(lock->rootKey))
     {
       Ask(Views::TextOfLockingRecoveryKey(lock->rootKey, m_shown), [this, rootKey = lock->rootKey] { m_recoveryKey.Lock(rootKey); });
     }
