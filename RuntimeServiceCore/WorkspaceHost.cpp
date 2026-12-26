@@ -17,6 +17,7 @@
 #include "WorkspaceCore/Names.h"
 #include "WorkspaceCore/PlacementChoices.h"
 #include "WorkspaceCore/Tasks.h"
+#include "WorkspaceCore/WrittenDown.h"
 
 #include <algorithm>
 #include <iterator>
@@ -151,6 +152,7 @@ WorkspaceHost::WorkspaceHost(RootKeys* _rootKeys) noexcept
     m_machine({.ask = [this](const Encoding::BackupRequest& _request, OnBackup _then) { AskBackup(_request, std::move(_then)); },
                .askPairing = [this](const Encoding::PairingRequest& _request, MachineDesk::OnPairing _then)
                { AskPairing(_request, std::move(_then)); },
+               .isSeen = [this] { return m_hasScreen; },
                .askWhatThisIs = [this] { AskDevices(); },
                .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
                .onChanged = [this] { Gather(); },
@@ -168,6 +170,10 @@ WorkspaceHost::WorkspaceHost(RootKeys* _rootKeys) noexcept
               m_isDirty = true;
             },
             .sayRefused = [this](const Encoding::OwnerAnswer& _answer) { SayRefused(_answer.outcome, _answer.detail); }}),
+    m_comingBack({.ask = [this](const Encoding::BackupRequest& _request, OnBackup _then) { AskBackup(_request, std::move(_then)); },
+                  .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
+                  .onChanged = [this] { Gather(); },
+                  .sayRefused = [this](const Encoding::OwnerAnswer& _answer) { SayRefused(_answer.outcome, _answer.detail); }}),
     m_adding(
       {.ask = [this](const Encoding::PairingRequest& _request, DeviceAdding::OnAnswer _then) { AskPairing(_request, std::move(_then)); },
        .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
@@ -565,6 +571,7 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
   m_pinning.OnTime();
   m_machine.OnTime();
   m_lock.OnTime();
+  m_comingBack.OnTime();
   m_adding.OnTime();
   m_recoveryKey.OnTime();
   m_packages.OnTime();
@@ -597,9 +604,10 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
 std::uint64_t WorkspaceHost::NextDeadlineNanoseconds() const noexcept
 {
   std::uint64_t next = std::min(m_reader.NextDeadlineNanoseconds(), m_pinning.NextDeadlineNanoseconds());
-  for (const std::uint64_t at : {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds(),
-                                 m_lock.NextNanoseconds(), m_adding.NextNanoseconds(), m_packages.NextNanoseconds(),
-                                 m_shelf.NextNanoseconds(), m_restoreAtNanoseconds, m_recoveryKey.NextNanoseconds()})
+  for (const std::uint64_t at :
+       {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds(), m_lock.NextNanoseconds(),
+        m_comingBack.NextNanoseconds(), m_adding.NextNanoseconds(), m_packages.NextNanoseconds(), m_shelf.NextNanoseconds(),
+        m_restoreAtNanoseconds, m_recoveryKey.NextNanoseconds()})
   {
     next = at == 0 ? next : std::min(next, at);
   }
@@ -855,6 +863,7 @@ void WorkspaceHost::AskDevices() noexcept
                 {
                   m_machine.Forget();
                   m_lock.Forget();
+                  m_comingBack.Forget();
                   if (m_hasScreen)
                   {
                     m_recoveryKey.Begin(); // which root keys count may have changed
@@ -1029,8 +1038,8 @@ void WorkspaceHost::GoOnIntroducing() noexcept
         else if (confirmed->verdict == NodeConfirmation::Added)
         {
           m_introduction.reset();
-          m_view.OpenBackup();
-          m_view.Say("The storage node was added.", false);
+          m_view.OpenNumbers();
+          m_view.Say("The storage node was added. Write these down.", false);
           AskHowBackupStands();
         }
         else if (confirmed->verdict == NodeConfirmation::Wrong)
@@ -1567,6 +1576,10 @@ void WorkspaceHost::Gather() noexcept
   shown.lock = m_lock.Shown();
   shown.canBeLocked = m_lock.CanBeLocked();
   shown.hasLockOfATest = m_lock.HasLockOfATest();
+  if (shown.machine)
+  {
+    shown.machine->comingBack = m_comingBack.Shown();
+  }
   shown.pairing = m_adding.Shown();
   shown.restore = m_restore;
   shown.recoveryKey = m_recoveryKey.Shown();
@@ -1605,6 +1618,13 @@ void WorkspaceHost::Gather() noexcept
       bodies.insert(bodies.end(), listed.bodies.begin(), listed.bodies.end());
     }
     AddStates(workspace, shown.states);
+    for (const WorkspaceCore::WrittenDown& thing : WorkspaceCore::WrittenDownIn(document))
+    {
+      if (!std::ranges::contains(shown.writtenDown, thing))
+      {
+        shown.writtenDown.push_back(thing);
+      }
+    }
     for (const Encoding::RankingWeights& weights : WorkspaceCore::WeightsWritten(document))
     {
       if (!std::ranges::contains(shown.weights, weights))
@@ -1794,8 +1814,11 @@ void WorkspaceHost::Gather() noexcept
         {
           one.states.push_back({.kind = StateKind::BackupFailed});
         }
-        shown.backup = Views::ShownBackup{
-          .nodes = {}, .standing = m_backup->standing, .trouble = m_backup->trouble, .doneAtNanoseconds = m_backup->doneAtNanoseconds};
+        shown.backup = Views::ShownBackup{.identity = m_backup->identity,
+                                          .nodes = {},
+                                          .standing = m_backup->standing,
+                                          .trouble = m_backup->trouble,
+                                          .doneAtNanoseconds = m_backup->doneAtNanoseconds};
         for (const Encoding::NamedNode& node : m_backup->nodes)
         {
           shown.backup->nodes.push_back(
@@ -2304,7 +2327,8 @@ void WorkspaceHost::Ask(Views::QuestionText _text, Then _onApproved) noexcept
 std::vector<Crypto::Hash256> WorkspaceHost::UsableRootKeys() const noexcept
 {
   std::vector<Crypto::Hash256> keys = m_keys.Keys();
-  std::erase_if(keys, [this](const Crypto::Hash256& _key) { return !m_devices || !std::ranges::contains(m_devices->rootKeys, _key); });
+  const std::vector<Crypto::Hash256>& counting = m_devices ? m_devices->rootKeys : m_comingBack.RootKeys();
+  std::erase_if(keys, [&counting](const Crypto::Hash256& _key) { return !std::ranges::contains(counting, _key); });
   return keys;
 }
 
@@ -2419,6 +2443,106 @@ void WorkspaceHost::AskAboutEvent(const Crypto::Hash256& _rootKey, const std::ve
           [this, event, onSubmitted](const std::vector<std::uint8_t>& _signatures)
           { AskIdentity(Encoding::AskSubmit{.event = {.record = event, .signatures = _signatures}}, onSubmitted); }, again);
       });
+}
+
+void WorkspaceHost::LetRead() noexcept
+{
+  if (m_comingBack.Permits().empty() || !m_keys.IsReady())
+  {
+    return;
+  }
+  if (UsableRootKeys().empty())
+  {
+    SayWrong("The storage node names no root key that can be asked here. The node may be at fault, and not your key.");
+    return;
+  }
+  const auto rootKey = RootKeyToSignWith();
+  if (!rootKey)
+  {
+    return;
+  }
+  // What is signed later is what the question was made from, whatever is asked for meanwhile.
+  const std::vector<std::vector<std::uint8_t>> permits = m_comingBack.Permits();
+  auto text = Views::TextOfPermits(permits);
+  if (!text)
+  {
+    SayRefused(PCode::Outcome::Rejected, 0);
+    return;
+  }
+  Ask(*std::move(text), [this, key = *rootKey, permits] { SignPermits(key, permits, {}); });
+}
+
+/// By value, since what the last touch handed over may be gone while the next one is asked for.
+void WorkspaceHost::SignPermits(Crypto::Hash256 _rootKey, std::vector<std::vector<std::uint8_t>> _permits,
+                                std::vector<Encoding::NodeShowPermit> _signed) noexcept
+{
+  if (_signed.size() >= _permits.size())
+  {
+    m_comingBack.Read(std::move(_signed));
+    return;
+  }
+  const std::vector<std::uint8_t> permit = _permits[_signed.size()];
+  // Whoever comes back may not know which of their root keys they still have.
+  const RootKeyDesk::Signing signing{
+    .rootKey = _rootKey, .kind = SignedKind::BackupPermit, .hasOther = false, .isAnyRight = _signed.empty()};
+  m_keys.Sign(signing, permit,
+              [this, permits = std::move(_permits), done = std::move(_signed)](const std::vector<std::uint8_t>& _signatures)
+              {
+                const auto signer = m_comingBack.SignerIn(_signatures);
+                if (!signer)
+                {
+                  SayWrong("What signed is none of the root keys that the storage node names. Nothing was read.");
+                  return;
+                }
+                std::vector<Encoding::NodeShowPermit> more = done;
+                more.push_back({.permit = permits[done.size()], .signatures = _signatures});
+                SignPermits(*signer, permits, std::move(more));
+              });
+}
+
+void WorkspaceHost::BecomeDevice() noexcept
+{
+  const std::vector<std::uint8_t> event = m_comingBack.AddDevice();
+  const Crypto::Hash256 rootKey = m_comingBack.SignedWith();
+  if (event.empty() || !HasRootKey(rootKey))
+  {
+    return;
+  }
+  auto text = Views::TextOfAddingThisMachine(event, m_comingBack.Identity(), rootKey);
+  if (!text)
+  {
+    SayRefused(PCode::Outcome::Rejected, 0);
+    return;
+  }
+  Ask(*std::move(text),
+      [this, rootKey, event]
+      {
+        m_keys.Sign({.rootKey = rootKey, .kind = SignedKind::KeyEvent, .hasOther = false}, event,
+                    [this, event](const std::vector<std::uint8_t>& _signatures)
+                    { m_comingBack.Become({.record = event, .signatures = _signatures}); });
+      });
+}
+
+void WorkspaceHost::KeepWrittenDown(const std::vector<WorkspaceCore::WrittenDown>& _things) noexcept
+{
+  WithWorkspace(
+    [this, _things](const Crypto::Hash256& _workspace)
+    {
+      WorkspaceCore::Edit edit;
+      const bool isRight = std::ranges::all_of(_things, [&edit](const WorkspaceCore::WrittenDown& _thing)
+                                               { return WorkspaceCore::MarkWrittenDown(edit, _thing); });
+      if (!isRight || edit.IsEmpty())
+      {
+        SayRefused(PCode::Outcome::Rejected, 0);
+        return;
+      }
+      Write(_workspace, std::move(edit),
+            [this]
+            {
+              m_view.Say("What is on your paper is right.", false);
+              m_isDirty = true;
+            });
+    });
 }
 
 void WorkspaceHost::Approve(const Crypto::Hash256& _task, const Encoding::ApprovalBody& _body, const Then& _then,
@@ -2885,6 +3009,27 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   else if (std::holds_alternative<Views::StopJoiningWish>(_wish))
   {
     m_machine.StopJoining();
+  }
+  else if (const auto* checked = std::get_if<Views::NumbersCheckedWish>(&_wish))
+  {
+    KeepWrittenDown(checked->things);
+  }
+  else if (const auto* come = std::get_if<Views::ComeBackWish>(&_wish))
+  {
+    m_comingBack.Begin(come->asked);
+  }
+  else if (std::holds_alternative<Views::LetReadWish>(_wish))
+  {
+    LetRead();
+  }
+  else if (std::holds_alternative<Views::BecomeDeviceWish>(_wish))
+  {
+    BecomeDevice();
+  }
+  else if (std::holds_alternative<Views::StopComingBackWish>(_wish))
+  {
+    m_keys.GiveUp(); // what it would sign is for nobody any more
+    m_comingBack.Stop();
   }
   else if (std::holds_alternative<Views::MakeNewKeysWish>(_wish))
   {

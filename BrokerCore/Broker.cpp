@@ -918,7 +918,12 @@ void Broker::OnSecurityKeyForLock(SecurityKeyResult&& _result) noexcept
   }
   switch (_result.error())
   {
-  case SecurityKeyFault::GivenUp:  // the person closed Windows's window: no second one opens by itself
+  case SecurityKeyFault::GivenUp:
+    // The person closed Windows's window: no second one opens by itself. But Windows may have waited in it for another
+    // key than the one that is plugged in, so the next try begins with the next lock.
+    BeginNextTryAfterThisLock();
+    EndSecurityKeyUnlock(false);
+    return;
   case SecurityKeyFault::NoScreen: // and where no question can be asked at all, the next would fare the same
   case SecurityKeyFault::TooSoon:
   case SecurityKeyFault::NotAsked:

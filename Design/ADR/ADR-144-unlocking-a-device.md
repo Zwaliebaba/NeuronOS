@@ -594,7 +594,9 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   question and answers the second. **A try begins with the lock after the one that a key last refused** (the
   review's finding 44): the launcher waits longer after every question that no key answered, a refusal is such a
   one, and whoever has the second root key alone would otherwise begin every try with a refusal and be asked for
-  their own lock too soon, for good. A try that came too soon asked no key and changes nothing of that. An answer is checked against the public key in the lock before its secret is
+  their own lock too soon, for good. A try that came too soon asked no key and changes nothing of that.
+  A window of Windows's that the person closed counts as a refusal here (finding 50): Windows may have waited in
+  it for another key than the one that is plugged in, and a close by mistake costs one refusal at the other lock. An answer is checked against the public key in the lock before its secret is
   tried, and whether the secret is right only the lock says. The request carries nothing that was typed, and what
   comes with it all the same is wiped unread: the PIN is the security key's, and Windows asks for it in its own
   window. The runtime waits 130 seconds for this one call, a little longer than the broker waits for the key, and

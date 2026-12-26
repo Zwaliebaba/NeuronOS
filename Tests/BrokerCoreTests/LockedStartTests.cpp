@@ -1069,6 +1069,35 @@ public:
                    L"the try after one that came too soon began with the other root key's lock again");
   }
 
+  // Windows may keep its window open for a key that has not the credential, and ask for another one. Then no refusal
+  // comes: the person closes the window, and that is all the broker hears of it.
+  TEST_METHOD(ReviewTheSecondRootKeyOpensWhereWindowsWaitsForAnotherKey)
+  {
+    Scene scene;
+    KnownSecurityKey first(3);
+    KnownSecurityKey second(4);
+    StartUnderSecurityKeys(scene, {&first, &second});
+    scene.machine.At(0).securityKeyLimit.emplace();
+    scene.machine.At(0).securityKey = [&second](std::span<const std::uint8_t> _ask)
+    {
+      Bytes said = second.Answer(_ask);
+      const auto answer = Encoding::ReadSecurityKeyAnswer(said);
+      if (answer && answer->outcome == Encoding::SecurityKeyOutcome::Refused)
+      {
+        Assert::IsTrue(Encoding::WriteSecurityKeyAnswer({.outcome = Encoding::SecurityKeyOutcome::GivenUp},
+                                                        std::span(said).first<Encoding::SECURITY_KEY_ANSWER_BYTES>()));
+      }
+      return said;
+    };
+    bool isOpen = false;
+    for (int tries = 0; tries < 6 && !isOpen; ++tries)
+    {
+      isOpen = AskSecurityKeyToUnlock(scene).outcome == Outcome::Done;
+      scene.machine.Wait(10 * Machine::MINUTE);
+    }
+    Assert::IsTrue(isOpen, L"the second root key's lock was never asked for");
+  }
+
   /// A broker that gets no turn for a time, as when the machine sleeps. What came meanwhile is there when it wakes.
   class Stalled final : public Platform::Program
   {

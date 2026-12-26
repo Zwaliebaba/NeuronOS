@@ -110,6 +110,12 @@ struct ConfirmNodeWish
   std::uint32_t confirmation = 0;
   bool operator==(const ConfirmNodeWish&) const = default;
 };
+/// The person typed back the numbers of these: the identity, and storage nodes by the names of their keys.
+struct NumbersCheckedWish
+{
+  std::vector<WorkspaceCore::WrittenDown> things;
+  bool operator==(const NumbersCheckedWish&) const = default;
+};
 struct StopAddingWish
 {
   bool operator==(const StopAddingWish&) const = default;
@@ -160,6 +166,28 @@ struct StopJoiningWish
 struct MakeNewKeysWish
 {
   bool operator==(const MakeNewKeysWish&) const = default;
+};
+
+// Coming back after every device was lost (ADR-083, ADR-131).
+
+/// Look for these storage nodes.
+struct ComeBackWish
+{
+  Encoding::AskBeginRecovery asked;
+  bool operator==(const ComeBackWish&) const = default;
+};
+/// Ask for the root key's word that this machine may read what they hold, and then for its word that it is a device.
+struct LetReadWish
+{
+  bool operator==(const LetReadWish&) const = default;
+};
+struct BecomeDeviceWish
+{
+  bool operator==(const BecomeDeviceWish&) const = default;
+};
+struct StopComingBackWish
+{
+  bool operator==(const StopComingBackWish&) const = default;
 };
 
 // At the device that adds it.
@@ -343,8 +371,8 @@ using WorkspaceWish =
                StopJoiningWish, MakeNewKeysWish, OpenPairingWish, TypeJoinCodeWish, AddDeviceWish, EndPairingWish, ContinueFromBackupWish,
                OpenRecoveryKeyWish, LockRecoveryKeyWish, CloseRecoveryKeyWish, LookAtRootKeyWish, MakeRootKeyWish, ReplaceRootKeyWish,
                ApproveFirstWish, GoOnWithKeyWish, GiveUpKeyWish, UseOtherKeyWish, BringInAppWish, DropPackageWish, LookAtPackageWish,
-               PickAppWish, OfferVersionWish, PickForViewWish, MakeForViewWish, PreferWish, DescribeWish, SetWeightsWish, UnlockWish,
-               LockWish>;
+               PickAppWish, OfferVersionWish, PickForViewWish, MakeForViewWish, PreferWish, DescribeWish, SetWeightsWish,
+               NumbersCheckedWish, ComeBackWish, LetReadWish, BecomeDeviceWish, StopComingBackWish, UnlockWish, LockWish>;
 
 struct WorkspacePicture
 {
@@ -375,6 +403,8 @@ public:
 
   /// Shows the backup of this device, as after a node was added.
   void OpenBackup() noexcept;
+  /// Shows what to write down, as after a node was added.
+  void OpenNumbers() noexcept;
 
   /// Opens a task, as after it was made. It may not be in the workspace yet.
   void OpenTask(const Crypto::Hash256& _task) noexcept;
@@ -388,6 +418,7 @@ private:
     Description, // of one of them
     Backup,      // of this device
     AddNode,
+    Numbers, // what to write down
     AddDevice,
     RecoveryKey,
     RootKey, // that is being replaced
@@ -435,6 +466,8 @@ private:
   [[nodiscard]] std::int32_t DrawLock(ListMaker& _maker, const ShownLock& _lock, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawServing(ListMaker& _maker, const ShownServing& _serving, std::int32_t _y, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawJoining(ListMaker& _maker, const ShownMachine& _machine, std::int32_t _y, std::int32_t _width) noexcept;
+  [[nodiscard]] std::int32_t DrawNumbers(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
+  [[nodiscard]] std::int32_t DrawComingBack(ListMaker& _maker, const ShownMachine& _machine, std::int32_t _y, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawAddDevice(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] static std::int32_t DrawRestore(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] static std::int32_t DrawRecoveryKey(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
@@ -453,6 +486,12 @@ private:
   [[nodiscard]] bool ActOnJoining(Control _control, const ShownWorkspace& _workspace) noexcept;
   /// The same for the lock of this device.
   [[nodiscard]] bool ActOnLock(const Target& _target) noexcept;
+  /// The same for coming back after a loss, and for what is written down for it.
+  [[nodiscard]] bool ActOnComingBack(Control _control, const ShownWorkspace& _workspace) noexcept;
+  /// Holds what was typed back against what it has to be.
+  void ComparePaper(const ShownBackup& _backup) noexcept;
+  /// Takes what was typed to come back as a wish. False, once it was said, where a part of it can't be right.
+  [[nodiscard]] bool ReadWrittenDown() noexcept;
   /// The same for an app that is brought in.
   [[nodiscard]] bool ActOnPackage(const Target& _target) noexcept;
   /// The same for where work runs.
@@ -485,6 +524,8 @@ private:
   Encoding::NodeRole m_nodeUse = Encoding::NodeRole::Backup; // of the storage node that is being added
   std::optional<Control> m_newDeviceUse;                     // of the device that is being added, once it was said
   bool m_isRestoreSeen = false;                              // its page came up by itself once
+  bool m_isCheckingNumbers = false;                          // they are typed back, and so not shown
+  bool m_isComingBack = false;                               // the page for it is open, at a machine that is no device
   bool m_isAskingToJoin = false;                             // the page for it is open, at a machine that is no device
   TypedSecret m_typedForLock;                                // in no field: it is a secret
   bool m_isLockSeen = false;                                 // what is typed went to its page by itself once

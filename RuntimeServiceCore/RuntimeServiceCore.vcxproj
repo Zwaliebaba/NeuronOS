@@ -169,6 +169,7 @@
     <ClCompile Include="AppWatch.cpp" />
     <ClCompile Include="BlobSeal.cpp" />
     <ClCompile Include="CallBook.cpp" />
+    <ClCompile Include="ComingBack.cpp" />
     <ClCompile Include="ContentSeal.cpp" />
     <ClCompile Include="LargeContent.cpp" />
     <ClCompile Include="DeviceAdding.cpp" />
@@ -202,6 +203,7 @@
     <ClInclude Include="BlobSeal.h" />
     <ClInclude Include="CallBook.h" />
     <ClInclude Include="CallParts.h" />
+    <ClInclude Include="ComingBack.h" />
     <ClInclude Include="ContentSeal.h" />
     <ClInclude Include="LargeContent.h" />
     <ClInclude Include="DeviceAdding.h" />

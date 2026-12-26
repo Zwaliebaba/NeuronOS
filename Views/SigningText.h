@@ -49,9 +49,18 @@ struct QuestionText
 /// Opening the recovery key with that root key, and locking it for one. Neither signs anything, and both take the key.
 [[nodiscard]] QuestionText TextOfOpeningRecoveryKey(const Crypto::Hash256& _rootKey) noexcept;
 [[nodiscard]] QuestionText TextOfLockingRecoveryKey(const Crypto::Hash256& _rootKey, const ShownWorkspace& _workspace) noexcept;
+/// The event that makes this machine a device of an identity whose devices are all lost. The identity is the one the root
+/// key let this machine read, since the event names only what it rests on.
+[[nodiscard]] std::optional<QuestionText> TextOfAddingThisMachine(std::span<const std::uint8_t> _event, const Crypto::Hash256& _identity,
+                                                                  const Crypto::Hash256& _rootKey) noexcept;
+
 /// An approval that a root key is to sign.
 [[nodiscard]] std::optional<QuestionText> TextOfApproval(std::span<const std::uint8_t> _approval,
                                                          const ShownWorkspace& _workspace) noexcept;
+
+/// The permissions that a root key is to sign so that this machine may read the storage nodes (ADR-082). Nothing where one
+/// can't be read, or where they are not all for one machine and one identity.
+[[nodiscard]] std::optional<QuestionText> TextOfPermits(std::span<const std::vector<std::uint8_t>> _permits) noexcept;
 
 /// Publishing what a package holds (ADR-142): every word is from the bytes that would be published, or from what this
 /// device knows. Nothing where it asks for something that this build has no words for.
