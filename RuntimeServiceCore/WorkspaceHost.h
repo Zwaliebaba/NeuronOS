@@ -275,6 +275,11 @@ private:
   /// other: it is the one that the signature takes away.
   [[nodiscard]] std::optional<Crypto::Hash256> RootKeyToSignWith(const std::optional<Crypto::Hash256>& _last = {}) noexcept;
   /// The root keys that count and can be asked here.
+  /// The root keys that count: the log's, or those that the storage nodes named to a machine that comes back.
+  [[nodiscard]] const std::vector<Crypto::Hash256>& CountingRootKeys() const noexcept;
+  /// Asks the broker which of them it can ask, where they are others than at the last question.
+  void AskWhichKeysWhereTheyChanged() noexcept;
+  void AskWhichKeysAnew() noexcept;
   [[nodiscard]] std::vector<Crypto::Hash256> UsableRootKeys() const noexcept;
   /// Says so where it can’t be used here.
   [[nodiscard]] bool HasRootKey(const Crypto::Hash256& _rootKey) noexcept;
@@ -286,8 +291,9 @@ private:
   void TakeInput(const Encoding::TakeInput& _taken) noexcept;
 
   CallBook m_calls;
-  bool m_areKeysTheBrokers;    // and no stand-ins
-  BrokerRootKeys m_brokerKeys; // before whatever uses them
+  bool m_areKeysTheBrokers;                                   // and no stand-ins
+  std::optional<std::vector<Crypto::Hash256>> m_keysAskedFor; // the counting root keys at the last question for them
+  BrokerRootKeys m_brokerKeys;                                // before whatever uses them
   RootKeyDesk m_keys;
   MachineDesk m_machine;
   ComingBack m_comingBack;

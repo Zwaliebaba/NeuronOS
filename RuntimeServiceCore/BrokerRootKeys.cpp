@@ -48,7 +48,17 @@ using Views::RootKeyStage;
 
 [[nodiscard]] Encoding::RootKeySigns SignsOf(SignedKind _kind) noexcept
 {
-  return _kind == SignedKind::Approval ? Encoding::RootKeySigns::Approval : Encoding::RootKeySigns::KeyEvent;
+  // No default: a kind that is added later has to be given its place here, or the compiler says so.
+  switch (_kind)
+  {
+  case SignedKind::KeyEvent:
+    return Encoding::RootKeySigns::KeyEvent;
+  case SignedKind::Approval:
+    return Encoding::RootKeySigns::Approval;
+  case SignedKind::BackupPermit:
+    return Encoding::RootKeySigns::BackupPermit;
+  }
+  return Encoding::RootKeySigns::KeyEvent;
 }
 
 [[nodiscard]] bool IsSame(const RootKeyProgress& _one, const RootKeyProgress& _other) noexcept

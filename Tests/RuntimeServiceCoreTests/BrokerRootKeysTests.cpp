@@ -587,6 +587,19 @@ public:
       }
     }
   }
+
+  TEST_METHOD(EachKindIsAskedForAsItself)
+  {
+    using RuntimeServiceCore::SignedKind;
+    for (const auto& [kind, asked] : {std::pair{SignedKind::KeyEvent, Encoding::RootKeySigns::KeyEvent},
+                                      std::pair{SignedKind::Approval, Encoding::RootKeySigns::Approval},
+                                      std::pair{SignedKind::BackupPermit, Encoding::RootKeySigns::BackupPermit}})
+    {
+      Bench bench;
+      bench.keys.Sign(ROOT_KEY, kind, std::vector<std::uint8_t>{1}, [](const RootKeyProgress&, const std::vector<std::uint8_t>*) {});
+      Assert::IsTrue(bench.Last<Encoding::AskSignWithRootKey>().kind == asked, L"another kind is asked for");
+    }
+  }
 };
 
 } // namespace Neuron::RuntimeServiceCoreTests

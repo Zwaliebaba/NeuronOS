@@ -822,10 +822,6 @@ void WorkspaceHost::AskDevices() noexcept
                   const bool isOther = m_devices != *known;
                   m_devices = *known;
                   ListOnce();
-                  if (isOther && m_areKeysTheBrokers)
-                  {
-                    m_brokerKeys.AskWhichKeys(); // the log has other root keys, or this is the first time
-                  }
                   if (isOther)
                   {
                     for (auto& [object, sync] : m_sync)
@@ -1521,6 +1517,7 @@ void WorkspaceHost::OnPlacements(const std::function<const PlacementExplained*(c
 
 void WorkspaceHost::Gather() noexcept
 {
+  AskWhichKeysWhereTheyChanged();
   Views::ShownWorkspace shown;
   shown.machine = m_machine.Shown();
   if (shown.machine)
@@ -2271,10 +2268,35 @@ void WorkspaceHost::Ask(Views::QuestionText _text, Then _onApproved) noexcept
   m_isDirty = true;
 }
 
+const std::vector<Crypto::Hash256>& WorkspaceHost::CountingRootKeys() const noexcept
+{
+  return m_devices ? m_devices->rootKeys : m_comingBack.RootKeys();
+}
+
+void WorkspaceHost::AskWhichKeysWhereTheyChanged() noexcept
+{
+  // The broker names those of the log's root keys that it can ask, or of those that the storage nodes named to a machine
+  // that comes back. So it is asked whenever those are others than at the last question.
+  const std::vector<Crypto::Hash256>& counting = CountingRootKeys();
+  if (m_areKeysTheBrokers && !counting.empty() && m_keysAskedFor != counting)
+  {
+    m_keysAskedFor = counting;
+    m_brokerKeys.AskWhichKeys();
+  }
+}
+
+void WorkspaceHost::AskWhichKeysAnew() noexcept
+{
+  if (m_areKeysTheBrokers)
+  {
+    m_brokerKeys.AskWhichKeys();
+  }
+}
+
 std::vector<Crypto::Hash256> WorkspaceHost::UsableRootKeys() const noexcept
 {
   std::vector<Crypto::Hash256> keys = m_keys.Keys();
-  const std::vector<Crypto::Hash256>& counting = m_devices ? m_devices->rootKeys : m_comingBack.RootKeys();
+  const std::vector<Crypto::Hash256>& counting = CountingRootKeys();
   std::erase_if(keys, [&counting](const Crypto::Hash256& _key) { return !std::ranges::contains(counting, _key); });
   return keys;
 }
@@ -2290,6 +2312,7 @@ std::optional<Crypto::Hash256> WorkspaceHost::RootKeyToSignWith(const std::optio
   {
     m_view.Say("None of your root keys can be asked here.", true);
     m_isDirty = true;
+    AskWhichKeysAnew(); // the broker may not have answered the last time
     return std::nullopt;
   }
   if (m_signingKey && m_signingKey != _last && std::ranges::contains(keys, *m_signingKey))
@@ -2401,6 +2424,7 @@ void WorkspaceHost::LetRead() noexcept
   if (UsableRootKeys().empty())
   {
     SayWrong("The storage node names no root key that can be asked here. The node may be at fault, and not your key.");
+    AskWhichKeysAnew(); // the broker may not have answered the last time
     return;
   }
   const auto rootKey = RootKeyToSignWith();
