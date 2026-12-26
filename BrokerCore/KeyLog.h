@@ -49,6 +49,9 @@ inline constexpr std::size_t SHELF_BYTES_MAX = Encoding::KEPT_BYTES_MAX - 4096;
 /// How many root keys have a room that no held event names, only a kept one: the key that a replacement brought in
 /// which was made void, with what that key signed (ADR-148). Whoever signs replacements gets no more rooms than these.
 inline constexpr std::size_t SHELF_KEPT_KEYS_MAX = 16;
+/// How often the past of a switch is judged again because leaving a device out took the hold from another. After
+/// that every device that is still asked about is left out.
+inline constexpr std::size_t PAST_ROUNDS_MAX = 4;
 /// How far taking a switch follows what it rests on into the shelf.
 inline constexpr std::size_t SHELF_PULL_DEPTH_MAX = 4;
 /// What one mark is counted as in its room: more than it is written with. All the marks a room can hold leave most

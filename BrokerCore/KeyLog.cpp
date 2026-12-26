@@ -1419,8 +1419,12 @@ Rules::JudgedLog KeyLog::PastWith(std::span<const Crypto::Hash256> _notYours, st
   const auto isLeftOut = [&](const Crypto::Hash256& _name)
   { return std::ranges::find(_notYours, _name) != _notYours.end() || std::ranges::binary_search(_outHeldDevices, _name); };
   Rules::JudgedLog past;
+  // The devices that are held in that past before any is left out for its mark, and whether removed. Such a hold is
+  // lost when the device that signed it is left out, which no mark foresaw: then its device is left out as well.
+  std::map<Crypto::Hash256, bool> heldAtFirst;
   // Leaving one device out may take the hold from another, which it signed: so this goes round until none is added.
-  for (;;)
+  // Not for ever: after so many rounds every device that is still asked about is left out, and that is the past.
+  for (std::size_t round = 0;; ++round)
   {
     std::vector<Rules::KeyEvent> events;
     events.reserve(m_events.size() + _outShelved.size());
@@ -1455,6 +1459,19 @@ Rules::JudgedLog KeyLog::PastWith(std::span<const Crypto::Hash256> _notYours, st
         break;
       }
     }
+    if (round == 0)
+    {
+      for (const Rules::KeyEvent& event : events)
+      {
+        const Rules::DeviceStanding standing = Rules::StandingOf(past, event.id);
+        if (event.kind == Rules::KeyEventKind::AddDevice && standing.isYours && (standing.isRemoved || standing.isSuspended) &&
+            std::ranges::find(_broughtBack, event.id) == _broughtBack.end() && !std::ranges::binary_search(marked, event.id))
+        {
+          heldAtFirst.emplace(event.id, standing.isRemoved);
+          marked.insert(std::ranges::upper_bound(marked, event.id), event.id);
+        }
+      }
+    }
     const std::size_t before = _outHeldDevices.size();
     for (const Crypto::Hash256& device : marked)
     {
@@ -1464,8 +1481,11 @@ Rules::JudgedLog KeyLog::PastWith(std::span<const Crypto::Hash256> _notYours, st
       }
       const Rules::DeviceStanding standing = Rules::StandingOf(past, device);
       const auto mark = m_marks.find(device);
-      const bool isOnlySuspended = mark != m_marks.end() && !mark->second.mark.wasRemoved;
-      if (!(standing.isYours && (standing.isRemoved || (isOnlySuspended && standing.isSuspended))))
+      const auto first = heldAtFirst.find(device);
+      const bool wasRemoved = first != heldAtFirst.end() ? first->second : (mark != m_marks.end() && mark->second.mark.wasRemoved);
+      const bool isHeldThere = standing.isRemoved || (!wasRemoved && standing.isSuspended);
+      // One that is no device of yours in that past is not named by the switch anyway, and nothing is said of it.
+      if (standing.isYours && (!isHeldThere || round > PAST_ROUNDS_MAX))
       {
         _outHeldDevices.insert(std::ranges::upper_bound(_outHeldDevices, device), device);
       }

@@ -88,6 +88,12 @@ device signs. At a start the store's events all pass for ones that counted: the 
   suspension a forged removal of the suspending device made void does not stay a device of yours through the
   switch, and a hold that the forger signs in its place, which the person names as not theirs, changes nothing.
   See "The person names the root keys that were not theirs" for why the key behind a mark decides nothing.
+- **A device that is held in that past stays held or is left out.** A hold is lost when the device that signed it is
+  left out for its mark, which no mark foresaw: the laptop that suspended a stolen machine has a mark and goes, and
+  the stolen machine goes with it. So what is held in the past before any device is left out is asked about again
+  after each is, four times at most; after that every device that is still asked about is left out. A hold that is
+  lost because the person said that its signer's side was not theirs is their choice, as before, and
+  `devicesBack` says so.
 - **Only the person lifts a mark.** It goes when a switch that counts names the device, which nobody makes without
   the fallback key and which this log writes only for a device that is held in its past or that it was told to
   bring back. Nothing else in the log takes a mark away.

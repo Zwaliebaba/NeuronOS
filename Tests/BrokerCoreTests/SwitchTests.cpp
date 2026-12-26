@@ -1079,6 +1079,56 @@ public:
                    L"the stolen machine is a device of yours again, and neither suspended nor held");
   }
 
+  TEST_METHOD(LeavingADeviceOutLeavesOutTheDeviceThatOnlyItHeld)
+  {
+    // The edge machine was stolen, and the laptop suspended it. Later the owner removed the laptop with the second
+    // root key and kept that suspension. Whoever holds the first root key replaces the second without naming the
+    // removal: the laptop is a device again, and the edge machine is still suspended, by the laptop. The person
+    // leaves the forgery out, and the removal too. Then the laptop has a mark and is left out, and with it goes the
+    // only thing that held the edge machine, which has no mark: it is left out as well.
+    Hash256 removal{};
+    Seat seat(CENTER,
+              [&removal](Household& _house)
+              {
+                _house.events.push_back(_house.Suspension(LAPTOP, EDGE, {}));
+                _house.Show(_house.events.back());
+                const Encoding::SignedRecord removed =
+                  _house.RootEvent(Encoding::RemoveDevice{.device = _house.devices[LAPTOP].name,
+                                                          .cut = {.number = 1, .hash = Filled(1)},
+                                                          .heir = {},
+                                                          .keeps = {NameOfEvent(_house.events.back().record)}},
+                                   1);
+                removal = NameOfEvent(removed.record);
+                _house.events.push_back(removed);
+                _house.Show(removed);
+              });
+    Encoding::KeyEvent event = seat.house.author->WithLists(
+      {.restsOn = {},
+       .hadSeen = {},
+       .body = Encoding::ReplaceRootKey{.removedKey = seat.house.rootKeys[1].Name(), .addedKey = TestKey(66).Group()}},
+      seat.house.rootKeys[0].Name());
+    std::erase(event.hadSeen, removal);
+    const Encoding::SignedRecord forged = seat.house.RootSigned(event, seat.house.rootKeys[0]);
+    const Hash256 edge = seat.house.devices[EDGE].name;
+    const Hash256 laptop = seat.house.devices[LAPTOP].name;
+    const auto isSuspended = [&seat, &edge]
+    {
+      const auto devices = seat.Devices().devices;
+      const auto found = std::ranges::find(devices, edge, &Encoding::KnownDevice::device);
+      return found != devices.end() && found->isSuspended;
+    };
+    seat.Start();
+    Assert::IsTrue(seat.IsRemoved(laptop) && isSuspended(), L"the test is wrong: the laptop is not removed, or its suspension is not kept");
+    Take(seat, forged);
+    Assert::IsFalse(seat.IsRemoved(laptop), L"the test is wrong: the forgery did not make the removal void");
+    Assert::IsTrue(isSuspended(), L"the test is wrong: the edge machine is no longer suspended by the laptop");
+
+    const Encoding::SwitchPrepared prepared = seat.Switch(WishFor({NameOfEvent(forged.record), removal}), 0);
+    Assert::IsTrue(std::ranges::contains(prepared.devicesHeld, laptop));
+    Assert::IsTrue(std::ranges::contains(prepared.devicesHeld, edge), L"the stolen machine is not held, and nothing suspends it");
+    Assert::IsFalse(seat.Knows(edge) && !isSuspended(), L"the stolen machine is a device of yours again, and not suspended");
+  }
+
   TEST_METHOD(ADeviceThatWasHeldComesBackOnlyWhenThePersonNamesIt)
   {
     Seat seat(CENTER,
