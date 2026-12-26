@@ -1133,6 +1133,68 @@ public:
                    L"the stolen machine is a device of yours again, and neither suspended nor held");
   }
 
+  TEST_METHOD(AHoldByTheForgersOwnDeviceDoesNotLiftTheMark)
+  {
+    // As the fifth look's test, but the forger's hold is a silent one: a device that the stolen root key added suspends
+    // the stolen machine. Then that key removes the laptop, whose suspension of the machine is void with it. The person
+    // says of the forger's device and of the removal that they were not theirs. The forger's suspension then waits for
+    // an addition that is no part of the past, so it holds nothing there.
+    Household::Device forgers;
+    forgers.deviceKey = TestKey(70);
+    forgers.workingKey = TestKey(71);
+    Seat seat(
+      CENTER,
+      [&forgers](Household& _house)
+      {
+        _house.events.push_back(_house.Suspension(LAPTOP, EDGE, {}));
+        _house.Show(_house.events.back());
+        forgers.name = _house.AddRootEvent(Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                                               .nodePlace = {},
+                                                               .isInteractive = true,
+                                                               .signingKeys = forgers.deviceKey.Group(),
+                                                               .unwrappingKeys = Household::Wrapping(77)},
+                                           1);
+        _house.Certify(forgers, WALL_START - DAY, WALL_START + 365 * DAY);
+        const Encoding::ChainPlace place{.number = 1, .previous = {}};
+        Bytes record = *Encoding::WriteKeyEvent(
+          {.restsOn = {},
+           .hadSeen = {},
+           .body = Encoding::SuspendDevice{.signer = forgers.Signer(), .place = place, .device = _house.devices[EDGE].name, .cut = {}}});
+        Bytes signatures = forgers.workingKey.Sign(
+          Encoding::LinkOf(forgers.name, place, Encoding::LinkKind::KeyEvent, Crypto::HashOf(Crypto::HashKind::KeyEvent, record)));
+        _house.events.push_back({.record = std::move(record), .signatures = std::move(signatures)});
+        _house.Show(_house.events.back());
+      });
+    seat.Store().credentials.push_back(forgers.certificate);
+    seat.Start();
+    const Hash256 edge = seat.house.devices[EDGE].name;
+    const Hash256 laptop = seat.house.devices[LAPTOP].name;
+    const auto isSuspended = [&seat, &edge]
+    {
+      const auto devices = seat.Devices().devices;
+      const auto found = std::ranges::find(devices, edge, &Encoding::KnownDevice::device);
+      return found != devices.end() && found->isSuspended;
+    };
+    Assert::IsTrue(seat.Knows(forgers.name), L"the forger's device is no device to begin with: the test is wrong");
+    Assert::IsTrue(isSuspended(), L"the stolen machine is not suspended to begin with: the test is wrong");
+    const TestKey& stolen = seat.house.rootKeys[1];
+    const auto removal = seat.Done<Encoding::EventPrepared>(
+      Encoding::AskPrepare{.rootKey = stolen.Name(), .wish = Encoding::RemoveWish{.device = laptop, .isInherited = false, .keeps = {}}});
+    const auto submitted = seat.Done<Encoding::EventSubmitted>(
+      Encoding::AskSubmit{{.record = removal.event, .signatures = stolen.Sign(NameOfEvent(removal.event))}});
+    Assert::IsTrue(submitted.verdict == RecordVerdict::Taken);
+    static_cast<void>(seat.machine.RunUntil([] { return false; }, SECOND));
+    Assert::IsTrue(seat.IsRemoved(laptop));
+    Assert::IsTrue(isSuspended(), L"the forger's own suspension does not hold the machine: the test is wrong");
+
+    const Encoding::SwitchPrepared prepared = seat.Switch(WishFor({forgers.name, NameOfEvent(removal.event)}), 0);
+    Assert::IsFalse(seat.IsRemoved(laptop));
+    Assert::IsFalse(seat.Knows(forgers.name), L"the forger's device is a device of yours after the switch");
+    // The machine is held, and listed for the person to bring back or not: its own suspension was the owner's.
+    Assert::IsTrue(std::ranges::contains(prepared.devicesHeld, edge), L"the stolen machine is not held after the switch");
+    Assert::IsFalse(std::ranges::contains(prepared.devicesBack, edge));
+  }
+
   TEST_METHOD(LeavingADeviceOutLeavesOutTheDeviceThatOnlyItHeld)
   {
     // The edge machine was stolen, and the laptop suspended it. Later the owner removed the laptop with the second
