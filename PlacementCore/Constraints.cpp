@@ -17,8 +17,8 @@ bool MaySeeWhatIsSensitive(const Encoding::WorkNeeds& _needs, const Encoding::Pl
     return true;
   }
   const Encoding::HostCandidate& host = _machine.host;
-  return host.role == DeviceRole::Home || host.role == DeviceRole::Cache ||
-         (host.role == DeviceRole::Node && host.nodePlace == Encoding::NodePlace::OnPremises);
+  return _machine.isYours == Fact::Yes && (host.role == DeviceRole::Home || host.role == DeviceRole::Cache ||
+                                           (host.role == DeviceRole::Node && host.nodePlace == Encoding::NodePlace::OnPremises));
 }
 
 bool IsInAnAllowedRegion(const Encoding::WorkNeeds& _needs, const Encoding::PlacementCandidate& _machine) noexcept
@@ -38,6 +38,10 @@ bool ReachesTheObjects(const Encoding::PlacementCandidate& _machine) noexcept
 
 bool IsClearedForTheObjects(const Encoding::PlacementCandidate& _machine) noexcept
 {
+  if (_machine.isYours != Fact::Yes)
+  {
+    return _machine.isCleared == Fact::Yes;
+  }
   const DeviceRole role = _machine.host.role;
   return role == DeviceRole::Home || role == DeviceRole::Cache || (role == DeviceRole::Node && _machine.isCleared == Fact::Yes);
 }

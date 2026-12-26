@@ -8,6 +8,7 @@
 #include "Crypto/Hash256.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/HardwareKind.h"
+#include "Encoding/RegionName.h"
 #include "Encoding/ServiceAnswer.h"
 #include "Encoding/ServiceParts.h"
 
@@ -43,15 +44,6 @@ enum class EnergyState : std::uint8_t
   return _number >= static_cast<std::uint8_t>(EnergyState::Mains) && _number <= static_cast<std::uint8_t>(EnergyState::BatteryLow);
 }
 
-/// A region by the name you gave it, such as "eu-west". Two regions are one only if their names are the same bytes.
-using RegionName = std::vector<std::uint8_t>;
-
-inline constexpr std::size_t REGION_NAME_BYTES_MAX = 32;
-inline constexpr std::size_t REGIONS_MAX = 64;
-
-/// 1 to REGION_NAME_BYTES_MAX lower-case letters, digits and hyphens, so that two names that look alike are alike.
-[[nodiscard]] bool IsRegionName(std::span<const std::uint8_t> _name) noexcept;
-
 /// What the shared description of your machines says of one, seen from the device that asks. What is absent is unknown.
 /// It holds no role and no place: those are in HostCandidate, from the key-event log.
 struct MachineMeasurements
@@ -75,6 +67,9 @@ struct PlacementCandidate
   Fact isCleared = Fact::Unknown;       // a node only: all those objects were placed on it
   Fact hasCapabilities = Fact::Unknown; // the capabilities the instance needs are valid there
   Fact holdsData = Fact::Unknown;       // the objects are there already; ranks and rules nothing out
+  /// No for a machine that only runs what may leave your devices (ADR-093). Its role says nothing about it, and its
+  /// clearance is that an export decision lets everything it needs leave to it.
+  Fact isYours = Fact::Unknown;
 
   bool operator==(const PlacementCandidate&) const = default;
 };

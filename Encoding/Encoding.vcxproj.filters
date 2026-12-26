@@ -49,6 +49,10 @@
     <ClCompile Include="StandingCertificate.cpp" />
     <ClCompile Include="DeviceScreen.cpp" />
     <ClCompile Include="Effect.cpp" />
+    <ClCompile Include="RegionName.cpp" />
+    <ClCompile Include="OutsideMessages.cpp" />
+    <ClCompile Include="OutsideDesk.cpp" />
+    <ClCompile Include="TaskRegions.cpp" />
     <ClCompile Include="RuntimeScreenCalls.cpp" />
     <ClCompile Include="StartedPrograms.cpp" />
     <ClCompile Include="StoreRecord.cpp" />
@@ -122,6 +126,12 @@
     <ClInclude Include="StandingCertificate.h" />
     <ClInclude Include="DeviceScreen.h" />
     <ClInclude Include="Effect.h" />
+    <ClInclude Include="RegionName.h" />
+    <ClInclude Include="OutsideMessages.h" />
+    <ClInclude Include="OutsideLayouts.h" />
+    <ClInclude Include="MachineLayouts.h" />
+    <ClInclude Include="OutsideDesk.h" />
+    <ClInclude Include="TaskRegions.h" />
     <ClInclude Include="RuntimeScreenCalls.h" />
     <ClInclude Include="StartedPrograms.h" />
     <ClInclude Include="StoreRecord.h" />

@@ -36,7 +36,8 @@ inline Encoding::PlacementCandidate Candidate(std::uint8_t _number, bool _isThis
           .reachesObjects = Encoding::Fact::Yes,
           .isCleared = Encoding::Fact::Yes,
           .hasCapabilities = Encoding::Fact::Yes,
-          .holdsData = Encoding::Fact::Yes};
+          .holdsData = Encoding::Fact::Yes,
+          .isYours = Encoding::Fact::Yes};
 }
 
 inline Encoding::PlacementCandidate Node(std::uint8_t _number, Encoding::NodePlace _place)

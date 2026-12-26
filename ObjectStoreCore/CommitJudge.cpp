@@ -9,6 +9,7 @@
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
 #include "Encoding/Manifest.h"
+#include "Encoding/TaskRegions.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 #include "ObjectStoreCore/Choice.h"
@@ -53,6 +54,8 @@ constexpr std::uint64_t NANOSECONDS_IN_A_SECOND = 1'000'000'000;
     return Encoding::ReadApproval(_entry.credential).error_or(EncodingFault::None);
   case Encoding::CredentialKind::Withdrawal:
     return Encoding::ReadApprovalWithdrawal(_entry.credential).error_or(EncodingFault::None);
+  case Encoding::CredentialKind::TaskRegions:
+    return Encoding::ReadTaskRegions(_entry.credential).error_or(EncodingFault::None);
   case Encoding::CredentialKind::WorkingKeyCertificate:
     break;
   }

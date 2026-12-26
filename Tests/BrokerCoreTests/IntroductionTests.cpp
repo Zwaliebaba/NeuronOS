@@ -14,6 +14,7 @@
 #include "Encoding/BackupBook.h"
 #include "Encoding/BackupDesk.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/KnownMachines.h"
 #include "Encoding/NodeCalls.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
@@ -566,6 +567,29 @@ public:
     Assert::IsTrue(scene.Done<Encoding::NodeAsked>(CENTER, asking).stage == NodeAskStage::Asking);
   }
 
+  TEST_METHOD(AMachineThatIsNotYoursIsNoNode)
+  {
+    // The person wrote its keys down as an outside system's, and asks it to store for them all the same.
+    Scene scene;
+    scene.machine.At(CENTER).store.brokerValues[Encoding::KEPT_KNOWN_MACHINES] =
+      *Encoding::WriteKnownMachines({.machines = {},
+                                     .outside = {{.keys = scene.node.Group(),
+                                                  .address = AddressAt(NODE),
+                                                  .use = Encoding::OutsideUse::System,
+                                                  .interfaceHash = {7},
+                                                  .statedRegion = {'e', 'u'},
+                                                  .honorsIntentKey = false,
+                                                  .lookUp = Encoding::LookUpPromise::None}}});
+    scene.Start();
+    const Encoding::NodeAsked asked = scene.Introduce(NODE, scene.Open());
+    Assert::IsTrue(asked.stage == NodeAskStage::Refused && asked.detail == static_cast<std::uint32_t>(ServiceDetail::NodeIsOutside));
+    // Nor does naming it by its keys make it one.
+    const OwnerAnswer named = scene.AskDesk(
+      CENTER, Encoding::AskNameNode{.node = {.keys = scene.node.Group(), .address = AddressAt(NODE), .role = NodeRole::Backup}});
+    Assert::IsTrue(named.outcome == Outcome::Rejected && named.detail == static_cast<std::uint32_t>(ServiceDetail::NodeIsOutside));
+    Assert::IsTrue(scene.Book().empty());
+  }
+
   TEST_METHOD(AMachineWithoutAnIdentityDoesOneThingAtATime)
   {
     // Finding 8, each pair both ways.
@@ -647,13 +671,14 @@ public:
     using BrokerCore::IsTaken;
     using BrokerCore::Standing;
     const std::vector<Encoding::PeerRequest> ofAnIntroduction{Encoding::IntroductionCommit{}, Encoding::IntroductionOpen{}};
-    const std::vector<Encoding::PeerRequest> others{Encoding::PeerCall{},      Encoding::PeerSync{},      Encoding::PeerKeyAsk{},
-                                                    Encoding::PairingCommit{}, Encoding::PairingOpen{},   Encoding::PairingFetch{},
-                                                    Encoding::PeerKeyEvents{}, Encoding::PeerBackup{},    Encoding::PeerAddresses{},
-                                                    Encoding::PeerLocks{},     Encoding::PeerSuspension{}};
+    const std::vector<Encoding::PeerRequest> others{
+      Encoding::PeerCall{},     Encoding::PeerSync{},      Encoding::PeerKeyAsk{},    Encoding::PairingCommit{}, Encoding::PairingOpen{},
+      Encoding::PairingFetch{}, Encoding::PeerKeyEvents{}, Encoding::PeerBackup{},    Encoding::PeerAddresses{}, Encoding::PeerLocks{},
+      Encoding::OutsideDo{},    Encoding::OutsideFind{},   Encoding::PeerSuspension{}};
     Assert::AreEqual(std::variant_size_v<Encoding::PeerRequest>, ofAnIntroduction.size() + others.size(),
                      L"a new message is on no list until it is put on one");
-    const auto kinds = {PeerKind::Device, PeerKind::Machine, PeerKind::Pairing, PeerKind::Reader, PeerKind::Lifted, PeerKind::Introduced};
+    const auto kinds = {PeerKind::Device, PeerKind::Machine,    PeerKind::Pairing, PeerKind::Reader,
+                        PeerKind::Lifted, PeerKind::Introduced, PeerKind::Outside};
     for (const PeerKind kind : kinds)
     {
       const bool mayIntroduce = kind == PeerKind::Machine || kind == PeerKind::Reader;

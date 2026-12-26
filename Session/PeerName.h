@@ -34,6 +34,9 @@ enum class PeerKind : std::uint8_t
   /// At a device: whoever answers the one dial to the address its person typed to add a storage node (ADR-131). The
   /// device can't name it, so its name there is all zeros, and it takes nothing from it. No other dial gives this kind.
   Introduced = 6,
+  /// A machine that is not yours: an outside system or untrusted compute, named by its key group (ADR-093). This end
+  /// dials it, and nobody who dials this end is ever one. It is asked and it answers, and nothing is taken from it.
+  Outside = 7,
   /// A device of yours that is locked (ADR-144), named as a device is. It has shown a standing key, which whoever has
   /// the machine has too: so it is sent and gives what sync carries, sealed or signed, and nothing it says is believed.
   /// No code that asks which device signed something is handed a peer of this kind.
@@ -126,6 +129,14 @@ inline constexpr std::size_t REQUESTS_PER_INTRODUCED_MAX = 4;
 inline constexpr std::size_t INTRODUCED_OUTGOING_BYTES_MAX = std::size_t{64} * 1024;
 inline constexpr std::size_t INTRODUCED_INCOMING_BYTES_MAX = std::size_t{64} * 1024;
 
+// A machine that is not yours is sent an order and answers with a statement. What it can hold here is little, whatever
+// it sends: the largest statement is a few MiB (Encoding/OutsideMessages.h).
+inline constexpr std::size_t OUTSIDE_CONNECTIONS_MAX = 16;
+inline constexpr std::size_t CONNECTIONS_PER_OUTSIDE_MAX = 2;
+inline constexpr std::size_t REQUESTS_PER_OUTSIDE_MAX = 8;
+inline constexpr std::size_t OUTSIDE_OUTGOING_BYTES_MAX = std::size_t{32} * 1024 * 1024;
+inline constexpr std::size_t OUTSIDE_INCOMING_BYTES_MAX = std::size_t{16} * 1024 * 1024;
+
 [[nodiscard]] constexpr KindBounds BoundsOf(PeerKind _kind) noexcept
 {
   switch (_kind)
@@ -178,6 +189,12 @@ inline constexpr std::size_t INTRODUCED_INCOMING_BYTES_MAX = std::size_t{64} * 1
             .requestsPerPeerMax = REQUESTS_PER_INTRODUCED_MAX,
             .outgoingBytesMax = INTRODUCED_OUTGOING_BYTES_MAX,
             .incomingBytesMax = INTRODUCED_INCOMING_BYTES_MAX};
+  case PeerKind::Outside:
+    return {.connectionsMax = OUTSIDE_CONNECTIONS_MAX,
+            .connectionsPerPeerMax = CONNECTIONS_PER_OUTSIDE_MAX,
+            .requestsPerPeerMax = REQUESTS_PER_OUTSIDE_MAX,
+            .outgoingBytesMax = OUTSIDE_OUTGOING_BYTES_MAX,
+            .incomingBytesMax = OUTSIDE_INCOMING_BYTES_MAX};
   }
   return {}; // a kind this build does not know gets no room at all
 }

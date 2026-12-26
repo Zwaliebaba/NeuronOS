@@ -64,6 +64,46 @@ std::vector<Crypto::Hash256> SessionProofs::Machines() const noexcept
   return names;
 }
 
+void SessionProofs::SetOutside(std::span<const Encoding::KeyGroup> _machines) noexcept
+{
+  m_outside.clear();
+  for (const Encoding::KeyGroup& machine : _machines)
+  {
+    if (const auto name = Encoding::NameOf(machine))
+    {
+      m_outside.emplace(*name, machine);
+    }
+  }
+}
+
+std::vector<Crypto::Hash256> SessionProofs::OutsideMachines() const noexcept
+{
+  std::vector<Crypto::Hash256> names;
+  for (const auto& [name, keys] : m_outside)
+  {
+    if (IsOutside(name))
+    {
+      names.push_back(name);
+    }
+  }
+  return names;
+}
+
+bool SessionProofs::IsWrittenDownAsOutside(const Crypto::Hash256& _machineKeys) const noexcept
+{
+  return m_outside.contains(_machineKeys);
+}
+
+bool SessionProofs::MayBeOutside(const Crypto::Hash256& _machineKeys) const noexcept
+{
+  return m_self.identity != nullptr && !m_machines.contains(_machineKeys) && !IsOfTheLog(_machineKeys);
+}
+
+bool SessionProofs::IsOutside(const Crypto::Hash256& _machineKeys) const noexcept
+{
+  return m_outside.contains(_machineKeys) && MayBeOutside(_machineKeys);
+}
+
 std::shared_ptr<const Session::OwnSessionKey> SessionProofs::OwnKey() noexcept
 {
   // A day by either clock. The wall clock may stand still at the time floor. It may also have been wrong when the key was
@@ -386,6 +426,12 @@ std::optional<Session::PeerName> SessionProofs::AnswererOf(const Session::PeerNa
     m_nodeRefusal = NodeRefusal::OfTheLog;
     return std::nullopt;
   }
+  // Nor is a machine that you wrote down as not yours, until you cross it out there (ADR-093).
+  if (IsWrittenDownAsOutside(*machineKeys))
+  {
+    m_nodeRefusal = NodeRefusal::Outside;
+    return std::nullopt;
+  }
   // Keys of an algorithm the log does not accept would go into the book, and every later session with them would fail.
   const KeyLog& log = m_self.identity->log;
   if (!log.AreAlgorithmsAccepted(proof->machineKeys) || (certificate && !log.AreAlgorithmsAccepted(certificate->workingKeys)))
@@ -511,6 +557,20 @@ std::optional<Session::PeerName> SessionProofs::OwnerOf(Session::HandshakeRole _
   const auto known = m_machines.find(*machineKeys);
   const bool isKnown = known != m_machines.end() && !IsOfTheLog(*machineKeys);
 
+  // A machine that is not yours comes first, so that it is nothing else beside that: not a stranger in a pairing either.
+  // It is a peer only where this device dialled, and has no way in (ADR-093).
+  if (IsOutside(*machineKeys))
+  {
+    const KeyLog& log = m_self.identity->log;
+    if (_role != Session::HandshakeRole::Starter || m_outside.at(*machineKeys) != proof->machineKeys ||
+        !log.AreAlgorithmsAccepted(proof->machineKeys) || !ShowsKey(*proof, *machineKeys, _sessionKey, certificate) ||
+        (certificate && !log.AreAlgorithmsAccepted(certificate->workingKeys)))
+    {
+      return std::nullopt;
+    }
+    return Session::PeerName{.kind = Session::PeerKind::Outside, .name = *machineKeys};
+  }
+
   // In a pairing a stranger is a peer, and only there. At the device that approves it is whoever dialed and shows keys
   // that sign for the session themselves: a machine that is no device, or one that was just added and does not hold
   // its log yet. At the machine that asks it is whoever answered where it dialed.
@@ -635,6 +695,8 @@ bool SessionProofs::StillStands(const Session::PeerName& _peer, std::span<const 
   case Session::PeerKind::Machine:
     // Also when the log has come to name its keys since: then it is a device, and has to show that it is one.
     return *machineKeys == _peer.name && m_machines.contains(*machineKeys) && !IsOfTheLog(*machineKeys);
+  case Session::PeerKind::Outside:
+    return *machineKeys == _peer.name && IsOutside(*machineKeys);
   case Session::PeerKind::Lifted:
   {
     const auto certificate = Encoding::ReadWorkingKeyCertificate(proof->workingKeyCertificate);

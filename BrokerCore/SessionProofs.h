@@ -81,6 +81,15 @@ public:
   /// Those of them that are peers now, by name: the ones whose keys the log does not name as a device's.
   [[nodiscard]] std::vector<Crypto::Hash256> Machines() const noexcept;
 
+  /// The machines that are not yours, which this one may dial (ADR-093). One whose keys the log names, or that is among
+  /// the machines above, is none of them for as long as that is so.
+  void SetOutside(std::span<const Encoding::KeyGroup> _machines) noexcept;
+  /// Those of them that are peers now, by name.
+  [[nodiscard]] std::vector<Crypto::Hash256> OutsideMachines() const noexcept;
+  /// Whether a machine of these keys can be one: they are none of your log's, and no storage node's.
+  [[nodiscard]] bool IsWrittenDownAsOutside(const Crypto::Hash256& _machineKeys) const noexcept;
+  [[nodiscard]] bool MayBeOutside(const Crypto::Hash256& _machineKeys) const noexcept;
+
   /// Whether the person has a pairing open at this device (ADR-076). While they have, whoever dials this machine and
   /// shows keys that sign for its session key themselves is a peer of the pairing kind, named by those keys. That is all
   /// such a peer has shown, and what it may ask is the pairing's three messages.
@@ -111,6 +120,7 @@ public:
   {
     None,
     OfTheLog,   // its keys are a device's of this identity, as the log names them
+    Outside,    // it is on the list of machines that are not yours
     Algorithms, // the log does not accept the algorithms of its keys: every later session with it would fail
     Another     // somebody else answered there than the one that answered first
   };
@@ -152,6 +162,7 @@ private:
   [[nodiscard]] bool IsOfTheLog(const Crypto::Hash256& _machineKeys) const noexcept;
   /// Whether the log lets the device speak with the working key that this certificate names.
   [[nodiscard]] bool IsKeyAccepted(const Encoding::WorkingKeyCertificate& _certificate) const noexcept;
+  [[nodiscard]] bool IsOutside(const Crypto::Hash256& _machineKeys) const noexcept;
   [[nodiscard]] bool IsLifted(const Crypto::Hash256& _device) const noexcept;
   /// Whether the device a certificate names is one that is told when it comes (ADR-144): removed or suspended.
   [[nodiscard]] bool IsToBeTold(const Encoding::WorkingKeyCertificate& _certificate) const noexcept;
@@ -175,6 +186,7 @@ private:
   Platform::Port& m_port;
   SessionSelf m_self;
   std::map<Crypto::Hash256, Encoding::KeyGroup> m_machines; // by name; bounded by whoever sets them
+  std::map<Crypto::Hash256, Encoding::KeyGroup> m_outside;  // the same, of those that are not yours
   std::function<bool(const Crypto::Hash256&)> m_isDeviceThere;
   bool m_isPairingOpen = false;
   bool m_isJoining = false;

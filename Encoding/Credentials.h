@@ -29,9 +29,16 @@ enum class CredentialKind : std::uint8_t
   WorkingKeyCertificate = 1,
   Token = 2,
   HostingDecision = 3,
-  Approval = 4,  // signed by a root key and by the deciding device: two groups
-  Withdrawal = 5 // ends the approvals and the hosting decisions it names
+  Approval = 4,    // signed by a root key and by the deciding device: two groups
+  Withdrawal = 5,  // ends the approvals and the hosting decisions it names
+  TaskRegions = 10 // limits a task to regions (Encoding/TaskRegions.h)
 };
+
+/// The numbers between the two groups of kinds belong to other records, or to none yet, so the last number says too little.
+[[nodiscard]] constexpr bool IsCredentialKind(CredentialKind _kind) noexcept
+{
+  return (_kind >= CredentialKind::WorkingKeyCertificate && _kind <= CredentialKind::Withdrawal) || _kind == CredentialKind::TaskRegions;
+}
 
 struct Credential
 {

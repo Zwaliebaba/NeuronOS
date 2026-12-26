@@ -37,8 +37,8 @@ Each is one function in `PlacementCore/Constraints.h`. **What is unknown fails.*
 **No machine is excused, this device included.** Work limited to a region does not run on a laptop whose region nobody
 wrote down.
 
-**A machine of another kind passes neither 1 for sensitive work nor 4.** Untrusted compute comes as a candidate with P30,
-which adds its rows here.
+**A machine that is not known to be yours passes 1 only for work known to be not sensitive, and 4 only if an export
+decision is known to let its inputs leave** ([ADR-093](ADR-093-machines-that-are-not-yours.md)).
 
 **Where no machine is left the answer is *rejected*, detail 238**, with the list of what ruled out which. The runtime does
 not fall back on the hosting set's order then. It does so only where the scheduler can't be asked at all. A call ends as
@@ -128,7 +128,8 @@ absent, not whole or read, and whether the needs were known. The runtime keeps t
 ## What is not there yet
 
 - **Only active objects are placed.** A program that is started from an app runs where it is started.
-- **No task can limit its regions**, and untrusted compute is no candidate (P30).
+- **Nothing offers a machine that is not yours as a candidate.** The scheduler rules on one (ADR-093), and no app's order
+  asks for one yet.
 - **Your weights for work that starts on battery** can't be set on the screen: it sets those that count for every state
   ([ADR-107](ADR-107-how-neuroncore-asks-you.md)).
 

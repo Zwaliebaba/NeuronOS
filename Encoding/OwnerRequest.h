@@ -52,7 +52,7 @@ enum class OwnerDesk : std::uint8_t
   Pairing = 4,   // pairing a device by a code: Encoding/PairingRequest.h
   Backup = 5,    // storage nodes, the backup and coming back from it: Encoding/BackupDesk.h
   Reserved6 = 6, // given out in the build plan and not built yet
-  Reserved7 = 7, // the same
+  Outside = 7,   // machines that are not yours, and a task's limit to regions: Encoding/OutsideDesk.h
   Lock = 8       // unlocking this device, the one desk a locked broker serves: Encoding/LockDesk.h (ADR-144)
 };
 

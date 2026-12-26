@@ -29,6 +29,8 @@
 #include "BrokerCore/ObjectCreations.h"
 #include "BrokerCore/OwnerDoor.h"
 #include "BrokerCore/Introducing.h"
+#include "BrokerCore/OutsideDesk.h"
+#include "BrokerCore/OutsideMachines.h"
 #include "BrokerCore/PairingDesk.h"
 #include "BrokerCore/RuntimeQuestions.h"
 #include "BrokerCore/ServingParts.h"
@@ -71,8 +73,8 @@ inline constexpr std::uint64_t SEAT_LOOK_NANOSECONDS = 5 * NANOSECONDS_PER_SECON
 class Broker final : public Platform::Program
 {
 public:
-  /// The port outlives the broker, and so does the way to machines that are not yours, where one is given
-  /// (BrokerCore/Outside.h). Without one nothing is sent to any.
+  /// The port outlives the broker. A test may give it another way to machines that are not yours (BrokerCore/Outside.h),
+  /// which then outlives it too. Without one it reaches those that were written down on this device.
   explicit Broker(Platform::Port& _port, Outside* _outside = nullptr) noexcept;
   ~Broker() override;
 
@@ -93,6 +95,7 @@ private:
     Committer committer;
     CheckRunner checks;
     PeerSessions sessions;
+    OutsideMachines outsideMachines;
     DeviceWatch watch;
     IdentityView view;
     ServingParts parts;
@@ -113,6 +116,7 @@ private:
     NewsCarrier news;
     OwnNews ownNews;
     TaskDecisions tasks;
+    OutsideDesk outsideDesk;
   };
 
   /// What a device does while it is locked and has a standing key (ADR-144): it syncs with your other devices, as a

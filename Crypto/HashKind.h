@@ -70,6 +70,10 @@ enum class HashKind : std::uint32_t
   IdentityNumber = 53, // over the name of an identity
   NodeNumber = 54,     // over the name of a storage node's keys
   RecoveryProof = 55,  // over the identity number, the name of the node's keys and the name of the asking machine's
+  // What passes between a device and a machine that is not yours (ADR-092), and a task's limit to regions (ADR-093).
+  OutsideQuestion = 59,
+  OutsideStatement = 60,
+  TaskRegions = 61,
   // How a locked device shows who it is (ADR-144). Nothing but a session accepts a signature over either.
   StandingCertificate = 62,     // what a working key signs for a standing key
   LockedSessionCertificate = 63 // what a standing key signs for a session key

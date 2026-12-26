@@ -80,8 +80,15 @@ public:
   /// like a device that is no longer yours. Call SetPeers again when the log comes to name a device: keys the log names
   /// are a device's from then on, and no machine's.
   void SetMachines(std::span<const Encoding::KnownMachine> _machines) noexcept;
+  /// The machines that are not yours and that a person wrote down, each with its address (ADR-093).
+  void SetOutside(std::span<const Encoding::OutsideMachine> _machines) noexcept;
+  /// Whether a machine of these keys can be one (BrokerCore/SessionProofs.h).
+  [[nodiscard]] bool MayBeOutside(const Crypto::Hash256& _machineKeys) const noexcept;
+  /// Whether a person wrote it down as one, whatever else it is.
+  [[nodiscard]] bool IsWrittenDownAsOutside(const Crypto::Hash256& _machineKeys) const noexcept;
   /// While quiet, no device of the identity is asked or reached: a device that came back from a backup and only reads
-  /// (ADR-083). Machines known by their keys, which the storage nodes are, are asked as ever.
+  /// (ADR-083). Machines known by their keys, which the storage nodes are, are asked as ever. No machine that is not yours
+  /// is.
   void SetQuiet(bool _isQuiet) noexcept;
 
   /// Whether there is any way to any device: an address of one, or the one the installation was started with.
@@ -110,6 +117,9 @@ public:
   [[nodiscard]] bool AskMachine(const Crypto::Hash256& _machine, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
                                 OnEnded&& _onEnded) noexcept;
   [[nodiscard]] bool ReachMachine(const Crypto::Hash256& _machine, std::uint64_t _deadlineNanoseconds, OnReached&& _onReached) noexcept;
+  /// The same with a machine that is not yours. Whoever may ask one anything is stated in BrokerCore/Outside.h.
+  [[nodiscard]] bool AskOutside(const Crypto::Hash256& _machine, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
+                                OnEnded&& _onEnded) noexcept;
   /// At a device: lets whoever dials be a peer of the pairing kind, or ends that and every such session (ADR-076).
   void OpenPairing(bool _isOpen) noexcept;
   /// The machine of this name showed that it is the one the pairing was opened for: no stranger takes its place.
@@ -247,6 +257,7 @@ private:
   std::map<Session::RequestId, Reaching> m_reaching;
   std::vector<Crypto::Hash256> m_devices;                              // yours, as they were last set
   std::map<Crypto::Hash256, Encoding::PeerAddress> m_machineAddresses; // at most KNOWN_MACHINES_MAX
+  std::map<Crypto::Hash256, Encoding::PeerAddress> m_outsideAddresses; // at most OUTSIDE_MACHINES_MAX
   std::set<Session::PeerName> m_there;
   bool m_isDue = false; // something was asked of the endpoint since it last advanced
 };

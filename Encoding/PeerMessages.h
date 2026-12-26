@@ -15,6 +15,7 @@
 #include "Encoding/Credentials.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/Keys.h"
+#include "Encoding/OutsideMessages.h"
 #include "Encoding/PeerAddress.h"
 #include "Encoding/ServiceParts.h"
 #include "Encoding/SigningChain.h"
@@ -196,6 +197,26 @@ struct IntroductionOpen
   bool operator==(const IntroductionOpen&) const = default;
 };
 
+// ── A device and a machine that is not yours (ADR-093) ──
+//
+// The device asks and the machine answers, never the other way round. Both are records of their own, because what is
+// signed and named is their bytes (Encoding/OutsideMessages.h). An order and a lookup are two messages, so that a
+// machine without lookups need not read one.
+
+struct OutsideDo
+{
+  std::vector<std::uint8_t> question; // an OutsideQuestion with an order
+
+  bool operator==(const OutsideDo&) const = default;
+};
+
+struct OutsideFind
+{
+  std::vector<std::uint8_t> question; // an OutsideQuestion with a lookup
+
+  bool operator==(const OutsideFind&) const = default;
+};
+
 /// What a device of yours that is suspended is told by one that holds the suspension (ADR-144): the suspension, which
 /// a device signed, and the certificate of the working key it was signed under. What both rest on is sent before, as
 /// key events. Nothing is asked in return, and it is sent in a session in which nothing is taken from the device.
@@ -208,7 +229,7 @@ struct PeerSuspension
 };
 
 using PeerRequest = std::variant<PeerCall, PeerSync, PeerKeyAsk, PairingCommit, PairingOpen, PairingFetch, PeerKeyEvents, PeerBackup,
-                                 PeerAddresses, PeerLocks, IntroductionCommit, IntroductionOpen, PeerSuspension>;
+                                 PeerAddresses, PeerLocks, IntroductionCommit, IntroductionOpen, OutsideDo, OutsideFind, PeerSuspension>;
 
 struct PeerCallAnswer
 {
@@ -310,6 +331,22 @@ struct IntroductionOpened
   bool operator==(const IntroductionOpened&) const = default;
 };
 
+struct OutsideDone
+{
+  std::vector<std::uint8_t> statement;  // an OutsideStatement
+  std::vector<std::uint8_t> signatures; // the SignatureRecord over its name
+
+  bool operator==(const OutsideDone&) const = default;
+};
+
+struct OutsideFound
+{
+  std::vector<std::uint8_t> statement;
+  std::vector<std::uint8_t> signatures;
+
+  bool operator==(const OutsideFound&) const = default;
+};
+
 /// The suspension was looked at. It does not say whether it was taken: a device that is suspended tells nothing.
 struct PeerSuspensionTaken
 {
@@ -321,7 +358,7 @@ struct PeerSuspensionTaken
 /// An answer of another kind is no answer.
 using PeerAnswer = std::variant<PeerCallAnswer, PeerSyncAnswer, PeerKeyAnswer, PairingChallenge, PairingOpened, PairingLog,
                                 PeerKeyEventsTaken, PeerBackupAnswer, PeerAddressesTaken, PeerLocksTaken, PeerLocksNotTaken,
-                                IntroductionChallenge, IntroductionOpened, PeerSuspensionTaken>;
+                                IntroductionChallenge, IntroductionOpened, OutsideDone, OutsideFound, PeerSuspensionTaken>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WritePeerRequest(const PeerRequest& _request) noexcept;
 [[nodiscard]] std::expected<PeerRequest, EncodingFault> ReadPeerRequest(std::span<const std::uint8_t> _bytes) noexcept;
