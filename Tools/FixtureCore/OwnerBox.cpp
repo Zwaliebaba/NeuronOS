@@ -248,7 +248,9 @@ void FixtureRootKeys::Sign(const Crypto::Hash256& _rootKey, RuntimeServiceCore::
                            OnSigned _onProgress) noexcept
 {
   const auto key = Find(_rootKey);
-  const auto kind = _kind == RuntimeServiceCore::SignedKind::KeyEvent ? Crypto::HashKind::KeyEvent : Crypto::HashKind::Approval;
+  const auto kind = _kind == RuntimeServiceCore::SignedKind::KeyEvent   ? Crypto::HashKind::KeyEvent
+                    : _kind == RuntimeServiceCore::SignedKind::Approval ? Crypto::HashKind::Approval
+                                                                        : Crypto::HashKind::BackupPermit;
   const auto signatures = key ? SignNameWithRootKey(m_seed, *key, Crypto::HashOf(kind, _record))
                               : std::expected<std::vector<std::uint8_t>, FixtureFault>(std::unexpected(FixtureFault::NotEncoded));
   _onProgress({.stage = signatures ? Views::RootKeyStage::Done : Views::RootKeyStage::NotUsable}, signatures ? &*signatures : nullptr);

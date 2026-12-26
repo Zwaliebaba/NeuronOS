@@ -107,7 +107,10 @@ struct Tones
          _control == Control::NodeAddressField || _control == Control::NodeNumberField || _control == Control::NodeConfirmationField ||
          _control == Control::DeviceCodeField || _control == Control::RoomField || _control == Control::JoinAddressField ||
          _control == Control::JoinNumberField || _control == Control::SecondNumberField || _control == Control::JoinCodeField ||
-         _control == Control::RegionField || _control == Control::CostField;
+         _control == Control::RegionField || _control == Control::CostField || _control == Control::PaperIdentityField ||
+         _control == Control::PaperAddressField || _control == Control::PaperNodeField || _control == Control::ComeIdentityField ||
+         _control == Control::ComeBackupAddressField || _control == Control::ComeBackupNumberField ||
+         _control == Control::ComeCheckpointAddressField || _control == Control::ComeCheckpointNumberField;
 }
 
 /// What is typed into a field is done with this, so that Enter does it too.
@@ -139,6 +142,16 @@ struct Tones
     return Control::SaveRegion;
   case Control::CostField:
     return Control::SaveCost;
+  case Control::PaperIdentityField:
+  case Control::PaperAddressField:
+  case Control::PaperNodeField:
+    return Control::ComparePaper;
+  case Control::ComeIdentityField:
+  case Control::ComeBackupAddressField:
+  case Control::ComeBackupNumberField:
+  case Control::ComeCheckpointAddressField:
+  case Control::ComeCheckpointNumberField:
+    return Control::ComeBack;
   default:
     return Control::SaveName;
   }
@@ -434,6 +447,9 @@ void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace
     break;
   case Page::AddNode:
     content = DrawAddNode(_maker, _workspace, width);
+    break;
+  case Page::Numbers:
+    content = DrawNumbers(_maker, _workspace, width);
     break;
   case Page::Restore:
     content = DrawRestore(_maker, _workspace, width);
@@ -955,7 +971,18 @@ std::int32_t WorkspaceView::DrawBackup(ListMaker& _maker, const ShownWorkspace& 
                           MARGIN, y, _width, TEXT);
   }
   y += 8;
+  if (!backup.nodes.empty() && !IsWrittenDown(_workspace))
+  {
+    y += _maker.Paragraph("If you lose all your devices, you can’t come back without the numbers of your identity and of these nodes. You "
+                          "have not shown yet that they are on your paper.",
+                          MARGIN, y, _width, {.sizeUnits = 14, .weight = 700, .color = Palette::DANGER}) +
+         8;
+  }
   ButtonRow add(_maker, MARGIN, y, _width);
+  if (!backup.nodes.empty())
+  {
+    add.Add({.control = Control::OpenNumbers}, "What to write down", IsWrittenDown(_workspace) ? ButtonLook::Plain : ButtonLook::Main);
+  }
   add.Add({.control = Control::AddNode}, _workspace.introduction ? "Go on adding a node" : "Add a storage node");
   return add.Below();
 }
@@ -1075,6 +1102,14 @@ void WorkspaceView::OpenBackup() noexcept
 {
   StopTyping();
   m_page = Page::Backup;
+  m_main.at = 0;
+}
+
+void WorkspaceView::OpenNumbers() noexcept
+{
+  StopTyping();
+  m_isCheckingNumbers = false;
+  m_page = Page::Numbers;
   m_main.at = 0;
 }
 
@@ -1330,7 +1365,8 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
     m_main.at = 0;
   };
   m_words.clear();
-  if (ActOnJoining(_target.control, _workspace) || ActOnPackage(_target) || ActOnPlacement(_target, _workspace) || ActOnRootKey(_target))
+  if (ActOnJoining(_target.control, _workspace) || ActOnComingBack(_target.control, _workspace) || ActOnPackage(_target) ||
+      ActOnPlacement(_target, _workspace) || ActOnRootKey(_target))
   {
     return;
   }
@@ -1568,6 +1604,23 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
   case Control::DeviceCodeField:
   case Control::RoomField:
   case Control::OpenJoining:
+  case Control::OpenNumbers:
+  case Control::ShowNumbers:
+  case Control::CheckNumbers:
+  case Control::PaperIdentityField:
+  case Control::PaperAddressField:
+  case Control::PaperNodeField:
+  case Control::ComparePaper:
+  case Control::OpenComingBack:
+  case Control::ComeIdentityField:
+  case Control::ComeBackupAddressField:
+  case Control::ComeBackupNumberField:
+  case Control::ComeCheckpointAddressField:
+  case Control::ComeCheckpointNumberField:
+  case Control::ComeBack:
+  case Control::LetRead:
+  case Control::BecomeDevice:
+  case Control::StopComingBack:
   case Control::JoinAddressField:
   case Control::JoinNumberField:
   case Control::AskToJoin:

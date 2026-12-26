@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "Views/WorkspaceView.h"
 
+#include "Encoding/RecoveryNumbers.h"
 #include "Views/NameWords.h"
 #include "Views/PageParts.h"
 
@@ -23,6 +24,10 @@ std::int32_t WorkspaceView::DrawMachine(ListMaker& _maker, const ShownMachine& _
   {
     return DrawJoining(_maker, _machine, y, _width);
   }
+  if (_machine.comingBack || (m_isComingBack && !_machine.serving && !isServing))
+  {
+    return DrawComingBack(_maker, _machine, y, _width);
+  }
   if (_machine.serving)
   {
     return DrawServing(_maker, *_machine.serving, y, _width);
@@ -43,8 +48,24 @@ std::int32_t WorkspaceView::DrawMachine(ListMaker& _maker, const ShownMachine& _
   y = row.Below() + 4;
   if (!isServing)
   {
-    y += _maker.Paragraph("Coming back from a backup can’t be done on this screen yet.", MARGIN, y, _width, QUIET);
-    return y;
+    y += 8;
+    y += _maker.Paragraph("Have you lost all your devices, and is there a backup at a storage node?", MARGIN, y, _width, TEXT) + 8;
+    ButtonRow back(_maker, MARGIN, y, _width);
+    back.Add({.control = Control::OpenComingBack}, "Come back from a backup");
+    return back.Below();
+  }
+  if (_machine.node)
+  {
+    y += 8;
+    y += _maker.Paragraph("The number of this node", MARGIN, y, _width, BOLD) + 4;
+    y += _maker.Paragraph(Encoding::WriteNumberText(Encoding::NodeNumberOf(*_machine.node)), MARGIN, y, _width,
+                          {.sizeUnits = 20, .weight = 700, .color = Palette::INK}) +
+         4;
+    y +=
+      _maker.Paragraph("Who has a backup here has this number on paper, beside the address of this machine. Compare it, and the identity "
+                       "number below.",
+                       MARGIN, y, _width, QUIET) +
+      8;
   }
   _maker.Line("MACHINES IT SERVES", MARGIN, y + 8, _width, SECTION);
   y += 32;
@@ -57,14 +78,24 @@ std::int32_t WorkspaceView::DrawMachine(ListMaker& _maker, const ShownMachine& _
     std::int32_t inner = CARD_PADDING;
     _maker.Line(MachineWords(served.machine), CARD_PADDING, inner, inside, BOLD);
     inner += LineHeight(BOLD.sizeUnits) + 2;
-    _maker.Line(Filled("Of identity {}", {ShortWords(served.identity)}), CARD_PADDING, inner, inside, QUIET);
-    inner += LineHeight(QUIET.sizeUnits) + 4;
+    inner += _maker.Paragraph(Filled("Identity number: {}", {Encoding::WriteNumberText(Encoding::IdentityNumberOf(served.identity))}),
+                              CARD_PADDING, inner, inside, TEXT) +
+             4;
     const std::string words = served.right == Encoding::MachineRight::Store
                                 ? Filled("Keeps its backup here, up to {}.", {RoomWords(served.roomBytes)})
                               : served.right == Encoding::MachineRight::Checkpoint
                                 ? Filled("Keeps here only which backup was the latest, up to {}.", {RoomWords(served.roomBytes)})
                                 : std::string("May read the whole backup of that identity, for a while.");
-    inner += _maker.Paragraph(words, CARD_PADDING, inner, inside, TEXT) + 8;
+    inner += _maker.Paragraph(words, CARD_PADDING, inner, inside, TEXT) + 4;
+    if (served.usedBytes)
+    {
+      inner += _maker.Paragraph(*served.usedBytes != 0 ? Filled("It uses {} now.", {RoomWords(*served.usedBytes)})
+                                                       : std::string("It never stored anything here. If its device has not added this node "
+                                                                     "either, you can stop serving it."),
+                                CARD_PADDING, inner, inside, QUIET) +
+               4;
+    }
+    inner += 4;
     ButtonRow stop(_maker, CARD_PADDING, inner, inside);
     stop.Add({.control = Control::StopServing, .first = served.machine}, "Stop serving it …", ButtonLook::Danger);
     inner = stop.Below() + CARD_PADDING - 8;
