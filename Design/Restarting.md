@@ -107,7 +107,8 @@ The branches are all on GitHub. [BuildPlan.md](BuildPlan.md#paused-on-2026-12-25
 
 Nothing here holds up the restart. [BuildPlan.md](BuildPlan.md#paused-on-2026-12-25) has the whole list.
 
-- **The first run on two machines,** with the steps of commit aa431d08.
+- **The second run on two machines,** with the steps in [Demonstrator.md](Demonstrator.md#on-two-machines). The first was
+  on 2026-12-26.
 - **The output of the small TPM test,** `TryKeyChip`, which can be downloaded until 2027-03-24 from
   [its run](https://github.com/Zwaliebaba/NeuronOS/actions/runs/51555633842).
 - **Two security keys.**

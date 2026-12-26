@@ -33,14 +33,18 @@ name, as one store asks another. A backup record (`Encoding/BackupRecords.h`, ha
   ([ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md); at first: a change, a key event, or neither). It is what one store hands
   another in a sync, kept as a record. The same line and the same signatures give the same records at every backup,
   so only the last stretch is new;
+- a list of at most 64 suspensions, each with its signer's signature; all of them together have at most 8 MiB. A node leaves suspensions out of its log
+  ([ADR-082](ADR-082-the-storage-node-and-who-may-use-it.md)), and a stretch holds only their names;
 - a **backup manifest**: which device made it, its number in that device's line of manifests, the manifest before, the
-  time, the lists of credentials, for every chain its end and the names of its stretches, the heads of every object as
-  the device knew them, and the key events it held that no other rests on.
+  time, the lists of credentials and of suspensions, for every chain its end and the names of its stretches, the heads
+  of every object as the device knew them, and the key events it held that no other rests on.
 
 Links at the end of a chain that no signature held here covers yet are in no stretch. They are nobody's until one is,
 and wait for the next backup.
 
-The key events are handed to the node as key events, which it judges as a device would (ADR-082).
+The key events are handed to the node as key events, which it judges as a device would (ADR-082). A key event that
+reached the store after they were read is on no node, so a backup whose store names one at the end is given up, and tried
+again soon (`BackupTrouble::Changing`).
 
 **The store lists what it holds; the broker sends it.** The store answers one question, part by part and without
 keeping anything between the parts (call 17, `ObjectStoreCore/BackupReading`). The broker asks the node which of a
@@ -122,13 +126,13 @@ device and answers none, the runtime's writes and sends are refused, its view of
 no backup of its own. The flag is read before the broker serves anything, and it changes only after the store has
 kept the new note.
 
-**The backup of a lost device answers as that device's store would.** The new device's object store runs its rounds
-of sync as with any device (ADR-062). The broker, asked to carry a message to a lost device, answers it from what the
-node holds: the key events from the node's log, the credentials from the lists the manifest names, the chains from
-the stretches the manifest names, changes and items under their own names. So recovery takes nothing that sync would
-not take. Every key event, credential and stretch goes through the broker's own checks, and every item is held
-against its hash by the store. This is why the broker now reads sync messages, which it otherwise carries unread:
-`BrokerCore` depends on `Sync` (`Build/CheckProjectFiles.py`).
+**The backup of a lost device answers as that device's store would.** The new device's object store runs its rounds of
+sync as with any device (ADR-062). The broker, asked to carry a message to a lost device, answers it from what the
+node holds: the key events from the node's log, the suspensions and the credentials from the lists the manifest names,
+the chains from the stretches the manifest names, changes and items under their own names. So recovery takes nothing
+that sync would not take. Every key event, credential and stretch goes through the broker's own checks, and every item
+is held against its hash by the store. This is why the broker now reads sync messages, which it otherwise carries
+unread: `BrokerCore` depends on `Sync` (`Build/CheckProjectFiles.py`).
 
 The manifest's own link is the last thing a chain gets: it follows the end of the device's chain as the manifest
 names it, and the head is the device's signature over it. So a backup is given up, and tried again soon, if the
@@ -143,11 +147,17 @@ device wrote between the store's listing and the manifest (`BackupTrouble::Chang
   alone is never passed over silently: while a device that is suspended and not removed has a head above its cut, on
   either node, the verdict is unknown, and the recovery's state names that device (`RecoveryState::suspended`). A
   stolen laptop that suspends the others below their backups does not get its own backup called verified. The
-  person lifts the suspension, removes the device, or goes on.
+  person lifts the suspension, removes the device, or goes on. After a lift while the device still reads, the heads that
+  were passed over are tried again, from the newest.
 - *Whole.* The store is asked whether it holds every change with what it leads to, every key event and every
   credential that the manifests name (`AskBackupHeld`). A chain's links alone do not say so: a store holds links
   whose items it lacks.
-- *New.* Every head on the checkpoint node is looked at. One that is a link of a chain that came back is covered.
+  A suspension that a removal ended is not asked for, though an older backup names it: a removal in force ends every
+  suspension its device signed but those it keeps, and no store holds them after that. One that this device's log has no
+  room or no certificate for stays missing.
+- *New.* Every head on the checkpoint node is looked at. One that is a link of a chain that came back is covered, if
+  that device's own backup, this one or a later one, is whole. The chain alone may have come from a stolen device's
+  backup, which says of what it likes that it was not held. Without the device's own backup the verdict is unknown.
   One beyond the chain, signed by a working key of its device: a later backup that is not here.
 
 | What was found | Verdict | The device |
@@ -185,6 +195,11 @@ new device as heir. The recovery's state lists them. A lost device that turns up
 - A suspended device's own backup is not read: the store syncs with no device that is not accepted. What the other
   devices' backups hold of its chain comes back.
 - The person who goes on from an incomplete backup may lack suspensions that only the missing part held.
+- Until the rehearsal of the second run on two machines, no backup carried a suspension. So once a device had been
+  suspended, also when that was lifted or the device was removed since, every recovery ended "incomplete". A backup from
+  before this was repaired does not read any more, because its manifest names no lists of suspensions: a recovery that
+  meets one is incomplete, also for an old backup of a device that is long gone. **So a node that holds one has to be
+  emptied** and backed up to anew. No node with such a backup is known outside tests.
 - The heads of one node are read to at most 16,384, each fetched by itself, and of each device the 64 with the highest
   chain numbers are kept; the stretches of all chains to 65,536. Head names are hashes, so a list that is cut short
   lacks heads at random and on both nodes alike: it is never taken as whole (unknown). With one home device and a
@@ -283,5 +298,6 @@ head that is a signed link of the center's chain, and on the checkpoint node the
 the second backup sends three things: the last stretch of the chain, which grew by the first manifest's link, the manifest and its head. A node that gives back other bytes gets no manifest, and one that changes the
 manifest gets no head at either node. A node that does not serve the device is told nothing. Only a home device names
 a node. The names and the last backup outlive a power cut. `MayLeaveForBackup` is tested line by line.
+`Tests/BrokerCoreTests/BackedSuspensionsTests.cpp`: the suspensions that the backup carries, with the same brokers.
 `Tests/ObjectStoreCoreTests/BackupReadingTests.cpp`: the real store's listing, in parts of every size, with a
 chain of more than one stretch. Not tested there: credentials, which that test's stores hold none of with signatures.

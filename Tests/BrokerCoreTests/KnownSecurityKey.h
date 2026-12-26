@@ -144,6 +144,8 @@ public:
     Crypto::Hash256 subject;
   };
   std::vector<Use> uses;
+  /// The level of credProtect that it says for a credential that gives secrets. An honest key of today says 3.
+  std::uint8_t secretLevel = 3;
 
   /// Of the credential that signs, as a log names it (ADR-104).
   [[nodiscard]] std::array<std::uint8_t, Crypto::SECURITY_KEY_PUBLIC_KEY_BYTES> PublicKey() const
@@ -218,7 +220,17 @@ private:
     AppendTo(said.authenticatorData, std::span(m_point).subspan<1, 32>());
     AppendTo(said.authenticatorData, std::array<std::uint8_t, 3>{0x22, 0x58, 0x20});
     AppendTo(said.authenticatorData, std::span(m_point).subspan<33, 32>());
-    AppendTo(said.authenticatorData, std::array<std::uint8_t, 14>{0xA1, 0x6B, 'c', 'r', 'e', 'd', 'P', 'r', 'o', 't', 'e', 'c', 't', 2});
+    if (_purpose == Crypto::SecurityKeyPurpose::Signing)
+    {
+      AppendTo(said.authenticatorData, std::array<std::uint8_t, 14>{0xA1, 0x6B, 'c', 'r', 'e', 'd', 'P', 'r', 'o', 't', 'e', 'c', 't', 2});
+    }
+    else
+    {
+      // credProtect at the level this key says for its secrets, and hmac-secret.
+      AppendTo(said.authenticatorData,
+               std::array<std::uint8_t, 14>{0xA2, 0x6B, 'c', 'r', 'e', 'd', 'P', 'r', 'o', 't', 'e', 'c', 't', secretLevel});
+      AppendTo(said.authenticatorData, std::array<std::uint8_t, 13>{0x6B, 'h', 'm', 'a', 'c', '-', 's', 'e', 'c', 'r', 'e', 't', 0xF5});
+    }
     return said.Message();
   }
 

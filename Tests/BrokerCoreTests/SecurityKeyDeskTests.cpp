@@ -185,6 +185,23 @@ public:
     Assert::AreEqual<std::size_t>(0, desk.Installed().openAskCount);
   }
 
+  /// The third and the fifth step make the credentials that give secrets (ADR-146).
+  TEST_METHOD(ASecurityKeyThatMayGiveASecretWithoutThePinBecomesNoRootKey)
+  {
+    for (const std::uint8_t level : {std::uint8_t{1}, std::uint8_t{2}})
+    {
+      Desk desk;
+      desk.Start();
+      KnownSecurityKey key(1);
+      key.secretLevel = level;
+      desk.PlugIn(key);
+      const RootKeyProgress ended = desk.Settled(Encoding::AskMakeRootKey{.number = 1});
+      RequireFailed(ended, RootKeyTrouble::NotRight);
+      Assert::IsTrue(ended.mayLeaveEntry, L"the credential that signs was made before");
+      Assert::IsTrue(desk.Kept().keys.empty());
+    }
+  }
+
   TEST_METHOD(OnlyWhatTheBrokerPreparedIsSigned)
   {
     Desk desk;

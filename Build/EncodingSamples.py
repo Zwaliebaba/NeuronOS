@@ -755,7 +755,8 @@ def backup_records(certificate):
   backed_object = name(0x68) + listed([name(0x69), name(0x6A)])
   frontier = listed([name(0x21)])
   manifest = device + generation + optional(name(0x6D)) + link_place(8, 0x61) + u64(START) + frontier \
-    + listed([name(0x76)]) + listed([chain_end]) + listed([backed_object]) + listed([name(0x7B)])
+    + listed([name(0x76)]) + listed([chain_end]) + listed([backed_object]) + listed([name(0x7B)]) \
+    + listed([name(0x7C), name(0x7D)])
   # A stretch that does not begin its chain: a change and a key event that the device held, and a call, which no store
   # keeps. Each says the kind that is in its link, and whether it was held.
   stretch = listed([name(0xB1) + u8(LINK_KIND_CHANGE) + u8(1), name(0xB2) + u8(LINK_KIND_KEY_EVENT) + u8(1),
@@ -765,6 +766,8 @@ def backup_records(certificate):
     ("BackedCredentialList", credential_list),
     ("BackedChain", u8(3) + device + link(6, 0x44) + stretch + sized(signature_record(name(0x49)))),
     ("BackupManifest", u8(4) + manifest),
+    # The bytes of a key event and of its signatures are not looked into here.
+    ("BackedSuspensions", u8(5) + listed([sized(b"\x54\x55") + sized(b"\x56"), sized(b"\x57") + sized(b"\x58")])),
   ]
   # The entry is the manifest's record name on its device's chain, and the signatures are over the link it makes.
   item = name(0x6E)

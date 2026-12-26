@@ -170,6 +170,17 @@ discoverable. With the first, the last way in rests on a record that a node can 
   fails where the key doesn't have it. Without an ID it then answers only after the PIN, and with the ID on a touch, as
   approvals need ([ADR-041](ADR-041-a-touch-for-sensitive-approvals.md)). Level 3 would ask for the PIN at every approval.
   The broker reads in the authenticator data that level 2 was taken, and refuses the credential otherwise.
+- **The two that give a secret are never used without the PIN.** Their IDs are readable, and CTAP before 2.1 left open
+  whether a key gives another secret after its PIN than on a touch. Somebody with the machine and the key would ask
+  the key itself, and no check in the broker is in their way. So these two are made with `credProtect` at level 3, and
+  making fails where the key doesn't have it. The broker reads in the authenticator data that level 3 was taken and that
+  the key gives secrets, as CTAP spells the two, and refuses the credential otherwise. A root key is then not made, and
+  the entry of the credential that signs may be left on the key. No root key from before this exists outside tests.
+  **A limit:** the level is what the answer says, and nothing signs it. A `SecurityKey` process that was taken over
+  while the key was made could ask for a lower level and report this one, and no later answer shows it. So the level
+  holds against whoever finds the key, and not against a process or a key that was hostile at the making.
+  **Read, and not measured:** that Windows passes level 3 for such a credential together with the secret's extension,
+  and that a real key spells its answer so.
 - **`SecurityKey` refuses an ask without an ID** unless it is for a signature and requires the PIN. The broker sends one
   whenever it doesn't know the ID: while it comes back from a total loss, for the other root key afterwards, and at a home
   device that was added later. Where it knows which root key it wants, it takes that one's signature alone.
@@ -378,6 +389,11 @@ Every ask to the chip has a deadline, so that a hanging driver is an error and n
   with level 2 is asked without an ID on another machine, once with the PIN and once without, which has to fail. It is asked
   with two entries on the key, and what Windows says of a full key is looked at, and whether a real key adds an extension to its answer that nobody asked for. The two credentials that give a secret must
   not be offered there.
+- On the same keys: a credential that gives a secret is asked with its ID and without the PIN, outside the broker, and
+  that has to fail. What the key writes as its extensions for such a credential is looked at, since the broker takes one
+  spelling. A secret is also asked with the IDs of both root keys in one list: Windows may look for the credential
+  silently first, which a credential of level 3 doesn't answer, and then each ask could name one ID alone. A security
+  key has to follow CTAP 2.1, with `hmac-secret`, `credProtect` and a PIN.
 - To try, and no condition: whether `SecurityKey` still asks when Windows loads only Microsoft's libraries into it. That
   would keep out what a program of the account most easily injects.
 

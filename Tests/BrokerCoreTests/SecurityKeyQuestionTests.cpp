@@ -149,11 +149,51 @@ public:
     unprotected.authenticatorData.resize(unprotected.authenticatorData.size() - 14);
     unprotected.authenticatorData[32] = 0x45; // no extensions
     Assert::IsTrue(IsNoAnswer(MakingQuestion(), unprotected));
-    // One that gives a secret isn't kept by the key, so it needs no such promise.
-    std::ranges::copy(Crypto::NameHashOf(SecurityKeyPurpose::RecoverySecret), unprotected.authenticatorData.begin());
-    SecurityKeyQuestion forSecrets = MakingQuestion();
-    forSecrets.purpose = SecurityKeyPurpose::RecoverySecret;
-    Assert::IsNotNull(Got<BrokerCore::CredentialMade>(JudgeAnswer(forSecrets, unprotected.Message())));
+  }
+
+  /// Its ID lies readable in a lock. So the key must say that it never uses it without the PIN, or whoever has the key and
+  /// the machine could get the secret with a touch from a key of before CTAP 2.1.
+  TEST_METHOD(ANewCredentialForASecretIsOnlyUsedWithThePin)
+  {
+    constexpr std::size_t FLAGS_OFFSET = 32;
+    constexpr std::size_t SIGNING_EXTENSION_BYTES = 14;
+    for (const SecurityKeyPurpose purpose : {SecurityKeyPurpose::RecoverySecret, SecurityKeyPurpose::UnlockingSecret})
+    {
+      SecurityKeyQuestion forSecrets = MakingQuestion();
+      forSecrets.purpose = purpose;
+      // What stands before the extensions, as a key says it for this use.
+      Said bare = MadeSaid();
+      bare.authenticatorData.resize(bare.authenticatorData.size() - SIGNING_EXTENSION_BYTES);
+      std::ranges::copy(Crypto::NameHashOf(purpose), bare.authenticatorData.begin());
+      const auto with = [&bare](std::initializer_list<std::uint8_t> _extensions)
+      {
+        Said said = bare;
+        said.authenticatorData.insert(said.authenticatorData.end(), _extensions);
+        said.authenticatorData[FLAGS_OFFSET] = _extensions.size() == 0 ? 0x45 : 0xC5;
+        return said;
+      };
+      const auto protectedAt = [&with](std::uint8_t _level)
+      {
+        return with({0xA2, 0x6B, 'c', 'r', 'e', 'd', 'P', 'r', 'o', 't', 'e', 'c', 't', _level,
+                     0x6B, 'h',  'm', 'a', 'c', '-', 's', 'e', 'c', 'r', 'e', 't', 0xF5});
+      };
+      Assert::IsNotNull(Got<BrokerCore::CredentialMade>(JudgeAnswer(forSecrets, protectedAt(3).Message())));
+      Assert::IsTrue(IsNoAnswer(forSecrets, protectedAt(2)), L"the PIN only where the ID isn't shown");
+      Assert::IsTrue(IsNoAnswer(forSecrets, protectedAt(1)), L"a touch alone");
+      Assert::IsTrue(IsNoAnswer(forSecrets, with({})), L"no word on the PIN");
+      Assert::IsTrue(IsNoAnswer(forSecrets, with({0xA1, 0x6B, 'h', 'm', 'a', 'c', '-', 's', 'e', 'c', 'r', 'e', 't', 0xF5})),
+                     L"secrets, and no word on the PIN");
+      Assert::IsTrue(IsNoAnswer(forSecrets, with({0xA1, 0x6B, 'c', 'r', 'e', 'd', 'P', 'r', 'o', 't', 'e', 'c', 't', 2})),
+                     L"what a credential that signs says");
+      // And one that signs is not taken with what a secret's says: it has to be found without the PIN.
+      Assert::IsTrue(IsNoAnswer(MakingQuestion(),
+                                [&]
+                                {
+                                  Said said = protectedAt(3);
+                                  std::ranges::copy(Crypto::NameHashOf(SecurityKeyPurpose::Signing), said.authenticatorData.begin());
+                                  return said;
+                                }()));
+    }
   }
 
   /// After a total loss: the root keys are known, and no ID.

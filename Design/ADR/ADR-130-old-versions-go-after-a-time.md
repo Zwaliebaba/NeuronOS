@@ -120,11 +120,11 @@ Sync has version 2 ([ADR-062](ADR-062-what-object-stores-say-to-each-other.md)),
   chunks of such versions are wanted like any single item (`ItemFetching`): asked of every device that can be reached,
   held against their names, and asked for once more after each round with a device. What this store gave up itself
   is not asked for, and a cache device asks for nothing of the kind.
-  **256 chunks are asked for at once**, in the order of the versions' names. One that a device could not give makes
+  **256 chunks are asked for at once**, in the order of the versions' names. One that no device in reach could give makes
   way for the next until a round has ended again, so content that nobody kept does not stand in the way of content
   that somebody kept. Up to 65,536 such chunks are remembered; beyond that they stay wanted and the rest waits.
 - **Once every chunk of such a version is here, the store notes that its content is here** (kind 9), in a record of
-  its own. Until that is written the state is worked out from the chunks, so nothing depends on it.
+  its own that the store judges as its own writes. Until that is written the state is worked out from the chunks, so nothing depends on it.
 
 ### The broker says whether versions are admitted
 
@@ -236,6 +236,6 @@ On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer. MSVC runs
   cut; a contested identity; an heir that has written nothing and one that has; the view's number; a view that moves while the writes are read. The stand-in store gives two writes a page, so each of these reads several. **Not tested:** a
   household of two, the switch named in the answer, and an object with more writes than are judged.
 - `Tests/RuntimeServiceCoreTests/ContentCallTests.cpp`: an app is told *not kept* where the store says so, and not
-  where a chunk is only missing. **Not tested:** asking for content where more than 65,536 chunks came to nothing, and
-  two devices of which only the second to answer kept a chunk while more is wanted than at once: the chunk then waits
-  for the next round.
+  where a chunk is only missing.
+- `Tests/ObjectStoreCoreTests/ItemFetchingTests.cpp`: a chunk makes way only once no device in reach may still give
+  it. **Not tested:** asking for content where more than 65,536 chunks came to nothing.

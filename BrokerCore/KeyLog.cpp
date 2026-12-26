@@ -1992,6 +1992,26 @@ const Encoding::AddDevice* KeyLog::FindDevice(const Crypto::Hash256& _device) co
   return found == m_events.end() ? nullptr : std::get_if<Encoding::AddDevice>(&found->second.event.body);
 }
 
+bool KeyLog::IsSuspensionEndedByRemoval(const Crypto::Hash256& _suspension, const Crypto::Hash256& _signer) const noexcept
+{
+  for (std::size_t index = 0; index != m_judged.events.size(); ++index)
+  {
+    const Rules::KeyEvent& event = m_judged.events[index];
+    if (event.kind != Rules::KeyEventKind::Remove || event.subject != _signer || !Rules::IsRemovalInForce(m_judged, index))
+    {
+      continue;
+    }
+    // The judged copy has no lists: what the removal keeps is in the event as it is held.
+    const auto held = m_events.find(event.id);
+    const auto* removal = held != m_events.end() ? std::get_if<Encoding::RemoveDevice>(&held->second.event.body) : nullptr;
+    if (removal != nullptr && !std::ranges::contains(removal->keeps, _suspension))
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
 std::vector<Crypto::Hash256> KeyLog::Members() const noexcept
 {
   std::vector<Crypto::Hash256> members;

@@ -365,32 +365,81 @@ public:
   TEST_METHOD(TheTwoMachinePackagesStandInBacksUpAndRecovers)
   {
     Homes homes{1};
-    for (const At node : {At::BackupNode, At::CheckpointNode})
-    {
-      homes.PutStandIn(node, node == At::BackupNode ? FixtureCore::StandInRole::BackupNode : FixtureCore::StandInRole::CheckpointNode);
-      homes.Launch(node);
-      homes.RequireSaid(node, "this node serves the center's device now", 60 * SECOND);
-    }
     homes.Launch(At::Center);
     homes.Launch(At::Edge);
     homes.RequireSaid(At::Edge, "program 1 ended with status 0", 200 * SECOND);
     homes.Stop(At::Edge);
     homes.Stop(At::Center);
-    const std::vector<Hash256> held = homes.ChangeNamesOfStopped(At::Center);
-    Assert::IsTrue(held.size() >= 2, L"the center held nothing to lose");
-
-    homes.PutStandIn(At::Center, FixtureCore::StandInRole::Center);
+    // One more write of the edge's, as the test's part "write" makes it.
+    Assert::IsTrue(homes.JoinedStepAt(At::Edge, FixtureCore::JoinedStep::StartCaller), L"the edge could not start the caller again");
     homes.Launch(At::Center);
-    homes.RequireSaid(At::Center, "the backup is whole on the nodes", 300 * SECOND);
-    homes.Lose(At::Center);
-    homes.Lose(At::Edge);
+    homes.Launch(At::Edge);
+    homes.RequireSaid(At::Center, "ledger: posted 1, total 2", 200 * SECOND);
+    homes.Wait(30 * SECOND);
+    homes.Stop(At::Edge);
+    homes.Stop(At::Center);
+    LoseEverythingAndRecover(homes, "ledger: posted 1, total 3");
+  }
 
-    homes.PutStandIn(At::Newcomer, FixtureCore::StandInRole::Recover);
-    homes.Launch(At::Newcomer);
-    homes.RequireSaid(At::Newcomer, "recovered. The backup is verified, and this device may write", 600 * SECOND);
-    homes.Stop(At::Newcomer);
-    const std::vector<Hash256> back = homes.ChangeNamesOfStopped(At::Newcomer);
-    Assert::IsTrue(std::ranges::includes(back, held), L"a change the center held did not come back");
+  TEST_METHOD(WhatTheCenterHoldsAfterADeviceWasSuspendedLiftedAndRemovedComesBack)
+  {
+    // The two-machine test in its whole order: what the removed edge did is in the center's backup, some of it held.
+    using Step = FixtureCore::IdentityStep;
+    Homes homes{1};
+    homes.Launch(At::Center);
+    homes.Launch(At::Edge);
+    homes.RequireSaid(At::Edge, "program 1 ended with status 0", 200 * SECOND);
+    const auto take = [&homes](Step _step)
+    {
+      homes.Stop(At::Center);
+      Assert::IsTrue(homes.IdentityStepAt(At::Center, _step), L"the step could not be left");
+      homes.Launch(At::Center);
+      homes.Wait(10 * SECOND);
+      homes.Stop(At::Center);
+      Assert::IsTrue(homes.IdentityStepAt(At::Center, Step::Check), L"the broker did not do what the tool left");
+      homes.Launch(At::Center);
+    };
+    const auto write = [&homes]
+    {
+      homes.Stop(At::Edge);
+      Assert::IsTrue(homes.JoinedStepAt(At::Edge, FixtureCore::JoinedStep::StartCaller), L"the caller could not be started");
+      homes.Launch(At::Edge);
+      homes.Wait(30 * SECOND);
+    };
+    take(Step::Suspend);
+    write();
+    take(Step::PrepareLift);
+    take(Step::Submit);
+    homes.RequireSaid(At::Center, "ledger: posted 1, total 2", 200 * SECOND);
+    homes.Wait(30 * SECOND);
+    take(Step::PrepareRemove);
+    take(Step::Submit);
+    write();
+    homes.Stop(At::Edge);
+    homes.Stop(At::Center);
+    LoseEverythingAndRecover(homes, "ledger: posted 1, total 3");
+  }
+
+  TEST_METHOD(TheFirstMachineOfTheTwoMachineTestComesBackWithKeysNobodyKnew)
+  {
+    // The part "first": a machine that made its device keys itself. Only the root keys and the recovery key are the
+    // fixture's.
+    const DemonstratorComponents& components = Demonstrator();
+    const auto fixture = FixtureCore::BuildFixture({.seed = FIXTURE_SEED,
+                                                    .issuedAtSeconds = 1'800'000'000,
+                                                    .mergeComponent = components.tally,
+                                                    .centralComponent = components.ledger,
+                                                    .callerComponent = components.caller,
+                                                    .helperComponents = {},
+                                                    .isBothWays = true,
+                                                    .centerOnlySeed = 4711});
+    Assert::IsTrue(fixture.has_value());
+    Homes homes{1, *fixture};
+    homes.Launch(At::Center);
+    homes.RequireSaid(At::Center, "ledger: posted 1, total 1", 200 * SECOND);
+    homes.Wait(30 * SECOND);
+    homes.Stop(At::Center);
+    LoseEverythingAndRecover(homes, "ledger: posted 1, total 2");
   }
 
   TEST_METHOD(WithoutTheCheckpointNodeTheBackupStaysUnknownAndReadOnly)
@@ -411,6 +460,45 @@ public:
     const Encoding::RecoveryState state = household.ComeBack(false);
     Assert::IsTrue(state.verdict == Encoding::BackupVerdict::Unknown, L"a backup no checkpoint speaks for was not left unknown");
     Assert::IsTrue(state.isReadOnly, L"the device does not only read");
+  }
+
+private:
+  /// The parts nodes, backup and recover of the two-machine test. Center and edge are stopped. At the end the real
+  /// runtime goes on at the new device, and its ledger says how much of the lost one's came back.
+  static void LoseEverythingAndRecover(Homes& _homes, std::string_view _posted)
+  {
+    for (const At node : {At::BackupNode, At::CheckpointNode})
+    {
+      _homes.PutStandIn(node, node == At::BackupNode ? FixtureCore::StandInRole::BackupNode : FixtureCore::StandInRole::CheckpointNode);
+      _homes.Launch(node);
+      _homes.RequireSaid(node, "this node serves the device now", 60 * SECOND);
+    }
+    const std::vector<Hash256> held = _homes.ChangeNamesOfStopped(At::Center);
+    Assert::IsTrue(held.size() >= 2, L"the center held nothing to lose");
+
+    _homes.PutStandIn(At::Center, FixtureCore::StandInRole::Center);
+    _homes.Launch(At::Center);
+    _homes.RequireSaid(At::Center, "the backup is whole on the nodes", 300 * SECOND);
+    _homes.Lose(At::Center);
+    _homes.Lose(At::Edge);
+
+    _homes.PutStandIn(At::Newcomer, FixtureCore::StandInRole::Recover);
+    _homes.Launch(At::Newcomer);
+    _homes.RequireSaid(At::Newcomer, "recovered. The backup is verified, and this device may write", 600 * SECOND);
+    // It goes on as the person would: what was encrypted for the lost devices alone opens, and they are removed.
+    _homes.RequireSaid(At::Newcomer, "Unlocking the recovery key", 120 * SECOND);
+    _homes.RequireSaid(At::Newcomer, "every content key opens here now", 120 * SECOND);
+    _homes.RequireSaid(At::Newcomer, "no lost device is left to remove", 120 * SECOND);
+    _homes.Stop(At::Newcomer);
+    const std::vector<Hash256> back = _homes.ChangeNamesOfStopped(At::Newcomer);
+    Assert::IsTrue(std::ranges::includes(back, held), L"a change the center held did not come back");
+
+    // The heir hosts the lost center's objects itself, and the real runtime posts on in the ledger the center decided.
+    Assert::IsTrue(_homes.JoinedStepAt(At::Newcomer, FixtureCore::JoinedStep::TakeOver), L"the heir could not take the objects over");
+    Assert::IsTrue(_homes.JoinedStepAt(At::Newcomer, FixtureCore::JoinedStep::StartCaller), L"the heir could not start the caller");
+    _homes.RemoveScreen(At::Newcomer);
+    _homes.Launch(At::Newcomer);
+    _homes.RequireSaid(At::Newcomer, _posted, 200 * SECOND);
   }
 };
 

@@ -122,7 +122,7 @@ std::expected<StandInScript, FixtureFault> MakeStandInScript(const StandInInput&
   if (IsNode(_input.role))
   {
     ask(Encoding::AskServeMachine{
-      {.keys = SigningGroup(FixtureSecret(_input.seed, "center device key")),
+      {.keys = _input.served,
        .holding = _input.identity,
        .right = _input.role == StandInRole::BackupNode ? Encoding::MachineRight::Store : Encoding::MachineRight::Checkpoint,
        .roomBytes = ROOM_BYTES,

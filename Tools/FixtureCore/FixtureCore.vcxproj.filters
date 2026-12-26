@@ -6,6 +6,7 @@
     <ClCompile Include="FixtureKeys.cpp" />
     <ClCompile Include="FixtureOptions.cpp" />
     <ClCompile Include="FixtureState.cpp" />
+    <ClCompile Include="HeldInstallation.cpp" />
     <ClCompile Include="IdentitySteps.cpp" />
     <ClCompile Include="InstallationWriter.cpp" />
     <ClCompile Include="JoinedSteps.cpp" />
@@ -20,6 +21,7 @@
     <ClInclude Include="FixtureKeys.h" />
     <ClInclude Include="FixtureOptions.h" />
     <ClInclude Include="FixtureState.h" />
+    <ClInclude Include="HeldInstallation.h" />
     <ClInclude Include="IdentitySteps.h" />
     <ClInclude Include="InstallationWriter.h" />
     <ClInclude Include="JoinedSteps.h" />
