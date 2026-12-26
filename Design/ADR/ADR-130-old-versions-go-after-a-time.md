@@ -110,21 +110,44 @@ Sync has version 2 ([ADR-062](ADR-062-what-object-stores-say-to-each-other.md)),
 - **A read of content that was given up here** answers *not available offline* with the detail *not kept* (68), after
   the others were asked as for any item that is not here.
 
+### The broker says whether versions are admitted
+
+A store never hears of a suspension, so it can't know whether what replaced a version stands. **It asks the broker**
+(`StoreToBroker` 6, `JudgeVersions`): the object, a version, and the head the store sees. Nothing asks yet.
+
+- **The broker judges every write from that version on** as it judges any change (`Authority::JudgeChange`), reading
+  them from the store a page at a time (`BrokerCore/VersionJudging`). One that is held or refused, or a second head, is
+  *not admitted*. Another head than the store named, a version that is not among the writes, something that can't be
+  judged yet, or more writes than an order is judged over (65,536) is *not yet*.
+- **A write of a device outside the deciding line is passed over**, as in an order
+  ([ADR-077](ADR-077-who-decides-after-a-removal.md)): what follows it counts as following what it followed. So
+  a write that any device of yours can make does not keep every version.
+- **Yes is said only on a view that is fresh by the word of a device that signed none of those versions**, and is not
+  this device. A stolen device signed what replaced the version, and is no witness for its own work. Where the log
+  names no other device the view is fresh.
+- **Nothing is admitted while the identity is contested**: nobody can suspend anything then. The answer names the last
+  switch of root keys that counts, which is also what ends a contest, so that a store can start its counts again after
+  one it never saw.
+- The answer names the version that is the value now.
+
+### Backups
+
+A backup lists the changes and items a store holds, and never works out chunk names from a manifest. Asked whether it
+holds a change whole (`ObjectStoreCore/BackupReading`), a store counts a version given up or taken without content as
+complete where every head of its object is whole.
+
 ## What follows, and is not built
 
-What a backup and an heir make of a version without content, the broker's word that a version is admitted, and the
+What an heir's start makes of a version without content, a device that comes back from a backup, and the
 dropping itself. They come in further pull requests, and this record is completed with them. In short, a version of such an object will go only when all of this holds on the
 device that drops it:
 
-- the broker says that every version from it up to the head is admitted, on a view of your identity that is fresh by
-  the word of a device that wrote none of them, and not contested;
+- the broker says that every version from it up to the head is admitted, as above;
 - the object has one head, and the head is whole on this device and was read back from its disk;
 - 90 days have passed by this store's own count since the broker first said so;
 - the version was itself current for less than 90 days;
 - no other version that is kept, of any object, names the chunk.
 
-**Who may vouch that the view is fresh where you have only two devices** is the owner's to decide. Until then the other
-device counts, as it does for a call. This is not yet reviewed by the owner, and it is one line in the broker.
 
 ## What was not done
 
@@ -137,6 +160,10 @@ device counts, as it does for a call. This is not yet reviewed by the owner, and
 
 ## What this leaves open
 
+- **With two devices, the other one vouches for its own versions.** Where the log names two devices and the other one
+  signed the versions, it counts as the witness all the same, as it does for a call. With the strict answer nothing
+  that the other device decides would ever go in a household of two. This is the owner's to decide, and one line in
+  `VersionJudging::IsViewFreshFor`.
 - **One object can have a version without content as its value for a while.** Where a device was away for more
   versions of one object in a row than are held back, they are taken as they are, so that it gets to the newest at all.
   Until that one has come the object reads *not available offline*. A store that lies can't make such versions up.
@@ -169,4 +196,9 @@ On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer. MSVC runs
 - `Tests/ObjectStoreCoreTests/SyncTrustTests.cpp`, `VersionsWithoutContentTests`: a device that was away takes four
   versions without content in one step with the newest, and at every moment its value is whole; with no whole version
   the old value stays; the version a store names is no reason to take one; one more than the bound still arrives;
-  three objects do not pass the bound together; *given up* for an object that keeps everything is refused.
+  three objects do not pass the bound together; *given up* for an object that keeps everything is refused; a backup
+  counts those versions as complete.
+- `Tests/BrokerCoreTests/VersionJudgingTests.cpp`: yes only once a device that signed none of the versions was heard
+  from; another head or an unknown version; two heads; a write from outside the line; a version above a suspension's
+  cut; a contested identity. The stand-in store gives two writes a page, so each of these reads several. **Not tested:** a
+  household of two, the switch named in the answer, and an object with more writes than are judged.
