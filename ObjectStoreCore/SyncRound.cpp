@@ -69,11 +69,13 @@ constexpr std::size_t SHOWN_CREDENTIAL_BYTES_MAX = Encoding::CREDENTIALS_BYTES_M
 
 } // namespace
 
-SyncRound::SyncRound(const Crypto::Hash256& _peer, ObjectStorage& _storage, RecordPlaces& _places, PeerCursors& _cursors) noexcept
+SyncRound::SyncRound(const Crypto::Hash256& _peer, ObjectStorage& _storage, RecordPlaces& _places, PeerCursors& _cursors,
+                     const HistoryRule& _history) noexcept
   : m_peer(_peer),
     m_storage(_storage),
     m_places(_places),
-    m_cursors(_cursors)
+    m_cursors(_cursors),
+    m_history(_history)
 {
   StartList(Sync::RecordList::KeyEvents);
 }
@@ -662,7 +664,7 @@ std::optional<RoundAsk> SyncRound::StartBatch() noexcept
   for (std::size_t place = m_entryNext; place != m_batchEnd; ++place)
   {
     const Crypto::Hash256& item = m_entries[place].item;
-    if (m_isOffered[place] && index.FindChange(item) == nullptr && !m_changes.contains(item))
+    if (m_isOffered[place] && index.FindChange(item) == nullptr && !m_changes.contains(item) && !IsHeldBack(item))
     {
       fetch.names.push_back(item);
     }
@@ -709,13 +711,13 @@ void SyncRound::TakeChanges(Sync::ChangesFetched& _fetched) noexcept
                         .lackingChunks = {},
                         .lackingEpochs = {},
                         .isUndeliverable = false,
-                        .standsFor = {}};
+                        .isGivenUp = false};
     m_changes.emplace(name, std::move(batched));
   }
   for (std::size_t place = m_entryNext; place != m_batchEnd; ++place)
   {
     const Crypto::Hash256& item = m_entries[place].item;
-    if (m_isOffered[place] && Index().FindChange(item) == nullptr && !m_changes.contains(item))
+    if (m_isOffered[place] && Index().FindChange(item) == nullptr && !m_changes.contains(item) && !IsHeldBack(item))
     {
       m_batchEnd = place; // it did not come: the batch ends before it
       break;
@@ -899,23 +901,37 @@ bool SyncRound::TakeGivenUp(const Sync::GivenUpVersion& _version) noexcept
   const Encoding::CreateObject* creation = object != nullptr            ? &object->creation
                                            : created != m_changes.end() ? std::get_if<Encoding::CreateObject>(&created->second.change.body)
                                                                         : nullptr;
-  if (creation == nullptr || !creation->isEachVersionWhole || (change.standsFor && change.standsFor != _version.standsFor))
+  if (creation == nullptr || !creation->isEachVersionWhole)
   {
     return false;
   }
-  change.standsFor = _version.standsFor;
+  change.isGivenUp = true;
   change.lackingChunks.clear(); // none of them is asked of this store again
   return true;
 }
 
-bool SyncRound::IsWholeHere(const Crypto::Hash256& _version, const Crypto::Hash256& _object) const noexcept
+bool SyncRound::LeavesAWholeValue(const BatchChange& _change) const noexcept
 {
   const StoreIndex& index = Index();
-  const HeldChange* change = index.FindChange(_version);
-  const HeldManifest* manifest =
-    change == nullptr || change->object != _object || !change->manifest ? nullptr : index.FindManifest(*change->manifest);
-  return manifest != nullptr && std::ranges::all_of(manifest->chunks, [&index](const Crypto::Hash256& _chunk)
-                                                    { return index.FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr; });
+  const HeldObject* object = index.FindObject(_change.object);
+  if (object == nullptr || index.CountsForTheOrder(object->creation, _change.change.signer.device, _change.change.place.number))
+  {
+    return false;
+  }
+  return std::ranges::all_of(
+    object->heads,
+    [&index](const Crypto::Hash256& _head)
+    {
+      const HeldChange* head = index.FindChange(_head);
+      const HeldManifest* manifest = head == nullptr || !head->manifest ? nullptr : index.FindManifest(*head->manifest);
+      return manifest != nullptr && std::ranges::all_of(manifest->chunks, [&index](const Crypto::Hash256& _chunk)
+                                                        { return index.FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr; });
+    });
+}
+
+bool SyncRound::IsHeldBack(const Crypto::Hash256& _change) const noexcept
+{
+  return std::ranges::contains(m_cursors.heldBack, _change, &HeldBackChange::name);
 }
 
 void SyncRound::TakeItems(Sync::ItemsFetched& _fetched) noexcept
@@ -942,7 +958,7 @@ void SyncRound::TakeItems(Sync::ItemsFetched& _fetched) noexcept
       else if (const auto change = m_changes.find(wanted.change); change != m_changes.end())
       {
         // A chunk of a version that it gave up is not what the version waits for.
-        change->second.isUndeliverable = wanted.kind != Sync::NeededKind::Chunk || !change->second.standsFor;
+        change->second.isUndeliverable = wanted.kind != Sync::NeededKind::Chunk || !change->second.isGivenUp;
       }
     }
     return;
@@ -1077,11 +1093,11 @@ void SyncRound::CommitBatch() noexcept
       // A version without content is held back until a later version of its object comes whole, and is taken in the
       // same record as that one, so that the object goes from a value to a value. Its link goes now, as that of any item
       // that is not here (ADR-130).
-      const bool isOfAside = std::ranges::contains(m_aside, change.object, &AsideChange::object);
-      const bool isStoodFor = change.standsFor && !isOfAside && IsWholeHere(*change.standsFor, change.object);
-      if (change.standsFor && !isStoodFor)
+      const bool isOfHeldBack = std::ranges::contains(m_cursors.heldBack, change.object, &HeldBackChange::object);
+      const bool isTakenAlone = change.isGivenUp && !isOfHeldBack && LeavesAWholeValue(change);
+      if (change.isGivenUp && !isTakenAlone)
       {
-        if (!SetAside(entry.item, change))
+        if (!HoldBack(unit, entry, change))
         {
           return;
         }
@@ -1099,18 +1115,18 @@ void SyncRound::CommitBatch() noexcept
           manifests.push_back(manifest->second);
         }
       }
-      if (isOfAside)
+      if (isOfHeldBack)
       {
-        if (!CommitWithAside(unit, change, std::move(manifests)))
+        if (!CommitHeldBack(unit, change.object, &change, std::move(manifests)))
         {
           return;
         }
       }
       else
       {
-        if (isStoodFor)
+        if (isTakenAlone)
         {
-          // What stands for it is here whole already, so it is taken at once, and noted in the record that takes it.
+          // It is no part of the object's order here, so the value stays what it is, and that is whole.
           unit.entries.insert(
             unit.entries.begin(),
             Encoding::VersionNotesEntry{
@@ -1151,17 +1167,11 @@ void SyncRound::CommitBatch() noexcept
   m_phase = Phase::StartBatch;
 }
 
-bool SyncRound::SetAside(const Crypto::Hash256& _name, const BatchChange& _change) noexcept
+bool SyncRound::HoldBack(Encoding::StoreCommit& _unit, const Encoding::ChainEntry& _entry, const BatchChange& _change) noexcept
 {
-  if (std::ranges::contains(m_aside, _name, &AsideChange::name))
+  if (IsHeldBack(_entry.item))
   {
     return true; // from an earlier look at the same stretch
-  }
-  if (m_aside.size() == ROUND_ASIDE_CHANGES_MAX)
-  {
-    m_hasNotYet = true;
-    LeaveStretch();
-    return false;
   }
   // Its manifest is kept now: a manifest may stand before its change, and the round forgets it with the batch.
   const auto* write = std::get_if<Encoding::WriteObject>(&_change.change.body);
@@ -1181,12 +1191,24 @@ bool SyncRound::SetAside(const Crypto::Hash256& _name, const BatchChange& _chang
     }
     m_manifests.erase(manifest);
   }
-  m_aside.push_back({.name = _name, .object = _change.object, .bytes = _change.bytes});
+  // No more is held back than the rule has room for. Beyond it the versions of the object that has waited longest are
+  // taken as they are: it has no content here until its later version has come, which is better than never to get there.
+  std::vector<HeldBackChange>& heldBack = m_cursors.heldBack;
+  while (!heldBack.empty() &&
+         (heldBack.size() >= m_history.heldBackChangesMax || m_cursors.heldBackBytes + _change.bytes.size() > m_history.heldBackBytesMax))
+  {
+    if (!CommitHeldBack(_unit, Crypto::Hash256{heldBack.front().object}, nullptr, {}))
+    {
+      return false;
+    }
+  }
+  m_cursors.heldBackBytes += _change.bytes.size();
+  heldBack.push_back({.name = _entry.item, .object = _change.object, .link = LinkOf(m_device, _entry), .bytes = _change.bytes});
   return true;
 }
 
-bool SyncRound::CommitWithAside(Encoding::StoreCommit& _unit, const BatchChange& _change,
-                                std::vector<std::vector<std::uint8_t>> _manifests) noexcept
+bool SyncRound::CommitHeldBack(Encoding::StoreCommit& _unit, const Crypto::Hash256& _object, const BatchChange* _change,
+                               std::vector<std::vector<std::uint8_t>> _manifests) noexcept
 {
   // Each record begins with the notes of the versions in it that come without content, in the order of their names.
   Encoding::StoreCommit record;
@@ -1202,39 +1224,69 @@ bool SyncRound::CommitWithAside(Encoding::StoreCommit& _unit, const BatchChange&
       record.entries.insert(record.entries.begin(),
                             Encoding::VersionNotesEntry{.notes = std::move(notes), .chunks = {}, .identityTurn = {}});
     }
-    const bool isTaken = CommitUnit(record, std::move(_with));
+    const bool isTaken = record.entries.empty() || CommitUnit(record, std::move(_with));
     record.entries.clear();
     notes.clear();
     changeCount = 0;
     changeBytes = 0;
     return isTaken;
   };
-  for (const AsideChange& aside : m_aside)
+  const auto forget = [this, &_object]()
   {
-    if (aside.object != _change.object)
+    std::erase_if(m_cursors.heldBack,
+                  [this, &_object](const HeldBackChange& _held)
+                  {
+                    const bool isOfObject = _held.object == _object;
+                    m_cursors.heldBackBytes -= isOfObject ? _held.bytes.size() : 0;
+                    return isOfObject;
+                  });
+  };
+  for (const HeldBackChange& held : m_cursors.heldBack)
+  {
+    if (held.object != _object)
     {
       continue;
     }
+    // Its link was vouched for when it was held back, and went into the store then or goes with this record. One whose
+    // link is in neither is from a batch that was left: it and what follows it are asked for again.
+    const bool isLinked = Index().FindLink(held.link) != nullptr ||
+                          std::ranges::any_of(record.entries,
+                                              [&held](const Encoding::StoreEntry& _entry)
+                                              {
+                                                const auto* link = std::get_if<Encoding::ChainLinkEntry>(&_entry);
+                                                return link != nullptr && LinkOf(link->device, link->link) == held.link;
+                                              });
+    if (!isLinked)
+    {
+      forget();
+      m_hasNotYet = true;
+      LeaveStretch();
+      return false;
+    }
     // More than a record has room for go before, in records of their own. Everything is in hand by now, so nothing
     // but a crash between two of them leaves the object at a version without content.
-    if (changeCount == ROUND_ASIDE_RECORD_CHANGES_MAX || changeBytes + aside.bytes.size() > ROUND_ASIDE_RECORD_BYTES_MAX)
+    if (changeCount == ROUND_HELD_BACK_RECORD_CHANGES_MAX || changeBytes + held.bytes.size() > ROUND_HELD_BACK_RECORD_BYTES_MAX)
     {
       if (!commit({}))
       {
         return false;
       }
     }
-    notes.push_back({.version = aside.name, .kind = Encoding::VersionNoteKind::WithoutContent, .day = 0, .device = {}});
-    record.entries.emplace_back(Encoding::ChangeEntry{aside.bytes});
+    notes.push_back({.version = held.name, .kind = Encoding::VersionNoteKind::WithoutContent, .day = 0, .device = {}});
+    record.entries.emplace_back(Encoding::ChangeEntry{held.bytes});
     ++changeCount;
-    changeBytes += aside.bytes.size();
+    changeBytes += held.bytes.size();
   }
-  record.entries.emplace_back(Encoding::ChangeEntry{_change.bytes});
+  if (_change != nullptr)
+  {
+    record.entries.emplace_back(Encoding::ChangeEntry{_change->bytes});
+  }
   if (!commit(std::move(_manifests)))
   {
     return false;
   }
-  std::erase_if(m_aside, [&_change](const AsideChange& _aside) { return _aside.object == _change.object; });
+  m_changedObjects.insert(_object);
+  forget();
   return true;
 }
 

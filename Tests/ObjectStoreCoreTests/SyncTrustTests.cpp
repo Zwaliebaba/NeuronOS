@@ -723,8 +723,8 @@ namespace
 /// while the first writes five more.
 struct AwayFromAValue
 {
-  explicit AwayFromAValue(std::uint64_t _seed)
-    : world(_seed, 2)
+  explicit AwayFromAValue(std::uint64_t _seed, const ObjectStoreCore::HistoryRule& _history = {})
+    : world(_seed, 2, {}, ObjectStoreCore::HELD_BYTES_MAX, {}, {}, _history)
   {
     world.StartAll();
     object = world.MustCreateValue(0);
@@ -829,6 +829,56 @@ public:
     world.NodeAt(1).rewriteAnswer = AnswerGivenUp(away.old, away.writes.back());
     Assert::IsTrue(world.RunUntilHolds(1, away.object, away.writes.size(), 10 * MINUTE));
     Assert::IsTrue(AwayFromAValue::IsWhole(*world.Index(1), away.writes.back()));
+  }
+
+  TEST_METHOD(TheVersionThatAStoreNamesForAGivenUpOneIsNoReasonToTakeIt)
+  {
+    // A store that lies names the version that is here and whole, for the one that follows it, and gives nothing of
+    // the later ones. Were its word taken, the value here would be a version without content.
+    AwayFromAValue away(74);
+    SyncWorld& world = away.world;
+    const std::set<Hash256> later(away.writes.begin() + 2, away.writes.end());
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp({away.writes[1]}, away.writes.front(), later);
+    world.Cut(0, 1, false);
+    world.RunFor(5 * MINUTE);
+    const auto index = world.Index(1);
+    Assert::IsTrue(index->FindObject(away.object)->heads == std::set{away.writes.front()});
+    Assert::IsNull(index->FindChange(away.writes[1]), L"a version was taken without content on the word of the other store");
+    Assert::IsTrue(index->VersionNotes().empty());
+    Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
+  }
+
+  TEST_METHOD(OneVersionMoreThanIsHeldBackStillArrives)
+  {
+    // Four versions come without content, and three are held back. The first three are then taken as they are, so
+    // that a device that was away for long gets to the newest version at all; the fourth goes with the newest.
+    AwayFromAValue away(75, {.heldBackChangesMax = 3, .heldBackBytesMax = std::size_t{16} << 20u});
+    SyncWorld& world = away.world;
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(away.old, away.writes.back());
+    world.Cut(0, 1, false);
+    Assert::IsTrue(world.RunUntilHolds(1, away.object, away.writes.size(), 10 * MINUTE));
+    const auto index = world.Index(1);
+    Assert::IsTrue(index->FindObject(away.object)->writes == away.writes);
+    Assert::IsTrue(index->FindObject(away.object)->heads == std::set{away.writes.back()});
+    Assert::IsTrue(AwayFromAValue::IsWhole(*index, away.writes.back()));
+    for (const Hash256& version : away.old)
+    {
+      const ObjectStoreCore::HeldVersionNotes* noted = index->FindVersionNotes(version);
+      Assert::IsTrue(noted != nullptr && noted->content == ObjectStoreCore::VersionContent::WithoutContent);
+    }
+    world.SwitchOff(1);
+    Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
+  }
+
+  TEST_METHOD(TheBytesHeldBackAreBoundedToo)
+  {
+    AwayFromAValue away(76, {.heldBackChangesMax = 16384, .heldBackBytesMax = 1});
+    SyncWorld& world = away.world;
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(away.old, away.writes.back());
+    world.Cut(0, 1, false);
+    Assert::IsTrue(world.RunUntilHolds(1, away.object, away.writes.size(), 10 * MINUTE));
+    Assert::IsTrue(AwayFromAValue::IsWhole(*world.Index(1), away.writes.back()));
+    Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
   }
 
   TEST_METHOD(GivenUpIsNoAnswerForAnObjectWhoseVersionsStay)

@@ -345,7 +345,7 @@ class SyncWorld
 public:
   SyncWorld(std::uint64_t _seed, std::size_t _nodeCount, const NetworkHabits& _habits = {},
             std::uint64_t _heldBytesMax = ObjectStoreCore::HELD_BYTES_MAX, const std::set<std::size_t>& _caches = {},
-            const ObjectStoreCore::RewriteRule& _rule = {})
+            const ObjectStoreCore::RewriteRule& _rule = {}, const ObjectStoreCore::HistoryRule& _history = {})
     : m_choices(_seed),
       m_network(_seed ^ 0x5bd1e995u),
       m_simulation(m_choices),
@@ -354,8 +354,8 @@ public:
       m_nodes(_nodeCount),
       m_isCut(_nodeCount, std::vector<bool>(_nodeCount, false))
   {
-    m_simulation.AddProgram("ObjectStore", [_heldBytesMax, _rule](Platform::Port& _port)
-                            { return std::make_unique<ObjectStoreCore::ObjectStore>(_port, _heldBytesMax, _rule); });
+    m_simulation.AddProgram("ObjectStore", [_heldBytesMax, _rule, _history](Platform::Port& _port)
+                            { return std::make_unique<ObjectStoreCore::ObjectStore>(_port, _heldBytesMax, _rule, _history); });
     for (std::size_t number = 0; number != _nodeCount; ++number)
     {
       Node& node = m_nodes[number];

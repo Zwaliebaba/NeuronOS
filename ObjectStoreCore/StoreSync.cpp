@@ -76,8 +76,9 @@ template <class Answer> [[nodiscard]] Answer NotDone(PCode::Outcome _outcome, st
 
 } // namespace
 
-StoreSync::StoreSync(ObjectStorage& _storage) noexcept
+StoreSync::StoreSync(ObjectStorage& _storage, const HistoryRule& _history) noexcept
   : m_storage(_storage),
+    m_history(_history),
     m_fetching(_storage),
     m_keeping(_storage, m_fetching)
 {
@@ -418,7 +419,7 @@ void StoreSync::Advance(std::uint64_t _nowNanoseconds, Ipc::Connection& _broker,
         break;
       }
       Peer& peer = m_peers.at(device);
-      peer.round = std::make_unique<SyncRound>(device, m_storage, m_places, peer.cursors);
+      peer.round = std::make_unique<SyncRound>(device, m_storage, m_places, peer.cursors, m_history);
       ++roundCount;
     }
   }

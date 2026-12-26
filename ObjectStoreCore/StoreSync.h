@@ -72,7 +72,7 @@ class StoreSync
 {
 public:
   /// The storage outlives this.
-  explicit StoreSync(ObjectStorage& _storage) noexcept;
+  explicit StoreSync(ObjectStorage& _storage, const HistoryRule& _history = {}) noexcept;
   ~StoreSync();
 
   StoreSync(const StoreSync&) = delete;
@@ -190,6 +190,7 @@ private:
   [[nodiscard]] std::size_t RoundCount() const noexcept;
 
   ObjectStorage& m_storage;
+  HistoryRule m_history;
   RecordPlaces m_places;
   std::map<Crypto::Hash256, Peer> m_peers;
   ItemFetching m_fetching;
