@@ -142,7 +142,8 @@ ask:
   node takes no root key.
 - **A machine that was removed, or suspended, is recognized.** End a suspension on *Your devices*. A removed machine
   comes back only as another one, after *Make new keys* on its page. Both wait for a root key too.
-- **After a loss, coming back can't be begun in the window yet.** A device that came back shows what was found, and only
+- **After a loss, coming back is begun on the empty machine's page too.** That has run on simulated machines only, and
+  it takes a root key. A device that came back shows what was found, and only
   reads until you say to go on, unless the backup was found complete and the latest.
 
 ## When something goes wrong

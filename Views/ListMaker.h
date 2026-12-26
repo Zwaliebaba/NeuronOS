@@ -81,6 +81,13 @@ enum class Control : std::uint8_t
   NodeConfirmationField,
   ConfirmNode,
   StopAdding,
+  OpenNumbers, // what to write down, at a device
+  ShowNumbers, // the same, after they were being typed back
+  CheckNumbers,
+  PaperIdentityField,
+  PaperAddressField, // of the storage node `first`, and the next too
+  PaperNodeField,
+  ComparePaper,
   OpenServing, // at a machine that is no device: let a device introduce itself
   DeviceCodeField,
   TypeDeviceCode,
@@ -96,6 +103,16 @@ enum class Control : std::uint8_t
   BringSecondNumber,
   StopJoining,
   MakeNewKeys,
+  OpenComingBack, // at such a machine: come back from a backup
+  ComeIdentityField,
+  ComeBackupAddressField,
+  ComeBackupNumberField,
+  ComeCheckpointAddressField,
+  ComeCheckpointNumberField,
+  ComeBack,
+  LetRead,
+  BecomeDevice,
+  StopComingBack,
   OpenPairing, // at a device: add a machine to your devices
   JoinCodeField,
   TypeJoinCode,

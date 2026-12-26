@@ -264,14 +264,15 @@ from the nodes with one root key. It unlocks the recovery key, removes the lost 
 the second machine. **That shows that recovery works. It does not show that the two nodes are independent of each
 other**, as the design has them.
 
-**This part uses a test program.** The screen can add a storage node and begin a backup, and can't begin to come back
-yet ([ADR-107](ADR/ADR-107-how-neuroncore-asks-you.md)). So the package has a second folder of programs,
+**This part uses a test program.** The screen has pages for coming back, which have run on the simulated platform only,
+and the package's `newcomer` has no window: this part is one that CI runs too, where nobody presses anything
+([ADR-107](ADR/ADR-107-how-neuroncore-asks-you.md)). So the package has a second folder of programs,
 `Programs-stand-in`, in which the runtime is replaced by a **stand-in**. It asks what a person would ask, and where a
 root key has to sign, it signs with the fixture's software root key, which is public. The product's programs are
 unchanged, and nothing is opened in them: whoever can put a program in the runtime's place already holds the
 installation. Its lines begin with `stand-in:`.
 
-It is a separate step because the real runtime cannot be asked, and it means what you see is not the product being
+It means that what you see is not the product being
 used by a person. It is the brokers, the stores and the sessions doing the work.
 
 ### Steps
