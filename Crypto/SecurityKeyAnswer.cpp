@@ -38,6 +38,12 @@ constexpr std::size_t COSE_KEY_BYTES = COSE_Y_OFFSET + COORDINATE_BYTES;
 // level 2 (CTAP 2.1 section 12.1).
 constexpr std::array<std::uint8_t, 14> PROTECTED_BY_PIN{0xA1, 0x6B, 'c', 'r', 'e', 'd', 'P', 'r', 'o', 't', 'e', 'c', 't', 0x02};
 
+// The extensions of a credential that is asked for with credProtect and hmac-secret: a map of two in CTAP's order, which
+// is by the bytes of the names where they are as long as each other. Level 3, and that the key gives secrets (CTAP 2.1
+// sections 12.1 and 12.5).
+constexpr std::array<std::uint8_t, 27> SECRETS_BEHIND_PIN{0xA2, 0x6B, 'c', 'r', 'e', 'd', 'P', 'r', 'o', 't', 'e', 'c', 't', 0x03,
+                                                          0x6B, 'h',  'm', 'a', 'c', '-', 's', 'e', 'c', 'r', 'e', 't', 0xF5};
+
 // The INTEGER that `_rest` begins with, written into 32 bytes, and `_rest` moved behind it. False when it is not a positive
 // one in its shortest form, or is too large.
 bool TakeInteger(std::span<const std::uint8_t>& _rest, std::span<std::uint8_t, COORDINATE_BYTES> _outNumber) noexcept
@@ -135,7 +141,8 @@ std::optional<NewCredential> ReadNewCredential(std::span<const std::uint8_t> _au
   }
   NewCredential credential{.publicKey = {},
                            .id = rest.first(idBytes),
-                           .isKeptBehindPin = std::ranges::equal(rest.subspan(idBytes + COSE_KEY_BYTES), PROTECTED_BY_PIN)};
+                           .isKeptBehindPin = std::ranges::equal(rest.subspan(idBytes + COSE_KEY_BYTES), PROTECTED_BY_PIN),
+                           .isOnlyUsedWithPin = std::ranges::equal(rest.subspan(idBytes + COSE_KEY_BYTES), SECRETS_BEHIND_PIN)};
   const std::span<std::uint8_t, SECURITY_KEY_PUBLIC_KEY_BYTES> publicKey = credential.publicKey;
   if (!ReadCoseKey(rest.subspan(idBytes, COSE_KEY_BYTES), publicKey.first<ECDSA_P256_PUBLIC_KEY_BYTES>()))
   {

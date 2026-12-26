@@ -1634,6 +1634,18 @@ public:
     Assert::IsFalse(desk.Sees(Side::Center, "Give it up"), L"a security key was asked for a key that nothing can sign in");
   }
 
+  /// Nothing asks a security key for the secret of a lock yet. That is said at once, and no question is asked first.
+  TEST_METHOD(WithoutAStandInTheRecoveryKeysLocksSayThatASecurityKeyCannotBeUsedYet)
+  {
+    Desk desk(44, Desk::WithoutStandIn{});
+    desk.Await(Side::Center, "Runs on Node");
+    desk.Press(Side::Center, "Your devices");
+    desk.Press(Side::Center, "The recovery key");
+    desk.PressLike(Side::Center, "this key …");
+    desk.Await(Side::Center, "This build can’t use a security key for the recovery key’s locks yet.");
+    Assert::IsFalse(desk.Sees(Side::Center, "the recovery key?", ScreenLayer::Request), L"a question that no yes could follow");
+  }
+
   TEST_METHOD(WhatIsApprovedWithTheOtherRootKeyFirstGoesOnWhenOneIsReplaced)
   {
     constexpr std::string_view FIRST = "Approve it with another root key …";

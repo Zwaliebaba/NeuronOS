@@ -56,7 +56,10 @@ SecurityKeyResult JudgeMaking(const SecurityKeyQuestion& _question, const Encodi
   {
     return std::unexpected(SecurityKeyFault::NotAnAnswer);
   }
-  if (_question.purpose == Crypto::SecurityKeyPurpose::Signing && !made->isKeptBehindPin)
+  // A credential that signs is found by its ID after an ask without the PIN, so the key may use it with a touch where it is
+  // shown the ID. One that gives a secret is never used without the PIN, whoever asks the key and however.
+  const bool isProtected = _question.purpose == Crypto::SecurityKeyPurpose::Signing ? made->isKeptBehindPin : made->isOnlyUsedWithPin;
+  if (!isProtected)
   {
     return std::unexpected(SecurityKeyFault::NotAnAnswer);
   }
