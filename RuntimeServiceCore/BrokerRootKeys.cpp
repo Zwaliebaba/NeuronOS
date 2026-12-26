@@ -165,7 +165,7 @@ std::uint64_t BrokerRootKeys::NewNumber() noexcept
 void BrokerRootKeys::Begin(Encoding::RootKeyRequest _request, OnMade _onMade, OnSigned _onSigned) noexcept
 {
   // One at a time: whoever began the one before it hears nothing more of it, and the desk drops it for the new number.
-  m_asked.emplace();
+  m_asked.emplace(Asked{}); // clang takes no emplace() here: the struct is nested and has defaults
   m_asked->number = m_lastNumber;
   m_asked->begin = std::move(_request);
   m_asked->onMade = std::move(_onMade);
