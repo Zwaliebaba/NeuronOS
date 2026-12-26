@@ -78,7 +78,7 @@ The order to go on in is in [BuildPlan.md](BuildPlan.md#paused-on-2026-12-25).
 |---|---|---|
 | A trial of a second fence around every confined process (P62) | [PR 182](https://github.com/Zwaliebaba/NeuronOS/pull/182), a draft | In its first run no kind of token both closed the hole and let a program start. A second run, and ADR-147. The port is unchanged |
 | Unlocking a device, and a locked one that receives and reads nothing (P61, [ADR-144](ADR/ADR-144-unlocking-a-device.md)) | Branch `claude/project-thread-ne1s6g` | Its only lock opens by a secret that everybody knows, so it protects nothing yet. The PIN, the page and locking again. The fix of the last review findings is unreviewed, only part of the tests ran on Linux after `main` was taken in, and it was never built on Windows |
-| The broker asks a security key for a root key's signature (P36, [ADR-146](ADR/ADR-146-who-reaches-the-chip-and-the-security-keys.md)) | Branch `claude/project-thread-k42gmc` | Two review findings of medium weight, a whole run of the broker's tests, a first build on Windows, the runtime's side, and a real security key. The chip is not begun |
+| The broker asks a security key for a root key's signature (P36, [ADR-146](ADR/ADR-146-who-reaches-the-chip-and-the-security-keys.md)) | Branch `claude/project-thread-3s8g8g`, with the switch of P23 in it | The security review has passed it. Green CI, which is its first build on Windows, then the runtime's side, and a real security key. The chip is not begun |
 | Replacing a root key, and writing down the numbers and coming back with them, on the screen (P37, P50) | [Two bundles in the handover package](Restarting.md#going-on-with-the-open-work) | They are fitted to `main` first |
 
 ## What is design only

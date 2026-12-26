@@ -47,6 +47,7 @@
 #include "Encoding/PeerMessages.h"
 #include "Encoding/RecoveryKeyLocks.h"
 #include "Encoding/RecoveryNote.h"
+#include "Encoding/RootKeyDesk.h"
 #include "Encoding/SecurityKeyRecords.h"
 #include "Encoding/ServedMachines.h"
 #include "Encoding/SessionCertificate.h"
@@ -195,7 +196,7 @@ void CheckSecurityKeySignature(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 84> CHECKS{
+constexpr std::array<Check, 87> CHECKS{
   CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
   CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
   CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
@@ -279,7 +280,10 @@ constexpr std::array<Check, 84> CHECKS{
   CheckRecord<Encoding::ReadTaskRegions, Encoding::WriteTaskRegions>,
   CheckRecord<Encoding::ReadAgentDelegation, Encoding::WriteAgentDelegation>,
   CheckRecord<Encoding::ReadAuditBatch, Encoding::WriteAuditBatch>,
-  CheckRecord<Encoding::ReadAuditMark, Encoding::WriteAuditMark>};
+  CheckRecord<Encoding::ReadAuditMark, Encoding::WriteAuditMark>,
+  CheckRecord<Encoding::ReadRootKeyRequest, Encoding::WriteRootKeyRequest>,
+  CheckRecord<Encoding::ReadRootKeyResult, Encoding::WriteRootKeyResult>,
+  CheckRecord<Encoding::ReadRootKeyBook, Encoding::WriteRootKeyBook>};
 
 } // namespace
 } // namespace Neuron::EncodingFuzz

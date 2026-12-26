@@ -770,7 +770,7 @@ public:
     // The new device's store takes the log and the laptop's chain, as it would in its rounds of sync.
     Assert::IsTrue(scene.machine
                      .AskAsStore(NEWCOMER, Encoding::TakeCredentials{*Encoding::WriteCredentials(
-                                             {.items = {scene.house.devices[CENTER].certificate, laptop.certificate}})})
+                                             Household::Together({scene.house.devices[CENTER].certificate, laptop.certificate}))})
                      .outcome == Outcome::Done);
     const auto took = scene.machine.AskAsStore(NEWCOMER, Encoding::TakeKeyEvents{{suspension}});
     Assert::IsTrue(took.outcome == Outcome::Done);
@@ -950,10 +950,10 @@ private:
       askedCount += isLacked ? 1 : 0;
       return Encoding::BackupHeld{.missingCount = isLacked ? 1u : 0u};
     };
-    Assert::IsTrue(
-      scene.machine
-        .AskAsStore(NEWCOMER, Encoding::TakeCredentials{*Encoding::WriteCredentials({.items = {center.certificate, laptop.certificate}})})
-        .outcome == Outcome::Done);
+    Assert::IsTrue(scene.machine
+                     .AskAsStore(NEWCOMER, Encoding::TakeCredentials{*Encoding::WriteCredentials(
+                                             Household::Together({center.certificate, laptop.certificate}))})
+                     .outcome == Outcome::Done);
     const auto take = [&scene](const Hash256& _device, const Encoding::ItemLink& _start, const std::vector<Encoding::LinkedItem>& _items,
                                const Bytes& _signed)
     {

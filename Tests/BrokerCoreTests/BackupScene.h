@@ -306,7 +306,7 @@ struct Scene
     const Hash256 center = house.devices[CENTER].name;
     Assert::IsTrue(machine
                      .AskAsStore(NEWCOMER, Encoding::TakeCredentials{*Encoding::WriteCredentials(
-                                             {.items = {house.devices[CENTER].certificate, house.devices[LAPTOP].certificate}})})
+                                             Household::Together({house.devices[CENTER].certificate, house.devices[LAPTOP].certificate}))})
                      .outcome == Outcome::Done);
     Sync::CompareChains stated;
     for (int round = 0; round < 8; ++round)
