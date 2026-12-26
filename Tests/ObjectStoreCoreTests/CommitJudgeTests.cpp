@@ -240,6 +240,10 @@ public:
     const std::uint64_t chunkBytes = bench.index.ChunkBytes();
     RequireTaken(giveUp(old, {value.a}));
     Assert::IsTrue(bench.index.FindVersionNotes(old)->content == VersionContent::GivenUp);
+    // A read of its chunk can say that the content was not kept, and of any other that it is not here.
+    Assert::IsTrue(bench.index.IsGivenUpChunk(value.a));
+    Assert::IsFalse(bench.index.IsGivenUpChunk(value.b));
+    Assert::IsFalse(bench.index.IsGivenUpChunk(Name(0x7e)));
     Assert::IsNull(bench.index.FindItem(Encoding::ItemKind::Chunk, value.a));
     Assert::IsNotNull(bench.index.FindItem(Encoding::ItemKind::Chunk, value.b));
     Assert::IsNotNull(bench.index.FindItem(Encoding::ItemKind::Chunk, value.c));

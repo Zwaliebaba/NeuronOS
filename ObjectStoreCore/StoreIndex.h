@@ -404,6 +404,9 @@ public:
   [[nodiscard]] const std::map<Crypto::Hash256, HeldVersionNotes>& VersionNotes() const noexcept;
   /// The last event that ended a contest of the identity or switched its root keys, as the broker last named it.
   [[nodiscard]] const std::optional<Crypto::Hash256>& IdentityTurn() const noexcept;
+  /// Whether a chunk that is not here is one that this store gave up: a version given up here names it. It may still
+  /// be on another device or on the node, so whoever reads it asks them as for any item that is not here.
+  [[nodiscard]] bool IsGivenUpChunk(const Crypto::Hash256& _chunk) const noexcept;
   /// Every manifest that is here, with its change or without, by its name.
   [[nodiscard]] const std::map<Crypto::Hash256, HeldManifest>& Manifests() const noexcept;
 

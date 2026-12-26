@@ -826,6 +826,23 @@ const HeldItem* StoreIndex::FindItem(Encoding::ItemKind _kind, const Crypto::Has
   return Find(m_items, {_kind, _name});
 }
 
+bool StoreIndex::IsGivenUpChunk(const Crypto::Hash256& _chunk) const noexcept
+{
+  if (FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr)
+  {
+    return false;
+  }
+  return std::ranges::any_of(m_versionNotes,
+                             [this, &_chunk](const auto& _noted)
+                             {
+                               const HeldChange* change =
+                                 _noted.second.content == VersionContent::GivenUp ? FindChange(_noted.first) : nullptr;
+                               const HeldManifest* manifest =
+                                 change == nullptr || !change->manifest ? nullptr : FindManifest(*change->manifest);
+                               return manifest != nullptr && std::ranges::binary_search(manifest->chunks, _chunk);
+                             });
+}
+
 const HeldObject* StoreIndex::FindObject(const Crypto::Hash256& _object) const noexcept
 {
   return Find(m_objects, _object);

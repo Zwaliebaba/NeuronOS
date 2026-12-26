@@ -639,7 +639,10 @@ private:
   const HeldItem* item = _storage.Index().FindItem(kind, _request.name);
   if (item == nullptr)
   {
-    return NotDone<RuntimeToStoreAnswer>(Say(PCode::Outcome::NotAvailableOffline, ServiceDetail::NotHere));
+    // Content this device gave up is said to be so. The others were asked first, as for any item that is not here.
+    const bool isGivenUp = kind == Encoding::ItemKind::Chunk && _storage.Index().IsGivenUpChunk(_request.name);
+    return NotDone<RuntimeToStoreAnswer>(
+      Say(PCode::Outcome::NotAvailableOffline, isGivenUp ? ServiceDetail::NotKept : ServiceDetail::NotHere));
   }
   return Done<RuntimeToStoreAnswer>(Encoding::ItemRead{CopyOrEmpty(_reading.Find(kind, _request.name, *item))});
 }
