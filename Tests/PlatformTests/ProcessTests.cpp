@@ -372,6 +372,8 @@ public:
     }
     Assert::AreEqual<std::uint32_t>(0u, heard.ended[process], L"the probe's status");
     Assert::IsTrue(std::filesystem::is_directory(ProbeProfileFolder()), L"the probe's AppContainer has a profile folder");
+    // None but the one to pass through folders, which every account has (ADR-147).
+    Assert::IsTrue(outcomes["privileges"] == "1" || outcomes["privileges"] == "0", L"its privileges");
     // Through the port, a process not granted the network is told Denied.
     Assert::AreEqual(std::string("denied"), outcomes["port"]);
     for (const char* what : {"file", "profile", "folder", "storage", "registry", "parent", "process", "socket"})
@@ -436,12 +438,12 @@ public:
   }
 
   /// Where in the registry a confined process could leave something for whoever runs in its place after it (ADR-142), with
-  /// what the gate is granted too. The probe then tries each key that is found. What the machine's own part holds is written
-  /// down and not asserted, because it follows from what is installed. In the account's part there must be none but the one
-  /// that is opened here on purpose, without which an empty list would say nothing.
+  /// what the gate is granted too. The probe then tries each key that is found. There must be none but the one that is
+  /// opened here on purpose, without which an empty list would say nothing. It names Everyone. A second one admits the PC's
+  /// users and every AppContainer, as Windows's own do, and the second fence keeps the process from writing there (ADR-147).
   PROBE_TEST_METHOD(WhereInTheRegistryAConfinedProcessMayWrite)
   {
-    constexpr std::uint64_t WALK_MILLISECONDS_MAX = 60'000;
+    constexpr std::uint64_t WALK_MILLISECONDS_MAX = 600'000; // far more than CI needs, for a PC in daily use
     const std::wstring name = std::format(L"NeuronCorePlatformTests{}", GetCurrentProcessId());
     const std::wstring open = L"Software\\" + name;
     PSECURITY_DESCRIPTOR everybody = nullptr;
@@ -454,6 +456,17 @@ public:
       RegCreateKeyExW(HKEY_CURRENT_USER, open.c_str(), 0, nullptr, REG_OPTION_VOLATILE, KEY_READ, &attributes, &made, nullptr);
     LocalFree(everybody);
     Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, making);
+    RegCloseKey(made);
+    const std::wstring ofUsers = open + L"Users";
+    PSECURITY_DESCRIPTOR users = nullptr;
+    Assert::IsTrue(
+      ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;KA;;;BA)(A;;KA;;;BU)(A;;KA;;;AC)(A;;KA;;;S-1-15-2-2)S:(ML;;NW;;;LW)",
+                                                           SDDL_REVISION_1, &users, nullptr) != FALSE);
+    attributes.lpSecurityDescriptor = users;
+    const LSTATUS makingUsers =
+      RegCreateKeyExW(HKEY_CURRENT_USER, ofUsers.c_str(), 0, nullptr, REG_OPTION_VOLATILE, KEY_READ, &attributes, &made, nullptr);
+    LocalFree(users);
+    Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, makingUsers);
     RegCloseKey(made);
 
     for (const bool isGate : {false, true})
@@ -468,40 +481,84 @@ public:
       const std::uint64_t until = GetTickCount64() + WALK_MILLISECONDS_MAX;
       // Both hives of the account are among the users', each under a name of its own.
       reach.Walk(HKEY_USERS, L"\\Registry\\User", L"", until);
-      const std::size_t ofTheAccounts = reach.Found().size();
-      Assert::IsFalse(reach.IsCutShort(), L"every key of an account was looked at");
-      reach.Walk(HKEY_LOCAL_MACHINE, L"\\Registry\\Machine", L"SOFTWARE", until);
-      reach.Walk(HKEY_LOCAL_MACHINE, L"\\Registry\\Machine", L"SYSTEM", until);
+      reach.Walk(HKEY_LOCAL_MACHINE, L"\\Registry\\Machine", L"", until);
+      Assert::IsFalse(reach.IsCutShort(), L"every key was looked at");
       port->CloseChannel(pair.first);
       WaitUntil(*port, heard, [&] { return heard.ended.contains(process); });
 
-      Logger::WriteMessage(std::format("{} {} keys, {} that the suite can't read{}\n", isGate ? "With the network:" : "With no grant:",
-                                       reach.KeyCount(), reach.UnreadCount(), reach.IsCutShort() ? ", and more it had no time for" : "")
+      Logger::WriteMessage(std::format("{} {} keys, {} that the suite can't read, {} more that it can't list\n",
+                                       isGate ? "With the network:" : "With no grant:", reach.KeyCount(), reach.Unread().size(),
+                                       reach.UnlistedCount())
                              .c_str());
       bool isOpenOneFound = false;
-      bool isOnlyOneOfTheAccounts = true;
-      for (std::size_t index = 0; index < reach.Found().size(); ++index)
+      bool isOnlyOne = true;
+      std::string keyOfUsers;
+      std::wstring openKey;
+      for (const ReachedKey& key : reach.Found())
       {
-        const ReachedKey& key = reach.Found()[index];
         Logger::WriteMessage(std::format(L"  {} {:#x} {}\n", key.path, key.rights, key.list).c_str());
         const std::vector<std::string> tried = Tried(*port, "storage\n" + Utf8(std::filesystem::path(key.path)), isGate);
         if (key.path.ends_with(name)) // the walk spells the key above it as Windows does, which differs from one machine to the next
         {
           isOpenOneFound = true;
           Assert::IsTrue(std::ranges::contains(tried, "writing allowed"), L"what is said of a key is what the kernel does");
+          openKey = key.path;
+          keyOfUsers = Utf8(std::filesystem::path(key.path)) + "Users";
         }
         else
         {
-          isOnlyOneOfTheAccounts = isOnlyOneOfTheAccounts && index >= ofTheAccounts;
+          isOnlyOne = false;
         }
       }
       Assert::IsTrue(isOpenOneFound, L"the key that admits it is found");
-      Assert::IsTrue(isOnlyOneOfTheAccounts, L"no other key of an account lets it leave something");
+      Assert::IsTrue(isOnlyOne, L"no other key lets it leave something");
+      const std::vector<std::string> refused = Tried(*port, "storage\n" + keyOfUsers, isGate);
+      Assert::IsTrue(std::ranges::contains(refused, "reading allowed"), L"the key of the PC's users is there");
+      for (const std::string_view what : {"writing", "making", "changing"})
+        Assert::IsTrue(std::ranges::contains(refused, std::format("{} refused {}", what, 0xC000'0022u)), L"and only for reading");
+      const auto rights = std::ranges::find_if(refused, [](const std::string& _report) { return _report.starts_with("rights "); });
+      Assert::IsTrue(rights != refused.end(), L"what it gets when it asks for all it may have");
+      Assert::AreEqual(0ul, std::stoul(rights->substr(rights->find(' ') + 1)) & CHANGING_RIGHTS, L"nothing that changes the key");
+      ExpectNoneOpen(*port, reach.Unread(), openKey, isGate);
     }
+    Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, RegDeleteKeyW(HKEY_CURRENT_USER, ofUsers.c_str()));
     Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, RegDeleteKeyW(HKEY_CURRENT_USER, open.c_str()));
   }
 
 private:
+  /// Has the probe try the keys that the suite can't read, and the open one among them, which it has to report.
+  static void ExpectNoneOpen(Platform::Port& _port, std::vector<std::wstring> _keys, const std::wstring& _openKey, bool _network)
+  {
+    _keys.push_back(_openKey);
+    const std::string open = Utf8(std::filesystem::path(_openKey));
+    bool isOpenOneReported = false;
+    bool isOnlyOne = true;
+    for (std::size_t next = 0; next < _keys.size();)
+    {
+      std::string startup = "keys";
+      for (; next < _keys.size(); ++next)
+      {
+        const std::string key = Utf8(std::filesystem::path(_keys[next]));
+        Assert::IsFalse(key.contains('\n'), L"a key's name in one line");
+        if (startup.size() + 1 + key.size() > Platform::STARTUP_BYTES_MAX)
+          break;
+        startup += "\n" + key;
+        if (!_network) // the same keys both times
+          Logger::WriteMessage(("  unread: " + key + "\n").c_str());
+      }
+      const std::vector<std::string> reports = Tried(_port, startup, _network);
+      Assert::IsTrue(!reports.empty() && reports.back() == "done", L"the probe tried them all");
+      for (const std::string& report : reports)
+      {
+        const bool isOpenOne = report.ends_with(" " + open);
+        isOpenOneReported = isOpenOneReported || isOpenOne;
+        isOnlyOne = isOnlyOne && (isOpenOne || report == "done");
+      }
+    }
+    Assert::IsTrue(isOpenOneReported, L"the probe finds a key that is open");
+    Assert::IsTrue(isOnlyOne, L"none of the keys that the suite can't read lets it leave something");
+  }
+
   /// All that a probe reports until it is done.
   static std::vector<std::string> Tried(Platform::Port& _port, std::string_view _startup, bool _network)
   {

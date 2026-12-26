@@ -82,9 +82,14 @@ public:
     return m_keyCount;
   }
   /// Those that the suite itself may not look at. What it can't open says nothing of the process.
-  [[nodiscard]] std::size_t UnreadCount() const noexcept
+  [[nodiscard]] const std::vector<std::wstring>& Unread() const noexcept
   {
-    return m_unreadCount;
+    return m_unread;
+  }
+  /// Those that could be looked at but not listed: what lies below them stays unseen.
+  [[nodiscard]] std::size_t UnlistedCount() const noexcept
+  {
+    return m_unlistedCount;
   }
   [[nodiscard]] bool IsCutShort() const noexcept
   {
@@ -133,16 +138,17 @@ private:
     }
     if (opened != ERROR_SUCCESS)
     {
-      ++m_unreadCount;
+      m_unread.push_back(PathOf(_path));
       return;
     }
+    m_unlistedCount += canList ? 0u : 1u;
     if (const auto granted = GrantedOn(key); !granted)
     {
-      ++m_unreadCount;
+      m_unread.push_back(PathOf(_path));
     }
     else if ((*granted & CHANGING_RIGHTS) != 0)
     {
-      m_found.push_back({.path = m_rootName + L"\\" + _path, .rights = *granted, .list = ListOf(key)});
+      m_found.push_back({.path = PathOf(_path), .rights = *granted, .list = ListOf(key)});
     }
     std::wstring name(256, L'\0');
     for (DWORD index = 0; canList; ++index)
@@ -155,6 +161,11 @@ private:
       _outBelow.push_back((_path.empty() ? std::wstring() : _path + L"\\") + name.substr(0, length));
     }
     RegCloseKey(key);
+  }
+
+  [[nodiscard]] std::wstring PathOf(const std::wstring& _path) const
+  {
+    return _path.empty() ? m_rootName : m_rootName + L"\\" + _path;
   }
 
   static std::wstring ListOf(HKEY _key)
@@ -214,8 +225,9 @@ private:
   std::map<std::vector<std::uint8_t>, ACCESS_MASK> m_known;
   std::vector<ReachedKey> m_found;
   std::wstring m_rootName;
+  std::vector<std::wstring> m_unread;
   std::size_t m_keyCount = 0;
-  std::size_t m_unreadCount = 0;
+  std::size_t m_unlistedCount = 0;
   bool m_isCutShort = false;
 };
 

@@ -37,9 +37,8 @@ was so when its package was planned, so *today* there is that day. This table is
 
 | State on 2026-12-25, 22:00 UTC | Packages |
 |---|---|
-| On `main`, whole | P01 to P25, P27 to P35, P39 to P48, P51, P53, P55 to P59 |
+| On `main`, whole | P01 to P25, P27 to P35, P39 to P48, P51, P53, P55 to P59, P62 |
 | On `main` in part | P26: the run in which one machine joins the other by short numbers waits for the owner (D19), and the steps to suspend, lift, remove and unlock are to come. P36, its signature format and the process that asks a security key. P37, without replacing a root key on the screen. P50, whose screen lacks the numbers for a total loss and beginning a recovery |
-| In an open pull request | The trial for P62 (182, a draft) |
 | Built, not on `main` | The rest of P37, which replaces a root key, and the rest of P50. P36's broker, which makes a root key on a security key and asks it for a signature |
 | Begun | P61, about two thirds. P36's keys inside a TPM. P49, of which the counting of days and the creation's word are built, and nothing that drops |
 | Not begun | P38, P52, P54, P60 |
@@ -53,7 +52,6 @@ The owner paused the work, and ended the pause the same day. How to take it up a
 
 | What | Where | What it still needs |
 |---|---|---|
-| P62, the trial | Draft PR 182, `claude/project-thread-8iacjs` | ADR 147, written from what the trial's Debug jobs log. Only then a change to the port |
 | P36, the broker's side | `claude/project-thread-3s8g8g`, which took over `-k42gmc` | Findings 45 and 46 are fixed, P23 is in it, security keys sign a switch, and its kept value is 17. The security review has passed it. Green CI: MSVC has not built it. Then the runtime's side |
 | P37, replacing a root key and approving again first | `claude/project-thread-9mzfms`, fitted to P29 and P23 | The review has passed an earlier state. What was added since is unreviewed. MSVC has not built it |
 | P50, the numbers for a total loss and coming back | No branch: [a bundle in the handover package](Restarting.md#going-on-with-the-open-work), under `screen/` | P37's replacing of a root key before it. The review has passed an earlier state, and what was added since is unreviewed. The owner left to it on 2026-12-26 how a first device comes back after a forgery that made every device void |
@@ -67,7 +65,9 @@ The owner paused the work, and ended the pause the same day. How to take it up a
 2. **What was open is in:** P23, P29, P30, the runtime's half of P41, the timing test and the screens of P57 and P37.
 3. **Then one after another:** P37's replacing of a root key, and P50's last pages. Beside them P36's broker side.
 4. **P47 is in** ([ADR-126](ADR/ADR-126-large-content-from-an-app.md),
-   [ADR-127](ADR/ADR-127-an-edit-names-what-it-did-not-touch.md)). P62's ADR can be written too, and P61 goes on in its branch.
+   [ADR-127](ADR/ADR-127-an-edit-names-what-it-did-not-touch.md)). P62 is in too, with
+   [ADR-147](ADR/ADR-147-a-second-fence-around-a-confined-process.md). Its registry walk still has to run on the
+   owner's two PCs. P61 goes on in its branch.
 5. **After the owner's first run:** P26's second run, with suspend, lift, remove and unlock, which ends at M2. After M2
    come P61's merge, P38, P52 and P54. P60 follows P36, P50 and P61.
 

@@ -62,7 +62,7 @@ yet.** Every key is a public test key, and what can be done without the test too
 |---|---|
 | Waiting, clocks, randomness, memory, console, start-up | Built |
 | Channels | Built |
-| Processes and confinement | Built |
+| Processes and confinement | Built, with a second fence beside the AppContainer ([ADR-147](ADR/ADR-147-a-second-fence-around-a-confined-process.md)). It is measured on CI's machines, and the runs on the owner's two PCs are to come |
 | UDP | Built, with the network grant ([ADR-037](ADR/ADR-037-udp-on-windows.md)) |
 | Storage | Built ([ADR-035](ADR/ADR-035-byte-stores-on-windows.md), [ADR-112](ADR/ADR-112-a-damaged-store-is-refused.md), [ADR-113](ADR/ADR-113-reading-back-and-removing.md)) |
 | Display and input | Built ([ADR-122](ADR/ADR-122-a-window-keys-and-the-pointer.md)). `Screen` uses it |
@@ -76,7 +76,6 @@ The order to go on in is in [BuildPlan.md](BuildPlan.md#paused-on-2026-12-25).
 
 | What | Where it is | What is missing |
 |---|---|---|
-| A trial of a second fence around every confined process (P62) | [PR 182](https://github.com/Zwaliebaba/NeuronOS/pull/182), a draft | In its first run no kind of token both closed the hole and let a program start. A second run, and ADR-147. The port is unchanged |
 | Unlocking a device, and a locked one that receives and reads nothing (P61, [ADR-144](ADR/ADR-144-unlocking-a-device.md)) | Branch `claude/project-thread-ne1s6g` | Its only lock opens by a secret that everybody knows, so it protects nothing yet. The PIN, the page and locking again. The fix of the last review findings is unreviewed, only part of the tests ran on Linux after `main` was taken in, and it was never built on Windows |
 | The broker asks a security key for a root key's signature (P36, [ADR-146](ADR/ADR-146-who-reaches-the-chip-and-the-security-keys.md)) | Branch `claude/project-thread-3s8g8g`, with the switch of P23 in it | The security review has passed it. Green CI, which is its first build on Windows, then the runtime's side, and a real security key. The chip is not begun |
 | Replacing a root key on the screen, and approving with another root key first (P37) | Branch `claude/project-thread-9mzfms`, which holds P29 and P23 | It follows P29. Its first build on Windows, and a security review of what was added after the last one |
