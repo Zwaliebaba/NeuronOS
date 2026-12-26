@@ -782,6 +782,120 @@ public:
     Assert::IsTrue(TextIn(seat.Look()).contains("The recovery key"));
   }
 
+  TEST_METHOD(TheSwitchIsMadeByPressingWhatWasNotYoursAndWhatComesBack)
+  {
+    using Views::ShownSwitchEvent;
+    using Views::ShownSwitchKey;
+    Seat seat;
+    seat.Press("Your devices");
+    seat.Press("Switch to new root keys …");
+    static_cast<void>(seat.Wanted<Views::BeginSwitchWish>());
+    // Until the steps are there, the page it came from stays.
+    Assert::IsTrue(TextIn(seat.Look()).contains("ROOT KEYS THAT COUNT"));
+    seat.workspace.rootKeySwitch = Views::ShownSwitch{.isAsking = true};
+    Assert::IsTrue(TextIn(seat.Look()).contains("looking up what it has heard of"));
+    seat.workspace.rootKeySwitch = Views::ShownSwitch{
+      .keys = {ShownSwitchKey{.rootKey = Named(89), .isHere = true}, ShownSwitchKey{.rootKey = Named(90), .counts = true, .isHere = true},
+               ShownSwitchKey{.rootKey = Named(91), .counts = true},
+               ShownSwitchKey{.rootKey = Named(92), .counts = true, .namedBy = Named(60), .broughtInBy = Named(91)}},
+      .events = {ShownSwitchEvent{.event = Named(60), .kind = 7, .signer = Named(91), .subject = Named(89), .counts = true},
+                 ShownSwitchEvent{.event = Named(61), .kind = 5, .signer = Named(91), .subject = Named(3), .counts = true}}};
+    std::string text = TextIn(seat.Look());
+    for (const std::string_view words : {"Counts no more, and can be asked here.", "Counts now.", "Brought in by the root key",
+                                         "Replaced the root key", "Removed the device", "0 of them are yours afterwards"})
+      Assert::IsTrue(text.contains(words), L"something of the keys or the events is not on the page");
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Go on with the fallback key …").empty(), L"it goes on without two keys");
+
+    seat.Press("It was not mine", 2);
+    Assert::IsTrue(seat.Wanted<Views::SwitchKeyWish>() == Views::SwitchKeyWish{.rootKey = Named(91), .isNotYours = true});
+    seat.Press("It was not mine", 5);
+    Assert::IsTrue(seat.Wanted<Views::SwitchEventWish>() == Views::SwitchEventWish{.event = Named(61), .isNotYours = true});
+    seat.Press("One of mine afterwards", 1);
+    Assert::IsTrue(seat.Wanted<Views::SwitchKeepWish>() == Views::SwitchKeepWish{.rootKey = Named(90), .stays = true});
+    seat.Press("Make a new root key");
+    Assert::IsTrue(seat.Wanted<Views::SwitchNewKeyWish>() == Views::SwitchNewKeyWish{});
+    seat.workspace.isNewKeyUnsure = true;
+    seat.Press("I’m sure, make it anyway");
+    Assert::IsTrue(seat.Wanted<Views::SwitchNewKeyWish>().isUnsureAllowed);
+    seat.workspace.isNewKeyUnsure = false;
+
+    // What the steps made of it: nothing of a key that was not yours can be chosen, and what it said is taken back.
+    auto& shown = Held(seat.workspace.rootKeySwitch);
+    shown.keys[1].stays = true;
+    shown.keys[2].isNotYours = true;
+    shown.keys[3].isOfNotYours = true;
+    shown.events[0].isOfNotYours = true;
+    shown.events[1].isNotYours = true;
+    shown.keys.push_back(ShownSwitchKey{.rootKey = Named(93), .isHere = true, .isNew = true, .stays = true});
+    text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains("None of yours: what brought it in was not yours.") && text.contains("New, made for this switch.") &&
+                   text.contains("The switch leaves it out.") && !text.contains("of them are yours afterwards"));
+    Assert::AreEqual(std::size_t{2}, ButtonsIn(seat.Look(), "It was not mine").size(), L"only the two keys that may be yours");
+    Assert::AreEqual(std::size_t{2}, ButtonsIn(seat.Look(), "It was mine after all").size());
+    seat.Press("It was mine after all", 1);
+    Assert::IsTrue(seat.Wanted<Views::SwitchEventWish>() == Views::SwitchEventWish{.event = Named(61), .isNotYours = false});
+    seat.Press("Not one of mine afterwards", 1);
+    Assert::IsTrue(seat.Wanted<Views::SwitchKeepWish>() == Views::SwitchKeepWish{.rootKey = Named(93), .stays = false});
+
+    // A key that was replaced comes back only where the person says so, and it is said what that is.
+    Assert::IsFalse(text.contains("makes it a root key again"));
+    shown.keys[0].stays = true;
+    shown.keys[4].stays = false;
+    Assert::IsTrue(TextIn(seat.Look()).contains("This key was replaced, and the switch makes it a root key again."));
+    shown.keys[0].stays = false;
+    shown.keys[4].stays = true;
+
+    // Without a key of yours that can be asked here, it does not go on.
+    shown.keys[0].isHere = false;
+    shown.keys[1].isHere = false;
+    Assert::IsTrue(TextIn(seat.Look()).contains("None of your root keys can be asked here") &&
+                   ButtonsIn(seat.Look(), "Go on with the fallback key …").empty());
+    shown.keys[1].isHere = true;
+    seat.workspace.keyStep = Views::ShownKeyStep{};
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Go on with the fallback key …").empty(), L"a security key is being asked");
+    seat.workspace.keyStep.reset();
+    seat.Press("Go on with the fallback key …");
+    static_cast<void>(seat.Wanted<Views::PrepareSwitchWish>());
+
+    shown.stage = Views::SwitchStage::Prepared;
+    shown.isAsking = true;
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Sign the switch …").empty(), L"nothing is prepared yet");
+    shown.isAsking = false;
+    shown.prepared = Encoding::SwitchPrepared{.event = {1},
+                                              .isViewFresh = false,
+                                              .endsContest = true,
+                                              .rootKeys = {Named(90), Named(93)},
+                                              .rootKeysEnded = {Named(91), Named(92)},
+                                              .devicesLost = {Named(4)},
+                                              .devicesBack = {Named(3)},
+                                              .devicesHeld = {Named(5), Named(6)},
+                                              .eventsVoided = {Named(60), Named(61), Named(62)}};
+    text = TextIn(seat.Look());
+    for (const std::string_view words :
+         {"WHAT THE SWITCH WOULD DO", "has not heard from your other devices lately", "stops counting, and what it approved ends",
+          "1 device is yours again", "1 device is no device of yours any more", "2 devices are not brought back",
+          "3 events in all are void afterwards", "is not after the switch"})
+      Assert::IsTrue(text.contains(words), L"something that the switch would do is not on the page");
+    seat.Press("Bring it back all the same", 1);
+    Assert::IsTrue(seat.Wanted<Views::SwitchBringBackWish>() == Views::SwitchBringBackWish{.device = Named(6), .comesBack = true});
+    shown.broughtBack = {Named(6)};
+    Held(shown.prepared).devicesHeld = {Named(5)};
+    Held(shown.prepared).devicesBack = {Named(3), Named(6)};
+    Assert::IsTrue(TextIn(seat.Look()).contains("1 brought back because you said so"));
+    seat.Press("Leave it out after all");
+    Assert::IsTrue(seat.Wanted<Views::SwitchBringBackWish>() == Views::SwitchBringBackWish{.device = Named(6), .comesBack = false});
+    seat.Press("Sign the switch …");
+    static_cast<void>(seat.Wanted<Views::SignSwitchWish>());
+
+    shown.stage = Views::SwitchStage::Taken;
+    text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains("The switch counts here.") && text.contains("is spent") && !text.contains("WHAT ROOT KEYS SIGNED"));
+    seat.Press("Back");
+    static_cast<void>(seat.Wanted<Views::StopSwitchWish>());
+    seat.workspace.rootKeySwitch.reset();
+    Assert::IsTrue(TextIn(seat.Look()).contains("ROOT KEYS THAT COUNT"));
+  }
+
   TEST_METHOD(WhatAThingWaitsForIsSaidOnItWithAWayToLetItBe)
   {
     Seat seat;

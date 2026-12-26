@@ -249,6 +249,54 @@ public:
       LinesOf(Held(Views::TextOfKeyEvent(Held(event), Named(90), SmallWorkspace(), &none))).contains("Nothing that this device"));
   }
 
+  TEST_METHOD(ASwitchIsAskedWithItsKeysAndWithWhatItDoesToTheDevices)
+  {
+    const auto group = [](std::uint8_t _fill)
+    {
+      Encoding::KeyGroup made;
+      made.keys.push_back(
+        {.algorithm = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519), .bytes = std::vector<std::uint8_t>(32, _fill)});
+      return made;
+    };
+    std::vector<Encoding::KeyGroup> rootKeys{group(7), group(8)};
+    std::ranges::sort(rootKeys, {}, [](const Encoding::KeyGroup& _group) { return Held(Encoding::NameOf(_group)); });
+    const auto event = Encoding::WriteKeyEvent(
+      {.restsOn = {Named(5)},
+       .hadSeen = {},
+       .body = Encoding::SwitchRootKeys{.fallbackKey = group(9), .rootKeys = rootKeys, .nextFallbackCommitment = Named(77)}});
+    Encoding::SwitchPrepared prepared{.event = Held(event),
+                                      .isViewFresh = true,
+                                      .endsContest = false,
+                                      .rootKeys = {},
+                                      .rootKeysEnded = {Named(91)},
+                                      .devicesLost = {Named(4)},
+                                      .devicesBack = {Named(3)},
+                                      .devicesHeld = {Named(5), Named(6)},
+                                      .eventsVoided = {Named(60), Named(61), Named(62)}};
+    const auto text = Views::TextOfSwitch(prepared, Named(90), SmallWorkspace());
+    const std::string said = LinesOf(Held(text));
+    Assert::IsTrue(Held(text).isSigned);
+    for (const Crypto::Hash256& named :
+         {Held(Encoding::NameOf(group(7))), Held(Encoding::NameOf(group(8))), Held(Encoding::NameOf(group(9))), Named(91), Named(90)})
+      Assert::IsTrue(said.contains(Views::LongWords(named)), L"a key that is signed, or that signs, is not said");
+    for (const std::string_view words :
+         {"Your root key from now on", "With the fallback key", "That key is spent", "No root key undoes a switch",
+          "This key stops counting", "No device of yours any more", "A device of yours again", "2 of your devices", "3 events in all"})
+      Assert::IsTrue(said.contains(words), L"something of the switch is not said");
+    Assert::IsFalse(said.contains("has not heard from your other devices") || said.contains("contested"));
+    ExpectEveryPageWhole(Held(text), SmallWorkspace(), ScreenCore::MakeShippedFonts());
+
+    prepared.isViewFresh = false;
+    prepared.endsContest = true;
+    const std::string unsure = LinesOf(Held(Views::TextOfSwitch(prepared, Named(90), SmallWorkspace())));
+    Assert::IsTrue(unsure.contains("has not heard from your other devices lately") && unsure.contains("is not after the switch"));
+
+    // What is no switch is not asked as one.
+    prepared.event = Held(Encoding::WriteKeyEvent(
+      {.restsOn = {Named(5)}, .hadSeen = {}, .body = Encoding::ReplaceRootKey{.removedKey = Named(91), .addedKey = group(7)}}));
+    Assert::IsFalse(Views::TextOfSwitch(prepared, Named(90), SmallWorkspace()).has_value());
+  }
+
   /// Only the replaced key opens the recovery key. Where it is lost, nobody makes a lock for another one afterwards.
   TEST_METHOD(ReplacingTheKeyWithTheOnlyLockSaysSo)
   {
