@@ -11,13 +11,24 @@
 // a later version of the object was. A head beside a second head is not noted: those days count for neither. The
 // head an object has when this store first looks at it stays for good, since nobody saw here how long it stood before.
 // Every missing day errs towards keeping.
+//
+// A version that was replaced begins to grow old on the day the broker first says that every version from it up to the
+// head is admitted (`Encoding::JudgeVersions`). The store can't know that itself. It asks once for an object, for its
+// oldest version that may go: a yes for that stretch is a yes for every version above it. A no, a second head or a
+// head that is not whole stops the count, which begins anew with the next yes. An answer is thrown away if the store
+// wrote anything since it asked. Another turn of the identity than the one noted starts every count again.
 #pragma once
 
 #include "Crypto/Hash256.h"
+#include "Encoding/BrokerStoreCalls.h"
+#include "Encoding/StoreRecord.h"
 #include "ObjectStoreCore/ObjectStorage.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <optional>
+#include <vector>
 
 namespace Neuron::ObjectStoreCore
 {
@@ -25,6 +36,10 @@ namespace Neuron::ObjectStoreCore
 /// How long after one look at the versions the next one is taken, whatever was stored in between: a look goes through
 /// every object. Days are what is counted, so nothing is lost by it. Not measured.
 inline constexpr std::uint64_t AGING_LOOK_NANOSECONDS = 60'000'000'000;
+
+/// For how many objects the broker is asked after one look. Each answer reads every write of its object, so this bounds
+/// what a look costs the broker. The objects take turns (AGENTS.md R16).
+inline constexpr std::size_t AGING_ASKS_MAX = 16;
 
 class VersionAging
 {
@@ -37,6 +52,11 @@ public:
   /// When the next look is due, or Ipc::NO_DEADLINE while nothing was stored since the last one.
   [[nodiscard]] std::uint64_t NextLookNanoseconds() const noexcept;
 
+  /// The next question for this device's broker, if one is due and none is out. Whoever takes it brings the answer.
+  [[nodiscard]] std::optional<Encoding::JudgeVersions> NextQuestion() noexcept;
+  /// The broker's answer to the question that is out, or nothing where none came.
+  void TakeAnswer(const Encoding::VersionsJudged* _judged) noexcept;
+
 private:
   /// Notes the heads that have no day yet and the versions that stood long, as far as one record holds. False if
   /// there is more to note or the store had no room.
@@ -44,11 +64,33 @@ private:
   /// The earliest day on which a later version of the object was noted as its head, if one was.
   [[nodiscard]] std::optional<std::uint64_t> ReplacedOnDay(const HeldObject& _object, const Crypto::Hash256& _version) const noexcept;
 
+  /// Whether the content of a version of this object may go at all: it is no head, its content is here, and nothing
+  /// keeps it for good.
+  [[nodiscard]] bool MayGrowOld(const HeldObject& _object, const Crypto::Hash256& _version) const noexcept;
+  /// Whether an object is one whose versions may be counted now: one head, which is a version and whole here.
+  [[nodiscard]] bool IsSettled(const Crypto::Hash256& _name, const HeldObject& _object) const noexcept;
+  /// The oldest version of the object that may go, if it has one.
+  [[nodiscard]] std::optional<Crypto::Hash256> OldestThatMayGo(const HeldObject& _object) const noexcept;
+  /// Stops the counts of objects that have a second head or a head that is not whole. False if there is more.
+  [[nodiscard]] bool StopCounts() noexcept;
+  /// Picks the objects to ask the broker about next.
+  void PickQuestions() noexcept;
+  [[nodiscard]] bool Write(Encoding::VersionNotesEntry _entry) noexcept;
+
+  struct Asked
+  {
+    Encoding::JudgeVersions question;
+    std::uint64_t receipt = 0; // the store's when it asked
+  };
+
   ObjectStorage& m_storage;
   HistoryRule m_rule;
   std::optional<std::uint64_t> m_lookedReceipt;
   std::uint64_t m_lookedNanoseconds = 0;
   bool m_isMoreToNote = false;
+  std::deque<Crypto::Hash256> m_toAsk; // objects
+  Crypto::Hash256 m_askedLast{};       // the object whose turn was last
+  std::optional<Asked> m_asked;
 };
 
 } // namespace Neuron::ObjectStoreCore
