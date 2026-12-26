@@ -7,12 +7,14 @@
 #include "Crypto/HashKind.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/KeptCalls.h"
+#include "Encoding/KeyEvent.h"
 #include "Encoding/PeerMessages.h"
 #include "Encoding/SigningChain.h"
 #include "PCode/Outcome.h"
 
 #include <algorithm>
 #include <expected>
+#include <iterator>
 #include <memory>
 #include <utility>
 #include <variant>
@@ -363,6 +365,8 @@ void Backup::Begin() noexcept
                     .backup = *backup,
                     .checkpoint = checkpoint != nullptr ? std::optional(*checkpoint) : std::nullopt,
                     .events = {},
+                    .suspensionRecords = {},
+                    .suspensionLists = {},
                     .cursor = {},
                     .wanted = {},
                     .nextWanted = 0,
@@ -383,6 +387,11 @@ void Backup::Begin() noexcept
                           return;
                         }
                         m_run->events = std::move(*_events);
+                        if (!ListSuspensions())
+                        {
+                          Fail(BackupTrouble::TooLarge);
+                          return;
+                        }
                         // The key events first, to each node: it knows of a removal before it is asked anything else.
                         SendLog(m_run->backup, 0,
                                 [this]
@@ -538,6 +547,44 @@ void Backup::SendLog(const Encoding::NamedNode& _node, std::size_t _from, OnDone
        });
 }
 
+bool Backup::ListSuspensions() noexcept
+{
+  if (!m_run)
+  {
+    return false;
+  }
+  Run& run = *m_run;
+  // A node leaves suspensions out of its log, and a chain holds their names alone. So they go as records of the
+  // backup, or a machine that comes back could not know who was suspended (ADR-083).
+  Encoding::BackedSuspensions suspensions;
+  const auto close = [&run, &suspensions]
+  {
+    auto record = Encoding::WriteBackupRecord(suspensions);
+    if (!record || run.suspensionLists.size() == Encoding::BACKUP_SUSPENSION_LISTS_MAX)
+    {
+      return false;
+    }
+    run.suspensionLists.push_back(Encoding::NameOfNodeItem(NodeItemKind::Record, *record));
+    run.suspensionRecords.push_back(std::move(*record));
+    suspensions.events.clear();
+    return true;
+  };
+  for (const Encoding::SignedRecord& event : run.events)
+  {
+    const auto read = Encoding::ReadKeyEvent(event.record);
+    if (!read || !std::holds_alternative<Encoding::SuspendDevice>(read->body))
+    {
+      continue;
+    }
+    suspensions.events.push_back(event);
+    if (suspensions.events.size() == Encoding::BACKUP_LISTED_SUSPENSIONS_MAX && !close())
+    {
+      return false;
+    }
+  }
+  return suspensions.events.empty() || close();
+}
+
 void Backup::ReadPart() noexcept
 {
   if (!m_run)
@@ -557,6 +604,8 @@ void Backup::ReadPart() noexcept
              const std::set<NodeItemName>& seen = m_seen[NameOfNode(run.backup)];
              run.wanted.clear();
              run.nextWanted = 0;
+             // With the first part, and before the manifest, as everything it names.
+             std::ranges::move(std::exchange(run.suspensionRecords, {}), std::back_inserter(part->records));
              for (std::vector<std::uint8_t>& record : part->records)
              {
                const NodeItemName name{.kind = NodeItemKind::Record, .name = Encoding::NameOfNodeItem(NodeItemKind::Record, record)};
@@ -822,6 +871,17 @@ void Backup::SignManifest() noexcept
         Fail(BackupTrouble::Changing);
         return std::nullopt;
       }
+      // A key event that came after they were read is on no node. Named here, it would leave this backup incomplete.
+      std::set<Crypto::Hash256> read;
+      for (const Encoding::SignedRecord& event : run.events)
+      {
+        read.insert(Crypto::HashOf(Crypto::HashKind::KeyEvent, event.record));
+      }
+      if (!std::ranges::all_of(run.frontier, [&read](const Crypto::Hash256& _name) { return read.contains(_name); }))
+      {
+        Fail(BackupTrouble::Changing);
+        return std::nullopt;
+      }
       made->book = m_book;
       made->book.generation += 1;
       // The recovery key's locks as this device holds them now go with this manifest and are named in it (ADR-137):
@@ -841,7 +901,8 @@ void Backup::SignManifest() noexcept
                                                                            .credentialLists = run.credentialLists,
                                                                            .chains = run.chains,
                                                                            .objects = run.objects,
-                                                                           .lockRecords = std::move(lockRecords)});
+                                                                           .lockRecords = std::move(lockRecords),
+                                                                           .suspensionLists = run.suspensionLists});
       if (!manifest)
       {
         Fail(BackupTrouble::TooLarge);

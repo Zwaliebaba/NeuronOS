@@ -381,6 +381,45 @@ public:
     LoseEverythingAndRecover(homes, "ledger: posted 1, total 3");
   }
 
+  TEST_METHOD(WhatTheCenterHoldsAfterADeviceWasSuspendedLiftedAndRemovedComesBack)
+  {
+    // The two-machine test in its whole order: what the removed edge did is in the center's backup, some of it held.
+    using Step = FixtureCore::IdentityStep;
+    Homes homes{1};
+    homes.Launch(At::Center);
+    homes.Launch(At::Edge);
+    homes.RequireSaid(At::Edge, "program 1 ended with status 0", 200 * SECOND);
+    const auto take = [&homes](Step _step)
+    {
+      homes.Stop(At::Center);
+      Assert::IsTrue(homes.IdentityStepAt(At::Center, _step), L"the step could not be left");
+      homes.Launch(At::Center);
+      homes.Wait(10 * SECOND);
+      homes.Stop(At::Center);
+      Assert::IsTrue(homes.IdentityStepAt(At::Center, Step::Check), L"the broker did not do what the tool left");
+      homes.Launch(At::Center);
+    };
+    const auto write = [&homes]
+    {
+      homes.Stop(At::Edge);
+      Assert::IsTrue(homes.JoinedStepAt(At::Edge, FixtureCore::JoinedStep::StartCaller), L"the caller could not be started");
+      homes.Launch(At::Edge);
+      homes.Wait(30 * SECOND);
+    };
+    take(Step::Suspend);
+    write();
+    take(Step::PrepareLift);
+    take(Step::Submit);
+    homes.RequireSaid(At::Center, "ledger: posted 1, total 2", 200 * SECOND);
+    homes.Wait(30 * SECOND);
+    take(Step::PrepareRemove);
+    take(Step::Submit);
+    write();
+    homes.Stop(At::Edge);
+    homes.Stop(At::Center);
+    LoseEverythingAndRecover(homes, "ledger: posted 1, total 3");
+  }
+
   TEST_METHOD(TheFirstMachineOfTheTwoMachineTestComesBackWithKeysNobodyKnew)
   {
     // The part "first": a machine that made its device keys itself. Only the root keys and the recovery key are the

@@ -84,6 +84,8 @@ private:
     Encoding::NamedNode backup;
     std::optional<Encoding::NamedNode> checkpoint;
     std::vector<Encoding::SignedRecord> events;
+    std::vector<std::vector<std::uint8_t>> suspensionRecords; // the suspensions among them, until they are sent
+    std::vector<Crypto::Hash256> suspensionLists;             // the names of those records, in order
     Encoding::BackupCursor cursor;
     std::vector<Wanted> wanted; // of the part at hand, in ascending order of their names
     std::size_t nextWanted = 0;
@@ -109,6 +111,7 @@ private:
   void AskStore(const Encoding::BackupQuestion& _question, std::function<void(Encoding::BackupAnswer&&)>&& _onAnswer) noexcept;
 
   void SendLog(const Encoding::NamedNode& _node, std::size_t _from, OnDone&& _onDone) noexcept;
+  [[nodiscard]] bool ListSuspensions() noexcept;
   void ReadPart() noexcept;
   void AskWhatIsThere(std::size_t _from) noexcept;
   void SendNextWanted() noexcept;

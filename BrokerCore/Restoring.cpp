@@ -7,6 +7,7 @@
 #include "Encoding/BackupMessages.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Credentials.h"
+#include "Encoding/KeyEvent.h"
 #include "Encoding/ServiceAnswer.h"
 #include "Encoding/SigningChain.h"
 #include "Rules/KeyEventLog.h"
@@ -145,6 +146,18 @@ template <class Record> [[nodiscard]] std::optional<Record> RecordOf(std::span<c
 {
   const auto found = std::ranges::find(_asked.chains, _device, &Sync::ChainStatement::device);
   return found == _asked.chains.end() ? nullptr : &*found;
+}
+
+[[nodiscard]] bool IsSuspension(const Encoding::SignedRecord& _event) noexcept
+{
+  const auto event = Encoding::ReadKeyEvent(_event.record);
+  return event && std::holds_alternative<Encoding::SuspendDevice>(event->body);
+}
+
+[[nodiscard]] bool IsFetched(const Sync::RecordsFetched& _fetched, const Crypto::Hash256& _event) noexcept
+{
+  return std::ranges::any_of(_fetched.records, [&_event](const Sync::FetchedRecord& _record)
+                             { return Crypto::HashOf(Crypto::HashKind::KeyEvent, _record.record) == _event; });
 }
 
 /// The names of a list from a place on, as a store answers them (Sync/SyncMessage.h, ListRecords).
@@ -523,6 +536,8 @@ void Restoring::LoadCandidate(const Crypto::Hash256& _device) noexcept
   source.credentialRecords.clear();
   source.lists.clear();
   source.chains.clear();
+  source.eventNames = m_eventNames;
+  source.suspensionRecords.clear();
   source.lockRecords.clear();
   source.retryAtNanoseconds = 0;
   // What its device signed above a cut is passed over: a head is the signature over the manifest's own link.
@@ -635,7 +650,7 @@ void Restoring::LoadStretch(const Crypto::Hash256& _device, std::uint64_t _loadN
   }
   if (_chain == ends.size())
   {
-    LoadLocks(_device, _loadNumber, 0);
+    LoadSuspensions(_device, _loadNumber, 0);
     return;
   }
   if (m_stretchCount == RESTORE_STRETCHES_MAX)
@@ -683,6 +698,55 @@ void Restoring::LoadStretch(const Crypto::Hash256& _device, std::uint64_t _loadN
                       table.stretches.push_back({.name = name, .start = start, .end = *followed, .isHeld = false});
                       ++m_stretchCount;
                       LoadStretch(_device, _loadNumber, _chain, _stretch + 1);
+                    });
+}
+
+void Restoring::LoadSuspensions(const Crypto::Hash256& _device, std::uint64_t _loadNumber, std::size_t _list) noexcept
+{
+  Source* source = FindLoad(_device, _loadNumber);
+  if (source == nullptr)
+  {
+    return;
+  }
+  if (_list == source->manifest.suspensionLists.size())
+  {
+    LoadLocks(_device, _loadNumber, 0);
+    return;
+  }
+  // The node's log has no suspensions, so they come from here, and are judged by this device's own log as any key event
+  // that another device hands over. A record that does not come is a hole, and the backup is called incomplete. The
+  // manifest stays in use, as with the locks: older manifests name the same record.
+  const Crypto::Hash256 name = source->manifest.suspensionLists[_list];
+  Backup().ReadItem({.kind = NodeItemKind::Record, .name = name},
+                    [this, _device, _loadNumber, _list, name](Read _read, std::vector<std::uint8_t>&& _bytes)
+                    {
+                      Source* found = FindLoad(_device, _loadNumber);
+                      if (found == nullptr)
+                      {
+                        return;
+                      }
+                      if (_read == Read::NoAnswer)
+                      {
+                        LoadAgainLater(*found);
+                        return;
+                      }
+                      const auto suspensions = _read == Read::Whole ? RecordOf<Encoding::BackedSuspensions>(_bytes) : std::nullopt;
+                      if (!suspensions || !std::ranges::all_of(suspensions->events, IsSuspension))
+                      {
+                        m_hadMissing = true;
+                      }
+                      else
+                      {
+                        for (const Encoding::SignedRecord& event : suspensions->events)
+                        {
+                          const Crypto::Hash256 suspension = Crypto::HashOf(Crypto::HashKind::KeyEvent, event.record);
+                          if (!std::ranges::contains(m_eventNames, suspension) && found->suspensionRecords.emplace(suspension, name).second)
+                          {
+                            found->eventNames.push_back(suspension);
+                          }
+                        }
+                      }
+                      LoadSuspensions(_device, _loadNumber, _list + 1);
                     });
 }
 
@@ -876,7 +940,7 @@ void Restoring::Answer(Source& _source, const Sync::ListRecords& _asked, OnCarri
 {
   if (_asked.list == Sync::RecordList::KeyEvents)
   {
-    Say(_onCarried, Listed(m_eventNames, _asked, [](const Crypto::Hash256& _name) { return _name; }));
+    Say(_onCarried, Listed(_source.eventNames, _asked, [](const Crypto::Hash256& _name) { return _name; }));
     return;
   }
   Say(_onCarried, Listed(_source.credentials, _asked, [](const Encoding::BackedCredentialPlace& _place) { return _place.credential; }));
@@ -890,20 +954,75 @@ void Restoring::Answer(Source& _source, const Sync::FetchRecords& _asked, OnCarr
               std::make_shared<Sync::RecordsFetched>(), std::make_shared<OnCarried>(std::move(_onCarried)));
     return;
   }
-  Sync::RecordsFetched fetched;
+  const auto fetched = std::make_shared<Sync::RecordsFetched>();
   std::size_t bytes = 0;
   for (const Crypto::Hash256& name : _asked.names)
   {
     const auto found = std::ranges::find(m_eventNames, name);
-    if (found == m_eventNames.end() || fetched.records.size() == Sync::FETCHED_RECORDS_MAX || bytes >= Sync::ANSWER_FILL_BYTES)
+    if (found == m_eventNames.end() || fetched->records.size() == Sync::FETCHED_RECORDS_MAX || bytes >= Sync::ANSWER_FILL_BYTES)
     {
       continue;
     }
     const Encoding::SignedRecord& event = m_events[static_cast<std::size_t>(found - m_eventNames.begin())];
     bytes += event.record.size() + event.signatures.size();
-    fetched.records.push_back({.kind = Sync::RecordKind::KeyEvent, .record = event.record, .signatures = event.signatures});
+    fetched->records.push_back({.kind = Sync::RecordKind::KeyEvent, .record = event.record, .signatures = event.signatures});
   }
-  Say(_onCarried, fetched);
+  FetchSuspensions(std::make_shared<Sync::FetchRecords>(_asked), _source.device, _source.loadNumber, 0, bytes, fetched,
+                   std::make_shared<OnCarried>(std::move(_onCarried)));
+}
+
+void Restoring::FetchSuspensions(const std::shared_ptr<Sync::FetchRecords>& _asked, Crypto::Hash256 _device, std::uint64_t _loadNumber,
+                                 std::size_t _next, std::size_t _bytes, const std::shared_ptr<Sync::RecordsFetched>& _fetched,
+                                 const std::shared_ptr<OnCarried>& _onCarried) noexcept
+{
+  Source* source = FindLoad(_device, _loadNumber);
+  if (source == nullptr)
+  {
+    (*_onCarried)(Outcome::Busy, {});
+    return;
+  }
+  while (_next < _asked->names.size() &&
+         (!source->suspensionRecords.contains(_asked->names[_next]) || IsFetched(*_fetched, _asked->names[_next])))
+  {
+    ++_next;
+  }
+  if (_next == _asked->names.size() || _fetched->records.size() == Sync::FETCHED_RECORDS_MAX || _bytes >= Sync::ANSWER_FILL_BYTES)
+  {
+    Say(*_onCarried, *_fetched);
+    return;
+  }
+  // One record holds many of them: all it has of what was asked for goes with this read.
+  Backup().ReadItem({.kind = NodeItemKind::Record, .name = source->suspensionRecords.at(_asked->names[_next])},
+                    [this, _asked, _device, _loadNumber, _next, _bytes, _fetched, _onCarried](Read _read, std::vector<std::uint8_t>&& _item)
+                    {
+                      if (_read == Read::NoAnswer)
+                      {
+                        (*_onCarried)(Outcome::Unreachable, {});
+                        return;
+                      }
+                      auto suspensions = _read == Read::Whole ? RecordOf<Encoding::BackedSuspensions>(_item) : std::nullopt;
+                      if (!suspensions)
+                      {
+                        m_hadMissing = true; // it was there when the manifest was read
+                        FetchSuspensions(_asked, _device, _loadNumber, _next + 1, _bytes, _fetched, _onCarried);
+                        return;
+                      }
+                      std::size_t bytes = _bytes;
+                      for (Encoding::SignedRecord& event : suspensions->events)
+                      {
+                        const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, event.record);
+                        if (!std::ranges::contains(_asked->names, name) || IsFetched(*_fetched, name) ||
+                            _fetched->records.size() == Sync::FETCHED_RECORDS_MAX || bytes >= Sync::ANSWER_FILL_BYTES)
+                        {
+                          continue;
+                        }
+                        bytes += event.record.size() + event.signatures.size();
+                        _fetched->records.push_back({.kind = Sync::RecordKind::KeyEvent,
+                                                     .record = std::move(event.record),
+                                                     .signatures = std::move(event.signatures)});
+                      }
+                      FetchSuspensions(_asked, _device, _loadNumber, _next + 1, bytes, _fetched, _onCarried);
+                    });
 }
 
 void Restoring::FetchNext(const std::shared_ptr<Sync::FetchRecords>& _asked, Crypto::Hash256 _device, std::uint64_t _loadNumber,

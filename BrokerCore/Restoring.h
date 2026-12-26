@@ -139,7 +139,9 @@ private:
     std::map<Crypto::Hash256, Crypto::Hash256> credentialRecords;
     std::vector<CredentialList> lists;
     std::vector<ChainTable> chains;
-    std::vector<std::vector<std::uint8_t>> lockRecords; // the records of locks the manifest names, in its order
+    std::vector<Crypto::Hash256> eventNames;                      // the log's, and the suspensions this backup carries
+    std::map<Crypto::Hash256, Crypto::Hash256> suspensionRecords; // by suspension, the record that holds it
+    std::vector<std::vector<std::uint8_t>> lockRecords;           // the records of locks the manifest names, in its order
     bool isFrontierHeld = false;
     bool isProven = false;
     bool isComplete = false;
@@ -158,6 +160,7 @@ private:
   void LoadCandidate(const Crypto::Hash256& _device) noexcept;
   void LoadList(const Crypto::Hash256& _device, std::uint64_t _loadNumber, std::size_t _list) noexcept;
   void LoadStretch(const Crypto::Hash256& _device, std::uint64_t _loadNumber, std::size_t _chain, std::size_t _stretch) noexcept;
+  void LoadSuspensions(const Crypto::Hash256& _device, std::uint64_t _loadNumber, std::size_t _list) noexcept;
   void LoadLocks(const Crypto::Hash256& _device, std::uint64_t _loadNumber, std::size_t _record) noexcept;
   [[nodiscard]] bool AddLocks() noexcept;
   void ProveSources() noexcept;
@@ -178,6 +181,10 @@ private:
   void FetchNext(const std::shared_ptr<Sync::FetchRecords>& _asked, Crypto::Hash256 _device, std::uint64_t _loadNumber, std::size_t _next,
                  std::size_t _bytes, const std::shared_ptr<Sync::RecordsFetched>& _fetched,
                  const std::shared_ptr<OnCarried>& _onCarried) noexcept;
+
+  void FetchSuspensions(const std::shared_ptr<Sync::FetchRecords>& _asked, Crypto::Hash256 _device, std::uint64_t _loadNumber,
+                        std::size_t _next, std::size_t _bytes, const std::shared_ptr<Sync::RecordsFetched>& _fetched,
+                        const std::shared_ptr<OnCarried>& _onCarried) noexcept;
 
   void Judge() noexcept;
   void JudgeSource(const Crypto::Hash256& _device) noexcept;
