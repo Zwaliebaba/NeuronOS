@@ -227,7 +227,8 @@ contract first (2026-12-20). The harness needs no port, so neither blocks the ot
   **In the machine's own part of the registry an AppContainer alone lets a process write where Windows lets every
   AppContainer write**, and the port can't close such a key, because that takes an administrator. Since
   [ADR-147](ADR-147-a-second-fence-around-a-confined-process.md) a second fence keeps confined processes from it, unless
-  the key also names *Everyone*, the account or its logon. On the CI runners the only such key is
+  the key also names *Everyone*, the account or its logon, or belongs to the account and lets every AppContainer change
+  its list. On the CI runners the only such key is
   `PlayReady\Troubleshooter`, below `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion`, and once more for 32-bit
   programs. Another PC can have other such keys, since drivers and programs bring their own. What that gives away:
   - **It is a way past the gate.** A process that was broken into can leave content there, and another program on that

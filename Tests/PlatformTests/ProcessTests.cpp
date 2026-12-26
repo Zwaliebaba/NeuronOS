@@ -438,36 +438,25 @@ public:
   }
 
   /// Where in the registry a confined process could leave something for whoever runs in its place after it (ADR-142), with
-  /// what the gate is granted too. The probe then tries each key that is found. There must be none but the one that is
-  /// opened here on purpose, without which an empty list would say nothing. It names Everyone. A second one admits the PC's
-  /// users and every AppContainer, as Windows's own do, and the second fence keeps the process from writing there (ADR-147).
+  /// what the gate is granted too. The probe then tries each key that is found. There must be none but the two that are
+  /// opened here on purpose, without which an empty list would say nothing. One names Everyone. One admits the PC's users
+  /// and every AppContainer, as Windows's own do, and belongs to the account: Windows lets an owner change who may do what
+  /// there, also through the second fence, which is a limit of ADR-147. A third is as the second but for that right, and
+  /// there the second fence keeps the process from every change.
   PROBE_TEST_METHOD(WhereInTheRegistryAConfinedProcessMayWrite)
   {
     constexpr std::uint64_t WALK_MILLISECONDS_MAX = 600'000; // far more than CI needs, for a PC in daily use
-    const std::wstring name = std::format(L"NeuronCorePlatformTests{}", GetCurrentProcessId());
+    DeleteKeysLeftBehind();
+    const std::wstring name = std::format(L"{}{}", OPENED_KEYS, GetCurrentProcessId());
     const std::wstring open = L"Software\\" + name;
-    PSECURITY_DESCRIPTOR everybody = nullptr;
-    // The account, and every AppContainer, the less privileged ones too, with the label that lets them write.
-    Assert::IsTrue(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;KA;;;WD)(A;;KA;;;AC)(A;;KA;;;S-1-15-2-2)S:(ML;;NW;;;LW)",
-                                                                        SDDL_REVISION_1, &everybody, nullptr) != FALSE);
-    SECURITY_ATTRIBUTES attributes{.nLength = sizeof(attributes), .lpSecurityDescriptor = everybody, .bInheritHandle = FALSE};
-    HKEY made = nullptr;
-    const LSTATUS making =
-      RegCreateKeyExW(HKEY_CURRENT_USER, open.c_str(), 0, nullptr, REG_OPTION_VOLATILE, KEY_READ, &attributes, &made, nullptr);
-    LocalFree(everybody);
-    Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, making);
-    RegCloseKey(made);
     const std::wstring ofUsers = open + L"Users";
-    PSECURITY_DESCRIPTOR users = nullptr;
-    Assert::IsTrue(
-      ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;KA;;;BA)(A;;KA;;;BU)(A;;KA;;;AC)(A;;KA;;;S-1-15-2-2)S:(ML;;NW;;;LW)",
-                                                           SDDL_REVISION_1, &users, nullptr) != FALSE);
-    attributes.lpSecurityDescriptor = users;
-    const LSTATUS makingUsers =
-      RegCreateKeyExW(HKEY_CURRENT_USER, ofUsers.c_str(), 0, nullptr, REG_OPTION_VOLATILE, KEY_READ, &attributes, &made, nullptr);
-    LocalFree(users);
-    Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, makingUsers);
-    RegCloseKey(made);
+    const std::wstring ofOwner = open + L"Owner";
+    // The account owns all three, as what an ordinary account makes. An administrator's would be the administrators', whom
+    // the process's token holds for denying only. "OW" is what an owner gets in place of the right to change the list.
+    const std::wstring usersAndContainers = L"(A;;KA;;;BA)(A;;KA;;;BU)(A;;KA;;;AC)(A;;KA;;;S-1-15-2-2)";
+    MakeKey(open, L"(A;;KA;;;WD)(A;;KA;;;AC)(A;;KA;;;S-1-15-2-2)");
+    MakeKey(ofUsers, L"(A;;RC;;;OW)" + usersAndContainers);
+    MakeKey(ofOwner, usersAndContainers);
 
     for (const bool isGate : {false, true})
     {
@@ -491,7 +480,8 @@ public:
                                        reach.UnlistedCount())
                              .c_str());
       bool isOpenOneFound = false;
-      bool isOnlyOne = true;
+      bool isOwnersFound = false;
+      bool isNoOther = true;
       std::string keyOfUsers;
       std::wstring openKey;
       for (const ReachedKey& key : reach.Found())
@@ -505,13 +495,23 @@ public:
           openKey = key.path;
           keyOfUsers = Utf8(std::filesystem::path(key.path)) + "Users";
         }
+        else if (key.path.ends_with(name + L"Owner"))
+        {
+          isOwnersFound = true;
+          Assert::AreEqual<ACCESS_MASK>(WRITE_DAC, key.rights & CHANGING_RIGHTS, L"an owner may change the list, and nothing else");
+          for (const std::string_view what : {"writing", "making"})
+            Assert::IsTrue(std::ranges::contains(tried, std::format("{} refused {}", what, 0xC000'0022u)),
+                           L"not before it changed the list");
+          Assert::IsTrue(std::ranges::contains(tried, "changing allowed"), L"what is said of a key is what the kernel does");
+        }
         else
         {
-          isOnlyOne = false;
+          isNoOther = false;
         }
       }
       Assert::IsTrue(isOpenOneFound, L"the key that admits it is found");
-      Assert::IsTrue(isOnlyOne, L"no other key lets it leave something");
+      Assert::IsTrue(isOwnersFound, L"the key that the account owns is found");
+      Assert::IsTrue(isNoOther, L"no other key lets it leave something");
       const std::vector<std::string> refused = Tried(*port, "storage\n" + keyOfUsers, isGate);
       Assert::IsTrue(std::ranges::contains(refused, "reading allowed"), L"the key of the PC's users is there");
       for (const std::string_view what : {"writing", "making", "changing"})
@@ -521,11 +521,64 @@ public:
       Assert::AreEqual(0ul, std::stoul(rights->substr(rights->find(' ') + 1)) & CHANGING_RIGHTS, L"nothing that changes the key");
       ExpectNoneOpen(*port, reach.Unread(), openKey, isGate);
     }
-    Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, RegDeleteKeyW(HKEY_CURRENT_USER, ofUsers.c_str()));
-    Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, RegDeleteKeyW(HKEY_CURRENT_USER, open.c_str()));
+    for (const std::wstring& path : {ofOwner, ofUsers, open})
+      Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, RegDeleteKeyW(HKEY_CURRENT_USER, path.c_str()));
   }
 
 private:
+  /// How the names of the keys begin that the walk of the registry is given to find.
+  static constexpr std::wstring_view OPENED_KEYS = L"NeuronCorePlatformTests";
+
+  /// Makes a key that is gone when the account signs out, owned by the account, with this list and the label that lets a
+  /// confined process write.
+  static void MakeKey(const std::wstring& _path, const std::wstring& _list)
+  {
+    HANDLE token = nullptr;
+    Assert::IsTrue(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token) != FALSE);
+    struct User
+    {
+      TOKEN_USER user;
+      std::array<std::uint8_t, SECURITY_MAX_SID_SIZE> sid;
+    };
+    User user{};
+    DWORD size = 0;
+    const BOOL isTold = GetTokenInformation(token, TokenUser, &user, sizeof(user), &size);
+    CloseHandle(token);
+    LPWSTR account = nullptr;
+    Assert::IsTrue(isTold != FALSE && ConvertSidToStringSidW(user.user.User.Sid, &account) != FALSE, L"the account's name");
+    const std::wstring text = std::format(L"O:{}D:P{}S:(ML;;NW;;;LW)", account, _list);
+    LocalFree(account);
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    Assert::IsTrue(ConvertStringSecurityDescriptorToSecurityDescriptorW(text.c_str(), SDDL_REVISION_1, &descriptor, nullptr) != FALSE);
+    SECURITY_ATTRIBUTES attributes{.nLength = sizeof(attributes), .lpSecurityDescriptor = descriptor, .bInheritHandle = FALSE};
+    HKEY made = nullptr;
+    const LSTATUS making =
+      RegCreateKeyExW(HKEY_CURRENT_USER, _path.c_str(), 0, nullptr, REG_OPTION_VOLATILE, KEY_READ, &attributes, &made, nullptr);
+    LocalFree(descriptor);
+    Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, making);
+    RegCloseKey(made);
+  }
+
+  /// A run that failed leaves its keys until the account signs out, and the next walk would find them.
+  static void DeleteKeysLeftBehind()
+  {
+    HKEY software = nullptr;
+    Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, RegOpenKeyExW(HKEY_CURRENT_USER, L"Software", 0, KEY_ENUMERATE_SUB_KEYS, &software));
+    std::vector<std::wstring> left;
+    std::array<wchar_t, 256> name{};
+    for (DWORD index = 0;; ++index)
+    {
+      auto length = static_cast<DWORD>(name.size());
+      if (RegEnumKeyExW(software, index, name.data(), &length, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS)
+        break;
+      if (const std::wstring_view found(name.data(), length); found.starts_with(OPENED_KEYS))
+        left.emplace_back(found);
+    }
+    for (const std::wstring& key : left)
+      Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, RegDeleteKeyW(software, key.c_str()), L"a key that an earlier run left");
+    RegCloseKey(software);
+  }
+
   /// Has the probe try the keys that the suite can't read, and the open one among them, which it has to report.
   static void ExpectNoneOpen(Platform::Port& _port, std::vector<std::wstring> _keys, const std::wstring& _openKey, bool _network)
   {

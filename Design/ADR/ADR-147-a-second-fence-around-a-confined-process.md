@@ -1,7 +1,7 @@
 # ADR-147 — A second fence around a confined process
 
-**Status:** proposed for package P62, 2026-12-25. **Not yet reviewed by the owner**, and not yet reviewed for security.
-The choice of token rests on a trial that ran on two CI machines. What that trial could not show is under
+**Status:** proposed for package P62, 2026-12-25. **Not yet reviewed by the owner.** A security review passed the fence
+on 2026-12-26, before the owner's two PCs showed the limit about [what the account owns](#what-it-doesnt-stop). The choice of token rests on a trial that ran on two CI machines. What that trial could not show is under
 [What is not known](#what-is-not-known).
 
 ## Context
@@ -80,6 +80,14 @@ an AppContainer leaves them. The port's gives them up, which came after the revi
   18 folders; on ARM64 that was 19, 39 and 20. What it would have found without the fence was not measured. It left the
   tree because it takes five to six minutes.
 
+- **On the owner's two PCs the fence held in the registry, and showed one limit.** Both ran `PlatformTests` from `main`
+  (764b4ee2) on 2026-12-26 as an ordinary account: 667,444 keys on the x64 PC and 492,234 on the ARM64 one. Of the keys
+  that the suite could read, none that belongs to Windows or a program let the process change anything. Without the
+  fence, runs of the same day had found the open key and its twin on both. But the process could change the list of a key that the
+  test had made for the PC's users, because there the account owned it. On CI the administrators had owned it, whom the
+  token holds for denying only. The test stopped at that key. So the walk with the network, and the tries of the 1,443 and
+  1,541 keys that the suite couldn't read, are still to come on these PCs.
+
 Windows holds services of type `SERVICE_SID_TYPE_RESTRICTED` in much the same way: to the service's own name, *Everyone*,
 the logon, and one more name for this purpose
 ([SERVICE_SID_INFO](https://learn.microsoft.com/windows/win32/api/winsvc/ns-winsvc-service_sid_info)). No privilege is
@@ -91,6 +99,14 @@ needed to start a process with a narrowed copy of one's own token
 - **A key or a file that admits *Everyone* and every AppContainer for writing stays open.** So does one that names the
   account and every AppContainer. The runners have none, and a program that a person installs can bring one. The registry
   walk in `PlatformTests` fails on a machine that has such a key.
+- **What the account owns can be opened up, if the list admits every AppContainer to do that.** Windows lets an owner
+  change who may do what with an object, whether or not its list names the owner
+  ([owner of a new object](https://learn.microsoft.com/windows/win32/secauthz/owner-of-a-new-object)), and the account
+  is one of the three names. The container still has to be admitted for that right. Where it is, a process that was broken
+  into first gives itself the right to write and then writes. This is Windows's common rule, so it holds for files as
+  well as keys. The stores are not opened further by it, since they admit the account by name anyway. It was seen only on
+  keys that a test made. The walk on the owner's PCs looked for this right too and found no other key; their files were not
+  looked at.
 - **Reading is as wide as before.** Whatever admits the PC's users and every AppContainer can still be read.
 - **Rights that Windows doesn't count as writing are as before too**, such as asking one of Windows's services something.
   Only the AppContainer holds those. For a registry key, deleting it and changing who may do what count as writing. For
@@ -104,8 +120,8 @@ needed to start a process with a narrowed copy of one's own token
 - **The registry of accounts that are not signed in**, which Windows hasn't loaded.
 - **Folders and files on another PC.** Only the runners' were looked at, and only drive `C:`. The programs that a person
   installs bring their own.
-- **An account that really is an ordinary one.** The trial only imitated one. The runs on the owner's two PCs have to
-  show it, as P62 asks, and they are still to come. The owner chose on 2026-12-26 to merge before them.
+- **An ordinary account's walk with the network, and the keys that it can't read itself.** The runs on the owner's two
+  PCs stopped before those.
 - **The key store for `Chip`**, which isn't built. ADR-146's trials ran without this fence, so they have to be repeated
   with it before `Chip` is built on them.
 - **A launcher without a logon of its own**, such as one that Windows starts as a service. The token then holds the other
@@ -116,13 +132,15 @@ needed to start a process with a narrowed copy of one's own token
 - **Starting with a wider token and laying it down.** It lets *Everyone* be left out, which would close a little more.
   But the first thread then runs with the rights that the fence should take away until the program gives them up, and it
   takes a second, suspended process for each start. It buys a kind of key that neither runner has.
-- **Leaving out the account's name.** Then no process could write its stores.
+- **Leaving out the account's name.** Then no process could write its stores. The container's own name might take its
+  place, which would also close what the account owns. That was not tried, and Windows might then not start the program.
 - **Taking the rights off the key itself.** It takes an administrator, changes Windows for every other program, and
   closes one key and not its kind.
 
 ## What it forecloses
 
-- A confined process can write only to what admits the account, the logon or *Everyone* by name. Whoever gives one a new
+- A confined process can write only to what admits the account, the logon or *Everyone* by name, or to what the account
+  owns and the container may open up. Whoever gives one a new
   place to write has to add such an entry beside the container's.
 - The registry walk now asserts the machine's part too. A Windows update that opens a new key of the wider kind turns CI
   red, and that is meant.

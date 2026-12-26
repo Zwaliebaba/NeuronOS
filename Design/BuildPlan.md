@@ -66,8 +66,8 @@ The owner paused the work, and ended the pause the same day. How to take it up a
 3. **Then one after another:** P37's replacing of a root key, and P50's last pages. Beside them P36's broker side.
 4. **P47 is in** ([ADR-126](ADR/ADR-126-large-content-from-an-app.md),
    [ADR-127](ADR/ADR-127-an-edit-names-what-it-did-not-touch.md)). P62 is in too, with
-   [ADR-147](ADR/ADR-147-a-second-fence-around-a-confined-process.md). Its registry walk still has to run on the
-   owner's two PCs. P61 goes on in its branch.
+   [ADR-147](ADR/ADR-147-a-second-fence-around-a-confined-process.md). Its registry walk ran on the owner's two
+   PCs and showed one limit, and it is to be repeated there to its end. P61 goes on in its branch.
 5. **After the owner's first run:** P26's second run, with suspend, lift, remove and unlock, which ends at M2. After M2
    come P61's merge, P38, P52 and P54. P60 follows P36, P50 and P61.
 
