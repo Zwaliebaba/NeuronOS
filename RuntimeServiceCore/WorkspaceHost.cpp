@@ -123,14 +123,19 @@ template <class Results, class Answer> [[nodiscard]] Results* DoneIn(std::option
 } // namespace
 
 WorkspaceHost::WorkspaceHost(RootKeys* _rootKeys) noexcept
-  : m_keys({.onChanged = [this] { Gather(); },
+  : m_areKeysTheBrokers(_rootKeys == nullptr),
+    m_brokerKeys(
+      {.ask = [this](const Encoding::RootKeyRequest& _request, BrokerRootKeys::OnAnswer _then) { AskRootKeys(_request, std::move(_then)); },
+       .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
+       .onKeysChanged = [this] { Gather(); }}),
+    m_keys({.onChanged = [this] { Gather(); },
             .say =
               [this](std::string _words, bool _isBad)
             {
               m_view.Say(std::move(_words), _isBad);
               m_isDirty = true;
             }},
-           _rootKeys),
+           _rootKeys != nullptr ? _rootKeys : &m_brokerKeys),
     m_machine({.ask = [this](const Encoding::BackupRequest& _request, OnBackup _then) { AskBackup(_request, std::move(_then)); },
                .askPairing = [this](const Encoding::PairingRequest& _request, MachineDesk::OnPairing _then)
                { AskPairing(_request, std::move(_then)); },
@@ -537,6 +542,7 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
   m_machine.OnTime();
   m_adding.OnTime();
   m_recoveryKey.OnTime();
+  m_brokerKeys.OnTime();
   m_packages.OnTime();
   m_shelf.OnTime();
   if (m_restoreAtNanoseconds != 0 && m_restoreAtNanoseconds <= _now.monotonicNanoseconds)
@@ -567,9 +573,9 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
 std::uint64_t WorkspaceHost::NextDeadlineNanoseconds() const noexcept
 {
   std::uint64_t next = std::min(m_reader.NextDeadlineNanoseconds(), m_pinning.NextDeadlineNanoseconds());
-  for (const std::uint64_t at :
-       {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds(), m_adding.NextNanoseconds(),
-        m_packages.NextNanoseconds(), m_shelf.NextNanoseconds(), m_restoreAtNanoseconds, m_recoveryKey.NextNanoseconds()})
+  for (const std::uint64_t at : {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds(),
+                                 m_adding.NextNanoseconds(), m_packages.NextNanoseconds(), m_shelf.NextNanoseconds(),
+                                 m_restoreAtNanoseconds, m_recoveryKey.NextNanoseconds(), m_brokerKeys.NextNanoseconds()})
   {
     next = at == 0 ? next : std::min(next, at);
   }
@@ -765,6 +771,16 @@ void WorkspaceHost::AskBackup(const Encoding::BackupRequest& _request, OnBackup 
           });
 }
 
+void WorkspaceHost::AskRootKeys(const Encoding::RootKeyRequest& _request, BrokerRootKeys::OnAnswer _then) noexcept
+{
+  AskDesk(Encoding::OwnerDesk::RootKeys, Encoding::WriteRootKeyRequest(_request).value_or(std::vector<std::uint8_t>{}),
+          [then = std::move(_then)](const Encoding::OwnerAnswer& _answer)
+          {
+            const auto result = Encoding::ReadRootKeyResult(_answer.body);
+            then(_answer, _answer.outcome == PCode::Outcome::Done && result ? &*result : nullptr);
+          });
+}
+
 void WorkspaceHost::AskPairing(const Encoding::PairingRequest& _request, MachineDesk::OnPairing _then) noexcept
 {
   AskDesk(Encoding::OwnerDesk::Pairing, Encoding::WritePairingRequest(_request).value_or(std::vector<std::uint8_t>{}),
@@ -797,6 +813,10 @@ void WorkspaceHost::AskDevices() noexcept
                   const bool isOther = m_devices != *known;
                   m_devices = *known;
                   ListOnce();
+                  if (isOther && m_areKeysTheBrokers)
+                  {
+                    m_brokerKeys.AskWhichKeys(); // the log has other root keys, or this is the first time
+                  }
                   if (isOther)
                   {
                     for (auto& [object, sync] : m_sync)

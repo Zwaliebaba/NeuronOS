@@ -29,6 +29,7 @@
 #include "RuntimeServiceCore/PackageDesk.h"
 #include "RuntimeServiceCore/PlacementKnowledge.h"
 #include "RuntimeServiceCore/RecoveryKeyDesk.h"
+#include "RuntimeServiceCore/BrokerRootKeys.h"
 #include "RuntimeServiceCore/RootKeyDesk.h"
 #include "RuntimeServiceCore/RootKeys.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
@@ -54,7 +55,7 @@ namespace Neuron::RuntimeServiceCore
 class WorkspaceHost
 {
 public:
-  /// `_rootKeys` outlive the host. Without them, what takes a root key can't be approved here.
+  /// `_rootKeys` outlive the host, and stand in for security keys. Without them it is the broker that asks a security key.
   explicit WorkspaceHost(RootKeys* _rootKeys = nullptr) noexcept;
   WorkspaceHost(const WorkspaceHost&) = delete;
   WorkspaceHost& operator=(const WorkspaceHost&) = delete;
@@ -242,6 +243,7 @@ private:
   void AskDesk(Encoding::OwnerDesk _desk, std::vector<std::uint8_t> _body,
                std::function<void(const Encoding::OwnerAnswer&)> _then) noexcept;
   void AskPairing(const Encoding::PairingRequest& _request, MachineDesk::OnPairing _then) noexcept;
+  void AskRootKeys(const Encoding::RootKeyRequest& _request, BrokerRootKeys::OnAnswer _then) noexcept;
   /// Has an event put into words, asked about, signed and submitted. The last is called once it counts.
   void PrepareEvent(const Encoding::KeyEventWish& _wish, Then _onDone = {}) noexcept;
   void AskAboutEvent(const Crypto::Hash256& _rootKey, const std::vector<std::uint8_t>& _event, const Encoding::WhatRestsOn* _resting,
@@ -274,6 +276,8 @@ private:
   void TakeInput(const Encoding::TakeInput& _taken) noexcept;
 
   CallBook m_calls;
+  bool m_areKeysTheBrokers;    // and no stand-ins
+  BrokerRootKeys m_brokerKeys; // before whatever uses them
   RootKeyDesk m_keys;
   MachineDesk m_machine;
   DeviceAdding m_adding;
