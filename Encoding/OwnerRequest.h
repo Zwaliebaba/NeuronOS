@@ -298,10 +298,29 @@ struct KnownEvent
   bool operator==(const KnownEvent&) const = default;
 };
 
+/// How many root keys the list of events tells of: those that count, and those that the log or a kept event names.
+inline constexpr std::size_t KNOWN_ROOT_KEYS_MAX = 64;
+
+/// A root key that this device has heard of, whether it counts or not: for saying which were not yours, and for naming
+/// in a switch the ones that stay.
+struct KnownRootKey
+{
+  KeyGroup group;
+  bool counts = false; // a root key as the log stands
+  /// The replacement that named this one, and of several the one with the lowest name, and the root key that signed
+  /// it. Both all zeros where no replacement that is held or kept names it: the inception's keys, and a switch's.
+  Crypto::Hash256 namedBy{};
+  Crypto::Hash256 broughtInBy{};
+
+  bool operator==(const KnownRootKey&) const = default;
+};
+
 struct EventsKnown
 {
   std::vector<KnownEvent> events; // in ascending order of their names
   bool isContested = false;
+  /// In ascending order of their names. The first KNOWN_ROOT_KEYS_MAX where there are more, and those that count first.
+  std::vector<KnownRootKey> rootKeys{};
 
   bool operator==(const EventsKnown&) const = default;
 };

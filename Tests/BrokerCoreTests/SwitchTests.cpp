@@ -1304,6 +1304,37 @@ public:
     Assert::IsTrue(seat.Prepare(wish, 1).devicesBack == forgery.devices);
   }
 
+  TEST_METHOD(EveryRootKeyIsToldWithTheKeyThatBroughtItIn)
+  {
+    // The screen has to show the forger's key beside yours, and say who brought it in, for a person to say which were
+    // not theirs. And it needs the whole of a key that stays, to name it in the switch.
+    Seat seat(CENTER);
+    const TestKey forgers(66);
+    const Forgery forgery = Forge(seat, forgers);
+    seat.Start();
+    const auto told = [&seat] { return seat.Done<Encoding::EventsKnown>(Encoding::AskEvents{}).rootKeys; };
+    const auto find = [](const std::vector<Encoding::KnownRootKey>& _keys, const TestKey& _key)
+    { return std::ranges::find(_keys, _key.Group(), &Encoding::KnownRootKey::group); };
+    std::vector<Encoding::KnownRootKey> keys = told();
+    Assert::AreEqual(std::size_t{2}, keys.size());
+    Assert::IsTrue(
+      std::ranges::all_of(keys, [](const Encoding::KnownRootKey& _key) { return _key.counts && _key.broughtInBy == Hash256{}; }));
+
+    Take(seat, forgery.record);
+    keys = told();
+    Assert::AreEqual(std::size_t{3}, keys.size());
+    Assert::IsTrue(std::ranges::is_sorted(keys, {}, [](const Encoding::KnownRootKey& _key) { return *Encoding::NameOf(_key.group); }));
+    const auto replaced = find(keys, seat.house.rootKeys[0]);
+    const auto signer = find(keys, seat.house.rootKeys[1]);
+    const auto added = find(keys, forgers);
+    Assert::IsTrue(replaced != keys.end() && signer != keys.end() && added != keys.end());
+    Assert::IsFalse(replaced->counts, L"the key that was replaced is told as one that counts");
+    Assert::IsTrue(signer->counts && signer->broughtInBy == Hash256{});
+    Assert::IsTrue(added->counts);
+    Assert::IsTrue(added->broughtInBy == seat.house.rootKeys[1].Name(), L"the forger's key is not told with the key that brought it in");
+    Assert::IsTrue(added->namedBy == forgery.name);
+  }
+
   TEST_METHOD(AMarkOutlivesAStartAndHoldsWhoeverSignedWhatHeldTheDevice)
   {
     // The owner removed the laptop with the second root key. That key is stolen later, and the person names it as not

@@ -242,6 +242,7 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_DEVICES_KNOWN, IDENTITY_RESULT},
   Sample{SAMPLE_SWITCH_PREPARED, IDENTITY_RESULT},
   Sample{SAMPLE_EVENTS_KNOWN, IDENTITY_RESULT},
+  Sample{SAMPLE_EVENTS_KNOWN_WITH_ROOT_KEYS, IDENTITY_RESULT},
   Sample{SAMPLE_INBOX, ReadAndWrite<Encoding::ReadOwnerInbox, Encoding::WriteOwnerInbox>},
   Sample{SAMPLE_OUTBOX, ReadAndWrite<Encoding::ReadOwnerOutbox, Encoding::WriteOwnerOutbox>},
   Sample{SAMPLE_PEER_FIRST_SEND, PEER_REQUEST},

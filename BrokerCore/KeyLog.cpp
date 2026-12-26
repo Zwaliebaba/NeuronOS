@@ -1400,6 +1400,58 @@ std::vector<KeyLog::KeptEvent> KeyLog::KeptEvents(std::span<const Crypto::Hash25
   return kept;
 }
 
+std::vector<KeyLog::ShownRootKey> KeyLog::ShownRootKeys() const noexcept
+{
+  std::vector<HeldEvent> shelved;
+  std::vector<Crypto::Hash256> heldDevices;
+  DescribeOffered(shelved, heldDevices, {});
+  // By the key that a replacement named: the replacement with the lowest name, and who signed it.
+  std::map<Crypto::Hash256, std::pair<Crypto::Hash256, Crypto::Hash256>> broughtIn;
+  const auto note = [&broughtIn](const Rules::KeyEvent& _event)
+  {
+    if (_event.kind != Rules::KeyEventKind::ReplaceRootKey)
+    {
+      return;
+    }
+    const auto [found, isNew] = broughtIn.try_emplace(_event.addedKey, _event.id, _event.signer);
+    if (!isNew && _event.id < found->second.first)
+    {
+      found->second = {_event.id, _event.signer};
+    }
+  };
+  for (const auto& [name, held] : m_events)
+  {
+    note(held.rules);
+  }
+  for (const HeldEvent& held : shelved)
+  {
+    note(held.rules);
+  }
+  std::vector<ShownRootKey> shown;
+  shown.reserve(m_rootKeys.size() + m_keptKeys.size());
+  const auto add = [&shown, &broughtIn](const Crypto::Hash256& _name, const Encoding::KeyGroup& _group)
+  {
+    const auto by = broughtIn.find(_name);
+    shown.push_back({.name = _name,
+                     .group = &_group,
+                     .namedBy = by == broughtIn.end() ? Crypto::Hash256{} : by->second.first,
+                     .broughtInBy = by == broughtIn.end() ? Crypto::Hash256{} : by->second.second});
+  };
+  for (const auto& [name, group] : m_rootKeys)
+  {
+    add(name, group);
+  }
+  for (const auto& [name, group] : m_keptKeys)
+  {
+    if (!m_rootKeys.contains(name))
+    {
+      add(name, group);
+    }
+  }
+  std::ranges::sort(shown, {}, &ShownRootKey::name);
+  return shown;
+}
+
 std::vector<Crypto::Hash256> KeyLog::HeldDevices(std::span<const Crypto::Hash256> _notYours, std::span<const Crypto::Hash256> _notYourKeys,
                                                  std::span<const Crypto::Hash256> _broughtBack) const noexcept
 {

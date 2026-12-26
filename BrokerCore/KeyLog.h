@@ -162,6 +162,18 @@ public:
   /// theirs: none that one of those keys signed, or a key that one of them brought in by a replacement, and so on
   /// down. All of them or none: none where they do not all fit the list beside the log's.
   [[nodiscard]] std::vector<KeptEvent> KeptEvents(std::span<const Crypto::Hash256> _notYourKeys = {}) const noexcept;
+  struct ShownRootKey
+  {
+    Crypto::Hash256 name{};
+    const Encoding::KeyGroup* group = nullptr; // into this log, until it takes another event
+    /// The replacement that named it, held or kept, and of several the one with the lowest name, and the root key that
+    /// signed it. All zeros where there is none.
+    Crypto::Hash256 namedBy{};
+    Crypto::Hash256 broughtInBy{};
+  };
+  /// Every root key this log has heard of, in ascending order of their names: those that an event it holds names,
+  /// whether they count or not, and those that only a kept event names. For a person to say which were not theirs.
+  [[nodiscard]] std::vector<ShownRootKey> ShownRootKeys() const noexcept;
   /// The devices whose addition is among those kept events and that were removed or suspended when the log lost the
   /// event that said so, whoever signed that: a switch brings none of them back unless the person names it. In
   /// ascending order.

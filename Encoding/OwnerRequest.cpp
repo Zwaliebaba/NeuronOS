@@ -171,6 +171,22 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                   _archive.Require(!(_event.counts && _event.isKept), EncodingFault::Contradiction);
                 });
   _archive.Flag(_known.isContested);
+  Crypto::Hash256 previousKey{};
+  _archive.List(_known.rootKeys, 0, KNOWN_ROOT_KEYS_MAX,
+                [&_archive, &previousKey](auto& _rootKey)
+                {
+                  Describe(_archive, _rootKey.group);
+                  const Crypto::Hash256 name = NameOf(_rootKey.group).value_or(Crypto::Hash256{});
+                  _archive.Require(previousKey < name, EncodingFault::NotInOrder);
+                  previousKey = name;
+                  _archive.Flag(_rootKey.counts);
+                  // All zeros is "none" here, which DescribeName would refuse.
+                  _archive.Hash(_rootKey.namedBy);
+                  _archive.Hash(_rootKey.broughtInBy);
+                  _archive.Require(_rootKey.broughtInBy != name, EncodingFault::Contradiction);
+                  _archive.Require((_rootKey.namedBy == Crypto::Hash256{}) == (_rootKey.broughtInBy == Crypto::Hash256{}),
+                                   EncodingFault::Contradiction);
+                });
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<IdentityResult>& _result) noexcept

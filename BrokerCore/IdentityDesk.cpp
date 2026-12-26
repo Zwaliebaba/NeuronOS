@@ -830,6 +830,20 @@ void IdentityDesk::ListEvents(std::span<const Crypto::Hash256> _notYourKeys, con
                             .isKept = false});
   }
   std::ranges::sort(known.events, {}, &Encoding::KnownEvent::event);
+  // Every root key this device has heard of, the forger's too: the person says which were not theirs, and names the
+  // ones that stay. Where there are more than fit, those that count are told first.
+  std::vector<KeyLog::ShownRootKey> shown = m_parts.identity.log.ShownRootKeys();
+  std::ranges::stable_partition(shown, [&judged](const KeyLog::ShownRootKey& _key) { return IsRootKey(judged, _key.name); });
+  if (shown.size() > Encoding::KNOWN_ROOT_KEYS_MAX)
+  {
+    shown.resize(Encoding::KNOWN_ROOT_KEYS_MAX);
+  }
+  std::ranges::sort(shown, {}, &KeyLog::ShownRootKey::name);
+  for (const KeyLog::ShownRootKey& key : shown)
+  {
+    known.rootKeys.push_back(
+      {.group = *key.group, .counts = IsRootKey(judged, key.name), .namedBy = key.namedBy, .broughtInBy = key.broughtInBy});
+  }
   _onAnswer(With(Outcome::Done, 0, known));
 }
 
