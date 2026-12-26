@@ -146,6 +146,8 @@ private:
   [[nodiscard]] bool CanEnd(const Crypto::Hash256& _device, const Encoding::GivenAfter& _after) const noexcept;
   [[nodiscard]] Encoding::RecordVerdict TakeOne(const Crypto::Hash256& _name, const Encoding::Credential& _item) noexcept;
   [[nodiscard]] Encoding::RecordVerdict TakeSigned(const Crypto::Hash256& _name, const Encoding::Credential& _item) noexcept;
+  /// The verdict on a withdrawal that is held and shown again: the signature shown has to hold as well.
+  [[nodiscard]] Encoding::RecordVerdict CheckHeldWithdrawal(const Crypto::Hash256& _name, const Encoding::Credential& _item) const noexcept;
   [[nodiscard]] Encoding::RecordVerdict TakeApproval(const Crypto::Hash256& _name, const Encoding::Credential& _item,
                                                      const Encoding::SignatureRecord& _signatures) noexcept;
   /// Whether the device that an item says signed it is the one these working keys are certified for.
