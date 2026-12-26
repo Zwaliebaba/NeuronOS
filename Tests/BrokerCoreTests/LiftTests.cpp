@@ -297,6 +297,13 @@ public:
     Assert::IsFalse(IsTaken(Standing::Device, PeerKind::Machine, Encoding::PeerKeyEvents{}));
     Assert::IsFalse(IsTaken(Standing::Device, PeerKind::Pairing, Encoding::PeerKeyEvents{}));
     Assert::IsFalse(IsTaken(Standing::Joining, PeerKind::Device, Encoding::PeerKeyEvents{}));
+    // A machine that a void device lets in to hand it a switch hands over key events, and nothing else (ADR-148).
+    for (const Encoding::PeerRequest& request : all)
+    {
+      Assert::AreEqual(std::holds_alternative<Encoding::PeerKeyEvents>(request), IsTaken(Standing::Device, PeerKind::Switched, request));
+      Assert::IsFalse(IsTaken(Standing::Joining, PeerKind::Switched, request));
+      Assert::IsFalse(IsTaken(Standing::Node, PeerKind::Switched, request));
+    }
   }
 
   TEST_METHOD(WhatIsHandedOverIsTheLiftAndWhatItRestsOn)

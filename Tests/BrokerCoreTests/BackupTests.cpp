@@ -414,8 +414,11 @@ public:
 
     // Then the manifest's own link, under the head's signature. With it the backup is the center's.
     Sync::CompareChains stated;
-    stated.chains.push_back(
-      {.device = center, .from = {}, .line = {{.number = firstEnd.number, .link = firstEnd.hash, .items = {}}}, .tips = {}});
+    stated.chains.push_back({.device = center,
+                             .from = {},
+                             .line = {{.number = firstEnd.number, .link = firstEnd.hash, .items = {}}},
+                             .tips = {},
+                             .withoutContent = {}});
     compared = std::get<Sync::ChainsCompared>(carry(stated));
     Assert::AreEqual(std::size_t{1}, compared.stretches.size());
     Assert::IsTrue(compared.isLast && compared.stretches[0].start == firstEnd);

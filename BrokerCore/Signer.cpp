@@ -49,6 +49,12 @@ std::unique_ptr<Signer> Signer::Open(const Encoding::DeviceKeys& _keys, const Ke
   const Encoding::AddDevice* device = _log.FindDevice(_keys.device);
   if (device == nullptr)
   {
+    // A root key's event took this device's addition away, and it is kept (ADR-148). The broker starts as the device
+    // it was, which is not a device of yours, so that a switch can be prepared here that brings it back.
+    device = _log.FindShelvedDevice(_keys.device);
+  }
+  if (device == nullptr)
+  {
     _outReason = "the key-event log does not name this device";
     return nullptr;
   }

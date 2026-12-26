@@ -33,7 +33,9 @@
 namespace Neuron::Sync
 {
 
-inline constexpr std::uint16_t SYNC_VERSION = 1;
+/// Version 2 (ADR-130) added what a statement says of content that its device does not vouch for, and the versions an
+/// answer to a fetch of items says are given up. No device ever ran version 1 beside it, so only this one is read.
+inline constexpr std::uint16_t SYNC_VERSION = 2;
 
 /// The most one message has, which is what the identity broker carries for a store.
 inline constexpr std::size_t SYNC_MESSAGE_BYTES_MAX = Encoding::SYNC_BYTES_MAX;
@@ -55,6 +57,8 @@ inline constexpr std::size_t STATED_CHAINS_MAX = 1024;
 inline constexpr std::size_t STATED_PLACES_MAX = 64;
 inline constexpr std::size_t STATED_TIPS_MAX = 8;
 inline constexpr std::size_t STRETCHES_MAX = 1024;
+/// More than this are joined, two that are nearest first, into one that also covers what lies between (ADR-130).
+inline constexpr std::size_t CONTENT_SPANS_MAX = 16;
 /// As many as the identity broker takes of a chain at once (Encoding/BrokerStoreCalls.h, TakeChain).
 inline constexpr std::size_t STRETCH_ITEMS_MAX = Encoding::SERVICE_LIST_MAX;
 inline constexpr std::size_t FETCHED_CHANGES_MAX = 128;
@@ -122,6 +126,15 @@ struct StatedPlace
   bool operator==(const StatedPlace&) const = default;
 };
 
+/// Numbers on one device's signing chain, from the first to the last.
+struct NumberSpan
+{
+  std::uint64_t first = 0; // never zero
+  std::uint64_t last = 0;  // not below the first
+
+  bool operator==(const NumberSpan&) const = default;
+};
+
 /// What the asker holds of one device's signing chain.
 struct ChainStatement
 {
@@ -134,6 +147,10 @@ struct ChainStatement
   std::vector<StatedPlace> line;
   /// The ends of other branches the asker holds, where the device signed two items with one number.
   std::vector<StatedPlace> tips;
+  /// Numbers on this chain inside which the asker vouches for no content (ADR-130): it holds a change there without
+  /// the chunks of its version, or may. That its statement counts such a change says that the change is held and
+  /// nothing more, so nobody lets go of content there on this device's word. In ascending order, and no two touch.
+  std::vector<NumberSpan> withoutContent;
 
   bool operator==(const ChainStatement&) const = default;
 };
@@ -281,9 +298,21 @@ struct FetchedPiece
   bool operator==(const FetchedPiece&) const = default;
 };
 
+/// A change among those asked by, whose version's content the answerer gave up for good (ADR-130), with the later
+/// version of the same object that the answerer holds whole in its place. It proves nothing: the asker takes the change
+/// without content only once it holds the later version whole itself.
+struct GivenUpVersion
+{
+  Crypto::Hash256 change{};
+  Crypto::Hash256 standsFor{}; // another change than this one
+
+  bool operator==(const GivenUpVersion&) const = default;
+};
+
 struct ItemsFetched
 {
   std::vector<FetchedPiece> pieces;
+  std::vector<GivenUpVersion> givenUp; // in ascending order of the changes, each once
 
   bool operator==(const ItemsFetched&) const = default;
 };

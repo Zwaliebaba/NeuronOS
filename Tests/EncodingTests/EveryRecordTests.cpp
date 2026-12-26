@@ -20,6 +20,7 @@
 #include "Encoding/DeviceAddresses.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/Effect.h"
+#include "Encoding/KeyEventShelf.h"
 #include "Encoding/KnownMachines.h"
 #include "Encoding/EpochRecord.h"
 #include "Encoding/HostingDecision.h"
@@ -187,6 +188,8 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_MACHINES_KNOWN, ReadAndWrite<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>},
   Sample{SAMPLE_NO_MACHINE_KNOWN, ReadAndWrite<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>},
   Sample{SAMPLE_DEVICES_WITHHELD, ReadAndWrite<Encoding::ReadWithheldDevices, Encoding::WriteWithheldDevices>},
+  Sample{SAMPLE_EVENTS_ON_THE_SHELF, ReadAndWrite<Encoding::ReadKeyEventShelf, Encoding::WriteKeyEventShelf>},
+  Sample{SAMPLE_MARKS_ON_THE_SHELF, ReadAndWrite<Encoding::ReadKeyEventShelf, Encoding::WriteKeyEventShelf>},
   Sample{SAMPLE_ADDRESSES_OF_DEVICES, ReadAndWrite<Encoding::ReadDeviceAddresses, Encoding::WriteDeviceAddresses>},
   Sample{SAMPLE_NO_ADDRESS_KNOWN, ReadAndWrite<Encoding::ReadDeviceAddresses, Encoding::WriteDeviceAddresses>},
   Sample{SAMPLE_OWNER_ASKS_IDENTITY, ReadAndWrite<Encoding::ReadOwnerRequest, Encoding::WriteOwnerRequest>},
@@ -232,6 +235,7 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_SUBMIT_SWITCH, IDENTITY_REQUEST},
   Sample{SAMPLE_SUBMIT_SWITCH_NOTHING_SHOWN, IDENTITY_REQUEST},
   Sample{SAMPLE_ASK_EVENTS, IDENTITY_REQUEST},
+  Sample{SAMPLE_ASK_EVENTS_WITHOUT_A_KEY, IDENTITY_REQUEST},
   Sample{SAMPLE_EVENT_PREPARED, IDENTITY_RESULT},
   Sample{SAMPLE_EVENT_SUBMITTED, IDENTITY_RESULT},
   Sample{SAMPLE_DEVICE_SUSPENDED, IDENTITY_RESULT},
@@ -255,6 +259,7 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_COMMIT_OF_KEPT_SIGNATURES, STORED},
   Sample{SAMPLE_COMMIT_OF_FORGOTTEN_INTENTS, STORED},
   Sample{SAMPLE_COMMIT_OF_A_DAY_COUNT, STORED},
+  Sample{SAMPLE_COMMIT_OF_VERSION_NOTES, STORED},
   Sample{SAMPLE_OWN_APP, APP},
   Sample{SAMPLE_FOREIGN_APP, APP},
   Sample{SAMPLE_OWN_PUBLICATION, PUBLICATION},

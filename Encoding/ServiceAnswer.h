@@ -52,6 +52,7 @@ inline constexpr std::uint32_t SERVICE_DETAIL_FIRST = 64;
 enum class ServiceDetail : std::uint32_t
 {
   None = 0,
+  NotKept = 68,               // the content is of an old version that this device gave up, as the object allows (ADR-130)
   ShapeDiffers = 69,          // a component is not what the manifest of its app says of it, so its instance did not start (ADR-142)
   NodeKeysRefused = 74,       // it is no storage node for this device: its keys are of yours, or of no accepted algorithm (ADR-131)
   NodeHasOtherUse = 75,       // it is this device's node for the other use already, and one machine for both checks nothing (ADR-131)

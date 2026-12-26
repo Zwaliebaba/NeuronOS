@@ -8,6 +8,7 @@
 #include "Encoding/Keys.h"
 #include "Encoding/SessionCertificate.h"
 #include "Encoding/WorkingKeyCertificate.h"
+#include "Rules/KeyEventLog.h"
 
 #include <utility>
 #include <vector>
@@ -455,6 +456,21 @@ std::optional<Session::PeerName> SessionProofs::OwnerOf(Session::HandshakeRole _
     return std::nullopt;
   }
 
+  // This device is void, and so is the device that dials: an event of a root key took both additions away, and this
+  // broker kept them (ADR-148). It is let in to hand over the switch that brings them back, and for nothing else. It
+  // shows the device key that its addition names and a working key under it, as a device does. That says who it was,
+  // and gives what it sends no weight: a key event counts by its own signatures.
+  if (const std::optional<Crypto::Hash256> switched =
+        _role == Session::HandshakeRole::Answerer ? FindSwitched(*proof, *machineKeys) : std::nullopt)
+  {
+    if (!ShowsKey(*proof, *machineKeys, _sessionKey, certificate) || !certificate || certificate->device != *switched ||
+        !m_self.identity->log.AreAlgorithmsAccepted(certificate->workingKeys))
+    {
+      return std::nullopt;
+    }
+    return Session::PeerName{.kind = Session::PeerKind::Switched, .name = *switched};
+  }
+
   // No log here names them. Then they are a peer's only if this machine was told them, and all they show is that the
   // other end holds them: whether its owner still counts it as a device is not known here, and not asked.
   if (known == m_machines.end() || known->second != proof->machineKeys ||
@@ -496,6 +512,9 @@ bool SessionProofs::StillStands(const Session::PeerName& _peer, std::span<const 
     return IsOfTheLog(*machineKeys) && certificate && certificate->device == _peer.name && IsLifted(_peer.name) &&
            !IsKeyAccepted(*certificate);
   }
+  case Session::PeerKind::Switched:
+    // For as long as this device is void and keeps that addition. Once the switch has brought both back it is a device.
+    return FindSwitched(*proof, *machineKeys) == std::optional(_peer.name);
   case Session::PeerKind::Reader:
     // For as long as the node lets strangers show a permission. Whether this one's permission still counts is asked
     // with every request it makes.
@@ -514,6 +533,27 @@ bool SessionProofs::StillStands(const Session::PeerName& _peer, std::span<const 
     return m_isJoining ? _peer.name == Crypto::Hash256{} && m_approverKeys == *machineKeys : m_isPairingOpen && *machineKeys == _peer.name;
   }
   return false;
+}
+
+std::optional<Crypto::Hash256> SessionProofs::FindSwitched(const Encoding::SessionProof& _proof,
+                                                           const Crypto::Hash256& _machineKeys) const noexcept
+{
+  if (m_self.identity == nullptr || m_self.identity->signer == nullptr)
+  {
+    return std::nullopt;
+  }
+  const KeyLog& log = m_self.identity->log;
+  if (Rules::StandingOf(log.Judged(), m_self.identity->Self()).isYours || log.FindDeviceKeys(_machineKeys) != nullptr)
+  {
+    return std::nullopt; // a device of yours speaks with devices, and keys that the log names are a device's
+  }
+  const Crypto::Hash256* device = log.FindShelvedDeviceOf(_machineKeys);
+  const Encoding::AddDevice* added = device == nullptr ? nullptr : log.FindShelvedDevice(*device);
+  if (added == nullptr || added->signingKeys != _proof.machineKeys || *device == m_self.identity->Self())
+  {
+    return std::nullopt;
+  }
+  return *device;
 }
 
 bool SessionProofs::IsLifted(const Crypto::Hash256& _device) const noexcept

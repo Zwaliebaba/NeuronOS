@@ -93,7 +93,7 @@ struct Bench
   {
     const auto asked = Asked(_device);
     Assert::AreEqual(std::size_t{1}, asked.size(), L"it was to be asked for one item");
-    fetching.TakeAnswer(DEVICES.at(_device), {.pieces = {PieceOf(asked.front(), _of, _count)}});
+    fetching.TakeAnswer(DEVICES.at(_device), {.pieces = {PieceOf(asked.front(), _of, _count)}, .givenUp = {}});
   }
 
   void GiveNothing(std::size_t _device)
@@ -195,13 +195,13 @@ public:
     bench.Want(name);
     auto piece = Bench::PieceOf(bench.Asked(0).front(), chunk, 100);
     piece.offsetBytes = 5;
-    bench.fetching.TakeAnswer(DEVICES[0], {.pieces = {piece}});
+    bench.fetching.TakeAnswer(DEVICES[0], {.pieces = {piece}, .givenUp = {}});
     Assert::IsTrue(bench.Asked(0).empty());
 
     // And whoever answers something it was not asked has nothing for now.
     piece = Bench::PieceOf(bench.Asked(1).front(), chunk, 100);
     piece.name = Hash256{0x77};
-    bench.fetching.TakeAnswer(DEVICES[1], {.pieces = {piece}});
+    bench.fetching.TakeAnswer(DEVICES[1], {.pieces = {piece}, .givenUp = {}});
     Assert::IsFalse(bench.MayCome(name));
   }
 
@@ -213,13 +213,13 @@ public:
     bench.Want(name);
     auto piece = Bench::PieceOf(bench.Asked(0).front(), chunk, 100);
     piece.itemBytes = static_cast<std::uint32_t>(ObjectStoreCore::CeilingOf(Sync::NeededKind::Chunk) + 1);
-    bench.fetching.TakeAnswer(DEVICES[0], {.pieces = {piece}});
+    bench.fetching.TakeAnswer(DEVICES[0], {.pieces = {piece}, .givenUp = {}});
     Assert::IsTrue(bench.Asked(0).empty());
 
     bench.Give(1, chunk, 100);
     piece = Bench::PieceOf(bench.Asked(1).front(), chunk, 100);
     ++piece.itemBytes;
-    bench.fetching.TakeAnswer(DEVICES[1], {.pieces = {piece}});
+    bench.fetching.TakeAnswer(DEVICES[1], {.pieces = {piece}, .givenUp = {}});
     Assert::IsFalse(bench.MayCome(name));
   }
 
@@ -254,7 +254,7 @@ public:
       const auto asked = bench.Asked(0);
       const auto wanted = std::ranges::find(asked, ChunkName(chunk), &Sync::WantedPiece::name);
       Assert::IsTrue(wanted != asked.end());
-      bench.fetching.TakeAnswer(DEVICES[0], {.pieces = {Bench::PieceOf(*wanted, chunk, 10)}});
+      bench.fetching.TakeAnswer(DEVICES[0], {.pieces = {Bench::PieceOf(*wanted, chunk, 10)}, .givenUp = {}});
       begunBytes += chunk.size();
     }
     bench.fetching.NoteNotReached(DEVICES[0]);

@@ -72,7 +72,7 @@ class StoreSync
 {
 public:
   /// The storage outlives this.
-  explicit StoreSync(ObjectStorage& _storage) noexcept;
+  explicit StoreSync(ObjectStorage& _storage, const HistoryRule& _history = {}) noexcept;
   ~StoreSync();
 
   StoreSync(const StoreSync&) = delete;
@@ -130,6 +130,8 @@ private:
     /// whole: never two of them put together. What it covers is worked out when it is asked for, since a place may
     /// be one this store comes to hold only later.
     std::map<Crypto::Hash256, std::vector<Sync::StatedPlace>> stated;
+    /// For each chain among those, the numbers inside which the peer vouches for no content (ADR-130).
+    std::map<Crypto::Hash256, std::vector<Sync::NumberSpan>> withoutContent;
     /// What this device and the peer shared when it stated that, by the broker's word. The statement counts those
     /// objects and no others, so it is read by them.
     SharedObjects shared;
@@ -188,6 +190,7 @@ private:
   [[nodiscard]] std::size_t RoundCount() const noexcept;
 
   ObjectStorage& m_storage;
+  HistoryRule m_history;
   RecordPlaces m_places;
   std::map<Crypto::Hash256, Peer> m_peers;
   ItemFetching m_fetching;

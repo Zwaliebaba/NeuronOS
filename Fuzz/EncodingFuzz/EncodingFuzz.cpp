@@ -35,6 +35,7 @@
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
+#include "Encoding/KeyEventShelf.h"
 #include "Encoding/KnownMachines.h"
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
@@ -196,7 +197,7 @@ void CheckSecurityKeySignature(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 87> CHECKS{
+constexpr std::array<Check, 88> CHECKS{
   CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
   CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
   CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
@@ -243,6 +244,7 @@ constexpr std::array<Check, 87> CHECKS{
   CheckRecord<Encoding::ReadMachineKeys, Encoding::WriteMachineKeys>,
   CheckRecord<Encoding::ReadKnownMachines, Encoding::WriteKnownMachines>,
   CheckRecord<Encoding::ReadWithheldDevices, Encoding::WriteWithheldDevices>,
+  CheckRecord<Encoding::ReadKeyEventShelf, Encoding::WriteKeyEventShelf>,
   CheckRecord<Encoding::ReadDeviceAddresses, Encoding::WriteDeviceAddresses>,
   CheckRecord<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>,
   CheckRecord<Encoding::ReadPairingResult, Encoding::WritePairingResult>,

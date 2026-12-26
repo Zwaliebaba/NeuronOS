@@ -94,6 +94,19 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                   _archive.Require(previous < _place.link, EncodingFault::NotInOrder);
                   previous = _place.link;
                 });
+  std::uint64_t past = 0; // the last number of the span before
+  bool isFirstSpan = true;
+  _archive.List(_chain.withoutContent, 0, CONTENT_SPANS_MAX,
+                [&_archive, &past, &isFirstSpan](auto& _span)
+                {
+                  _archive.U64(_span.first);
+                  _archive.U64(_span.last);
+                  _archive.Require(_span.first != 0 && _span.first <= _span.last, EncodingFault::BadLink);
+                  // Two that touch are one.
+                  _archive.Require(isFirstSpan || (_span.first > past && _span.first - past > 1), EncodingFault::NotInOrder);
+                  past = _span.last;
+                  isFirstSpan = false;
+                });
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CompareChains>& _compare) noexcept
@@ -192,6 +205,18 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ItemsFetched>& _fetched) noexcept
 {
   _archive.List(_fetched.pieces, 0, WANTED_PIECES_MAX, [&_archive](auto& _piece) { Describe(_archive, _piece); });
+  Crypto::Hash256 previous{};
+  bool isFirst = true;
+  _archive.List(_fetched.givenUp, 0, WANTED_PIECES_MAX,
+                [&_archive, &previous, &isFirst](auto& _version)
+                {
+                  DescribeName(_archive, _version.change);
+                  DescribeName(_archive, _version.standsFor);
+                  _archive.Require(_version.change != _version.standsFor, EncodingFault::Contradiction);
+                  _archive.Require(isFirst || previous < _version.change, EncodingFault::NotInOrder);
+                  previous = _version.change;
+                  isFirst = false;
+                });
 }
 
 namespace
