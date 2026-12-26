@@ -1,6 +1,7 @@
 // Tools/FixtureCore/OwnerBox.cpp
 #include "pch.h"
 #include "Tools/FixtureCore/OwnerBox.h"
+#include "Crypto/HashBasedSigningKey.h"
 #include "Crypto/HashKind.h"
 #include "Crypto/SigningKey.h"
 #include "Encoding/Keys.h"
@@ -58,7 +59,18 @@ void Look(std::span<const std::uint8_t> _record, OwnerBoxes& _boxes) noexcept
 
 [[nodiscard]] std::string_view PurposeOf(FixtureRootKey _key) noexcept
 {
-  return _key == FixtureRootKey::One ? "root key one" : _key == FixtureRootKey::Two ? "root key two" : "root key three";
+  switch (_key)
+  {
+  case FixtureRootKey::One:
+    return "root key one";
+  case FixtureRootKey::Two:
+    return "root key two";
+  case FixtureRootKey::Three:
+    return "root key three";
+  case FixtureRootKey::Four:
+    break;
+  }
+  return "root key four";
 }
 
 [[nodiscard]] Encoding::KeyGroup GroupOf(const Crypto::SigningKey& _key) noexcept
@@ -67,6 +79,31 @@ void Look(std::span<const std::uint8_t> _record, OwnerBoxes& _boxes) noexcept
   Encoding::KeyGroup group;
   group.keys.push_back({.algorithm = ED25519, .bytes = {view.bytes.begin(), view.bytes.end()}});
   return group;
+}
+
+/// One group's signature over a subject, by a software key.
+[[nodiscard]] std::optional<Encoding::GroupSignature> SignatureOf(const Crypto::SigningKey& _key, const Crypto::Hash256& _subject) noexcept
+{
+  const auto name = Encoding::NameOf(GroupOf(_key));
+  std::vector<std::uint8_t> signature(_key.SignatureBytes());
+  if (!name || !_key.Sign(_subject, signature))
+  {
+    return std::nullopt;
+  }
+  return Encoding::GroupSignature{.keyGroup = *name, .signatures = {{.algorithm = ED25519, .bytes = std::move(signature)}}};
+}
+
+/// A record of the signatures of several groups over one subject, in the order of the groups' names.
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, FixtureFault> Together(const Crypto::Hash256& _subject,
+                                                                              std::vector<Encoding::GroupSignature> _groups) noexcept
+{
+  std::ranges::sort(_groups, {}, &Encoding::GroupSignature::keyGroup);
+  auto record = Encoding::WriteSignatureRecord({.subject = _subject, .groups = std::move(_groups)});
+  if (!record)
+  {
+    return std::unexpected(FixtureFault::NotEncoded);
+  }
+  return std::move(*record);
 }
 
 } // namespace
@@ -269,6 +306,64 @@ std::expected<Encoding::SignedRecord, FixtureFault> SignWithRootKey(FixtureSeed 
     return std::unexpected(signatures.error());
   }
   return Encoding::SignedRecord{.record = {_event.begin(), _event.end()}, .signatures = std::move(*signatures)};
+}
+
+Encoding::KeyGroup FallbackKeyGroup() noexcept
+{
+  Encoding::KeyGroup group;
+  group.keys.push_back({.algorithm = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::SlhDsaSha2Small128),
+                        .bytes = {FIXTURE_FALLBACK_PUBLIC_KEY.begin(), FIXTURE_FALLBACK_PUBLIC_KEY.end()}});
+  return group;
+}
+
+std::expected<Encoding::SwitchWish, FixtureFault> SwitchWishFor(FixtureSeed _seed, std::vector<Crypto::Hash256> _notYours) noexcept
+{
+  const Crypto::SigningKey three(FixtureSecret(_seed, PurposeOf(FixtureRootKey::Three)));
+  const Crypto::SigningKey four(FixtureSecret(_seed, PurposeOf(FixtureRootKey::Four)));
+  Encoding::SwitchWish wish{.fallbackKey = FallbackKeyGroup(),
+                            .rootKeys = {GroupOf(three), GroupOf(four)},
+                            .nextFallbackCommitment = FixtureSecret(_seed, "next fallback key, which nobody has"),
+                            .notYours = std::move(_notYours)};
+  const auto first = Encoding::NameOf(wish.rootKeys[0]);
+  const auto second = Encoding::NameOf(wish.rootKeys[1]);
+  if (!first || !second)
+  {
+    return std::unexpected(FixtureFault::NotEncoded);
+  }
+  if (*second < *first)
+  {
+    std::swap(wish.rootKeys[0], wish.rootKeys[1]);
+  }
+  std::ranges::sort(wish.notYours);
+  return wish;
+}
+
+std::expected<Encoding::AskSubmitSwitch, FixtureFault> SignSwitch(FixtureSeed _seed, FixtureRootKey _key,
+                                                                  std::span<const std::uint8_t> _event) noexcept
+{
+  static_assert(FIXTURE_FALLBACK_SECRET_BYTES == Crypto::HASH_BASED_SECRET_BYTES);
+  const Crypto::Hash256 subject = Crypto::HashOf(Crypto::HashKind::KeyEvent, _event);
+  const Crypto::HashBasedSigningKey fallback(FIXTURE_FALLBACK_SECRET);
+  const auto fallbackName = Encoding::NameOf(FallbackKeyGroup());
+  std::vector<std::uint8_t> fallbackSignature(fallback.SignatureBytes());
+  const auto root = SignatureOf(Crypto::SigningKey(FixtureSecret(_seed, PurposeOf(_key))), subject);
+  const auto three = SignatureOf(Crypto::SigningKey(FixtureSecret(_seed, PurposeOf(FixtureRootKey::Three))), subject);
+  const auto four = SignatureOf(Crypto::SigningKey(FixtureSecret(_seed, PurposeOf(FixtureRootKey::Four))), subject);
+  if (!fallbackName || !root || !three || !four || !fallback.Sign(subject, fallbackSignature))
+  {
+    return std::unexpected(FixtureFault::NotEncoded);
+  }
+  auto signatures = Together(
+    subject, {*root,
+              {.keyGroup = *fallbackName,
+               .signatures = {{.algorithm = static_cast<std::uint32_t>(fallback.Algorithm()), .bytes = std::move(fallbackSignature)}}}});
+  auto shown = Together(subject, {*three, *four});
+  if (!signatures || !shown)
+  {
+    return std::unexpected(FixtureFault::NotEncoded);
+  }
+  return Encoding::AskSubmitSwitch{.event = {.record = {_event.begin(), _event.end()}, .signatures = std::move(*signatures)},
+                                   .shown = std::move(*shown)};
 }
 
 } // namespace Neuron::FixtureCore
