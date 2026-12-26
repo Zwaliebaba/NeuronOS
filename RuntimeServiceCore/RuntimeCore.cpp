@@ -2057,7 +2057,7 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
       if (!isRead)
       {
         _serving.reading.reset();
-        AnswerCallOut(_serving, PCode::Outcome::NotAvailableOffline, 0);
+        AnswerCallOut(_serving, PCode::Outcome::NotAvailableOffline, _what == What::ReadEpoch ? 0 : NotKeptDetailOf(_record));
         return;
       }
       ContinueBase(_serving);
