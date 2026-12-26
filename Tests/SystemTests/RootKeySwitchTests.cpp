@@ -14,6 +14,7 @@
 #include "Tools/FixtureCore/OwnerBox.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -241,6 +242,120 @@ public:
     Assert::AreEqual(std::size_t{2}, atEdge.devices.size());
     Assert::IsTrue(owner.pair.Lines(Side::Edge, "no longer a device of yours").empty());
     Assert::IsTrue(owner.pair.Lines(Side::Center, "no longer a device of yours").empty());
+  }
+
+  TEST_METHOD(ThreeReplacementsOfOneRootKeyLeaveBothMachinesOnTheSameRootKeys)
+  {
+    Owner owner(7);
+    owner.pair.LaunchBoth();
+    owner.pair.RequireSaid(Side::Edge, CALLER_IS_DONE, CALLER_NANOSECONDS_MAX);
+    owner.Reconcile("the two did not reconcile before anything was asked");
+
+    // The first root key replaces the second three times. The center writes the first as any device would. The other
+    // two are the same event with another new key, and the third also says that it had seen the first.
+    const FixtureCore::FixtureRootKey one = FixtureCore::FixtureRootKey::One;
+    const Crypto::Hash256 rootKey = FixtureCore::RootKeyName(FIXTURE_SEED, one).value_or(Crypto::Hash256{});
+    const Crypto::Hash256 replaced = FixtureCore::RootKeyName(FIXTURE_SEED, FixtureCore::FixtureRootKey::Two).value_or(Crypto::Hash256{});
+    const auto keyNumbered = [](std::uint8_t _number)
+    {
+      Bytes key(32, 0x66);
+      key[0] = _number;
+      return Encoding::KeyGroup{
+        .keys = {{.algorithm = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519), .bytes = std::move(key)}}};
+    };
+    owner.StopAt(Side::Center);
+    const auto prepared = owner.Done<Encoding::EventPrepared>(
+      owner
+        .Ask(Side::Center, {Encoding::AskPrepare{.rootKey = rootKey,
+                                                 .wish = Encoding::ReplaceRootKey{.removedKey = replaced, .addedKey = keyNumbered(0)}}})
+        .front());
+    const auto nameOf = [](const Bytes& _event) { return Crypto::HashOf(Crypto::HashKind::KeyEvent, _event); };
+    const auto remade = [&](std::uint8_t _number, const Crypto::Hash256* _names)
+    {
+      Encoding::KeyEvent event = Encoding::ReadKeyEvent(prepared.event).value_or(Encoding::KeyEvent{});
+      std::get<Encoding::ReplaceRootKey>(event.body).addedKey = keyNumbered(_number);
+      if (_names != nullptr)
+      {
+        event.hadSeen.push_back(*_names);
+        std::ranges::sort(event.hadSeen);
+      }
+      return Encoding::WriteKeyEvent(event).value_or(Bytes{});
+    };
+    // Real hashes: a second below the first, and a third below the second.
+    const Bytes first = prepared.event;
+    const Crypto::Hash256 firstName = nameOf(first);
+    Bytes second;
+    Bytes third;
+    for (std::uint8_t number = 1; number != 0 && third.empty(); ++number)
+    {
+      Bytes made = remade(number, second.empty() ? nullptr : &firstName);
+      if (second.empty() && nameOf(made) < firstName)
+      {
+        second = std::move(made);
+      }
+      else if (!second.empty() && nameOf(made) < nameOf(second))
+      {
+        third = std::move(made);
+      }
+    }
+    Assert::IsFalse(second.empty() || third.empty());
+    const auto submit = [&](const Bytes& _event, bool _counts)
+    {
+      const auto signedEvent = FixtureCore::SignWithRootKey(FIXTURE_SEED, one, _event);
+      Assert::IsTrue(signedEvent.has_value());
+      owner.StopAt(Side::Center);
+      const auto submitted = owner.Done<Encoding::EventSubmitted>(owner.Ask(Side::Center, {Encoding::AskSubmit{*signedEvent}}).front());
+      Assert::IsTrue(submitted.verdict == Encoding::RecordVerdict::Taken && submitted.counts == _counts);
+    };
+    const auto rootKeysAt = [&](Side _side)
+    {
+      owner.StopAt(_side);
+      const auto known = owner.Done<Encoding::DevicesKnown>(owner.Ask(_side, {Encoding::AskDevices{}}).front());
+      Assert::IsFalse(known.isContested);
+      return known.rootKeys;
+    };
+
+    const auto keyOf = [](const Bytes& _event)
+    {
+      return Encoding::NameOf(
+               std::get<Encoding::ReplaceRootKey>(Encoding::ReadKeyEvent(_event).value_or(Encoding::KeyEvent{}).body).addedKey)
+        .value_or(Crypto::Hash256{});
+    };
+    const auto requireBothAt = [&](const Bytes& _event)
+    {
+      for (const Bytes* other : std::array<const Bytes*, 3>{&first, &second, &third})
+      {
+        const bool isRootKey = other == &_event;
+        Assert::IsTrue(std::ranges::contains(rootKeysAt(Side::Center), keyOf(*other)) == isRootKey);
+        Assert::IsTrue(std::ranges::contains(rootKeysAt(Side::Edge), keyOf(*other)) == isRootKey);
+      }
+    };
+
+    // Both machines hear of the first. Then the edge is off while the center hears of the second, which has the lower
+    // hash and takes the first's place, and of the third, which has the lowest. As the rules were, the center had dropped
+    // the first by then, the third counted there although it names the first, and the edge, which held the first, never
+    // took the third: when the edge came back both ended on the first, and handing the old events in again turned both
+    // round. Now the center holds all three, and so does the edge once it is back (ADR-151).
+    submit(first, true);
+    if (!owner.pair.Simulation().RunUntil([&] { return owner.HoldsEvent(Side::Edge, first); }, ANSWER_NANOSECONDS_MAX))
+    {
+      owner.pair.Fail("the first replacement did not reach the other installation");
+    }
+    owner.StopAt(Side::Edge);
+    submit(second, true);
+    submit(third, true);
+    owner.pair.Launch(Side::Edge);
+    owner.pair.Simulation().RunFor(5 * 60 * SECOND);
+    requireBothAt(third);
+    Assert::IsTrue(owner.HoldsEvent(Side::Edge, second) && owner.HoldsEvent(Side::Edge, third));
+
+    // Whoever has the three events hands them in again. They are held already, and nothing changes.
+    for (const Bytes* event : std::array<const Bytes*, 3>{&second, &third, &first})
+    {
+      submit(*event, event == &third);
+      owner.pair.Simulation().RunFor(60 * SECOND);
+      requireBothAt(third);
+    }
   }
 };
 

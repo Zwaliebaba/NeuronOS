@@ -990,8 +990,11 @@ public:
     Assert::IsTrue(seat.Knows(usurped.added));
     Take(seat, usurped.rival);
     Assert::IsFalse(seat.Knows(usurped.added), L"the rival did not void the owner's replacement: the test is wrong");
-    Assert::IsFalse(seat.StoreHolds(usurped.replacement));
-    Assert::AreEqual(std::size_t{1}, ShelvedCount(seat, 1), L"the owner's replacement is not kept");
+    // The owner's replacement lost to another replacement, and such a one stays in the log (ADR-151). What its key
+    // signed is left out, and kept.
+    Assert::IsTrue(seat.StoreHolds(usurped.replacement), L"the owner's replacement was dropped");
+    Assert::AreEqual(std::size_t{0}, ShelvedCount(seat, 1), L"the owner's replacement is on the shelf as well");
+    Assert::IsFalse(seat.StoreHolds(usurped.added), L"what the owner's new root key signed is still in the log");
     Assert::IsTrue(seat.Store().brokerValues.contains(Encoding::KeptShelfName(usurped.newKey.Name())),
                    L"what the owner's new root key signed is not kept");
   }
@@ -999,8 +1002,9 @@ public:
   TEST_METHOD(ReviewTheRootKeysOfASwitchAreAskedOfThePastWithWhatWasKept)
   {
     // No broker: every household of these tests has fixture keys, which may name any key. The owner's replacement is
-    // taken away by the rival and kept. In the past without the rival it counts again, so the key it named stood
-    // there and the rival's did not. The log alone, which no longer holds the replacement, says otherwise.
+    // made void by the rival. In the past without the rival it counts again, so the key it named stood there and the
+    // rival's did not. Since ADR-151 the replacement stays in the log, so the log alone says the same; before, it was
+    // kept on the shelf and only the past with what was kept said so.
     Usurped usurped;
     Household house;
     Usurp(usurped)(house);
@@ -1011,7 +1015,7 @@ public:
     const Hash256 rival = NameOfEvent(usurped.rival.record);
     const Hash256 rivalsKey =
       *Encoding::NameOf(std::get<Encoding::ReplaceRootKey>(Encoding::ReadKeyEvent(usurped.rival.record)->body).addedKey);
-    Assert::IsTrue(log.IsShelved(usurped.replacement), L"the owner's replacement is not kept: the test is wrong");
+    Assert::IsFalse(log.IsShelved(usurped.replacement), L"the owner's replacement is on the shelf: the test is wrong");
     const auto has = [](const std::vector<Hash256>& _keys, const Hash256& _key) { return std::ranges::binary_search(_keys, _key); };
 
     const BrokerCore::KeyLog::PastRootKeys now = log.RootKeysOfPast({}, {}, {});
@@ -1019,7 +1023,7 @@ public:
 
     const std::vector<Hash256> notYours{rival};
     const Rules::JudgedLog alone = log.JudgedWithout(notYours);
-    Assert::IsFalse(std::ranges::contains(alone.rootKeys, usurped.newKey.Name()), L"the log alone has the key: the test is wrong");
+    Assert::IsTrue(std::ranges::contains(alone.rootKeys, usurped.newKey.Name()), L"the log alone no longer has the key");
     const BrokerCore::KeyLog::PastRootKeys past = log.RootKeysOfPast(notYours, {}, {});
     Assert::IsTrue(has(past.stood, usurped.newKey.Name()), L"a key that a kept replacement named did not stand in the past");
     Assert::IsTrue(has(past.stood, house.rootKeys[1].Name()));

@@ -117,6 +117,21 @@ const std::array ROOT_MENU{
   MenuItem{"key 1 lowers the time floor", [](const Crypto::Hash256& _id) { return MakeLowerTimeFloor(_id, FIRST_KEY, 50); }},
 };
 
+// The replacements of a root key, and what the keys they bring in sign.
+constexpr std::size_t REPLACEMENT_DEPTH = 3;
+const std::array REPLACEMENT_MENU{
+  MenuItem{"key 1 replaces key 2 by key 3",
+           [](const Crypto::Hash256& _id) { return MakeReplaceRootKey(_id, FIRST_KEY, SECOND_KEY, THIRD_KEY); }},
+  MenuItem{"key 1 replaces key 2 by key 5",
+           [](const Crypto::Hash256& _id) { return MakeReplaceRootKey(_id, FIRST_KEY, SECOND_KEY, FIFTH_KEY); }},
+  MenuItem{"key 2 replaces key 1 by key 4",
+           [](const Crypto::Hash256& _id) { return MakeReplaceRootKey(_id, SECOND_KEY, FIRST_KEY, FOURTH_KEY); }},
+  MenuItem{"key 3 replaces key 1 by key 4",
+           [](const Crypto::Hash256& _id) { return MakeReplaceRootKey(_id, THIRD_KEY, FIRST_KEY, FOURTH_KEY); }},
+  MenuItem{"key 3 adds a device", [](const Crypto::Hash256& _id) { return MakeAddDevice(_id, THIRD_KEY, Rules::DeviceRole::Node, false); }},
+  MenuItem{"key 5 adds a device", [](const Crypto::Hash256& _id) { return MakeAddDevice(_id, FIFTH_KEY, Rules::DeviceRole::Home, true); }},
+};
+
 [[nodiscard]] bool RestsOnRootAuthority(KeyEventKind _kind) noexcept
 {
   return _kind != KeyEventKind::Inception && _kind != KeyEventKind::Suspend;
@@ -137,6 +152,9 @@ struct Explorer
 {
   std::span<const MenuItem> menu;
   std::size_t depth = 0;
+  // Up to how many added events the holders are checked.
+  std::size_t holdersDepth = 0;
+  bool isLaterHashLower = false;
 
   World world = Household();
   // For each added event: the added events it names, and itself, as bits.
@@ -151,9 +169,12 @@ struct Explorer
   const std::vector<Rules::ChainItem> nodeChain = ChainOf(NODE_TAG, 4);
   const std::vector<Crypto::Hash256> household = HouseholdFrontier();
 
-  [[nodiscard]] static Crypto::Hash256 AddedId(std::size_t _slot) noexcept
+  // An event can only name earlier ones. Counting upwards, no event has a lower hash than one it names; real hashes do
+  // that half the time, and the rules go by the lower hash in places. So every menu is run both ways (ADR-151).
+  [[nodiscard]] Crypto::Hash256 AddedId(std::size_t _slot) const noexcept
   {
-    return Id(100 + static_cast<std::uint32_t>(_slot));
+    const auto slot = static_cast<std::uint32_t>(_slot);
+    return Id(isLaterHashLower ? 200 - slot : 100 + slot);
   }
 
   [[nodiscard]] std::size_t AddedCount() const noexcept
@@ -990,7 +1011,7 @@ struct Explorer
           CheckArrival(judged);
           CheckStructure(judged);
           CheckLastEvent(_parent, judged);
-          if (slot < HOLDERS_DEPTH)
+          if (slot < holdersDepth)
           {
             CheckHolders(judged);
           }
@@ -1013,19 +1034,25 @@ struct Explorer
   }
 };
 
-void Run(std::span<const MenuItem> _menu)
+void Run(std::span<const MenuItem> _menu, std::size_t _depth, std::size_t _holdersDepth)
 {
-  Explorer explorer;
-  explorer.menu = _menu;
-  explorer.depth = LOG_HARNESS_DEPTH;
-  explorer.world.restsOnEveryMaker = RESTS_ON_EVERY_MAKER;
-  explorer.Explore(explorer.world.Judge());
-  const std::string summary = std::to_string(explorer.logCount) + " logs judged at depth " + std::to_string(LOG_HARNESS_DEPTH);
-  Logger::WriteMessage(summary.c_str());
-  if (!explorer.failure.empty())
+  for (const bool isLaterHashLower : {false, true})
   {
-    Logger::WriteMessage(explorer.failure.c_str());
-    Assert::Fail(L"The rules broke an invariant: the ordering is in the test's output.");
+    Explorer explorer;
+    explorer.menu = _menu;
+    explorer.depth = _depth;
+    explorer.holdersDepth = _holdersDepth;
+    explorer.isLaterHashLower = isLaterHashLower;
+    explorer.world.restsOnEveryMaker = RESTS_ON_EVERY_MAKER;
+    explorer.Explore(explorer.world.Judge());
+    const std::string summary = std::to_string(explorer.logCount) + " logs judged at depth " + std::to_string(_depth) +
+                                (isLaterHashLower ? ", a later event having the lower hash" : ", a later event having the higher hash");
+    Logger::WriteMessage(summary.c_str());
+    if (!explorer.failure.empty())
+    {
+      Logger::WriteMessage(explorer.failure.c_str());
+      Assert::Fail(L"The rules broke an invariant: the ordering is in the test's output.");
+    }
   }
 }
 
@@ -1036,12 +1063,19 @@ TEST_CLASS(LogHarnessTests)
 public:
   TEST_METHOD(EveryOrderingOfDeviceEvents)
   {
-    Run(DEVICE_MENU);
+    Run(DEVICE_MENU, LOG_HARNESS_DEPTH, HOLDERS_DEPTH);
   }
 
   TEST_METHOD(EveryOrderingOfRootKeyEvents)
   {
-    Run(ROOT_MENU);
+    Run(ROOT_MENU, LOG_HARNESS_DEPTH, HOLDERS_DEPTH);
+  }
+
+  TEST_METHOD(EveryOrderingOfReplacementsWithHoldersToTheEnd)
+  {
+    // The holders cost too much to be checked at the last event of the two menus above, and three replacements are what
+    // it takes for each to be void beside the next (ADR-151). This menu is small enough to check them at every depth.
+    Run(REPLACEMENT_MENU, REPLACEMENT_DEPTH, REPLACEMENT_DEPTH);
   }
 };
 
