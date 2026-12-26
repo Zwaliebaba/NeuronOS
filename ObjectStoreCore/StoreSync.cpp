@@ -80,7 +80,8 @@ StoreSync::StoreSync(ObjectStorage& _storage, const HistoryRule& _history) noexc
   : m_storage(_storage),
     m_history(_history),
     m_fetching(_storage),
-    m_keeping(_storage, m_fetching)
+    m_keeping(_storage, m_fetching),
+    m_aging(_storage, m_keeping, _history)
 {
 }
 
@@ -440,7 +441,36 @@ void StoreSync::Advance(std::uint64_t _nowNanoseconds, Ipc::Connection& _broker,
     m_noticeReceipt = m_storage.Receipt();
   }
   AskForItems(_nowNanoseconds, _broker);
+  AskOfVersions(_nowNanoseconds, _broker);
   GiveNotices(_nowNanoseconds, _runtime);
+}
+
+VersionAging& StoreSync::Aging() noexcept
+{
+  return m_aging;
+}
+
+void StoreSync::AskOfVersions(std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept
+{
+  m_aging.Advance(_nowNanoseconds);
+  if (m_agingCall || m_isBrokerGone)
+  {
+    return;
+  }
+  const auto question = m_aging.NextQuestion();
+  if (!question)
+  {
+    return;
+  }
+  auto record = Encoding::WriteStoreToBroker(Encoding::StoreToBroker{*question});
+  const auto call = record ? _broker.Call(std::move(*record), TAKEN_ANSWER_BYTES_MAX, _nowNanoseconds + SYNC_CALL_NANOSECONDS)
+                           : std::unexpected(Ipc::CallFault::Full);
+  if (!call)
+  {
+    m_aging.TakeAnswer(nullptr, _nowNanoseconds); // asked again after a later look
+    return;
+  }
+  m_agingCall = *call;
 }
 
 // ── What is kept here ──
@@ -739,6 +769,17 @@ void StoreSync::OnBrokerEvent(const Ipc::CallEvent& _event, std::uint64_t _nowNa
     return;
   }
   const Ipc::OutgoingCallId call = arrived != nullptr ? arrived->call : ended->call;
+  if (m_agingCall == call)
+  {
+    m_agingCall.reset();
+    auto answer =
+      arrived != nullptr ? Encoding::ReadStoreToBrokerAnswer(arrived->record) : std::unexpected(Encoding::EncodingFault::Truncated);
+    const auto* judged = answer && answer->outcome == PCode::Outcome::Done && answer->results
+                           ? std::get_if<Encoding::VersionsJudged>(&*answer->results)
+                           : nullptr;
+    m_aging.TakeAnswer(judged, _nowNanoseconds);
+    return;
+  }
   if (const auto fetcher = std::ranges::find_if(m_peers, [call](const auto& _peer) noexcept { return _peer.second.fetchCall == call; });
       fetcher != m_peers.end())
   {
@@ -978,7 +1019,7 @@ void StoreSync::GiveNotices(std::uint64_t _nowNanoseconds, Ipc::Connection& _run
 
 std::uint64_t StoreSync::NextWakeNanoseconds() const noexcept
 {
-  std::uint64_t wake = m_keeping.NextLookNanoseconds();
+  std::uint64_t wake = std::min(m_keeping.NextLookNanoseconds(), m_aging.NextLookNanoseconds());
   if (m_isBrokerGone)
   {
     return wake;
