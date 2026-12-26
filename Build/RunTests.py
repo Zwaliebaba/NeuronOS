@@ -183,19 +183,20 @@ def judge(outcome):
 
 
 def choose_suites(directory, only, without):
-  """The DLLs to run; raises RuntimeError when there are none or a named one was not built."""
-  suites = {path.stem: path for path in sorted(directory.glob("*Tests.dll"))}
-  if not suites:
-    raise RuntimeError(f"no test suite in {directory}. No suite is not a suite that passed.")
+  """The DLLs to run; raises RuntimeError when one of them was not built or a name is of no suite."""
+  projects = {path.stem for path in (ROOT / "Tests").glob("*Tests/*Tests.vcxproj")}
   # A renamed suite must not move from one CI job to another, or out of both, unseen.
-  known = {entry.partition("::")[0] for entry in ALONE} | set(LONGEST)
-  gone = sorted((set(only or []) | set(without or []) | known) - set(suites))
-  if gone and not (set(gone) <= known and only):
-    raise RuntimeError(f"not built in {directory}: {', '.join(gone)}")
-  chosen = {name: path for name, path in suites.items() if (not only or name in only) and name not in (without or [])}
+  named = set(only or []) | set(without or []) | {entry.partition("::")[0] for entry in ALONE} | set(LONGEST)
+  if named - projects:
+    raise RuntimeError(f"no such suite in Tests/: {', '.join(sorted(named - projects))}")
+  chosen = sorted((set(only) if only else projects) - set(without or []))
   if not chosen:
     raise RuntimeError("no suite is left to run")
-  return chosen
+  suites = {name: directory / f"{name}.dll" for name in chosen}
+  missing = [name for name, dll in suites.items() if not dll.is_file()]
+  if missing:
+    raise RuntimeError(f"not built in {directory}: {', '.join(missing)}. No suite is not a suite that passed.")
+  return suites
 
 
 def main():

@@ -1,0 +1,137 @@
+name: Trial
+on:
+  push:
+    branches: [claude/project-thread-18b6p7]
+concurrency:
+  group: trial
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  SERVICE_SUITES: BrokerCoreTests RuntimeServiceCoreTests
+jobs:
+  windows:
+    name: Tests (${{ matrix.part }})
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 60
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: services
+            choice: --only
+          - part: rest
+            choice: --except
+
+    env:
+      CONFIGURATION: Debug
+      PLATFORM: x64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+
+      # MSBuild resolves the toolset itself. The scripts below that start other tools may read it from here.
+      - name: Import the MSVC environment
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $install = & $vswhere -latest -products * -property installationPath
+          if (-not $install) { throw "vswhere found no Visual Studio installation." }
+          $devcmd = Join-Path $install 'Common7\Tools\VsDevCmd.bat'
+          cmd /c "`"$devcmd`" -arch=amd64 -host_arch=amd64 -no_logo && set" | ForEach-Object {
+            if ($_ -match '^(INCLUDE|LIB|LIBPATH|VCINSTALLDIR|VCToolsInstallDir|VCToolsVersion|VSINSTALLDIR)=(.*)$') {
+              "$($Matches[1])=$($Matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+          }
+          "VSWHERE_INSTALL=$install" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      # AGENTS.md §3 asks for toolset v145 and MSVC Build Tools 14.52 or later, which is where
+      # /std:c++23 stopped being a preview switch. If the image is older than that, this is where
+      # it shows -- before a build error that would look like a defect in the code.
+      - name: Record the toolchain
+        shell: pwsh
+        run: |
+          Write-Output "runner image : $env:ImageOS / $env:ImageVersion"
+          Write-Output "visual studio: $env:VSWHERE_INSTALL"
+          Write-Output "msvc tools   : $env:VCToolsVersion"
+          msbuild -version -nologo
+          Write-Output "--- python ---"
+          python --version
+
+      # First, because it is seconds and it catches the class of mistake that would otherwise
+      # surface as a confusing build failure: a file missing from a project, a header in a
+      # directory clang-tidy will never see, an include that reaches across a layer, or Debug and
+      # Release drifting apart.
+      - name: Check the build shape and the project registries
+        if: matrix.part == 'rest'
+        shell: pwsh
+        run: python Build\CheckProjectFiles.py
+
+      # /warnaserror covers MSBuild's own warnings; /WX for the compiler is set in the projects.
+      - name: Build
+        id: build
+        shell: pwsh
+        run: |
+          python Build\MakeFilter.py ${{ matrix.choice }} ($env:SERVICE_SUITES -split ' ')
+          if ($LASTEXITCODE -ne 0) { throw "no filter was made." }
+          $sheet = Join-Path $env:GITHUB_WORKSPACE 'Build\OptimizedLibraries.props'
+          if (-not (Test-Path $sheet)) { throw "$sheet is not there." }
+          msbuild Part.slnf `
+            /p:Configuration=$env:CONFIGURATION /p:Platform=$env:PLATFORM "/p:ForceImportAfterCppTargets=$sheet" `
+            /m /nologo /v:minimal /warnaserror `
+            /flp:LogFile=build.log`;Verbosity=normal
+
+      # Every app's component, which its project's ncc target writes (ADR-027). A Utility project
+      # whose target never ran builds green and writes nothing, so a missing component is a failure.
+      - name: Check every app was built
+        if: matrix.part == 'rest'
+        shell: pwsh
+        run: |
+          $apps = @(Get-ChildItem Apps -Directory | Where-Object { Test-Path "$($_.FullName)\$($_.Name).vcxproj" })
+          if ($apps.Count -eq 0) { throw "No app project in Apps/." }
+          foreach ($app in $apps) {
+            $component = "x64\$env:CONFIGURATION\$($app.Name).component"
+            if (-not (Test-Path $component)) { throw "$($app.Name) built no component at $component." }
+            $names = "x64\$env:CONFIGURATION\$($app.Name).names"
+            if (-not (Test-Path $names)) { throw "$($app.Name) built no names beside its component, at $names." }
+            Write-Output "app: $component, $((Get-Item $component).Length) bytes"
+          }
+
+      # Every *Tests.dll the build produced, through vstest.console.exe. vstest reports "no tests found" as a pass, so the
+      # script asks each suite for its tests first and fails unless each of them has a result: a solution with no test
+      # suite at all is not a solution that passed its tests (AGENTS.md §3).
+      #
+      # The minutes each suite took end in a notice on the job, which can be read without the log: that is how to find
+      # the suite that became slow.
+      #
+      # SystemTests.dll is among them. It starts two real installations and exempts their two gates from loopback
+      # isolation, which takes an administrator: this runner's user is one (ADR-070).
+      - name: Run the unit tests
+        shell: pwsh
+        run: python Build\RunTests.py --configuration $env:CONFIGURATION --platform $env:PLATFORM ${{ matrix.choice }} ($env:SERVICE_SUITES -split ' ')
+
+      # The script a person starts the demonstrator with (Design/Demonstrator.md), without the person, so that the guide
+      # stays true. It exempts the two gates from loopback isolation and takes that back (ADR-070).
+      #
+      # This step and the one after it run in `rest` alone, and also when a suite before them failed: they need the
+      # build, not the suites.
+      - name: Run the demonstrator
+        if: ${{ !cancelled() && matrix.part == 'rest' && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: python Build\RunDemonstrator.py --unattended
+
+      # The package of the two-machine test, and both halves of it from two copies, on this one machine
+      # (Design/Demonstrator.md, "On two machines").
+      - name: Rehearse the two-machine test
+        if: ${{ !cancelled() && matrix.part == 'rest' && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: python Build\PrepareInstallations.py --rehearse
+

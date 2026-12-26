@@ -6,7 +6,7 @@ a pull request that had main merged in was tested on the very files that main th
 changes only Markdown on a branch that changes code as well, which GitHub's own path filter doesn't see.
 
 The files are compared by one hash over the path, the mode and the content of every file in the commit but Markdown,
-which no job reads. The workflow and the scripts are among them, so a change of what is tested is a change of the hash.
+which no job reads. The workflows and the scripts are among them, so a change of what is tested is a change of the hash.
 A run in which every job passed leaves an artifact named for the hash. It counts only when all of this holds:
 
   - it is a run of this same workflow, and the run as a whole ended in success;
@@ -30,7 +30,6 @@ import urllib.parse
 import urllib.request
 
 AGE_DAYS_MAX = 3
-WORKFLOW = ".github/workflows/build.yml"
 ANSWER_SECONDS_MAX = 30
 
 
@@ -40,6 +39,11 @@ def hash_of_files():
   if not entries:
     raise ValueError("the commit holds no file")
   return hashlib.sha256(b"\0".join(entries)).hexdigest()
+
+
+def workflow_path():
+  """This run's workflow, as .github/workflows/<name>.yml: GitHub gives <owner>/<repository>/<path>@<ref>."""
+  return os.environ["GITHUB_WORKFLOW_REF"].partition("@")[0].split("/", 2)[2]
 
 
 def ask(path):
@@ -56,7 +60,7 @@ def find_run(artifact, now):
     if found["name"] != artifact or now - made > datetime.timedelta(days=AGE_DAYS_MAX):
       continue
     run = ask(f"actions/runs/{int(found['workflow_run']['id'])}")
-    if (run["path"].partition("@")[0] == WORKFLOW and run["conclusion"] == "success"
+    if (run["path"].partition("@")[0] == workflow_path() and run["conclusion"] == "success"
         and run["head_repository"]["id"] == run["repository"]["id"]):
       return run["html_url"]
   return None

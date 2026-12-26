@@ -1,8 +1,9 @@
-# ADR-150 — CI runs tests side by side, and the same files once
+# ADR-150 — A quick check for each change, and the slow ones every night
 
-**Status:** not yet reviewed by the owner. Taken on 2026-12-26, after the owner asked why CI takes so long. It changes how
-the jobs of [ADR-013](ADR-013-the-suites-under-addresssanitizer.md), [ADR-139](ADR-139-arm64-is-built-and-run.md) and
-[ADR-141](ADR-141-crypto-is-optimized-in-debug-and-asan.md) run their suites, and not what they check.
+**Status:** decision 5, that the slow checks run every night on `main`, was taken by the owner on 2026-12-26, by a decision
+card in the project. The rest is how it is done, and is not yet reviewed by the owner. It changes when the jobs of
+[ADR-013](ADR-013-the-suites-under-addresssanitizer.md), [ADR-022](ADR-022-fuzzing-the-component-reader.md),
+[ADR-139](ADR-139-arm64-is-built-and-run.md) and [ADR-141](ADR-141-crypto-is-optimized-in-debug-and-asan.md) run.
 
 ## Context
 
@@ -26,11 +27,19 @@ process that ended early can't pass as a short one.
 `InstanceCoreTests` and the class `RealInstallationsTests`. They wait on the real clock. All other suites run on the
 simulated platform, whose clock does not know how busy the machine is.
 
-**3. Debug|x64 and Asan|x64 are two jobs each, not three.** `SERVICE_SUITES` names the suites of the first.
+**3. The suites are split over two jobs, not three.** `SERVICE_SUITES` names those of the first.
 
 **4. A run is skipped when its files have passed.** The first job hashes every file but Markdown and looks for a run of
 this workflow, on a commit of this repository, that passed as a whole on the same hash in the last three days. A run
 started by hand always tests.
+
+**5. A change waits for `build.yml`, and `nightly.yml` runs every night on `main`.** Nightly are the suites unoptimized and
+under AddressSanitizer, ARM64, and the fuzz targets. Every change still waits for every test, the demonstrator, the
+two-machine rehearsal, both checkers, the reference compiler and the timing tests of the cryptography in Release.
+
+**6. The tests that a change waits for run on optimized code.** `Build/Optimized.props` turns the optimizer on for one
+build of `Debug|x64`. `_DEBUG` and the debug runtime stay, and warnings are still errors. `Build/MakeFilter.py` lets each
+of the two jobs build only what its suites need.
 
 ## What it showed
 
@@ -45,7 +54,20 @@ that Asan skips were the same 30.
 Runners differ by up to two times, so read each figure beside its build. The Debug runner was the slowest of these, and
 scaled by its build the gain there is about two times. Under Asan it is about three.
 
+With every project optimized (run 51904046493), the Debug suites took 13 minutes, all passing, after a build of 22 minutes on
+a slow runner. @@QUICK@@
+
+AddressSanitizer on optimized code was tried in the same run and is not used: in `NccCoreTests` and `ObjectStoreCoreTests`
+processes ended without a result. No report was printed. The cause was not looked for; the compiler's tests of deep nesting
+are among them, so running out of stack is a guess.
+
 ## What this forecloses, and what is lost
+
+- **A fault that only a nightly job finds can be on `main` for up to a day,** and in every branch that takes `main` in
+  meanwhile. That is memory misuse that does no visible harm, a difference on ARM64, a parser that a fuzz target breaks,
+  and what `/RTC` reports: a variable that was never set and a damaged stack frame. A branch can be tried before its
+  merge by starting `nightly.yml` on it by hand.
+- **Nobody is stopped by a red night.** Somebody has to look at it.
 
 - **A test shares its process with other tests than before.** A test that only passes after another one in its suite is
   found by this, and a fault that needs two particular tests in one process may no longer show.
