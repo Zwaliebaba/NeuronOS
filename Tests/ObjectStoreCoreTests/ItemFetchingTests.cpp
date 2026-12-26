@@ -3,6 +3,7 @@
 // Fetching an item in pieces from devices of which some do not keep the rules (ADR-117). The test plays the devices.
 #include "pch.h"
 #include "Encoding/LauncherRecords.h"
+#include "ObjectStoreCore/ContentKeeping.h"
 #include "ObjectStoreCore/ItemFetching.h"
 #include "ObjectStoreCore/ObjectStorage.h"
 #include "Tests/ObjectStoreCoreTests/StoreFixtures.h"
@@ -12,6 +13,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <format>
+#include <set>
 #include <optional>
 #include <variant>
 #include <vector>
@@ -124,6 +127,83 @@ struct Bench
 TEST_CLASS(ItemFetchingTests)
 {
 public:
+  TEST_METHOD(AChunkOfAVersionWithoutContentMakesWayOnlyOnceNoDeviceInReachMayGiveIt)
+  {
+    // A version that was taken without its content names more chunks than are asked for at once (ADR-130). The first
+    // device gave them up and says so at once. The second, which kept them, has not answered yet.
+    Bench bench;
+    ObjectStoreCore::ContentKeeping keeping(bench.storage, bench.fetching);
+    DeviceChain other(0x13);
+    const MadeChange creation = other.CreateValue();
+    std::vector<Hash256> names;
+    for (std::size_t chunk = 0; chunk != ObjectStoreCore::KEEPING_FETCH_MAX + 40; ++chunk)
+    {
+      names.push_back(ChunkName(ChunkOf(std::format("old chunk {}", chunk))));
+    }
+    const MadeChange old = other.WriteValue(creation.name, {creation.name}, names);
+    const Bytes headChunk = ChunkOf("head");
+    const MadeChange head = other.WriteValue(creation.name, {old.name}, {ChunkName(headChunk)});
+    const FixtureEpoch epoch = EpochOf(creation.name);
+    Assert::IsTrue(bench.storage.KeepItem(Encoding::ItemKind::EpochRecord, epoch.record).has_value());
+    Assert::IsTrue(bench.storage.KeepItem(Encoding::ItemKind::Chunk, headChunk).has_value());
+    using Encoding::StoreCommit;
+    Assert::IsTrue(
+      bench.storage
+        .Commit(StoreCommit{.entries = {Encoding::ChangeEntry{creation.entry.change}}}, {}, ObjectStoreCore::CommitOrigin::Settled)
+        .has_value());
+    Assert::IsTrue(
+      bench.storage
+        .Commit(
+          StoreCommit{
+            .entries = {Encoding::VersionNotesEntry{
+                          .notes = {{.version = old.name, .kind = Encoding::VersionNoteKind::WithoutContent, .day = 0, .device = {}}},
+                          .chunks = {},
+                          .identityTurn = {}},
+                        Encoding::ChangeEntry{old.entry.change}, Encoding::ChangeEntry{head.entry.change}}},
+          {old.entry.manifest, head.entry.manifest}, ObjectStoreCore::CommitOrigin::Settled)
+        .has_value());
+    Assert::IsTrue(bench.storage.Index().LacksContent(old.name));
+
+    keeping.State({});
+    keeping.NoteReachable({DEVICES.begin(), DEVICES.end()});
+    std::uint64_t now = 1;
+    const auto look = [&keeping, &now]
+    {
+      now += 2 * ObjectStoreCore::KEEPING_LOOK_NANOSECONDS;
+      keeping.Advance(now, [] { return ObjectStoreCore::ContentKeeping::ShownNumbers{}; });
+    };
+    look();
+    const std::vector<Sync::WantedPiece> first = bench.Asked(0);
+    Assert::IsFalse(first.empty(), L"nothing of a version without content is asked for");
+    bench.fetching.TakeAnswer(DEVICES[0], {});
+    keeping.NoteFetchAnswered();
+    look();
+    // The second device is asked for what the first could not give, and not for what comes after it.
+    const std::vector<Sync::WantedPiece> second = bench.Asked(1);
+    Assert::IsTrue(std::ranges::any_of(second, [&first](const Sync::WantedPiece& _piece) { return _piece.name == first.front().name; }),
+                   L"a chunk made way before the device that kept it was asked");
+    // Once it has none either, the next ones have their turn with both.
+    bench.fetching.TakeAnswer(DEVICES[1], {});
+    while (!bench.Asked(1).empty())
+    {
+      bench.fetching.TakeAnswer(DEVICES[1], {});
+    }
+    while (!bench.Asked(0).empty())
+    {
+      bench.fetching.TakeAnswer(DEVICES[0], {});
+    }
+    keeping.NoteFetchAnswered();
+    look();
+    std::set<Hash256> before;
+    for (const Sync::WantedPiece& piece : first)
+    {
+      before.insert(piece.name);
+    }
+    const std::vector<Sync::WantedPiece> next = bench.Asked(0);
+    Assert::IsFalse(next.empty(), L"what nobody has stands in the way of the rest");
+    Assert::IsTrue(std::ranges::none_of(next, [&](const Sync::WantedPiece& _piece) { return before.contains(_piece.name); }));
+  }
+
   TEST_METHOD(AnItemIsPutTogetherFromTwoDevices)
   {
     Bench bench;

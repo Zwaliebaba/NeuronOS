@@ -118,6 +118,7 @@ struct Node
   /// Rewrites an answer of another store on its way in, for a device that does not keep the rules. Given the question
   /// and the answer as they were written.
   std::function<Bytes(const Bytes&, Bytes)> rewriteAnswer;
+  std::optional<std::size_t> rewriteFrom; // only what this installation answers is rewritten, where it is set
   std::uint64_t carriedCount = 0;
   // A node is a machine that hosts objects, and is sent what is placed on it and nothing else (ADR-118). These say
   // what every stand-in broker knows of this machine: how far each object is shared with it.
@@ -1531,7 +1532,7 @@ inline void RestOfInstallation::TakeLetters() noexcept
     {
       continue; // for a process that is gone, or a call that was answered or given up
     }
-    if (letter.answer.results && node.rewriteAnswer)
+    if (letter.answer.results && node.rewriteAnswer && (!node.rewriteFrom || *node.rewriteFrom == letter.from))
     {
       if (auto* carried = std::get_if<Encoding::SyncCarried>(&*letter.answer.results))
       {
