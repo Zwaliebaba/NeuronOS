@@ -14,6 +14,7 @@
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/ServiceParts.h"
 #include "Platform/Port.h"
+#include "RuntimeServiceCore/FallbackKeys.h"
 #include "RuntimeServiceCore/RootKeys.h"
 #include "Tools/FixtureCore/FixtureFault.h"
 #include "Tools/FixtureCore/FixtureKeys.h"
@@ -80,6 +81,24 @@ private:
   FixtureSeed m_seed;
   bool m_isThirdMade = false;
   std::uint32_t m_madeCount = 0;
+};
+
+/// The fallback key of a fixture, in software, as what holds the fallback key while a person switches at a screen
+/// (ADR-078), for a test. It answers before the call returns. The next key is one that nobody has, so a fixture
+/// identity switches once.
+class FixtureFallbackKeys final : public RuntimeServiceCore::FallbackKeys
+{
+public:
+  explicit FixtureFallbackKeys(FixtureSeed _seed) noexcept;
+
+  [[nodiscard]] bool IsStandIn() const noexcept override;
+  void Open(OnOpened _onOpened) noexcept override;
+  void MakeNext(OnNext _onNext) noexcept override;
+  void Sign(const Crypto::Hash256& _name, OnSigned _onSigned) noexcept override;
+  void GiveUp() noexcept override;
+
+private:
+  FixtureSeed m_seed;
 };
 
 /// The signature record of a fixture's root key over a name: what a key event or a backup permit is submitted with.

@@ -157,11 +157,26 @@ public:
     Rules::KeyEventKind kind{};
     Crypto::Hash256 signer{};
     Crypto::Hash256 subject{};
+    Crypto::Hash256 added{}; // the root key that a replacement brings in
   };
   /// The kept events that a switch may name, where `_notYourKeys` are the root keys that the person says were not
   /// theirs: none that one of those keys signed, or a key that one of them brought in by a replacement, and so on
   /// down. All of them or none: none where they do not all fit the list beside the log's.
   [[nodiscard]] std::vector<KeptEvent> KeptEvents(std::span<const Crypto::Hash256> _notYourKeys = {}) const noexcept;
+  struct ShownRootKey
+  {
+    Crypto::Hash256 name{};
+    const Encoding::KeyGroup* group = nullptr; // into this log, until it takes another event
+    /// The replacement that named it, held or kept, and of several the one with the lowest name, and the root key that
+    /// signed it. All zeros where there is none.
+    Crypto::Hash256 namedBy{};
+    Crypto::Hash256 broughtInBy{};
+    /// The inception names it, or a switch that counts: no root key alone makes such a key.
+    bool isByTheFallbackKey = false;
+  };
+  /// Every root key this log has heard of, in ascending order of their names: those that an event it holds names,
+  /// whether they count or not, and those that only a kept event names. For a person to say which were not theirs.
+  [[nodiscard]] std::vector<ShownRootKey> ShownRootKeys() const noexcept;
   /// The devices whose addition is among those kept events and that were removed or suspended when the log lost the
   /// event that said so, whoever signed that: a switch brings none of them back unless the person names it. In
   /// ascending order.
@@ -213,9 +228,15 @@ public:
   /// The log as it was before these events: what rested on one of them is not judged there. It is the past that a
   /// switch names which leaves them out.
   [[nodiscard]] Rules::JudgedLog JudgedWithout(std::span<const Crypto::Hash256> _notYours) const noexcept;
-  /// Whether an event that counts in such a judging made the key group of that name a root key: the inception, a
-  /// replacement or a switch.
-  [[nodiscard]] bool IsRootKeyNamedIn(const Rules::JudgedLog& _judged, const Crypto::Hash256& _rootKey) const noexcept;
+  /// The root keys of the past that a switch names, with what the shelf gives back to it (ADR-148): those that stand at
+  /// its end, and every one that an event which counts there made a root key. Both in ascending order.
+  struct PastRootKeys
+  {
+    std::vector<Crypto::Hash256> stood;
+    std::vector<Crypto::Hash256> named;
+  };
+  [[nodiscard]] PastRootKeys RootKeysOfPast(std::span<const Crypto::Hash256> _notYours, std::span<const Crypto::Hash256> _notYourKeys,
+                                            std::span<const Crypto::Hash256> _broughtBack) const noexcept;
 
   /// Whether this is a switch that the fallback key signed which it shows, and an inception or a switch that is held
   /// here, or `_alsoCommitted`, committed to that key. Only who holds the fallback key makes one. Nothing is taken,

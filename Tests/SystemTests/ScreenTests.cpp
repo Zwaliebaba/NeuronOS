@@ -411,7 +411,7 @@ struct Desk
   };
   Desk(std::uint64_t _seed, WithNode /*unused*/)
     : keys(1),
-      pair(_seed, WithTallWindows(), Fixture(), &keys)
+      pair(_seed, WithTallWindows(), Fixture(), &keys, &fallbackKeys)
   {
     pair.LaunchWithScreen(Side::Center);
     pair.Launch(Side::Edge);
@@ -422,7 +422,7 @@ struct Desk
   };
   Desk(std::uint64_t _seed, WithScreenAtTheEdge /*unused*/)
     : keys(1),
-      pair(_seed, WithTallWindows(), Fixture(), &keys)
+      pair(_seed, WithTallWindows(), Fixture(), &keys, &fallbackKeys)
   {
     pair.CutLink();
     pair.Launch(Side::Center);
@@ -442,7 +442,7 @@ struct Desk
   /// Machines of the first stage with a view, and someone at the edge who can open it.
   Desk(std::uint64_t _seed, const FixtureCore::FixtureState& _withView)
     : keys(1),
-      pair(_seed, WithTallWindows(), _withView, &keys)
+      pair(_seed, WithTallWindows(), _withView, &keys, &fallbackKeys)
   {
     pair.Launch(Side::Center);
     pair.LaunchWithScreen(Side::Edge);
@@ -453,7 +453,7 @@ struct Desk
   /// Someone at each, and each can open the board.
   Desk(std::uint64_t _seed, WithBoards /*unused*/)
     : keys(1),
-      pair(_seed, WithTallWindows(), TwoHomesWithBoard(), &keys)
+      pair(_seed, WithTallWindows(), TwoHomesWithBoard(), &keys, &fallbackKeys)
   {
     for (const Side side : BOTH_SIDES)
     {
@@ -466,7 +466,7 @@ struct Desk
   /// Someone at the center, which came back from a backup and only reads. The edge is a lost device, and is not there.
   Desk(std::uint64_t _seed, AfterARecovery /*unused*/)
     : keys(1),
-      pair(_seed, WithTallWindows(), WithARecovery(), &keys)
+      pair(_seed, WithTallWindows(), WithARecovery(), &keys, &fallbackKeys)
   {
     pair.LaunchWithScreen(Side::Center);
   }
@@ -479,7 +479,7 @@ struct Desk
   /// Someone at the center and someone at a third machine, whose store is empty.
   Desk(std::uint64_t _seed, WithEmptyMachine /*unused*/)
     : keys(1),
-      pair(_seed, WithTallWindows(), Fixture(), &keys)
+      pair(_seed, WithTallWindows(), Fixture(), &keys, &fallbackKeys)
   {
     pair.LaunchWithScreen(Side::Newcomer);
     pair.LaunchWithScreen(Side::Center);
@@ -488,7 +488,7 @@ struct Desk
   /// Someone at the center, whose backup goes to the third machine. That one is not started yet.
   Desk(std::uint64_t _seed, WithStorageNode /*unused*/)
     : keys(1),
-      pair(_seed, WithTallWindows(), WithNamedNode(), &keys)
+      pair(_seed, WithTallWindows(), WithNamedNode(), &keys, &fallbackKeys)
   {
     pair.WriteRecords(Side::Newcomer, ServingTheCenter());
     pair.LaunchWithScreen(Side::Center);
@@ -500,7 +500,7 @@ struct Desk
   /// Someone at each, and the edge is a cache device.
   Desk(std::uint64_t _seed, WithPhone /*unused*/)
     : keys(1),
-      pair(_seed, WithTallWindows(), HomeAndCache(), &keys)
+      pair(_seed, WithTallWindows(), HomeAndCache(), &keys, &fallbackKeys)
   {
     for (const Side side : BOTH_SIDES)
     {
@@ -509,7 +509,7 @@ struct Desk
   }
   explicit Desk(std::uint64_t _seed)
     : keys(1),
-      pair(_seed, WithTallWindows(), TwoHomes(), &keys)
+      pair(_seed, WithTallWindows(), TwoHomes(), &keys, &fallbackKeys)
   {
     for (const Side side : BOTH_SIDES)
     {
@@ -796,6 +796,7 @@ struct Desk
   }
 
   TouchedKeys keys;
+  FixtureCore::FixtureFallbackKeys fallbackKeys{1};
   SimulatedPair pair;
 };
 
@@ -1850,6 +1851,76 @@ public:
     desk.Await(Side::Center, "Stop a device from running an object?", ScreenLayer::Request);
     desk.Answer(Side::Center, "Stop it");
     desk.AwaitGone(Side::Center, "Stopped on Node");
+  }
+
+  TEST_METHOD(ASwitchAtTheScreenLeavesOutWhatWasNotYoursAndBringsItsDeviceBack)
+  {
+    const Crypto::Hash256 one = FixtureCore::RootKeyName(1, FixtureCore::FixtureRootKey::One).value_or(Crypto::Hash256{});
+    const Crypto::Hash256 two = FixtureCore::RootKeyName(1, FixtureCore::FixtureRootKey::Two).value_or(Crypto::Hash256{});
+    const Crypto::Hash256 three = FixtureCore::RootKeyName(1, FixtureCore::FixtureRootKey::Three).value_or(Crypto::Hash256{});
+    Desk desk(47);
+    desk.CreateTask(Side::Center, "Book a trip");
+    desk.Await(Side::Edge, "Book a trip");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    // Somebody with a root key removes the other device.
+    desk.Press(Side::Center, "Your devices");
+    desk.Press(Side::Center, "Remove …");
+    desk.Await(Side::Center, "Not now", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Remove it");
+    desk.AwaitGone(Side::Center, "Not now", ScreenLayer::Request);
+    desk.AwaitGone(Side::Center, "Remove …");
+
+    desk.Press(Side::Center, "Switch to new root keys …");
+    desk.Await(Side::Center, "ROOT KEYS THIS DEVICE HAS HEARD OF");
+    desk.Await(Side::Center, Views::LongWords(one));
+    desk.Await(Side::Center, Views::LongWords(two));
+    desk.Await(Side::Center, "Removed the device");
+    // Which keys are yours afterwards is for the person to say, and it takes two.
+    desk.Await(Side::Center, "0 of them are yours afterwards");
+    Assert::IsFalse(desk.Sees(Side::Center, "Go on with the fallback key …"));
+    desk.Press(Side::Center, "One of mine afterwards");
+    desk.Await(Side::Center, "1 of them are yours afterwards");
+    // The removal was not yours. Its button is the one below it: after those of the two keys and of the events before it.
+    const std::string page = desk.Seen(Side::Center, "WHAT ROOT KEYS SIGNED").front().text;
+    const std::string_view before = std::string_view(page).substr(0, page.find("Removed the device"));
+    std::size_t place = 2;
+    for (std::size_t at = before.find("Signed by the root key"); at != std::string_view::npos;
+         at = before.find("Signed by the root key", at + 1))
+    {
+      ++place;
+    }
+    const auto buttons = desk.Seen(Side::Center, "It was not mine");
+    Assert::IsTrue(place < buttons.size(), L"the removal has no button");
+    desk.PressAt(Side::Center, (buttons[place].visible.left + buttons[place].visible.right) / 2,
+                 (buttons[place].visible.top + buttons[place].visible.bottom) / 2);
+    desk.Await(Side::Center, "The switch leaves it out.");
+    desk.Press(Side::Center, "Make a new root key");
+    desk.Await(Side::Center, "New, made for this switch.");
+    desk.Await(Side::Center, Views::LongWords(three));
+    Assert::IsFalse(desk.Sees(Side::Center, "of them are yours afterwards"));
+
+    desk.Press(Side::Center, "Go on with the fallback key …");
+    desk.Await(Side::Center, "WHAT THE SWITCH WOULD DO");
+    desk.Await(Side::Center, "1 device is yours again");
+    // What is said changes what was prepared, and it is prepared anew.
+    desk.Press(Side::Center, "Sign the switch …");
+    desk.Await(Side::Center, "Switch to these root keys?", ScreenLayer::Request);
+    desk.Await(Side::Center, "A device of yours again", ScreenLayer::Request);
+    desk.Await(Side::Center, "No root key undoes a switch", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Not now");
+    desk.AwaitGone(Side::Center, "Not now", ScreenLayer::Request);
+    desk.Await(Side::Center, "Sign the switch …");
+    desk.Press(Side::Center, "Sign the switch …");
+    desk.Await(Side::Center, "Switch to these root keys?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Switch");
+    desk.Await(Side::Center, "The switch counts here.");
+    desk.PressLast(Side::Center, "Back");
+    desk.Await(Side::Center, "ROOT KEYS THAT COUNT");
+    // The device is one of yours again, and the keys are the two that were named.
+    desk.Await(Side::Center, "Remove …");
+    desk.Await(Side::Center, Views::LongWords(three));
+    desk.Await(Side::Center, Views::LongWords(std::min(one, two)));
+    Assert::IsFalse(desk.Sees(Side::Center, Views::LongWords(std::max(one, two))));
   }
 
   TEST_METHOD(AnAppIsBroughtInByPressingAndGoesBackToTheVersionBefore)

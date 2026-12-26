@@ -479,8 +479,8 @@ def owner_records():
     ("AskDevices", "IdentityRequest", VERSION + u8(4)),
     ("SubmitSwitch", "IdentityRequest", VERSION + u8(5) + sized(b"\x54\x55") + sized(b"\x56") + sized(b"\x5c")),
     ("SubmitSwitchNothingShown", "IdentityRequest", VERSION + u8(5) + sized(b"\x54\x55") + sized(b"\x56") + sized(b"")),
-    ("AskEvents", "IdentityRequest", VERSION + u8(6) + listed([])),
-    ("AskEventsWithoutAKey", "IdentityRequest", VERSION + u8(6) + listed([name(0x33)])),
+    ("AskEvents", "IdentityRequest", VERSION + u8(6) + listed([]) + listed([])),
+    ("AskEventsWithoutAKey", "IdentityRequest", VERSION + u8(6) + listed([name(0x33)]) + listed([name(0x31), name(0x32)])),
     ("EventPrepared", "IdentityResult", VERSION + u8(1) + sized(b"\x57")),
     ("EventSubmitted", "IdentityResult", VERSION + u8(2) + u8(1) + u8(1)),
     ("DeviceSuspended", "IdentityResult", VERSION + u8(3) + name(0x48)),
@@ -489,8 +489,14 @@ def owner_records():
      VERSION + u8(5) + sized(b"\x57") + u8(1) + u8(1) + listed([name(0x31), name(0x32)]) + listed([name(0x33)]) +
      listed([name(0x42)]) + listed([]) + listed([name(0x44)]) + listed([name(0x42), name(0x43)])),
     ("EventsKnown", "IdentityResult",
-     VERSION + u8(6) + listed([name(0x21) + u8(1) + name(0x31) + ZEROS + u8(1) + u8(0),
-                               name(0x42) + u8(5) + name(0x31) + name(0x43) + u8(0) + u8(1)]) + u8(0)),
+     VERSION + u8(6) + listed([name(0x21) + u8(1) + name(0x31) + ZEROS + ZEROS + u8(1) + u8(0),
+                               name(0x41) + u8(7) + name(0x31) + name(0x32) + name(0x33) + u8(1) + u8(0),
+                               name(0x42) + u8(5) + name(0x31) + name(0x43) + ZEROS + u8(0) + u8(1)]) + u8(0) + listed([]) +
+     u32(0)),
+    ("EventsKnownWithRootKeys", "IdentityResult",
+     VERSION + u8(6) + listed([]) + u8(1) +
+     listed([key + flags for key, flags in sorted([(ROOT_TWO, u8(1) + ZEROS + ZEROS), (PAIR, u8(0) + name(0x21) + group_name(ROOT_TWO))],
+                                                  key=lambda known: group_name(known[0]))]) + u32(3)),
     ("Inbox", "OwnerInbox", VERSION + listed([u64(1) + sized(b"\x58"), u64(3) + sized(b"\x59\x5a")])),
     ("Outbox", "OwnerOutbox", VERSION + u64(3) + listed([u64(3) + sized(b"\x5b")])),
   ]
