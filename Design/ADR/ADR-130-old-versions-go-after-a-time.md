@@ -3,7 +3,8 @@
 **Status:** in part in the code, not yet reviewed by the owner. Taken while carrying out package P49 of the build plan,
 2026-12-26. The owner decided the two numbers it starts from: old versions are kept for 90 days (D7), and a version that
 was itself current for 90 days or longer stays (D12). **Nothing is dropped yet.** What is in the code is the counting of
-days and the way an object says that its old versions may go. The design was reviewed for security before anything was
+days, the way an object says that its old versions may go, what a store notes of a version, and what stores say to each
+other about a version whose content one of them gave up. No code gives a version up, so none of the last is said yet. The design was reviewed for security before anything was
 built, and the code that drops is reviewed again before it merges.
 
 ## Context
@@ -72,11 +73,47 @@ most 7 days for each day that a new life of the process completes, so on a machi
 bring 90 days down to 12 at the least, and on one that runs without a break not at all. The 7 and the hour are in
 `DayCountRule`. Neither was measured.
 
+### A store notes what it knows of a version
+
+**A version is in one of three states on a store**: here with its content, **given up here**, or **taken without
+content** because another device gave it up. The states and what leads to them are store entry 16
+(`Encoding::VersionNotesEntry`): for a version, the day it became the head, the day the count of its 90 days began,
+that the count stopped, that it stood long (by this store's count, or on a device's word, which can be put out again),
+and the two states without content. With *given up* the entry names the chunks that go.
+
+- **The commit judge refuses what must never go** (`ObjectStoreCore/CommitJudge`), whoever writes the entry: a note on
+  an object that does not say that each version is its whole value; a day that is not this store's count; giving up on
+  a cache device, a head, below a head that is not whole here, a version that was never counted or that stood long; and
+  a chunk that is not here, is wanted for good, or is named by a manifest of any version that is kept.
+- **A version taken without content may lack its chunks** where the commit says so first. That is the only new way for
+  a home device to hold a change without its content.
+- A store that is written anew ([ADR-114](ADR-114-the-store-is-written-anew.md)) takes the notes along.
+
+### What stores say to each other
+
+Sync has version 2 ([ADR-062](ADR-062-what-object-stores-say-to-each-other.md)), and a build reads it alone.
+
+- **A statement of chains says where no content is vouched for**, in at most sixteen spans of each chain
+  (`ChainStatement::withoutContent`). They cover versions *taken without content*. A cache device lets nothing go on the
+  word of a home device for a version in such a span ([ADR-117](ADR-117-what-a-cache-device-keeps.md)).
+- **A fetch of a chunk of a version given up is answered with *given up***, and with the object's one whole head
+  (`ItemsFetched::givenUp`), so that the asker does not wait for it.
+- **The asker takes nothing on that word.** The version it is told stands for the old one proves nothing: a store that
+  lies can name any version. It **holds such a change back** and takes it in the same record as **the next version of
+  the object that comes whole**, with a note *without content* at the front. So the value on a device that was away
+  goes from the version it had to a whole one, and a cut connection leaves it at one or the other. A change is taken
+  alone only where it can't become the value: it does not count for the object's order and every head is whole here.
+- ***Given up* for an object that keeps everything** ends the round with that store.
+- **What is held back is bounded**, to 16,384 changes and 16 MiB for each other store (`HistoryRule`), and kept between
+  rounds with it. Beyond the bound, what was held back last for **another** object is forgotten and read from its chain
+  again later.
+- **A read of content that was given up here** answers *not available offline* with the detail *not kept* (68), after
+  the others were asked as for any item that is not here.
+
 ## What follows, and is not built
 
-The rules by which a version becomes old, the three states of a version, what sync says about a version without its
-content, what a backup and an heir make of one, and the dropping itself. They come in two further pull requests, and
-this record is completed with them. In short, a version of such an object will go only when all of this holds on the
+What a backup and an heir make of a version without content, the broker's word that a version is admitted, and the
+dropping itself. They come in further pull requests, and this record is completed with them. In short, a version of such an object will go only when all of this holds on the
 device that drops it:
 
 - the broker says that every version from it up to the head is admitted, on a view of your identity that is fresh by
@@ -100,6 +137,12 @@ device counts, as it does for a call. This is not yet reviewed by the owner, and
 
 ## What this leaves open
 
+- **One object can have a version without content as its value for a while.** Where a device was away for more
+  versions of one object in a row than are held back, they are taken as they are, so that it gets to the newest at all.
+  Until that one has come the object reads *not available offline*. A store that lies can't make such versions up.
+- **A crash between two records** of more than 512 held-back changes leaves the same, until the next round.
+- **The runtime does not pass *not kept* on to an app yet.** Nothing answers so before something drops.
+
 - **An object made before this, or by the fixture tool, keeps everything.** Nothing changes a creation afterwards.
 - **Nothing lets a person go back to an earlier version.** No interface reads one. The owner's reason for D12 was that
   a theft found late can be undone, and what will be kept for that has nothing to choose it by yet.
@@ -119,3 +162,11 @@ On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer. MSVC runs
   started again and again, a clock that is pushed ahead while the process runs and one that is ahead at a start, an
   empty clock battery, a clock that went back, time away within its bound, and a machine that slept.
   `RewriteTests.cpp` and `CrashTests.cpp`: the count goes into a store written anew, and a store at rest writes nothing.
+- `Tests/ObjectStoreCoreTests/CommitJudgeTests.cpp`, `VersionNotesTests`: each refusal above, the chunks a version
+  takes with it, the count that starts over when the identity turns, and a store written anew.
+- `Tests/SyncTests/SyncMessageTests.cpp` and the samples: version 2, the spans and *given up*, and the versions next
+  to it refused.
+- `Tests/ObjectStoreCoreTests/SyncTrustTests.cpp`, `VersionsWithoutContentTests`: a device that was away takes four
+  versions without content in one step with the newest, and at every moment its value is whole; with no whole version
+  the old value stays; the version a store names is no reason to take one; one more than the bound still arrives;
+  three objects do not pass the bound together; *given up* for an object that keeps everything is refused.
