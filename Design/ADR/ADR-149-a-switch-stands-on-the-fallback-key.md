@@ -117,7 +117,7 @@ fallback key counts, and no longer that the event that made its signing key a ro
 | Depth 4, device menu, by hand, `-O2`, 10.5 minutes | 21,345,432 | passes |
 | Depth 4, root-key menu, by hand, `-O2`, 23 minutes | 52,057,830 | passes |
 
-**The services**, at `-O2`: `BrokerCoreTests` (597 tests), `ObjectStoreCoreTests` (190) and the switch between two
+**The services**, at `-O2`: `BrokerCoreTests` (632 tests), `ObjectStoreCoreTests` (190) and the switch between two
 simulated installations in `SystemTests` pass. No test outside `RulesTests` had to change, and `BrokerCore` did not:
 `ASwitchByAReplacedInKeyEndsTheContestOfTheKeyItReplacedThroughTheDoor`, from the security review, takes the third
 case through the owner's door.
