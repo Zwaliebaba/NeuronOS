@@ -11,8 +11,9 @@
 #include "Crypto/SigningKey.h"
 #include "Drawing/DrawList.h"
 #include "Encoding/BackupBook.h"
-#include "Encoding/RecoveryNote.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/RecoveryNote.h"
+#include "Encoding/RecoveryNumbers.h"
 #include "Encoding/RuntimeScreenCalls.h"
 #include "Encoding/ServedMachines.h"
 #include "Encoding/StoreRecord.h"
@@ -90,8 +91,9 @@ public:
       _onProgress({.stage = *end}, nullptr);
       return;
     }
-    Begin([this, _rootKey, _kind, record = std::vector(_record.begin(), _record.end()), _onProgress]
-          { m_keys.Sign(_rootKey, _kind, record, _onProgress); });
+    const bool isAnyRight = _kind == RuntimeServiceCore::SignedKind::BackupPermit;
+    Begin([this, key = isAnyRight ? kept.value_or(_rootKey) : _rootKey, _kind, record = std::vector(_record.begin(), _record.end()),
+           _onProgress] { m_keys.Sign(key, _kind, record, _onProgress); });
   }
   void GoOn() noexcept override {}
   void GiveUp() noexcept override
@@ -115,6 +117,7 @@ public:
   }
 
   bool isWaiting = false;
+  std::optional<Crypto::Hash256> kept{};         // the one that a person still has, which signs where any may
   bool isUnsure = false;                         // whether a new key is on another security key than the rest
   std::optional<Views::RootKeyStage> endsWith{}; // the next signing, without a signature
 
@@ -547,6 +550,31 @@ struct Desk
       }
     }
     Assert::IsFalse(found.empty(), L"there is no number on the screen");
+    return found;
+  }
+  /// The numbers in groups of five signs that stand on the screen, of so many groups each (ADR-131).
+  [[nodiscard]] std::vector<std::string> PaperNumbersAt(Side _side, std::size_t _groupCount)
+  {
+    std::vector<std::string> found;
+    for (const DescribedItem& item : pair.PictureAt(_side)->Describe())
+    {
+      std::istringstream lines(item.text);
+      for (std::string line; std::getline(lines, line);)
+      {
+        const std::size_t colon = line.find(": ");
+        const std::string number = colon == std::string::npos ? line : line.substr(colon + 2);
+        bool isNumber = number.size() == _groupCount * 6 - 1;
+        for (std::size_t at = 0; isNumber && at != number.size(); ++at)
+        {
+          const char sign = number[at];
+          isNumber = at % 6 == 5 ? sign == ' ' : (sign >= '0' && sign <= '9') || (sign >= 'A' && sign <= 'Z');
+        }
+        if (isNumber && !std::ranges::contains(found, number))
+        {
+          found.push_back(number);
+        }
+      }
+    }
     return found;
   }
   void Await(Side _side, std::string_view _words, ScreenLayer _layer = ScreenLayer::Workspace)
@@ -1281,6 +1309,9 @@ public:
     desk.Press(Side::Center, "The second number, six digits");
     desk.Type(Side::Center, second);
     desk.Press(Side::Center, "Add it");
+    // What to write down comes up by itself.
+    desk.Await(Side::Center, "Address: 10.0.0.3:4300");
+    desk.Press(Side::Center, "Back");
     desk.Await(Side::Center, "At 10.0.0.3:4300");
     desk.Await(Side::Center, "Last backup 2027-01-15");
 
@@ -1335,6 +1366,106 @@ public:
     // What was found of the backup stays on the device.
     desk.Press(Side::Center, "Your devices");
     desk.Await(Side::Center, "whether it was the latest can’t be told");
+  }
+
+  TEST_METHOD(AfterTheLossOfEveryDeviceAnEmptyMachineComesBackByWhatWasOnPaper)
+  {
+    Desk desk(23, Desk::WithStorageNode{});
+    desk.pair.LaunchWithScreen(Side::Newcomer);
+    desk.Await(Side::Newcomer, "This machine is a storage node");
+    desk.Await(Side::Center, "Runs on");
+    desk.CreateTask(Side::Center, "Water the plants");
+    desk.Press(Side::Center, "Your devices");
+    desk.Press(Side::Center, "Its backup");
+    desk.Await(Side::Center, "You have not shown yet");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Center, "What to write down");
+    desk.Await(Side::Center, "Your identity number");
+    const std::vector<std::string> identity = desk.PaperNumbersAt(Side::Center, 5);
+    const std::vector<std::string> node = desk.PaperNumbersAt(Side::Center, 4);
+    Assert::IsTrue(identity.size() == 1 && node.size() == 1, L"the numbers are not on the screen");
+    Assert::IsTrue(desk.PaperNumbersAt(Side::Newcomer, 5) == identity && desk.PaperNumbersAt(Side::Newcomer, 4) == node,
+                   L"the node shows other numbers");
+
+    desk.Press(Side::Center, "I wrote them down");
+    desk.Await(Side::Center, "Type them back");
+    Assert::IsTrue(desk.PaperNumbersAt(Side::Center, 5).empty(), L"what is to be typed back can be read there");
+    desk.Type(Side::Center, identity.front());
+    desk.Press(Side::Center, "Its address");
+    desk.Type(Side::Center, "10.0.0.3:4300");
+    desk.Press(Side::Center, "Its number");
+    desk.Type(Side::Center, node.front());
+    desk.Press(Side::Center, "Compare");
+    desk.Await(Side::Center, "What is on your paper is right");
+    desk.AwaitGone(Side::Center, "You have not shown yet");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Center, "Back up now");
+    desk.pair.Simulation().RunFor(30 * SECOND);
+    desk.Await(Side::Center, "gave back all that it was sent");
+    desk.Await(Side::Newcomer, "It uses ");
+
+    // Everything is lost but the storage node, the paper and a root key.
+    desk.pair.CutPower(Side::Edge);
+    desk.pair.ReplaceByAnEmptyOne(Side::Center);
+    desk.Press(Side::Center, "Come back from a backup");
+    desk.Type(Side::Center, Encoding::WriteNumberText(Encoding::IdentityNumberOf(Crypto::Hash256{1})));
+    desk.Press(Side::Center, "Its address");
+    desk.Type(Side::Center, "10.0.0.3:4300");
+    desk.Press(Side::Center, "Its number");
+    desk.Type(Side::Center, node.front());
+    desk.Press(Side::Center, "Look for them");
+    desk.Await(Side::Center, "but it keeps nothing for an identity");
+    desk.Press(Side::Center, "Back");
+    desk.Press(Side::Center, "Come back from a backup");
+    desk.Type(Side::Center, identity.front());
+    desk.Press(Side::Center, "Its address");
+    desk.Type(Side::Center, "10.0.0.3:4300");
+    desk.Press(Side::Center, "Its number");
+    desk.Type(Side::Center, node.front());
+    desk.Press(Side::Center, "Look for them");
+    desk.Await(Side::Center, "Your storage node is found");
+
+    // Whoever stops there can begin again at once, and a key that is touched after all does nothing.
+    desk.keys.isWaiting = true;
+    desk.Press(Side::Center, "Let it read …");
+    desk.Await(Side::Center, "Let this machine read your backup?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Let it read");
+    desk.Await(Side::Center, "Any of them will do");
+    desk.Press(Side::Center, "Stop");
+    desk.keys.Touch();
+    desk.keys.isWaiting = false;
+    // The key that is left needn't be the first one, and the event is for the one that signed.
+    const Crypto::Hash256 two = FixtureCore::RootKeyName(1, FixtureCore::FixtureRootKey::Two).value_or(Crypto::Hash256{});
+    desk.keys.kept = two;
+    desk.Press(Side::Center, "Look for them");
+    desk.Await(Side::Center, "Your storage node is found");
+    desk.Press(Side::Center, "Let it read …");
+    desk.Await(Side::Center, "Let this machine read your backup?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Let it read");
+    desk.Await(Side::Center, "The node holds the record of your identity");
+    desk.Press(Side::Center, "Add this machine …");
+    desk.Await(Side::Center, "Add this machine to your identity?", ScreenLayer::Request);
+    Assert::IsTrue(desk.Sees(Side::Center, identity.front(), ScreenLayer::Request), L"the question doesn't name what is on the paper");
+    Assert::IsTrue(desk.Sees(Side::Center, Views::LongWords(two), ScreenLayer::Request), L"another root key is to sign than the one here");
+    desk.Answer(Side::Center, "Add it");
+
+    // The window opens again as that of a device, which has the lost one's backup.
+    desk.Await(Side::Center, "whether it was the latest can’t be told");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Center, "Go on from it as it is …");
+    desk.Await(Side::Center, "Go on from the backup as it is?", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Go on");
+    desk.Await(Side::Center, "What to do next");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    // The task was encrypted for the lost devices, and for the recovery key.
+    Assert::IsFalse(desk.Sees(Side::Center, "Water the plants"));
+    desk.Press(Side::Center, "The recovery key");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Center, "Open it with this key …");
+    desk.Await(Side::Center, "Not now", ScreenLayer::Request);
+    desk.Answer(Side::Center, "Open it");
+    desk.Await(Side::Center, "Water the plants");
+    desk.CreateTask(Side::Center, "Made after the loss");
   }
 
   TEST_METHOD(AMachineJoinsByPressingWhereItsNumberComesFirst)

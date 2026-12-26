@@ -26,7 +26,8 @@ public:
   {
     Crypto::Hash256 rootKey{};
     SignedKind kind = SignedKind::KeyEvent;
-    bool hasOther = false; // another root key could sign the same, once it is asked for anew
+    bool hasOther = false;   // another root key could sign the same, once it is asked for anew
+    bool isAnyRight = false; // any root key may sign it, so none is named
   };
   /// What it needs of its host, which outlives it.
   struct Host

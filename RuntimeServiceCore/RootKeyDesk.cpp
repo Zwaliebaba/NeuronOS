@@ -157,25 +157,27 @@ void RootKeyDesk::Sign(const Signing& _signing, std::span<const std::uint8_t> _r
   {
     return;
   }
-  m_keys->Sign(_signing.rootKey, _signing.kind, _record,
-               [this, life = std::weak_ptr(m_life), number = Begin({.rootKey = _signing.rootKey, .hasOther = _signing.hasOther}),
-                onSigned = std::move(_onSigned),
-                onNotPrepared = std::move(_onNotPrepared)](const RootKeyProgress& _progress, const std::vector<std::uint8_t>* _signatures)
-               {
-                 if (life.expired())
-                 {
-                   return;
-                 }
-                 const bool isAsked = number == m_try && m_shown.has_value();
-                 if (Take(number, _progress, _signatures != nullptr))
-                 {
-                   onSigned(*_signatures);
-                 }
-                 else if (isAsked && _progress.stage == RootKeyStage::NotPrepared && onNotPrepared)
-                 {
-                   onNotPrepared();
-                 }
-               });
+  m_keys->Sign(
+    _signing.rootKey, _signing.kind, _record,
+    [this, life = std::weak_ptr(m_life),
+     number = Begin({.rootKey = _signing.isAnyRight ? std::nullopt : std::optional(_signing.rootKey), .hasOther = _signing.hasOther}),
+     onSigned = std::move(_onSigned),
+     onNotPrepared = std::move(_onNotPrepared)](const RootKeyProgress& _progress, const std::vector<std::uint8_t>* _signatures)
+    {
+      if (life.expired())
+      {
+        return;
+      }
+      const bool isAsked = number == m_try && m_shown.has_value();
+      if (Take(number, _progress, _signatures != nullptr))
+      {
+        onSigned(*_signatures);
+      }
+      else if (isAsked && _progress.stage == RootKeyStage::NotPrepared && onNotPrepared)
+      {
+        onNotPrepared();
+      }
+    });
 }
 
 void RootKeyDesk::GoOn() noexcept
