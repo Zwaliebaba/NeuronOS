@@ -99,7 +99,19 @@ public:
   /// rests on, and every other event held as seen, so that it voids nothing its signer knew of. A lift or an acceptance
   /// that says nothing of it reaches every suspension of its device that is held. Whoever makes key events on a device
   /// makes them with this, so that no two makers come to differ.
-  [[nodiscard]] Encoding::KeyEvent WithLists(Encoding::KeyEvent _event, const Crypto::Hash256& _rootKey) const noexcept;
+  ///
+  /// A switch is signed from the last state of the log that you know to be yours (Design/Identity.md, "The fallback
+  /// key"). So its lists are written from the log without the events in `_notYours`: it names none of them and nothing
+  /// that rests on one, and the root key that signs it is one of that past, whatever it is now. For any other kind the
+  /// list is empty.
+  [[nodiscard]] Encoding::KeyEvent WithLists(Encoding::KeyEvent _event, const Crypto::Hash256& _rootKey,
+                                             std::span<const Crypto::Hash256> _notYours = {}) const noexcept;
+
+  /// What the rules would make of this log with one more event that a root key signed, which is not held and is not
+  /// taken: judged as Judge does, without what that leaves out. `_name` is the name of the event's bytes. Nothing here
+  /// changes, so that what an event would do can be shown before anybody signs it (ADR-078).
+  [[nodiscard]] Rules::JudgedLog JudgedWith(const Encoding::KeyEvent& _event, const Crypto::Hash256& _name,
+                                            const Crypto::Hash256& _rootKey) const noexcept;
 
   /// The event that added a device, whether or not it counts.
   [[nodiscard]] const Encoding::AddDevice* FindDevice(const Crypto::Hash256& _device) const noexcept;
@@ -185,6 +197,9 @@ private:
   /// Whether the layer of an event of this kind has room. It judges first if that may make room.
   [[nodiscard]] bool HasRoomFor(Rules::KeyEventKind _kind) noexcept;
   void JudgeOnce() noexcept;
+  /// Fills in an event as the rules read it. `_outHeld` stays where it is afterwards: the rules' event points into it.
+  static void Describe(HeldEvent& _outHeld, const Crypto::Hash256& _name, const Crypto::Hash256& _signer,
+                       Encoding::KeyEvent&& _event) noexcept;
   void Hold(const Crypto::Hash256& _name, const Crypto::Hash256& _signer, Encoding::KeyEvent&& _event) noexcept;
   /// Remembers the keys that an event names, which later signatures are checked with.
   void Learn(const Encoding::KeyEvent& _event) noexcept;

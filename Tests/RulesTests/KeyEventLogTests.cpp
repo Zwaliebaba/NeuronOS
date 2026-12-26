@@ -382,6 +382,40 @@ public:
     Assert::IsFalse(Rules::StandingOf(judged, NODE).isRemoved);
   }
 
+  TEST_METHOD(ASwitchThatLeavesOutAForgedReplacementUndoesItAndWhatRestsOnIt)
+  {
+    // The way a device writes a switch (ADR-078): from everything it holds but the events you say are not yours and
+    // what rests on them. Forged: the first key replaces the second with the forger's own, and that key adds a device.
+    // Meanwhile the phone, which has not heard of either, suspends the laptop.
+    World world = Household();
+    const std::vector<Crypto::Hash256> household = HouseholdFrontier();
+    const Crypto::Hash256 replacement = world.Add(MakeReplaceRootKey(Id(20), FIRST_KEY, SECOND_KEY, THIRD_KEY), household);
+    const Crypto::Hash256 forged = world.AddAfterAll(MakeAddDevice(Id(21), THIRD_KEY, Rules::DeviceRole::Home, true));
+    const Crypto::Hash256 suspension = world.Add(MakeSuspend(Id(22), PHONE, LAPTOP, LinkAt(LAPTOP_TAG, 1)), household);
+    Assert::IsTrue(Rules::StandingOf(world.Judge(), forged).isYours);
+    // The second key is no root key as the log stands. It is one in the past the switch names.
+    std::vector<Crypto::Hash256> yours = household;
+    yours.push_back(suspension);
+    const Crypto::Hash256 change = world.Add(MakeSwitch(Id(23), SECOND_KEY, FALLBACK_KEY, FOURTH_KEY, FIFTH_KEY, NEXT_FALLBACK_KEY), yours);
+    world.AddAfterAll(MakeAddDevice(Id(24), FOURTH_KEY, Rules::DeviceRole::Home, true));
+    // The forger's key signs on, having seen the switch.
+    world.AddAfterAll(MakeAddDevice(Id(25), THIRD_KEY, Rules::DeviceRole::Home, true));
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, change, EventStanding::Counts);
+    Expect(judged, replacement, EventStanding::Void);
+    Expect(judged, forged, EventStanding::Void);
+    Expect(judged, suspension, EventStanding::Counts);
+    Expect(judged, Id(24), EventStanding::Counts);
+    Expect(judged, Id(25), EventStanding::Void);
+    Assert::IsFalse(judged.isContested);
+    Assert::IsFalse(Rules::StandingOf(judged, forged).isYours);
+    Assert::IsTrue(judged.rootKeys[0] == FOURTH_KEY && judged.rootKeys[1] == FIFTH_KEY);
+    for (const Crypto::Hash256& device : {PHONE, LAPTOP, NODE})
+    {
+      Assert::IsTrue(Rules::StandingOf(judged, device).isYours);
+    }
+  }
+
   TEST_METHOD(ASwitchTakesTheFallbackKeyAndARootKeyTogether)
   {
     World world = Household();
