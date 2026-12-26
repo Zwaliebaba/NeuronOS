@@ -469,10 +469,10 @@ private:
     Encoding::ActiveBinding binding; // the creation's, which an object that is served has
     std::vector<Encoding::GrantedCapability> granted;
     std::optional<AppLoading> app;
-    std::vector<Crypto::Hash256> targets;                              // the objects its links may lead to
+    std::vector<Crypto::Hash256> targets;                              // the objects its links may lead to, and those a program watches
     std::map<Crypto::Hash256, Encoding::ActiveBinding> targetBindings; // of those that are active objects known here
     std::size_t nextTarget = 0;
-    std::optional<Crypto::Hash256> task; // of a program: the task of the objects it was handed to call
+    std::optional<Crypto::Hash256> task; // of a program: the task of the objects it was handed
     bool hasTarget = false;              // one of them was found, so `task` says what the others have to be of
     std::uint64_t instance = 0;
     std::vector<ViewEvent> eventsBefore; // what a view is told first, once it is bound
