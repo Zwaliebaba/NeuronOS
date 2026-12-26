@@ -55,6 +55,6 @@ scaled by its build the gain there is about two times. Under Asan it is about th
 
 ## What was considered and not done
 
-- **Only the suites that a change can reach.** Of the last twelve merges with code, ten touched a library that
-  nearly every suite is built on, so it would seldom save anything.
+- **Only the suites that a change can reach.** Nine of the last thirteen merges with code changed `Encoding`,
+  which every service's suite is built on, so it would seldom save much.
 - **Running the fuzz targets side by side.** They run for a fixed time, so each would try fewer inputs.
