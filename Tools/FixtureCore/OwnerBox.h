@@ -5,8 +5,9 @@
 // and leaves its answers beside them. The broker looks there only where its keys are fixture keys.
 //
 // The tool also plays the holder of a root key: it signs an event the broker prepared with one of the fixture's
-// software root keys. THOSE ARE NOT SECRETS (Tools/FixtureCore/FixtureKeys.h), and no identity that anything real is
-// kept under has such a key.
+// software root keys. And it plays the holder of the fallback key, which signs a switch to new root keys (ADR-078).
+// THOSE ARE NOT SECRETS (Tools/FixtureCore/FixtureKeys.h), and no identity that anything real is kept under has such
+// a key.
 #pragma once
 
 #include "Crypto/Hash256.h"
@@ -45,7 +46,10 @@ ExchangeOwnerBoxes(Platform::Port& _port, std::span<const std::vector<std::uint8
 enum class FixtureRootKey : std::uint8_t
 {
   One,
-  Two
+  Two,
+  // The two that a fixture's switch names (SwitchWishFor). They are root keys only after it.
+  Three,
+  Four
 };
 
 /// The name of a fixture's root key, as a request to prepare an event states it.
@@ -78,5 +82,19 @@ private:
 /// A prepared key event with the signature of a fixture's root key, as it is submitted.
 [[nodiscard]] std::expected<Encoding::SignedRecord, FixtureFault> SignWithRootKey(FixtureSeed _seed, FixtureRootKey _key,
                                                                                   std::span<const std::uint8_t> _event) noexcept;
+
+/// The group of the fallback key that every fixture identity commits to.
+[[nodiscard]] Encoding::KeyGroup FallbackKeyGroup() noexcept;
+
+/// The wish to switch a fixture identity to its root keys three and four, leaving the given events unnamed. It commits
+/// to a next fallback key that nobody has, so a fixture identity switches once.
+[[nodiscard]] std::expected<Encoding::SwitchWish, FixtureFault> SwitchWishFor(FixtureSeed _seed,
+                                                                              std::vector<Crypto::Hash256> _notYours) noexcept;
+
+/// A prepared switch as it is submitted: with the signatures of the fallback key and of a root key of the past it
+/// names, and with its two new root keys shown by their signatures. Making the fallback key and its one signature
+/// takes about a second in an optimized build and twenty in one that is not.
+[[nodiscard]] std::expected<Encoding::AskSubmitSwitch, FixtureFault> SignSwitch(FixtureSeed _seed, FixtureRootKey _key,
+                                                                                std::span<const std::uint8_t> _event) noexcept;
 
 } // namespace Neuron::FixtureCore

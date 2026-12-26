@@ -18,29 +18,6 @@ namespace
 }
 
 template <class Archive>
-void DescribeRootKeys(Archive& _archive, typename Archive::template Field<std::vector<KeyGroup>>& _rootKeys) noexcept
-{
-  Crypto::Hash256 previous{};
-  _archive.List(_rootKeys, 1, ROOT_KEYS_MAX,
-                [&_archive, &previous](auto& _rootKey)
-                {
-                  Describe(_archive, _rootKey);
-                  const Crypto::Hash256 name = NameOrZeros(_rootKey);
-                  _archive.Require(previous < name, EncodingFault::NotInOrder);
-                  previous = name;
-                });
-}
-
-template <class Archive>
-void DescribeAlgorithms(Archive& _archive, typename Archive::template Field<std::vector<std::uint32_t>>& _algorithms,
-                        std::size_t _minCount) noexcept
-{
-  std::uint32_t previous = 0;
-  _archive.List(_algorithms, _minCount, ACCEPTED_ALGORITHMS_MAX,
-                [&_archive, &previous](auto& _algorithm) { DescribeAlgorithm(_archive, _algorithm, previous); });
-}
-
-template <class Archive>
 void DescribeReaches(Archive& _archive, typename Archive::template Field<std::vector<SuspensionReach>>& _reaches,
                      std::size_t _minCount) noexcept
 {
@@ -77,13 +54,6 @@ template <class Archive> void DescribePast(Archive& _archive, typename Archive::
 }
 
 } // namespace
-
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AcceptedAlgorithms>& _algorithms) noexcept
-{
-  // An identity that accepts no signature could never change again. One that wraps nothing yet is allowed.
-  DescribeAlgorithms(_archive, _algorithms.signing, 1);
-  DescribeAlgorithms(_archive, _algorithms.wrapping, 0);
-}
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<Inception>& _inception) noexcept
 {
@@ -151,11 +121,6 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _acceptance.device);
   DescribeItem(_archive, _acceptance.last);
   DescribeReaches(_archive, _acceptance.reaches, 0);
-}
-
-template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SetAlgorithms>& _change) noexcept
-{
-  Describe(_archive, _change.algorithms);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<RotateRecoveryKey>& _rotation) noexcept

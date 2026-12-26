@@ -8,6 +8,7 @@
     <ClCompile Include="JoinedMachineTests.cpp" />
     <ClCompile Include="LargeContentTests.cpp" />
     <ClCompile Include="LifecycleTests.cpp" />
+    <ClCompile Include="RootKeySwitchTests.cpp" />
     <ClCompile Include="LookUpTests.cpp" />
     <ClCompile Include="NewMachineTests.cpp" />
     <ClCompile Include="PackageTests.cpp" />
