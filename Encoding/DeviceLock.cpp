@@ -1,8 +1,11 @@
 // Encoding/DeviceLock.cpp
 #include "pch.h"
 #include "Encoding/DeviceLock.h"
+#include "Crypto/HashKind.h"
 #include "Crypto/Hkdf.h"
 #include "Crypto/SecureWipe.h"
+#include "Crypto/SecurityKeyAnswer.h"
+#include "Crypto/SecurityKeySignature.h"
 #include "Encoding/DeviceLockLayouts.h"
 #include "Encoding/SharedLayouts.h"
 
@@ -180,6 +183,36 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   const auto standIns = std::ranges::count(_record.locks, DeviceLockKind::StandIn, &DeviceLock::kind);
   _archive.Require(standIns == 0 || static_cast<std::size_t>(standIns) == _record.locks.size(), EncodingFault::Contradiction);
   _archive.Bytes(_record.sealed, Crypto::CONTENT_TAG_BYTES + 1, Crypto::CONTENT_TAG_BYTES + DEVICE_KEYS_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SecurityKeyLockDetail>& _detail) noexcept
+{
+  DescribeName(_archive, _detail.rootKey);
+  _archive.Bytes(_detail.credentialId, 1, Crypto::CREDENTIAL_ID_BYTES_MAX);
+  _archive.Bytes(_detail.publicKey, Crypto::SECURITY_KEY_PUBLIC_KEY_BYTES, Crypto::SECURITY_KEY_PUBLIC_KEY_BYTES);
+}
+
+std::expected<std::vector<std::uint8_t>, EncodingFault> WriteSecurityKeyLockDetail(const SecurityKeyLockDetail& _detail) noexcept
+{
+  return WriteRecord(_detail, SECURITY_KEY_LOCK_DETAIL_VERSION, DEVICE_LOCK_DETAIL_BYTES_MAX);
+}
+
+std::expected<SecurityKeyLockDetail, EncodingFault> ReadSecurityKeyLockDetail(std::span<const std::uint8_t> _bytes) noexcept
+{
+  return ReadRecord<SecurityKeyLockDetail>(_bytes, SECURITY_KEY_LOCK_DETAIL_VERSION, DEVICE_LOCK_DETAIL_BYTES_MAX);
+}
+
+Crypto::Hash256 SecurityKeyLockSaltOf(const Crypto::Hash256& _identity, const Crypto::Hash256& _machine, const Crypto::Hash256& _rootKey,
+                                      const Crypto::Hash256& _salt) noexcept
+{
+  // Four names of one length in a fixed order: no two questions give the same bytes.
+  std::array<std::uint8_t, 4 * Crypto::HASH256_BYTES> bytes{};
+  auto next = bytes.begin();
+  for (const Crypto::Hash256* name : {&_identity, &_machine, &_rootKey, &_salt})
+  {
+    next = std::copy(name->begin(), name->end(), next);
+  }
+  return Crypto::HashOf(Crypto::HashKind::DeviceLockSecretSalt, bytes);
 }
 
 std::expected<std::vector<std::uint8_t>, EncodingFault> WriteDeviceLockRecord(const DeviceLockRecord& _record) noexcept

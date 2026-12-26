@@ -59,7 +59,8 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "AgentDelegation", "AuditBatch", "AuditMark",
            "RootKeyRequest", "RootKeyResult", "RootKeyBook",
            "DeviceLockRecord", "LockRequest", "LockResult",
-           "StandingCertificate", "LockedSessionCertificate", "LockedSessionProof", "StandingKeys", "NewsLockedFor"]
+           "StandingCertificate", "LockedSessionCertificate", "LockedSessionProof", "StandingKeys", "NewsLockedFor",
+           "SecurityKeyLockDetail"]
 
 
 def u8(value):
@@ -983,6 +984,9 @@ def samples():
                 sized(signature_record(hash_of(KIND_STANDING, standing))) + listed([u32(1) + sized(bytes([0xC8]) * 32), u32(7) + sized(bytes([0xC9]) * 48)])))
   # The news a device has locked for (ADR-144): the names of two key events, oldest first and in no other order.
   found.append(("NewsThatLocked", "NewsLockedFor", None, VERSION + listed([name(0x5E), name(0x2D)])))
+  # What a lock of kind 2 says (ADR-146): the root key, and its credential for unlocking by its ID and its public key.
+  found.append(("LockOfASecurityKey", "SecurityKeyLockDetail", None,
+                VERSION + name(0xB1) + sized(bytes([0x52]) * 16) + sized(bytes([0x04]) + bytes([0x53]) * 96)))
   found.append(("LockedProof", "LockedSessionProof", None, u16(2) + PAIR + sized(certificate) +
                 sized(signature_record(hash_of(KIND_CERTIFICATE, certificate))) + sized(standing) +
                 sized(signature_record(hash_of(KIND_STANDING, standing))) + sized(locked_session) +

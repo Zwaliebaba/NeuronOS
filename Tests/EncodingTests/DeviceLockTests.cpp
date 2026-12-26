@@ -529,6 +529,70 @@ public:
                  Encoding::WriteLockResult(Encoding::LockStateShown{.standing = Encoding::LockStanding::Unlocked,
                                                                     .waysIn = {DeviceLockKind::StandIn, DeviceLockKind::StandIn}}));
   }
+
+  TEST_METHOD(ALockOfASecurityKeySaysWhichCredentialOpensIt)
+  {
+    const Encoding::SecurityKeyLockDetail detail{.rootKey = Name(0xB1), .credentialId = Bytes(16, 0x52), .publicKey = Bytes(97, 0x53)};
+    Encoding::SecurityKeyLockDetail sample = detail;
+    sample.publicKey[0] = 0x04;
+    RequireSample(SAMPLE_LOCK_OF_A_SECURITY_KEY, sample, Encoding::WriteSecurityKeyLockDetail, Encoding::ReadSecurityKeyLockDetail);
+
+    Encoding::SecurityKeyLockDetail nameless = detail;
+    nameless.rootKey = {};
+    RequireFault(EncodingFault::NameMissing, Encoding::WriteSecurityKeyLockDetail(nameless));
+    Encoding::SecurityKeyLockDetail withoutId = detail;
+    withoutId.credentialId.clear();
+    RequireFault(EncodingFault::SizeOutOfRange, Encoding::WriteSecurityKeyLockDetail(withoutId));
+    Encoding::SecurityKeyLockDetail longId = detail;
+    longId.credentialId.assign(256, 0x52);
+    RequireFault(EncodingFault::SizeOutOfRange, Encoding::WriteSecurityKeyLockDetail(longId));
+    longId.credentialId.assign(255, 0x52);
+    const auto longest = Encoding::WriteSecurityKeyLockDetail(longId);
+    Assert::IsTrue(longest.has_value() && longest->size() <= Encoding::DEVICE_LOCK_DETAIL_BYTES_MAX,
+                   L"the longest ID a security key may have does not fit into a lock");
+    Encoding::SecurityKeyLockDetail shortKey = detail;
+    shortKey.publicKey.pop_back();
+    RequireFault(EncodingFault::SizeOutOfRange, Encoding::WriteSecurityKeyLockDetail(shortKey));
+
+    // It is bound into the lock: with another credential in it, the lock does not open.
+    const auto secret = Secret(0x77);
+    const Encoding::RecordKey recordKey = RecordKeyOf(0x21);
+    const auto written = Encoding::WriteSecurityKeyLockDetail(detail);
+    Assert::IsTrue(written.has_value());
+    auto made = Encoding::MakeDeviceLock(MACHINE, DeviceLockKind::SecurityKeyAfterPin, SALT, *written, secret, recordKey);
+    if (!made)
+    {
+      Assert::Fail(L"no lock was made");
+      return;
+    }
+    Encoding::DeviceLock lock = std::move(*made);
+    Encoding::RecordKey opened;
+    Assert::IsTrue(Encoding::OpenDeviceLock(MACHINE, lock, secret, opened));
+    Encoding::SecurityKeyLockDetail other = detail;
+    other.credentialId[0] ^= 1u;
+    lock.detail = *Encoding::WriteSecurityKeyLockDetail(other);
+    Assert::IsFalse(Encoding::OpenDeviceLock(MACHINE, lock, secret, opened), L"a lock opened whose credential was changed");
+  }
+
+  TEST_METHOD(TheSaltASecurityKeyIsAskedWithIsThisDevicesAndThisLocks)
+  {
+    const Crypto::Hash256 identity = Name(0x11);
+    const Crypto::Hash256 rootKey = Name(0xB1);
+    const Crypto::Hash256 salt = Encoding::SecurityKeyLockSaltOf(identity, MACHINE, rootKey, SALT);
+    Bytes bytes;
+    for (const Crypto::Hash256& name : {identity, MACHINE, rootKey, SALT})
+    {
+      bytes.insert(bytes.end(), name.begin(), name.end());
+    }
+    Assert::IsTrue(salt == Crypto::HashOf(Crypto::HashKind::DeviceLockSecretSalt, bytes));
+    // Another identity, machine, root key or lock is asked with another salt, and so is every other use of a hash.
+    Assert::IsTrue(salt != Encoding::SecurityKeyLockSaltOf(Name(0x12), MACHINE, rootKey, SALT));
+    Assert::IsTrue(salt != Encoding::SecurityKeyLockSaltOf(identity, Name(0xD1), rootKey, SALT));
+    Assert::IsTrue(salt != Encoding::SecurityKeyLockSaltOf(identity, MACHINE, Name(0xB2), SALT));
+    Assert::IsTrue(salt != Encoding::SecurityKeyLockSaltOf(identity, MACHINE, rootKey, Name(0x31)));
+    Assert::IsTrue(salt != Encoding::SecurityKeyLockSaltOf(MACHINE, identity, rootKey, SALT));
+    Assert::IsTrue(salt != Crypto::HashOf(Crypto::HashKind::RecoveryProof, bytes));
+  }
 };
 
 } // namespace Neuron::EncodingTests

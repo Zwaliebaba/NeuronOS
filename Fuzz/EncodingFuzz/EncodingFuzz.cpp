@@ -199,7 +199,7 @@ void CheckSecurityKeySignature(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 95> CHECKS{
+constexpr std::array<Check, 96> CHECKS{
   CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
   CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
   CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
@@ -294,7 +294,8 @@ constexpr std::array<Check, 95> CHECKS{
   CheckRecord<Encoding::ReadLockedSessionCertificate, Encoding::WriteLockedSessionCertificate>,
   CheckRecord<Encoding::ReadLockedSessionProof, Encoding::WriteLockedSessionProof>,
   CheckRecord<Encoding::ReadStandingKeys, Encoding::WriteStandingKeys>,
-  CheckRecord<Encoding::ReadNewsLockedFor, Encoding::WriteNewsLockedFor>};
+  CheckRecord<Encoding::ReadNewsLockedFor, Encoding::WriteNewsLockedFor>,
+  CheckRecord<Encoding::ReadSecurityKeyLockDetail, Encoding::WriteSecurityKeyLockDetail>};
 
 } // namespace
 } // namespace Neuron::EncodingFuzz

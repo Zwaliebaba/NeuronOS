@@ -93,6 +93,30 @@ struct DeviceLockRecord
   bool operator==(const DeviceLockRecord&) const = default;
 };
 
+inline constexpr std::uint16_t SECURITY_KEY_LOCK_DETAIL_VERSION = 1;
+
+/// The detail of a lock of kind 2 (ADR-146): which root key's security key opens it, and that key's credential for
+/// unlocking. A locked broker reads it to know what to ask for, and checks the answer against the public key. It is
+/// bound into the lock, so one that was changed opens nothing.
+struct SecurityKeyLockDetail
+{
+  Crypto::Hash256 rootKey{};              // the name of the root key's key group
+  std::vector<std::uint8_t> credentialId; // 1 to Crypto::CREDENTIAL_ID_BYTES_MAX bytes
+  std::vector<std::uint8_t> publicKey;    // Crypto::SECURITY_KEY_PUBLIC_KEY_BYTES
+
+  bool operator==(const SecurityKeyLockDetail&) const = default;
+};
+
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault>
+WriteSecurityKeyLockDetail(const SecurityKeyLockDetail& _detail) noexcept;
+[[nodiscard]] std::expected<SecurityKeyLockDetail, EncodingFault> ReadSecurityKeyLockDetail(std::span<const std::uint8_t> _bytes) noexcept;
+
+/// The salt a security key is asked with for the secret of a lock of kind 2: a hash, of a kind of its own, of the
+/// identity, the machine, the root key and the lock's salt (ADR-144). So the secret is this device's and this lock's,
+/// and no other device, lock or use of the security key is given the same.
+[[nodiscard]] Crypto::Hash256 SecurityKeyLockSaltOf(const Crypto::Hash256& _identity, const Crypto::Hash256& _machine,
+                                                    const Crypto::Hash256& _rootKey, const Crypto::Hash256& _salt) noexcept;
+
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteDeviceLockRecord(const DeviceLockRecord& _record) noexcept;
 [[nodiscard]] std::expected<DeviceLockRecord, EncodingFault> ReadDeviceLockRecord(std::span<const std::uint8_t> _bytes) noexcept;
 
