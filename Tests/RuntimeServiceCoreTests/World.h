@@ -10,6 +10,7 @@
 
 #include "Crypto/Hash256.h"
 #include "Crypto/HashKind.h"
+#include "Encoding/RootKeyDesk.h"
 #include "Encoding/AppManifest.h"
 #include "Encoding/Change.h"
 #include "Encoding/LauncherRecords.h"
@@ -413,12 +414,13 @@ public:
   Encoding::TaskSensitivity sensitivity = Encoding::TaskSensitivity::Unknown; // what the broker says of every task
   std::vector<Encoding::RankHosts> askedRankings;                             // every one asked for, in order
   std::optional<Encoding::DevicesKnown> devices;                              // yours, for whoever reads the workspace; none asks again
-  std::uint64_t sendCount = 0;                                                // of the calls the broker was asked to send, over all runs
-  std::set<std::uint64_t> lostReplies;           // which of them arrive and are served, while their answer never comes back
-  std::set<std::uint64_t> downSends;             // which of them find no way to the other machine
-  std::map<std::uint64_t, AppReply> sendAnswers; // which of them get this answer and do nothing
-  std::set<std::uint64_t> lateSends;             // which of them are answered only after the instance's own call has timed out
-  std::set<std::uint64_t> conflicts;             // which commits of a version find that the heads moved
+  std::vector<Encoding::RootKeyRequest> rootKeyAsks; // what was asked at the desk for root keys, which answers nothing
+  std::uint64_t sendCount = 0;                       // of the calls the broker was asked to send, over all runs
+  std::set<std::uint64_t> lostReplies;               // which of them arrive and are served, while their answer never comes back
+  std::set<std::uint64_t> downSends;                 // which of them find no way to the other machine
+  std::map<std::uint64_t, AppReply> sendAnswers;     // which of them get this answer and do nothing
+  std::set<std::uint64_t> lateSends;                 // which of them are answered only after the instance's own call has timed out
+  std::set<std::uint64_t> conflicts;                 // which commits of a version find that the heads moved
   std::uint64_t commitCount = 0;
   std::uint64_t createdCount = 0;     // the objects this device made
   std::set<std::uint64_t> lostWrites; // which writes of the runtime's to the store are made and never answered

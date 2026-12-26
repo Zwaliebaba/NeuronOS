@@ -3,8 +3,9 @@
 **Status:** proposed for package P36, 2026-12-24, second version. **Not yet reviewed by the owner.** An attack review
 did not pass the first text and passed this one as a design ([What the review changed](#what-the-review-changed)).
 `SecurityKey`, its start by the launcher and the broker's half are built: it makes a root key and signs with one, when the
-runtime asks ([What the broker asks for](#what-the-broker-asks-for)). No page asks the runtime for it yet, and nothing takes
-a secret from a security key: the locks have no room for its ID so far. `Chip` isn't built. The code gets reviews of its own. What was measured, and what was only read, is
+runtime asks ([What the broker asks for](#what-the-broker-asks-for)). The runtime's half is built too
+(`RuntimeServiceCore/BrokerRootKeys.h`): where no stand-in is handed to it, the pages that take a root key ask the broker.
+Nothing takes a secret from a security key: the locks have no room for its ID so far. `Chip` isn't built. The code gets reviews of its own. What was measured, and what was only read, is
 under [What was tried](#what-was-tried).
 
 ## Context
@@ -212,6 +213,14 @@ discoverable. With the first, the last way in rests on a record that a node can 
 The runtime asks at desk 9 of the owner's door (`Encoding/RootKeyDesk.h`), and never with a hash. It gives a number that it
 draws, and asks with that number how it goes. One ask is under way at a time: a new number ends the last one, and the same
 number again changes nothing, so an answer that got lost costs no touch.
+
+In the runtime that is `BrokerRootKeys`. Its number is the monotonic clock's time when it begins, or one more than its last
+number where the clock stood still: a runtime that starts again begins above whatever the one before it used, so what that
+one left under way is ended and never taken for the new ask. It asks again every quarter of a second while a touch is
+waited for. A desk that is busy or silent is asked the same again under the same number, twenty times in a row at most,
+and then it is given up and the desk is told so. The runtime takes from the answers a key group or the bytes of a
+signature, and both are judged where they are handed in. It never gets a secret of a security key or a credential's ID, and
+it gives none for the locks of the recovery key.
 
 - **It signs only what it prepared itself.** The runtime sends the whole record and the root key's name. The broker
   remembers the 64 latest that it prepared, by the hash that is signed, the kind and the root key, in memory alone. Any other

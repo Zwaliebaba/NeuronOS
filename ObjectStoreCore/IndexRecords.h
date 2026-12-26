@@ -6,7 +6,8 @@
 //
 // The order is one in which every commit fits with what stands before it, and in which each list comes out as it is:
 // links first, so that a chain that forks keeps the branch it held first; then credentials and key events as they are
-// listed, each with its signatures; then every object's changes in the order they came; then the other signatures, and
+// listed, each with its signatures; then what is noted of versions, which says which of them come without their chunks
+// (ADR-130); then every object's changes in the order they came; then the other signatures, and
 // what the services keep.
 //
 // The items have to stand before these records, and so does the entry of a cache device's store. The index must not change
@@ -46,6 +47,7 @@ private:
     Links,
     Credentials,
     KeyEvents,
+    VersionNotes,
     Objects,
     OtherChanges,
     Signatures,
@@ -66,6 +68,7 @@ private:
   [[nodiscard]] bool FillLinks() noexcept;
   [[nodiscard]] std::expected<bool, StoreFault> FillCredentials() noexcept;
   [[nodiscard]] std::expected<bool, StoreFault> FillKeyEvents() noexcept;
+  [[nodiscard]] bool FillVersionNotes() noexcept;
   [[nodiscard]] bool FillObjects() noexcept;
   [[nodiscard]] bool FillOtherChanges() noexcept;
   [[nodiscard]] bool FillSignatures() noexcept;

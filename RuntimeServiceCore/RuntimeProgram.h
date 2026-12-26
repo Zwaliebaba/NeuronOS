@@ -70,8 +70,9 @@ inline constexpr std::size_t WAITING_CALLS_MAX = 1024;
 class RuntimeProgram final : public Platform::Program
 {
 public:
-  /// `_rootKeys` outlives the program, and is nothing in the product until a security key can sign (RootKeys.h).
-  /// `_fallbackKeys` the same, until the process that holds the window can take a fallback key (FallbackKeys.h).
+  /// `_rootKeys` outlives the program, and stands in for security keys. Without it the broker asks a security key (BrokerRootKeys.h).
+  /// `_fallbackKeys` outlives it too, and is nothing until the process that holds the window can take a fallback key
+  /// (FallbackKeys.h).
   explicit RuntimeProgram(Platform::Port& _port, const RuntimeSettings& _settings = {}, RootKeys* _rootKeys = nullptr,
                           FallbackKeys* _fallbackKeys = nullptr) noexcept;
 

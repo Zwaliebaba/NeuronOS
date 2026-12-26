@@ -48,6 +48,9 @@ std::expected<std::optional<std::vector<std::uint8_t>>, StoreFault> IndexRecords
     case Section::KeyEvents:
       isDone = FillKeyEvents();
       break;
+    case Section::VersionNotes:
+      isDone = FillVersionNotes();
+      break;
     case Section::Objects:
       isDone = FillObjects();
       break;
@@ -174,6 +177,59 @@ std::expected<bool, StoreFault> IndexRecords::FillKeyEvents() noexcept
     Add(Encoding::SignatureEntry{.signatures = *signatures}, signatures->size());
   }
   return true;
+}
+
+bool IndexRecords::FillVersionNotes() noexcept
+{
+  // The entry goes alone, so each call makes one. The turn of the identity goes with the first, before any count.
+  const auto& versions = m_index.VersionNotes();
+  Encoding::VersionNotesEntry entry;
+  if (m_place == 0)
+  {
+    m_place = 1;
+    entry.identityTurn = m_index.IdentityTurn();
+  }
+  for (auto version = m_after ? versions.upper_bound(*m_after) : versions.begin(); version != versions.end(); ++version)
+  {
+    // In the order of the kinds, which is the order an entry has them in.
+    const HeldVersionNotes& held = version->second;
+    std::vector<Encoding::VersionNote> notes;
+    const auto note = [&notes, &version](Encoding::VersionNoteKind _kind, std::uint64_t _day, std::optional<Crypto::Hash256> _device)
+    { notes.push_back({.version = version->first, .kind = _kind, .day = _day, .device = _device}); };
+    if (held.headSinceDay)
+    {
+      note(Encoding::VersionNoteKind::BecameHead, *held.headSinceDay, std::nullopt);
+    }
+    if (held.countBeganDay)
+    {
+      note(Encoding::VersionNoteKind::CountBegan, *held.countBeganDay, std::nullopt);
+    }
+    if (held.hasStoodLong)
+    {
+      note(Encoding::VersionNoteKind::StoodLong, 0, std::nullopt);
+    }
+    for (const Crypto::Hash256& device : held.stoodLongBy)
+    {
+      note(Encoding::VersionNoteKind::StoodLongByWord, 0, device);
+    }
+    if (held.content != VersionContent::Here)
+    {
+      const bool isGivenUp = held.content == VersionContent::GivenUp;
+      note(isGivenUp ? Encoding::VersionNoteKind::GivenUp : Encoding::VersionNoteKind::WithoutContent, 0, std::nullopt);
+    }
+    if (!entry.notes.empty() && entry.notes.size() + notes.size() > Encoding::VERSION_NOTES_MAX)
+    {
+      break;
+    }
+    entry.notes.insert(entry.notes.end(), notes.begin(), notes.end());
+    m_after = version->first;
+  }
+  if (entry.notes.empty() && !entry.identityTurn)
+  {
+    return true;
+  }
+  Add(std::move(entry), 0);
+  return false;
 }
 
 bool IndexRecords::FillObjects() noexcept

@@ -36,6 +36,7 @@
 #include "BrokerCore/StoreQuestions.h"
 #include "BrokerCore/TaskDecisions.h"
 #include "BrokerCore/VersionCommits.h"
+#include "BrokerCore/VersionJudging.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/PeerAddress.h"
 #include "Platform/Event.h"
@@ -96,6 +97,7 @@ private:
     CallReceiving receiving;
     CallSending sending;
     StoreQuestions storeQuestions;
+    VersionJudging versionJudging;
     OwnerDoor door;
     PairingDesk pairing;
     Backup backup;
