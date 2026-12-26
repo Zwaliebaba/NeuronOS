@@ -302,25 +302,40 @@ jobs:
           path: TestResults
           if-no-files-found: ignore
 
-  # The fuzz targets, built and not run: nightly.yml runs them. Nothing else a change waits for builds this configuration, and
-  # on 2026-12-26 a file that no longer compiled in it went through four merges unseen (ADR-150).
-  fuzzbuild:
-    name: Fuzz builds
+  # What nightly.yml runs in configurations that nothing else here builds: built, and not run. On 2026-12-26, the first day
+  # that these waited for the night, one file no longer compiled for the fuzz targets and another not for ARM64 (ADR-150).
+  builds:
+    name: ${{ matrix.configuration }}|${{ matrix.platform }} builds
     needs: tested
     if: needs.tested.outputs.tested != 'true'
-    runs-on: windows-2025-vs2026
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - configuration: Fuzz
+            platform: x64
+            runner: windows-2025-vs2026
+            msbuild: x64
+          - configuration: Debug
+            platform: ARM64
+            runner: windows-11-vs2026-arm
+            msbuild: arm64
 
     steps:
       - uses: actions/checkout@v4
 
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: ${{ matrix.msbuild }}
 
-      - name: Build the fuzz targets
+      - name: Build
         shell: pwsh
         run: |
-          msbuild $env:SOLUTION /p:Configuration=Fuzz /p:Platform=x64 `
+          msbuild $env:SOLUTION /p:Configuration=${{ matrix.configuration }} /p:Platform=${{ matrix.platform }} `
             /m /nologo /v:minimal /warnaserror
 
   # clang-tidy in a job of its own: it needs no build, so a finding is reported in minutes and not after the suites.
@@ -475,7 +490,7 @@ jobs:
   # skipped keeps this one from running.
   passed:
     name: Passed
-    needs: [tested, windows, crypto, fuzzbuild, tidy, format, reference]
+    needs: [tested, windows, crypto, builds, tidy, format, reference]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
 
