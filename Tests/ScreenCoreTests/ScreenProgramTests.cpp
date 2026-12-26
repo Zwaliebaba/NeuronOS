@@ -121,15 +121,15 @@ struct Fixture
           break;
         if (const auto* arrived = std::get_if<Ipc::CallArrived>(&*call))
         {
-          const auto said = Encoding::ReadScreenToRuntime(arrived->record);
-          Assert::IsTrue(said.has_value());
-          if (const auto* taken = std::get_if<Encoding::TakeInput>(&*said))
+          const auto read = Encoding::ReadScreenToRuntime(arrived->record);
+          Assert::IsTrue(read.has_value());
+          if (const auto* taken = std::get_if<Encoding::TakeInput>(&*read))
           {
             heard.push_back(*taken);
           }
           else
           {
-            this->said.push_back(*said);
+            said.push_back(*read);
           }
           const auto answer =
             Encoding::WriteScreenToRuntimeAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::InputTaken{}});
