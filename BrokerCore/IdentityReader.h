@@ -11,6 +11,7 @@
 #include "BrokerCore/LocalIdentity.h"
 #include "BrokerCore/Neighbor.h"
 #include "Crypto/Hash256.h"
+#include "Encoding/AuditBatch.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Credentials.h"
 #include "Encoding/DeviceAddresses.h"
@@ -51,6 +52,8 @@ public:
   [[nodiscard]] std::optional<Encoding::RecoveryNote> TakeRecoveryNote() noexcept;
   /// Where the devices were when the store last kept it (ADR-140). Hints, so one that can't be read is none.
   [[nodiscard]] const Encoding::DeviceAddresses& Addresses() const noexcept;
+  /// Where this device's audit log stands (ADR-091), as it was last kept.
+  [[nodiscard]] const Encoding::AuditMark& Trail() const noexcept;
   /// Whether reading ended because the store holds no device keys: this machine is no device of anyone's yet.
   [[nodiscard]] bool HasNoDeviceKeys() const noexcept;
   /// Where it has none: the machine's own keys, if the store holds them. Once.
@@ -61,6 +64,7 @@ private:
   void ReadWithheld() noexcept;
   void ReadRecoveryNote() noexcept;
   void ReadAddresses() noexcept;
+  void ReadTrail() noexcept;
   void ReadKeys() noexcept;
   void ReadMachineKeys() noexcept;
   void ReadFloor() noexcept;
@@ -83,6 +87,7 @@ private:
   Encoding::KnownMachines m_machines;
   std::optional<Encoding::RecoveryNote> m_recoveryNote;
   Encoding::DeviceAddresses m_addresses;
+  Encoding::AuditMark m_trail;
   Crypto::Hash256 m_withheldBy{};
   std::vector<Crypto::Hash256> m_withheld; // devices that this one was told are suspended when it joined
   std::optional<Encoding::MachineKeys> m_machineKeys;

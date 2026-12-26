@@ -9,6 +9,7 @@
 #pragma once
 
 #include "Crypto/Hash256.h"
+#include "Encoding/AgentDelegation.h"
 #include "Encoding/Approval.h"
 #include "Encoding/EncodingFault.h"
 
@@ -32,6 +33,7 @@ inline constexpr std::size_t HOSTING_STOPPED_MAX = 1024;
 /// So many tasks one question may name, and so many hosting decisions its answer lists.
 inline constexpr std::size_t ASKED_TASKS_MAX = 1024;
 inline constexpr std::size_t KNOWN_HOSTINGS_MAX = 16384;
+inline constexpr std::size_t KNOWN_AGENTS_MAX = 128;
 
 /// The exact approval a root key is to sign, which is given back and kept nowhere.
 struct DraftApproval
@@ -89,7 +91,34 @@ struct AskTasks
   bool operator==(const AskTasks&) const = default;
 };
 
-using TaskRequest = std::variant<DraftApproval, GiveApproval, HostObject, StopHosting, MarkSensitive, AskTasks>;
+/// Lets an agent work for its task: which objects, on which of your devices, until when (ADR-090). The deciding device
+/// renews it until then. An agent has one scope for good, so asking for another one is refused with AgentHasOtherScope, and
+/// asking again for the same is answered with what is in force.
+struct DelegateToAgent
+{
+  Crypto::Hash256 agent{}; // an object of type AGENT_OBJECT_TYPE, whose owning task is the task
+  AgentScope scope;
+
+  bool operator==(const DelegateToAgent&) const = default;
+};
+
+/// Ends an agent for good, here at once. Any home or cache device takes it.
+struct StopAgent
+{
+  Crypto::Hash256 agent{};
+
+  bool operator==(const StopAgent&) const = default;
+};
+
+/// Has this device write down now what its agents did up to here (ADR-091), for a screen that is about to show the audit
+/// trail. What other devices did comes as each writes it.
+struct WriteTrail
+{
+  bool operator==(const WriteTrail&) const = default;
+};
+
+using TaskRequest =
+  std::variant<DraftApproval, GiveApproval, HostObject, StopHosting, MarkSensitive, AskTasks, DelegateToAgent, StopAgent, WriteTrail>;
 
 struct ApprovalDrafted
 {
@@ -144,16 +173,55 @@ struct KnownTask
 
   bool operator==(const KnownTask&) const = default;
 };
+/// How an agent stands, as far as this device knows.
+enum class AgentStanding : std::uint8_t
+{
+  Works = 1,   // a delegation is in force
+  Paused = 2,  // the last one has run out or its device counts no more, and nobody stopped the agent
+  Ended = 3,   // the end you chose has come
+  Stopped = 4, // somebody stopped it
+};
+
+struct KnownAgent
+{
+  Crypto::Hash256 agent{};
+  Crypto::Hash256 task{};
+  AgentStanding standing = AgentStanding::Paused;
+  std::uint64_t expiresAtNanoseconds = 0; // of the last delegation that is held
+  AgentScope scope;
+
+  bool operator==(const KnownAgent&) const = default;
+};
+
 struct TasksKnown
 {
   std::vector<KnownTask> tasks;       // in ascending order, those that were asked for and are here
   std::vector<KnownHosting> hostings; // of those, in ascending order of the decisions' names
+  std::vector<KnownAgent> agents;     // that were ever delegated to for one of those, in ascending order of their names
 
   bool operator==(const TasksKnown&) const = default;
 };
 
+struct AgentDelegated
+{
+  Crypto::Hash256 delegation{}; // the one in force, which a renewal takes the place of
+
+  bool operator==(const AgentDelegated&) const = default;
+};
+
+struct AgentStopped
+{
+  bool operator==(const AgentStopped&) const = default;
+};
+
+struct TrailWritten
+{
+  bool operator==(const TrailWritten&) const = default;
+};
+
 /// One for each request, in the same order.
-using TaskAnswer = std::variant<ApprovalDrafted, ApprovalGiven, ObjectHosted, HostingStopped, TaskMarkedSensitive, TasksKnown>;
+using TaskAnswer = std::variant<ApprovalDrafted, ApprovalGiven, ObjectHosted, HostingStopped, TaskMarkedSensitive, TasksKnown,
+                                AgentDelegated, AgentStopped, TrailWritten>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteTaskRequest(const TaskRequest& _request) noexcept;
 [[nodiscard]] std::expected<TaskRequest, EncodingFault> ReadTaskRequest(std::span<const std::uint8_t> _bytes) noexcept;

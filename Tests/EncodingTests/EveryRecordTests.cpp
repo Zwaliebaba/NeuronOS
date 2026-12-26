@@ -10,7 +10,9 @@
 #include "Encoding/BackupMessages.h"
 #include "Encoding/BackupReading.h"
 #include "Encoding/BackupRecords.h"
+#include "Encoding/AgentDelegation.h"
 #include "Encoding/Approval.h"
+#include "Encoding/AuditBatch.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Change.h"
 #include "Encoding/Chunk.h"
@@ -384,6 +386,19 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_JOURNAL_ENDED, JOURNAL_ENTRY},
   Sample{SAMPLE_SPENDING_TOTAL, ReadAndWrite<Encoding::ReadSpendingTotal, Encoding::WriteSpendingTotal>},
   Sample{SAMPLE_JOURNAL_START, ReadAndWrite<Encoding::ReadJournalStart, Encoding::WriteJournalStart>},
+  Sample{SAMPLE_AGENT_IS_STOPPED, ReadAndWrite<Encoding::ReadApprovalWithdrawal, Encoding::WriteApprovalWithdrawal>},
+  Sample{SAMPLE_DELEGATE_TO_AGENT, TASK_REQUEST},
+  Sample{SAMPLE_STOP_AGENT, TASK_REQUEST},
+  Sample{SAMPLE_TASKS_KNOWN, TASK_ANSWER},
+  Sample{SAMPLE_AGENT_DELEGATED, TASK_ANSWER},
+  Sample{SAMPLE_AGENT_STOPPED, TASK_ANSWER},
+  Sample{SAMPLE_WRITE_TRAIL, TASK_REQUEST},
+  Sample{SAMPLE_TRAIL_WRITTEN, TASK_ANSWER},
+  Sample{SAMPLE_AUDIT_BATCH, ReadAndWrite<Encoding::ReadAuditBatch, Encoding::WriteAuditBatch>},
+  Sample{SAMPLE_AUDIT_BATCH_OF_A_GAP, ReadAndWrite<Encoding::ReadAuditBatch, Encoding::WriteAuditBatch>},
+  Sample{SAMPLE_AUDIT_MARK_AT_FIRST, ReadAndWrite<Encoding::ReadAuditMark, Encoding::WriteAuditMark>},
+  Sample{SAMPLE_AUDIT_MARK, ReadAndWrite<Encoding::ReadAuditMark, Encoding::WriteAuditMark>},
+  Sample{SAMPLE_AGENT_DELEGATION, ReadAndWrite<Encoding::ReadAgentDelegation, Encoding::WriteAgentDelegation>},
   Sample{SAMPLE_QUESTION_OF_DATA, ReadAndWrite<Encoding::ReadOutsideQuestion, Encoding::WriteOutsideQuestion>},
   Sample{SAMPLE_QUESTION_OF_AN_EFFECT, ReadAndWrite<Encoding::ReadOutsideQuestion, Encoding::WriteOutsideQuestion>},
   Sample{SAMPLE_QUESTION_OF_A_LOOK_UP, ReadAndWrite<Encoding::ReadOutsideQuestion, Encoding::WriteOutsideQuestion>},

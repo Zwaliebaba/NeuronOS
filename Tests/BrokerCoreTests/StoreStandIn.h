@@ -5,6 +5,7 @@
 #pragma once
 
 #include "Encoding/BackupReading.h"
+#include "Encoding/AuditBatch.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Change.h"
 #include "Encoding/Credentials.h"
@@ -74,6 +75,7 @@ public:
   std::map<Hash256, Bytes> runtimeValues;
   std::vector<Bytes> changes;
   std::vector<Bytes> manifests;
+  std::map<Hash256, Bytes> chunks;               // that the broker sealed, by name
   std::map<Hash256, std::vector<Bytes>> writes;  // of each object, as they came; a test adds what other devices wrote
   std::map<Hash256, Hash256> statedHeads;        // by object, as the broker stated them
   std::optional<Crypto::Hash256> statedSelf;     // as the broker stated it last
@@ -99,6 +101,8 @@ public:
   std::optional<Hash256> refusedKeptValue;
   /// It takes no credentials, as a store without room.
   bool isFullOfCredentials = false;
+  /// It keeps nothing of where the audit log stands, as a store without room.
+  bool keepsNoAuditMark = false;
   std::optional<Encoding::BrokerToStoreAnswer> refusalOfKeyEvents; // of the next commit that holds a key event
   /// What another device's store asked is answered so.
   Encoding::SyncServed syncAnswer;
@@ -222,6 +226,16 @@ private:
       ++commitCount;
       return Done(Encoding::EntriesCommitted{});
     }
+    if (keepsNoAuditMark && std::ranges::any_of(_commit.entries,
+                                                [](const Encoding::CommitEntry& _entry)
+                                                {
+                                                  const auto* value = std::get_if<Encoding::CommitKeptValue>(&_entry);
+                                                  return value != nullptr && value->value.name == Encoding::KEPT_AUDIT_MARK;
+                                                }))
+    {
+      return {
+        .outcome = PCode::Outcome::NotCommitted, .detail = static_cast<std::uint32_t>(Encoding::ServiceDetail::NoRoom), .results = {}};
+    }
     const bool keepsRefused = refusedKeptValue && std::ranges::any_of(_commit.entries,
                                                                       [this](const Encoding::CommitEntry& _entry)
                                                                       {
@@ -299,6 +313,10 @@ private:
       if (const auto* write = read ? std::get_if<Encoding::WriteObject>(&read->body) : nullptr)
       {
         writes[write->object].push_back(change->change);
+      }
+      if (read && std::holds_alternative<Encoding::CreateObject>(read->body))
+      {
+        creations[Crypto::HashOf(Crypto::HashKind::Change, change->change)] = change->change;
       }
       if (change->inheritedHead)
       {
@@ -434,6 +452,12 @@ private:
     }
     grants[{grant->head.epoch, grant->reader.keyGroup}] = _asked.grant;
     return Done(Encoding::KeyGrantKept{});
+  }
+
+  [[nodiscard]] StoreAnswer Answer(const Encoding::KeepLogChunk& _asked)
+  {
+    chunks[Crypto::HashOf(Crypto::HashKind::Chunk, _asked.chunk)] = _asked.chunk;
+    return Done(Encoding::LogChunkKept{});
   }
 
   [[nodiscard]] StoreAnswer Answer(const Encoding::ListEpochs& _asked) const

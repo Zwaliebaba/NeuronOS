@@ -1,6 +1,7 @@
 // Encoding/StoreRecord.cpp
 #include "pch.h"
 #include "Encoding/StoreRecord.h"
+#include "Encoding/AgentDelegation.h"
 #include "Encoding/Change.h"
 #include "Encoding/Chunk.h"
 #include "Encoding/EpochRecord.h"
@@ -32,8 +33,8 @@ namespace
 {
 
 /// The largest that a credential of any kind can be. Its own reader holds it to its own ceiling.
-constexpr std::size_t CREDENTIAL_BYTES_MAX =
-  std::max({WORKING_KEY_CERTIFICATE_BYTES_MAX, TOKEN_BYTES_MAX, HOSTING_DECISION_BYTES_MAX, TASK_REGIONS_BYTES_MAX});
+constexpr std::size_t CREDENTIAL_BYTES_MAX = std::max(
+  {WORKING_KEY_CERTIFICATE_BYTES_MAX, TOKEN_BYTES_MAX, HOSTING_DECISION_BYTES_MAX, TASK_REGIONS_BYTES_MAX, AGENT_DELEGATION_BYTES_MAX});
 
 } // namespace
 
@@ -62,7 +63,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CredentialEntry>& _entry) noexcept
 {
-  _archive.Enumerated(_entry.kind);
+  DescribeCredentialKind(_archive, _entry.kind);
   _archive.Bytes(_entry.credential, 1, CREDENTIAL_BYTES_MAX);
 }
 

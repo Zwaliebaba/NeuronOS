@@ -163,8 +163,33 @@ void IdentityReader::ReadAddresses() noexcept
                                      m_addresses = std::move(*addresses);
                                    }
                                  }
+                                 ReadTrail();
+                               });
+}
+
+void IdentityReader::ReadTrail() noexcept
+{
+  Ask<Encoding::KeptValueRead>(Encoding::ReadKeptValue{Encoding::KEPT_AUDIT_MARK},
+                               [this](Encoding::KeptValueRead&& _read)
+                               {
+                                 if (_read.bytes)
+                                 {
+                                   const auto mark = Encoding::ReadAuditMark(*_read.bytes);
+                                   if (!mark)
+                                   {
+                                     // Going on without it would hide that the log has a gap.
+                                     Fail("the note of where this device's audit log stands can't be read");
+                                     return;
+                                   }
+                                   m_trail = *mark;
+                                 }
                                  ReadKeys();
                                });
+}
+
+const Encoding::AuditMark& IdentityReader::Trail() const noexcept
+{
+  return m_trail;
 }
 
 const Encoding::DeviceAddresses& IdentityReader::Addresses() const noexcept

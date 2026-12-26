@@ -25,9 +25,7 @@ namespace Neuron::RuntimeServiceCore
 
 using EpochKey = Crypto::SecretBytes<Crypto::CONTENT_KEY_BYTES>;
 
-/// What sealed content begins with, under the cipher. A chunk holds at least this byte, so that content of no bytes is a
-/// chunk too.
-inline constexpr std::uint8_t CONTENT_FORM = 1;
+using Encoding::CONTENT_FORM;
 inline constexpr std::size_t CONTENT_BYTES_MAX = Encoding::CHUNK_CONTENT_BYTES_MAX - 1;
 
 /// The chunk that holds `_content`, as `_writer` writes it in the epoch. Nothing for content that is too large.

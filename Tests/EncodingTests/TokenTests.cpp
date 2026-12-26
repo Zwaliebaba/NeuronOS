@@ -96,6 +96,7 @@ void RequireRefused(EncodingFault _fault, const Token& _token)
                                               Signed(Encoding::CredentialKind::HostingDecision, SAMPLE_HOSTING),
                                               Signed(Encoding::CredentialKind::Approval, SAMPLE_MARK_NOT_SENSITIVE),
                                               Signed(Encoding::CredentialKind::Withdrawal, SAMPLE_TASK_IS_SENSITIVE),
+                                              Signed(Encoding::CredentialKind::AgentDelegation, SAMPLE_AGENT_DELEGATION),
                                               Signed(Encoding::CredentialKind::TaskRegions, SAMPLE_TASK_REGIONS)}};
   std::ranges::sort(credentials.items, {}, [](const Encoding::Credential& _item) { return Encoding::NameOf(_item); });
   return credentials;
@@ -134,7 +135,8 @@ public:
     {
       Encoding::Credential credential = Signed(Encoding::CredentialKind::Token, SAMPLE_TOKEN_FROM_DEVICE);
       credential.kind = static_cast<Encoding::CredentialKind>(number);
-      Assert::AreEqual((number >= 1 && number <= 5) || number == 10, Encoding::WriteCredentials({.items = {credential}}).has_value());
+      Assert::AreEqual((number >= 1 && number <= 5) || number == 9 || number == 10,
+                       Encoding::WriteCredentials({.items = {credential}}).has_value());
     }
   }
 

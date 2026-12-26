@@ -35,6 +35,12 @@ template <> struct LastNumber<CredentialKind>
   static constexpr CredentialKind VALUE = CredentialKind::TaskRegions;
 };
 
+template <class Archive> void DescribeCredentialKind(Archive& _archive, typename Archive::template Field<CredentialKind>& _kind) noexcept
+{
+  _archive.Enumerated(_kind);
+  _archive.Require(IsCredentialKind(_kind), EncodingFault::UnknownNumber);
+}
+
 /// What a port's wall clock can say: nanoseconds since 1970 in a signed 64-bit number.
 inline constexpr std::uint64_t TIME_NANOSECONDS_MAX = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
 
