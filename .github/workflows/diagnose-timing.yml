@@ -82,9 +82,9 @@ jobs:
         shell: pwsh
         run: |
           $name = (Get-CimInstance Win32_Processor).Name
-          $revision = (Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0').'Update Revision'
           Write-Host "Processor: $name"
-          Write-Host ("Update Revision: " + (($revision | ForEach-Object { $_.ToString('x2') }) -join ' '))
+          try { reg query 'HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0' /v 'Update Revision' } catch { Write-Host "no revision: $_" }
+          $global:LASTEXITCODE = 0
           $wanted = ($name -match '8370C') -or ('${{ matrix.index }}' -eq '0')
           "wanted=$($wanted.ToString().ToLower())" >> $env:GITHUB_OUTPUT
           "found=$(($name -match '8370C').ToString().ToLower())" >> $env:GITHUB_OUTPUT
