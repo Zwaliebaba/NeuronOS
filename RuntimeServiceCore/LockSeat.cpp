@@ -125,6 +125,7 @@ void LockSeat::Unlock(Encoding::DeviceLockKind _kind, Views::TypedSecret _typed)
   {
     return;
   }
+  m_shown->isSecurityKeyAsked = _kind == Encoding::DeviceLockKind::SecurityKeyAfterPin;
   Encoding::AskUnlock asked{.kind = _kind, .typed = {_typed.View().begin(), _typed.View().end()}};
   _typed.Wipe();
   Encoding::LockRequest request{std::move(asked)};
@@ -136,6 +137,7 @@ void LockSeat::Unlock(Encoding::DeviceLockKind _kind, Views::TypedSecret _typed)
                  return;
                }
                m_shown->isAsked = false;
+               m_shown->isSecurityKeyAsked = false;
                const auto* state = _result != nullptr ? std::get_if<Encoding::LockStateShown>(_result) : nullptr;
                if (_result != nullptr && (state == nullptr || state->standing != Encoding::LockStanding::Locked))
                {

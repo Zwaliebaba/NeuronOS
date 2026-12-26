@@ -20,6 +20,11 @@
 namespace Neuron::RuntimeServiceCore
 {
 
+/// How long the runtime waits for the broker when a security key is asked to unlock: a little longer than the broker
+/// waits for the key (BrokerCore/SecurityKeyAsker.h, 125 seconds), so that the broker's answer comes first. The broker
+/// gives the question up when this has passed.
+inline constexpr std::uint64_t SECURITY_KEY_UNLOCK_NANOSECONDS = 130'000'000'000;
+
 class LockSeat
 {
 public:

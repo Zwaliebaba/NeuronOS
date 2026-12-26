@@ -1020,7 +1020,44 @@ public:
 
     seat.workspace.lock->waysIn = {DeviceLockKind::PinAndChip, DeviceLockKind::SecurityKeyAfterPin};
     text = TextIn(seat.Look());
-    Assert::IsTrue(text.contains("can’t ask a security key yet") && !text.contains("at its end"));
+    Assert::IsTrue(text.contains("also opens with a root security key") && !text.contains("at its end"));
+  }
+
+  TEST_METHOD(ALockThatASecurityKeyOpensHasAButtonForItAndTakesNoPin)
+  {
+    using Encoding::DeviceLockKind;
+    Seat seat;
+    seat.workspace.lock = Views::ShownLock{.waysIn = {DeviceLockKind::SecurityKeyAfterPin}};
+    std::string text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains("It opens with a root security key and that key’s PIN."));
+    Assert::IsFalse(text.contains("a test’s"));
+    // The PIN of a security key is typed into Windows's window. This page has no field for it, and what is typed here
+    // goes nowhere.
+    Assert::IsTrue(ButtonsIn(seat.Look(), "The PIN of this device").empty());
+    seat.Type("482913");
+    seat.Hit(Key::Enter);
+    Assert::IsFalse(seat.view.TakeWish().has_value());
+    Assert::IsFalse(TextIn(seat.Look()).contains("\xE2\x80\xA2"));
+
+    seat.Press("Unlock with a security key");
+    const auto wish = seat.Wanted<Views::UnlockWish>();
+    Assert::IsTrue(wish.kind == DeviceLockKind::SecurityKeyAfterPin);
+    Assert::IsTrue(wish.typed.View().empty(), L"something that was typed went along to a security key's lock");
+
+    // While the key is asked the page says where to look, and offers no second question.
+    seat.workspace.lock->isAsked = true;
+    seat.workspace.lock->isSecurityKeyAsked = true;
+    text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains("Asking the security key") && text.contains("Windows shows a window"));
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Unlock with a security key").empty());
+
+    // Beside a lock that takes what is typed, it is the second button, and what was typed does not go with it.
+    seat.workspace.lock = Views::ShownLock{.waysIn = {DeviceLockKind::SecurityKeyAfterPin, DeviceLockKind::StandIn}};
+    seat.Type("482913");
+    seat.Press("Unlock with a security key");
+    const auto second = seat.Wanted<Views::UnlockWish>();
+    Assert::IsTrue(second.kind == DeviceLockKind::SecurityKeyAfterPin && second.typed.View().empty());
+    Assert::IsFalse(TextIn(seat.Look()).contains("\xE2\x80\xA2"), L"what was typed stayed after the security key was chosen");
   }
 
   TEST_METHOD(ADeviceThatAPersonUnlockedCanBeLockedAtItsCard)

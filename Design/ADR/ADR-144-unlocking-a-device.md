@@ -429,8 +429,8 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   kind with what a person typed for it, six to 64 bytes, or nothing. What comes of that is tried against the locks of
   that kind alone. For a stand-in's lock the secret is derived from what was typed
   (`Encoding::StandInLockSecretOf`), so that a test and the fixture tool can make a device that starts locked. For the
-  kinds 1 to 3 nothing is tried yet and the answer is detail 87, until P36's process for the chip and the security
-  keys is there to ask. A secret that opens none is
+  kinds 1 and 3 nothing is tried yet and the answer is detail 87, until the process for the chip is there to ask.
+  A lock of kind 2 is opened by a security key, as is said further down. A secret that opens none is
   answered with detail 87 and changes nothing. One that opens lets the broker read on from where it stopped, and it
   then starts as it does today, as a device or as a machine that is no device yet. An unlocked or lockless broker
   answers a secret with how its lock stands and tries it against nothing. Unlocked is the broker's memory alone:
@@ -576,10 +576,32 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   with their processes when the device locks. **That is acceptable for a stand-in's lock alone** (finding 39): before
   a lock of kind 1 to 3 is made, these three are wiped once the request has gone and kept out of dumps and the page
   file, and a test searches the processes' memory for the PIN after unlocking.
-  **Not yet**: a way in of kind 1 to 3 has no button, and the page says that this version can't ask the chip or a
-  security key. The page does not say how long ago the device synced, how long to wait after too many tries, that
+  **Not yet**: a way in of kind 1 or 3 has no button, and the page says that this version can't ask the chip. The page does not say how long ago the device synced, how long to wait after too many tries, that
   the chip's keys are gone, or that the device was suspended or removed. The workspace of another device does not
   show this one as locked.
+- **A lock of kind 2 is opened by a root security key** (`BrokerCore/Broker.h`, `Encoding/DeviceLock.h`). Not yet
+  reviewed by the owner or for security, and no real security key has been near it. Such a lock says in its detail
+  which root key's security key opens it and names that key's credential for unlocking, by its ID and its public
+  key (ADR-146). The detail is bound into the lock, so one that was changed opens nothing. Asked to unlock by this
+  kind, a locked broker asks the security key itself, through the process that P36 built: for a secret, under the
+  name for unlocking and no other, with the PIN, by the one credential the lock names. The salt it asks with is a
+  hash, of a kind of its own (`HashKind` 64), of the identity, the machine's name, the root key and the lock's salt,
+  so the secret is this device's and this lock's. Each lock of kind 2 is asked for by itself, in the record's order,
+  until one opens, because each has its own salt: with a lock for both root keys, the second key refuses the first
+  question and answers the second. An answer is checked against the public key in the lock before its secret is
+  tried, and whether the secret is right only the lock says. The request carries nothing that was typed, and what
+  comes with it all the same is wiped unread: the PIN is the security key's, and Windows asks for it in its own
+  window. The runtime waits 130 seconds for this one call, a little longer than the broker waits for the key, and
+  **the broker gives the question up when whoever asked waits no longer**, so that no lock opens for nobody and no
+  window of Windows's stays up without an asker. While a key is asked a second request is answered with how the
+  lock stands. The lock page has a button for it and says where to look while the key is asked.
+  **No device the product makes has such a lock.** A record has stand-in's locks alone or none, so a lock of kind 2
+  can't be added to a device of this stage, whose first lock is a stand-in's: tests put a device's keys under one
+  with a security key that everybody knows. **Not built: making such a lock at a device.** It follows the first lock
+  that is real, of kind 1 or 3, because how that one is made decides how a second way in is added to its record, and
+  until then nothing could reach it. **Not tried**: a whole device with the launcher and the screen, which waits for
+  the runtime's side of P36, and a real security key (H2). The page does not tell a key that refused from one that
+  nobody touched: both are answered with detail 87.
 - **A store whose keys lie open is left as it was found**: its broker has no lock and writes its keys back open. That
   is the store of a unit test. The fixture tool writes lock records, with a stand-in's lock. This way in has to go
   before a real identity is made.

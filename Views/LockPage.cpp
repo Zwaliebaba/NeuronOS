@@ -52,7 +52,11 @@ std::int32_t WorkspaceView::DrawLock(ListMaker& _maker, const ShownLock& _lock, 
     y += FIELD_UNITS + 8;
     if (_lock.isAsked)
     {
-      say("Opening it …", QUIET);
+      // While the security key is asked, nothing that is typed here is tried, and the page says so further down.
+      if (!_lock.isSecurityKeyAsked)
+      {
+        say("Opening it …", QUIET);
+      }
     }
     else
     {
@@ -64,16 +68,31 @@ std::int32_t WorkspaceView::DrawLock(ListMaker& _maker, const ShownLock& _lock, 
       y = row.Below() + 4;
     }
   }
-  // The chip and the security keys are asked by a process of their own, which this build doesn't have yet.
+  if (has(DeviceLockKind::SecurityKeyAfterPin))
+  {
+    // The broker asks the security key itself, and neither this page nor the runtime sees what it gives (ADR-146). Its
+    // PIN is typed into Windows's own window and never here.
+    say(FirstTypedWay(_lock) || has(DeviceLockKind::PinAndChip) ? "It also opens with a root security key and that key’s PIN."
+                                                                : "It opens with a root security key and that key’s PIN.",
+        TEXT);
+    if (_lock.isSecurityKeyAsked)
+    {
+      say("Asking the security key … Windows shows a window for it: plug the key in, type the key’s PIN there and touch the key.", QUIET);
+    }
+    else if (!_lock.isAsked)
+    {
+      ButtonRow row(_maker, MARGIN, y, _width);
+      row.Add({.control = Control::Unlock, .number = static_cast<std::uint32_t>(DeviceLockKind::SecurityKeyAfterPin)},
+              "Unlock with a security key", FirstTypedWay(_lock) ? ButtonLook::Plain : ButtonLook::Main);
+      y = row.Below() + 4;
+    }
+  }
+  // The chip is asked by a process of its own, which this build doesn't have yet.
   if (has(DeviceLockKind::PinAndChip))
   {
     say("It also opens with its PIN and this machine’s security chip. This version can’t ask the chip yet.", QUIET);
   }
-  if (has(DeviceLockKind::SecurityKeyAfterPin))
-  {
-    say("It also opens with a root security key and that key’s PIN. This version can’t ask a security key yet.", QUIET);
-  }
-  else if (has(DeviceLockKind::PinAndChip))
+  if (has(DeviceLockKind::PinAndChip) && !has(DeviceLockKind::SecurityKeyAfterPin))
   {
     say("No root security key opens this lock. If you forget the PIN, this device is at its end: it is removed and added again, and what "
         "only it held is lost.",
@@ -91,6 +110,13 @@ bool WorkspaceView::ActOnLock(const Target& _target) noexcept
   switch (_target.control)
   {
   case Control::Unlock:
+    if (static_cast<Encoding::DeviceLockKind>(_target.number) == Encoding::DeviceLockKind::SecurityKeyAfterPin)
+    {
+      // Nothing that was typed here goes with it: the PIN of a security key is Windows's to ask for.
+      m_typedForLock.Wipe();
+      m_wish = UnlockWish{.kind = Encoding::DeviceLockKind::SecurityKeyAfterPin, .typed = {}};
+      return true;
+    }
     if (m_typedForLock.View().size() < Encoding::LOCK_TYPED_BYTES_MIN)
     {
       Say("A PIN has six digits or more.", true);

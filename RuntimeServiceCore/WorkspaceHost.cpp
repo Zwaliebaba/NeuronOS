@@ -803,13 +803,16 @@ void WorkspaceHost::AskLock(const Encoding::LockRequest& _request, LockSeat::OnL
   }
   Crypto::SecureWipe(owner.body.data(), owner.body.size());
   Encoding::RuntimeToBroker asked{std::move(asks)};
-  m_calls.AskBroker(asked,
-                    [then = std::move(_then)](std::optional<Encoding::RuntimeToBrokerAnswer>&& _answer)
-                    {
-                      const Encoding::OwnerAnswer answer = OwnerAnswerOf(_answer);
-                      const auto result = Encoding::ReadLockResult(answer.body);
-                      then(answer, answer.outcome == PCode::Outcome::Done && result ? &*result : nullptr);
-                    });
+  // A person plugs a security key in, types its PIN into Windows's window and touches it: that takes longer than a call.
+  const auto* unlock = std::get_if<Encoding::AskUnlock>(&_request);
+  const bool isOfSecurityKey = unlock != nullptr && unlock->kind == Encoding::DeviceLockKind::SecurityKeyAfterPin;
+  m_calls.AskBrokerFor(isOfSecurityKey ? SECURITY_KEY_UNLOCK_NANOSECONDS : 0, asked,
+                       [then = std::move(_then)](std::optional<Encoding::RuntimeToBrokerAnswer>&& _answer)
+                       {
+                         const Encoding::OwnerAnswer answer = OwnerAnswerOf(_answer);
+                         const auto result = Encoding::ReadLockResult(answer.body);
+                         then(answer, answer.outcome == PCode::Outcome::Done && result ? &*result : nullptr);
+                       });
   if (auto* sent = std::get_if<Encoding::OwnerAsks>(&asked))
   {
     Crypto::SecureWipe(sent->request.data(), sent->request.size());

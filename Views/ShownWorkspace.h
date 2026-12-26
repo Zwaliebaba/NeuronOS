@@ -246,6 +246,7 @@ struct ShownLock
 {
   std::vector<Encoding::DeviceLockKind> waysIn; // none until the broker said which there are
   bool isAsked = false;                         // a way in is being tried
+  bool isSecurityKeyAsked = false;              // and it is a root security key's: Windows shows its own window
 
   bool operator==(const ShownLock&) const = default;
 };
