@@ -2,7 +2,8 @@
 //
 // Who may do what (Design/Identity.md, "Capabilities"; Design/ActiveObjects.md, "Authority"; ADR-050). Each check goes
 // from a capability back to a device of yours, through every token and hosting decision between, and refuses what it
-// can't check: a caveat of any kind, an agent, a token for a component.
+// can't check: a caveat of any kind, a token for a component. An agent holds no token. What it may do is all in the one
+// delegation that the deciding device of its task gave it (ADR-090).
 //
 // Two questions look alike and are not. Whether a call may be made now goes by the clock and by every suspension that is
 // known. Whether a change counts is judged alike on every device and at any time, so it goes by the position the change
@@ -16,6 +17,7 @@
 #include "BrokerCore/Orders.h"
 #include "BrokerCore/TrustedClock.h"
 #include "Crypto/Hash256.h"
+#include "Encoding/AgentDelegation.h"
 #include "Encoding/Approval.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Change.h"
@@ -27,6 +29,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -39,6 +42,11 @@ inline constexpr std::size_t DELEGATION_DEPTH_MAX = 16;
 /// How long one touch may let a node host at most. Its value is open (ADR-086): long compared with a hosting decision, so
 /// that you are not asked at every renewal, and short enough that what you forgot ends by itself.
 inline constexpr std::uint64_t HOSTING_APPROVAL_NANOSECONDS_MAX = NANOSECONDS_PER_SECOND * 3600 * 24 * 90;
+
+/// How long one delegation to an agent may last before it has to be renewed, and so for how long an agent goes on that was
+/// stopped, on a device that hears nothing. And how far ahead you may let one work (ADR-090).
+inline constexpr std::uint64_t AGENT_DELEGATION_NANOSECONDS_MAX = NANOSECONDS_PER_SECOND * 3600 * 24;
+inline constexpr std::uint64_t AGENT_SCOPE_NANOSECONDS_MAX = HOSTING_APPROVAL_NANOSECONDS_MAX;
 
 /// Why a check refused. The first two are not final: more of the log, the chains or the store settles them.
 enum class Refusal : std::uint8_t
@@ -94,6 +102,10 @@ public:
   [[nodiscard]] std::expected<void, Refusal> CheckApproval(const Crypto::Hash256& _approval) const noexcept;
   /// The same for one that nobody holds yet, before anything is signed.
   [[nodiscard]] std::expected<void, Refusal> CheckApproval(const Encoding::Approval& _approval) const noexcept;
+  /// Whether it would count now if the root key it rests on were in force: what stops when that key is replaced, and what
+  /// waits for another approval once it was. This allows nothing.
+  [[nodiscard]] std::expected<void, Refusal> CountsButForItsKey(const Encoding::Approval& _approval) const noexcept;
+  [[nodiscard]] std::expected<void, Refusal> CountsButForItsKey(const Encoding::HostingDecision& _decision) const noexcept;
   /// The approval by which a node may host an object of a task now: of several, the one that lasts longest, and one that
   /// marks the task not sensitive before any other. NotApproved when there is none.
   [[nodiscard]] std::expected<Crypto::Hash256, Refusal> FindHostingApproval(const Crypto::Hash256& _task, const Crypto::Hash256& _object,
@@ -101,6 +113,35 @@ public:
   /// Whether a task is sensitive, and every object of it. A task is, unless an approval that counts now says otherwise,
   /// so what this device has not learned yet leaves it so.
   [[nodiscard]] std::expected<bool, Refusal> IsSensitive(const Crypto::Hash256& _task) const noexcept;
+  /// Who acts by a delegation: the holder of the token it names, or the agent. None where neither is held.
+  [[nodiscard]] std::optional<Encoding::Principal> HolderOf(const Encoding::Delegation& _delegation) const noexcept;
+  /// Who a call or a write is written down as, which a device signed and which names this delegation. That is its holder,
+  /// but an agent only on a device where it may work and if the delegation was given. Else it is the device: it could
+  /// name anybody's delegation.
+  [[nodiscard]] Encoding::Principal CallerOf(const std::optional<Encoding::Delegation>& _delegation,
+                                             const Crypto::Hash256& _device) const noexcept;
+  /// Whether what a device asks for in an agent's name is written down as the agent's: some delegation that was given lets
+  /// the agent work there. Else the device only says so.
+  [[nodiscard]] bool MayAskAsAgent(const Crypto::Hash256& _agent, const Crypto::Hash256& _device) const noexcept;
+  /// Whether a delegation ever was one: signed by a device that decides or decided the task, for an agent of that task.
+  /// One that has run out was, and so was one whose agent is stopped. Any device can sign another, a node too, and
+  /// nothing that you are shown or that is decided about the agent may rest on it.
+  [[nodiscard]] std::expected<void, Refusal> WasGiven(const Encoding::AgentDelegation& _delegation) const noexcept;
+  /// The delegation by which an agent may work on a device now: of several, the one that lasts longest. It is NotHeld when
+  /// there never was one for that device, and else says why the last one doesn't count. The agent's creation has to be
+  /// here, since it alone says which task the agent is of.
+  [[nodiscard]] std::expected<Crypto::Hash256, Refusal> FindAgentDelegation(const Crypto::Hash256& _agent,
+                                                                            const Crypto::Hash256& _device) const noexcept;
+  /// Whether an agent of a task may work on a device now. Of an agent of another task it says Invalid.
+  [[nodiscard]] std::expected<void, Refusal> CheckAgentOf(const Crypto::Hash256& _agent, const Crypto::Hash256& _task,
+                                                          const Crypto::Hash256& _device) const noexcept;
+  /// Whether a delegation that nobody holds yet would count now, on any of the devices it names.
+  [[nodiscard]] std::expected<void, Refusal> CheckAgentDelegation(const Encoding::AgentDelegation& _delegation) const noexcept;
+  /// What a delegation lets its agent do with an object: nothing with one of another task or of none, with a task's own
+  /// object, an agent or an audit log, and no writing of an app. The creation is missing where that can't be said yet.
+  [[nodiscard]] std::expected<std::uint32_t, Refusal> AgentRightsOver(const Encoding::AgentDelegation& _delegation,
+                                                                      const Crypto::Hash256& _object) const noexcept;
+
   /// Whether a token was ever given with authority, whatever became of it.
   [[nodiscard]] std::expected<void, Refusal> WasGiven(const Encoding::Token& _token) const noexcept;
 
@@ -138,10 +179,12 @@ public:
                                                        const Encoding::LinkedItem& _item) const noexcept;
 
 private:
-  /// By what a delegation is judged: the clock, or no more than the log as it stood.
+  /// By what a delegation is judged: the clock, the clock without asking whether the root key that approved it is still in
+  /// force, or no more than the log as it stood.
   enum class Basis : std::uint8_t
   {
     Now,
+    NowByAnyRootKey,
     LogAlone
   };
 
@@ -149,12 +192,26 @@ private:
   [[nodiscard]] std::expected<void, Refusal> CheckHosting(const Crypto::Hash256& _decision, Basis _basis) const noexcept;
   [[nodiscard]] std::expected<void, Refusal> JudgeHosting(const Encoding::HostingDecision& _decision, Basis _basis) const noexcept;
   /// Whether a decision for a node rests on an approval that allows it now, and one for another device on none.
-  [[nodiscard]] std::expected<void, Refusal> CheckWhatItRestsOn(const Encoding::HostingDecision& _decision) const noexcept;
+  [[nodiscard]] std::expected<void, Refusal> CheckWhatItRestsOn(const Encoding::HostingDecision& _decision, Basis _basis) const noexcept;
+  [[nodiscard]] std::expected<void, Refusal> JudgeApproval(const Encoding::Approval& _approval, Basis _basis) const noexcept;
   /// The delegation of a principal that acts on a device: its token, and for an active object the device's hosting decision.
   [[nodiscard]] std::expected<const Encoding::Token*, Refusal> CheckDelegation(const Encoding::Principal& _holder,
                                                                                const Crypto::Hash256& _device,
                                                                                const Encoding::Delegation& _delegation,
                                                                                Basis _basis) const noexcept;
+  /// A delegation to an agent, for one that acts on a device.
+  [[nodiscard]] std::expected<void, Refusal> JudgeAgentDelegation(const Encoding::AgentDelegation& _delegation,
+                                                                  Basis _basis) const noexcept;
+  /// That the agent is one of the task its delegation names, as far as this device can tell. A node is not sent the
+  /// agent's creation, so where the store has none this says nothing against it.
+  [[nodiscard]] std::expected<void, Refusal> CheckAgentsTask(const Encoding::AgentDelegation& _delegation) const noexcept;
+  [[nodiscard]] bool MayRunAgent(const Encoding::AgentDelegation& _delegation, const Crypto::Hash256& _device) const noexcept;
+  /// Whether whoever acts by a delegation may write the object, as every device will say of a change that cites it.
+  [[nodiscard]] std::expected<Encoding::ChangeVerdict, Refusal> JudgeDelegatedWrite(const Encoding::Delegation& _delegation,
+                                                                                    const Crypto::Hash256& _device,
+                                                                                    const Crypto::Hash256& _object) const noexcept;
+  /// Whether a device decides, now or at any time, for whoever decided first.
+  [[nodiscard]] bool Decides(const Crypto::Hash256& _firstDecider, const Crypto::Hash256& _device, Basis _basis) const noexcept;
   /// What a token and a hosting decision have in common: who signed, where the log stood, and from when until when.
   [[nodiscard]] std::expected<void, Refusal> CheckIssued(const Encoding::SigningDevice& _signer, std::span<const Crypto::Hash256> _position,
                                                          std::uint64_t _issuedAtNanoseconds, std::uint64_t _expiresAtNanoseconds,

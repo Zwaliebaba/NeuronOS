@@ -4,6 +4,7 @@
 
 #include "Crypto/HashKind.h"
 #include "Encoding/Approval.h"
+#include "Encoding/AgentDelegation.h"
 #include "Encoding/Change.h"
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
@@ -54,6 +55,8 @@ constexpr std::uint64_t NANOSECONDS_IN_A_SECOND = 1'000'000'000;
     return Encoding::ReadApproval(_entry.credential).error_or(EncodingFault::None);
   case Encoding::CredentialKind::Withdrawal:
     return Encoding::ReadApprovalWithdrawal(_entry.credential).error_or(EncodingFault::None);
+  case Encoding::CredentialKind::AgentDelegation:
+    return Encoding::ReadAgentDelegation(_entry.credential).error_or(EncodingFault::None);
   case Encoding::CredentialKind::TaskRegions:
     return Encoding::ReadTaskRegions(_entry.credential).error_or(EncodingFault::None);
   case Encoding::CredentialKind::WorkingKeyCertificate:
@@ -340,6 +343,17 @@ public:
     {
       m_judged.parts.emplace_back(std::move(forgotten));
     }
+    return {};
+  }
+
+  /// The store's own count of days never goes down, and a day more leaves no part of the day before behind.
+  [[nodiscard]] Verdict Judge(const Encoding::DayCountEntry& _entry) noexcept
+  {
+    if (const auto& kept = m_index.DayCountKept(); kept && _entry.dayCount < kept->dayCount)
+    {
+      return Refuse(StoreFault::Unreadable);
+    }
+    m_judged.parts.emplace_back(_entry);
     return {};
   }
 
@@ -656,7 +670,8 @@ bool IsDrop(const Encoding::StoreCommit& _commit) noexcept
 {
   return _commit.entries.size() == 1 && (std::holds_alternative<Encoding::DropKeyEventsEntry>(_commit.entries.front()) ||
                                          std::holds_alternative<Encoding::DropChunksEntry>(_commit.entries.front()) ||
-                                         std::holds_alternative<Encoding::ForgetIntentsEntry>(_commit.entries.front()));
+                                         std::holds_alternative<Encoding::ForgetIntentsEntry>(_commit.entries.front()) ||
+                                         std::holds_alternative<Encoding::DayCountEntry>(_commit.entries.front()));
 }
 
 std::expected<JudgedCommit, Refusal> JudgeCommit(const StoreIndex& _index, const Encoding::StoreCommit& _commit, CommitOrigin _origin,

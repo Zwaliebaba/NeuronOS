@@ -383,7 +383,7 @@ void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace
   _maker.Button({.control = Control::OpenNames}, "Names", 16, footTop, m_page == Page::Names ? ButtonLook::Main : ButtonLook::Plain);
   _maker.Button({.control = Control::OpenDevices}, "Your devices", 16, footTop + BUTTON_UNITS + 8,
                 m_page == Page::Devices || m_page == Page::Description || m_page == Page::Backup || m_page == Page::AddNode ||
-                    m_page == Page::AddDevice || m_page == Page::RecoveryKey
+                    m_page == Page::AddDevice || m_page == Page::RecoveryKey || m_page == Page::RootKey
                   ? ButtonLook::Main
                   : ButtonLook::Plain);
   if (isReadOnly)
@@ -399,7 +399,8 @@ void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace
 {
   const std::int32_t noticeHeight = m_words.empty() ? 0 : NOTICE_UNITS;
   const std::int32_t panelWidth = m_room.width - _left;
-  const std::int32_t height = std::max(0, m_room.height - noticeHeight);
+  const std::int32_t stepHeight = _workspace.keyStep ? KeyStepHeight(*_workspace.keyStep, panelWidth) : 0;
+  const std::int32_t height = std::max(0, m_room.height - noticeHeight - stepHeight);
   const std::int32_t width = std::min(panelWidth - 2 * MARGIN, CONTENT_WIDTH_MAX);
   m_main.top = 0;
   m_main.visible = height;
@@ -443,6 +444,9 @@ void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace
   case Page::RecoveryKey:
     content = DrawRecoveryKey(_maker, _workspace, width);
     break;
+  case Page::RootKey:
+    content = m_rootKey ? DrawRootKey(_maker, _workspace, *m_rootKey, width) : DrawDevices(_maker, _workspace, width);
+    break;
   case Page::Task:
     if (const ShownTask* task = m_task ? FindTask(_workspace, *m_task) : nullptr)
     {
@@ -462,12 +466,16 @@ void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace
   m_main.content = content;
   if (noticeHeight != 0)
   {
-    _maker.Begin({.control = Control::Label}, Units(_left, height, panelWidth, noticeHeight),
+    _maker.Begin({.control = Control::Card}, Units(_left, height, panelWidth, noticeHeight),
                  Plain(m_isBadNews ? Drawing::Role::Alert : Drawing::Role::Status, m_words));
     _maker.Fill(Units(0, 0, panelWidth, noticeHeight), 0, m_isBadNews ? Palette::DANGER_SOFT : Palette::SOFT);
     _maker.Line(m_words, MARGIN, 10, panelWidth - 2 * MARGIN,
                 {.sizeUnits = 14, .weight = 700, .color = m_isBadNews ? Palette::DANGER : Palette::ACTION});
     _maker.End();
+  }
+  if (_workspace.keyStep)
+  {
+    DrawKeyStep(_maker, *_workspace.keyStep, _left, height + noticeHeight, panelWidth);
   }
 }
 
@@ -569,6 +577,10 @@ std::int32_t WorkspaceView::DrawTask(ListMaker& _maker, const ShownWorkspace& _w
   {
     row.Add({.control = _task.isSensitive ? Control::MarkNotSensitive : Control::MarkSensitive, .first = _task.task},
             _task.isSensitive ? "Mark not sensitive …" : "Mark sensitive …");
+    if (_task.isSensitive && std::ranges::contains(_task.states, ShownState{.kind = StateKind::WaitingForApproval}))
+    {
+      row.Add({.control = Control::MarkSensitive, .first = _task.task}, "Leave it sensitive …");
+    }
   }
   y = row.Below() + 12;
 
@@ -644,6 +656,15 @@ std::int32_t WorkspaceView::DrawObject(ListMaker& _maker, const ShownWorkspace& 
   if (naming == 0)
   {
     row.Add({.control = Control::StartNaming, .first = _object.object}, hasName ? "Names …" : "Give it a name");
+  }
+  for (const ShownState& state : _object.states)
+  {
+    if (state.kind == StateKind::WaitingForApproval && _task.isDecidedHere &&
+        !std::ranges::contains(_object.hostings, state.device, &ShownHosting::host))
+    {
+      row.Add({.control = Control::StopHosting, .first = _object.object, .second = state.device},
+              Filled("Leave it stopped on {} …", {DeviceWords(_workspace, state.device)}));
+    }
   }
   if (_object.isActive && _task.isDecidedHere && !_object.ownedBy)
   {
@@ -826,6 +847,9 @@ std::int32_t WorkspaceView::DrawDevices(ListMaker& _maker, const ShownWorkspace&
     {
       _maker.Line(LongWords(key), MARGIN, y, _width, TEXT);
       y += 24;
+      ButtonRow row(_maker, MARGIN, y, _width);
+      row.Add({.control = Control::OpenRootKey, .first = key}, "Replace it …");
+      y = row.Below() + 4;
     }
     if (_workspace.recoveryKey)
     {
@@ -1306,7 +1330,7 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
     m_main.at = 0;
   };
   m_words.clear();
-  if (ActOnJoining(_target.control, _workspace) || ActOnPackage(_target) || ActOnPlacement(_target, _workspace))
+  if (ActOnJoining(_target.control, _workspace) || ActOnPackage(_target) || ActOnPlacement(_target, _workspace) || ActOnRootKey(_target))
   {
     return;
   }
@@ -1560,6 +1584,15 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
   case Control::UseAsRentedNode:
   case Control::AddDevice:
   case Control::EndPairing:
+  case Control::OpenRootKey:
+  case Control::MakeRootKey:
+  case Control::MakeRootKeyAnyway:
+  case Control::ReplaceRootKey:
+  case Control::ApproveTaskFirst:
+  case Control::ApproveRunFirst:
+  case Control::GoOnWithKey:
+  case Control::GiveUpKey:
+  case Control::UseOtherKey:
   case Control::BringInApp:
   case Control::DropPackage:
   case Control::LookAtPackage:

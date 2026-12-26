@@ -147,7 +147,7 @@ platform, `x64` or `ARM64`. The second builds the apps, which are built for x64 
 ([ADR-027](ADR/ADR-027-building-an-app.md)).
 
 ```powershell
-msbuild NeuronCore.slnx "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Screen;Tools\Fixture;Tools\StandIn;Tools\SigningRuntime" /p:Configuration=Debug /p:Platform=x64 /m
+msbuild NeuronCore.slnx "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Screen;SecurityKey;Tools\Fixture;Tools\StandIn;Tools\SigningRuntime" /p:Configuration=Debug /p:Platform=x64 /m
 msbuild NeuronCore.slnx "/t:Apps\Tally;Apps\Ledger;Apps\Caller" /p:Configuration=Debug /p:Platform=x64 /m
 python Build\PrepareInstallations.py
 ```

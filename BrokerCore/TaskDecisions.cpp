@@ -1,6 +1,7 @@
 // BrokerCore/TaskDecisions.cpp
 #include "pch.h"
 #include "BrokerCore/TaskDecisions.h"
+#include "BrokerCore/AuditLog.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/Change.h"
 #include "Encoding/KeyEvent.h"
@@ -8,6 +9,8 @@
 #include "PCode/Outcome.h"
 
 #include <algorithm>
+#include <limits>
+#include <map>
 #include <set>
 #include <utility>
 
@@ -77,6 +80,22 @@ void TaskDecisions::Serve(std::span<const std::uint8_t> _body, std::uint64_t _de
   else if (const auto* tasks = std::get_if<Encoding::AskTasks>(&*request))
   {
     Tell(asked, *tasks);
+  }
+  else if (auto* delegated = std::get_if<Encoding::DelegateToAgent>(&*request))
+  {
+    Delegate(asked, std::move(*delegated));
+  }
+  else if (const auto* agent = std::get_if<Encoding::StopAgent>(&*request))
+  {
+    StopAgent(asked, *agent);
+  }
+  else if (std::holds_alternative<Encoding::WriteTrail>(*request))
+  {
+    WriteTrail(asked);
+  }
+  else if (const auto* key = std::get_if<Encoding::AskWhatRestsOn>(&*request))
+  {
+    TellWhatRestsOn(asked, *key);
   }
 }
 
@@ -212,6 +231,13 @@ TaskDecisions::Judged<Encoding::Approval> TaskDecisions::JudgeDraft(const Encodi
         return std::unexpected(DetailOf(ServiceDetail::TaskMismatch));
       }
     }
+    else if (spending->who.kind == Encoding::PrincipalKind::Agent)
+    {
+      if (const auto agent = JudgeAgent(spending->who.name, _draft.task); !agent)
+      {
+        return std::unexpected(agent.error());
+      }
+    }
     else if (spending->who.kind != Encoding::PrincipalKind::Device || !identity.log.IsAccepted(spending->who.name))
     {
       return std::unexpected(DetailOf(ServiceDetail::DeviceUnknown));
@@ -246,7 +272,8 @@ void TaskDecisions::Draft(const std::shared_ptr<Asked>& _asked, const Encoding::
         Refuse(_asked->onAnswer, drafted ? DetailOf(PCode::Detail::BadValue) : drafted.error());
         return CheckStep::Done;
       }
-      // Nothing is kept: whoever signs these bytes brings them back.
+      // Nothing is kept but that it was drafted: whoever signs these bytes brings them back.
+      m_parts.prepared.Note(Encoding::RootKeySigns::Approval, drafted->approvedBy, *bytes);
       _asked->onAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::ApprovalDrafted{std::move(*bytes)}});
       return CheckStep::Done;
     });
@@ -444,6 +471,263 @@ void TaskDecisions::Host(const std::shared_ptr<Asked>& _asked, const Encoding::H
     [](const Crypto::Hash256& _name) -> Encoding::TaskAnswer { return Encoding::ObjectHosted{_name}; });
 }
 
+// ── Agents ──
+
+TaskDecisions::Judged<std::monostate> TaskDecisions::JudgeAgent(const Crypto::Hash256& _agent, const Crypto::Hash256& _task) const noexcept
+{
+  const Encoding::CreateObject* creation = m_parts.identity.creations.Find(_agent);
+  if (creation == nullptr)
+  {
+    return std::unexpected(CREATION_MISSING);
+  }
+  if (creation->objectType != Encoding::AGENT_OBJECT_TYPE)
+  {
+    return std::unexpected(DetailOf(PCode::Detail::BadValue));
+  }
+  if (creation->owningTask != _task)
+  {
+    return std::unexpected(DetailOf(ServiceDetail::TaskMismatch));
+  }
+  if (m_parts.identity.credentials.IsAgentStopped(_agent))
+  {
+    return std::unexpected(DetailOf(ServiceDetail::AgentStopped));
+  }
+  return {};
+}
+
+TaskDecisions::Judged<std::monostate> TaskDecisions::JudgeScope(const Encoding::AgentScope& _scope,
+                                                                const Crypto::Hash256& _task) const noexcept
+{
+  const LocalIdentity& identity = m_parts.identity;
+  for (const Crypto::Hash256& name : _scope.runsOn)
+  {
+    const Encoding::AddDevice* device = identity.log.FindDevice(name);
+    if (device == nullptr || !identity.log.IsAccepted(name))
+    {
+      return std::unexpected(DetailOf(ServiceDetail::DeviceUnknown));
+    }
+    if (device->role == Encoding::DeviceRole::Node)
+    {
+      return std::unexpected(DetailOf(PCode::Detail::BadValue));
+    }
+  }
+  // All of them are looked at before one is said to be missing, so that one round fetches for every one.
+  const Encoding::AgentDelegation asIfGiven{.agent = {},
+                                            .task = _task,
+                                            .scope = _scope,
+                                            .signer = {},
+                                            .position = {},
+                                            .issuedAtNanoseconds = 0,
+                                            .expiresAtNanoseconds = 0,
+                                            .after = {}};
+  bool isMissing = false;
+  for (const Encoding::AgentGrant& grant : _scope.grants)
+  {
+    const auto rights = identity.authority.AgentRightsOver(asIfGiven, grant.object);
+    if (!rights)
+    {
+      isMissing = true;
+    }
+    else if (*rights != grant.rights)
+    {
+      const Encoding::CreateObject* object = m_parts.identity.creations.Find(grant.object);
+      const bool isOfTask = object != nullptr && object->owningTask == _task;
+      return std::unexpected(isOfTask ? DetailOf(PCode::Detail::BadValue) : DetailOf(ServiceDetail::TaskMismatch));
+    }
+  }
+  return isMissing ? Judged<std::monostate>(std::unexpected(CREATION_MISSING)) : Judged<std::monostate>{};
+}
+
+TaskDecisions::Judged<TaskDecisions::Signed> TaskDecisions::JudgeDelegated(const Encoding::DelegateToAgent& _asked) const noexcept
+{
+  LocalIdentity& identity = m_parts.identity;
+  const Encoding::CreateObject* created = identity.creations.Find(_asked.agent);
+  if (created == nullptr)
+  {
+    return std::unexpected(CREATION_MISSING);
+  }
+  const Crypto::Hash256 task = created->owningTask.value_or(Crypto::Hash256{});
+  if (const auto agent = JudgeAgent(_asked.agent, task); !agent)
+  {
+    return std::unexpected(agent.error());
+  }
+  if (task == Crypto::Hash256{})
+  {
+    return std::unexpected(DetailOf(PCode::Detail::BadValue));
+  }
+  if (const auto decided = JudgeTask(task); !decided)
+  {
+    return std::unexpected(decided.error());
+  }
+  // What an agent was given once is what it has for good, also with the device that decided before this one.
+  for (const auto& [name, delegation] : identity.credentials.AgentDelegations())
+  {
+    if (delegation.agent != _asked.agent)
+    {
+      continue;
+    }
+    if (const auto wasGiven = identity.authority.WasGiven(delegation); !wasGiven)
+    {
+      if (wasGiven.error() == Refusal::CreationMissing)
+      {
+        return std::unexpected(CREATION_MISSING);
+      }
+      continue; // some device's own invention
+    }
+    if (delegation.scope != _asked.scope)
+    {
+      return std::unexpected(DetailOf(ServiceDetail::AgentHasOtherScope));
+    }
+    if (const auto inForce = identity.authority.CheckAgentDelegation(delegation); inForce)
+    {
+      return Signed{.name = name, .item = {}};
+    }
+    else if (inForce.error() == Refusal::CreationMissing)
+    {
+      return std::unexpected(CREATION_MISSING);
+    }
+  }
+  const std::uint64_t now = identity.clock.NowNanoseconds();
+  const std::uint64_t until = _asked.scope.untilNanoseconds;
+  if (until <= now || until - now > AGENT_SCOPE_NANOSECONDS_MAX)
+  {
+    return std::unexpected(DetailOf(PCode::Detail::BadValue));
+  }
+  if (const auto scope = JudgeScope(_asked.scope, task); !scope)
+  {
+    return std::unexpected(scope.error());
+  }
+  if (!identity.IsViewFresh())
+  {
+    return std::unexpected(DetailOf(ServiceDetail::ViewNotFresh));
+  }
+  const Encoding::WithdrawnMatter matter = Encoding::AgentIsStopped{_asked.agent};
+  auto after = identity.credentials.WhatIsKnownToEnd({&matter, 1});
+  if (!after)
+  {
+    return std::unexpected(DetailOf(ServiceDetail::NoRoom));
+  }
+  const Encoding::AgentDelegation delegation{.agent = _asked.agent,
+                                             .task = task,
+                                             .scope = _asked.scope,
+                                             .signer = identity.signer->Name(),
+                                             .position = identity.log.PositionOf(identity.Self()),
+                                             .issuedAtNanoseconds = now,
+                                             .expiresAtNanoseconds = std::min(now + AGENT_DELEGATION_NANOSECONDS_MAX, until),
+                                             .after = std::move(*after)};
+  if (const auto checked = identity.authority.CheckAgentDelegation(delegation); !checked)
+  {
+    return Because(checked.error());
+  }
+  Encoding::Credential item = Sign(delegation);
+  const Crypto::Hash256 name = Encoding::NameOf(item);
+  return Signed{.name = name, .item = std::move(item)};
+}
+
+void TaskDecisions::Delegate(const std::shared_ptr<Asked>& _asked, Encoding::DelegateToAgent&& _delegated) noexcept
+{
+  Issue(
+    _asked, [this, delegated = std::move(_delegated)] { return JudgeDelegated(delegated); },
+    [](const Crypto::Hash256& _name) -> Encoding::TaskAnswer { return Encoding::AgentDelegated{_name}; });
+}
+
+void TaskDecisions::StopAgent(const std::shared_ptr<Asked>& _asked, const Encoding::StopAgent& _stopped) noexcept
+{
+  Withdraw(_asked, Encoding::AgentIsStopped{_stopped.agent},
+           [this]() -> Encoding::TaskAnswer
+           {
+             if (m_parts.audit != nullptr)
+             {
+               m_parts.audit->Flush([](bool) {}); // so that what it did up to here can be read elsewhere soon
+             }
+             return Encoding::AgentStopped{};
+           });
+}
+
+void TaskDecisions::WriteTrail(const std::shared_ptr<Asked>& _asked) noexcept
+{
+  const auto answer = [_asked](bool _isWritten)
+  {
+    if (_isWritten)
+    {
+      _asked->onAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::TaskAnswer{Encoding::TrailWritten{}}});
+      return;
+    }
+    _asked->onAnswer({.outcome = PCode::Outcome::NotCommitted, .detail = DetailOf(ServiceDetail::TrailNotKept), .results = {}});
+  };
+  if (m_parts.audit == nullptr)
+  {
+    answer(false);
+    return;
+  }
+  m_parts.audit->Flush(answer);
+}
+
+Encoding::Credential TaskDecisions::Sign(const Encoding::AgentDelegation& _delegation) const noexcept
+{
+  // The scope came through a reader, and the rest is this device's own.
+  Encoding::Credential item{.kind = Encoding::CredentialKind::AgentDelegation,
+                            .item = Encoding::WriteAgentDelegation(_delegation).value_or(std::vector<std::uint8_t>{}),
+                            .signatures = {}};
+  item.signatures = m_parts.identity.signer->Sign(Encoding::NameOf(item));
+  return item;
+}
+
+std::vector<Encoding::KnownAgent> TaskDecisions::KnownAgentsOf(std::span<const Crypto::Hash256> _tasks, bool& _outIsMissing) const noexcept
+{
+  const LocalIdentity& identity = m_parts.identity;
+  const std::uint64_t now = identity.clock.NowNanoseconds();
+  std::map<Crypto::Hash256, Encoding::KnownAgent> known;
+  for (const auto& [name, delegation] : identity.credentials.AgentDelegations())
+  {
+    if (!std::ranges::binary_search(_tasks, delegation.task))
+    {
+      continue;
+    }
+    // One that never counted says nothing of what the agent may do.
+    if (const auto wasGiven = identity.authority.WasGiven(delegation); !wasGiven)
+    {
+      _outIsMissing = _outIsMissing || wasGiven.error() == Refusal::CreationMissing;
+      continue;
+    }
+    if (known.size() == Encoding::KNOWN_AGENTS_MAX && !known.contains(delegation.agent))
+    {
+      continue;
+    }
+    Encoding::KnownAgent& agent = known[delegation.agent];
+    if (delegation.expiresAtNanoseconds > agent.expiresAtNanoseconds)
+    {
+      agent.agent = delegation.agent;
+      agent.task = delegation.task;
+      agent.expiresAtNanoseconds = delegation.expiresAtNanoseconds;
+      agent.scope = delegation.scope;
+    }
+    const auto checked = identity.authority.CheckAgentDelegation(delegation);
+    _outIsMissing = _outIsMissing || (!checked && checked.error() == Refusal::CreationMissing);
+    if (checked)
+    {
+      agent.standing = Encoding::AgentStanding::Works;
+    }
+  }
+  std::vector<Encoding::KnownAgent> agents;
+  agents.reserve(known.size());
+  for (auto& [name, agent] : known)
+  {
+    if (identity.credentials.IsAgentStopped(name))
+    {
+      agent.standing = Encoding::AgentStanding::Stopped;
+    }
+    else if (agent.standing != Encoding::AgentStanding::Works && agent.scope.untilNanoseconds <= now)
+    {
+      agent.standing = Encoding::AgentStanding::Ended;
+    }
+    agents.push_back(std::move(agent));
+  }
+  return agents;
+}
+
+// ── What is signed and kept ──
+
 Encoding::Credential TaskDecisions::Sign(const Encoding::HostingDecision& _decision) const noexcept
 {
   // It holds nothing that has no place in the record: two names, two times and a position of this device's own.
@@ -569,11 +853,171 @@ void TaskDecisions::Tell(const std::shared_ptr<Asked>& _asked, const Encoding::A
                                     .expiresAtNanoseconds = decision.expiresAtNanoseconds});
         }
       }
+      known.agents = KnownAgentsOf(names, isMissing);
       if (isMissing && !_isLast)
       {
         return CheckStep::NeedsCreations;
       }
       _asked->onAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(known)});
+      return CheckStep::Done;
+    });
+}
+
+namespace
+{
+
+/// Until when it lets a node host. A task that is not sensitive has no end to that.
+[[nodiscard]] std::uint64_t HostingEndOf(const Encoding::Approval& _approval) noexcept
+{
+  const auto* hosting = std::get_if<Encoding::AllowHosting>(&_approval.body);
+  return hosting != nullptr ? hosting->expiresAtNanoseconds : std::numeric_limits<std::uint64_t>::max();
+}
+
+/// Whether what `_other` allows holds all that `_approval` does. Of money it holds only that some may be spent there: two
+/// amounts are two approvals, and each has its own. One that ends sooner holds less, where `_isForAsLong`.
+[[nodiscard]] bool IsAsMuch(const Encoding::Approval& _approval, const Encoding::Approval& _other, bool _isForAsLong) noexcept
+{
+  if (_approval.task != _other.task)
+  {
+    return false;
+  }
+  if (const auto* spending = std::get_if<Encoding::AllowSpending>(&_approval.body))
+  {
+    const auto* other = std::get_if<Encoding::AllowSpending>(&_other.body);
+    return other != nullptr && other->who == spending->who && other->kind == spending->kind && other->destination == spending->destination;
+  }
+  if (std::holds_alternative<Encoding::MarkNotSensitive>(_other.body))
+  {
+    return true;
+  }
+  const auto* hosting = std::get_if<Encoding::AllowHosting>(&_approval.body);
+  const auto* other = std::get_if<Encoding::AllowHosting>(&_other.body);
+  return hosting != nullptr && other != nullptr && other->host == hosting->host &&
+         (!_isForAsLong || other->expiresAtNanoseconds >= hosting->expiresAtNanoseconds) &&
+         std::ranges::includes(other->objects, hosting->objects);
+}
+
+} // namespace
+
+void TaskDecisions::TellWhatRestsOn(const std::shared_ptr<Asked>& _asked, const Encoding::AskWhatRestsOn& _key) noexcept
+{
+  m_parts.checks.Run(
+    [this, _asked, key = _key.rootKey](bool _isLast)
+    {
+      const LocalIdentity& identity = m_parts.identity;
+      const auto& rootKeys = identity.log.Judged().rootKeys;
+      const auto isOfThem = [&](const Encoding::Approval& _approval)
+      { return key ? _approval.approvedBy == *key : !std::ranges::contains(rootKeys, _approval.approvedBy); };
+      bool isMissing = false;
+      const auto isUnjudged = [&isMissing](const std::expected<void, Refusal>& _checked)
+      {
+        const bool is = !_checked && _checked.error() == Refusal::CreationMissing;
+        isMissing = isMissing || is;
+        return is;
+      };
+      const auto counts = [&isUnjudged](const std::expected<void, Refusal>& _checked)
+      { return !isUnjudged(_checked) && _checked.has_value(); };
+
+      std::multimap<Crypto::Hash256, const Encoding::Approval*> others; // that count, by their task
+      for (const auto& [name, approval] : identity.credentials.Approvals())
+      {
+        if (!isOfThem(approval) && counts(identity.authority.CheckApproval(approval)))
+        {
+          others.emplace(approval.task, &approval);
+        }
+      }
+      Encoding::WhatRestsOn resting;
+      for (const auto& [name, approval] : identity.credentials.Approvals())
+      {
+        if (!isOfThem(approval))
+        {
+          continue;
+        }
+        if (const auto checked = identity.authority.CountsButForItsKey(approval); !counts(checked))
+        {
+          // Its task is not on this device yet. It may count, so it is counted and not named.
+          resting.approvalCount += isUnjudged(checked) ? 1 : 0;
+          continue;
+        }
+        const auto [first, last] = others.equal_range(approval.task);
+        // Before the key goes, a shorter approval by the other one hides nothing. Afterwards one that you gave anew, for
+        // as long as you chose, is your answer.
+        const bool isGivenElsewhere =
+          std::any_of(first, last, [&](const auto& _other) { return IsAsMuch(approval, *_other.second, key.has_value()); });
+        // The amount that a key still approves ends with it, whatever the other key approved beside it.
+        const bool isAmount = std::holds_alternative<Encoding::AllowSpending>(approval.body);
+        if (isGivenElsewhere && (!isAmount || !key))
+        {
+          continue;
+        }
+        ++resting.approvalCount;
+        if (resting.approvals.size() < Encoding::RESTING_APPROVALS_MAX)
+        {
+          resting.approvals.push_back({.approval = name, .task = approval.task, .body = approval.body});
+        }
+      }
+
+      const auto approvalOf = [&identity](const Encoding::HostingDecision& _decision)
+      { return _decision.approval ? identity.credentials.FindApproval(*_decision.approval) : nullptr; };
+      // A decision is renewed until its approval ends, so the approvals are held against each other and not the decisions.
+      std::map<std::pair<Crypto::Hash256, Crypto::Hash256>, std::uint64_t> hostedElsewhere; // the object and its host
+      for (const auto& [name, decision] : identity.credentials.HostingDecisions())
+      {
+        const Encoding::Approval* const approval = approvalOf(decision);
+        if (approval != nullptr && !isOfThem(*approval) && counts(identity.authority.CheckHosting(decision)))
+        {
+          std::uint64_t& until = hostedElsewhere[{decision.object, decision.host}];
+          until = std::max(until, HostingEndOf(*approval));
+        }
+      }
+      // A decision that was renewed in time is there twice, and is one thing that stops: the later one stands for both.
+      std::map<std::pair<Crypto::Hash256, Crypto::Hash256>, std::pair<std::uint64_t, Crypto::Hash256>> stopping;
+      std::set<std::pair<Crypto::Hash256, Crypto::Hash256>> unjudged; // counted and not named, as above
+      for (const auto& [name, decision] : identity.credentials.HostingDecisions())
+      {
+        const Encoding::Approval* const approval = approvalOf(decision);
+        if (approval == nullptr || !isOfThem(*approval))
+        {
+          continue;
+        }
+        const auto elsewhere = hostedElsewhere.find({decision.object, decision.host});
+        const bool isHostedElsewhere = elsewhere != hostedElsewhere.end() && (!key || elsewhere->second >= HostingEndOf(*approval));
+        if (isHostedElsewhere)
+        {
+          continue;
+        }
+        if (const auto checked = identity.authority.CountsButForItsKey(decision); !counts(checked))
+        {
+          if (isUnjudged(checked))
+          {
+            unjudged.emplace(decision.object, decision.host);
+          }
+          continue;
+        }
+        auto& latest = stopping[{decision.object, decision.host}];
+        latest = std::max(latest, {decision.expiresAtNanoseconds, name});
+      }
+      std::erase_if(unjudged, [&stopping](const auto& _place) { return stopping.contains(_place); });
+      resting.hostingCount = static_cast<std::uint32_t>(stopping.size() + unjudged.size());
+      for (const auto& [place, latest] : stopping)
+      {
+        const Encoding::HostingDecision* const decision = identity.credentials.FindHostingDecision(latest.second);
+        if (decision != nullptr && resting.hostings.size() < Encoding::RESTING_HOSTINGS_MAX)
+        {
+          resting.hostings.push_back({.decision = latest.second,
+                                      .task = decision->task,
+                                      .object = decision->object,
+                                      .host = decision->host,
+                                      .approval = decision->approval,
+                                      .expiresAtNanoseconds = decision->expiresAtNanoseconds});
+        }
+      }
+      std::ranges::sort(resting.hostings, {}, &Encoding::KnownHosting::decision);
+      if (isMissing && !_isLast)
+      {
+        return CheckStep::NeedsCreations;
+      }
+      _asked->onAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(resting)});
       return CheckStep::Done;
     });
 }
@@ -662,14 +1106,31 @@ void TaskDecisions::Withdraw(const std::shared_ptr<Asked>& _asked, const Encodin
         Refuse(_asked->onAnswer, DetailOf(ServiceDetail::DeviceUnknown));
         return CheckStep::Done;
       }
-      if (identity.creations.Find(KeyOf(_matter).first) == nullptr)
+      const Encoding::CreateObject* object = identity.creations.Find(KeyOf(_matter).first);
+      const auto* agent = std::get_if<Encoding::AgentIsStopped>(&_matter);
+      if (object == nullptr && !_isLast)
       {
-        if (!_isLast)
-        {
-          return CheckStep::NeedsCreations;
-        }
+        return CheckStep::NeedsCreations;
+      }
+      // An agent that a delegation names may work somewhere, so it can be stopped by that alone.
+      const auto namesIt = [agent](const auto& _held) { return _held.second.agent == agent->agent; };
+      if (object == nullptr && (agent == nullptr || std::ranges::none_of(identity.credentials.AgentDelegations(), namesIt)))
+      {
         Refuse(_asked->onAnswer, CREATION_MISSING);
         return CheckStep::Done;
+      }
+      if (agent != nullptr)
+      {
+        if (object != nullptr && object->objectType != Encoding::AGENT_OBJECT_TYPE)
+        {
+          Refuse(_asked->onAnswer, DetailOf(PCode::Detail::BadValue));
+          return CheckStep::Done;
+        }
+        if (identity.credentials.IsAgentStopped(agent->agent))
+        {
+          AnswerWhenKept(_asked, answer()); // for good, so once is enough, whoever did it
+          return CheckStep::Done;
+        }
       }
       if (!End(_matter))
       {
@@ -794,6 +1255,14 @@ std::uint64_t TaskDecisions::NanosecondsToRenewal() const noexcept
       next = std::min(next, half - now);
     }
   }
+  for (const auto& [name, delegation] : identity.credentials.AgentDelegations())
+  {
+    const std::uint64_t half = delegation.expiresAtNanoseconds - (delegation.expiresAtNanoseconds - delegation.issuedAtNanoseconds) / 2;
+    if (delegation.signer.device == identity.Self() && half > now)
+    {
+      next = std::min(next, half - now);
+    }
+  }
   return next;
 }
 
@@ -808,12 +1277,12 @@ void TaskDecisions::Renew() noexcept
     [this](bool _isLast)
     {
       bool isMissing = false;
-      const std::vector<Encoding::HostingDecision> due = FindDue(isMissing);
+      const bool isAnyDue = !FindDue(isMissing).empty() || !FindDueAgents(1, isMissing).empty();
       if (isMissing && !_isLast)
       {
         return CheckStep::NeedsCreations;
       }
-      if (due.empty())
+      if (!isAnyDue)
       {
         m_isRenewing = false;
         return CheckStep::Done;
@@ -827,6 +1296,14 @@ void TaskDecisions::Renew() noexcept
           for (const Encoding::HostingDecision& decision : FindDue(isMissingNow))
           {
             Encoding::Credential item = Sign(decision);
+            if (m_parts.identity.credentials.HasRoomFor(m_parts.identity.Self(), item))
+            {
+              renewed->push_back(std::move(item));
+            }
+          }
+          for (const Encoding::AgentDelegation& delegation : FindDueAgents(ITEMS_PER_COMMIT - renewed->size(), isMissingNow))
+          {
+            Encoding::Credential item = Sign(delegation);
             if (m_parts.identity.credentials.HasRoomFor(m_parts.identity.Self(), item))
             {
               renewed->push_back(std::move(item));
@@ -926,6 +1403,73 @@ std::vector<Encoding::HostingDecision> TaskDecisions::FindDue(bool& _outIsMissin
     }
     // Close to the approval's end a renewal gains too little to be worth a record.
     if (renewal.expiresAtNanoseconds >= latest->expiresAtNanoseconds + lifetime / 4 && identity.authority.CheckHosting(renewal))
+    {
+      due.push_back(std::move(renewal));
+    }
+  }
+  return due;
+}
+
+std::vector<Encoding::AgentDelegation> TaskDecisions::FindDueAgents(std::size_t _max, bool& _outIsMissing) const noexcept
+{
+  const LocalIdentity& identity = m_parts.identity;
+  const std::uint64_t now = identity.clock.NowNanoseconds();
+  std::vector<Encoding::AgentDelegation> due;
+  if (!identity.authority.CheckSigner(identity.signer->Name()) || !identity.IsViewFresh())
+  {
+    return due; // a stop may have been said that is not here yet. The next look may find a round has run
+  }
+  // The one that lasts longest of each agent, among all that were given, whichever device decided then.
+  std::map<Crypto::Hash256, const Encoding::AgentDelegation*> latest;
+  for (const auto& [name, delegation] : identity.credentials.AgentDelegations())
+  {
+    if (const auto wasGiven = identity.authority.WasGiven(delegation); !wasGiven)
+    {
+      _outIsMissing = _outIsMissing || wasGiven.error() == Refusal::CreationMissing;
+      continue;
+    }
+    const Encoding::AgentDelegation*& held = latest[delegation.agent];
+    if (held == nullptr || delegation.expiresAtNanoseconds > held->expiresAtNanoseconds)
+    {
+      held = &delegation;
+    }
+  }
+  for (const auto& [agent, held] : latest)
+  {
+    if (due.size() >= _max)
+    {
+      break;
+    }
+    const std::uint64_t lifetime = held->expiresAtNanoseconds - held->issuedAtNanoseconds;
+    const std::uint64_t until = held->scope.untilNanoseconds;
+    if (held->signer.device != identity.Self() || until <= now || held->expiresAtNanoseconds >= until ||
+        (held->expiresAtNanoseconds > now && held->expiresAtNanoseconds - now > lifetime / 2))
+    {
+      continue;
+    }
+    // One that would not count for another reason than its time is not renewed: whoever copied this device's key could
+    // have signed it before the device was lifted, and it is for you to say again what the agent may do.
+    const auto counts = identity.authority.CheckAgentDelegation(*held);
+    if (!counts && counts.error() != Refusal::Expired)
+    {
+      _outIsMissing = _outIsMissing || counts.error() == Refusal::CreationMissing;
+      continue;
+    }
+    const Encoding::WithdrawnMatter matter = Encoding::AgentIsStopped{agent};
+    auto after = identity.credentials.WhatIsKnownToEnd({&matter, 1});
+    if (!after)
+    {
+      continue;
+    }
+    Encoding::AgentDelegation renewal = *held;
+    renewal.signer = identity.signer->Name();
+    renewal.position = identity.log.PositionOf(identity.Self());
+    renewal.issuedAtNanoseconds = now;
+    renewal.expiresAtNanoseconds = std::min(now + AGENT_DELEGATION_NANOSECONDS_MAX, until);
+    renewal.after = std::move(*after);
+    const auto checked = identity.authority.CheckAgentDelegation(renewal);
+    _outIsMissing = _outIsMissing || (!checked && checked.error() == Refusal::CreationMissing);
+    if (checked && renewal.expiresAtNanoseconds > held->expiresAtNanoseconds)
     {
       due.push_back(std::move(renewal));
     }

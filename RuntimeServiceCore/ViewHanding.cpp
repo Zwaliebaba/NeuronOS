@@ -185,13 +185,13 @@ std::optional<Encoding::CreateObject> ObjectFor(const Encoding::AppManifest& _ma
   for (const AskedOutside& asked : AskedBy(_manifest, _component))
   {
     const Crypto::Hash256& hash = asked.shape->hash;
-    if (asked.exporter ||
-        (hash != _interfaces.counter && hash != _interfaces.value && hash != _interfaces.keeper && hash != _interfaces.console))
+    const bool isValue = hash == _interfaces.value || hash == _interfaces.content;
+    if (asked.exporter || (hash != _interfaces.counter && !isValue && hash != _interfaces.keeper && hash != _interfaces.console))
     {
       return std::nullopt;
     }
     hasCounter = hasCounter || hash == _interfaces.counter;
-    hasValue = hasValue || hash == _interfaces.value;
+    hasValue = hasValue || isValue;
   }
   if (hasCounter && hasValue)
   {
@@ -202,7 +202,10 @@ std::optional<Encoding::CreateObject> ObjectFor(const Encoding::AppManifest& _ma
                                 .objectType = hasValue ? Encoding::VALUE_OBJECT_TYPE : Encoding::COUNTER_OBJECT_TYPE,
                                 .owningTask = _task,
                                 .binding =
-                                  Encoding::ActiveBinding{.app = _app, .component = build->component, .exportedInterface = _interfaceHash}};
+                                  Encoding::ActiveBinding{.app = _app, .component = build->component, .exportedInterface = _interfaceHash},
+                                // A value and a large content are written whole each time, so what a version replaced
+                                // may go after a time (ADR-130). Nothing else the runtime makes says so.
+                                .isEachVersionWhole = hasValue};
 }
 
 } // namespace Neuron::RuntimeServiceCore

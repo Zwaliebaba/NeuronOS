@@ -13,6 +13,7 @@
     <ClCompile Include="PackageDesk.cpp" />
     <ClCompile Include="PackageFacts.cpp" />
     <ClCompile Include="AppSurvey.cpp" />
+    <ClCompile Include="AppContent.cpp" />
     <ClCompile Include="AppValue.cpp" />
     <ClCompile Include="AppVersions.cpp" />
     <ClCompile Include="AppView.cpp" />
@@ -21,6 +22,7 @@
     <ClCompile Include="BlobSeal.cpp" />
     <ClCompile Include="CallBook.cpp" />
     <ClCompile Include="ContentSeal.cpp" />
+    <ClCompile Include="LargeContent.cpp" />
     <ClCompile Include="DeviceAdding.cpp" />
     <ClCompile Include="MachineDesk.cpp" />
     <ClCompile Include="ObjectReader.cpp" />
@@ -28,6 +30,7 @@
     <ClCompile Include="PlacementPlan.cpp" />
     <ClCompile Include="RecoveryKeyDesk.cpp" />
     <ClCompile Include="ResultCheck.cpp" />
+    <ClCompile Include="RootKeyDesk.cpp" />
     <ClCompile Include="RunningAgain.cpp" />
     <ClCompile Include="RuntimeCore.cpp" />
     <ClCompile Include="RuntimeProgram.cpp" />
@@ -51,6 +54,7 @@
     <ClInclude Include="CallBook.h" />
     <ClInclude Include="CallParts.h" />
     <ClInclude Include="ContentSeal.h" />
+    <ClInclude Include="LargeContent.h" />
     <ClInclude Include="DeviceAdding.h" />
     <ClInclude Include="MachineDesk.h" />
     <ClInclude Include="ObjectReader.h" />
@@ -58,7 +62,8 @@
     <ClInclude Include="PlacementPlan.h" />
     <ClInclude Include="RecoveryKeyDesk.h" />
     <ClInclude Include="ResultCheck.h" />
-    <ClInclude Include="RootKeySigner.h" />
+    <ClInclude Include="RootKeyDesk.h" />
+    <ClInclude Include="RootKeys.h" />
     <ClInclude Include="RuntimeCore.h" />
     <ClInclude Include="RuntimeProgram.h" />
     <ClInclude Include="RuntimeRecords.h" />

@@ -5,14 +5,17 @@
 #pragma once
 
 #include "Crypto/Hash256.h"
+#include "Encoding/Approval.h"
 #include "Encoding/BackupDesk.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerAddress.h"
 #include "Encoding/RuntimePlacementCalls.h"
+#include "Views/ShownKeyStep.h"
 #include "Views/ShownPackage.h"
 #include "WorkspaceCore/Machines.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <optional>
@@ -240,6 +243,46 @@ struct ShownMachine
   bool operator==(const ShownMachine&) const = default;
 };
 
+/// An object that a node may run by an approval.
+struct StoppingRun
+{
+  Crypto::Hash256 task{};
+  Crypto::Hash256 object{};
+  Crypto::Hash256 host{};
+  bool isHosted = false;                  // else it was approved, and the node was not told to
+  std::uint64_t expiresAtNanoseconds = 0; // when the last approval of it ends, as far as the answer names one
+
+  auto operator<=>(const StoppingRun&) const = default;
+};
+struct StoppingAmount
+{
+  Crypto::Hash256 task{};
+  Encoding::AllowSpending spending;
+
+  bool operator==(const StoppingAmount&) const = default;
+};
+/// What rests on a root key and stops with it, by what a person knows it as (Views/WhatStops.h).
+struct WhatStops
+{
+  std::vector<Crypto::Hash256> tasks; // that become sensitive again
+  std::vector<StoppingRun> runs;
+  std::vector<StoppingAmount> amounts;
+  std::size_t unlistedCount = 0; // there was no room for them, or their task is not on this device yet
+
+  [[nodiscard]] bool IsNothing() const noexcept;
+
+  bool operator==(const WhatStops&) const = default;
+};
+
+/// What rests on one of your root keys, for the page that replaces it.
+struct ShownResting
+{
+  Crypto::Hash256 rootKey{};
+  WhatStops stops;
+
+  bool operator==(const ShownResting&) const = default;
+};
+
 struct ShownWorkspace
 {
   bool isLoaded = false; // all that this device has of it was read once
@@ -248,6 +291,11 @@ struct ShownWorkspace
   std::vector<ShownDevice> devices;
   std::vector<Encoding::RankingWeights> weights; // yours: none, or several where devices set them apart
   std::vector<Crypto::Hash256> rootKeys;
+  std::optional<Crypto::Hash256> newRootKey; // made here, and none of yours yet
+  std::optional<ShownKeyStep> keyStep;       // while something waits for a security key
+  bool isNewKeyUnsure = false;               // it wasn't made, since it could be on the security key of another one
+  std::optional<ShownResting> resting;       // on the key that was looked at last
+  WhatStops waiting;                         // for another approval, because its root key counts no more
   std::vector<ShownState> identityStates;
   std::vector<ShownState> states;    // of the workspace itself
   std::optional<ShownBackup> backup; // nothing until it was asked, and where this device keeps none
@@ -269,6 +317,10 @@ void AddHosting(ShownObject& _outObject, const ShownHosting& _hosting) noexcept;
 [[nodiscard]] const ShownTask* FindTask(const ShownWorkspace& _workspace, const Crypto::Hash256& _task) noexcept;
 /// How many of the root keys that count have no lock of the recovery key that this device knows of.
 [[nodiscard]] std::size_t RootKeysWithoutLock(const ShownWorkspace& _workspace) noexcept;
+/// The same of locks that this device made or opened itself: what another one brought may open nothing.
+[[nodiscard]] std::size_t RootKeysWithoutSureLock(const ShownWorkspace& _workspace) noexcept;
+/// What to say before that root key is replaced, where no other one is known to open the recovery key. Else empty.
+[[nodiscard]] std::string_view LastLockWords(const ShownWorkspace& _workspace, const Crypto::Hash256& _replaced) noexcept;
 [[nodiscard]] const ShownDevice* FindDevice(const ShownWorkspace& _workspace, const Crypto::Hash256& _device) noexcept;
 
 [[nodiscard]] const ShownApp* FindApp(const ShownWorkspace& _workspace, const Crypto::Hash256& _app) noexcept;

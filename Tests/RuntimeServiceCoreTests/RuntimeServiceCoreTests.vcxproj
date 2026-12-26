@@ -139,8 +139,9 @@
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="AppTests.cpp" />
-    <ClCompile Include="BlobSealTests.cpp" />
+    <ClCompile Include="LargeContentTests.cpp" />
     <ClCompile Include="ReviewHeldTests.cpp" />
+    <ClCompile Include="ContentCallTests.cpp" />
     <ClCompile Include="CrashTests.cpp" />
     <ClCompile Include="ForgettingTests.cpp" />
     <ClCompile Include="LookUpTests.cpp" />
@@ -150,6 +151,7 @@
     <ClCompile Include="ProgramTests.cpp" />
     <ClCompile Include="RecordTests.cpp" />
     <ClCompile Include="Rig.cpp" />
+    <ClCompile Include="RootKeyDeskTests.cpp" />
     <ClCompile Include="SealedStoreTests.cpp" />
     <ClCompile Include="ResultCheckTests.cpp" />
     <ClCompile Include="ServedCallTests.cpp" />

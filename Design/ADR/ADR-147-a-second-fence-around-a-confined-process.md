@@ -104,8 +104,8 @@ needed to start a process with a narrowed copy of one's own token
 - **The registry of accounts that are not signed in**, which Windows hasn't loaded.
 - **Folders and files on another PC.** Only the runners' were looked at, and only drive `C:`. The programs that a person
   installs bring their own.
-- **An account that really is an ordinary one.** The trial only imitated one. The owner's two machines have to show it,
-  as P62 asks.
+- **An account that really is an ordinary one.** The trial only imitated one. The runs on the owner's two PCs have to
+  show it, as P62 asks, and they are still to come. The owner chose on 2026-12-26 to merge before them.
 - **The key store for `Chip`**, which isn't built. ADR-146's trials ran without this fence, so they have to be repeated
   with it before `Chip` is built on them.
 - **A launcher without a logon of its own**, such as one that Windows starts as a service. The token then holds the other

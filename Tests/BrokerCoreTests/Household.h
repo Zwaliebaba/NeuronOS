@@ -19,6 +19,7 @@
 #include "Encoding/Change.h"
 #include "Encoding/Credentials.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/AgentDelegation.h"
 #include "Encoding/HostingDecision.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
@@ -217,9 +218,9 @@ public:
   {
   }
   /// The edge is a node, unless a test needs three home devices.
-  explicit Household(bool _isEdgeAtHome)
+  explicit Household(bool _isEdgeAtHome, bool _areSecurityKeysAccepted = true)
   {
-    MakeEvents(_isEdgeAtHome);
+    MakeEvents(_isEdgeAtHome, _areSecurityKeysAccepted);
     for (std::size_t index = 0; index < DEVICE_COUNT; ++index)
     {
       Certify(devices[index], WALL_START - DAY, WALL_START + 365 * DAY);
@@ -331,6 +332,24 @@ public:
                                                    .after = _terms.after,
                                                    .approval = approval,
                                                    .renewalOf = _terms.renewalOf}),
+                  signer.workingKey);
+  }
+
+  /// A delegation to an agent, which lasts as long as one may unless the terms say less.
+  [[nodiscard]] Credential Delegated(std::size_t _signer, const Hash256& _agent, const Hash256& _task, const Encoding::AgentScope& _scope,
+                                     std::uint64_t _issuedAtNanoseconds = WALL_START - HOUR, std::uint64_t _lifetimeNanoseconds = DAY) const
+  {
+    const Device& signer = devices[_signer];
+    return Signed(Encoding::CredentialKind::AgentDelegation,
+                  *Encoding::WriteAgentDelegation(
+                    {.agent = _agent,
+                     .task = _task,
+                     .scope = _scope,
+                     .signer = signer.Signer(),
+                     .position = position,
+                     .issuedAtNanoseconds = _issuedAtNanoseconds,
+                     .expiresAtNanoseconds = std::min(_issuedAtNanoseconds + _lifetimeNanoseconds, _scope.untilNanoseconds),
+                     .after = {}}),
                   signer.workingKey);
   }
 
@@ -485,17 +504,21 @@ public:
   Credential released; // marks the task not sensitive
 
 private:
-  void MakeEvents(bool _isEdgeAtHome)
+  void MakeEvents(bool _isEdgeAtHome, bool _areSecurityKeysAccepted)
   {
     std::vector<Encoding::KeyGroup> groups{rootKeys[0].Group(), rootKeys[1].Group()};
     std::ranges::sort(groups, {}, [](const Encoding::KeyGroup& _group) { return *Encoding::NameOf(_group); });
-    const std::uint32_t signing = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519);
+    std::vector<std::uint32_t> signing{static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519)};
+    if (_areSecurityKeysAccepted)
+    {
+      signing.push_back(static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::SecurityKeyP256));
+    }
     const Encoding::KeyEvent inception{.restsOn = {},
                                        .hadSeen = {},
                                        .body = Encoding::Inception{.rootKeys = std::move(groups),
                                                                    .fallbackCommitment = TestKey(3).Name(),
                                                                    .recoveryKey = Wrapping(RECOVERY_KEY),
-                                                                   .algorithms = {.signing = {signing}, .wrapping = {WRAPPING}}}};
+                                                                   .algorithms = {.signing = signing, .wrapping = {WRAPPING}}}};
     author = std::make_shared<BrokerCore::KeyLog>(Crypto::HashOf(Crypto::HashKind::KeyEvent, *Encoding::WriteKeyEvent(inception)));
     identity = AddEvent(inception, rootKeys[0]);
     for (std::size_t index = 0; index < DEVICE_COUNT; ++index)

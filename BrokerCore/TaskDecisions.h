@@ -9,12 +9,16 @@
 // left is hosting on a home device of yours, or an object of a task that is not sensitive: for those a click is enough
 // (ADR-041), and the broker can't tell a click from the runtime's own wish.
 //
+// The same goes for an agent (ADR-090): what you delegate to it reaches no further than your devices do already, so it
+// takes a click, and stopping it is for whoever asks, on any home or cache device.
+//
 // Asking again for something that gives changes nothing, and answers as the first time. Asking again to take away takes
 // away again, also what was given in between.
 #pragma once
 
 #include "BrokerCore/ServingParts.h"
 #include "Crypto/Hash256.h"
+#include "Encoding/AgentDelegation.h"
 #include "Encoding/Approval.h"
 #include "Encoding/Credentials.h"
 #include "Encoding/HostingDecision.h"
@@ -81,7 +85,11 @@ private:
   void Host(const std::shared_ptr<Asked>& _asked, const Encoding::HostObject& _hosted) noexcept;
   void Stop(const std::shared_ptr<Asked>& _asked, const Encoding::StopHosting& _stopped) noexcept;
   void Tell(const std::shared_ptr<Asked>& _asked, const Encoding::AskTasks& _tasks) noexcept;
+  void TellWhatRestsOn(const std::shared_ptr<Asked>& _asked, const Encoding::AskWhatRestsOn& _key) noexcept;
   void Mark(const std::shared_ptr<Asked>& _asked, const Encoding::MarkSensitive& _marked) noexcept;
+  void Delegate(const std::shared_ptr<Asked>& _asked, Encoding::DelegateToAgent&& _delegated) noexcept;
+  void StopAgent(const std::shared_ptr<Asked>& _asked, const Encoding::StopAgent& _stopped) noexcept;
+  void WriteTrail(const std::shared_ptr<Asked>& _asked) noexcept;
 
   /// Has a check made with the creations it needs, and then what it judged committed and taken into the book. The check
   /// is made again when the commit is built, because a removal or a withdrawal may have come in between.
@@ -91,9 +99,18 @@ private:
   [[nodiscard]] Judged<Encoding::Approval> JudgeDraft(const Encoding::DraftApproval& _draft) const noexcept;
   [[nodiscard]] Judged<Signed> JudgeGiven(const Encoding::GiveApproval& _given) const noexcept;
   [[nodiscard]] Judged<Signed> JudgeHosted(const Encoding::HostObject& _hosted) const noexcept;
+  [[nodiscard]] Judged<Signed> JudgeDelegated(const Encoding::DelegateToAgent& _asked) const noexcept;
+  /// Whether a scope may be given: devices of yours that can run an agent, and objects of the task.
+  [[nodiscard]] Judged<std::monostate> JudgeScope(const Encoding::AgentScope& _scope, const Crypto::Hash256& _task) const noexcept;
+  /// Whether an object is an agent of the task that nobody stopped.
+  [[nodiscard]] Judged<std::monostate> JudgeAgent(const Crypto::Hash256& _agent, const Crypto::Hash256& _task) const noexcept;
+  /// The agents that were delegated to for these tasks, as they stand now.
+  [[nodiscard]] std::vector<Encoding::KnownAgent> KnownAgentsOf(std::span<const Crypto::Hash256> _tasks,
+                                                                bool& _outIsMissing) const noexcept;
   /// Whether this device decides a task now.
   [[nodiscard]] Judged<std::monostate> JudgeTask(const Crypto::Hash256& _task) const noexcept;
   [[nodiscard]] Encoding::Credential Sign(const Encoding::HostingDecision& _decision) const noexcept;
+  [[nodiscard]] Encoding::Credential Sign(const Encoding::AgentDelegation& _delegation) const noexcept;
 
   /// Every approval and every hosting decision, with those that are signed and on their way to the store.
   [[nodiscard]] std::map<Crypto::Hash256, Encoding::Approval> KnownApprovals() const noexcept;
@@ -110,6 +127,9 @@ private:
   void Renew() noexcept;
   /// The renewals that are due, no more than one commit holds. `_outIsMissing` is set when a creation was missing.
   [[nodiscard]] std::vector<Encoding::HostingDecision> FindDue(bool& _outIsMissing) const noexcept;
+  /// The same for agents, as many as `_max`. A delegation that ran out while this device was away is renewed too: you
+  /// said until when the agent works, and nobody stopped it.
+  [[nodiscard]] std::vector<Encoding::AgentDelegation> FindDueAgents(std::size_t _max, bool& _outIsMissing) const noexcept;
   /// How long until the next decision of this device is due, and no longer than between two looks.
   [[nodiscard]] std::uint64_t NanosecondsToRenewal() const noexcept;
 

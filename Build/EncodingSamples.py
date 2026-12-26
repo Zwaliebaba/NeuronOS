@@ -31,6 +31,7 @@ KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT, KIND_SESSION = 2, 6, 
 KIND_APP_MANIFEST = 23
 KIND_MACHINE_SESSION = 42
 KIND_BACKUP_PERMIT = 46
+KIND_AGENT_DELEGATION = 56
 KIND_APPROVAL, KIND_WITHDRAWAL = 28, 29
 KIND_OUTSIDE_QUESTION, KIND_OUTSIDE_STATEMENT, KIND_TASK_REGIONS = 59, 60, 61
 KIND_INTERFACE, KIND_EXPORT_DECISION, KIND_EFFECT_APPROVAL, KIND_JOURNAL_ENTRY, KIND_SPENDING_TOTAL = 8, 38, 39, 40, 41
@@ -53,7 +54,9 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "RecoveryKeyLocks",
            "EffectOrder", "ExportDecision", "ExportPermit", "EffectApproval", "JournalEntry", "SpendingTotal", "JournalStart",
            "ToldLocks", "SecurityKeyAsk", "SecurityKeyAnswer",
-           "OutsideQuestion", "OutsideStatement", "RunTerms", "OutsideRequest", "OutsideResult", "TaskRegions"]
+           "OutsideQuestion", "OutsideStatement", "RunTerms", "OutsideRequest", "OutsideResult", "TaskRegions",
+           "AgentDelegation", "AuditBatch", "AuditMark",
+           "RootKeyRequest", "RootKeyResult", "RootKeyBook"]
 
 
 def u8(value):
@@ -180,6 +183,9 @@ def changes():
     "CreateCounter": head + first + listed([]) + u8(0) + u8(0) + u8(1) + u8(1) + u32(1) + u8(0) + u8(0),
     "CreateActiveObject": head + later + POSITION + u8(0) + u8(0) + u8(1) + u8(2) + name(0x11) + u32(2) + optional(name(0x62))
                           + optional(name(0x6C) + name(0x63) + name(0x64)),
+    # Mode 4: decided by one device, and each version is the whole value (ADR-130).
+    "CreateWholeValue": head + later + POSITION + u8(0) + u8(0) + u8(1) + u8(4) + name(0x11) + u32(2) + optional(name(0x62))
+                        + optional(name(0x6C) + name(0x63) + name(0x64)),
     "CreateSingleWriter": head + later + POSITION + u8(0) + u8(0) + u8(1) + u8(3) + name(0x11) + u32(3) + optional(name(0x62))
                           + u8(0),
     "Write": head + later + POSITION + optional(name(0x65) + optional(name(0x66))) + optional(name(0x67)) + u8(2) + name(0x68)
@@ -261,7 +267,18 @@ def allow_spending():
 def withdrawals():
   head = VERSION + SIGNER + name(0x98)
   return {"TaskIsSensitive": head + u8(1) + name(0x93) + listed([name(0x95), name(0x96)]),
-          "ObjectIsStopped": head + u8(2) + name(0x91) + name(0x92) + listed([])}
+          "ObjectIsStopped": head + u8(2) + name(0x91) + name(0x92) + listed([]),
+          "AgentIsStopped": head + u8(3) + name(0x98) + listed([])}
+
+
+def agent_scope():
+  """What an agent may do, from ADR-090: on two devices, to read one object and to do all with another."""
+  grants = [name(0x91) + u32(1), name(0x94) + u32(7)]
+  return listed([name(0x11), name(0x92)]) + listed(grants) + u64(5_000_000) + u64(100) + u64(START + HOUR)
+
+
+def agent_delegation():
+  return VERSION + name(0x98) + name(0x93) + agent_scope() + SIGNER + POSITION + LIFETIME + listed([name(0x95)])
 
 
 def task_records():
@@ -275,6 +292,11 @@ def task_records():
     ("StopHosting", "TaskRequest", VERSION + u8(4) + name(0x91) + name(0x92)),
     ("MarkSensitive", "TaskRequest", VERSION + u8(5) + name(0x93)),
     ("AskTasks", "TaskRequest", VERSION + u8(6) + listed([name(0x93), name(0x98)])),
+    ("DelegateToAgent", "TaskRequest", VERSION + u8(7) + name(0x98) + agent_scope()),
+    ("StopAgent", "TaskRequest", VERSION + u8(8) + name(0x98)),
+    ("WriteTrail", "TaskRequest", VERSION + u8(9)),
+    ("AskWhatRestsOnAKey", "TaskRequest", VERSION + u8(10) + optional(root_key)),
+    ("AskWhatRestsOnNone", "TaskRequest", VERSION + u8(10) + u8(0)),
     ("ApprovalDrafted", "TaskAnswer", VERSION + u8(1) + sized(b"\x01\x02\x03")),
     ("ApprovalGiven", "TaskAnswer", VERSION + u8(2) + name(0x95)),
     ("ObjectHosted", "TaskAnswer", VERSION + u8(3) + name(0x97)),
@@ -282,14 +304,22 @@ def task_records():
     ("TaskMarkedSensitive", "TaskAnswer", VERSION + u8(5)),
     ("TasksKnown", "TaskAnswer", VERSION + u8(6) + listed([name(0x93) + u8(0) + u8(1), name(0x98) + u8(1) + u8(0)])
      + listed([name(0x97) + name(0x93) + name(0x91) + name(0x92) + optional(name(0x95)) + u64(START + HOUR),
-               name(0x99) + name(0x98) + name(0x94) + name(0x11) + u8(0) + u64(START + HOUR)])),
+               name(0x99) + name(0x98) + name(0x94) + name(0x11) + u8(0) + u64(START + HOUR)])
+     + listed([name(0x98) + name(0x93) + u8(2) + u64(START + HOUR) + agent_scope()])),
+    ("AgentDelegated", "TaskAnswer", VERSION + u8(7) + name(0x97)),
+    ("AgentStopped", "TaskAnswer", VERSION + u8(8)),
+    ("TrailWritten", "TaskAnswer", VERSION + u8(9)),
+    ("WhatRestsOn", "TaskAnswer", VERSION + u8(10)
+     + listed([name(0x95) + name(0x93) + u8(1) + allow_hosting(), name(0x96) + name(0x98) + u8(2),
+               name(0x97) + name(0x98) + u8(3) + allow_spending()]) + u32(5)
+     + listed([name(0x97) + name(0x93) + name(0x91) + name(0x92) + optional(name(0x95)) + u64(START + HOUR)]) + u32(1)),
   ]
 
 
 def store_records():
   """What the object store appends (ADR-054): a piece of an item, a commit with each kind of entry that
   goes with others, a drop, which goes alone, and the entries of a store that is written anew (ADR-114) and of
-  forgetting intents (ADR-115), which go alone as well."""
+  forgetting intents (ADR-115), which go alone as well, and the store's count of days (ADR-130)."""
   write = changes()["Write"]
   signatures = signature_record(hash_of(KIND_CHANGE, write))
   caller = u8(3) + name(0x92)
@@ -312,6 +342,7 @@ def store_records():
     "CommitOfKeptSignatures": VERSION + u8(2) + listed([u8(13) + listed([name(0x44), name(0x45)])]),
     "CommitOfForgottenIntents":
       VERSION + u8(2) + listed([u8(14) + u64(START // 1_000_000_000) + listed([name(0x72), name(0x73)]) + listed([name(0x77)])]),
+    "CommitOfADayCount": VERSION + u8(2) + listed([u8(15) + u64(41) + u64(3 * HOUR) + u64(START) + u64(START + HOUR)]),
   }
 
 
@@ -836,6 +867,54 @@ def recovery_key_records():
   ]
 
 
+def audit_records():
+  """What a device's broker writes into its audit log, and where that log stands, from ADR-091."""
+  agent, task = name(0x98), name(0x93)
+  read = agent + task + u8(1) + name(0x91) + u32(0) + u32(0) + u64(7) + u64(START) + u64(START + HOUR)
+  refused = agent + task + u8(3) + bytes(32) + u32(0) + u32(24) + u64(1) + u64(START) + u64(START)
+  effect = task + name(0x72) + u8(2) + agent + name(0x11) + u8(2) + name(0x99) + name(0x95) + u64(500) + u64(START)
+  sent = effect + u8(1)
+  ended = effect + u8(2) + u8(1) + u32(0) + u64(400)
+  gap = optional(u64(START - HOUR) + u64(START))
+  whole = u64(3) + u64(START) + u64(START + HOUR) + gap + listed([read, refused]) + listed([sent, ended]) + \
+    listed([agent + u64(12)]) + u64(2)
+  return [
+    ("AuditBatch", "AuditBatch", VERSION + whole),
+    ("AuditBatchOfAGap", "AuditBatch",
+     VERSION + u64(1) + u64(START) + u64(START) + gap + listed([]) + listed([]) + listed([]) + u64(0)),
+    ("AuditMarkAtFirst", "AuditMark", VERSION + u8(0) + u64(1) + u8(0) + optional(u64(START))),
+    ("AuditMark", "AuditMark", VERSION + optional(name(0x6A)) + u64(4) + optional(name(0x6B)) + u8(0)),
+  ]
+
+
+def root_key_records():
+  """Root keys on security keys: what the person asks, how it goes, and what a device keeps of their credentials (ADR-146)."""
+  progress = lambda stage, rest: VERSION + u8(1) + u64(0x77) + u8(stage) + rest
+  nothing_made = optional(None) + u8(0) + u8(0) + optional(None) + sized(b"")
+  credential = lambda fill: sized(bytes([fill]) * 16) + sized(bytes([fill + 1]) * 97)
+  new = credential(0x41) + optional(credential(0x43)) + optional(credential(0x45))
+  learned = credential(0x47) + optional(None) + optional(None)
+  return [
+    ("AskMakeRootKey", "RootKeyRequest", VERSION + u8(1) + u64(0x77) + u8(1)),
+    ("AskSignWithRootKey", "RootKeyRequest", VERSION + u8(2) + u64(0x77) + group_name(ROOT_ONE) + u8(3) + sized(b"\x58\x59")),
+    ("AskGoOnWithRootKey", "RootKeyRequest", VERSION + u8(3) + u64(0x77)),
+    ("AskGiveUpRootKey", "RootKeyRequest", VERSION + u8(4) + u64(0x77)),
+    ("AskRootKeyProgress", "RootKeyRequest", VERSION + u8(5) + u64(0x77)),
+    ("AskRootKeysHere", "RootKeyRequest", VERSION + u8(6)),
+    ("RootKeyTouch", "RootKeyResult", progress(2, optional(group_name(ROOT_ONE)) + u32(1) + u32(7) + nothing_made)),
+    ("RootKeySwap", "RootKeyResult", progress(3, optional(None) + u32(2) + u32(7) + nothing_made)),
+    ("RootKeyMade", "RootKeyResult",
+     progress(4, optional(None) + u32(0) + u32(0) + optional(None) + u8(0) + u8(0) + optional(ROOT_ONE) + sized(b""))),
+    ("RootKeySigned", "RootKeyResult",
+     progress(4, optional(None) + u32(0) + u32(0) + optional(None) + u8(0) + u8(0) + optional(None) + sized(b"\x5A\x5B"))),
+    ("RootKeyNotMade", "RootKeyResult",
+     progress(5, optional(None) + u32(0) + u32(0) + optional(u8(10)) + u8(0) + u8(1) + optional(None) + sized(b""))),
+    ("RootKeysAreHere", "RootKeyResult", VERSION + u8(2) + listed([name(0x31), name(0x32)])),
+    ("BookOfTwoRootKeys", "RootKeyBook", VERSION + listed([new, learned])),
+    ("BookOfNoRootKey", "RootKeyBook", VERSION + listed([])),
+  ]
+
+
 def samples():
   """Every sample: (its name, its record, the kind its name is taken with or None, its bytes)."""
   found = [(sample, "KeyEvent", KIND_KEY_EVENT, data) for sample, data in key_events().items()]
@@ -850,6 +929,9 @@ def samples():
   found += [(sample, "Approval", KIND_APPROVAL, data) for sample, data in approvals().items()]
   found += [(sample, "ApprovalWithdrawal", KIND_WITHDRAWAL, data) for sample, data in withdrawals().items()]
   found += [(sample, record, None, data) for sample, record, data in task_records()]
+  found += [(sample, record, None, data) for sample, record, data in audit_records()]
+  found.append(("AgentDelegation", "AgentDelegation", KIND_AGENT_DELEGATION, agent_delegation()))
+  found += [(sample, record, None, data) for sample, record, data in root_key_records()]
   found += [(sample, "Change", KIND_CHANGE, data) for sample, data in changes().items()]
   chunks = listed([name(0xA1) + name(0xA2) + name(0x11), name(0xA3) + name(0xA2) + name(0x13)])
   head = VERSION + name(0x68) + name(0x11) + u64(8) + u32(1) + u32(1)
@@ -878,6 +960,7 @@ def samples():
 
   items = [(1, KIND_CERTIFICATE, certificate), (2, KIND_TOKEN, tokens()["TokenFromDevice"]), (3, KIND_HOSTING, hosting),
            (4, KIND_APPROVAL, approvals()["MarkNotSensitive"]), (5, KIND_WITHDRAWAL, withdrawals()["TaskIsSensitive"]),
+           (9, KIND_AGENT_DELEGATION, agent_delegation()),
            (10, KIND_TASK_REGIONS, task_regions()["TaskRegions"])]
   items.sort(key=lambda item: hash_of(item[1], item[2]))
   credentials = [u8(number) + sized(data) + sized(signature_record(hash_of(kind, data))) for number, kind, data in items]

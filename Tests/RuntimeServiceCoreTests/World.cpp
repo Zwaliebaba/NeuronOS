@@ -77,6 +77,7 @@ World::World(Fresh) noexcept
   AddObject(FRONT_CREATION, FRONT_COMPONENT);
   AddObject(LEDGER_CREATION, LEDGER_COMPONENT);
   AddObject(DECOY_CREATION, WRONG_COMPONENT);
+  AddObject(FOREIGN_CREATION, TALLY_COMPONENT);
 }
 
 void World::Restart() noexcept
@@ -84,13 +85,10 @@ void World::Restart() noexcept
   instances.clear();
 }
 
-void World::StartCaller(std::vector<Encoding::ProgramImport> _imports) noexcept
+void World::StartCaller(std::vector<Encoding::ProgramImport> _imports, const Encoding::Principal& _holder) noexcept
 {
-  Encoding::StartedProgram program{.component = ComponentName(CALLER_COMPONENT),
-                                   .app = APP,
-                                   .holder = {.kind = Encoding::PrincipalKind::Device, .name = EDGE},
-                                   .arguments = {'c', 0},
-                                   .imports = std::move(_imports)};
+  Encoding::StartedProgram program{
+    .component = ComponentName(CALLER_COMPONENT), .app = APP, .holder = _holder, .arguments = {'c', 0}, .imports = std::move(_imports)};
   programIntent = RuntimeServiceCore::ProgramIntent(program, 1);
   kept[Encoding::STARTED_PROGRAMS_NAME] =
     Encoding::WriteStartedPrograms({.programs = {std::move(program)}}).value_or(std::vector<std::uint8_t>{});
@@ -117,6 +115,7 @@ std::optional<Encoding::ServeCall> World::TakeLocalCall(const Encoding::SendCall
     kept[value.name] = value.bytes;
   }
   ++localSendCount;
+  localSends.push_back(_send);
   localSendTasks.push_back(_send.task);
   Encoding::ServeCall call;
   call.callerDevice = EDGE;
@@ -257,11 +256,12 @@ InstanceMove World::NextMove(FakeInstance& _instance) noexcept
   {
     ledger.sawPostDenied = true;
   }
-  const App& app = _instance.component == TALLY_COMPONENT    ? tallyApp
-                   : _instance.component == CALLER_COMPONENT ? callerApp
-                   : _instance.component == VIEW_COMPONENT   ? callerApp
-                   : _instance.component == FRONT_COMPONENT  ? frontApp
-                                                             : vaultApp;
+  const App& app = _instance.component == TALLY_COMPONENT     ? tallyApp
+                   : _instance.component == CALLER_COMPONENT  ? callerApp
+                   : _instance.component == VIEW_COMPONENT    ? callerApp
+                   : _instance.component == WATCHER_COMPONENT ? callerApp
+                   : _instance.component == FRONT_COMPONENT   ? frontApp
+                                                              : vaultApp;
   const AppStep step = app ? app(_instance.entered.interfaceIndex, _instance.entered.operation, _instance.entered.values, _instance.replies)
                            : AppStep{AppFault{}};
   if (const auto* call = std::get_if<AppCall>(&step))
@@ -453,6 +453,8 @@ std::vector<std::uint8_t> World::ServeStore(const Encoding::RuntimeToStore& _req
   {
     if (const auto found = chunks.find(item->name); found != chunks.end() && item->kind == Encoding::StoredItemKind::Chunk)
     {
+      ++reads[item->name];
+      droppedChunks.erase(item->name);
       done(Encoding::ItemRead{.bytes = found->second});
     }
   }
@@ -460,6 +462,7 @@ std::vector<std::uint8_t> World::ServeStore(const Encoding::RuntimeToStore& _req
   {
     const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Chunk, keep->chunk);
     chunks[name] = keep->chunk;
+    droppedChunks.erase(name);
     done(Encoding::ChunkKept{.name = name});
   }
   else if (const auto* commit = std::get_if<Encoding::CommitKeptValues>(&_request))
@@ -650,13 +653,27 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
   else if (const auto* find = std::get_if<Encoding::FindEpoch>(&_request))
   {
     readKeyAskCount += find->epoch ? 1 : 0;
-    if (find->epoch && (isReadKeyRefused || *find->epoch != EPOCH))
+    const bool isLater = find->epoch ? *find->epoch == LATER_EPOCH : hasLaterEpoch;
+    if (find->epoch && (isReadKeyRefused || (!isLater && *find->epoch != EPOCH)))
     {
       answer = Refused<Encoding::RuntimeToBrokerAnswer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::NoWrap);
     }
     else
     {
-      done(Encoding::EpochFound{.epoch = EPOCH, .writer = EDGE, .key = EPOCH_KEY});
+      done(Encoding::EpochFound{.epoch = isLater ? LATER_EPOCH : EPOCH, .writer = EDGE, .key = isLater ? LATER_EPOCH_KEY : EPOCH_KEY});
+    }
+  }
+  else if (const auto* read = std::get_if<Encoding::ReadAsAgent>(&_request))
+  {
+    agentReads.push_back(*read);
+    if (agentReads.size() <= agentReadsMax && (!agentMayRead || *agentMayRead == read->object))
+    {
+      done(Encoding::ReadAllowed{});
+    }
+    else
+    {
+      answer =
+        Answer{.outcome = PCode::Outcome::Rejected, .detail = static_cast<std::uint32_t>(PCode::Detail::CapabilityRevoked), .results = {}};
     }
   }
   else if (const auto* owner = std::get_if<Encoding::OwnerAsks>(&_request))
@@ -683,13 +700,20 @@ Encoding::RuntimeToBrokerAnswer World::Commit(const Encoding::CommitVersion& _co
 {
   using Answer = Encoding::RuntimeToBrokerAnswer;
   ++commitCount;
-  if (epochEndedCount != 0)
+  hasLaterEpoch = hasLaterEpoch || commitCount == commitsBeforeLaterEpoch;
+  // Of the two epochs it hands out only one can be written in. Any other one is of a device that this one doesn't read.
+  const Crypto::Hash256& closed = hasLaterEpoch ? EPOCH : LATER_EPOCH;
+  const bool isWritable = std::ranges::all_of(_commit.chunks, [&closed](const Encoding::ManifestChunk& _chunk)
+                                              { return _chunk.epoch != closed && _chunk.writer == EDGE; });
+  if (epochEndedCount != 0 || !isWritable)
   {
-    --epochEndedCount;
+    epochEndedCount -= epochEndedCount != 0 ? 1 : 0;
     return Refused<Answer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::EpochEnded);
   }
   const auto found = objects.find(_commit.object);
-  if (found == objects.end() || _commit.chunks.empty() || !chunks.contains(_commit.chunks[0].address))
+  const bool isHere = std::ranges::all_of(_commit.chunks, [this](const Encoding::ManifestChunk& _chunk)
+                                          { return chunks.contains(_chunk.address) && !droppedChunks.contains(_chunk.address); });
+  if (found == objects.end() || _commit.chunks.empty() || !isHere)
   {
     return Refused<Answer>(PCode::Outcome::Rejected, Encoding::ServiceDetail::ChunkMissing);
   }

@@ -10,7 +10,9 @@
 #include "Encoding/BackupMessages.h"
 #include "Encoding/BackupReading.h"
 #include "Encoding/BackupRecords.h"
+#include "Encoding/AgentDelegation.h"
 #include "Encoding/Approval.h"
+#include "Encoding/AuditBatch.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Change.h"
 #include "Encoding/Chunk.h"
@@ -33,6 +35,7 @@
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
 #include "Encoding/RecoveryKeyLocks.h"
+#include "Encoding/RootKeyDesk.h"
 #include "Encoding/RecoveryNote.h"
 #include "Encoding/ServedMachines.h"
 #include "Encoding/SessionCertificate.h"
@@ -124,6 +127,9 @@ constexpr RoundTrip BACKUP_BOOK = ReadAndWrite<Encoding::ReadBackupBook, Encodin
 constexpr RoundTrip RECOVERY_NOTE = ReadAndWrite<Encoding::ReadRecoveryNote, Encoding::WriteRecoveryNote>;
 constexpr RoundTrip RECOVERY_KEY_LOCKS = ReadAndWrite<Encoding::ReadRecoveryKeyLocks, Encoding::WriteRecoveryKeyLocks>;
 constexpr RoundTrip TOLD_LOCKS = ReadAndWrite<Encoding::ReadToldLocks, Encoding::WriteToldLocks>;
+constexpr RoundTrip ROOT_KEY_REQUEST = ReadAndWrite<Encoding::ReadRootKeyRequest, Encoding::WriteRootKeyRequest>;
+constexpr RoundTrip ROOT_KEY_RESULT = ReadAndWrite<Encoding::ReadRootKeyResult, Encoding::WriteRootKeyResult>;
+constexpr RoundTrip ROOT_KEY_BOOK = ReadAndWrite<Encoding::ReadRootKeyBook, Encoding::WriteRootKeyBook>;
 
 constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_INCEPTION, KEY_EVENT},
@@ -145,6 +151,7 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_TOKEN_FROM_ACTIVE_OBJECT, TOKEN},
   Sample{SAMPLE_CREATE_COUNTER, CHANGE},
   Sample{SAMPLE_CREATE_ACTIVE_OBJECT, CHANGE},
+  Sample{SAMPLE_CREATE_WHOLE_VALUE, CHANGE},
   Sample{SAMPLE_WRITE, CHANGE},
   Sample{SAMPLE_MANIFEST_OF_TWO_CHUNKS, ReadAndWrite<Encoding::ReadManifest, Encoding::WriteManifest>},
   Sample{SAMPLE_MACHINE_READ, CALL},
@@ -247,6 +254,7 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_COMMIT_OF_A_COPY_WHOLE, STORED},
   Sample{SAMPLE_COMMIT_OF_KEPT_SIGNATURES, STORED},
   Sample{SAMPLE_COMMIT_OF_FORGOTTEN_INTENTS, STORED},
+  Sample{SAMPLE_COMMIT_OF_A_DAY_COUNT, STORED},
   Sample{SAMPLE_OWN_APP, APP},
   Sample{SAMPLE_FOREIGN_APP, APP},
   Sample{SAMPLE_OWN_PUBLICATION, PUBLICATION},
@@ -340,6 +348,20 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_NO_LOCKS, RECOVERY_KEY_LOCKS},
   Sample{SAMPLE_LOCKS_OF_TWO_TELLERS, TOLD_LOCKS},
   Sample{SAMPLE_NO_TOLD_LOCKS, TOLD_LOCKS},
+  Sample{SAMPLE_ASK_MAKE_ROOT_KEY, ROOT_KEY_REQUEST},
+  Sample{SAMPLE_ASK_SIGN_WITH_ROOT_KEY, ROOT_KEY_REQUEST},
+  Sample{SAMPLE_ASK_GO_ON_WITH_ROOT_KEY, ROOT_KEY_REQUEST},
+  Sample{SAMPLE_ASK_GIVE_UP_ROOT_KEY, ROOT_KEY_REQUEST},
+  Sample{SAMPLE_ASK_ROOT_KEY_PROGRESS, ROOT_KEY_REQUEST},
+  Sample{SAMPLE_ASK_ROOT_KEYS_HERE, ROOT_KEY_REQUEST},
+  Sample{SAMPLE_ROOT_KEY_TOUCH, ROOT_KEY_RESULT},
+  Sample{SAMPLE_ROOT_KEY_SWAP, ROOT_KEY_RESULT},
+  Sample{SAMPLE_ROOT_KEY_MADE, ROOT_KEY_RESULT},
+  Sample{SAMPLE_ROOT_KEY_SIGNED, ROOT_KEY_RESULT},
+  Sample{SAMPLE_ROOT_KEY_NOT_MADE, ROOT_KEY_RESULT},
+  Sample{SAMPLE_ROOT_KEYS_ARE_HERE, ROOT_KEY_RESULT},
+  Sample{SAMPLE_BOOK_OF_TWO_ROOT_KEYS, ROOT_KEY_BOOK},
+  Sample{SAMPLE_BOOK_OF_NO_ROOT_KEY, ROOT_KEY_BOOK},
   Sample{SAMPLE_ASK_RECOVERY_KEY_STATE, BACKUP_REQUEST},
   Sample{SAMPLE_ASK_UNLOCK_RECOVERY_KEY, BACKUP_REQUEST},
   Sample{SAMPLE_ASK_LOCK_RECOVERY_KEY, BACKUP_REQUEST},
@@ -384,6 +406,19 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_JOURNAL_ENDED, JOURNAL_ENTRY},
   Sample{SAMPLE_SPENDING_TOTAL, ReadAndWrite<Encoding::ReadSpendingTotal, Encoding::WriteSpendingTotal>},
   Sample{SAMPLE_JOURNAL_START, ReadAndWrite<Encoding::ReadJournalStart, Encoding::WriteJournalStart>},
+  Sample{SAMPLE_AGENT_IS_STOPPED, ReadAndWrite<Encoding::ReadApprovalWithdrawal, Encoding::WriteApprovalWithdrawal>},
+  Sample{SAMPLE_DELEGATE_TO_AGENT, TASK_REQUEST},
+  Sample{SAMPLE_STOP_AGENT, TASK_REQUEST},
+  Sample{SAMPLE_TASKS_KNOWN, TASK_ANSWER},
+  Sample{SAMPLE_AGENT_DELEGATED, TASK_ANSWER},
+  Sample{SAMPLE_AGENT_STOPPED, TASK_ANSWER},
+  Sample{SAMPLE_WRITE_TRAIL, TASK_REQUEST},
+  Sample{SAMPLE_TRAIL_WRITTEN, TASK_ANSWER},
+  Sample{SAMPLE_AUDIT_BATCH, ReadAndWrite<Encoding::ReadAuditBatch, Encoding::WriteAuditBatch>},
+  Sample{SAMPLE_AUDIT_BATCH_OF_A_GAP, ReadAndWrite<Encoding::ReadAuditBatch, Encoding::WriteAuditBatch>},
+  Sample{SAMPLE_AUDIT_MARK_AT_FIRST, ReadAndWrite<Encoding::ReadAuditMark, Encoding::WriteAuditMark>},
+  Sample{SAMPLE_AUDIT_MARK, ReadAndWrite<Encoding::ReadAuditMark, Encoding::WriteAuditMark>},
+  Sample{SAMPLE_AGENT_DELEGATION, ReadAndWrite<Encoding::ReadAgentDelegation, Encoding::WriteAgentDelegation>},
   Sample{SAMPLE_QUESTION_OF_DATA, ReadAndWrite<Encoding::ReadOutsideQuestion, Encoding::WriteOutsideQuestion>},
   Sample{SAMPLE_QUESTION_OF_AN_EFFECT, ReadAndWrite<Encoding::ReadOutsideQuestion, Encoding::WriteOutsideQuestion>},
   Sample{SAMPLE_QUESTION_OF_A_LOOK_UP, ReadAndWrite<Encoding::ReadOutsideQuestion, Encoding::WriteOutsideQuestion>},

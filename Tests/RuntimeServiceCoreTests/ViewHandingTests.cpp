@@ -8,6 +8,7 @@
 #include "RuntimeServiceCore/ViewHanding.h"
 #include "Tests/RuntimeServiceCoreTests/World.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <variant>
@@ -116,8 +117,23 @@ public:
         const Encoding::CreateObject creation = Held(made);
         const auto* const mode = std::get_if<Encoding::DecidedByOneDevice>(&creation.mode);
         Assert::IsTrue(mode != nullptr && mode->device == EDGE && creation.owningTask == task && creation.binding.has_value());
+        // A value is written whole each time, and its creation says so, in a way that every reader takes (ADR-130).
+        Assert::IsTrue(creation.isEachVersionWhole && Encoding::MayEachVersionBeWhole(creation));
       }
     }
+  }
+
+  TEST_METHOD(AnObjectWithLargeContentIsDecidedByThisDevice)
+  {
+    const auto interfaces = TestInterfaces();
+    Encoding::AppManifest manifest = Made({{VAULT_COMPONENT}});
+    std::erase_if(manifest.components[0].interfaces,
+                  [&interfaces](const PCode::InterfaceShape& _shape) { return _shape.hash == interfaces.value; });
+    Assert::AreEqual(std::size_t{2}, manifest.components[0].interfaces.size(), L"what is left is its content and its own");
+    const Encoding::CreateObject creation = Held(ObjectFor(manifest, APP, 0, VAULT_INTERFACE, NameOf(30, 1), EDGE, interfaces));
+    const auto* const mode = std::get_if<Encoding::DecidedByOneDevice>(&creation.mode);
+    Assert::IsTrue(mode != nullptr && mode->device == EDGE);
+    Assert::IsTrue(creation.isEachVersionWhole && Encoding::MayEachVersionBeWhole(creation));
   }
 };
 

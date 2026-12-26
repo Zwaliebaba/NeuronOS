@@ -1,0 +1,498 @@
+name: Nightly
+
+# What takes too long to wait for after every change, every night on main (owner decision, 2026-12-26; ADR-150): the suites in
+# Debug as the projects say and under AddressSanitizer, ARM64, and the fuzz targets. What every change waits for is in
+# build.yml. A fault that only these find can be on main for up to a day, so whoever sees this red repairs it before
+# anything else. Start it by hand on a branch whose change could break one of them: `gh workflow run nightly.yml --ref <branch>`.
+#
+# Every step that has something to run BLOCKS, as in build.yml, and the runner is the same image.
+#
+# x64 AND ARM64 (owner decision, 2026-12-23; ADR-139, which replaces ADR-016's x64-only CI). Every job but one runs on x64.
+# The Debug|ARM64 job builds the tree on an ARM64 runner and runs the suites that can differ by processor, the
+# demonstrator, the two-machine rehearsal and the cryptography in Release. Asan and Fuzz stay on x64. The "Check the
+# build shape" step still holds every ARM64 setting to its x64 one.
+#
+# AND ASAN, the suites under AddressSanitizer (owner decision, 2026-12-19; ADR-013). It is Debug
+# with /fsanitize=address, in a job of its own so that it runs beside the Debug job and not after
+# it. The configuration's settings are held to Debug's by Build/CheckProjectFiles.py.
+#
+# CRYPTO IS OPTIMIZED IN DEBUG AND ASAN (ADR-141, not yet reviewed by the owner). The suites spend most of their time in
+# its arithmetic, and BrokerCoreTests alone took 54 minutes under the sanitizer. Every other project is as it was, and
+# Crypto in Fuzz too. The Asan job ends by building Crypto unoptimized once and running CryptoTests on it.
+#
+# AND FUZZ, the fuzz targets (owner decision, 2026-12-20; ADR-022). Each target in Fuzz/ is built in the
+# Fuzz configuration -- Asan with libFuzzer -- and run for 60 seconds by Build/RunFuzz.py, from seeds it makes fresh:
+# ncc's components of Apps/CompilerTests and Pasm's of the seed texts in RunFuzz.py, the descriptions cut from both,
+# programs that call one of them, and what RunFuzz.py says of the others. Sixty seconds is a smoke test: it finds what
+# is shallow and proves the target still runs. Deep fuzzing is a longer run on a developer's machine.
+
+on:
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  # FindTestedTree.py looks up earlier runs of this workflow.
+  actions: read
+
+env:
+  SOLUTION: NeuronCore.slnx
+  # The Debug|x64 and the Asan|x64 jobs each run as two parts: `services` runs these suites, which hold about half of the
+  # minutes, and `rest` every other one, so a new suite is run without being named here. build.yml has the same line.
+  SERVICE_SUITES: BrokerCoreTests RuntimeServiceCoreTests
+
+jobs:
+  # Whether a run has already passed on exactly these files, Markdown aside, in which case the jobs below are skipped
+  # (ADR-150). It is what a merge brings: main then holds the files that the pull request was tested on.
+  tested:
+    name: Tested before
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    outputs:
+      tested: ${{ steps.find.outputs.tested }}
+      artifact: ${{ steps.find.outputs.artifact }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Look for a run that passed on these files
+        id: find
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 Build/FindTestedTree.py
+
+  # The suites run in two jobs, several test processes at a time (ADR-150). Each job builds the whole solution. `rest`
+  # goes on with the demonstrator and the two-machine test.
+  windows:
+    name: Debug|x64 (${{ matrix.part }})
+    needs: tested
+    if: needs.tested.outputs.tested != 'true'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 120
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: services
+            choice: --only
+          - part: rest
+            choice: --except
+
+    env:
+      CONFIGURATION: Debug
+      PLATFORM: x64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+
+      # MSBuild resolves the toolset itself. The scripts below that start other tools may read it from here.
+      - name: Import the MSVC environment
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $install = & $vswhere -latest -products * -property installationPath
+          if (-not $install) { throw "vswhere found no Visual Studio installation." }
+          $devcmd = Join-Path $install 'Common7\Tools\VsDevCmd.bat'
+          cmd /c "`"$devcmd`" -arch=amd64 -host_arch=amd64 -no_logo && set" | ForEach-Object {
+            if ($_ -match '^(INCLUDE|LIB|LIBPATH|VCINSTALLDIR|VCToolsInstallDir|VCToolsVersion|VSINSTALLDIR)=(.*)$') {
+              "$($Matches[1])=$($Matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+          }
+          "VSWHERE_INSTALL=$install" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      # AGENTS.md §3 asks for toolset v145 and MSVC Build Tools 14.52 or later, which is where
+      # /std:c++23 stopped being a preview switch. If the image is older than that, this is where
+      # it shows -- before a build error that would look like a defect in the code.
+      - name: Record the toolchain
+        shell: pwsh
+        run: |
+          Write-Output "runner image : $env:ImageOS / $env:ImageVersion"
+          Write-Output "visual studio: $env:VSWHERE_INSTALL"
+          Write-Output "msvc tools   : $env:VCToolsVersion"
+          msbuild -version -nologo
+          Write-Output "--- python ---"
+          python --version
+
+      # First, because it is seconds and it catches the class of mistake that would otherwise
+      # surface as a confusing build failure: a file missing from a project, a header in a
+      # directory clang-tidy will never see, an include that reaches across a layer, or Debug and
+      # Release drifting apart.
+      - name: Check the build shape and the project registries
+        shell: pwsh
+        run: python Build\CheckProjectFiles.py
+
+      # /warnaserror covers MSBuild's own warnings; /WX for the compiler is set in the projects.
+      - name: Build
+        id: build
+        shell: pwsh
+        run: |
+          msbuild $env:SOLUTION `
+            /p:Configuration=$env:CONFIGURATION /p:Platform=$env:PLATFORM `
+            /m /nologo /v:minimal /warnaserror `
+            /flp:LogFile=build.log`;Verbosity=normal
+
+      # Every app's component, which its project's ncc target writes (ADR-027). A Utility project
+      # whose target never ran builds green and writes nothing, so a missing component is a failure.
+      - name: Check every app was built
+        shell: pwsh
+        run: |
+          $apps = @(Get-ChildItem Apps -Directory | Where-Object { Test-Path "$($_.FullName)\$($_.Name).vcxproj" })
+          if ($apps.Count -eq 0) { throw "No app project in Apps/." }
+          foreach ($app in $apps) {
+            $component = "x64\$env:CONFIGURATION\$($app.Name).component"
+            if (-not (Test-Path $component)) { throw "$($app.Name) built no component at $component." }
+            $names = "x64\$env:CONFIGURATION\$($app.Name).names"
+            if (-not (Test-Path $names)) { throw "$($app.Name) built no names beside its component, at $names." }
+            Write-Output "app: $component, $((Get-Item $component).Length) bytes"
+          }
+
+      # Every *Tests.dll the build produced, through vstest.console.exe. vstest reports "no tests found" as a pass, so the
+      # script asks each suite for its tests first and fails unless each of them has a result: a solution with no test
+      # suite at all is not a solution that passed its tests (AGENTS.md §3).
+      #
+      # The minutes each suite took end in a notice on the job, which can be read without the log: that is how to find
+      # the suite that became slow.
+      #
+      # SystemTests.dll is among them. It starts two real installations and exempts their two gates from loopback
+      # isolation, which takes an administrator: this runner's user is one (ADR-070).
+      - name: Run the unit tests
+        shell: pwsh
+        run: python Build\RunTests.py --configuration $env:CONFIGURATION --platform $env:PLATFORM ${{ matrix.choice }} ($env:SERVICE_SUITES -split ' ')
+
+      # The script a person starts the demonstrator with (Design/Demonstrator.md), without the person, so that the guide
+      # stays true. It exempts the two gates from loopback isolation and takes that back (ADR-070).
+      #
+      # This step and the two after it run in `rest` alone, and also when a suite before them failed: they need the
+      # build, not the suites.
+      - name: Run the demonstrator
+        if: ${{ !cancelled() && matrix.part == 'rest' && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: python Build\RunDemonstrator.py --unattended
+
+      # The package of the two-machine test for an ARM64 machine is made on an x64 one, from the ARM64 programs and
+      # Visual Studio's ARM64 debug runtime (ADR-139). It can't run here: the ARM64 job runs what it holds.
+      - name: Make the two-machine package for ARM64 too
+        if: ${{ !cancelled() && matrix.part == 'rest' && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          msbuild $env:SOLUTION "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Tools\Fixture;Tools\StandIn;Tools\SigningRuntime;Screen;SecurityKey" `
+            /p:Configuration=$env:CONFIGURATION /p:Platform=ARM64 /m /nologo /v:minimal /warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "the ARM64 programs did not build." }
+          python Build\PrepareInstallations.py --arm64
+
+      # The package of the two-machine test, and both halves of it from two copies, on this one machine
+      # (Design/Demonstrator.md, "On two machines").
+      - name: Rehearse the two-machine test
+        if: ${{ !cancelled() && matrix.part == 'rest' && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: python Build\PrepareInstallations.py --rehearse
+
+      - name: Upload the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-debug-${{ matrix.part }}
+          path: build.log
+          if-no-files-found: ignore
+
+      - name: Upload the test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-debug-${{ matrix.part }}
+          path: TestResults
+          if-no-files-found: ignore
+
+  # ARM64, on an ARM64 runner (owner decision, 2026-12-23; ADR-139). Kept small: it runs the suites whose result can
+  # differ between the two processors, the demonstrator and the two-machine test's rehearsal. The apps are built for x64
+  # alone (ADR-027); this job builds them with the x64 ncc, and again with the ARM64 one, which must give the same bytes.
+  arm64:
+    name: Debug|ARM64
+    needs: tested
+    if: needs.tested.outputs.tested != 'true'
+    runs-on: windows-11-vs2026-arm
+    timeout-minutes: 150
+
+    env:
+      CONFIGURATION: Debug
+      SUITES: CryptoTests EncodingTests IpcTests MergeTests NccCoreTests PlatformTests RuntimeTests SessionTests SystemTests
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: arm64
+
+      - name: Build
+        shell: pwsh
+        run: |
+          msbuild $env:SOLUTION /p:Configuration=$env:CONFIGURATION /p:Platform=ARM64 `
+            /m /nologo /v:minimal /warnaserror `
+            /flp:LogFile=build-arm64.log`;Verbosity=normal
+          if ($LASTEXITCODE -ne 0) { throw "the ARM64 build failed." }
+          $apps = @(Get-ChildItem Apps -Directory | Where-Object { Test-Path "$($_.FullName)\$($_.Name).vcxproj" })
+          msbuild $env:SOLUTION "/t:$(($apps | ForEach-Object { "Apps\$($_.Name)" }) -join ';')" `
+            /p:Configuration=$env:CONFIGURATION /p:Platform=x64 /m /nologo /v:minimal /warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "the apps did not build." }
+
+      # The components beside the ARM64 programs, where the suites look for them, made by the ARM64 ncc with the command
+      # each app's project gives it.
+      - name: Check the ARM64 ncc makes the same bytes
+        shell: pwsh
+        run: |
+          function Sources($folder) {
+            @(Get-ChildItem $folder -Filter *.c | Sort-Object Name | ForEach-Object { "$($folder -replace '\\','/')/$($_.Name)" })
+          }
+          $apps = @(Get-ChildItem Apps -Directory | Where-Object { Test-Path "$($_.FullName)\$($_.Name).vcxproj" }).Name
+          if ($apps.Count -eq 0) { throw "No app project in Apps/." }
+          foreach ($app in $apps) {
+            $built = "ARM64\$env:CONFIGURATION\$app.component"
+            $arguments = @($built) + (Sources "Apps/$app") + (Sources 'Apps/Libc') + @('-I', 'Apps/Libc', '-I', 'Apps')
+            & "ARM64\$env:CONFIGURATION\Ncc.exe" @arguments
+            if ($LASTEXITCODE -ne 0) { throw "the ARM64 ncc did not compile $app." }
+            $x64 = (Get-FileHash "x64\$env:CONFIGURATION\$app.component").Hash
+            if ((Get-FileHash $built).Hash -ne $x64) { throw "$app.component differs between the ARM64 and the x64 ncc." }
+            Write-Output "$app.component: the same bytes"
+          }
+
+      - name: Run the unit tests that can differ by processor
+        shell: pwsh
+        run: python Build\RunTests.py --configuration $env:CONFIGURATION --platform ARM64 --only ($env:SUITES -split ' ')
+
+      - name: Run the demonstrator
+        shell: pwsh
+        run: python Build\RunDemonstrator.py --unattended
+
+      - name: Rehearse the two-machine test
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: python Build\PrepareInstallations.py --rehearse
+
+      # The timing tests exist in Release alone (ADR-101), and what they found on x64 says nothing about ARM64.
+      - name: Test the cryptography in Release
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          msbuild $env:SOLUTION "/t:Tests\CryptoTests" /p:Configuration=Release /p:Platform=ARM64 `
+            /m /nologo /v:minimal /warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "the Release build of the cryptography failed." }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
+          & $vstest ARM64\Release\CryptoTests.dll /Platform:ARM64 "/Logger:console;verbosity=detailed" /Logger:trx /ResultsDirectory:TestResults
+          if ($LASTEXITCODE -ne 0) { throw "vstest reported failures." }
+
+      - name: Upload the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-arm64
+          path: build-arm64.log
+          if-no-files-found: ignore
+
+      - name: Upload the test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-arm64
+          path: TestResults
+          if-no-files-found: ignore
+
+  # The same two parts as Debug|x64 (ADR-150).
+  asan:
+    name: Asan|x64 (${{ matrix.part }})
+    needs: tested
+    if: needs.tested.outputs.tested != 'true'
+    runs-on: windows-2025-vs2026
+    # Runners have differed by 1.8 times.
+    timeout-minutes: 120
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: services
+            choice: --only
+          - part: rest
+            choice: --except
+
+    env:
+      CONFIGURATION: Asan
+      PLATFORM: x64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+
+      # One project at a time (ADR-013). MSBuild copies the AddressSanitizer runtime beside every
+      # suite it builds, all six share one output directory, and in a parallel build two copies of
+      # the one file collide: the loser retries with MSB3026, which /warnaserror makes fatal.
+      - name: Build
+        shell: pwsh
+        run: |
+          msbuild $env:SOLUTION `
+            /p:Configuration=$env:CONFIGURATION /p:Platform=$env:PLATFORM `
+            /m:1 /nologo /v:minimal /warnaserror `
+            /flp:LogFile=build-asan.log`;Verbosity=normal
+
+      # As in the Debug job. A report from AddressSanitizer ends the process it is in, so the tests that were still to run
+      # there have no result, and the script names them and prints the report.
+      - name: Run the unit tests under AddressSanitizer
+        shell: pwsh
+        run: python Build\RunTests.py --configuration $env:CONFIGURATION --platform $env:PLATFORM ${{ matrix.choice }} ($env:SERVICE_SUITES -split ' ')
+
+      # Crypto is built optimized in Asan, because every suite waits for it (ADR-141), and an optimizer may take away the
+      # very access the sanitizer would have reported. So Crypto is built once more as it was written, and its own suite
+      # run on that. It is the last thing the job does with this output directory: it leaves the unoptimized library
+      # there. The log has to show that the compiler was given /Od and never /O2, or the step tested nothing new.
+      - name: Test the cryptography unoptimized under AddressSanitizer
+        if: matrix.part == 'rest'
+        shell: pwsh
+        run: |
+          $sheet = Join-Path $env:GITHUB_WORKSPACE 'Build\UnoptimizedCrypto.props'
+          if (-not (Test-Path $sheet)) { throw "$sheet is not there." }
+          msbuild $env:SOLUTION "/t:Tests\CryptoTests" `
+            /p:Configuration=$env:CONFIGURATION /p:Platform=$env:PLATFORM "/p:ForceImportAfterCppTargets=$sheet" `
+            /m:1 /nologo /v:minimal /warnaserror `
+            /flp:LogFile=build-asan-unoptimized.log`;Verbosity=detailed
+          if ($LASTEXITCODE -ne 0) { throw "The unoptimized build failed." }
+          $compiles = @(Select-String -Path build-asan-unoptimized.log -Pattern '\bcl(\.exe)?"?\s+/c\s' | ForEach-Object { $_.Line })
+          $unoptimized = @($compiles | Where-Object { $_ -match '\s/Od\s' })
+          $optimized = @($compiles | Where-Object { $_ -match '\s/O[12x]\s' })
+          Write-Output "compiler runs: $($compiles.Count), with /Od: $($unoptimized.Count), optimized: $($optimized.Count)"
+          if ($unoptimized.Count -eq 0) { throw "Nothing was compiled with /Od: Crypto was not built again unoptimized." }
+          if ($optimized.Count -ne 0) { throw "Something was still compiled optimized." }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
+          if (-not $vstest) { throw "vstest.console.exe not found." }
+          & $vstest "x64\$env:CONFIGURATION\CryptoTests.dll" /Platform:x64 /Logger:trx /ResultsDirectory:TestResults
+          if ($LASTEXITCODE -ne 0) { throw "vstest reported failures under AddressSanitizer in CryptoTests, unoptimized." }
+
+      - name: Upload the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-asan-${{ matrix.part }}
+          path: |
+            build-asan.log
+            build-asan-unoptimized.log
+          if-no-files-found: ignore
+
+      - name: Upload the test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-asan-${{ matrix.part }}
+          path: TestResults
+          if-no-files-found: ignore
+
+  fuzz:
+    name: Fuzz|x64
+    needs: tested
+    if: needs.tested.outputs.tested != 'true'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+
+      # The fuzz targets load the AddressSanitizer runtime, a DLL beside the compiler and not in System32 (ADR-013), so
+      # the directory of the MSVC tools goes on the PATH for the run.
+      - name: Import the MSVC tools directory
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $install = & $vswhere -latest -products * -property installationPath
+          if (-not $install) { throw "vswhere found no Visual Studio installation." }
+          $devcmd = Join-Path $install 'Common7\Tools\VsDevCmd.bat'
+          $tools = cmd /c "`"$devcmd`" -arch=amd64 -host_arch=amd64 -no_logo && set VCToolsInstallDir" |
+            Select-String '^VCToolsInstallDir=(.*)$' | ForEach-Object { $_.Matches[0].Groups[1].Value }
+          if (-not $tools) { throw "VsDevCmd did not say where the MSVC tools are." }
+          $bin = Join-Path $tools 'bin\Hostx64\x64'
+          Write-Output "MSVC tools: $bin"
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      # ncc and Pasm, which make the seeds, in Debug: neither has a Fuzz configuration.
+      - name: Build ncc and Pasm
+        shell: pwsh
+        run: |
+          msbuild $env:SOLUTION "/t:Tools\Ncc;Tools\Pasm" /p:Configuration=Debug /p:Platform=x64 `
+            /m /nologo /v:minimal /warnaserror
+
+      - name: Build the fuzz targets
+        shell: pwsh
+        run: |
+          msbuild $env:SOLUTION /p:Configuration=Fuzz /p:Platform=x64 `
+            /m /nologo /v:minimal /warnaserror `
+            /flp:LogFile=build-fuzz.log`;Verbosity=normal
+
+      - name: Run the fuzz targets
+        shell: pwsh
+        run: python Build\RunFuzz.py --ncc x64\Debug\Ncc.exe --pasm x64\Debug\Pasm.exe --seconds 60
+
+      - name: Upload what a fuzz target found
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-findings
+          path: x64/Fuzz/Work/*/artifacts
+          if-no-files-found: ignore
+
+      - name: Upload the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-fuzz
+          path: build-fuzz.log
+          if-no-files-found: ignore
+
+  # Only when every job above passed: the word that FindTestedTree.py looks for. A job that failed, was cancelled or was
+  # skipped keeps this one from running.
+  passed:
+    name: Passed
+    needs: [tested, windows, arm64, asan, fuzz]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Say so
+        run: echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > tested.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.tested.outputs.artifact }}
+          path: tested.txt
+          retention-days: 4
+          overwrite: true

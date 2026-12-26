@@ -12,6 +12,7 @@
 #include "Tests/BrokerCoreTests/Books.h"
 #include "Tests/BrokerCoreTests/Household.h"
 #include "Tests/BrokerCoreTests/Machine.h"
+#include "Tests/BrokerCoreTests/Office.h"
 
 #include <array>
 #include <deque>
@@ -31,267 +32,6 @@ using Encoding::AllowHosting;
 using Encoding::MarkNotSensitive;
 using Encoding::ServiceDetail;
 using PCode::Outcome;
-
-struct Talk
-{
-  struct Asked
-  {
-    Bytes request;
-    std::optional<TaskDecisions::Answered> answer = {};
-    std::size_t answerCount = 0;
-    bool isMade = false;
-  };
-  std::deque<Asked> asked;
-  bool isReady = false;
-  bool hasHeardOfOthers = true;                   // of another device's key events, when it starts
-  bool isBookFull = false;                        // once it has been read
-  std::vector<Encoding::SignedRecord> heard = {}; // the key events it hears of then
-};
-
-/// The one part of the broker under test, with what it needs around it and nothing else.
-class Desk final : public Platform::Program
-{
-public:
-  Desk(Platform::Port& _port, Talk& _talk)
-    : m_port(_port),
-      m_talk(_talk)
-  {
-  }
-
-  [[nodiscard]] Platform::NextTurn Start() noexcept override
-  {
-    m_talk.isReady = false;
-    const auto channels = m_port.StartupChannels(); // in the order Around gives them: the launcher, gate, store and runtime
-    for (std::size_t index = 0; index < m_neighbors.size(); ++index)
-    {
-      m_neighbors[index] = std::make_unique<BrokerCore::Neighbor>(m_port, channels[index], WINDOW);
-    }
-    m_reader = std::make_unique<BrokerCore::IdentityReader>(m_port, Store(),
-                                                            [this](std::unique_ptr<BrokerCore::LocalIdentity>&& _identity, std::string_view)
-                                                            {
-                                                              if (_identity != nullptr)
-                                                              {
-                                                                m_service =
-                                                                  std::make_unique<Service>(m_port, m_neighbors, std::move(_identity));
-                                                                HearOfOthers();
-                                                                m_talk.isReady = true;
-                                                              }
-                                                            });
-    m_reader->Start();
-    return EndTurn();
-  }
-
-  [[nodiscard]] Platform::NextTurn OnEvent(const Platform::Event& _event) noexcept override
-  {
-    for (const auto& neighbor : m_neighbors)
-    {
-      neighbor->Handle(_event);
-    }
-    return EndTurn();
-  }
-
-private:
-  static constexpr Ipc::Window WINDOW{
-    .callCountMax = 64, .callBytesMax = std::uint64_t{32} << 20u, .answerBytesMax = Ipc::WINDOW_BYTES_MAX};
-  static constexpr std::uint64_t POLL_NANOSECONDS = SECOND / 100;
-  using Neighbors = std::array<std::unique_ptr<BrokerCore::Neighbor>, 4>;
-
-  struct Service
-  {
-    Service(Platform::Port& _port, const Neighbors& _neighbors, std::unique_ptr<BrokerCore::LocalIdentity>&& _identity)
-      : identity(std::move(_identity)),
-        committer(*_neighbors[2], *identity->signer, identity->chains),
-        checks(*_neighbors[2], identity->creations, identity->orders),
-        sessions(_port, *_neighbors[1], BrokerCore::SessionSelf{.identity = identity.get(), .machine = nullptr, .clock = &identity->clock},
-                 {}, [](Session::RequestArrived&&) {}),
-        watch(_port, sessions),
-        view(*_neighbors[3]),
-        parts{.port = _port,
-              .store = *_neighbors[2],
-              .runtime = *_neighbors[3],
-              .identity = *identity,
-              .committer = committer,
-              .checks = checks,
-              .sessions = sessions,
-              .watch = watch,
-              .view = view},
-        tasks(parts)
-    {
-    }
-
-    std::unique_ptr<BrokerCore::LocalIdentity> identity;
-    BrokerCore::Committer committer;
-    BrokerCore::CheckRunner checks;
-    BrokerCore::PeerSessions sessions;
-    BrokerCore::DeviceWatch watch;
-    BrokerCore::IdentityView view;
-    BrokerCore::ServingParts parts;
-    TaskDecisions tasks;
-  };
-
-  void HearOfOthers()
-  {
-    BrokerCore::LocalIdentity& identity = *m_service->identity;
-    static_cast<void>(identity.log.TakeEvents(m_talk.heard));
-    if (m_talk.isBookFull)
-    {
-      identity.credentials.Limit({.itemsMax = 0});
-    }
-    if (m_talk.hasHeardOfOthers)
-    {
-      identity.syncs.Note(identity.PeerDevices().front(), identity.clock.NowNanoseconds());
-    }
-  }
-
-  [[nodiscard]] BrokerCore::Neighbor& Store() const
-  {
-    return *m_neighbors[2];
-  }
-
-  [[nodiscard]] Platform::NextTurn EndTurn() noexcept
-  {
-    const std::uint64_t now = m_port.MonotonicNanoseconds();
-    for (const auto& neighbor : m_neighbors)
-    {
-      while (const auto call = neighbor->NextCall())
-      {
-        neighbor->Refuse(call->call);
-      }
-    }
-    std::uint64_t next = now + POLL_NANOSECONDS;
-    if (m_service)
-    {
-      for (Talk::Asked& asked : m_talk.asked)
-      {
-        if (!std::exchange(asked.isMade, true))
-        {
-          m_service->tasks.Serve(asked.request, now + 20 * SECOND,
-                                 [&asked](TaskDecisions::Answered&& _answer)
-                                 {
-                                   asked.answer = std::move(_answer);
-                                   ++asked.answerCount;
-                                 });
-        }
-      }
-      m_service->tasks.Turn();
-      m_service->committer.Turn();
-      next = m_service->committer.IsDue() ? now : std::min(next, m_service->tasks.NextWakeNanoseconds());
-    }
-    for (const auto& neighbor : m_neighbors)
-    {
-      neighbor->Send(now);
-      next = neighbor->IsDue() ? now : next;
-    }
-    return {.deadlineNanoseconds = next};
-  }
-
-  Platform::Port& m_port;
-  Talk& m_talk;
-  Neighbors m_neighbors;
-  std::unique_ptr<BrokerCore::IdentityReader> m_reader;
-  std::unique_ptr<Service> m_service;
-};
-
-struct Office
-{
-  explicit Office(Household&& _house = {}, std::size_t _self = CENTER)
-    : house(std::move(_house)),
-      machine(house, {_self}, true, 1, [this](Platform::Port& _port) { return std::make_unique<Desk>(_port, talk); })
-  {
-    Start();
-  }
-
-  void Start()
-  {
-    talk.isReady = false;
-    machine.Start();
-    Assert::IsTrue(machine.RunUntil([this] { return talk.isReady; }), L"it did not start");
-  }
-  void Restart(std::uint64_t _wallNanoseconds = WALL_START)
-  {
-    machine.CutPower();
-    machine.SetWallClock(_wallNanoseconds);
-    Start();
-  }
-
-  [[nodiscard]] StoreStandIn& Store() const
-  {
-    return machine.At(0).store;
-  }
-
-  Talk::Asked& Begin(const Encoding::TaskRequest& _request)
-  {
-    return talk.asked.emplace_back(Talk::Asked{.request = *Encoding::WriteTaskRequest(_request)});
-  }
-  [[nodiscard]] TaskDecisions::Answered Ask(const Encoding::TaskRequest& _request)
-  {
-    const Talk::Asked& asked = Begin(_request);
-    Assert::IsTrue(machine.RunUntil([&asked] { return asked.answer.has_value(); }), L"it was not answered");
-    Assert::AreEqual(std::size_t{1}, asked.answerCount);
-    return Held(asked.answer);
-  }
-  template <class Result> [[nodiscard]] Result Done(const Encoding::TaskRequest& _request)
-  {
-    const TaskDecisions::Answered answer = Ask(_request);
-    Assert::IsTrue(answer.outcome == Outcome::Done, std::format(L"refused with {}", answer.detail).c_str());
-    return ResultOf<Result>(answer);
-  }
-  void Refused(const Encoding::TaskRequest& _request, std::uint32_t _detail, Outcome _outcome = Outcome::Rejected)
-  {
-    const TaskDecisions::Answered answer = Ask(_request);
-    Assert::AreEqual(_detail, answer.detail);
-    Assert::AreEqual(static_cast<std::uint32_t>(_outcome), static_cast<std::uint32_t>(answer.outcome));
-    Assert::IsFalse(answer.results.has_value());
-  }
-
-  /// What a person does: have the approval drafted, sign it with a root key, and give it back.
-  [[nodiscard]] Hash256 Approve(const Encoding::ApprovalBody& _body, std::uint8_t _rootKey = 1)
-  {
-    return Done<Encoding::ApprovalGiven>(SignedDraft(_body, _rootKey)).approval;
-  }
-  [[nodiscard]] Encoding::GiveApproval SignedDraft(const Encoding::ApprovalBody& _body, std::uint8_t _rootKey = 1)
-  {
-    const TestKey rootKey(_rootKey);
-    Bytes approval =
-      Done<Encoding::ApprovalDrafted>(Encoding::DraftApproval{.task = house.otherTask, .rootKey = rootKey.Name(), .body = _body}).approval;
-    Bytes signatures = rootKey.Sign(Crypto::HashOf(Crypto::HashKind::Approval, approval));
-    return {.approval = std::move(approval), .signatures = std::move(signatures)};
-  }
-  [[nodiscard]] AllowHosting ForThe(std::size_t _host, std::vector<Hash256> _objects, std::uint64_t _days = 60) const
-  {
-    std::ranges::sort(_objects);
-    return {.host = house.devices[_host].name, .objects = std::move(_objects), .expiresAtNanoseconds = WALL_START + _days * DAY};
-  }
-  [[nodiscard]] Encoding::HostObject Hosting(const Hash256& _object, std::size_t _host = EDGE, std::uint64_t _days = 30) const
-  {
-    return {.object = _object,
-            .host = house.devices[_host].name,
-            .issuedAtNanoseconds = WALL_START,
-            .expiresAtNanoseconds = WALL_START + _days * DAY};
-  }
-  [[nodiscard]] Encoding::StopHosting Stopping(const Hash256& _object, std::size_t _host = EDGE) const
-  {
-    return {.object = _object, .host = house.devices[_host].name};
-  }
-
-  /// What another device makes of all that the store kept: the decision by which a device hosts, if it does.
-  [[nodiscard]] std::optional<Encoding::HostingDecision> SeenElsewhere(const Hash256& _object, std::size_t _host = EDGE,
-                                                                       std::uint64_t _wallNanoseconds = WALL_START) const
-  {
-    Books books(house);
-    books.SetWallClock(_wallNanoseconds);
-    for (const Credential& credential : Store().credentials)
-    {
-      books.Hold(credential);
-    }
-    const auto hosting = books.identity->authority.FindHosting(_object, house.devices[_host].name);
-    return hosting ? std::optional(*books.identity->credentials.FindHostingDecision(*hosting)) : std::nullopt;
-  }
-
-  Household house;
-  Talk talk;
-  Machine machine;
-};
 
 } // namespace
 
@@ -348,6 +88,148 @@ public:
     Assert::IsTrue(known.hostings.empty() && !known.tasks.at(0).isSensitive);
     static_cast<void>(office.Done<Encoding::TaskMarkedSensitive>(Encoding::MarkSensitive{.task = office.house.otherTask}));
     Assert::IsTrue(ask({office.house.otherTask}).tasks.at(0).isSensitive);
+  }
+
+  TEST_METHOD(WhatRestsOnARootKeyIsToldBeforeAndAfterItIsReplaced)
+  {
+    Office office;
+    const Hash256& object = office.house.stranger;
+    const Hash256& task = office.house.otherTask;
+    const auto restsOn = [&office](std::optional<Hash256> _key)
+    {
+      auto resting = office.Done<Encoding::WhatRestsOn>(Encoding::AskWhatRestsOn{.rootKey = _key});
+      // The household's first key marked its other task from the start.
+      const auto isOfTheHouse = [&office](const auto& _one) { return _one.task == office.house.task; };
+      resting.approvalCount -= static_cast<std::uint32_t>(std::erase_if(resting.approvals, isOfTheHouse));
+      resting.hostingCount -= static_cast<std::uint32_t>(std::erase_if(resting.hostings, isOfTheHouse));
+      return resting;
+    };
+    const Hash256 one = TestKey(1).Name();
+    const Hash256 two = TestKey(2).Name();
+    Assert::IsTrue(restsOn(one) == Encoding::WhatRestsOn{});
+
+    const AllowHosting allowed = office.ForThe(EDGE, {object});
+    const Hash256 hosting = office.Approve(allowed, 1);
+    const Hash256 decision = office.Done<Encoding::ObjectHosted>(office.Hosting(object)).decision;
+    Encoding::AllowSpending spending{.who = {.kind = Encoding::PrincipalKind::Device, .name = office.house.devices[CENTER].name},
+                                     .kind = 4,
+                                     .destination = Filled(9),
+                                     .costMicrocentsMax = 100,
+                                     .expiresAtNanoseconds = WALL_START + 5 * DAY};
+    const Hash256 paying = office.Approve(spending, 1);
+    spending.costMicrocentsMax = 7;
+    const Hash256 other = office.Approve(spending, 2);
+    // Each amount ends with its own key, also where the other key approved one beside it.
+    Encoding::WhatRestsOn resting = restsOn(one);
+    std::vector<Hash256> names{hosting, paying};
+    std::ranges::sort(names);
+    Assert::IsTrue(resting.approvalCount == 2 && resting.approvals.at(0).approval == names[0] &&
+                   resting.approvals.at(1).approval == names[1]);
+    Assert::IsTrue(resting.hostingCount == 1 && resting.hostings.at(0).decision == decision && resting.hostings.at(0).approval == hosting);
+    resting = restsOn(two);
+    Assert::IsTrue(resting.approvalCount == 1 && resting.approvals.at(0).approval == other && resting.hostingCount == 0);
+    Assert::IsTrue(restsOn(std::nullopt) == Encoding::WhatRestsOn{}, L"both keys count, so nothing waits");
+    Assert::IsTrue(restsOn(TestKey(5).Name()) == Encoding::WhatRestsOn{}, L"that is no root key");
+
+    // The other key allows the same: then the approval doesn't stop anything. The decision that goes by it still does.
+    const Hash256 same = office.Approve(allowed, 2);
+    resting = restsOn(one);
+    Assert::IsTrue(resting.approvalCount == 1 && resting.approvals.at(0).approval == paying && resting.hostingCount == 1);
+    // What you took back yourself is no loss.
+    static_cast<void>(office.Done<Encoding::HostingStopped>(office.Stopping(object)));
+    resting = restsOn(one);
+    Assert::IsTrue(resting.approvalCount == 1 && resting.hostingCount == 0);
+    Assert::IsFalse(std::ranges::contains(restsOn(two).approvals, same, &Encoding::RestingApproval::approval));
+
+    const Hash256 marked = office.Approve(MarkNotSensitive{}, 1);
+    static_cast<void>(office.Done<Encoding::ObjectHosted>({Encoding::HostObject{.object = object,
+                                                                                .host = office.house.devices[EDGE].name,
+                                                                                .issuedAtNanoseconds = WALL_START + 1,
+                                                                                .expiresAtNanoseconds = WALL_START + 30 * DAY}}));
+    const Encoding::WhatRestsOn before = restsOn(one);
+    Assert::IsTrue(before.approvalCount == 2 && std::ranges::contains(before.approvals, marked, &Encoding::RestingApproval::approval));
+    Assert::AreEqual(1u, before.hostingCount);
+    const auto known = [&] { return office.Done<Encoding::TasksKnown>(Encoding::AskTasks{.tasks = {task}}); };
+    const std::vector<Encoding::KnownHosting> hostedBefore = known().hostings;
+    Assert::IsFalse(known().tasks.at(0).isSensitive);
+
+    // The first key is replaced. The same list now waits for another approval, but for the money, of which some may be spent.
+    office.talk.heard = {
+      office.house.RootEvent(Encoding::ReplaceRootKey{.removedKey = office.house.rootKeys[0].Name(), .addedKey = TestKey(6).Group()}, 1)};
+    office.Restart();
+    const Encoding::WhatRestsOn after = restsOn(std::nullopt);
+    Assert::IsTrue(after.approvalCount == 1 &&
+                   after.approvals.at(0) == Encoding::RestingApproval{.approval = marked, .task = task, .body = MarkNotSensitive{}});
+    Assert::IsTrue(after.hostings == before.hostings);
+    // And what the list said is what really stopped, no less and no more.
+    std::vector<Encoding::KnownHosting> stopped = hostedBefore;
+    std::erase_if(stopped, [still = known().hostings](const Encoding::KnownHosting& _one)
+                  { return std::ranges::contains(still, _one.decision, &Encoding::KnownHosting::decision); });
+    Assert::IsTrue(stopped == before.hostings && known().tasks.at(0).isSensitive);
+    // The other key gives it again.
+    static_cast<void>(office.Approve(MarkNotSensitive{}, 2));
+    Assert::AreEqual(0u, restsOn(std::nullopt).approvalCount);
+    Assert::AreEqual(1u, restsOn(std::nullopt).hostingCount, L"nobody let the node run it anew");
+  }
+
+  /// The other key lets the node host for a day only, and the replaced one for much longer: that stops, a day from now.
+  TEST_METHOD(AnApprovalThatEndsSoonerHidesNothingThatStops)
+  {
+    Office office;
+    AllowHosting allowed = office.ForThe(EDGE, {office.house.stranger});
+    const Hash256 lasting = office.Approve(allowed, 1);
+    allowed.expiresAtNanoseconds = WALL_START + 1 * DAY;
+    static_cast<void>(office.Approve(allowed, 2));
+    const auto resting = office.Done<Encoding::WhatRestsOn>(Encoding::AskWhatRestsOn{.rootKey = TestKey(1).Name()});
+    Assert::IsTrue(std::ranges::contains(resting.approvals, lasting, &Encoding::RestingApproval::approval),
+                   L"what stops with the key is not on the list");
+  }
+
+  /// What the screen asks for where the key is in hand: each thing approved by the other one first, for longer.
+  TEST_METHOD(WhatTheOtherKeyApprovedFirstGoesOnWithoutAStop)
+  {
+    Office office;
+    const Hash256& object = office.house.stranger;
+    // One way: the task is not sensitive, and what the node runs rests on that.
+    static_cast<void>(office.Approve(MarkNotSensitive{}, 1));
+    const Hash256 old = office.Done<Encoding::ObjectHosted>(office.Hosting(object, EDGE, 60)).decision;
+    Assert::IsFalse(office.machine.RunUntil([] { return false; }, SECOND)); // the second is given later, by the clock
+    static_cast<void>(office.Approve(MarkNotSensitive{}, 2));
+    Encoding::HostObject again = office.Hosting(object, EDGE, 61);
+    again.issuedAtNanoseconds += 1;
+    const Hash256 decision = office.Done<Encoding::ObjectHosted>(again).decision;
+    Assert::IsTrue(decision != old);
+    const auto isOfTheTask = [&office](const auto& _one) { return _one.task == office.house.otherTask; };
+    const auto resting = office.Done<Encoding::WhatRestsOn>(Encoding::AskWhatRestsOn{.rootKey = TestKey(1).Name()});
+    Assert::IsTrue(std::ranges::none_of(resting.approvals, isOfTheTask) && resting.hostingCount == 0);
+
+    office.talk.heard = {
+      office.house.RootEvent(Encoding::ReplaceRootKey{.removedKey = office.house.rootKeys[0].Name(), .addedKey = TestKey(6).Group()}, 1)};
+    office.Restart();
+    const auto known = office.Done<Encoding::TasksKnown>(Encoding::AskTasks{.tasks = {office.house.otherTask}});
+    Assert::IsFalse(known.tasks.at(0).isSensitive);
+    Assert::IsTrue(known.hostings.size() == 1 && known.hostings.at(0).decision == decision && known.hostings.at(0).object == object);
+    const auto waiting = office.Done<Encoding::WhatRestsOn>(Encoding::AskWhatRestsOn{});
+    Assert::IsTrue(std::ranges::none_of(waiting.approvals, isOfTheTask) && waiting.hostingCount == 0);
+  }
+
+  /// The approval is here and its task isn't yet. It may count, so nobody is told that nothing stops.
+  TEST_METHOD(WhatCannotBeJudgedIsCountedAndNotNamed)
+  {
+    Office office;
+    static_cast<void>(office.Approve(office.ForThe(EDGE, {office.house.stranger}), 1));
+    static_cast<void>(office.Done<Encoding::ObjectHosted>(office.Hosting(office.house.stranger)));
+    static_cast<void>(office.Approve(MarkNotSensitive{}, 1));
+    const Encoding::AskWhatRestsOn ask{.rootKey = TestKey(1).Name()};
+    const auto known = office.Done<Encoding::WhatRestsOn>(ask);
+    // The household's first key marked its other task from the start, which makes three.
+    Assert::IsTrue(known.approvals.size() == 3 && known.approvalCount == 3 && known.hostings.size() == 1 && known.hostingCount == 1);
+    office.Store().creations.erase(office.house.otherTask);
+    office.Restart();
+    const auto resting = office.Done<Encoding::WhatRestsOn>(ask);
+    Assert::IsTrue(resting.approvals.size() == 1 && resting.approvals.at(0).task == office.house.task && resting.hostings.empty());
+    Assert::AreEqual(3u, resting.approvalCount);
+    Assert::AreEqual(1u, resting.hostingCount);
   }
 
   TEST_METHOD(NoClickReplacesARootKey)

@@ -77,6 +77,26 @@ three rules. They are in `Encoding/TaskRequests.h` and are answered by `BrokerCo
 | 4 Stop hosting | nothing | withdraws the decision and every approval to host it there |
 | 5 Mark sensitive | nothing | withdraws every approval that marked the task not sensitive |
 | 6 Ask about tasks | nothing | answers what counts for them; `Encoding/TaskRequests.h` |
+| 7 to 9 | | about agents and the audit trail: [ADR-090](ADR-090-agents-and-what-stops-them.md), [ADR-091](ADR-091-the-audit-trail.md) |
+| 10 Ask what rests on a root key | nothing | answers which approvals and hostings count by that key alone |
+
+**A hosting decision goes by the approval that lasts longest, and of two that last as long by the one given last**
+*(the second half added by package P37, not yet reviewed by the owner)*. So a task that a second root key marks not
+sensitive as well takes its hosting along, and nothing of it rests on the first key any more.
+
+**Request 10 is for replacing a root key** *(added by package P37, not yet reviewed by the owner)*. Asked of a key that
+counts, it answers what stops with the key. Asked without a key, it answers what stopped with every key that counts no
+more, and so waits for you. Both are judged by the same rules as an approval in use, except for the one question whether
+its root key is in force.
+
+- **What another key in force gives as well isn't on the list**, because it doesn't stop. An amount of money is on it all
+  the same while its key counts: two amounts are two approvals. So is a hosting that the other key allows for a shorter
+  time. For a hosting decision the ends of the two approvals are compared, since a decision is renewed until its approval
+  ends.
+- **What can't be judged is counted and not named**, such as an approval whose task isn't on this device yet.
+- **It is what this device has heard of.** An approval that another device recorded lately may be missing.
+- An answer names 512 approvals and 4096 hostings at most, and says how many there are.
+- It reads and allows nothing. A withdrawal takes something off the list for good, as with any approval.
 
 **Hosting on your own home device, or an object of a task that is not sensitive, is what ADR-041 leaves to a click.** The
 broker can't tell a click from a runtime that was taken over. Such a runtime could move an active object between your own

@@ -2,6 +2,7 @@
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="pch.cpp" />
+    <ClCompile Include="AuditTrail.cpp" />
     <ClCompile Include="Entries.cpp" />
     <ClCompile Include="Machines.cpp" />
     <ClCompile Include="MergeDocument.cpp" />
@@ -11,6 +12,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="AuditTrail.h" />
     <ClInclude Include="Entries.h" />
     <ClInclude Include="Machines.h" />
     <ClInclude Include="MergeDocument.h" />

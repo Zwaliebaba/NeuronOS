@@ -58,7 +58,7 @@ What takes a press and no signature is worded from the request that is then sent
 | Let a home device run an object, or a node one of a task that isn't sensitive | A press on the object |
 
 **In the product nothing signs with a root key yet**, so the first row can't be done there and the view says so. P36 brings
-the security key. `RuntimeServiceCore/RootKeySigner` is its place. The tests hand in the fixture's keys, which are in
+the security key. `RuntimeServiceCore/RootKeys` is its place. The tests hand in the fixture's keys, which are in
 software, and then the question says that a key in software stands in and that whoever runs the program could sign.
 
 *Remove a device* always makes this device the heir ([ADR-077](ADR-077-who-decides-after-a-removal.md)).
@@ -197,12 +197,66 @@ warns where there is none: with that key alone, your work can't be opened after 
   come before its key. Until 2026-12-24 a task stayed shut until the runtime started again, although the broker could open it.
 - **A lock that another device brought isn't called good.** Nobody signs a lock, so whether it opens shows only here, when
   it is opened. Where more than one stands for a root key, they are tried one after another.
-- **The secret of a lock comes from what signs with a root key** (`RootKeySigner`), which also draws the salt of a new one.
+- **The secret of a lock comes from what signs with a root key** (`RootKeys`), which also draws the salt of a new one.
   The desk wipes its own copy once it was sent, but nobody wipes those in the record, in the call and in the channel.
   So this road is for stand-ins alone, and with test keys the page says that the lock protects nothing. In the product
   nothing gives a secret yet. A security key's goes from what asks the key to the broker, never through the runtime
   ([ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md)). Each lock that is tried then costs a PIN and a touch, so
   the page will have to say before each further one that the last didn't open, and which device brought the next.
+
+### Replacing a root key
+
+*Added by package P37's third part. Not yet reviewed by the owner.* Each root key on the page of your devices has a page
+to replace it ([ADR-041](ADR-041-a-touch-for-sensitive-approvals.md)). There is no removing alone: another key always takes
+its place.
+
+- **What stops is on the page before anything is made, and again in the question**: the tasks that become sensitive, the
+  objects that a node may run, and the money that may be spent. The page names up to a hundred of each kind and the
+  question eight, with the number of the rest. Both say that it is what this device has heard of. The broker answers it for
+  the very key that the event names ([ADR-087](ADR-087-the-workspace-as-merge-objects.md), request 10). Without that answer
+  there is no question.
+- **The new key is made first, and that changes nothing.** The question comes once it is there. *Not now* keeps the new key
+  for another try until the runtime ends.
+- **Another root key signs where one can be asked here**, and else the replaced one. The question says which.
+- **A warning says when no root key that stays has a sure lock of the recovery key**, on the page and in the question, and
+  what to do first. A lock that another device brought isn't sure. What this device doesn't know, it says.
+- **The question says that what the key signed elsewhere counts only if this device has heard of it**, such as the removal
+  of a stolen device ([ADR-033](ADR-033-frontiers-in-layers.md)), and to let your devices sync first.
+- **What a thief approved with the key is on the list like your own**, so the page says not to approve again what you don't
+  know.
+- **Afterwards each thing that stopped says so itself**: a task that it is sensitive again, an object on which node it
+  stopped, with the button to approve it again and one to let it be. The page of the replaced key lists all of it, and says
+  that it is not finished while the recovery key has no lock for the new one that this device made or opened, or while
+  that isn't known here.
+- **What rests on the key can be approved with another one first, and then it goes on.** Each task and each object on the
+  list has a button for it while another root key counts, and each takes a question and a touch of its own. The key that
+  goes is never asked. What a node runs of the task is decided anew by the new approval at once, without a question, since
+  the old decision ends with its key. The broker says then what still runs there, so what you stopped while the key was
+  being looked for stays stopped. The page says not to do this if somebody else may have the key: then it is replaced
+  first.
+- **Money can't be approved first.** Until the key is replaced both amounts could be spent, and nothing on the screen
+  approves an amount outside an order. So it stops, and the page says that the next order asks.
+
+### Asking for a security key
+
+*Added by package P37's third part. Not yet reviewed by the owner.* A person has to find the key and touch it, so what
+makes or signs with one answers later, step by step (`RuntimeServiceCore/RootKeys`). One thing at a time asks for a key.
+
+- **What to do stands below every page until it is done**, with the root key that is meant and *Give it up*. It is given up
+  too when the window is gone.
+- **What is given up does nothing**, also when the key is touched after all: the signature is dropped.
+- **The other root key may be the one you have here.** What is signed names its key, so *I have the other one here* drops
+  the first, and the next question is for the other one, until the runtime ends. When a root key is replaced there is no
+  such choice.
+- **A new root key belongs on a security key of its own.** Where a root key of yours was not there to compare, and this
+  device doesn't know it, the page says that you could lose both at once, and makes the key only if you say that you are
+  sure.
+- **What can't be signed any more is asked about anew.** Whoever signs may have forgotten what it prepared. Then it is
+  prepared again, and the question comes again too, since the bytes are others.
+- **An entry that nothing uses may be left on the security key** when making one fails. It is said, so that you can delete
+  it there.
+- **You can't approve the same thing with both keys here**, so what a key approved can't be moved to the other one before it
+  is replaced. It stops, and is approved again afterwards.
 
 ### Bringing in an app
 

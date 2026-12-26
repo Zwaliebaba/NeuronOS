@@ -215,7 +215,7 @@ RecordVerdict KeyLog::TakeEvent(const Encoding::SignedRecord& _event) noexcept
   const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, _event.record);
   if (m_events.contains(name))
   {
-    return RecordVerdict::Taken;
+    return CheckHeld(name, _event);
   }
   if (_event.signatures.empty())
   {
@@ -236,6 +236,57 @@ RecordVerdict KeyLog::TakeEvent(const Encoding::SignedRecord& _event) noexcept
     return TakeRootSigned(name, _event, *signatures);
   }
   return TakeSuspension(name, _event, *signatures);
+}
+
+RecordVerdict KeyLog::CheckHeld(const Crypto::Hash256& _name, const Encoding::SignedRecord& _event) const noexcept
+{
+  const auto signatures = Encoding::ReadSignatureRecord(_event.signatures);
+  if (!signatures)
+  {
+    return RecordVerdict::Refused;
+  }
+  // The event was read and judged when it was taken, so what has to sign it is known: the key it is held under, and
+  // beside it what the event itself names.
+  const HeldEvent& held = m_events.at(_name);
+  const auto* suspension = std::get_if<Encoding::SuspendDevice>(&held.event.body);
+  const auto* change = std::get_if<Encoding::SwitchRootKeys>(&held.event.body);
+  const Crypto::Hash256 subject =
+    suspension != nullptr ? Encoding::LinkOf(suspension->signer.device, suspension->place, Encoding::LinkKind::KeyEvent, _name) : _name;
+  if (signatures->subject != subject || signatures->groups.size() != (change != nullptr ? 2u : 1u))
+  {
+    return RecordVerdict::Refused;
+  }
+  const Encoding::WorkingKeyCertificate* certificate = suspension != nullptr ? FindCertificate(suspension->signer.certificate) : nullptr;
+  std::size_t signerCount = 0;
+  for (const Encoding::GroupSignature& group : signatures->groups)
+  {
+    const Encoding::KeyGroup* key = nullptr;
+    if (suspension != nullptr)
+    {
+      key = certificate != nullptr && certificate->device == held.rules.signer && NameOfRead(certificate->workingKeys) == group.keyGroup
+              ? &certificate->workingKeys
+              : nullptr;
+      signerCount += key != nullptr ? 1 : 0;
+    }
+    else if (group.keyGroup == held.rules.signer)
+    {
+      key = FindRootKey(group.keyGroup);
+      signerCount += key != nullptr ? 1 : 0;
+    }
+    else if (change != nullptr && NameOfRead(change->fallbackKey) == group.keyGroup)
+    {
+      key = &change->fallbackKey;
+    }
+    if (key == nullptr)
+    {
+      return RecordVerdict::Refused;
+    }
+    if (const RecordVerdict verdict = ToRecord(CheckGroup(*key, subject, group)); verdict != RecordVerdict::Taken)
+    {
+      return verdict;
+    }
+  }
+  return signerCount == 1 ? RecordVerdict::Taken : RecordVerdict::Refused;
 }
 
 std::vector<RecordVerdict> KeyLog::TakeEvents(std::span<const Encoding::SignedRecord> _events) noexcept
@@ -599,48 +650,71 @@ void KeyLog::Judge() noexcept
   FindRecoveryKey();
   m_isJudged = true;
 
-  // The lists of algorithms that count and that no other such event had seen. Of two that did not know each other an
-  // algorithm has to be in both: to stop trusting one is the safe side.
-  std::vector<std::size_t> statements;
-  for (std::size_t index = 0; index < m_judged.events.size(); ++index)
+  // Of two lists that did not know each other an algorithm has to be in both: to stop trusting one is the safe side.
+  m_acceptedAlgorithms.clear();
+  m_acceptedWrapping.clear();
+  for (const Encoding::AcceptedAlgorithms* list : ListsInForce(m_judged))
   {
-    const Rules::KeyEventKind kind = m_judged.events[index].kind;
-    if (m_judged.standings[index] == Rules::EventStanding::Counts &&
+    m_acceptedAlgorithms.push_back(list->signing);
+    m_acceptedWrapping.push_back(list->wrapping);
+  }
+}
+
+std::vector<const Encoding::AcceptedAlgorithms*> KeyLog::ListsInForce(const Rules::JudgedLog& _judged) const noexcept
+{
+  std::vector<std::size_t> statements;
+  for (std::size_t index = 0; index < _judged.events.size(); ++index)
+  {
+    const Rules::KeyEventKind kind = _judged.events[index].kind;
+    if (_judged.standings[index] == Rules::EventStanding::Counts &&
         (kind == Rules::KeyEventKind::Inception || kind == Rules::KeyEventKind::StateAlgorithms))
     {
       statements.push_back(index);
     }
   }
-  m_acceptedAlgorithms.clear();
-  m_acceptedWrapping.clear();
+  std::vector<const Encoding::AcceptedAlgorithms*> lists;
   for (const std::size_t statement : statements)
   {
-    if (std::ranges::any_of(statements, [this, statement](std::size_t _later) { return Rules::HasSeen(m_judged, _later, statement); }))
+    if (std::ranges::any_of(statements, [&_judged, statement](std::size_t _later) { return Rules::HasSeen(_judged, _later, statement); }))
     {
       continue;
     }
-    const Encoding::KeyEventBody& body = m_events.at(m_judged.events[statement].id).event.body;
-    const auto* inception = std::get_if<Encoding::Inception>(&body);
-    const auto* setting = std::get_if<Encoding::SetAlgorithms>(&body);
+    // An event that is judged and not held is one that was only tried, and a list is none of those.
+    const auto held = m_events.find(_judged.events[statement].id);
+    if (held == m_events.end())
+    {
+      continue;
+    }
+    const auto* inception = std::get_if<Encoding::Inception>(&held->second.event.body);
+    const auto* setting = std::get_if<Encoding::SetAlgorithms>(&held->second.event.body);
     if (inception != nullptr || setting != nullptr)
     {
-      m_acceptedAlgorithms.push_back(inception != nullptr ? inception->algorithms.signing : setting->algorithms.signing);
-      m_acceptedWrapping.push_back(inception != nullptr ? inception->algorithms.wrapping : setting->algorithms.wrapping);
+      lists.push_back(inception != nullptr ? &inception->algorithms : &setting->algorithms);
     }
   }
+  return lists;
 }
 
 RecordVerdict KeyLog::TakeCertificate(std::span<const std::uint8_t> _item, std::span<const std::uint8_t> _signatures) noexcept
 {
   const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::WorkingKeyCertificate, _item);
-  if (m_certificates.contains(name))
-  {
-    return RecordVerdict::Taken;
-  }
   const auto signatures = Encoding::ReadSignatureRecord(_signatures);
   if (!signatures || signatures->subject != name || signatures->groups.size() != 1)
   {
     return RecordVerdict::Refused;
+  }
+  if (const auto held = m_certificates.find(name); held != m_certificates.end())
+  {
+    // Whoever is told that it was taken may keep it as it is shown, so the signature shown has to hold as well: by the
+    // key of the device that the certificate names, as when it was taken.
+    const Encoding::AddDevice* device = FindDevice(held->second.device);
+    if (device == nullptr)
+    {
+      return RecordVerdict::Spent;
+    }
+    return NameOfRead(device->signingKeys) != signatures->groups[0].keyGroup
+             ? RecordVerdict::Refused
+             : ToRecord(CheckGroup(device->signingKeys, name, signatures->groups[0]));
   }
   const Encoding::GroupSignature& signature = signatures->groups[0];
   const auto deviceKeys = m_deviceKeys.find(signature.keyGroup);
@@ -772,16 +846,7 @@ Encoding::KeyEvent KeyLog::WithLists(Encoding::KeyEvent _event, const Crypto::Ha
   Rules::JudgedLog past;
   if (!_notYours.empty())
   {
-    std::vector<Rules::KeyEvent> events;
-    events.reserve(m_events.size());
-    for (const auto& [name, held] : m_events)
-    {
-      if (std::ranges::find(_notYours, name) == _notYours.end())
-      {
-        events.push_back(held.rules);
-      }
-    }
-    past = Rules::JudgeLog(events, m_identity);
+    past = JudgedWithout(_notYours);
   }
   Rules::KeyEventLists lists = Rules::ListsFor(_notYours.empty() ? m_judged : past, described);
   std::ranges::sort(lists.restsOn);
@@ -839,10 +904,52 @@ Rules::JudgedLog KeyLog::JudgedWith(const Encoding::KeyEvent& _event, const Cryp
   }
 }
 
+Rules::JudgedLog KeyLog::JudgedWithout(std::span<const Crypto::Hash256> _notYours) const noexcept
+{
+  std::vector<Rules::KeyEvent> events;
+  events.reserve(m_events.size());
+  for (const auto& [name, held] : m_events)
+  {
+    if (std::ranges::find(_notYours, name) == _notYours.end())
+    {
+      events.push_back(held.rules);
+    }
+  }
+  return Rules::JudgeLog(events, m_identity);
+}
+
+bool KeyLog::IsRootKeyNamedIn(const Rules::JudgedLog& _judged, const Crypto::Hash256& _rootKey) const noexcept
+{
+  const auto is = [&_rootKey](const Encoding::KeyGroup& _group) { return Encoding::NameOf(_group) == _rootKey; };
+  for (std::size_t index = 0; index < _judged.events.size(); ++index)
+  {
+    const auto held = m_events.find(_judged.events[index].id);
+    if (_judged.standings[index] != Rules::EventStanding::Counts || held == m_events.end())
+    {
+      continue;
+    }
+    const Encoding::KeyEventBody& body = held->second.event.body;
+    const auto* inception = std::get_if<Encoding::Inception>(&body);
+    const auto* replaced = std::get_if<Encoding::ReplaceRootKey>(&body);
+    const auto* change = std::get_if<Encoding::SwitchRootKeys>(&body);
+    if ((inception != nullptr && std::ranges::any_of(inception->rootKeys, is)) || (replaced != nullptr && is(replaced->addedKey)) ||
+        (change != nullptr && std::ranges::any_of(change->rootKeys, is)))
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
 const Encoding::KeyGroup* KeyLog::FindRootKey(const Crypto::Hash256& _group) const noexcept
 {
   const auto found = m_rootKeys.find(_group);
   return found == m_rootKeys.end() ? nullptr : &found->second;
+}
+
+const std::map<Crypto::Hash256, Encoding::KeyGroup>& KeyLog::KnownRootKeys() const noexcept
+{
+  return m_rootKeys;
 }
 
 const Encoding::AddDevice* KeyLog::FindDevice(const Crypto::Hash256& _device) const noexcept
@@ -1080,6 +1187,30 @@ bool KeyLog::IsWrappingAccepted(std::uint32_t _algorithm) const noexcept
 bool KeyLog::AreAlgorithmsAccepted(const Encoding::KeyGroup& _group) const noexcept
 {
   return std::ranges::all_of(_group.keys, [this](const Encoding::PublicKey& _key) { return IsAlgorithmAccepted(_key.algorithm); });
+}
+
+bool KeyLog::AreAlgorithmsAcceptedIn(const Rules::JudgedLog& _judged, const Encoding::KeyGroup& _group) const noexcept
+{
+  const std::vector<const Encoding::AcceptedAlgorithms*> lists = ListsInForce(_judged);
+  return !lists.empty() &&
+         std::ranges::all_of(_group.keys,
+                             [&lists](const Encoding::PublicKey& _key)
+                             {
+                               return std::ranges::all_of(lists, [&_key](const Encoding::AcceptedAlgorithms* _list)
+                                                          { return std::ranges::contains(_list->signing, _key.algorithm); });
+                             });
+}
+
+bool KeyLog::IsAlgorithmInAnyList(std::uint32_t _algorithm) const noexcept
+{
+  return std::ranges::any_of(m_events,
+                             [_algorithm](const auto& _held)
+                             {
+                               const auto* inception = std::get_if<Encoding::Inception>(&_held.second.event.body);
+                               const auto* setting = std::get_if<Encoding::SetAlgorithms>(&_held.second.event.body);
+                               return (inception != nullptr && std::ranges::contains(inception->algorithms.signing, _algorithm)) ||
+                                      (setting != nullptr && std::ranges::contains(setting->algorithms.signing, _algorithm));
+                             });
 }
 
 } // namespace Neuron::BrokerCore

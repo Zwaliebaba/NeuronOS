@@ -33,6 +33,11 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _matter.host);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AgentIsStopped>& _matter) noexcept
+{
+  DescribeName(_archive, _matter.agent);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ApprovalWithdrawal>& _withdrawal) noexcept
 {
   Describe(_archive, _withdrawal.signer);

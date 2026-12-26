@@ -109,7 +109,7 @@ The center runs alone here, so whatever waits for the edge stays *not yet synced
 |---|---|
 | **Your tasks**, on the left | Type what you want to get done and press *Add*. Open a task to change its goal, mark it finished or sensitive, name what belongs to it, or say which device runs it. A new task is sensitive. An unfinished one says whether it is ready offline: whether this device has all it needs to open it alone |
 | **Names** | See every name you gave. A name you gave to two things while your devices were apart is shown with both, until you choose |
-| **Your devices** | See and name your devices, and suspend another one. The card of the device you sit at leads to *Its backup*: how old the last one is, what failed and the storage nodes it goes to. There you can press *Back up now*, add a storage node or stop using one. The page of the recovery key says which root keys can open your work after a loss; opening and locking it take a root key. *Add a device* is on the page too. A storage node or a device needs a second machine: [Add a machine](#add-a-machine) |
+| **Your devices** | See and name your devices, and suspend another one. The card of the device you sit at leads to *Its backup*: how old the last one is, what failed and the storage nodes it goes to. There you can press *Back up now*, add a storage node or stop using one. The page of the recovery key says which root keys can open your work after a loss; opening and locking it take a root key. The page of a root key replaces it with a new one: it lists everything that stops when you sign, and lets you approve with another root key first what should go on. All of that takes a root key as well. *Add a device* is on the page too. A storage node or a device needs a second machine: [Add a machine](#add-a-machine) |
 
 - **What takes a root key can't be approved yet**: adding or removing a device, ending a suspension, and marking a task
   not sensitive. So **a device you suspend stays suspended, and a task you mark sensitive stays sensitive**, until you
@@ -177,6 +177,7 @@ profile for each confined program, and nothing removes those yet.
   not.
 - Lock NeuronCore with a PIN. Whoever sits at a device that runs can read what is on it.
 - Bring in files from Windows, such as photos, or take files out.
+- Give work to an agent, or read what one did. The parts below the screen are there.
 - Run it on anything but Windows.
 
 [Status.md](Status.md) says how much of each is there, and [BuildPlan.md](BuildPlan.md) what comes when.

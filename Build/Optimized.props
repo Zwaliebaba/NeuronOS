@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Build/Optimized.props
+
+  Every project optimized in one build, for the check that CI runs on each change (ADR-150):
+
+    msbuild NeuronCore.slnx /p:Configuration=Debug /p:Platform=x64
+            /p:ForceImportAfterCppTargets=<the full path of this file>
+
+  The suites take a quarter of the time then. _DEBUG and the debug runtime stay, so the standard library still checks an
+  index and an iterator. MSVC refuses /RTC beside an optimization. The run of every night builds Debug as the projects say.
+
+  Microsoft.Cpp.targets imports the file that property names after everything a project says, so what is set here
+  wins. No project imports it.
+-->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <Optimization>MaxSpeed</Optimization>
+      <BasicRuntimeChecks>Default</BasicRuntimeChecks>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+  </ItemDefinitionGroup>
+</Project>

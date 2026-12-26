@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -58,6 +59,9 @@ inline const Crypto::Hash256 HELPER_INTERFACE = NameOf(3, 5);
 inline const Crypto::Hash256 EPOCH = NameOf(4, 1);
 /// The keys the broker of these tests hands out: one for the one epoch, and the device's keeping key.
 inline const Encoding::SecretKeyBytes EPOCH_KEY = NameOf(4, 2);
+/// The epoch that takes its place once a device was removed.
+inline const Crypto::Hash256 LATER_EPOCH = NameOf(4, 4);
+inline const Encoding::SecretKeyBytes LATER_EPOCH_KEY = NameOf(4, 5);
 inline const Encoding::SecretKeyBytes KEEPING_KEY = NameOf(4, 3);
 
 /// Content as the device of these tests seals it in the one epoch, and back.
@@ -72,6 +76,7 @@ OpenedRecord(const std::map<Crypto::Hash256, std::vector<std::uint8_t>>& _kept, 
   return {.console = NameOf(5, 1),
           .counter = NameOf(5, 2),
           .value = NameOf(5, 3),
+          .content = NameOf(5, 9),
           .keeper = NameOf(5, 4),
           .kept = NameOf(5, 5),
           .watch = NameOf(5, 6),
@@ -85,6 +90,7 @@ inline constexpr std::uint64_t COUNTER_HANDLE = 2;
 inline constexpr std::uint64_t KEEPER_HANDLE = 3;
 inline constexpr std::uint64_t CONSOLE_HANDLE = 4;
 inline constexpr std::uint64_t VALUE_HANDLE = 1; // of the vault's component
+inline constexpr std::uint64_t CONTENT_HANDLE = 2;
 inline constexpr std::uint64_t WATCH_HANDLE = 1; // of the caller's component, as Apps/Caller imports them
 inline constexpr std::uint64_t CALLER_TALLY_HANDLE = 2;
 inline constexpr std::uint64_t CALLER_CONSOLE_HANDLE = 3;
@@ -94,7 +100,8 @@ inline constexpr std::uint8_t TALLY_COMPONENT = 'T';
 inline constexpr std::uint32_t RECORD = 0;       // of the tally's own interface, and of the vault's
 inline constexpr std::uint32_t TALLY_EXPORT = 4; // the places of the tally component's exports in its list
 inline constexpr std::uint8_t VAULT_COMPONENT = 'V';
-inline constexpr std::uint8_t CALLER_COMPONENT = 'C'; // a program the installation starts
+inline constexpr std::uint8_t WATCHER_COMPONENT = 'O'; // a program that watches two objects
+inline constexpr std::uint8_t CALLER_COMPONENT = 'C';  // a program the installation starts
 
 inline constexpr std::uint8_t LEDGER_COMPONENT = 'L'; // runs on the other machine, and is published here all the same
 inline constexpr std::uint8_t FRONT_COMPONENT = 'F';  // calls the helper across a fused link
@@ -143,13 +150,17 @@ inline const Crypto::Hash256 APP = APP_CREATION.name;
 
 inline constexpr std::uint32_t COUNTER_TYPE = 7;
 
+/// The task the active objects here belong to, but for one.
+inline const Crypto::Hash256 TASK = NameOf(30, 1);
+
 [[nodiscard]] inline Creation ActiveObject(std::uint8_t _number, const Encoding::ConsistencyMode& _mode,
-                                           const Crypto::Hash256& _interfaceHash, std::uint8_t _component) noexcept
+                                           const Crypto::Hash256& _interfaceHash, std::uint8_t _component,
+                                           const Crypto::Hash256& _task = TASK) noexcept
 {
   return CreationOf(
     _number, {.mode = _mode,
               .objectType = COUNTER_TYPE,
-              .owningTask = std::nullopt,
+              .owningTask = _task,
               .binding = Encoding::ActiveBinding{.app = APP, .component = ComponentName(_component), .exportedInterface = _interfaceHash}});
 }
 
@@ -169,6 +180,10 @@ inline const Crypto::Hash256 LEDGER = LEDGER_CREATION.name;
 /// It has the ledger's interface, and is none of the app's.
 inline const Creation DECOY_CREATION = ActiveObject(6, Encoding::DecidedByOneDevice{.device = CENTRAL}, LEDGER_INTERFACE, WRONG_COMPONENT);
 inline const Crypto::Hash256 DECOY = DECOY_CREATION.name;
+
+/// It has the tally's interface and component, and belongs to another task.
+inline const Creation FOREIGN_CREATION = ActiveObject(7, Encoding::MergeMode{}, TALLY_INTERFACE, TALLY_COMPONENT, NameOf(30, 2));
+inline const Crypto::Hash256 FOREIGN = FOREIGN_CREATION.name;
 
 /// Stands in for Runtime::ReadComponentShape: what each component is, whatever a manifest says of it.
 [[nodiscard]] inline std::optional<PCode::ComponentShape> ReadTestShape(std::span<const std::uint8_t> _file) noexcept
@@ -200,6 +215,12 @@ inline const Crypto::Hash256 DECOY = DECOY_CREATION.name;
     };
     return shape;
   }
+  if (_file.size() == 1 && _file[0] == WATCHER_COMPONENT)
+  {
+    const InterfaceShape watch{PCode::InterfaceRole::Imported, provided.watch, PCode::LinkKind::Splittable, {PCode::OperationKind::Read}};
+    shape.interfaces = {watch, watch, InterfaceShape{PCode::InterfaceRole::Exported, provided.program, PCode::LinkKind::Fused, oneWrite}};
+    return shape;
+  }
   if (_file.size() == 1 && _file[0] == VIEW_COMPONENT)
   {
     shape.interfaces = {
@@ -217,6 +238,10 @@ inline const Crypto::Hash256 DECOY = DECOY_CREATION.name;
     shape.interfaces = {
       InterfaceShape{
         PCode::InterfaceRole::Imported, provided.value, PCode::LinkKind::Fused, {PCode::OperationKind::Read, PCode::OperationKind::Write}},
+      InterfaceShape{PCode::InterfaceRole::Imported,
+                     provided.content,
+                     PCode::LinkKind::Fused,
+                     {PCode::OperationKind::Read, PCode::OperationKind::Read, PCode::OperationKind::Write}},
       InterfaceShape{PCode::InterfaceRole::Exported, VAULT_INTERFACE, PCode::LinkKind::Splittable, writeThenRead},
     };
     return shape;
@@ -405,8 +430,18 @@ public:
   std::set<std::uint64_t> lostLocalReplies;                   // served, while the answer never comes back
   std::set<std::uint64_t> lateLocalSends;                     // on their way for so long that nobody waits for the answer any more
   std::vector<Encoding::ServeCall> localCalls;                // every one, in order
-  std::uint32_t epochEndedCount = 0; // how many commits of a version the broker refuses because the epoch has ended
-  bool isReadKeyRefused = false;     // the broker has no wrap of an epoch's key for this device, and nobody gives one
+  std::vector<Encoding::SendCall> localSends;                 // as the runtime asked for them
+  // What is asked for an agent, and from which such question on it has been stopped.
+  std::vector<Encoding::ReadAsAgent> agentReads;
+  std::optional<Crypto::Hash256> agentMayRead; // the one object, or every one
+  bool isNextAgentReadLate = false;            // the answer to the next such question takes the rig's `lateNanoseconds`
+  std::size_t agentReadsMax = std::numeric_limits<std::size_t>::max();
+  std::uint32_t epochEndedCount = 0;              // how many commits of a version the broker refuses because the epoch has ended
+  bool hasLaterEpoch = false;                     // objects are written under the later epoch from now on, and under the first no more
+  std::uint64_t commitsBeforeLaterEpoch = 0;      // it begins at this commit of a version, where it is not zero
+  std::set<Crypto::Hash256> droppedChunks;        // a cache device's store let these go, and fetches one again when it is read
+  std::map<Crypto::Hash256, std::uint64_t> reads; // how often each chunk was read
+  bool isReadKeyRefused = false;                  // the broker has no wrap of an epoch's key for this device, and nobody gives one
   std::uint64_t readKeyAskCount = 0;
   App tallyApp;
   App vaultApp;
@@ -459,7 +494,8 @@ public:
   void Unpublish() noexcept;
 
   /// Writes the record that has the installation start the caller, as the fixture tool does.
-  void StartCaller(std::vector<Encoding::ProgramImport> _imports) noexcept;
+  void StartCaller(std::vector<Encoding::ProgramImport> _imports,
+                   const Encoding::Principal& _holder = {.kind = Encoding::PrincipalKind::Device, .name = EDGE}) noexcept;
   void StartCaller() noexcept;
 
   /// A call the broker was asked to send that is for an object on this machine: what goes with it is made durable, and

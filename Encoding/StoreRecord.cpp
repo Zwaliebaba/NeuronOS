@@ -1,6 +1,7 @@
 // Encoding/StoreRecord.cpp
 #include "pch.h"
 #include "Encoding/StoreRecord.h"
+#include "Encoding/AgentDelegation.h"
 #include "Encoding/Change.h"
 #include "Encoding/Chunk.h"
 #include "Encoding/EpochRecord.h"
@@ -32,8 +33,8 @@ namespace
 {
 
 /// The largest that a credential of any kind can be. Its own reader holds it to its own ceiling.
-constexpr std::size_t CREDENTIAL_BYTES_MAX =
-  std::max({WORKING_KEY_CERTIFICATE_BYTES_MAX, TOKEN_BYTES_MAX, HOSTING_DECISION_BYTES_MAX, TASK_REGIONS_BYTES_MAX});
+constexpr std::size_t CREDENTIAL_BYTES_MAX = std::max(
+  {WORKING_KEY_CERTIFICATE_BYTES_MAX, TOKEN_BYTES_MAX, HOSTING_DECISION_BYTES_MAX, TASK_REGIONS_BYTES_MAX, AGENT_DELEGATION_BYTES_MAX});
 
 } // namespace
 
@@ -62,7 +63,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CredentialEntry>& _entry) noexcept
 {
-  _archive.Enumerated(_entry.kind);
+  DescribeCredentialKind(_archive, _entry.kind);
   _archive.Bytes(_entry.credential, 1, CREDENTIAL_BYTES_MAX);
 }
 
@@ -125,6 +126,15 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeNames(_archive, _entry.values, 0, FORGOTTEN_NAMES_MAX);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<DayCountEntry>& _entry) noexcept
+{
+  _archive.U64(_entry.dayCount);
+  _archive.U64(_entry.partNanoseconds);
+  _archive.Require(_entry.partNanoseconds < DAY_PART_NANOSECONDS_END, EncodingFault::Contradiction);
+  _archive.U64(_entry.wallAtDayNanoseconds);
+  _archive.U64(_entry.wallHighestNanoseconds);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StoreCommit>& _commit) noexcept
 {
   _archive.List(_commit.entries, 1, STORE_ENTRIES_MAX, [&_archive](auto& _entry) { DescribeChoice(_archive, _entry); });
@@ -135,6 +145,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   RequireAlone<CopyWholeEntry>(_archive, _commit.entries);
   RequireAlone<ChainSignaturesKeptEntry>(_archive, _commit.entries);
   RequireAlone<ForgetIntentsEntry>(_archive, _commit.entries);
+  RequireAlone<DayCountEntry>(_archive, _commit.entries);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StoreRecord>& _record) noexcept

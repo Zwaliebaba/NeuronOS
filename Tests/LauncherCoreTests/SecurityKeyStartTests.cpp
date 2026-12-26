@@ -219,7 +219,8 @@ public:
 
   TEST_METHOD(ABrokerThatAsksForAnInstanceIsEnded)
   {
-    for (const Encoding::LauncherCall& call : {Encoding::LauncherCall{Encoding::LaunchInstance{1}}, {Encoding::EndInstance{1}}})
+    for (const Encoding::LauncherCall& call :
+         {Encoding::LauncherCall{Encoding::LaunchInstance{1}}, {Encoding::EndInstance{1}}, {Encoding::LaunchIntake{1}}})
     {
       HandBroker broker;
       broker.Call(call);
