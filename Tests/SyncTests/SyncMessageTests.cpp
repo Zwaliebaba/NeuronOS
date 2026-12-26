@@ -87,7 +87,7 @@ void RequireRefused(const Sync::SyncAnswer& _answer, EncodingFault _fault)
 
 [[nodiscard]] Sync::ChainStatement SomeChain()
 {
-  return {.device = Name(0x11), .from = {}, .line = {Place(9, 0x49, 8, 0x58)}, .tips = {}};
+  return {.device = Name(0x11), .from = {}, .line = {Place(9, 0x49, 8, 0x58)}, .tips = {}, .withoutContent = {}};
 }
 
 [[nodiscard]] Sync::Stretch SomeStretch()
@@ -326,15 +326,15 @@ public:
     // A piece is inside its item, and is not empty.
     Sync::FetchedPiece piece{
       .change = Name(1), .kind = Sync::NeededKind::Chunk, .name = Name(2), .itemBytes = 4, .offsetBytes = 2, .bytes = {1, 2, 3}};
-    RequireRefused(Sync::ItemsFetched{.pieces = {piece}}, EncodingFault::SizeOutOfRange);
+    RequireRefused(Sync::ItemsFetched{.pieces = {piece}, .givenUp = {}}, EncodingFault::SizeOutOfRange);
     piece.bytes = {};
-    RequireRefused(Sync::ItemsFetched{.pieces = {piece}}, EncodingFault::SizeOutOfRange);
+    RequireRefused(Sync::ItemsFetched{.pieces = {piece}, .givenUp = {}}, EncodingFault::SizeOutOfRange);
     piece.bytes = {1};
     piece.offsetBytes = 4;
-    RequireRefused(Sync::ItemsFetched{.pieces = {piece}}, EncodingFault::SizeOutOfRange);
+    RequireRefused(Sync::ItemsFetched{.pieces = {piece}, .givenUp = {}}, EncodingFault::SizeOutOfRange);
     piece.offsetBytes = 0;
     piece.itemBytes = static_cast<std::uint32_t>(Encoding::ITEM_BYTES_MAX + 1);
-    RequireRefused(Sync::ItemsFetched{.pieces = {piece}}, EncodingFault::SizeOutOfRange);
+    RequireRefused(Sync::ItemsFetched{.pieces = {piece}, .givenUp = {}}, EncodingFault::SizeOutOfRange);
 
     // A version that is given up is named once, in order, with another version that stands for it.
     const auto givenUp = [](std::vector<Sync::GivenUpVersion> _versions)

@@ -570,8 +570,11 @@ private:
     for (const Encoding::VersionNote& note : _entry.notes)
     {
       const auto name = note.kind == Encoding::VersionNoteKind::GivenUp ? manifestOf(note.version) : std::nullopt;
-      const HeldManifest* manifest = name ? m_index.FindManifest(*name) : nullptr;
-      if (manifest != nullptr)
+      if (!name)
+      {
+        continue;
+      }
+      if (const HeldManifest* manifest = m_index.FindManifest(*name))
       {
         manifestsGivenUp.insert(*name);
         mayGo.insert(manifest->chunks.begin(), manifest->chunks.end());

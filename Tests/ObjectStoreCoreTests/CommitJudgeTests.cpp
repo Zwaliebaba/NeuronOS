@@ -245,8 +245,8 @@ public:
     Assert::IsNotNull(bench.index.FindItem(Encoding::ItemKind::Chunk, value.c));
     Assert::IsTrue(bench.index.ChunkBytes() < chunkBytes);
     // The change, its manifest and its place in the object stay.
-    Assert::IsNotNull(bench.index.FindChange(old));
-    Assert::IsNotNull(bench.index.FindManifest(*bench.index.FindChange(old)->manifest));
+    const auto* kept = bench.index.FindChange(old);
+    Assert::IsTrue(kept != nullptr && kept->manifest && bench.index.FindManifest(kept->manifest.value_or(Hash256{})) != nullptr);
     Assert::IsTrue(bench.index.FindObject(value.creation.name)->writes == std::vector{old, value.second.name});
   }
 

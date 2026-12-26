@@ -336,7 +336,11 @@ struct Scene
         Assert::IsTrue(verdict.outcome == Outcome::Done && ResultOf<Encoding::ChainTaken>(verdict).signedUpTo == end.number,
                        L"the broker did not take a stretch of the backup");
         lastTaken = end.number;
-        stated.chains = {{.device = center, .from = {}, .line = {{.number = end.number, .link = end.hash, .items = {}}}, .tips = {}}};
+        stated.chains = {{.device = center,
+                          .from = {},
+                          .line = {{.number = end.number, .link = end.hash, .items = {}}},
+                          .tips = {},
+                          .withoutContent = {}}};
       }
       if (compared.stretches.empty())
       {
