@@ -4,9 +4,11 @@
 // the broker asks for no signature on anything it did not prepare. The launcher and the asking process are the test's, and
 // the security keys are ones that everybody knows.
 #include "pch.h"
+#include "BrokerCore/IdentityDesk.h"
 #include "BrokerCore/PreparedRecords.h"
 #include "BrokerCore/RootKeyMaker.h"
 #include "Crypto/HashKind.h"
+#include "Crypto/KeyWrap.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/RootKeyDesk.h"
 #include "Tests/BrokerCoreTests/BackupScene.h"
@@ -264,10 +266,17 @@ public:
     desk.PlugIn(fresh);
     progress = desk.Settled(Encoding::AskGoOnWithRootKey{.number = 1});
     Assert::IsTrue(progress.stage == RootKeyStage::Done);
-    // Both are in the book now, so nobody is asked again.
+    // Both are in the book now. The ID that was learned is proven by nothing so far, so that key is asked first once more,
+    // and it is the one that is in.
     Assert::AreEqual<std::size_t>(2, desk.Kept().keys.size());
     desk.PlugIn(key);
-    RequireFailed(desk.Settled(Encoding::AskMakeRootKey{.number = 2}), RootKeyTrouble::AlreadyYours);
+    progress = desk.Settled(Encoding::AskMakeRootKey{.number = 2});
+    Assert::IsTrue(progress.stage == RootKeyStage::SwapKeys);
+    RequireFailed(desk.Settled(Encoding::AskGoOnWithRootKey{.number = 2}), RootKeyTrouble::AlreadyYours);
+    // Once it signed at an ask that named the ID, the ID is known, and nobody is asked first.
+    Assert::IsTrue(desk.Settled(ToSign(3, group, desk.PreparedFloor(group))).stage == RootKeyStage::Done);
+    Assert::AreEqual<std::size_t>(1, key.uses.back().namedCount);
+    RequireFailed(desk.Settled(Encoding::AskMakeRootKey{.number = 4}), RootKeyTrouble::AlreadyYours);
   }
 
   TEST_METHOD(ASignatureTellsTheIdAndTheNextOneNamesIt)
@@ -476,6 +485,133 @@ public:
     Assert::IsTrue(desk.RootKeysHere() == names);
   }
 
+  TEST_METHOD(ReviewARootKeyThatWasReplacedSignsNoEventFromBefore)
+  {
+    Desk desk;
+    desk.Start();
+    KnownSecurityKey key(1);
+    desk.PlugIn(key);
+    const Encoding::KeyGroup first = desk.Made(1);
+    desk.Replace(first);
+    // Prepared while it stood, and not signed. Then the other root key replaces it.
+    const Bytes old =
+      Held(desk.Prepared({.rootKey = *Encoding::NameOf(first),
+                          .wish = Encoding::ReplaceRootKey{.removedKey = desk.house.rootKeys[0].Name(), .addedKey = TestKey(67).Group()}}));
+    const Bytes replacement =
+      Held(desk.Prepared({.rootKey = desk.house.rootKeys[0].Name(),
+                          .wish = Encoding::ReplaceRootKey{.removedKey = *Encoding::NameOf(first), .addedKey = TestKey(66).Group()}}));
+    Assert::IsTrue(desk.Counts(replacement, desk.house.rootKeys[0].Sign(Crypto::HashOf(Crypto::HashKind::KeyEvent, replacement))));
+    Assert::IsTrue(desk.RootKeysHere().empty());
+    const std::size_t uses = key.uses.size();
+    const RootKeyProgress progress = desk.Settled(ToSign(2, first, old));
+    if (progress.stage == RootKeyStage::Done)
+    {
+      static_cast<void>(desk.Counts(old, progress.signatures));
+      const Encoding::OwnerAnswer events =
+        desk.AskDesk(Encoding::OwnerDesk::Identity, *Encoding::WriteIdentityRequest(Encoding::AskEvents{}));
+      Assert::IsFalse(std::get<Encoding::EventsKnown>(*Encoding::ReadIdentityResult(events.body)).isContested,
+                      L"it signed, and the identity is contested");
+    }
+    RequireFailed(progress, RootKeyTrouble::NotPrepared);
+    Assert::AreEqual(uses, key.uses.size(), L"a security key was asked");
+  }
+
+  TEST_METHOD(ReviewAForgedListOfAlgorithmsDoesNotStopTheSwitchThatEndsIt)
+  {
+    for (const bool isForged : {false, true})
+    {
+      Desk desk;
+      KnownSecurityKey key(1);
+      const Encoding::KeyGroup group = BrokerCore::GroupOf(MadeElsewhere(key));
+      desk.house.AddRootEvent(Encoding::ReplaceRootKey{.removedKey = desk.house.rootKeys[1].Name(), .addedKey = group});
+      std::vector<Hash256> notYours;
+      if (isForged)
+      {
+        // Whoever has the other root key puts theirs in the place of the security key, so that you can sign nothing but a
+        // switch, and states a list without number 4. No desk of yours prepared either.
+        notYours.push_back(
+          desk.house.AddRootEvent(Encoding::ReplaceRootKey{.removedKey = *Encoding::NameOf(group), .addedKey = TestKey(66).Group()}));
+        notYours.push_back(desk.house.AddRootEvent(
+          Encoding::SetAlgorithms{.algorithms = {.signing = {static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519)},
+                                                 .wrapping = {Crypto::WRAP_ALGORITHM_XWING}}}));
+      }
+      std::ranges::sort(notYours);
+      desk.Installed().store = StoreStandIn(desk.house, LAPTOP);
+      desk.Start();
+      desk.PlugIn(key);
+      std::vector<Encoding::KeyGroup> named{group, TestKey(8).Group()};
+      std::ranges::sort(named, {}, [](const Encoding::KeyGroup& _group) { return *Encoding::NameOf(_group); });
+      const Encoding::OwnerAnswer answer = desk.AskDesk(
+        Encoding::OwnerDesk::Identity,
+        *Encoding::WriteIdentityRequest(Encoding::AskPrepare{
+          .rootKey = *Encoding::NameOf(group),
+          .wish = Encoding::SwitchWish{
+            .fallbackKey = TestKey(3).Group(), .rootKeys = named, .nextFallbackCommitment = TestKey(9).Name(), .notYours = notYours}}));
+      Assert::IsTrue(answer.outcome == Outcome::Done,
+                     isForged ? L"the switch that ends the forged list is not prepared" : L"the switch without a forgery is not prepared");
+    }
+  }
+
+  TEST_METHOD(ReviewASecurityKeyCanBeMadeForTheSwitchThatEndsAForgedList)
+  {
+    Desk desk;
+    KnownSecurityKey key(1);
+    const Encoding::KeyGroup group = BrokerCore::GroupOf(MadeElsewhere(key));
+    desk.house.AddRootEvent(Encoding::ReplaceRootKey{.removedKey = desk.house.rootKeys[1].Name(), .addedKey = group});
+    desk.house.AddRootEvent(
+      Encoding::SetAlgorithms{.algorithms = {.signing = {static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519)},
+                                             .wrapping = {Crypto::WRAP_ALGORITHM_XWING}}});
+    desk.Installed().store = StoreStandIn(desk.house, LAPTOP);
+    desk.Start();
+    KnownSecurityKey fresh(2);
+    desk.PlugIn(fresh);
+    const RootKeyProgress made = desk.Settled(Encoding::AskMakeRootKey{.number = 1, .isUnsureAllowed = true});
+    Assert::IsTrue(made.stage == RootKeyStage::Done, L"no root key can be made to switch to");
+  }
+
+  TEST_METHOD(ReviewAFalseIdGoesAlsoWhenThePersonGivesUpOnThePage)
+  {
+    Desk desk;
+    KnownSecurityKey key(1);
+    const Encoding::KeyGroup group = BrokerCore::GroupOf(MadeElsewhere(key));
+    WithAFalseId(desk, key, group);
+    // The key stays silent at an ask that names the false ID, and the person gives up on the page each time.
+    desk.Installed().isNobodyTouching = true;
+    Assert::IsTrue(desk.Progress(ToSign(2, group, desk.PreparedFloor(group))).stage == RootKeyStage::Touch);
+    desk.Around().Wait(SECOND);
+    static_cast<void>(desk.Progress(Encoding::AskGiveUpRootKey{.number = 2}));
+    desk.Around().Wait(SECOND);
+    desk.Installed().isNobodyTouching = false;
+    Assert::IsTrue(desk.Settled(ToSign(3, group, desk.PreparedFloor(group))).stage == RootKeyStage::Done, L"the false ID was named again");
+  }
+
+  TEST_METHOD(ReviewAFalseIdDoesNotLetOneSecurityKeyBeTwoRootKeys)
+  {
+    Desk desk;
+    KnownSecurityKey key(1);
+    const Encoding::KeyGroup group = BrokerCore::GroupOf(MadeElsewhere(key));
+    WithAFalseId(desk, key, group);
+    RootKeyProgress progress = desk.Settled(Encoding::AskMakeRootKey{.number = 2});
+    if (progress.stage == RootKeyStage::SwapKeys)
+    {
+      progress = desk.Settled(Encoding::AskGoOnWithRootKey{.number = 2});
+    }
+    RequireFailed(progress, RootKeyTrouble::AlreadyYours);
+  }
+
+  TEST_METHOD(WithoutFixtureKeysOnlyAKeyOfThePastOrOneMadeHereBecomesARootKey)
+  {
+    // Every household of these tests has fixture keys, which take any key. So the rule is asked directly.
+    const Hash256 yours = TestKey(1).Name();
+    const Hash256 forgers = TestKey(66).Name();
+    const std::vector<Hash256> stood{yours, TestKey(2).Name()};
+    Assert::IsTrue(BrokerCore::MayBecomeRootKey(forgers, {}, false, true));
+    Assert::IsFalse(BrokerCore::MayBecomeRootKey(forgers, {}, false, false));
+    Assert::IsFalse(BrokerCore::MayBecomeRootKey(forgers, stood, false, false), L"a key that the past doesn't have was taken");
+    Assert::IsTrue(BrokerCore::MayBecomeRootKey(yours, stood, false, false));
+    Assert::IsTrue(BrokerCore::MayBecomeRootKey(forgers, {}, true, false)); // which the book says, and nobody else
+  }
+
   TEST_METHOD(AMachineWithoutAnIdentitySignsToComeBackAndMakesNoRootKey)
   {
     // The household lost everything but its nodes and its root keys, which are on security keys.
@@ -601,6 +737,26 @@ public:
   }
 
 private:
+  /// Has the laptop learn a false ID beside a signature that holds, and all is honest from then on.
+  static void WithAFalseId(Desk& _desk, KnownSecurityKey& _key, const Encoding::KeyGroup& _group)
+  {
+    _desk.house.AddRootEvent(Encoding::ReplaceRootKey{.removedKey = _desk.house.rootKeys[1].Name(), .addedKey = _group});
+    _desk.Installed().store = StoreStandIn(_desk.house, LAPTOP);
+    _desk.Start();
+    _desk.Installed().securityKey = [&_key](std::span<const std::uint8_t> _ask)
+    {
+      const Bytes honest = _key.Answer(_ask);
+      auto answer = Encoding::ReadSecurityKeyAnswer(honest);
+      const Bytes falseId(16, 0xEE);
+      answer->credential = falseId;
+      Bytes changed(Encoding::SECURITY_KEY_ANSWER_BYTES);
+      Assert::IsTrue(Encoding::WriteSecurityKeyAnswer(*answer, std::span(changed).first<Encoding::SECURITY_KEY_ANSWER_BYTES>()));
+      return changed;
+    };
+    Assert::IsTrue(_desk.Settled(ToSign(1, _group, _desk.PreparedFloor(_group))).stage == RootKeyStage::Done);
+    _desk.PlugIn(_key);
+  }
+
   /// What a security key is made at another device, which this broker never hears of.
   [[nodiscard]] static BrokerCore::SecurityKeyCredential MadeElsewhere(KnownSecurityKey& _key)
   {

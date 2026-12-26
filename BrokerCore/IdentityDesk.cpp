@@ -197,6 +197,12 @@ void IdentityDesk::Serve(std::span<const std::uint8_t> _body, std::uint64_t /*_d
   }
 }
 
+bool MayBecomeRootKey(const Crypto::Hash256& _rootKey, std::span<const Crypto::Hash256> _standingInThePast, bool _isMadeHere,
+                      bool _hasFixtureKeys) noexcept
+{
+  return _hasFixtureKeys || _isMadeHere || std::ranges::contains(_standingInThePast, _rootKey);
+}
+
 // ── An event for a root key to sign ──
 
 void IdentityDesk::Prepare(const Encoding::AskPrepare& _asked, OnAnswer&& _onAnswer) noexcept
@@ -366,7 +372,8 @@ void IdentityDesk::Prepare(const Encoding::AskPrepare& _asked, OnAnswer&& _onAns
     // different on a page, and whoever holds it would be this identity.
     const bool isMadeHere = m_parts.securityKeys != nullptr && m_parts.securityKeys->IsMadeHere(replaced->addedKey);
     // One whose signatures the log doesn't accept would sign key events, and then no approval and no permit for a backup.
-    if ((!isMadeHere && !identity.hasFixtureKeys) || !identity.log.AreAlgorithmsAccepted(replaced->addedKey))
+    if (!MayBecomeRootKey(Encoding::NameOf(replaced->addedKey).value_or(Crypto::Hash256{}), {}, isMadeHere, identity.hasFixtureKeys) ||
+        !identity.log.AreAlgorithmsAccepted(replaced->addedKey))
     {
       _onAnswer(BadValue());
       return;
@@ -422,13 +429,15 @@ void IdentityDesk::PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding
     _onAnswer(BadValue());
     return;
   }
-  // A root key that the log never named is one that this broker made on a security key, or a fixture's, as where one is
-  // replaced. And one whose signatures the log doesn't accept would sign key events, and then no approval and no permit.
+  // A root key that the switch names is one that stood in the past it names, or one that this broker made on a security
+  // key. That the log named it once is not enough: the forgery that a switch undoes named the forger's key, and the
+  // fallback key would be spent on keeping it. A key that was made here is asked of the book alone, since an event that
+  // is left out may have named it too.
+  const std::vector<Crypto::Hash256> stood = RootKeysOf(_wish.notYours.empty() ? judged : identity.log.JudgedWithout(_wish.notYours));
   for (const Encoding::KeyGroup& rootKey : _wish.rootKeys)
   {
-    const bool isKnown = identity.log.FindRootKey(Encoding::NameOf(rootKey).value_or(Crypto::Hash256{})) != nullptr;
-    const bool isMadeHere = m_parts.securityKeys != nullptr && m_parts.securityKeys->IsMadeHere(rootKey);
-    if ((!isKnown && !isMadeHere && !identity.hasFixtureKeys) || !identity.log.AreAlgorithmsAccepted(rootKey))
+    const bool isMadeHere = m_parts.securityKeys != nullptr && m_parts.securityKeys->HasMade(rootKey);
+    if (!MayBecomeRootKey(Encoding::NameOf(rootKey).value_or(Crypto::Hash256{}), stood, isMadeHere, identity.hasFixtureKeys))
     {
       _onAnswer(BadValue());
       return;
@@ -467,6 +476,15 @@ void IdentityDesk::PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding
   {
     // The fallback key is not the one that was committed to, or the root key is none in the past the switch names.
     _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::SwitchWouldNotCount)));
+    return;
+  }
+  // A root key whose signatures the log doesn't accept would sign key events, and then no approval and no permit. The
+  // log that says so is the one with the switch in it: a list of algorithms that the switch leaves out goes with it, and
+  // a forged list must not stop the switch that ends it.
+  if (!std::ranges::all_of(_wish.rootKeys,
+                           [&](const Encoding::KeyGroup& _named) { return identity.log.AreAlgorithmsAcceptedIn(after, _named); }))
+  {
+    _onAnswer(BadValue());
     return;
   }
   // The root key of the past signs it beside the fallback key, and each root key that it names signs it too (SubmitSwitch).

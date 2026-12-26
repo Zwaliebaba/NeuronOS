@@ -57,9 +57,11 @@ public:
   {
     /// Every one that was ever named. Those that are no security keys are passed over here.
     std::function<std::vector<RootKey>()> rootKeys;
-    /// Whether the log accepts what security keys sign with. A root key that it doesn't would sign key events and then no
-    /// approval and no permit for a backup, which would show on the day all else is lost. Asked where one can be made.
-    std::function<bool()> areSecurityKeysAccepted;
+    /// Whether any list of algorithms that the log holds has what security keys sign with. Where none has, a root key on one
+    /// would sign key events and then no approval and no permit for a backup, and no switch could change that. Asked where
+    /// one can be made. Whether the log accepts it now is judged where the event that adds the key is prepared: a list
+    /// that a forger stated doesn't keep the person from making the key that the switch away from it names.
+    std::function<bool()> couldSecurityKeysBeAccepted;
     /// Whether this broker prepared that record, the last, for the root key of that name.
     std::function<bool(Encoding::RootKeySigns, const Crypto::Hash256&, std::span<const std::uint8_t>)> isPrepared;
     /// Reads the kept book, and writes it and says whether it is kept. A machine without an identity has neither: it keeps
@@ -86,13 +88,16 @@ public:
   /// Whether this broker made that root key and used it with the PIN, and no log named it so far. An event that adds any
   /// other is not prepared here: the person couldn't tell by what a page shows whose key it is.
   [[nodiscard]] bool IsMadeHere(const Encoding::KeyGroup& _rootKey) const noexcept;
+  /// Whether this broker made that root key, by its book alone. A switch may name one that an event which it leaves out
+  /// has named.
+  [[nodiscard]] bool HasMade(const Encoding::KeyGroup& _rootKey) const noexcept;
 
 private:
   using Progress = Encoding::RootKeyProgress;
 
   [[nodiscard]] std::vector<RootKey> SecurityKeys() const noexcept;
   void Begin(std::uint64_t _number) noexcept;
-  void EndWhatIsUnderWay() noexcept;
+  void EndWhatIsUnderWay(bool _mayKeep = true) noexcept;
   void Make(const Encoding::AskMakeRootKey& _asked) noexcept;
   void Sign(const Encoding::AskSignWithRootKey& _asked) noexcept;
   void OnStep(const RootKeyStep& _step) noexcept;
@@ -119,6 +124,9 @@ private:
   bool m_isBookOurs = false;          // there was none, or one that reads: only then is it written
   std::optional<Progress> m_progress; // of the last that was begun and not given up
   bool m_isSigning = false;
+  std::optional<Encoding::KeyGroup> m_namedInAsk; // the root key whose ID the ask that is out names
+  /// Root keys whose learned ID an ask has named since the broker started, and the key signed. Only then is the ID known.
+  std::vector<Encoding::KeyGroup> m_proven;
   std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 };
 

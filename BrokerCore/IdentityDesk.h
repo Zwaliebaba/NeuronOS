@@ -17,6 +17,7 @@
 #pragma once
 
 #include "BrokerCore/ServingParts.h"
+#include "Crypto/Hash256.h"
 #include "Encoding/OwnerRequest.h"
 
 #include <cstdint>
@@ -26,6 +27,12 @@
 
 namespace Neuron::BrokerCore
 {
+
+/// Whether an event may be prepared that makes this a root key. A public half looks no different on a page when it is
+/// somebody else's, so it is one that stands in the past the event names, which only a switch has, or one that this
+/// broker made on a security key. Where the keys are fixtures any is taken (ADR-146).
+[[nodiscard]] bool MayBecomeRootKey(const Crypto::Hash256& _rootKey, std::span<const Crypto::Hash256> _standingInThePast, bool _isMadeHere,
+                                    bool _hasFixtureKeys) noexcept;
 
 class IdentityDesk
 {

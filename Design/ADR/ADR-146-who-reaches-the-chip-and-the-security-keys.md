@@ -221,7 +221,7 @@ number again changes nothing, so an answer that got lost costs no touch.
   who doesn't have that key may go on without it, and is told that nobody can say then whether the new key is that one.
 - **The broker prepares the event that adds a root key only for one that it made itself** and that is in no log so far. A public key on
   a page looks no different when it is somebody else's. Only an installation of fixture keys takes others.
-- **It makes and adds no root key whose algorithm the log doesn't accept.** A key event counts whatever its root key signs
+- **It adds no root key whose algorithm the log doesn't accept, and makes none where no list ever had it.** A key event counts whatever its root key signs
   with. An approval and a permission to read a backup don't. So such a root key would work until the day that it is
   needed most. **The first event of an identity therefore accepts number 4**, `SecurityKeyP256` (ADR-104), from the start.
 - **The IDs are kept before anybody is told of the new key**, as the broker's kept value 17. It holds the three credentials
@@ -230,16 +230,24 @@ number again changes nothing, so an answer that got lost costs no touch.
   they have to stand in the locks before a lock rests on them.
 - **A book that this broker can't read is left as it is**, and so is one of which the store said nothing. It may be a newer
   NeuronCore's, and the IDs of the two credentials that give secrets are nowhere else. Until the broker starts again it keeps
-  nothing and makes no root key, which it says before the first touch. Every root key still signs, after its PIN.
+  nothing and makes no root key, which it says before the first touch. Every root key still signs, after its PIN. **A limit:**
+  a book that is damaged for good reads no better after a restart, so that device never makes a root key again. Nothing
+  offers to begin a new book so far.
 - **Nothing signs the ID that comes with an answer**, so one that was learned so is not proven. Whoever has the asking process
-  once can put a false one beside a true signature. It is forgotten when an ask that names it ends refused, given up or with
-  no answer, and the next ask goes without an ID and with the PIN. The IDs of a key that was made here are proven by their
-  use after the making, and stay. **A limit:** until such an ask has failed, a false ID also stands in the list of what a
-  new root key must not be made beside, so the security key it belongs to is not excluded there.
-- **A switch ([ADR-078](ADR-078-switching-to-new-root-keys.md)) is signed like any key event, by more keys.** The broker
-  notes the switch it prepared for the root key of its past, which may stand no more, and for each root key that it names,
-  of which one may be made here and in no log so far. Those sign exactly that switch and nothing else. A root key that the
-  log never named has to be made here, as where one is replaced, and its algorithm accepted.
+  once can put a false one beside a true signature. It is forgotten when an ask that names it ends refused, given up, with
+  no answer, or because the person left the page, and the next ask goes without an ID and with the PIN. An ID counts as
+  known only after the key signed at an ask that named it, since the broker started. Until then a new root key is made as
+  if the ID weren't known: that key is asked first, or the person is told that nobody can tell. The IDs of a key that was
+  made here are proven by their use after the making, and stay.
+- **A switch ([ADR-078](ADR-078-the-switch-through-the-owners-door.md)) is signed like any key event, by more keys.** The
+  broker notes the switch it prepared for the root key of its past, which may stand no more, and for each root key that it
+  names, of which one may be made here and in no log so far. A key that doesn't stand signs a record that reads as a switch
+  and no other: an event that was prepared for it while it stood would contest the identity if it were signed later.
+- **A switch names a root key that stood in the past it names, or one that was made here.** That the log named a key once
+  is not enough, because the forgery that a switch undoes named the forger's. Whether a key was made here is asked of the
+  book alone, since an event that the switch leaves out may have named it. Its algorithm has to be accepted by the log
+  with the switch in it: a list that a forger stated goes with the events that the switch leaves out, and must not stop it.
+  For the same reason a root key can be made wherever any list that the log holds has number 4.
 - **A machine that comes back from a total loss makes none and keeps nothing.** It signs the permissions with whichever root
   key is plugged in, because nobody knows the names of theirs, and then the event that adds the machine, with the same one.
 

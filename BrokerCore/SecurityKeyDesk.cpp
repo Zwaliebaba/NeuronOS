@@ -130,7 +130,7 @@ SecurityKeyDesk::SecurityKeyDesk(Platform::Port& _port, SecurityKeyAsker& _asker
 
 SecurityKeyDesk::~SecurityKeyDesk()
 {
-  EndWhatIsUnderWay(); // what the asker holds of this desk ends with it
+  EndWhatIsUnderWay(false); // what the asker holds of this desk ends with it, and nothing is kept any more
 }
 
 void SecurityKeyDesk::Start() noexcept
@@ -243,9 +243,13 @@ void SecurityKeyDesk::Serve(std::span<const std::uint8_t> _body, const OnAnswer&
 
 bool SecurityKeyDesk::IsMadeHere(const Encoding::KeyGroup& _rootKey) const noexcept
 {
+  return HasMade(_rootKey) && std::ranges::none_of(SecurityKeys(), [&_rootKey](const RootKey& _known) { return _known.keys == _rootKey; });
+}
+
+bool SecurityKeyDesk::HasMade(const Encoding::KeyGroup& _rootKey) const noexcept
+{
   const Encoding::KeptRootKey* const kept = FindKept(_rootKey);
-  return kept != nullptr && kept->recovery && kept->unlocking &&
-         std::ranges::none_of(SecurityKeys(), [&_rootKey](const RootKey& _known) { return _known.keys == _rootKey; });
+  return kept != nullptr && kept->recovery && kept->unlocking;
 }
 
 std::vector<SecurityKeyDesk::RootKey> SecurityKeyDesk::SecurityKeys() const noexcept
@@ -263,13 +267,19 @@ void SecurityKeyDesk::Begin(std::uint64_t _number) noexcept
   m_progress = Progress{.number = _number, .stage = RootKeyStage::Touch, .rootKey = {}, .step = 1, .stepCount = 1};
 }
 
-void SecurityKeyDesk::EndWhatIsUnderWay() noexcept
+void SecurityKeyDesk::EndWhatIsUnderWay(bool _mayKeep) noexcept
 {
   // Forgotten first, so that nothing is said of what ends now.
   m_progress.reset();
+  const std::optional<Encoding::KeyGroup> named = std::exchange(m_namedInAsk, std::nullopt);
   if (std::exchange(m_isSigning, false))
   {
     m_asker.GiveUp();
+    // A key that stays silent at a false ID is given up on the page, each time. So an ID that nothing proved goes here too.
+    if (named && _mayKeep)
+    {
+      ForgetLearned(*named);
+    }
   }
   m_maker.GiveUp();
 }
@@ -277,7 +287,7 @@ void SecurityKeyDesk::EndWhatIsUnderWay() noexcept
 void SecurityKeyDesk::Make(const Encoding::AskMakeRootKey& _asked) noexcept
 {
   Begin(_asked.number);
-  if (!m_host.areSecurityKeysAccepted())
+  if (!m_host.couldSecurityKeysBeAccepted())
   {
     Fail(RootKeyTrouble::NotAccepted);
     return;
@@ -291,7 +301,13 @@ void SecurityKeyDesk::Make(const Encoding::AskMakeRootKey& _asked) noexcept
   std::vector<KnownRootKey> known;
   for (const RootKey& rootKey : SecurityKeys())
   {
-    const Encoding::KeptRootKey* const kept = FindKept(rootKey.keys);
+    const Encoding::KeptRootKey* kept = FindKept(rootKey.keys);
+    // An ID that came with an answer is known once an ask that named it was signed. Until then the key is asked first, as
+    // one whose ID isn't known: a false ID would let the security key that is in become a second root key, and nobody told.
+    if (kept != nullptr && !kept->recovery && !kept->unlocking && !std::ranges::contains(m_proven, rootKey.keys))
+    {
+      kept = nullptr;
+    }
     known.push_back({.name = NameOfGroup(rootKey.keys),
                      .isStanding = rootKey.isStanding,
                      .signing = kept != nullptr ? FromKept(kept->signing) : WithoutId(rootKey.keys),
@@ -309,9 +325,14 @@ void SecurityKeyDesk::Sign(const Encoding::AskSignWithRootKey& _asked) noexcept
   Begin(_asked.number);
   std::vector<RootKey> rootKeys = SecurityKeys();
   // A key event is prepared for a root key that stands, and a switch also for the root key of its past, which may stand no
-  // more, and for those that it names, of which one may be made here and in no log so far (ADR-078). Whichever it is, the
-  // broker judged the event before it noted it for that key. Nothing else is prepared for a key that doesn't stand.
-  if (_asked.kind == Encoding::RootKeySigns::KeyEvent)
+  // more, and for those that it names, of which one may be made here and in no log so far (ADR-078). A key that doesn't
+  // stand signs a switch and nothing else: an event that was prepared for it while it stood is still noted, and signed now
+  // it would contest the identity.
+  const auto event = _asked.kind == Encoding::RootKeySigns::KeyEvent
+                       ? Encoding::ReadKeyEvent(_asked.record)
+                       : std::expected<Encoding::KeyEvent, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
+  const bool isSwitch = event && std::holds_alternative<Encoding::SwitchRootKeys>(event->body);
+  if (isSwitch)
   {
     for (const Encoding::KeptRootKey& kept : m_book.keys)
     {
@@ -321,9 +342,8 @@ void SecurityKeyDesk::Sign(const Encoding::AskSignWithRootKey& _asked) noexcept
       }
     }
   }
-  const auto found = std::ranges::find_if(
-    rootKeys, [&_asked](const RootKey& _rootKey)
-    { return (_rootKey.isStanding || _asked.kind == Encoding::RootKeySigns::KeyEvent) && NameOfGroup(_rootKey.keys) == _asked.rootKey; });
+  const auto found = std::ranges::find_if(rootKeys, [&_asked, isSwitch](const RootKey& _rootKey)
+                                          { return (_rootKey.isStanding || isSwitch) && NameOfGroup(_rootKey.keys) == _asked.rootKey; });
   if (found == rootKeys.end() || !m_host.isPrepared(_asked.kind, _asked.rootKey, _asked.record))
   {
     Fail(RootKeyTrouble::NotPrepared);
@@ -356,6 +376,7 @@ void SecurityKeyDesk::Sign(const Encoding::AskSignWithRootKey& _asked) noexcept
     Fail(RootKeyTrouble::NotAsked);
     return;
   }
+  m_namedInAsk = kept != nullptr ? std::optional(found->keys) : std::nullopt;
   m_progress = Progress{.number = _asked.number,
                         .stage = RootKeyStage::Touch,
                         .rootKey = isForAny ? std::nullopt : std::optional(_asked.rootKey),
@@ -411,6 +432,7 @@ void SecurityKeyDesk::OnSigned(const std::vector<Encoding::KeyGroup>& _asked, co
                                SecurityKeyResult&& _result) noexcept
 {
   m_isSigning = false;
+  m_namedInAsk.reset();
   if (!m_progress)
   {
     return;
@@ -432,6 +454,10 @@ void SecurityKeyDesk::OnSigned(const std::vector<Encoding::KeyGroup>& _asked, co
     return;
   }
   const Encoding::KeyGroup& keys = _asked[answered->credential];
+  if (!_hasNoId && !std::ranges::contains(m_proven, keys))
+  {
+    m_proven.push_back(keys); // the key signed at an ask that named this ID, so it is the key's
+  }
   if (!answered->id.empty())
   {
     Learn(keys, answered->id);
@@ -476,10 +502,13 @@ const Encoding::KeptRootKey* SecurityKeyDesk::FindKept(const Encoding::KeyGroup&
 void SecurityKeyDesk::Learn(const Encoding::KeyGroup& _rootKey, const std::vector<std::uint8_t>& _id) noexcept
 {
   // A machine without an identity knows its root keys from storage nodes alone, and keeps nothing on their word.
-  if (!m_host.keep || !m_isBookOurs || FindKept(_rootKey) != nullptr)
+  // An ID that was learned gives way to one that is learned anew. The IDs of a key that was made here stay.
+  const Encoding::KeptRootKey* const kept = FindKept(_rootKey);
+  if (!m_host.keep || !m_isBookOurs || (kept != nullptr && (kept->recovery || kept->unlocking || kept->signing.id == _id)))
   {
     return;
   }
+  std::erase(m_proven, _rootKey);
   PutKept({.signing = {.id = _id, .publicKey = _rootKey.keys[0].bytes}});
   KeepBook([](bool) {}); // where the store didn't, it is learned again
 }
@@ -492,6 +521,7 @@ void SecurityKeyDesk::ForgetLearned(const Encoding::KeyGroup& _rootKey) noexcept
     return;
   }
   std::erase_if(m_book.keys, [&_rootKey](const Encoding::KeptRootKey& _kept) { return IsOf(_kept, _rootKey); });
+  std::erase(m_proven, _rootKey);
   KeepBook([](bool) {}); // where the store didn't, the next ask that names it fails and forgets it again
 }
 

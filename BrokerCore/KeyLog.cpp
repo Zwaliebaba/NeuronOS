@@ -599,35 +599,49 @@ void KeyLog::Judge() noexcept
   FindRecoveryKey();
   m_isJudged = true;
 
-  // The lists of algorithms that count and that no other such event had seen. Of two that did not know each other an
-  // algorithm has to be in both: to stop trusting one is the safe side.
-  std::vector<std::size_t> statements;
-  for (std::size_t index = 0; index < m_judged.events.size(); ++index)
+  // Of two lists that did not know each other an algorithm has to be in both: to stop trusting one is the safe side.
+  m_acceptedAlgorithms.clear();
+  m_acceptedWrapping.clear();
+  for (const Encoding::AcceptedAlgorithms* list : ListsInForce(m_judged))
   {
-    const Rules::KeyEventKind kind = m_judged.events[index].kind;
-    if (m_judged.standings[index] == Rules::EventStanding::Counts &&
+    m_acceptedAlgorithms.push_back(list->signing);
+    m_acceptedWrapping.push_back(list->wrapping);
+  }
+}
+
+std::vector<const Encoding::AcceptedAlgorithms*> KeyLog::ListsInForce(const Rules::JudgedLog& _judged) const noexcept
+{
+  std::vector<std::size_t> statements;
+  for (std::size_t index = 0; index < _judged.events.size(); ++index)
+  {
+    const Rules::KeyEventKind kind = _judged.events[index].kind;
+    if (_judged.standings[index] == Rules::EventStanding::Counts &&
         (kind == Rules::KeyEventKind::Inception || kind == Rules::KeyEventKind::StateAlgorithms))
     {
       statements.push_back(index);
     }
   }
-  m_acceptedAlgorithms.clear();
-  m_acceptedWrapping.clear();
+  std::vector<const Encoding::AcceptedAlgorithms*> lists;
   for (const std::size_t statement : statements)
   {
-    if (std::ranges::any_of(statements, [this, statement](std::size_t _later) { return Rules::HasSeen(m_judged, _later, statement); }))
+    if (std::ranges::any_of(statements, [&_judged, statement](std::size_t _later) { return Rules::HasSeen(_judged, _later, statement); }))
     {
       continue;
     }
-    const Encoding::KeyEventBody& body = m_events.at(m_judged.events[statement].id).event.body;
-    const auto* inception = std::get_if<Encoding::Inception>(&body);
-    const auto* setting = std::get_if<Encoding::SetAlgorithms>(&body);
+    // An event that is judged and not held is one that was only tried, and a list is none of those.
+    const auto held = m_events.find(_judged.events[statement].id);
+    if (held == m_events.end())
+    {
+      continue;
+    }
+    const auto* inception = std::get_if<Encoding::Inception>(&held->second.event.body);
+    const auto* setting = std::get_if<Encoding::SetAlgorithms>(&held->second.event.body);
     if (inception != nullptr || setting != nullptr)
     {
-      m_acceptedAlgorithms.push_back(inception != nullptr ? inception->algorithms.signing : setting->algorithms.signing);
-      m_acceptedWrapping.push_back(inception != nullptr ? inception->algorithms.wrapping : setting->algorithms.wrapping);
+      lists.push_back(inception != nullptr ? &inception->algorithms : &setting->algorithms);
     }
   }
+  return lists;
 }
 
 RecordVerdict KeyLog::TakeCertificate(std::span<const std::uint8_t> _item, std::span<const std::uint8_t> _signatures) noexcept
@@ -772,16 +786,7 @@ Encoding::KeyEvent KeyLog::WithLists(Encoding::KeyEvent _event, const Crypto::Ha
   Rules::JudgedLog past;
   if (!_notYours.empty())
   {
-    std::vector<Rules::KeyEvent> events;
-    events.reserve(m_events.size());
-    for (const auto& [name, held] : m_events)
-    {
-      if (std::ranges::find(_notYours, name) == _notYours.end())
-      {
-        events.push_back(held.rules);
-      }
-    }
-    past = Rules::JudgeLog(events, m_identity);
+    past = JudgedWithout(_notYours);
   }
   Rules::KeyEventLists lists = Rules::ListsFor(_notYours.empty() ? m_judged : past, described);
   std::ranges::sort(lists.restsOn);
@@ -837,6 +842,20 @@ Rules::JudgedLog KeyLog::JudgedWith(const Encoding::KeyEvent& _event, const Cryp
       return judged;
     }
   }
+}
+
+Rules::JudgedLog KeyLog::JudgedWithout(std::span<const Crypto::Hash256> _notYours) const noexcept
+{
+  std::vector<Rules::KeyEvent> events;
+  events.reserve(m_events.size());
+  for (const auto& [name, held] : m_events)
+  {
+    if (std::ranges::find(_notYours, name) == _notYours.end())
+    {
+      events.push_back(held.rules);
+    }
+  }
+  return Rules::JudgeLog(events, m_identity);
 }
 
 const Encoding::KeyGroup* KeyLog::FindRootKey(const Crypto::Hash256& _group) const noexcept
@@ -1085,6 +1104,30 @@ bool KeyLog::IsWrappingAccepted(std::uint32_t _algorithm) const noexcept
 bool KeyLog::AreAlgorithmsAccepted(const Encoding::KeyGroup& _group) const noexcept
 {
   return std::ranges::all_of(_group.keys, [this](const Encoding::PublicKey& _key) { return IsAlgorithmAccepted(_key.algorithm); });
+}
+
+bool KeyLog::AreAlgorithmsAcceptedIn(const Rules::JudgedLog& _judged, const Encoding::KeyGroup& _group) const noexcept
+{
+  const std::vector<const Encoding::AcceptedAlgorithms*> lists = ListsInForce(_judged);
+  return !lists.empty() &&
+         std::ranges::all_of(_group.keys,
+                             [&lists](const Encoding::PublicKey& _key)
+                             {
+                               return std::ranges::all_of(lists, [&_key](const Encoding::AcceptedAlgorithms* _list)
+                                                          { return std::ranges::contains(_list->signing, _key.algorithm); });
+                             });
+}
+
+bool KeyLog::IsAlgorithmInAnyList(std::uint32_t _algorithm) const noexcept
+{
+  return std::ranges::any_of(m_events,
+                             [_algorithm](const auto& _held)
+                             {
+                               const auto* inception = std::get_if<Encoding::Inception>(&_held.second.event.body);
+                               const auto* setting = std::get_if<Encoding::SetAlgorithms>(&_held.second.event.body);
+                               return (inception != nullptr && std::ranges::contains(inception->algorithms.signing, _algorithm)) ||
+                                      (setting != nullptr && std::ranges::contains(setting->algorithms.signing, _algorithm));
+                             });
 }
 
 } // namespace Neuron::BrokerCore
