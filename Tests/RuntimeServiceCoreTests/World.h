@@ -95,7 +95,8 @@ inline constexpr std::uint8_t TALLY_COMPONENT = 'T';
 inline constexpr std::uint32_t RECORD = 0;       // of the tally's own interface, and of the vault's
 inline constexpr std::uint32_t TALLY_EXPORT = 4; // the places of the tally component's exports in its list
 inline constexpr std::uint8_t VAULT_COMPONENT = 'V';
-inline constexpr std::uint8_t CALLER_COMPONENT = 'C'; // a program the installation starts
+inline constexpr std::uint8_t WATCHER_COMPONENT = 'W'; // a program that watches two objects
+inline constexpr std::uint8_t CALLER_COMPONENT = 'C';  // a program the installation starts
 
 inline constexpr std::uint8_t LEDGER_COMPONENT = 'L'; // runs on the other machine, and is published here all the same
 inline constexpr std::uint8_t FRONT_COMPONENT = 'F';  // calls the helper across a fused link
@@ -207,6 +208,12 @@ inline const Crypto::Hash256 FOREIGN = FOREIGN_CREATION.name;
       InterfaceShape{PCode::InterfaceRole::Imported, provided.console, PCode::LinkKind::Fused, oneWrite},
       InterfaceShape{PCode::InterfaceRole::Exported, provided.program, PCode::LinkKind::Fused, oneWrite},
     };
+    return shape;
+  }
+  if (_file.size() == 1 && _file[0] == WATCHER_COMPONENT)
+  {
+    const InterfaceShape watch{PCode::InterfaceRole::Imported, provided.watch, PCode::LinkKind::Splittable, {PCode::OperationKind::Read}};
+    shape.interfaces = {watch, watch, InterfaceShape{PCode::InterfaceRole::Exported, provided.program, PCode::LinkKind::Fused, oneWrite}};
     return shape;
   }
   if (_file.size() == 1 && _file[0] == VIEW_COMPONENT)
@@ -417,6 +424,8 @@ public:
   std::vector<Encoding::SendCall> localSends;                 // as the runtime asked for them
   // What is asked for an agent, and from which such question on it has been stopped.
   std::vector<Encoding::ReadAsAgent> agentReads;
+  std::optional<Crypto::Hash256> agentMayRead; // the one object, or every one
+  bool isNextAgentReadLate = false;            // the answer to the next such question takes the rig's `lateNanoseconds`
   std::size_t agentReadsMax = std::numeric_limits<std::size_t>::max();
   std::uint32_t epochEndedCount = 0; // how many commits of a version the broker refuses because the epoch has ended
   bool isReadKeyRefused = false;     // the broker has no wrap of an epoch's key for this device, and nobody gives one

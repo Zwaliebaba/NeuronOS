@@ -527,7 +527,9 @@ void RuntimeCore::OnTime(const Moment& _now) noexcept
     if (serving.callOut && IsWait(serving.handles[serving.callOut->binding]) &&
         serving.callOut->deadlineNanoseconds <= m_now.monotonicNanoseconds)
     {
-      AnswerCallOut(serving, PCode::Outcome::TimedOut, 0);
+      const std::uint64_t call = serving.callOut->call;
+      AbandonCallOut(serving); // what was asked for this wait answers no later one
+      AnswerInstance(serving.instance, call, PCode::Outcome::TimedOut, 0, {});
     }
   }
   std::vector<Crypto::Hash256> due;

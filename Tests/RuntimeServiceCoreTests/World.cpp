@@ -256,11 +256,12 @@ InstanceMove World::NextMove(FakeInstance& _instance) noexcept
   {
     ledger.sawPostDenied = true;
   }
-  const App& app = _instance.component == TALLY_COMPONENT    ? tallyApp
-                   : _instance.component == CALLER_COMPONENT ? callerApp
-                   : _instance.component == VIEW_COMPONENT   ? callerApp
-                   : _instance.component == FRONT_COMPONENT  ? frontApp
-                                                             : vaultApp;
+  const App& app = _instance.component == TALLY_COMPONENT     ? tallyApp
+                   : _instance.component == CALLER_COMPONENT  ? callerApp
+                   : _instance.component == VIEW_COMPONENT    ? callerApp
+                   : _instance.component == WATCHER_COMPONENT ? callerApp
+                   : _instance.component == FRONT_COMPONENT   ? frontApp
+                                                              : vaultApp;
   const AppStep step = app ? app(_instance.entered.interfaceIndex, _instance.entered.operation, _instance.entered.values, _instance.replies)
                            : AppStep{AppFault{}};
   if (const auto* call = std::get_if<AppCall>(&step))
@@ -661,7 +662,7 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
   else if (const auto* read = std::get_if<Encoding::ReadAsAgent>(&_request))
   {
     agentReads.push_back(*read);
-    if (agentReads.size() <= agentReadsMax)
+    if (agentReads.size() <= agentReadsMax && (!agentMayRead || *agentMayRead == read->object))
     {
       done(Encoding::ReadAllowed{});
     }

@@ -319,6 +319,42 @@ public:
     Assert::IsTrue(started.world.agentReads[0] == Encoding::ReadAsAgent{.agent = agent.name, .object = TALLY});
   }
 
+  TEST_METHOD(EachWatchIsAnsweredByItsOwnQuestion)
+  {
+    for (const bool isLate : {false, true})
+    {
+      World world;
+      std::vector<std::vector<std::uint8_t>> files = EveryComponent();
+      files.push_back({WATCHER_COMPONENT});
+      world.Publish(MakeApp(files, 2));
+      const Encoding::StartedPrograms programs{
+        .programs = {{.component = ComponentName(WATCHER_COMPONENT),
+                      .app = APP,
+                      .holder = {.kind = Encoding::PrincipalKind::Agent, .name = NameOf(31, 1)},
+                      .arguments = {'c', 0},
+                      .imports = {Encoding::WatchImport{.object = TALLY}, Encoding::WatchImport{.object = FOREIGN}}}}};
+      world.kept[Encoding::STARTED_PROGRAMS_NAME] = Encoding::WriteStartedPrograms(programs).value_or(std::vector<std::uint8_t>{});
+      world.agentMayRead = TALLY;
+      world.isNextAgentReadLate = isLate;
+      std::vector<AppReply> seen;
+      world.callerApp = [&seen](std::uint32_t, std::uint32_t, std::span<const std::uint8_t>, const std::vector<AppReply>& _replies)
+      {
+        seen = _replies;
+        return _replies.size() == 2
+                 ? Status(0)
+                 : AppStep{AppCall{.handle = _replies.size() + 1, .operation = 0, .values = Bytes64(0), .isSplittable = true}};
+      };
+      Rig rig(world);
+      rig.lateNanoseconds = 6 * ONE_SECOND; // the program waits for five
+      rig.Run(60 * ONE_SECOND);
+      Assert::AreEqual(std::size_t{2}, seen.size());
+      Assert::IsTrue(seen[0].outcome == (isLate ? PCode::Outcome::TimedOut : PCode::Outcome::Done));
+      Assert::IsTrue(seen[1].outcome == PCode::Outcome::Rejected && seen[1].values.empty());
+      Assert::AreEqual(std::size_t{2}, world.agentReads.size());
+      Assert::IsTrue(world.agentReads[0].object == TALLY && world.agentReads[1].object == FOREIGN);
+    }
+  }
+
   TEST_METHOD(AnAgentThatWasStoppedIsShownNothing)
   {
     Started started(true);
