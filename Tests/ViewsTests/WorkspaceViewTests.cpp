@@ -569,17 +569,25 @@ public:
     seat.workspace = Views::ShownWorkspace{};
     seat.workspace.machine = Views::ShownMachine{};
     seat.Press("Make it one of my devices");
-    seat.Type("192.168.1.20");
-    seat.Hit(Key::Enter);
-    Assert::IsFalse(seat.view.TakeWish().has_value(), L"that address has no port");
-    seat.Type(":4100");
-    seat.Press("The number it shows");
+    // The number alone: the device is looked for on this network, and no address is asked for (ADR-153).
     seat.Type("0123");
     seat.Press("Ask it");
     Assert::IsFalse(seat.view.TakeWish().has_value(), L"the number is not whole");
     seat.Type("4567");
     seat.Press("Ask it");
-    const Encoding::AskJoin asked = seat.Wanted<Views::JoinWish>().asked;
+    const Views::JoinWish nearby = seat.Wanted<Views::JoinWish>();
+    Assert::IsTrue(nearby.isOnThisNetwork);
+    Assert::AreEqual(std::uint32_t{1'234'567}, nearby.asked.number);
+    // With an address, the device there is asked.
+    seat.Press("Its address, if it is not on this network");
+    seat.Type("192.168.1.20");
+    seat.Press("Ask it");
+    Assert::IsFalse(seat.view.TakeWish().has_value(), L"that address has no port");
+    seat.Type(":4100");
+    seat.Press("Ask it");
+    const Views::JoinWish elsewhere = seat.Wanted<Views::JoinWish>();
+    Assert::IsFalse(elsewhere.isOnThisNetwork);
+    const Encoding::AskJoin asked = elsewhere.asked;
     Assert::AreEqual(std::string("192.168.1.20:4100"), Views::AddressWords(asked.address));
     Assert::AreEqual(std::uint32_t{1'234'567}, asked.number);
 
@@ -594,6 +602,8 @@ public:
     // After an end it can be begun again on the same page, and left.
     seat.workspace.machine->joining = Encoding::JoinState{.stage = JoinStage::Ended};
     Assert::IsTrue(TextIn(seat.Look()).contains("nothing was added here"));
+    seat.workspace.machine->joining = Encoding::JoinState{.stage = JoinStage::EndedTwoAnswered};
+    Assert::IsTrue(TextIn(seat.Look()).contains("two machines on this network"));
     seat.Press("Make new keys");
     static_cast<void>(seat.Wanted<Views::MakeNewKeysWish>());
     seat.Press("Back");

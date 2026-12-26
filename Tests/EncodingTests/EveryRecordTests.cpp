@@ -206,6 +206,8 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_CODE_MATCHES_A_REMOVED_DEVICE, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
   Sample{SAMPLE_ASK_NEW_KEYS, ReadAndWrite<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>},
   Sample{SAMPLE_NEW_KEYS_MADE, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
+  Sample{SAMPLE_JOIN_NEAR, ReadAndWrite<Encoding::ReadPairingRequest, Encoding::WritePairingRequest>},
+  Sample{SAMPLE_JOIN_STATE_TWO_ANSWERED, ReadAndWrite<Encoding::ReadPairingResult, Encoding::WritePairingResult>},
   Sample{SAMPLE_PAIRING_COMMIT, PEER_REQUEST},
   Sample{SAMPLE_PAIRING_OPEN, PEER_REQUEST},
   Sample{SAMPLE_PAIRING_FETCH, PEER_REQUEST},

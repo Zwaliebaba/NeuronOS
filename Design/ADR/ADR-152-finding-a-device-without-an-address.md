@@ -1,7 +1,7 @@
 # ADR-152 — Finding a device without an address
 
-**Status:** proposed, 2026-12-26. A design only: nothing of it is built. The owner decided two things on 2026-12-26,
-and they are marked. The rest is not yet reviewed by the owner. Packages P63 and P64.
+**Status:** proposed, 2026-12-26. Built of it: the local network, for a pairing alone ("The local network", last
+point). The rest is a design. The owner decided two things on 2026-12-26, and they are marked. The rest is not yet reviewed by the owner. Packages P63 and P64.
 
 **Reviewed for security once, 2026-12-26, and changed for it.** The local network (P63) may be built. **The meeting
 point (P64) may not be built yet:** it needs a session of a new form ("A session with a meeting point"), which is
@@ -91,6 +91,12 @@ identity, no name of a device.
 - The port gets one new thing to do: send a datagram to all machines on the local network, and say which network a
   datagram came in on. That is a change to the platform contract
   ([ADR-025](ADR-025-the-platform-contract.md)). The gate holds the socket, as it holds every other.
+
+- **Built, for a pairing:** `Port::SendToLocalNetwork`, the gate's places (`GateCore/Places.h`) and the three things
+  the broker tells its gate about them. On Windows the question goes to IPv4's limited broadcast address, at the port
+  number the gate has itself. The port does not say which network a datagram came in on: an answer goes back to the
+  address the question came from, and that needed nothing new. What is built, and its limits, is in
+  [ADR-153](ADR-153-adding-a-device-without-an-address.md), "What is built". Accepted devices do not ask this way yet.
 
 This is what takes the address out of the owner's run on two PCs in one house, and it needs no server.
 

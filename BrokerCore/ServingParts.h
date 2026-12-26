@@ -43,6 +43,7 @@ struct ServingParts
   Platform::Port& port;
   Neighbor& store;
   Neighbor& runtime;
+  Neighbor* gate = nullptr; // where the parts stand in a whole broker. A part that is tested alone has none
   LocalIdentity& identity;
   Committer& committer;
   CheckRunner& checks;

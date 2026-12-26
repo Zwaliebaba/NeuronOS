@@ -25,7 +25,7 @@ build plan need the same list before any of them can be written.
 | Runtime, placement | `RuntimePlacementCalls.h` | rank hosts | nothing |
 | Runtime, screen | `RuntimeScreenCalls.h` | show a picture | take what the person did |
 | Identity broker, object store | `BrokerStoreCalls.h` | commit entries; read key events, credentials, a chain, a creation, kept values; serve sync | take key events, credentials, a chain; carry sync; read the sync scope |
-| Identity broker, network gate | `BrokerGateCalls.h` | send datagrams | a message arrived |
+| Identity broker, network gate | `BrokerGateCalls.h` | send datagrams; wait at a place, ask for one, leave both ([ADR-152](ADR-152-finding-a-device-without-an-address.md)) | a message arrived; an address answered for the place |
 
 Placement asks nothing. The gate reaches the broker alone, and so does everything that leaves the machine. An instance
 reaches the runtime alone.

@@ -184,6 +184,48 @@ void SimulatedNetwork::SaySendDone(const std::shared_ptr<SimulatedSocket>& _sock
     });
 }
 
+std::expected<void, Platform::PortFault> SimulatedNetwork::SendToLocalNetwork(const std::shared_ptr<SimulatedSocket>& _socket,
+                                                                              std::uint16_t _portNumber,
+                                                                              std::span<const std::uint8_t> _bytes) noexcept
+{
+  const auto sender = m_machines.find(_socket->machine);
+  if (sender == m_machines.end() || _portNumber == 0 || _bytes.size() > Platform::UDP_DATAGRAM_BYTES_MAX)
+    return std::unexpected(Platform::PortFault::Invalid);
+  const auto isIpv4 = [](const Address& _address) { return Platform::IsIpv4(Platform::UdpAddress{_address, 0}); };
+  // A socket bound to the loopback, or to an IPv6 address alone, has no local network to send this to.
+  if (IsLoopback(_socket->bound) || (!IsAny(_socket->bound) && !isIpv4(_socket->bound.ipv6)) ||
+      std::ranges::none_of(sender->second.addresses, isIpv4))
+    return std::unexpected(Platform::PortFault::Failed);
+
+  std::vector<Platform::UdpAddress> neighbors;
+  for (const auto& [number, machine] : m_machines)
+  {
+    const auto address = std::ranges::find_if(machine.addresses, isIpv4);
+    if (number != _socket->machine && machine.localNetwork == sender->second.localNetwork && address != machine.addresses.end())
+      neighbors.push_back({*address, _portNumber});
+  }
+  // All or none, as one datagram is: a socket that is full takes nothing.
+  if (_socket->sending.size() + neighbors.size() > SOCKET_SEND_COUNT_MAX ||
+      _socket->sendingBytes + neighbors.size() * _bytes.size() > Platform::UDP_BYTES_IN_FLIGHT_MAX)
+  {
+    _socket->toldFull = true;
+    return std::unexpected(Platform::PortFault::Full);
+  }
+  for (const Platform::UdpAddress& neighbor : neighbors)
+  {
+    if (const auto sent = Send(_socket, neighbor, _bytes); !sent)
+      return sent;
+  }
+  return {};
+}
+
+void SimulatedNetwork::SetLocalNetwork(MachineNumber _machine, std::uint32_t _network) noexcept
+{
+  const auto found = m_machines.find(_machine);
+  if (found != m_machines.end())
+    found->second.localNetwork = _network;
+}
+
 void SimulatedNetwork::Close(SimulatedSocket& _socket) noexcept
 {
   if (_socket.closed)

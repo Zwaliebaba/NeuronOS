@@ -329,6 +329,35 @@ public:
     Assert::AreEqual<std::size_t>(20, NextDatagram(*port).bytes.size());
   }
 
+  TEST_METHOD(WhatIsSentToTheLocalNetworkIsTakenOrRefusedAndStopsNoSocket)
+  {
+    // Whether this machine has a local network, and whether its firewall lets such a datagram out or back in, is not
+    // the port's to say, and a build machine may have none. So this holds the port to no more than its contract: the
+    // send is taken or refused, what comes back from it is what was sent, and the sockets carry on.
+    auto port = OpenUdpPort();
+    const Bound listener = Open(*port, Platform::UdpAddress{});
+    const Bound sender = Open(*port, Platform::UdpAddress{});
+    const std::vector<std::uint8_t> said = Pattern(24, 7);
+    const auto sent = port->SendToLocalNetwork(sender.socket, listener.portNumber, said);
+    Assert::IsTrue(sent.has_value() || sent.error() != Platform::PortFault::Invalid);
+    ExpectFault(port->SendToLocalNetwork(Platform::SocketId{12345}, listener.portNumber, said), Platform::PortFault::Invalid);
+    ExpectFault(port->SendToLocalNetwork(sender.socket, 0, said), Platform::PortFault::Invalid);
+
+    // What was sent may come back to this machine's own socket at that port number, and may not. Then one datagram
+    // over the loopback, which must arrive whatever became of the other.
+    const std::vector<std::uint8_t> after = Pattern(20, 1);
+    Send(*port, sender.socket, Loopback4(listener.portNumber), after);
+    bool hasArrived = false;
+    for (int index = 0; index < 4 && !hasArrived; ++index)
+    {
+      const Datagram datagram = NextDatagram(*port);
+      Assert::IsTrue(datagram.socket == listener.socket);
+      hasArrived = datagram.bytes == after;
+      Assert::IsTrue(hasArrived || datagram.bytes == said, L"something arrived that nobody here sent");
+    }
+    Assert::IsTrue(hasArrived);
+  }
+
   TEST_METHOD(APortClosesWithSendsAndReceivesInFlight)
   {
     auto port = OpenUdpPort();

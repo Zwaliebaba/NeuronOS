@@ -670,6 +670,12 @@ inline constexpr std::string_view SAMPLE_FINISH_PIECE =
 inline constexpr std::string_view SAMPLE_SEALED =
   "0100061817161514131211092827262524232221b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6";
 
+inline constexpr std::string_view SAMPLE_SEEK =
+  "0100070807060504030201707172737475767778797a7b7c7d7e7f";
+
+inline constexpr std::string_view SAMPLE_HERE =
+  "0100080807060504030201707172737475767778797a7b7c7d7e7f";
+
 inline constexpr std::string_view SAMPLE_CONTENT_OF_EACH_ITEM =
   "040000000102000000030000000000000005000000000000000900000000000000090000000000000002030106000000000000000100000002000000"
   "09000000b7b7b7b7b7b7b7b7b704000700000000000000";
@@ -1212,6 +1218,12 @@ inline constexpr std::string_view SAMPLE_JOIN_STATE_CODE_SHOWN =
 
 inline constexpr std::string_view SAMPLE_ASK_NEW_KEYS =
   "010006";
+
+inline constexpr std::string_view SAMPLE_JOIN_NEAR =
+  "0100074e61bc00";
+
+inline constexpr std::string_view SAMPLE_JOIN_STATE_TWO_ANSWERED =
+  "0100050600000000";
 
 inline constexpr std::string_view SAMPLE_NEW_KEYS_MADE =
   "010006";

@@ -24,10 +24,15 @@ each thing the gate does is what a stranger can make it cost, and whom it then c
 | Cookie, reply | Takes it only for a connection the broker starts, from the address it started it with |
 | Finish | Takes it only for a connection the broker answered, from the address it answered |
 | Sealed | Passes it on by itself, and first if its connection ID is one the broker drew |
+| Seek | Answers with a here, if the broker waits at the place it names. Otherwise drops it. The broker does not hear of it ([ADR-152](ADR-152-finding-a-device-without-an-address.md)) |
+| Here | Tells the broker the address it came from, if it answers what the broker asks for now and that address was not told yet |
 | Anything else | Drops it, and says nothing |
 
-- **The gate sends nothing of its own but a cookie**, 43 bytes, and only in answer to a larger datagram. So it can't be
-  used to flood someone else, which is stricter than the three times that [Vision.md](../Vision.md#open-topics) allows.
+- **To a stranger the gate sends nothing of its own but a cookie**, 43 bytes, and only in answer to a larger datagram,
+  **and a here**, 27 bytes, in answer to a seek of the same size, while the broker waits at a place, eight in a second
+  at most. So it can't be used to flood someone else, which is stricter than the three times that
+  [Vision.md](../Vision.md#open-topics) allows. While the broker asks for a place, the gate sends one seek a second to
+  the local network, for six minutes at most. That is the only datagram it sends without having been sent one.
   What the broker sends is the broker's to decide: a knock goes to an address that has sent nothing, by design. Following
   a connection to a new address is the session's, and so is the bound that goes with it.
 - **An address that has not answered costs no memory between two datagrams.** Pieces are kept only after a cookie that holds,

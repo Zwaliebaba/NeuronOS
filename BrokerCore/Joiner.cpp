@@ -35,6 +35,12 @@ constexpr std::uint64_t MESSAGE_NANOSECONDS = 10 * SECOND;
 constexpr std::uint64_t ASK_AGAIN_NANOSECONDS = 2 * SECOND;
 constexpr std::uint64_t FIRST_WAIT_NANOSECONDS = SECOND;
 constexpr std::uint64_t LAST_WAIT_NANOSECONDS = 30 * SECOND;
+/// How long after the first machine answered at the place a second one is waited for. The question goes out every
+/// second (GateCore/Places.h), so whoever else answers has been asked at least once more by then.
+constexpr std::uint64_t SECOND_ANSWER_NANOSECONDS = 3 * SECOND / 2;
+/// How long the gate has to take what it is told about a place, and more than its answer takes.
+constexpr std::uint64_t GATE_NANOSECONDS = 5 * SECOND;
+constexpr std::uint32_t GATE_ANSWER_BYTES_MAX = 64;
 
 [[nodiscard]] OwnerAnswer Refused(Outcome _outcome, std::uint32_t _detail) noexcept
 {
@@ -58,9 +64,10 @@ constexpr std::uint64_t LAST_WAIT_NANOSECONDS = 30 * SECOND;
 
 } // namespace
 
-Joiner::Joiner(Platform::Port& _port, Neighbor& _store, PeerSessions& _sessions, const TrustedClock& _clock,
+Joiner::Joiner(Platform::Port& _port, Neighbor& _gate, Neighbor& _store, PeerSessions& _sessions, const TrustedClock& _clock,
                const MachineSigner& _signer) noexcept
   : m_port(_port),
+    m_gate(_gate),
     m_sessions(_sessions),
     m_signer(_signer),
     m_adopting(_port, _store, _clock, _signer)
@@ -83,7 +90,13 @@ void Joiner::Ask(std::span<const std::uint8_t> _request, OnAnswer&& _onAnswer) n
       ? Encoding::ReadPairingRequest(request->body)
       : std::expected<Encoding::PairingRequest, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
   std::optional<Encoding::PairingResult> result;
-  if (const auto* join = asked ? std::get_if<Encoding::AskJoin>(&*asked) : nullptr; join != nullptr && !m_hasEnded && Begin(*join))
+  if (const auto* join = asked ? std::get_if<Encoding::AskJoin>(&*asked) : nullptr;
+      join != nullptr && !m_hasEnded && Begin(join->number, join->address))
+  {
+    result = Encoding::JoinBegun{};
+  }
+  else if (const auto* nearby = asked ? std::get_if<Encoding::AskJoinNear>(&*asked) : nullptr;
+           nearby != nullptr && !m_hasEnded && Begin(nearby->number, std::nullopt))
   {
     result = Encoding::JoinBegun{};
   }
@@ -141,10 +154,12 @@ Encoding::JoinState Joiner::State() noexcept
   }
   if (!m_attempt)
   {
-    return {.stage = m_hasGivenUp ? Encoding::JoinStage::Ended : Encoding::JoinStage::NotAsked, .code = 0};
+    const Encoding::JoinStage ended = m_haveTwoAnswered ? Encoding::JoinStage::EndedTwoAnswered : Encoding::JoinStage::Ended;
+    return {.stage = m_hasGivenUp ? ended : Encoding::JoinStage::NotAsked, .code = 0};
   }
   switch (m_attempt->stage)
   {
+  case Stage::Finding:
   case Stage::Committing:
     break;
   case Stage::Opening:
@@ -162,7 +177,42 @@ Encoding::JoinState Joiner::State() noexcept
   return {.stage = Encoding::JoinStage::Asking, .code = 0};
 }
 
-bool Joiner::Begin(const Encoding::AskJoin& _join) noexcept
+void Joiner::TellGate(const Encoding::BrokerToGate& _asked) noexcept
+{
+  auto record = Encoding::WriteBrokerToGate(_asked);
+  if (record)
+  {
+    m_gate.Call(std::move(*record), GATE_ANSWER_BYTES_MAX, m_port.MonotonicNanoseconds() + GATE_NANOSECONDS,
+                [](CallResult&&)
+                {
+                  // A gate that did not take it asks nobody, and then the asking ends as one that nobody answered.
+                });
+  }
+}
+
+void Joiner::OnPlaceAnswered(const Encoding::PlaceAnswered& _answered) noexcept
+{
+  if (!m_attempt || m_attempt->stage != Stage::Finding || _answered.place != PairingPlaceOf(m_attempt->number) ||
+      _answered.address.portNumber == 0)
+  {
+    return;
+  }
+  Attempt& attempt = *m_attempt;
+  if (!attempt.found)
+  {
+    attempt.found = _answered.address;
+    attempt.foundAtNanoseconds = m_port.MonotonicNanoseconds();
+  }
+  else if (*attempt.found != _answered.address)
+  {
+    // One of the two is not the device the person sat at. Nothing was sent to either, so neither has this machine's keys.
+    GiveUp("This machine stops asking to be added: two machines on this network say that they showed the number. Begin "
+           "again at both devices, and if it happens again, type the device's address.");
+    m_haveTwoAnswered = true;
+  }
+}
+
+bool Joiner::Begin(std::uint32_t _number, const std::optional<Encoding::PeerAddress>& _address) noexcept
 {
   // Asked again, it begins again: the person typed something wrong, or the five minutes went by.
   if (m_attempt && m_attempt->stage == Stage::Adopting)
@@ -170,7 +220,7 @@ bool Joiner::Begin(const Encoding::AskJoin& _join) noexcept
     return false;
   }
   PairingOpening opening{.signingKeys = m_signer.Group(), .unwrappingKeys = m_signer.UnwrappingGroup(), .joinerNonce = {}};
-  if (_join.number >= Encoding::PAIRING_NUMBER_END || _join.address.portNumber == 0 || !m_port.FillRandom(opening.joinerNonce))
+  if (_number >= Encoding::PAIRING_NUMBER_END || (_address && _address->portNumber == 0) || !m_port.FillRandom(opening.joinerNonce))
   {
     return false;
   }
@@ -180,19 +230,34 @@ bool Joiner::Begin(const Encoding::AskJoin& _join) noexcept
     return false;
   }
   const std::uint64_t now = m_port.MonotonicNanoseconds();
+  // An earlier asking that was still looking for its device ends here, and the gate asks for the new place alone.
+  if (m_attempt && m_attempt->stage == Stage::Finding)
+  {
+    TellGate(Encoding::LeavePlaces{});
+  }
   ++m_attemptNumber;
   m_hasGivenUp = false;
+  m_haveTwoAnswered = false;
   m_attempt.emplace(Attempt{.pairing = std::move(pairing),
-                            .number = _join.number,
-                            .address = _join.address,
+                            .number = _number,
+                            .address = _address.value_or(Encoding::PeerAddress{}),
+                            .found = std::nullopt,
+                            .foundAtNanoseconds = 0,
                             .endsAtNanoseconds = now + PAIRING_NANOSECONDS,
-                            .stage = Stage::Committing,
+                            .stage = _address ? Stage::Committing : Stage::Finding,
                             .events = {},
                             .eventBytes = 0,
                             .sendAtNanoseconds = now,
                             .waitNanoseconds = FIRST_WAIT_NANOSECONDS,
                             .isAsking = false});
-  m_sessions.SetApprover(_join.address);
+  if (!_address)
+  {
+    // Nobody is dialled yet, so nobody is shown this machine's keys before its person's device was found.
+    m_sessions.SetApprover(std::nullopt);
+    TellGate(Encoding::AskForPlace{.place = PairingPlaceOf(_number)});
+    return true;
+  }
+  m_sessions.SetApprover(*_address);
   Send();
   return true;
 }
@@ -201,6 +266,10 @@ void Joiner::GiveUp(std::string_view _why) noexcept
 {
   if (m_attempt)
   {
+    if (m_attempt->stage == Stage::Finding)
+    {
+      TellGate(Encoding::LeavePlaces{});
+    }
     m_attempt.reset();
     m_hasGivenUp = true;
     ++m_attemptNumber;
@@ -232,6 +301,7 @@ void Joiner::Send() noexcept
   case Stage::Fetching:
     request = Encoding::PairingFetch{.start = attempt.events.size()};
     break;
+  case Stage::Finding:
   case Stage::Confirming:
   case Stage::Adopting:
     return;
@@ -283,6 +353,8 @@ bool Joiner::Take(Encoding::PeerAnswer&& _answer) noexcept
   const std::uint64_t now = m_port.MonotonicNanoseconds();
   switch (attempt.stage)
   {
+  case Stage::Finding:
+    break;
   case Stage::Committing:
     if (const auto* challenge = std::get_if<Encoding::PairingChallenge>(&_answer))
     {
@@ -501,6 +573,20 @@ void Joiner::Turn() noexcept
   {
     GiveUp("This machine stops asking to be added: five minutes have passed. Begin again at both devices.");
   }
+  else if (m_attempt->stage == Stage::Finding)
+  {
+    Attempt& attempt = *m_attempt;
+    if (attempt.found && now - attempt.foundAtNanoseconds >= SECOND_ANSWER_NANOSECONDS)
+    {
+      // Only one answered while the question went out more than once. It is asked as if its address had been typed.
+      attempt.address = *attempt.found;
+      attempt.stage = Stage::Committing;
+      attempt.sendAtNanoseconds = now;
+      TellGate(Encoding::LeavePlaces{});
+      m_sessions.SetApprover(attempt.address);
+      Send();
+    }
+  }
   else if (m_attempt->stage != Stage::Confirming && !m_attempt->isAsking && now >= m_attempt->sendAtNanoseconds)
   {
     Send();
@@ -512,6 +598,11 @@ std::uint64_t Joiner::NextWakeNanoseconds() const noexcept
   if (!m_attempt || m_attempt->stage == Stage::Adopting)
   {
     return Platform::WAIT_FOREVER;
+  }
+  if (m_attempt->stage == Stage::Finding)
+  {
+    return m_attempt->found ? std::min(m_attempt->endsAtNanoseconds, m_attempt->foundAtNanoseconds + SECOND_ANSWER_NANOSECONDS)
+                            : m_attempt->endsAtNanoseconds;
   }
   const bool isWaiting = m_attempt->isAsking || m_attempt->stage == Stage::Confirming;
   return isWaiting ? m_attempt->endsAtNanoseconds : std::min(m_attempt->endsAtNanoseconds, m_attempt->sendAtNanoseconds);

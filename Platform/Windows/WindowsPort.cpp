@@ -1802,6 +1802,17 @@ std::expected<void, PortFault> WindowsPort::SendDatagram(SocketId _socket, const
   return found->second->Send(_to, _bytes);
 }
 
+std::expected<void, PortFault> WindowsPort::SendToLocalNetwork(SocketId _socket, std::uint16_t _portNumber,
+                                                               std::span<const std::uint8_t> _bytes) noexcept
+{
+  const auto found = m_sockets.find(static_cast<std::uint32_t>(_socket));
+  if (found == m_sockets.end())
+    return std::unexpected(PortFault::Invalid);
+  // IPv4's limited broadcast: every machine on the link, and no router passes it on. A socket for both kinds of
+  // address sends it IPv4-mapped. The socket was allowed to when it was opened (UdpSocket.cpp, Configure).
+  return found->second->Send(Ipv4Address({255, 255, 255, 255}, _portNumber), _bytes);
+}
+
 void WindowsPort::CloseSocket(SocketId _socket) noexcept
 {
   const auto found = m_sockets.find(static_cast<std::uint32_t>(_socket));

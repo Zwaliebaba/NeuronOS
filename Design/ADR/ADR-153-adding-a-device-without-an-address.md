@@ -1,7 +1,7 @@
 # ADR-153 — Adding a device without typing an address
 
-**Status:** proposed, 2026-12-26. A design only: nothing of it is built. Not yet reviewed by the owner. Packages P63
-and P65.
+**Status:** proposed, 2026-12-26. Not yet reviewed by the owner. Packages P63 and P65. **Built: adding by numbers on
+one network, with no address** ("What is built"). The rest is a design.
 
 **Reviewed for security once, 2026-12-26, and changed for it.** By numbers on one network (P63) may be built. A device
 that shows the picture, with the code, is sound, and waits for the meeting point (P64). **A new machine that shows
@@ -193,6 +193,62 @@ For the security review, which decides them:
 - **Ten digits against eight** is reckoned and not measured, and rests on a bound that the meeting point keeps. A
   meeting point that does not keep it only makes pairings fail.
 - **The reader of a picture is a parser of what a stranger shows**, and needs a fuzz target and a bound.
+
+## What is built
+
+P63's first half, on 2026-12-26: **a new machine on the same network joins with the number alone.**
+
+- **The place.** `BrokerCore::PairingPlaceOf` makes the name from the eight digits, under a hash kind of its own
+  (`PairingPlace`). The place is decided by the number's length, and there is only this one length yet. Nothing of
+  eight digits is ever said to a meeting point, since there is none.
+- **The device waits.** While it shows a number, the broker tells its gate to wait at the place (`WaitAtPlace`), and
+  to leave it when the pairing is over. The gate answers a question for that name with a datagram of the same size, to
+  the address it came from, eight times a second at most, and tells the broker nothing about who asked.
+- **The new machine asks.** *Make it one of my devices* takes the number, and the address only if you type one. With
+  no address the broker tells its gate to ask (`AskForPlace`). The gate sends the question to every machine on the
+  local network once a second, and tells the broker each address that answers, four at most. The broker waits a
+  second and a half after the first answer. If no other address answered by then, it dials that one exactly as if
+  you had typed it, and everything after that is the pairing of ADR-076, unchanged. **Before that moment it asks
+  nothing of anybody**, so its asking shows no machine its keys.
+- **Two that answer.** If a second address answers in that time, the machine asks neither, stops, and says so on its
+  page and in its log. The typed address is the way on from there.
+- **Both ends stop by themselves**: the broker after the pairing's five minutes, and the gate after six whatever
+  the broker does.
+- The two datagrams (`SeekDatagram`, `HereDatagram`, kinds 7 and 8 of [ADR-052](ADR-052-datagrams-and-the-session.md)'s header) carry
+  a name of 16 bytes and a number that ties an answer to its question. The broker cannot send either itself.
+- Tests: the gate alone and as a program, the gate's fuzz target, whole brokers with a second machine that answers,
+  and whole simulated installations with real gates (`JoinedMachineTests`).
+
+### What is not built of the first way
+
+- **Accepted devices do not ask on the local network.** That waits for the rule of the finding secret
+  ([ADR-152](ADR-152-finding-a-device-without-an-address.md), ADR-155), so a device that moved is found by ADR-140
+  alone, as before.
+- **The words for a right code that did not match twice** are not written yet.
+- **Which way a device was added** is not recorded.
+- **"Somewhere else"**, the ten digits and the meeting point (P64).
+
+### Limits of what is built
+
+- **Any machine on your network can end a pairing by answering.** One answer beside the device's is enough, and the
+  new machine cannot tell which of the two is yours. That was so before for whoever sat between the two machines.
+  Now it is anybody on the network. It costs you a typed address and adds no device.
+- **A machine that answers alone, faster than your device or in its place, is dialled.** It is then the machine in the
+  middle that the code and the second number are there for, with its one chance in a million.
+- **An answer after the second and a half is not seen.** The new machine has dialled by then.
+- **The device answers whoever names its place, before any new machine has asked.** A machine on your network that
+  asks for every place, a hundred million questions in the five minutes, learns the number that way. Questions for
+  another place are dropped and not counted. It then has what it would have had by listening to the new machine,
+  only earlier. The number was never what keeps your network out ("By numbers, with no address").
+- **The address that answers is a claim.** A machine on your network can answer with an address that is not its
+  own, and the new machine then dials that address and shows it its public keys, as it would at an address you typed
+  wrong.
+- **IPv4 only.** A network with IPv6 alone finds nobody, and the address is typed.
+- **Both machines must have the same port number.** The question goes to the port number the asking gate has itself.
+  That is 4100 unless somebody chose another.
+- **Never run on real machines.** Whether Windows lets the question out and in without asking, on a socket that is
+  bound to one address, is not known. The simulated network says nothing about it. It has to be tried on the owner's
+  two PCs.
 
 ## What can be built before there is a phone
 

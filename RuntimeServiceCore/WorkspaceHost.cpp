@@ -2795,7 +2795,8 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   }
   else if (const auto* join = std::get_if<Views::JoinWish>(&_wish))
   {
-    m_machine.Join(join->asked);
+    m_machine.Join(join->isOnThisNetwork ? Encoding::PairingRequest{Encoding::AskJoinNear{.number = join->asked.number}}
+                                         : Encoding::PairingRequest{join->asked});
   }
   else if (const auto* second = std::get_if<Views::ConfirmJoinWish>(&_wish))
   {

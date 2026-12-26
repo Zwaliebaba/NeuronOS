@@ -250,7 +250,7 @@ void MachineDesk::StopServing(const Crypto::Hash256& _machine) noexcept
 
 // ── Joining ──
 
-void MachineDesk::Join(const Encoding::AskJoin& _asked) noexcept
+void MachineDesk::Join(const Encoding::PairingRequest& _asked) noexcept
 {
   if (!m_shown)
   {
@@ -326,7 +326,8 @@ void MachineDesk::TakeJoinState(const Encoding::JoinState& _state) noexcept
   {
     return;
   }
-  const bool isOver = _state.stage == JoinStage::NotAsked || _state.stage == JoinStage::Ended;
+  const bool isOver =
+    _state.stage == JoinStage::NotAsked || _state.stage == JoinStage::Ended || _state.stage == JoinStage::EndedTwoAnswered;
   if (isOver && !m_shown->joining)
   {
     return; // nothing was under way when this process started
@@ -336,7 +337,8 @@ void MachineDesk::TakeJoinState(const Encoding::JoinState& _state) noexcept
     m_host.sayWrong("The number got no answer. Type it again.");
   }
   // A broker that ended meanwhile, and is still nobody's, knows nothing of it.
-  const Encoding::JoinState shown = isOver ? Encoding::JoinState{.stage = JoinStage::Ended} : _state;
+  const JoinStage ended = _state.stage == JoinStage::EndedTwoAnswered ? JoinStage::EndedTwoAnswered : JoinStage::Ended;
+  const Encoding::JoinState shown = isOver ? Encoding::JoinState{.stage = ended} : _state;
   m_joinAtNanoseconds = isOver ? 0 : m_host.nowNanoseconds() + AGAIN_NANOSECONDS;
   if (isOver)
   {

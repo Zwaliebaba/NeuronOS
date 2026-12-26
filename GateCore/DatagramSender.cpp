@@ -16,14 +16,17 @@ namespace Neuron::GateCore
 namespace
 {
 
-/// Whether each of these is a datagram as two machines send it. A cookie is not the broker's to make.
+/// Whether each of these is a datagram as two machines send it. A cookie is not the broker's to make, and neither is a
+/// question or an answer about a place: the broker says where it waits and what it asks for (GateCore/Places.h).
 [[nodiscard]] bool AreDatagrams(const std::vector<std::vector<std::uint8_t>>& _datagrams) noexcept
 {
   return std::ranges::all_of(_datagrams,
                              [](const std::vector<std::uint8_t>& _bytes)
                              {
                                const auto datagram = Encoding::ReadDatagram(_bytes);
-                               return datagram && !std::holds_alternative<Encoding::CookieDatagram>(*datagram);
+                               return datagram && !std::holds_alternative<Encoding::CookieDatagram>(*datagram) &&
+                                      !std::holds_alternative<Encoding::SeekDatagram>(*datagram) &&
+                                      !std::holds_alternative<Encoding::HereDatagram>(*datagram);
                              });
 }
 

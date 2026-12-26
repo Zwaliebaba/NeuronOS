@@ -360,6 +360,11 @@ public:
   {
     m_ports[Index(_at)] = _port;
   }
+  /// Which local network that machine is on. All are on one until a test says otherwise.
+  void SetLocalNetwork(At _at, std::uint32_t _network)
+  {
+    m_simulation.SetLocalNetwork(m_machines[Index(_at)], _network);
+  }
   [[nodiscard]] std::uint16_t PortOf(At _at) const
   {
     return m_ports[Index(_at)].value_or(AddressOf(_at).portNumber);

@@ -6,18 +6,22 @@
 //
 // A script is steps, each a byte that says which and then its arguments, little-endian: bytes that arrive as they are; a
 // datagram made of a few small numbers, with the cookie the gate last gave its sender for that connection, so that the
-// script gets past the reader and the cookie; one the broker sends; and time that passes. What is promised: an answer is a
-// cookie, and never larger than what arrived; what is dropped or answered leaves nothing behind; what goes to the broker
-// is one datagram or the pieces of one message in their order; a cookie, a reply and a finish go there only for a
-// connection it has; and what is held stays inside its bounds. Anything else stops the process, and libFuzzer keeps the
-// script that did it.
+// script gets past the reader and the cookie; one the broker sends; time that passes; and a place the broker waits at or
+// asks for (GateCore/Places.h). What is promised: an answer is a cookie, or says that the broker waits at the place that
+// was asked for, and is never larger than what arrived; what is dropped or answered leaves nothing behind; what goes to
+// the broker is one datagram or the pieces of one message in their order; a cookie, a reply and a finish go there only
+// for a connection it has; an address is told to the broker only when it answers what the broker asks for now, once, and
+// no more of them than GATE_PLACE_ANSWERS_MAX; and what is held stays inside its bounds. Anything else stops the process,
+// and libFuzzer keeps the script that did it.
 #include "pch.h"
 #include "CoreLibrary/ByteReader.h"
+#include "Encoding/BrokerGateCalls.h"
 #include "Crypto/SecretBytes.h"
 #include "Encoding/Datagram.h"
 #include "Encoding/PeerAddress.h"
 #include "GateCore/CookieMaker.h"
 #include "GateCore/DatagramFilter.h"
+#include "GateCore/Places.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -52,10 +56,12 @@ enum class Step : std::uint8_t
   ReceiveBytes,
   ReceiveDatagram,
   Send,
-  PassTime
+  PassTime,
+  Places
 };
 
-constexpr std::uint8_t STEP_COUNT = 4;
+constexpr std::uint8_t STEP_COUNT = 5;
+constexpr std::uint64_t PLACE_NANOSECONDS = Encoding::GATE_PLACE_SECONDS_MAX * SECOND_NANOSECONDS;
 
 /// Which piece this datagram is of how many, when it is a piece of a handshake message.
 [[nodiscard]] std::optional<Encoding::PiecePlace> PlaceOf(const Encoding::Datagram& _datagram) noexcept
@@ -122,13 +128,88 @@ public:
       case Step::PassTime:
         m_nowNanoseconds += Number8() * SECOND_NANOSECONDS;
         m_filter.PassTime(m_nowNanoseconds);
+        ForgetPlaces();
+        AskQuestion();
         Require(m_filter.NextDeadlineNanoseconds() > m_nowNanoseconds);
         break;
+      case Step::Places:
+      {
+        const std::uint8_t what = Number8() % 3;
+        const Encoding::PlaceName place = Place(Number8());
+        // Never zero, which asks nothing.
+        const Encoding::ConnectionId askingId = Number8() % 4 + 1;
+        ForgetPlaces();
+        if (what == 0)
+        {
+          m_filter.LocalPlaces().Wait(place, m_nowNanoseconds);
+          m_waiting = Standing{.place = place, .askingId = 0, .endsAtNanoseconds = m_nowNanoseconds + PLACE_NANOSECONDS};
+        }
+        else if (what == 1)
+        {
+          m_filter.LocalPlaces().Ask(place, 4100, askingId, m_nowNanoseconds);
+          m_asking = Standing{.place = place, .askingId = askingId, .endsAtNanoseconds = m_nowNanoseconds + PLACE_NANOSECONDS};
+          m_answered.clear();
+          AskQuestion();
+        }
+        else
+        {
+          m_filter.LocalPlaces().Leave();
+          m_waiting.reset();
+          m_asking.reset();
+        }
+        Require(m_filter.LocalPlaces().IsWaiting() == m_waiting.has_value() && m_filter.LocalPlaces().IsAsking() == m_asking.has_value());
+        break;
+      }
       }
     }
   }
 
 private:
+  /// A place the broker waits at or asks for, as this script holds it beside the gate.
+  struct Standing
+  {
+    Encoding::PlaceName place{};
+    Encoding::ConnectionId askingId = 0;
+    std::uint64_t endsAtNanoseconds = 0;
+  };
+
+  /// One of four places.
+  [[nodiscard]] static Encoding::PlaceName Place(std::uint8_t _number) noexcept
+  {
+    Encoding::PlaceName place{};
+    place[0] = _number % 4;
+    return place;
+  }
+
+  /// What has lasted its time is over for the gate too.
+  void ForgetPlaces() noexcept
+  {
+    if (m_waiting && m_waiting->endsAtNanoseconds <= m_nowNanoseconds)
+    {
+      m_waiting.reset();
+    }
+    if (m_asking && m_asking->endsAtNanoseconds <= m_nowNanoseconds)
+    {
+      m_asking.reset();
+    }
+  }
+
+  /// The question that is due is the one the broker asks, and after it none is due.
+  void AskQuestion() noexcept
+  {
+    const auto question = m_filter.LocalPlaces().NextQuestion(m_nowNanoseconds);
+    Require(question.has_value() == m_asking.has_value() || !question.has_value());
+    if (question)
+    {
+      const auto asked = Encoding::ReadDatagram(question->datagram);
+      Require(asked.has_value() && std::holds_alternative<Encoding::SeekDatagram>(*asked));
+      const auto& seek = std::get<Encoding::SeekDatagram>(*asked);
+      Require(seek.place == m_asking->place && seek.askingId == m_asking->askingId);
+      Require(question->datagram.size() == Encoding::PLACE_DATAGRAM_BYTES);
+    }
+    Require(!m_filter.LocalPlaces().NextQuestion(m_nowNanoseconds).has_value());
+  }
+
   /// A script that ends in the middle of a step goes on in zeros.
   [[nodiscard]] std::uint8_t Number8() noexcept
   {
@@ -161,7 +242,7 @@ private:
   /// writer to say. Its bytes view this script's own.
   [[nodiscard]] Encoding::Datagram MakeDatagram(const Encoding::PeerAddress& _other) noexcept
   {
-    const std::uint8_t kind = Number8() % 6;
+    const std::uint8_t kind = Number8() % 8;
     // So few that the gate remembers them all.
     const Encoding::ConnectionId id = Number8() % 32;
     const Encoding::ConnectionId otherId = Number8() % 32;
@@ -181,8 +262,12 @@ private:
       return Encoding::ReplyDatagram{.starterId = id, .answererId = otherId, .place = place, .piece = piece(Encoding::REPLY_PIECE_BYTES)};
     case 4:
       return Encoding::FinishDatagram{.answererId = id, .place = place, .piece = piece(Encoding::FINISH_PIECE_BYTES)};
-    default:
+    case 5:
       return Encoding::SealedDatagram{.receiverId = id, .keyPhase = 0, .number = 0, .sealed = std::span(m_zeros).first(20)};
+    case 6:
+      return Encoding::SeekDatagram{.askingId = id % 8, .place = Place(static_cast<std::uint8_t>(otherId))};
+    default:
+      return Encoding::HereDatagram{.askingId = id % 8, .place = Place(static_cast<std::uint8_t>(otherId))};
     }
   }
 
@@ -217,9 +302,28 @@ private:
     {
       Require(datagram.has_value() && answer->datagram.size() <= _bytes.size() && HeldBytes() == heldBefore);
       const auto written = Encoding::ReadDatagram(answer->datagram);
-      Require(written.has_value() && std::holds_alternative<Encoding::CookieDatagram>(*written));
-      const auto& cookie = std::get<Encoding::CookieDatagram>(*written);
-      m_cookies[{_from.portNumber, cookie.starterId}] = cookie.cookie;
+      Require(written.has_value());
+      if (const auto* here = std::get_if<Encoding::HereDatagram>(&*written))
+      {
+        const auto* seek = std::get_if<Encoding::SeekDatagram>(&*datagram);
+        Require(seek != nullptr && m_waiting && m_waiting->endsAtNanoseconds > m_nowNanoseconds);
+        Require(seek->place == m_waiting->place && here->place == seek->place && here->askingId == seek->askingId);
+      }
+      else
+      {
+        Require(std::holds_alternative<Encoding::CookieDatagram>(*written));
+        const auto& cookie = std::get<Encoding::CookieDatagram>(*written);
+        m_cookies[{_from.portNumber, cookie.starterId}] = cookie.cookie;
+      }
+    }
+    else if (const auto* found = std::get_if<GateCore::PlaceFound>(&verdict))
+    {
+      const auto* here = datagram ? std::get_if<Encoding::HereDatagram>(&*datagram) : nullptr;
+      Require(here != nullptr && m_asking && m_asking->endsAtNanoseconds > m_nowNanoseconds && HeldBytes() == heldBefore);
+      Require(here->place == m_asking->place && here->askingId == m_asking->askingId && found->place == m_asking->place);
+      Require(_from.portNumber != 0 && std::ranges::find(m_answered, _from) == m_answered.end());
+      m_answered.push_back(_from);
+      Require(m_answered.size() <= Encoding::GATE_PLACE_ANSWERS_MAX);
     }
     else if (const auto* passed = std::get_if<GateCore::PassOn>(&verdict))
     {
@@ -288,6 +392,9 @@ private:
   std::uint64_t m_nowNanoseconds = 0;
   std::map<std::pair<std::uint16_t, Encoding::ConnectionId>, Encoding::Cookie> m_cookies; // the last for each address and connection
   std::set<Encoding::ConnectionId> m_brokersIds;
+  std::optional<Standing> m_waiting;
+  std::optional<Standing> m_asking;
+  std::vector<Encoding::PeerAddress> m_answered; // what the broker was told of, for the asking under way
   std::vector<std::uint8_t> m_zeros = std::vector<std::uint8_t>(Encoding::DATAGRAM_BYTES_MAX);
 };
 

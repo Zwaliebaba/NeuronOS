@@ -60,6 +60,9 @@ private:
   [[nodiscard]] std::optional<GateExit> Begin() noexcept;
   void TakeDatagram(const Platform::DatagramArrived& _arrived) noexcept;
   void PassToBroker(const Encoding::PeerAddress& _from, PassOn _message) noexcept;
+  void TellPlaceAnswered(const Encoding::PeerAddress& _from, const Encoding::PlaceName& _place) noexcept;
+  void TakePlaces(Ipc::IncomingCallId _call, const Encoding::BrokerToGate& _asked) noexcept;
+  void SendQuestions() noexcept;
 
   void TakeLauncherEvents() noexcept;
   void TakeBrokerEvents() noexcept;
@@ -75,6 +78,7 @@ private:
   std::unique_ptr<Ipc::ChannelLink> m_launcher;
   std::unique_ptr<Ipc::ChannelLink> m_broker;
   std::optional<Platform::SocketId> m_socket; // while the broker is there
+  std::uint16_t m_ownPortNumber = 0;          // where machines on the local network are asked for a place
   std::optional<DatagramFilter> m_filter;
   std::optional<DatagramSender> m_sender;
   MessageRoom m_room;

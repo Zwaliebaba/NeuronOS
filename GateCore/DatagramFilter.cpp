@@ -79,6 +79,23 @@ Verdict DatagramFilter::Judge(const Encoding::PeerAddress& _from, std::span<cons
   {
     return JudgeKind(*sealed, arrival);
   }
+  if (const auto* seek = std::get_if<Encoding::SeekDatagram>(&*datagram))
+  {
+    auto here = m_places.OnSeek(*seek, _nowNanoseconds);
+    if (here)
+    {
+      return AnswerWith{.datagram = std::move(*here)};
+    }
+    return Dropped{};
+  }
+  if (const auto* here = std::get_if<Encoding::HereDatagram>(&*datagram))
+  {
+    if (m_places.OnHere(*here, _from, _nowNanoseconds))
+    {
+      return PlaceFound{.place = here->place};
+    }
+    return Dropped{};
+  }
   return Dropped{};
 }
 
@@ -91,11 +108,17 @@ void DatagramFilter::PassTime(std::uint64_t _nowNanoseconds) noexcept
 {
   m_hellos.PassTime(_nowNanoseconds);
   m_awaited.PassTime(_nowNanoseconds);
+  m_places.PassTime(_nowNanoseconds);
 }
 
 std::uint64_t DatagramFilter::NextDeadlineNanoseconds() const noexcept
 {
-  return std::min(m_hellos.NextDeadlineNanoseconds(), m_awaited.NextDeadlineNanoseconds());
+  return std::min({m_hellos.NextDeadlineNanoseconds(), m_awaited.NextDeadlineNanoseconds(), m_places.NextDeadlineNanoseconds()});
+}
+
+Places& DatagramFilter::LocalPlaces() noexcept
+{
+  return m_places;
 }
 
 std::size_t DatagramFilter::HelloBytes() const noexcept

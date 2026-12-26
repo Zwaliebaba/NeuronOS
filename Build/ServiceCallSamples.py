@@ -354,10 +354,19 @@ def broker_and_store():
 
 def broker_and_gate():
   datagrams = listed([sized(b"\x61\x62"), sized(b"\x63")])
+  place = bytes(range(0x70, 0x80))  # the name of a place (ADR-152): 16 bytes
   return {
-    ("BrokerToGate", False): {"SendDatagrams": request(1, ADDRESS + datagrams)},
-    ("BrokerToGate", True): {"DatagramsSent": done(1)},
-    ("GateToBroker", False): {"MessageArrived": request(1, ADDRESS + datagrams)},
+    ("BrokerToGate", False): {
+      "SendDatagrams": request(1, ADDRESS + datagrams),
+      "WaitAtPlace": request(2, place),
+      "AskForPlace": request(3, place),
+      "LeavePlaces": request(4),
+    },
+    ("BrokerToGate", True): {"DatagramsSent": done(1), "PlacesNoted": done(2)},
+    ("GateToBroker", False): {
+      "MessageArrived": request(1, ADDRESS + datagrams),
+      "PlaceAnswered": request(2, place + ADDRESS),
+    },
     ("GateToBroker", True): {"MessageTaken": done(1)},
   }
 

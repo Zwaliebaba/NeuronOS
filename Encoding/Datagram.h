@@ -38,6 +38,9 @@ inline constexpr std::size_t DATAGRAM_HEAD_BYTES = 2 + 1 + 8;
 inline constexpr std::size_t PIECE_PLACE_BYTES = 2;
 inline constexpr std::size_t KNOCK_PADDING_BYTES = DATAGRAM_BYTES_MAX - DATAGRAM_HEAD_BYTES;
 inline constexpr std::size_t COOKIE_DATAGRAM_BYTES = DATAGRAM_HEAD_BYTES + COOKIE_BYTES;
+/// The name of a place at which two machines look for each other (ADR-152), and a datagram that asks for one or answers.
+inline constexpr std::size_t PLACE_NAME_BYTES = 16;
+inline constexpr std::size_t PLACE_DATAGRAM_BYTES = DATAGRAM_HEAD_BYTES + PLACE_NAME_BYTES;
 /// All a sealed datagram has in front of its sealed bytes, and what is authenticated with them.
 inline constexpr std::size_t SEALED_HEADER_BYTES = DATAGRAM_HEAD_BYTES + 1 + 8;
 
@@ -57,6 +60,8 @@ inline constexpr std::size_t SEALED_CONTENT_BYTES_MAX = DATAGRAM_BYTES_MAX - SEA
 using ConnectionId = std::uint64_t;
 /// Made and checked by the gate that gives it out. To everyone else it is only bytes.
 using Cookie = std::array<std::uint8_t, COOKIE_BYTES>;
+/// To whoever has not been told what it was made from, it is only bytes.
+using PlaceName = std::array<std::uint8_t, PLACE_NAME_BYTES>;
 
 /// Which piece of a handshake message this is, from zero, and how many there are.
 struct PiecePlace
@@ -112,7 +117,24 @@ struct SealedDatagram
   std::span<const std::uint8_t> sealed; // with its tag
 };
 
-using Datagram = std::variant<KnockDatagram, CookieDatagram, HelloDatagram, ReplyDatagram, FinishDatagram, SealedDatagram>;
+/// Asks every machine that hears it whether it waits at a place (ADR-152, "The local network"). The first field is a
+/// number the asker drew for this asking, where the other kinds have a connection ID. It names no connection.
+struct SeekDatagram
+{
+  ConnectionId askingId = 0;
+  PlaceName place{};
+};
+
+/// The answer of the machine that waits there, to the address the question came from. It is as long as the question.
+struct HereDatagram
+{
+  ConnectionId askingId = 0; // as the question had it
+  PlaceName place{};
+};
+
+// A kind's number on the wire is its position here, from one. New kinds come last, so that none changes its number.
+using Datagram =
+  std::variant<KnockDatagram, CookieDatagram, HelloDatagram, ReplyDatagram, FinishDatagram, SealedDatagram, SeekDatagram, HereDatagram>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteDatagram(const Datagram& _datagram) noexcept;
 /// What is read views `_bytes`.

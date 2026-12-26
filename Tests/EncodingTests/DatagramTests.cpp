@@ -28,7 +28,8 @@ constexpr Encoding::ConnectionId STARTER_ID = 0x0102030405060708;
 constexpr Encoding::ConnectionId ANSWERER_ID = 0x1112131415161718;
 
 constexpr std::string_view EVERY_DATAGRAM[] = {
-  SAMPLE_KNOCK, SAMPLE_COOKIE, SAMPLE_HELLO_FIRST_PIECE, SAMPLE_HELLO_LAST_PIECE, SAMPLE_REPLY_PIECE, SAMPLE_FINISH_PIECE, SAMPLE_SEALED};
+  SAMPLE_KNOCK, SAMPLE_COOKIE, SAMPLE_HELLO_FIRST_PIECE, SAMPLE_HELLO_LAST_PIECE, SAMPLE_REPLY_PIECE, SAMPLE_FINISH_PIECE, SAMPLE_SEALED,
+  SAMPLE_SEEK,  SAMPLE_HERE};
 
 [[nodiscard]] Encoding::Cookie SampleCookie()
 {
@@ -73,6 +74,16 @@ public:
     const Bytes sealed(Crypto::AEAD_TAG_BYTES + 1, std::uint8_t{0xB6});
     RequireBytes(SAMPLE_SEALED,
                  Encoding::SealedDatagram{.receiverId = ANSWERER_ID, .keyPhase = 9, .number = 0x2122232425262728, .sealed = sealed});
+    Encoding::PlaceName place{};
+    for (std::size_t index = 0; index != place.size(); ++index)
+    {
+      place[index] = static_cast<std::uint8_t>(0x70 + index);
+    }
+    RequireBytes(SAMPLE_SEEK, Encoding::SeekDatagram{.askingId = STARTER_ID, .place = place});
+    RequireBytes(SAMPLE_HERE, Encoding::HereDatagram{.askingId = STARTER_ID, .place = place});
+    // An answer about a place goes to an address that nobody has shown to be real, so it is as long as the question.
+    Assert::AreEqual(BytesOf(SAMPLE_SEEK).size(), BytesOf(SAMPLE_HERE).size());
+    Assert::AreEqual(Encoding::PLACE_DATAGRAM_BYTES, BytesOf(SAMPLE_HERE).size());
   }
 
   TEST_METHOD(ASealedHeaderIsWhatTheDatagramBeginsWith)
@@ -130,7 +141,7 @@ public:
   TEST_METHOD(TheRulesOfTheHeader)
   {
     Bytes unknownKind = BytesOf(SAMPLE_COOKIE);
-    unknownKind[2] = 7;
+    unknownKind[2] = 9;
     RequireFault(EncodingFault::UnknownNumber, Encoding::ReadDatagram(unknownKind));
 
     Bytes paddedWithSomething = BytesOf(SAMPLE_KNOCK);

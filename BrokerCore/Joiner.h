@@ -3,8 +3,10 @@
 // How a machine that is no device of anyone's becomes one (ADR-076, "Pairing by code"; ADR-125). It is the joining
 // device's part of BrokerCore/Pairing.h, and what follows it.
 //
-// It begins only when a person asks at this machine, with the address of the device that approves and the number that
-// device shows. It never begins by itself, and not again after a restart: a machine that dialled without being asked
+// It begins only when a person asks at this machine, with the number that the approving device shows, and with that
+// device's address or without. Without one it asks the gate to look for the device on the local network, at the place
+// that the number names (ADR-153, "By numbers, with no address"). It then waits a moment for a second machine to answer
+// there, and where two do it asks neither: one of them is not the device the person sat at. It never begins by itself, and not again after a restart: a machine that dialled without being asked
 // would show its keys to whoever answers. Then it sends the three messages and shows the code on its console.
 //
 // It asks for no key events yet. Whoever answered it may be anybody, and a machine that took what it was handed would
@@ -24,6 +26,7 @@
 #include "BrokerCore/Pairing.h"
 #include "BrokerCore/PeerSessions.h"
 #include "BrokerCore/TrustedClock.h"
+#include "Encoding/BrokerGateCalls.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
@@ -47,7 +50,7 @@ public:
   using OnAnswer = std::function<void(Encoding::OwnerAnswer&&)>;
 
   /// All of them outlive this.
-  Joiner(Platform::Port& _port, Neighbor& _store, PeerSessions& _sessions, const TrustedClock& _clock,
+  Joiner(Platform::Port& _port, Neighbor& _gate, Neighbor& _store, PeerSessions& _sessions, const TrustedClock& _clock,
          const MachineSigner& _signer) noexcept;
 
   Joiner(const Joiner&) = delete;
@@ -55,6 +58,9 @@ public:
 
   /// What the person asks at this machine, as the runtime hands it on. The answer is given once.
   void Ask(std::span<const std::uint8_t> _request, OnAnswer&& _onAnswer) noexcept;
+
+  /// The gate says that a machine at this address waits at this place. The address is a claim.
+  void OnPlaceAnswered(const Encoding::PlaceAnswered& _answered) noexcept;
 
   void Turn() noexcept;
   [[nodiscard]] std::uint64_t NextWakeNanoseconds() const noexcept;
@@ -69,6 +75,7 @@ public:
 private:
   enum class Stage : std::uint8_t
   {
+    Finding, // no address was typed: the gate asks on the local network, and nothing was sent to anybody yet
     Committing,
     Opening,
     Confirming, // it has shown its code, and waits for the person to bring the other device's number
@@ -79,7 +86,10 @@ private:
   {
     PairingJoiner pairing;
     std::uint32_t number = 0;
-    Encoding::PeerAddress address; // where the device that is asked was found
+    Encoding::PeerAddress address; // where the device that is asked is: as typed, or as it was found
+    /// While it is looked for: the first address that answered, and when. A second one ends the asking.
+    std::optional<Encoding::PeerAddress> found;
+    std::uint64_t foundAtNanoseconds = 0;
     std::uint64_t endsAtNanoseconds = 0;
     Stage stage = Stage::Committing;
     std::vector<Encoding::SignedRecord> events;
@@ -89,7 +99,10 @@ private:
     bool isAsking = false;
   };
 
-  [[nodiscard]] bool Begin(const Encoding::AskJoin& _join) noexcept;
+  /// With an address the device is asked there, and without one it is looked for on the local network.
+  [[nodiscard]] bool Begin(std::uint32_t _number, const std::optional<Encoding::PeerAddress>& _address) noexcept;
+  /// The gate is told to ask for a place, or to stop. Nobody waits for its answer.
+  void TellGate(const Encoding::BrokerToGate& _asked) noexcept;
   [[nodiscard]] Encoding::JoinState State() noexcept;
   [[nodiscard]] std::optional<Encoding::PairingResult> Confirm(const Encoding::AskConfirmJoin& _confirm) noexcept;
   void Send() noexcept;
@@ -100,13 +113,15 @@ private:
   void GiveUp(std::string_view _why) noexcept;
 
   Platform::Port& m_port;
+  Neighbor& m_gate;
   PeerSessions& m_sessions;
   const MachineSigner& m_signer;
   Adopting m_adopting;
   std::optional<Attempt> m_attempt;
   std::uint64_t m_attemptNumber = 0; // so that what an earlier attempt asked is not taken for this one's
   bool m_hasEnded = false;
-  bool m_hasGivenUp = false; // the last asking ended and added nothing, and none was begun since
+  bool m_hasGivenUp = false;      // the last asking ended and added nothing, and none was begun since
+  bool m_haveTwoAnswered = false; // and it ended because two machines answered at the place
 };
 
 } // namespace Neuron::BrokerCore

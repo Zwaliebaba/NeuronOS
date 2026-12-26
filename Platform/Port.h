@@ -206,6 +206,14 @@ public:
   [[nodiscard]] virtual std::expected<void, PortFault> SendDatagram(SocketId _socket, const UdpAddress& _to,
                                                                     std::span<const std::uint8_t> _bytes) noexcept = 0;
 
+  /// Sends one datagram to every machine on the local network that this socket's address is on, at that port number
+  /// (ADR-152, "The local network"). A machine hears it only if it has a socket at that port number, and it comes
+  /// there as any other DatagramArrived. Which machines a local network holds is the platform's to say, and so is
+  /// whether it lets the datagram out: Done promises nothing about who hears it. Over IPv4 only for now, so Failed
+  /// on a socket that can't send that. Otherwise as SendDatagram.
+  [[nodiscard]] virtual std::expected<void, PortFault> SendToLocalNetwork(SocketId _socket, std::uint16_t _portNumber,
+                                                                          std::span<const std::uint8_t> _bytes) noexcept = 0;
+
   virtual void CloseSocket(SocketId _socket) noexcept = 0;
 
   // ── Storage ──

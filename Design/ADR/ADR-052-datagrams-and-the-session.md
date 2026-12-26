@@ -24,6 +24,8 @@ resending open. Who is at each end is [ADR-074](ADR-074-who-is-at-each-end-of-a-
   | 4 Reply | answerer | the answerer's connection ID, 8 bytes; the piece's place; the piece |
   | 5 Finish | starter | the piece's place; the piece |
   | 6 Sealed | both | key phase, 1 byte; number, 8 bytes; the sealed bytes, 17 to 1,180 |
+  | 7 Seek | a gate that asks | the name of a place, 16 bytes. The ID in the head is the asking's own number. No session's: [ADR-152](ADR-152-finding-a-device-without-an-address.md) |
+  | 8 Here | a gate that waits there | the same name, with the asking's number in the head |
 
 - **The connection ID in the head is the receiver's**, except in a knock and a hello, where the answerer has none yet and
   it is the starter's own. Each end draws its ID at random, so a cookie or a reply also shows that its sender saw what

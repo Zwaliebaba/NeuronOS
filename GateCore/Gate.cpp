@@ -5,8 +5,11 @@
 #include "Encoding/BrokerGateCalls.h"
 #include "Encoding/LauncherRecords.h"
 #include "GateCore/Sender.h"
+#include "CoreLibrary/LittleEndian.h"
+#include "PCode/Outcome.h"
 
 #include <algorithm>
+#include <array>
 #include <utility>
 #include <variant>
 
@@ -82,6 +85,7 @@ std::optional<GateExit> Gate::Begin() noexcept
     return GateExit::AddressRefused;
   }
   m_socket = *socket;
+  m_ownPortNumber = start->ownAddress->portNumber;
   m_sender.emplace(m_port, *socket);
   return std::nullopt;
 }
@@ -124,6 +128,66 @@ void Gate::TakeDatagram(const Platform::DatagramArrived& _arrived) noexcept
   else if (auto* message = std::get_if<PassOn>(&verdict))
   {
     PassToBroker(from, std::move(*message));
+  }
+  else if (const auto* found = std::get_if<PlaceFound>(&verdict))
+  {
+    TellPlaceAnswered(from, found->place);
+  }
+}
+
+void Gate::TellPlaceAnswered(const Encoding::PeerAddress& _from, const Encoding::PlaceName& _place) noexcept
+{
+  // At most GATE_PLACE_ANSWERS_MAX for one asking (GateCore/Places.h), so these need no room of their own. One that
+  // finds no room is lost, and the broker's asking then ends as one that nobody answered.
+  auto record = Encoding::WriteGateToBroker(Encoding::PlaceAnswered{.place = _place, .address = _from});
+  if (record)
+  {
+    static_cast<void>(m_broker->Calls().Call(std::move(*record), MESSAGE_ANSWER_BYTES_MAX, Ipc::NO_DEADLINE));
+  }
+}
+
+void Gate::TakePlaces(Ipc::IncomingCallId _call, const Encoding::BrokerToGate& _asked) noexcept
+{
+  Places& places = m_filter->LocalPlaces();
+  const std::uint64_t now = m_port.MonotonicNanoseconds();
+  PCode::Outcome outcome = PCode::Outcome::Done;
+  if (const auto* wait = std::get_if<Encoding::WaitAtPlace>(&_asked))
+  {
+    places.Wait(wait->place, now);
+  }
+  else if (const auto* ask = std::get_if<Encoding::AskForPlace>(&_asked))
+  {
+    // Drawn anew for each asking, so that an answer to an earlier one is not taken for this one's.
+    std::array<std::uint8_t, sizeof(Encoding::ConnectionId)> drawn{};
+    const Encoding::ConnectionId askingId = m_port.FillRandom(drawn) ? CoreLibrary::LoadLe64(drawn.data()) : 0;
+    places.Ask(ask->place, m_ownPortNumber, askingId, now);
+    if (askingId == 0)
+    {
+      outcome = PCode::Outcome::Unreachable;
+    }
+  }
+  else
+  {
+    places.Leave();
+  }
+  Encoding::BrokerToGateAnswer answer{.outcome = outcome, .detail = 0, .results = std::nullopt};
+  if (outcome == PCode::Outcome::Done)
+  {
+    answer.results = Encoding::PlacesNoted{};
+  }
+  auto record = Encoding::WriteBrokerToGateAnswer(answer);
+  if (record && !m_broker->Calls().Answer(_call, std::move(*record)))
+  {
+    [[maybe_unused]] const auto refused = m_broker->Calls().Refuse(_call);
+  }
+}
+
+void Gate::SendQuestions() noexcept
+{
+  // One at most is due. A question that the platform does not take is not sent again: the next goes in a second.
+  while (auto question = m_filter->LocalPlaces().NextQuestion(m_port.MonotonicNanoseconds()))
+  {
+    static_cast<void>(m_port.SendToLocalNetwork(*m_socket, question->portNumber, question->datagram));
   }
 }
 
@@ -219,6 +283,10 @@ void Gate::TakeBrokerCall(Ipc::CallArrived _call) noexcept
   {
     m_sender->Add(_call.call, _call.deadlineNanoseconds, std::move(*send));
   }
+  else if (send == nullptr && m_filter && m_socket)
+  {
+    TakePlaces(_call.call, *asked);
+  }
 }
 
 void Gate::MessageEnded(Ipc::OutgoingCallId _call) noexcept
@@ -253,6 +321,10 @@ Platform::NextTurn Gate::FinishTurn() noexcept
     {
       m_filter->PassTime(m_port.MonotonicNanoseconds());
       m_sender->SendWaiting(*m_filter, m_broker->Calls());
+      if (m_socket)
+      {
+        SendQuestions();
+      }
       next.deadlineNanoseconds = m_filter->NextDeadlineNanoseconds();
     }
     m_launcher->SendWaiting();
