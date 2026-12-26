@@ -3,6 +3,7 @@
   <ItemGroup>
     <ClCompile Include="AddressText.cpp" />
     <ClCompile Include="pch.cpp" />
+    <ClCompile Include="AgentDelegation.cpp" />
     <ClCompile Include="AnswerRecord.cpp" />
     <ClCompile Include="AppManifest.cpp" />
     <ClCompile Include="BackupDesk.cpp" />
@@ -12,6 +13,7 @@
     <ClCompile Include="BackupRecords.cpp" />
     <ClCompile Include="BackupMessages.cpp" />
     <ClCompile Include="Approval.cpp" />
+    <ClCompile Include="AuditBatch.cpp" />
     <ClCompile Include="BrokerGateCalls.cpp" />
     <ClCompile Include="BrokerStoreCalls.cpp" />
     <ClCompile Include="CallRecord.cpp" />
@@ -46,6 +48,10 @@
     <ClCompile Include="SigningChain.cpp" />
     <ClCompile Include="DeviceScreen.cpp" />
     <ClCompile Include="Effect.cpp" />
+    <ClCompile Include="RegionName.cpp" />
+    <ClCompile Include="OutsideMessages.cpp" />
+    <ClCompile Include="OutsideDesk.cpp" />
+    <ClCompile Include="TaskRegions.cpp" />
     <ClCompile Include="RuntimeScreenCalls.cpp" />
     <ClCompile Include="StartedPrograms.cpp" />
     <ClCompile Include="StoreRecord.cpp" />
@@ -57,6 +63,8 @@
     <ClInclude Include="AddressText.h" />
     <ClInclude Include="PairingRequest.h" />
     <ClInclude Include="pch.h" />
+    <ClInclude Include="AgentDelegation.h" />
+    <ClInclude Include="AgentLayouts.h" />
     <ClInclude Include="AnswerRecord.h" />
     <ClInclude Include="AppManifest.h" />
     <ClInclude Include="BackupBook.h" />
@@ -70,6 +78,7 @@
     <ClInclude Include="BackupLayouts.h" />
     <ClInclude Include="BackupMessages.h" />
     <ClInclude Include="Approval.h" />
+    <ClInclude Include="AuditBatch.h" />
     <ClInclude Include="ApprovalLayouts.h" />
     <ClInclude Include="BrokerGateCalls.h" />
     <ClInclude Include="BrokerStoreCalls.h" />
@@ -115,6 +124,13 @@
     <ClInclude Include="SigningChain.h" />
     <ClInclude Include="DeviceScreen.h" />
     <ClInclude Include="Effect.h" />
+    <ClInclude Include="EffectLayouts.h" />
+    <ClInclude Include="RegionName.h" />
+    <ClInclude Include="OutsideMessages.h" />
+    <ClInclude Include="OutsideLayouts.h" />
+    <ClInclude Include="MachineLayouts.h" />
+    <ClInclude Include="OutsideDesk.h" />
+    <ClInclude Include="TaskRegions.h" />
     <ClInclude Include="RuntimeScreenCalls.h" />
     <ClInclude Include="StartedPrograms.h" />
     <ClInclude Include="StoreRecord.h" />

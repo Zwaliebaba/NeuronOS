@@ -12,6 +12,7 @@
 #include "Encoding/KeptCalls.h"
 #include "Encoding/ServiceAnswer.h"
 #include "Encoding/ServiceParts.h"
+#include "Encoding/StoreRecord.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -143,8 +144,32 @@ struct ReadOfflineState
   bool operator==(const ReadOfflineState&) const = default;
 };
 
-using RuntimeToStore = std::variant<ReadObject, ReadChanges, ReadItem, KeepChunk, CommitKeptValues, ReadServedIntent, ReadKeptValue,
-                                    ListKeptValues, ReadSyncState, ListObjects, StatePinned, ReadOfflineState>;
+/// The served intents that had ended by a time, in the order of their names, and the mark: the latest end of any intent this
+/// device has forgotten (ADR-115). With a time of zero it lists none and tells the mark, which the runtime reads at each
+/// start before it serves a call.
+struct ListServedIntents
+{
+  std::uint64_t endedBySeconds = 0;
+  std::optional<Crypto::Hash256> after; // the last intent of the answer before
+
+  bool operator==(const ListServedIntents&) const = default;
+};
+
+/// Forgets served intents and kept values of the runtime's, and moves the mark, in one record. *Rejected* with
+/// IntentNotEnded, and nothing is forgotten, where an intent named ends after the mark given. A name that is not here is
+/// passed over.
+struct ForgetIntents
+{
+  std::uint64_t forgottenThroughSeconds = 0;
+  std::vector<Crypto::Hash256> intents; // in ascending order
+  std::vector<Crypto::Hash256> values;  // in ascending order
+
+  bool operator==(const ForgetIntents&) const = default;
+};
+
+using RuntimeToStore =
+  std::variant<ReadObject, ReadChanges, ReadItem, KeepChunk, CommitKeptValues, ReadServedIntent, ReadKeptValue, ListKeptValues,
+               ReadSyncState, ListObjects, StatePinned, ReadOfflineState, ListServedIntents, ForgetIntents>;
 
 struct ObjectRead
 {
@@ -249,9 +274,34 @@ struct OfflineStateRead
   bool operator==(const OfflineStateRead&) const = default;
 };
 
-using RuntimeToStoreAnswer =
-  ServiceAnswer<std::variant<ObjectRead, ChangesRead, ItemRead, ChunkKept, KeptValuesCommitted, ServedIntentRead, KeptValueRead,
-                             KeptValuesListed, SyncStateRead, ObjectsListed, PinnedStated, OfflineStateRead>>;
+struct EndedIntent
+{
+  Crypto::Hash256 intent{};
+  std::uint64_t endsAtNanoseconds = 0;
+
+  bool operator==(const EndedIntent&) const = default;
+};
+
+struct ServedIntentsListed
+{
+  std::uint64_t forgottenThroughSeconds = 0;
+  std::vector<EndedIntent> intents; // in ascending order of their names
+  bool isLast = false;
+
+  bool operator==(const ServedIntentsListed&) const = default;
+};
+
+/// The mark as it is now: never lower than the one that was asked for.
+struct IntentsForgotten
+{
+  std::uint64_t forgottenThroughSeconds = 0;
+
+  bool operator==(const IntentsForgotten&) const = default;
+};
+
+using RuntimeToStoreAnswer = ServiceAnswer<
+  std::variant<ObjectRead, ChangesRead, ItemRead, ChunkKept, KeptValuesCommitted, ServedIntentRead, KeptValueRead, KeptValuesListed,
+               SyncStateRead, ObjectsListed, PinnedStated, OfflineStateRead, ServedIntentsListed, IntentsForgotten>>;
 
 // ── The store asks the runtime ──
 

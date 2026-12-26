@@ -122,9 +122,11 @@ def runtime_and_broker():
       "OwnerAsks": request(10, sized(b"\x36\x37")),
       "CreateNote": request(11, u8(1) + u32(6) + optional(name(0x73)) + NO + KEPT),
       "CreateTask": request(11, u8(2) + name(0x11) + u32(3) + NO + NO + listed([])),
+      "ReadAsAgent": request(12, name(0x98) + name(0x91)),
     },
     ("RuntimeToBroker", True): {
-      "HostsFound": done(1, listed(HOSTS) + u8(3)),
+      "HostsFound": done(1, listed(HOSTS) + u8(3) + NO + listed([])),
+      "HostsFoundInRegions": done(1, listed([]) + u8(2) + YES + listed([sized(b"eu-north"), sized(b"eu-west")])),
       "CapabilitiesFound": done(2, u64(6) + listed([GRANTED, GRANTED_UNTIL])),
       "CapabilityChecked": done(3, u64(6) + GRANTED_UNTIL),
       "CapabilityRefused": refused(REJECTED, CAPABILITY_REVOKED),
@@ -134,20 +136,27 @@ def runtime_and_broker():
       "ChangesJudged": done(6, u64(6) + listed([u8(1), u8(2), u8(3), u8(4)])),
       "DeviceReached": done(7),
       "EpochFound": done(8, name(0xA2) + name(0x11) + bytes([0xE5]) * 32),
-      "KeepingKeyFound": done(9, bytes([0xE6]) * 32),
+      "KeepingKeyFound": done(9, bytes([0xE6]) * 32 + u64(START)),
       "OwnerAnswered": done(10, sized(b"\x38")),
       "ObjectCreated": done(11, optional(link(8, 0x48)) + NOT_REFUSED),
+      "ReadAllowed": done(12),
       "NoWrapForThisDevice": refused(REJECTED, NO_WRAP),
     },
     ("BrokerToRuntime", False): {
       "ServeCall": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + RETRY + u8(1) + name(0x78) + YES + listed([GRANTED])
-                           + VALUES),
-      "ServeLookUp": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + LOOK_UP + u8(1) + name(0x78) + NO + listed([]) + VALUES),
+                           + VALUES + u64(START)),
+      "ServeLookUp": request(1, name(0x14) + DEVICE + GRANTED_UNTIL + route + LOOK_UP + u8(1) + name(0x78) + NO + listed([]) + VALUES
+                             + u64(START)),
       "ViewChanged": request(2, u64(7)),
+      "CheckResult": request(3, sized(b"\x51\x52") + listed([u8(2) + name(0x71) + u8(2) + listed([u8(1)])]) + u64(4096) + u64(64) + name(0x71) + u32(5) + VALUES
+                             + listed([name(0x74) + u32(6) + sized(b"\x01") + u8(DONE) + u32(0) + sized(b"\x02")])
+                             + u8(REJECTED) + u32(256) + sized(b"\x03")),
     },
     ("BrokerToRuntime", True): {
       "CallServed": done(1, NO + listed([DELEGATED]) + VALUES),
       "ViewTaken": done(2),
+      "ResultIsSame": done(3, YES),
+      "ResultDiffers": done(3, NO),
     },
   }
 
@@ -169,6 +178,9 @@ def runtime_and_store():
       "StatePinned": request(11, listed([name(0x71) + listed([name(0x61), name(0x68)]), name(0x72) + listed([])]) + u64(1 << 30)
                              + u64(1 << 28)),
       "ReadOfflineState": request(12, name(0x71)),
+      "ReadForgottenThrough": request(13, u64(0) + NO),
+      "ListServedIntents": request(13, u64(1700000900) + optional(name(0x72))),
+      "ForgetIntents": request(14, u64(1700000900) + listed([name(0x72), name(0x73)]) + listed([name(0x03)])),
     },
     ("RuntimeToStore", True): {
       "ObjectRead": done(1, sized(b"\x31") + listed([name(0x61), name(0x62)]) + u64(4)),
@@ -185,6 +197,8 @@ def runtime_and_store():
       "PinnedStated": done(11),
       "ReadyOfflineRead": done(12, u8(1) + u64(7) + u64(7) + listed([])),
       "KeyMissingOfflineRead": done(12, u8(3) + u64(7) + u64(7) + listed([name(0x68) + name(0xA2)])),
+      "ServedIntentsListed": done(13, u64(1700000000) + listed([name(0x72) + u64(1700000900 * 10**9)]) + YES),
+      "IntentsForgotten": done(14, u64(1700000900)),
     },
     ("StoreToRuntime", False): {"ObjectChanged": request(1, name(0x68) + u64(5)),
                                 "SyncStateChanged": request(2, name(0x68)),
@@ -206,8 +220,8 @@ def runtime_and_placement():
   unmeasured = listed([]) + NO + NO + NO + NO + NO
   measured = (listed([gpu]) + optional(u64(1 << 30)) + optional(sized(b"eu-west")) + optional(u64(9000)) + optional(u64(5000000))
               + optional(mains))
-  here = HOSTS[0] + unmeasured + yes + unknown + yes + no
-  node = HOSTS[1] + measured + yes + yes + yes + yes
+  here = HOSTS[0] + unmeasured + yes + unknown + yes + no + yes
+  node = HOSTS[1] + measured + yes + yes + yes + yes + no
   return {
     ("RuntimeToPlacement", False): {
       "RankHosts": request(1, name(0x73) + needs + listed([here, node]) + optional(criteria(1000, 2, 3, 4)) + optional(battery)
@@ -292,6 +306,7 @@ def broker_and_store():
       "ReadForBackup": request(17, sized(b"\x64\x65")),
       "ListEpochsWithoutGrant": request(18, name(0xC0) + name(0x11) + name(0xA1)),
       "ListEpochsWithoutGrantFromTheFirst": request(18, name(0xC0) + name(0x11) + bytes(32)),
+      "KeepLogChunk": request(19, sized(b"\x36")),
     },
     ("BrokerToStore", True): {
       "EntriesCommitted": done(1, NOT_REFUSED),
@@ -317,6 +332,7 @@ def broker_and_store():
       "NodeServed": done(16, sized(b"\x63")),
       "BackupRead": done(17, sized(b"\x66")),
       "EpochsWithoutGrantListed": done(18, listed([name(0x68) + name(0xA2), name(0x69) + name(0xA4)]) + name(0xA7) + NO),
+      "LogChunkKept": done(19),
     },
     ("StoreToBroker", False): {
       "TakeKeyEvents": request(1, listed([SIGNED])),

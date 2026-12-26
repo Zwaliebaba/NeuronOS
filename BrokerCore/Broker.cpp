@@ -48,6 +48,7 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
     checks(_store, identity->creations, identity->orders),
     sessions(_port, _gate, SessionSelf{.identity = identity.get(), .machine = nullptr, .clock = &identity->clock}, _peerAddress,
              [this](Session::RequestArrived&& _request) { OnRequest(std::move(_request)); }),
+    outsideMachines(_port, sessions),
     watch(_port, sessions),
     view(_runtime),
     parts{.port = _port,
@@ -60,8 +61,9 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
           .watch = watch,
           .view = view,
           .epochs = nullptr,
-          .outside = _outside},
+          .outside = _outside != nullptr ? _outside : &outsideMachines},
     epochs(parts),
+    audit(parts),
     runtimeQuestions(parts),
     versions(parts),
     newObjects(parts),
@@ -88,9 +90,11 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
             }
             door.Ask(*request, Ipc::NO_DEADLINE, [onDone = std::move(_onDone)](Encoding::OwnerAnswer&&) { onDone(); });
           }),
-    tasks(parts)
+    tasks(parts),
+    outsideDesk(parts, outsideMachines)
 {
   parts.epochs = &epochs;
+  parts.audit = &audit;
   parts.restoring = &restoring;
   parts.recoveryKey = &recoveryKey;
   // First of all: a store that was started knows of no heir, and would show a removed device's last write as a head.
@@ -164,6 +168,8 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
                     onAnswer(std::move(answer));
                   });
     });
+  door.SetOutsideDesk([this](std::span<const std::uint8_t> _body, std::uint64_t _deadlineNanoseconds, OwnerDoor::OnAnswer&& _onAnswer)
+                      { outsideDesk.Serve(_body, _deadlineNanoseconds, std::move(_onAnswer)); });
   RenewWorkingKeyIfLifted(parts);
   door.ReadInbox();
 }
@@ -356,6 +362,7 @@ void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::str
   {
     m_service->epochs.LookForEpochsLeft();
   }
+  m_service->audit.Start(m_reader->Trail());
   std::vector<Encoding::KnownMachine> machines = m_reader->Machines().machines;
   for (Encoding::KnownMachine& node : m_service->restoring.Nodes())
   {
@@ -367,6 +374,8 @@ void Broker::OnIdentityRead(std::unique_ptr<LocalIdentity>&& _identity, std::str
   m_service->sessions.SetQuiet(m_service->restoring.IsReading());
   m_service->sessions.SetMachines(machines);
   m_service->backup.Start(machines);
+  // After the storage nodes: no machine is both.
+  m_service->outsideDesk.Start(m_reader->Machines());
   Say("The identity broker is ready. This is a first-stage build: its keys are fixture keys that lie open in the store,");
   Say("and no independent expert has reviewed how objects and sessions are encrypted. Don't use it for real data.");
 }
@@ -531,6 +540,7 @@ Platform::NextTurn Broker::EndTurn() noexcept
     Maintain();
     KeepAddresses();
     m_service->tasks.Turn();
+    m_service->audit.Turn();
     m_service->committer.Turn();
     m_service->view.Turn();
     if (m_service->committer.IsLost() && !m_store->IsClosed())
@@ -700,6 +710,10 @@ void Broker::TakeRuntimeCall(Ipc::CallArrived&& _call) noexcept
   {
     service.newObjects.Serve(_call.call, std::move(*creation), _call.deadlineNanoseconds);
   }
+  else if (const auto* read = std::get_if<Encoding::ReadAsAgent>(&*request))
+  {
+    service.runtimeQuestions.Serve(_call.call, *read);
+  }
 }
 
 void Broker::TakeStoreCall(Ipc::CallArrived&& _call) noexcept
@@ -847,7 +861,8 @@ std::uint64_t Broker::NextWakeNanoseconds() noexcept
       {next, isDue ? 0 : next, m_service->sessions.NextWakeNanoseconds(), m_service->watch.NextWakeNanoseconds(),
        m_service->pairing.NextWakeNanoseconds(), m_service->lifts.NextWakeNanoseconds(), m_service->backup.NextWakeNanoseconds(),
        m_service->restoring.NextWakeNanoseconds(), m_service->recoveryKey.NextWakeNanoseconds(), m_service->epochs.NextWakeNanoseconds(),
-       m_service->introduction.NextWakeNanoseconds(), m_service->tasks.NextWakeNanoseconds(), m_nextMaintenanceNanoseconds,
+       m_service->introduction.NextWakeNanoseconds(), m_service->tasks.NextWakeNanoseconds(), m_service->audit.NextWakeNanoseconds(),
+       m_nextMaintenanceNanoseconds,
        m_service->sessions.HasAddressesToKeep() && !m_isKeepingAddresses && !m_service->identity->isReadOnly ? m_nextAddressesNanoseconds
                                                                                                              : UINT64_MAX});
   }

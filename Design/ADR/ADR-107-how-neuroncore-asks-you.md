@@ -213,7 +213,7 @@ its place.
 - **What stops is on the page before anything is made, and again in the question**: the tasks that become sensitive, the
   objects that a node may run, and the money that may be spent. The page names up to a hundred of each kind and the
   question eight, with the number of the rest. Both say that it is what this device has heard of. The broker answers it for
-  the very key that the event names ([ADR-087](ADR-087-the-workspace-as-merge-objects.md), request 7). Without that answer
+  the very key that the event names ([ADR-087](ADR-087-the-workspace-as-merge-objects.md), request 10). Without that answer
   there is no question.
 - **The new key is made first, and that changes nothing.** The question comes once it is there. *Not now* keeps the new key
   for another try until the runtime ends.
@@ -314,7 +314,8 @@ found, from when each backup is, and which device was suspended. A write that is
   part is gone, that a suspension was perhaps not yours. It needs no root key, as the broker's own rule has it.
 - What was found stays on the device's card afterwards.
 - The page then says what is left to do: remove the lost devices, and give this one a storage node of its own.
-- **Beginning to come back is not on the screen.** It waits for the numbers of ADR-131 that you write down, which are not built.
+- **Beginning to come back is not on the screen.** The broker can do it by the numbers of
+  [ADR-131](ADR-131-introducing-a-storage-node.md) that you write down, and no page shows or asks for them yet.
 
 ## What it leaves
 

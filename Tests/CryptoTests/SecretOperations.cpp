@@ -50,7 +50,8 @@ template <std::size_t SecretCount, std::size_t OutputCount, typename Run> Secret
           .secretBytes = SecretCount,
           .load = [buffers](std::span<const std::uint8_t> _secret) { std::ranges::copy(_secret, buffers->secret.begin()); },
           .run = [buffers, _run] { _run(*buffers); },
-          .special = {}};
+          .special = {},
+          .keysHkdfWithItsSecret = false};
 }
 
 SecretOperation MakeOpen()
@@ -74,7 +75,8 @@ SecretOperation MakeOpen()
             Assert::IsTrue(Crypto::AeadSeal(state->key, state->nonce, {}, _secret.subspan(Crypto::AEAD_KEY_BYTES), state->sealed));
           },
           .run = [state] { state->isDone = Crypto::AeadOpen(state->key, state->nonce, {}, state->sealed, state->opened); },
-          .special = {}};
+          .special = {},
+          .keysHkdfWithItsSecret = false};
 }
 
 SecretOperation MakeContent(std::string _name, bool _isOpening)
@@ -102,7 +104,9 @@ SecretOperation MakeContent(std::string _name, bool _isOpening)
             const Crypto::WriterKey key(state->epochKey, {}, {});
             state->isDone = _isOpening ? key.Open({}, state->sealed, state->content) : key.Seal({}, state->content, state->sealed);
           },
-          .special = {}};
+          .special = {},
+          // The run makes a WriterKey, which is one HKDF with the epoch key as its key.
+          .keysHkdfWithItsSecret = true};
 }
 
 // The secret of a decapsulation is all that the holder of the key has and the sender hasn't: the vector s, the secret z
@@ -156,7 +160,8 @@ SecretOperation MakeDecapsulate()
             std::ranges::copy(key.last<Z_BYTES>(), held + KEY_BYTES - Z_BYTES);
           },
           .run = [state] { state->key.Decapsulate(state->ciphertext, state->shared); },
-          .special = {honest, refused}};
+          .special = {honest, refused},
+          .keysHkdfWithItsSecret = false};
 }
 
 SecretOperation MakeUnwrap()
@@ -181,7 +186,8 @@ SecretOperation MakeUnwrap()
             Assert::IsTrue(Crypto::WrapFor(state->reader.PublicKey(), {}, {}, state->key, state->random, state->wrapped));
           },
           .run = [state] { state->isDone = Crypto::Unwrap(state->reader, {}, {}, state->wrapped, state->key); },
-          .special = {}};
+          .special = {},
+          .keysHkdfWithItsSecret = false};
 }
 
 // Any 32 bytes as a scalar of P-256: themselves when they are one, and else 1. Zeros and what is not below the order
@@ -226,7 +232,8 @@ void AddP256(std::vector<SecretOperation>& _operations)
                            .secretBytes = Crypto::P256_SCALAR_BYTES,
                            .load = [state](std::span<const std::uint8_t> _secret) { state->scalar = P256ScalarOf(_secret); },
                            .run = [state] { state->isDone = Crypto::P256PublicKey(state->scalar, state->pointMade); },
-                           .special = {}});
+                           .special = {},
+                           .keysHkdfWithItsSecret = false});
   }
   {
     auto state = std::make_shared<P256State>();
@@ -235,7 +242,8 @@ void AddP256(std::vector<SecretOperation>& _operations)
                            .secretBytes = Crypto::P256_SCALAR_BYTES,
                            .load = [state](std::span<const std::uint8_t> _secret) { state->scalar = P256ScalarOf(_secret); },
                            .run = [state] { state->isDone = Crypto::P256Agree(state->scalar, state->point, state->shared); },
-                           .special = {}});
+                           .special = {},
+                           .keysHkdfWithItsSecret = false});
   }
   {
     // The point is the lock's, and as secret as the blinding.
@@ -249,7 +257,8 @@ void AddP256(std::vector<SecretOperation>& _operations)
                              state->point = P256PointOf(_secret.subspan(Crypto::P256_SCALAR_BYTES));
                            },
                            .run = [state] { state->isDone = Crypto::P256Blind(state->point, state->scalar, state->pointMade); },
-                           .special = {}});
+                           .special = {},
+                           .keysHkdfWithItsSecret = false});
   }
   {
     // What comes back is the x of some point of the curve. One that is on none is refused, which is allowed to show.
@@ -264,7 +273,8 @@ void AddP256(std::vector<SecretOperation>& _operations)
                              std::copy_n(point.begin() + 1, state->blindedShared.size(), state->blindedShared.begin());
                            },
                            .run = [state] { state->isDone = Crypto::P256Unblind(state->blindedShared, state->scalar, state->shared); },
-                           .special = {}});
+                           .special = {},
+                           .keysHkdfWithItsSecret = false});
   }
 }
 
@@ -311,6 +321,7 @@ std::vector<SecretOperation> MakeSecretOperations()
                                                      }));
   operations.push_back(
     MakePlain<64, 200>("HKDF", [](auto& _buffers) { _buffers.isDone = Crypto::HkdfExpand(_buffers.secret, {}, _buffers.output); }));
+  operations.back().keysHkdfWithItsSecret = true;
   operations.push_back(MakePlain<Crypto::AEAD_KEY_BYTES + MESSAGE_BYTES, MESSAGE_BYTES + Crypto::AEAD_TAG_BYTES>(
     "ChaCha20-Poly1305, sealing",
     [](auto& _buffers)

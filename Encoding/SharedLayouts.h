@@ -11,6 +11,8 @@
 #include "Encoding/Keys.h"
 #include "Encoding/Layout.h"
 #include "Encoding/Manifest.h"
+#include "Encoding/PeerAddress.h"
+#include "Encoding/RegionName.h"
 #include "Encoding/SigningChain.h"
 #include "Encoding/Token.h"
 #include "PCode/ComponentShape.h"
@@ -30,8 +32,14 @@ template <> struct LastNumber<LinkKind>
 };
 template <> struct LastNumber<CredentialKind>
 {
-  static constexpr CredentialKind VALUE = CredentialKind::Withdrawal;
+  static constexpr CredentialKind VALUE = CredentialKind::TaskRegions;
 };
+
+template <class Archive> void DescribeCredentialKind(Archive& _archive, typename Archive::template Field<CredentialKind>& _kind) noexcept
+{
+  _archive.Enumerated(_kind);
+  _archive.Require(IsCredentialKind(_kind), EncodingFault::UnknownNumber);
+}
 
 /// What a port's wall clock can say: nanoseconds since 1970 in a signed 64-bit number.
 inline constexpr std::uint64_t TIME_NANOSECONDS_MAX = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
@@ -204,6 +212,44 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _chunk.writer);
 }
 
+template <class Archive> void DescribeRegion(Archive& _archive, typename Archive::template Field<RegionName>& _region) noexcept
+{
+  _archive.Bytes(_region, 1, REGION_NAME_BYTES_MAX);
+  _archive.Require(IsRegionName(_region), EncodingFault::UnknownNumber);
+}
+
+/// Regions that are a set: in ascending order, compared as bytes, and each once.
+template <class Archive>
+void DescribeRegions(Archive& _archive, typename Archive::template Field<std::vector<RegionName>>& _regions, std::size_t _minCount) noexcept
+{
+  RegionName previous;
+  _archive.List(_regions, _minCount, REGIONS_MAX,
+                [&_archive, &previous](auto& _region)
+                {
+                  DescribeRegion(_archive, _region);
+                  _archive.Require(previous < _region, EncodingFault::NotInOrder);
+                  previous = _region;
+                });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<RegionLimit>& _limit) noexcept
+{
+  _archive.Flag(_limit.isLimited);
+  DescribeRegions(_archive, _limit.regions, 0);
+  _archive.Require(_limit.isLimited || _limit.regions.empty(), EncodingFault::Contradiction);
+}
+
+/// Where a machine is to be dialled.
+template <class Archive> void DescribeAddress(Archive& _archive, typename Archive::template Field<PeerAddress>& _address) noexcept
+{
+  for (auto& octet : _address.ipv6)
+  {
+    _archive.U8(octet);
+  }
+  _archive.U16(_address.portNumber);
+  _archive.Require(_address.portNumber != 0, EncodingFault::Contradiction);
+}
+
 template <> struct LastNumber<HardwareKind>
 {
   static constexpr HardwareKind VALUE = HardwareKind::Gpu;
@@ -251,6 +297,14 @@ void DescribeInterfaces(Archive& _archive, typename Archive::template Field<std:
                   _archive.List(_entry.operations, 0, PCode::SHAPE_OPERATIONS_MAX,
                                 [&_archive](auto& _operation) { _archive.Enumerated(_operation); });
                 });
+}
+
+/// A whole shape: the interfaces, and what the component takes of memory.
+template <class Archive> void DescribeShape(Archive& _archive, typename Archive::template Field<PCode::ComponentShape>& _shape) noexcept
+{
+  DescribeInterfaces(_archive, _shape.interfaces);
+  _archive.U64(_shape.memoryBytes);
+  _archive.U64(_shape.frameSlotCount);
 }
 
 } // namespace Neuron::Encoding

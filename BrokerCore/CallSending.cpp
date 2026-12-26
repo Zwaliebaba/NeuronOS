@@ -1,13 +1,17 @@
 // BrokerCore/CallSending.cpp
 #include "pch.h"
 #include "BrokerCore/CallSending.h"
+#include "BrokerCore/AuditLog.h"
 #include "BrokerCore/Outside.h"
+#include "BrokerCore/RegionLimits.h"
 #include "BrokerCore/Restoring.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/AnswerRecord.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Credentials.h"
+#include "Encoding/OutsideMessages.h"
 #include "Encoding/SigningChain.h"
+#include "PCode/ComponentShape.h"
 #include "Rules/DecidedOrder.h"
 
 #include <algorithm>
@@ -16,6 +20,46 @@
 
 namespace Neuron::BrokerCore
 {
+namespace
+{
+
+/// The runtime answers a check with yes or no.
+constexpr std::uint32_t CHECK_ANSWER_BYTES_MAX = 4096;
+
+/// Whether the order asks for a run that a result can come of, as far as its terms say. Whether the component is of the
+/// shape in them shows only in an instance (ADR-142).
+[[nodiscard]] bool AsksForARun(const Encoding::EffectOrder& _order) noexcept
+{
+  if (_order.interfaceHash != Encoding::RunInterface() || _order.fields.size() != Encoding::RUN_FIELD_COUNT)
+  {
+    return false;
+  }
+  const auto terms = Encoding::ReadRunTerms(_order.fields[Encoding::RUN_TERMS_FIELD].bytes);
+  return terms && std::ranges::any_of(terms->shape.interfaces,
+                                      [&terms](const PCode::InterfaceShape& _one)
+                                      {
+                                        return _one.role == PCode::InterfaceRole::Exported && _one.hash == terms->interfaceHash &&
+                                               terms->operation < _one.operations.size();
+                                      });
+}
+
+/// Whether any answer to an order that sends data can be the evidence that was asked for (ADR-092). No secure hardware is
+/// accepted yet, and only what a component computed can be run again.
+[[nodiscard]] bool CanBeMet(Encoding::EvidencePolicy _policy, const Encoding::EffectOrder& _order) noexcept
+{
+  switch (_policy)
+  {
+  case Encoding::EvidencePolicy::Signed:
+    return true;
+  case Encoding::EvidencePolicy::Yours:
+    return AsksForARun(_order);
+  case Encoding::EvidencePolicy::Attested:
+    break;
+  }
+  return false;
+}
+
+} // namespace
 
 CallSending::CallSending(ServingParts& _parts, CallReceiving& _receiving) noexcept
   : m_parts(_parts),
@@ -111,6 +155,17 @@ std::optional<std::expected<void, std::uint32_t>> CallSending::JudgeLabel(const 
       return std::expected<void, std::uint32_t>(std::unexpected(DetailOf(Encoding::ServiceDetail::TaskMismatch)));
     }
     label = caller->owningTask;
+  }
+  if (_asked.caller.kind == Encoding::PrincipalKind::Agent)
+  {
+    // Its grant was found by the delegation the call names, so that says which task the agent is of.
+    const Encoding::AgentDelegation* delegation =
+      _asked.capability.delegation ? m_parts.identity.credentials.FindAgentDelegation(_asked.capability.delegation->token) : nullptr;
+    if (delegation == nullptr || (label && delegation->task != label))
+    {
+      return std::expected<void, std::uint32_t>(std::unexpected(DetailOf(Encoding::ServiceDetail::TaskMismatch)));
+    }
+    label = delegation->task;
   }
   if (!label)
   {
@@ -230,6 +285,13 @@ std::optional<std::expected<void, std::uint32_t>> CallSending::JudgeTaskCall(con
       return refuseFor(hosting.error());
     }
   }
+  else if (_asked.caller.kind == Encoding::PrincipalKind::Agent)
+  {
+    if (const auto works = identity.authority.CheckAgentOf(_asked.caller.name, task, self); !works)
+    {
+      return refuseFor(works.error());
+    }
+  }
   else if (_asked.caller != own)
   {
     return refuse(DetailOf(PCode::Detail::CapabilityInvalid));
@@ -245,62 +307,196 @@ std::optional<std::expected<void, std::uint32_t>> CallSending::JudgeTaskCall(con
 
 void CallSending::SendData(const std::shared_ptr<Sending>& _sending, std::span<const std::uint8_t> _permit) noexcept
 {
-  if (!_sending->data)
+  auto permit = Encoding::ReadExportPermit(_permit);
+  if (!permit)
   {
     End(*_sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::DecisionNeeded));
+    return;
+  }
+  // Where an agent's data goes is in the trail before it leaves (ADR-091), and so the mark comes first.
+  BeginUse(m_parts, _sending->asked.caller,
+           [this, _sending, permit = std::move(*permit)](bool _isBegun)
+           {
+             if (_isBegun)
+             {
+               HandToOutside(_sending, permit);
+             }
+             else
+             {
+               End(*_sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::TrailNotKept));
+             }
+           });
+}
+
+std::optional<CallSending::Withheld> CallSending::WhyWithheld(const Sending& _sending, const Encoding::ExportPermit& _permit) noexcept
+{
+  const auto refused = [](std::uint32_t _detail) { return Withheld{.outcome = PCode::Outcome::Rejected, .detail = _detail}; };
+  if (!_sending.data || _permit.decision != _sending.data->decision ||
+      _permit.goodUntilNanoseconds <= m_parts.identity.clock.NowNanoseconds())
+  {
+    return refused(DetailOf(Encoding::ServiceDetail::DecisionNeeded));
+  }
+  const Encoding::EffectOrder& order = *_sending.data;
+  const Outside* outside = m_parts.outside;
+  const auto region = outside != nullptr ? outside->RegionOf(order.destination, order.interfaceHash, order.kind) : std::nullopt;
+  if (!region)
+  {
+    return refused(DetailOf(Encoding::ServiceDetail::NoWayOut));
+  }
+  if (!std::ranges::binary_search(_permit.regions, *region))
+  {
+    return refused(DetailOf(Encoding::ServiceDetail::DecisionNeeded));
+  }
+  // The device that decides held the decision against the task's limit. This one may have heard of a later limit.
+  if (!Encoding::Allows(LimitOf(m_parts.identity, _sending.asked.capability.object), *region))
+  {
+    return refused(DetailOf(Encoding::ServiceDetail::RegionNotAllowed));
+  }
+  // A suspension may have come in while the other device was asked.
+  if (const auto judged = Judge(_sending.asked, true); !judged || !*judged)
+  {
+    return refused(judged ? judged->error() : DetailOf(Refusal::CreationMissing));
+  }
+  // What no answer could meet is not sent, or the data would leave for nothing.
+  if (!CanBeMet(_sending.asked.evidence, order))
+  {
+    return Withheld{.outcome = PCode::Outcome::NotTrusted, .detail = DetailOf(Encoding::ServiceDetail::EvidenceFails)};
+  }
+  return std::nullopt;
+}
+
+void CallSending::HandToOutside(const std::shared_ptr<Sending>& _sending, const Encoding::ExportPermit& _permit) noexcept
+{
+  const std::optional<Withheld> withheld = WhyWithheld(*_sending, _permit);
+  Outside* outside = m_parts.outside;
+  // Noted before any way out of here, since a use that has begun keeps the log's mark open until it is.
+  const bool canSend = _sending->data.has_value() && outside != nullptr;
+  const std::uint32_t refusal = withheld ? withheld->detail : DetailOf(Encoding::ServiceDetail::NoWayOut);
+  NoteUse(m_parts, _sending->asked.caller,
+          {.agent = {},
+           .kind = Encoding::AuditUseKind::DataSent,
+           .object = _sending->data ? _sending->data->destination : Crypto::Hash256{},
+           .interfaceHash = {},
+           .operation = 0,
+           .detail = canSend && !withheld ? 0 : refusal});
+  if (withheld)
+  {
+    End(*_sending, withheld->outcome, withheld->detail);
+    return;
+  }
+  if (!canSend)
+  {
+    End(*_sending, PCode::Outcome::Rejected, refusal);
     return;
   }
   const Encoding::EffectOrder& order = *_sending->data;
-  const auto permit = Encoding::ReadExportPermit(_permit);
-  const std::uint64_t now = m_parts.identity.clock.NowNanoseconds();
-  if (!permit || permit->decision != order.decision || permit->goodUntilNanoseconds <= now)
-  {
-    End(*_sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::DecisionNeeded));
-    return;
-  }
-  Outside* outside = m_parts.outside;
-  const auto region = outside != nullptr ? outside->RegionOf(order.destination) : std::nullopt;
-  if (!region)
-  {
-    End(*_sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::NoWayOut));
-    return;
-  }
-  if (!std::ranges::binary_search(permit->regions, *region))
-  {
-    End(*_sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::DecisionNeeded));
-    return;
-  }
-  // A suspension may have come in while the other device was asked.
-  if (const auto judged = Judge(_sending->asked, true); !judged || !*judged)
-  {
-    End(*_sending, PCode::Outcome::Rejected, judged ? judged->error() : DetailOf(Refusal::CreationMissing));
-    return;
-  }
   // The one place where data leaves (BrokerCore/Outside.h).
-  outside->Send(
-    {.destination = order.destination,
-     .intent = std::nullopt,
-     .interfaceHash = order.interfaceHash,
-     .operation = order.operation,
-     .fields = order.fields,
-     .costMicrocentsMax = 0,
-     .deadlineNanoseconds = _sending->deadlineNanoseconds},
-    [this, _sending, isAnswered = std::make_shared<bool>(false)](OutsideAnswer&& _answer)
-    {
-      if (std::exchange(*isAnswered, true))
-      {
-        return;
-      }
-      if (PCode::EffectOf(_answer.outcome) != PCode::Effect::Done)
-      {
-        // Nothing was changed anywhere, so whatever became of it, it may be sent again.
-        End(*_sending, _answer.outcome == PCode::Outcome::NeedsChecking ? PCode::Outcome::TimedOut : _answer.outcome, _answer.detail);
-        return;
-      }
-      Say(*_sending, {.outcome = _answer.outcome,
-                      .detail = _answer.detail,
-                      .results = Encoding::CallAnswered{.isWorkOwed = false, .handles = {}, .values = std::move(_answer.receipt)}});
-    });
+  outside->Send({.destination = order.destination,
+                 .intent = std::nullopt,
+                 .interfaceHash = order.interfaceHash,
+                 .operation = order.operation,
+                 .fields = order.fields,
+                 .costMicrocentsMax = 0,
+                 .deadlineNanoseconds = _sending->deadlineNanoseconds},
+                [this, _sending, isAnswered = std::make_shared<bool>(false)](OutsideAnswer&& _answer)
+                {
+                  if (!std::exchange(*isAnswered, true))
+                  {
+                    TakeResult(_sending, std::move(_answer));
+                  }
+                });
+}
+
+void CallSending::TakeResult(const std::shared_ptr<Sending>& _sending, OutsideAnswer&& _answer) noexcept
+{
+  if (!_answer.evidence)
+  {
+    // The way there says so and not the machine. Nothing was changed anywhere, so whatever became of it, it may be
+    // sent again.
+    const bool isDone = PCode::EffectOf(_answer.outcome) == PCode::Effect::Done;
+    End(*_sending,
+        isDone                                             ? PCode::Outcome::NotTrusted
+        : _answer.outcome == PCode::Outcome::NeedsChecking ? PCode::Outcome::TimedOut
+                                                           : _answer.outcome,
+        isDone ? DetailOf(Encoding::ServiceDetail::EvidenceFails) : _answer.detail);
+    return;
+  }
+  // A machine that ran nothing and says so gives no result, and there is nothing to check.
+  const bool isResult = _answer.evidence->component || PCode::EffectOf(_answer.outcome) == PCode::Effect::Done;
+  if (isResult && _sending->asked.evidence == Encoding::EvidencePolicy::Yours)
+  {
+    CheckResult(_sending, std::move(_answer));
+    return;
+  }
+  SayResult(*_sending, std::move(_answer));
+}
+
+void CallSending::CheckResult(const std::shared_ptr<Sending>& _sending, OutsideAnswer&& _answer) noexcept
+{
+  const auto refuse = [this, _sending](Encoding::ServiceDetail _detail) { End(*_sending, PCode::Outcome::NotTrusted, DetailOf(_detail)); };
+  if (!_sending->data)
+  {
+    refuse(Encoding::ServiceDetail::EvidenceFails);
+    return;
+  }
+  const std::vector<Encoding::OrderField>& fields = _sending->data->fields;
+  const auto terms = fields.size() == Encoding::RUN_FIELD_COUNT
+                       ? Encoding::ReadRunTerms(fields[Encoding::RUN_TERMS_FIELD].bytes)
+                       : std::expected<Encoding::RunTerms, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
+  if (!terms || !_answer.evidence || !_answer.evidence->component)
+  {
+    refuse(Encoding::ServiceDetail::EvidenceFails);
+    return;
+  }
+  auto record = Encoding::WriteBrokerToRuntime(Encoding::BrokerToRuntime{Encoding::CheckResult{
+    .component = fields[Encoding::RUN_COMPONENT_FIELD].bytes,
+    .shape = terms->shape,
+    .interfaceHash = terms->interfaceHash,
+    .operation = terms->operation,
+    .values = fields[Encoding::RUN_VALUES_FIELD].bytes,
+    .answers = _answer.evidence->answers,
+    .outcome = _answer.outcome,
+    .detail = _answer.detail,
+    .result = _answer.receipt,
+  }});
+  if (!record)
+  {
+    refuse(Encoding::ServiceDetail::EvidenceFails);
+    return;
+  }
+  auto held = std::make_shared<OutsideAnswer>(std::move(_answer));
+  m_parts.runtime.Call(std::move(*record), CHECK_ANSWER_BYTES_MAX, _sending->deadlineNanoseconds,
+                       [this, _sending, refuse, held](CallResult&& _result)
+                       {
+                         const auto* bytes = std::get_if<std::vector<std::uint8_t>>(&_result);
+                         const auto answer = bytes != nullptr ? Encoding::ReadBrokerToRuntimeAnswer(*bytes)
+                                                              : std::expected<Encoding::BrokerToRuntimeAnswer, Encoding::EncodingFault>(
+                                                                  std::unexpected(Encoding::EncodingFault::Truncated));
+                         const auto* checked = answer && answer->outcome == PCode::Outcome::Done && answer->results
+                                                 ? std::get_if<Encoding::ResultChecked>(&*answer->results)
+                                                 : nullptr;
+                         // Whether the check failed or could not be made, the result goes nowhere (AGENTS.md R22).
+                         if (checked == nullptr || !checked->isSame)
+                         {
+                           refuse(checked == nullptr ? Encoding::ServiceDetail::EvidenceFails : Encoding::ServiceDetail::ResultDiffers);
+                           return;
+                         }
+                         SayResult(*_sending, std::move(*held));
+                       });
+}
+
+void CallSending::SayResult(const Sending& _sending, OutsideAnswer&& _answer) noexcept
+{
+  if (PCode::EffectOf(_answer.outcome) != PCode::Effect::Done)
+  {
+    End(_sending, _answer.outcome == PCode::Outcome::NeedsChecking ? PCode::Outcome::TimedOut : _answer.outcome, _answer.detail);
+    return;
+  }
+  // What the machine answered itself while the component ran is its word, whichever check the result passed.
+  const bool isItsWord = _answer.evidence && !_answer.evidence->answers.empty();
+  Say(_sending, {.outcome = _answer.outcome,
+                 .detail = isItsWord ? DetailOf(PCode::Detail::RestsOnItsWord) : _answer.detail,
+                 .results = Encoding::CallAnswered{.isWorkOwed = false, .handles = {}, .values = std::move(_answer.receipt)}});
 }
 
 void CallSending::Serve(Ipc::IncomingCallId _call, Encoding::SendCall&& _sending, std::uint64_t _deadlineNanoseconds) noexcept
@@ -315,14 +511,44 @@ void CallSending::Serve(Ipc::IncomingCallId _call, Encoding::SendCall&& _sending
     End(*sending, PCode::Outcome::Rejected, DetailOf(PCode::Detail::BadValue));
     return;
   }
+  BeginUse(m_parts, sending->asked.caller,
+           [this, sending](bool _isBegun)
+           {
+             if (_isBegun)
+             {
+               CheckAndDispatch(sending);
+             }
+             else
+             {
+               End(*sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::TrailNotKept));
+             }
+           });
+}
+
+void CallSending::CheckAndDispatch(const std::shared_ptr<Sending>& _sending) noexcept
+{
   m_parts.checks.Run(
-    [this, sending](bool _isLast)
+    [this, sending = _sending](bool _isLast)
     {
-      const auto judged = Judge(sending->asked, _isLast);
+      const auto named = NameDelegation(sending->asked);
+      if (!named && named.error() == Refusal::CreationMissing && !_isLast)
+      {
+        return CheckStep::NeedsCreations;
+      }
+      const auto judged = named ? Judge(sending->asked, _isLast)
+                                : std::optional(std::expected<void, std::uint32_t>(std::unexpected(DetailOf(named.error()))));
       if (!judged)
       {
         return CheckStep::NeedsCreations;
       }
+      const Encoding::SendCall& asked = sending->asked;
+      NoteUse(m_parts, asked.caller,
+              {.agent = {},
+               .kind = Encoding::AuditUseKind::CallSent,
+               .object = asked.capability.object,
+               .interfaceHash = asked.interfaceHash,
+               .operation = asked.operation,
+               .detail = *judged ? 0 : judged->error()});
       if (*judged)
       {
         TurnIntoQuestion(*sending);
@@ -334,6 +560,33 @@ void CallSending::Serve(Ipc::IncomingCallId _call, Encoding::SendCall&& _sending
       }
       return CheckStep::Done;
     });
+}
+
+std::expected<void, Refusal> CallSending::NameDelegation(Encoding::SendCall& _asked) const noexcept
+{
+  const LocalIdentity& identity = m_parts.identity;
+  if (_asked.caller.kind != Encoding::PrincipalKind::Agent || _asked.capability.delegation)
+  {
+    return {};
+  }
+  const Encoding::CreateObject* callee = m_parts.identity.creations.Find(_asked.capability.object);
+  if (callee == nullptr && !m_parts.identity.creations.IsAbsent(_asked.capability.object))
+  {
+    return std::unexpected(Refusal::CreationMissing);
+  }
+  if (callee != nullptr && IsTaskObject(*callee))
+  {
+    return {}; // the task's own operations take none
+  }
+  // A delegation is renewed while the agent runs, and the runtime isn't told which one counts now. Naming it gives the
+  // agent nothing: what it says is judged next, as if the runtime had named it.
+  const auto delegation = identity.authority.FindAgentDelegation(_asked.caller.name, identity.Self());
+  if (!delegation)
+  {
+    return std::unexpected(delegation.error());
+  }
+  _asked.capability.delegation = Encoding::Delegation{.token = *delegation, .hostingDecision = {}};
+  return {};
 }
 
 void CallSending::TurnIntoQuestion(Sending& _sending) noexcept

@@ -1,6 +1,7 @@
 // BrokerCore/CallReceiving.cpp
 #include "pch.h"
 #include "BrokerCore/CallReceiving.h"
+#include "BrokerCore/AuditLog.h"
 #include "BrokerCore/SignatureCheck.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/Credentials.h"
@@ -135,9 +136,54 @@ void CallReceiving::Receive(const Crypto::Hash256& _from, Encoding::PeerCall&& _
   const std::uint64_t timeLeft = received->call.route.timeLeftNanoseconds;
   received->deadlineNanoseconds = timeLeft < Ipc::NO_DEADLINE - now ? now + timeLeft : Ipc::NO_DEADLINE - 1;
 
+  Begin(received);
+}
+
+void CallReceiving::Begin(const std::shared_ptr<Received>& _received) noexcept
+{
+  // The journal of a task notes what is asked of it by itself.
+  const Encoding::MachineRoute& route = _received->call.route;
+  const Encoding::Principal caller = m_parts.identity.authority.CallerOf(route.capability.delegation, route.signer.device);
+  BeginUse(m_parts, caller,
+           [this, received = _received, caller](bool _isBegun)
+           {
+             if (_isBegun)
+             {
+               CheckAndServe(received, caller);
+             }
+             else
+             {
+               Refuse(received->onAnswer, {.detail = DetailOf(Encoding::ServiceDetail::TrailNotKept)});
+             }
+           });
+}
+
+void CallReceiving::CheckAndServe(const std::shared_ptr<Received>& _received, const Encoding::Principal& _caller) noexcept
+{
   m_parts.checks.Run(
-    [this, received](bool _isLast)
+    [this, received = _received, _caller](bool _isLast)
     {
+      if (_caller.kind != Encoding::PrincipalKind::Agent)
+      {
+        // The delegation may have come in since. An agent's use is begun as one before it is served.
+        const Encoding::MachineRoute& route = received->call.route;
+        if (m_parts.identity.authority.CallerOf(route.capability.delegation, route.signer.device).kind == Encoding::PrincipalKind::Agent)
+        {
+          Begin(received);
+          return CheckStep::Done;
+        }
+      }
+      const auto note = [&](std::uint32_t _detail)
+      {
+        const Encoding::CallRecord& call = received->call;
+        NoteUse(m_parts, _caller,
+                {.agent = {},
+                 .kind = Encoding::AuditUseKind::CallServed,
+                 .object = call.route.capability.object,
+                 .interfaceHash = call.interfaceHash,
+                 .operation = call.operation,
+                 .detail = _detail});
+      };
       const Encoding::CreateObject* callee = m_parts.identity.creations.Find(received->call.route.capability.object);
       if (callee == nullptr && !_isLast && !m_parts.identity.creations.IsAbsent(received->call.route.capability.object))
       {
@@ -145,12 +191,22 @@ void CallReceiving::Receive(const Crypto::Hash256& _from, Encoding::PeerCall&& _
       }
       if (callee != nullptr && IsTaskObject(*callee))
       {
-        ServeTask(received);
+        // A call to a task's object cites no delegation, and is refused if it does.
+        note(DetailOf(PCode::Detail::BadValue));
+        if (IsTaskCallAccepted(received->call))
+        {
+          ServeTask(received);
+        }
+        else
+        {
+          Refuse(received->onAnswer, {.detail = DetailOf(Encoding::ServiceDetail::ViewNotFresh)});
+        }
         return CheckStep::Done;
       }
       const auto judged = Judge(*received);
       if (judged)
       {
+        note(0);
         Serve(received);
         return CheckStep::Done;
       }
@@ -158,6 +214,7 @@ void CallReceiving::Receive(const Crypto::Hash256& _from, Encoding::PeerCall&& _
       {
         return CheckStep::NeedsCreations;
       }
+      note(DetailOf(judged.error()));
       Refuse(received->onAnswer, {.detail = DetailOf(judged.error())});
       return CheckStep::Done;
     });
@@ -169,16 +226,16 @@ std::expected<void, Refusal> CallReceiving::Judge(Received& _received) const noe
   const Encoding::MachineRoute& route = _received.call.route;
   const Crypto::Hash256& object = route.capability.object;
 
-  // Who calls: whoever holds the token, and where there is none the device itself.
+  // Who calls: whoever holds the token or is the agent, and where there is none the device itself.
   Encoding::Principal caller{.kind = Encoding::PrincipalKind::Device, .name = route.signer.device};
   if (route.capability.delegation)
   {
-    const Encoding::Token* token = identity.credentials.FindToken(route.capability.delegation->token);
-    if (token == nullptr)
+    const auto holder = identity.authority.HolderOf(*route.capability.delegation);
+    if (!holder)
     {
       return std::unexpected(Refusal::NotHeld);
     }
-    caller = token->holder;
+    caller = *holder;
   }
   auto granted = identity.authority.FindGrant(caller, route.signer.device, route.capability);
   if (!granted)
@@ -206,6 +263,17 @@ std::expected<void, Refusal> CallReceiving::Judge(Received& _received) const noe
   _received.serve.capability = *granted;
   _received.serve.passedHandles = std::move(*passed);
   return {};
+}
+
+bool CallReceiving::IsTaskCallAccepted(const Encoding::CallRecord& _call) const noexcept
+{
+  if (_call.operation != Encoding::EFFECT_OPERATION && _call.operation != Encoding::EXPORT_OPERATION)
+  {
+    return true; // what is yours alone to ask is judged by the journal
+  }
+  const LocalIdentity& identity = m_parts.identity;
+  const Crypto::Hash256& from = _call.route.signer.device;
+  return from == identity.Self() ? identity.IsViewFresh() : identity.IsCallerAccepted(from, Rules::CallKind::Privileged);
 }
 
 void CallReceiving::ServeTask(const std::shared_ptr<Received>& _received) noexcept
@@ -255,6 +323,8 @@ void CallReceiving::Serve(const std::shared_ptr<Received>& _received) noexcept
   const Crypto::Hash256& self = m_parts.identity.Self();
   serve.isBoundHere = (retry == nullptr || retry->boundTo == self) && (lookUp == nullptr || lookUp->boundTo == self);
   serve.values = std::move(call.values);
+  // The runtime judges the end of the intent by this device's time, which is the broker's to say (ADR-115).
+  serve.timeNanoseconds = m_parts.identity.clock.NowNanoseconds();
   auto record = Encoding::WriteBrokerToRuntime(std::move(serve));
   if (!record)
   {

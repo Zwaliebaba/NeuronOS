@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -143,13 +144,17 @@ inline const Crypto::Hash256 APP = APP_CREATION.name;
 
 inline constexpr std::uint32_t COUNTER_TYPE = 7;
 
+/// The task the active objects here belong to, but for one.
+inline const Crypto::Hash256 TASK = NameOf(30, 1);
+
 [[nodiscard]] inline Creation ActiveObject(std::uint8_t _number, const Encoding::ConsistencyMode& _mode,
-                                           const Crypto::Hash256& _interfaceHash, std::uint8_t _component) noexcept
+                                           const Crypto::Hash256& _interfaceHash, std::uint8_t _component,
+                                           const Crypto::Hash256& _task = TASK) noexcept
 {
   return CreationOf(
     _number, {.mode = _mode,
               .objectType = COUNTER_TYPE,
-              .owningTask = std::nullopt,
+              .owningTask = _task,
               .binding = Encoding::ActiveBinding{.app = APP, .component = ComponentName(_component), .exportedInterface = _interfaceHash}});
 }
 
@@ -169,6 +174,10 @@ inline const Crypto::Hash256 LEDGER = LEDGER_CREATION.name;
 /// It has the ledger's interface, and is none of the app's.
 inline const Creation DECOY_CREATION = ActiveObject(6, Encoding::DecidedByOneDevice{.device = CENTRAL}, LEDGER_INTERFACE, WRONG_COMPONENT);
 inline const Crypto::Hash256 DECOY = DECOY_CREATION.name;
+
+/// It has the tally's interface and component, and belongs to another task.
+inline const Creation FOREIGN_CREATION = ActiveObject(7, Encoding::MergeMode{}, TALLY_INTERFACE, TALLY_COMPONENT, NameOf(30, 2));
+inline const Crypto::Hash256 FOREIGN = FOREIGN_CREATION.name;
 
 /// Stands in for Runtime::ReadComponentShape: what each component is, whatever a manifest says of it.
 [[nodiscard]] inline std::optional<PCode::ComponentShape> ReadTestShape(std::span<const std::uint8_t> _file) noexcept
@@ -405,6 +414,10 @@ public:
   std::set<std::uint64_t> lostLocalReplies;                   // served, while the answer never comes back
   std::set<std::uint64_t> lateLocalSends;                     // on their way for so long that nobody waits for the answer any more
   std::vector<Encoding::ServeCall> localCalls;                // every one, in order
+  std::vector<Encoding::SendCall> localSends;                 // as the runtime asked for them
+  // What is asked for an agent, and from which such question on it has been stopped.
+  std::vector<Encoding::ReadAsAgent> agentReads;
+  std::size_t agentReadsMax = std::numeric_limits<std::size_t>::max();
   std::uint32_t epochEndedCount = 0; // how many commits of a version the broker refuses because the epoch has ended
   bool isReadKeyRefused = false;     // the broker has no wrap of an epoch's key for this device, and nobody gives one
   std::uint64_t readKeyAskCount = 0;
@@ -416,9 +429,14 @@ public:
   bool isKeyGivenAtStart = true;                               // the runtime has its keeping key before the first call comes
   std::vector<Encoding::GrantedCapability> grantedFirst;       // to the objects here, before what they always hold
 
+  /// What the broker takes the time to be. Whoever runs the world sets it before the broker is asked.
+  std::uint64_t brokerNanoseconds = std::uint64_t{1'800'000'000} * 1'000'000'000;
+
   // What lasts through a crash of the runtime.
   std::map<Crypto::Hash256, std::vector<std::uint8_t>> kept;
   std::map<Crypto::Hash256, Encoding::ServedIntent> served;
+  std::uint64_t forgottenThroughSeconds = 0; // the store's mark (ADR-115), which lasts as what it covers does not
+  std::uint64_t forgetCount = 0;             // how often the runtime asked the store to forget
   std::map<Crypto::Hash256, StoredObject> objects;
   std::map<Crypto::Hash256, std::vector<std::uint8_t>> chunks;
   Ledger ledger;
@@ -454,7 +472,8 @@ public:
   void Unpublish() noexcept;
 
   /// Writes the record that has the installation start the caller, as the fixture tool does.
-  void StartCaller(std::vector<Encoding::ProgramImport> _imports) noexcept;
+  void StartCaller(std::vector<Encoding::ProgramImport> _imports,
+                   const Encoding::Principal& _holder = {.kind = Encoding::PrincipalKind::Device, .name = EDGE}) noexcept;
   void StartCaller() noexcept;
 
   /// A call the broker was asked to send that is for an object on this machine: what goes with it is made durable, and

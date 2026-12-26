@@ -101,6 +101,7 @@ public:
     RequireRequest(SAMPLE_FIND_KEEPING_KEY, Encoding::FindKeepingKey{});
     RequireRequest(SAMPLE_OWNER_ASKS, Encoding::OwnerAsks{.request = {0x36, 0x37}});
     RequireRequest(SAMPLE_CREATE_NOTE, SampleNote());
+    RequireRequest(SAMPLE_READ_AS_AGENT, Encoding::ReadAsAgent{.agent = Name(0x98), .object = Name(0x91)});
     RequireRequest(SAMPLE_CREATE_TASK, Encoding::CommitCreation{.creation = {.mode = Encoding::DecidedByOneDevice{Name(0x11)},
                                                                              .objectType = Encoding::TASK_OBJECT_TYPE,
                                                                              .owningTask = {},
@@ -112,8 +113,12 @@ public:
   {
     using Answer = Encoding::RuntimeToBrokerAnswer;
     using Encoding::ChangeVerdict;
-    RequireAnswer(SAMPLE_HOSTS_FOUND,
-                  Done<Answer>(Encoding::HostsFound{.hosts = TwoHosts(), .sensitivity = Encoding::TaskSensitivity::Sensitive}));
+    RequireAnswer(SAMPLE_HOSTS_FOUND, Done<Answer>(Encoding::HostsFound{
+                                        .hosts = TwoHosts(), .sensitivity = Encoding::TaskSensitivity::Sensitive, .limit = {}}));
+    RequireAnswer(SAMPLE_HOSTS_FOUND_IN_REGIONS,
+                  Done<Answer>(Encoding::HostsFound{.hosts = {},
+                                                    .sensitivity = Encoding::TaskSensitivity::NotSensitive,
+                                                    .limit = {.isLimited = true, .regions = {Region("eu-north"), Region("eu-west")}}}));
     RequireAnswer(SAMPLE_CAPABILITIES_FOUND,
                   Done<Answer>(Encoding::CapabilitiesFound{.view = 6, .capabilities = {Granted(), GrantedUntil()}}));
     RequireAnswer(SAMPLE_CAPABILITY_CHECKED, Done<Answer>(Encoding::CapabilityChecked{.view = 6, .granted = GrantedUntil()}));
@@ -130,8 +135,10 @@ public:
                     .view = 6, .verdicts = {ChangeVerdict::Admitted, ChangeVerdict::Held, ChangeVerdict::Refused, ChangeVerdict::NotYet}}));
     RequireAnswer(SAMPLE_DEVICE_REACHED, Done<Answer>(Encoding::DeviceReached{}));
     RequireAnswer(SAMPLE_EPOCH_FOUND, Done<Answer>(Encoding::EpochFound{.epoch = Name(0xA2), .writer = Name(0x11), .key = Name(0xE5)}));
-    RequireAnswer(SAMPLE_KEEPING_KEY_FOUND, Done<Answer>(Encoding::KeepingKeyFound{.key = Name(0xE6)}));
+    RequireAnswer(SAMPLE_KEEPING_KEY_FOUND,
+                  Done<Answer>(Encoding::KeepingKeyFound{.key = Name(0xE6), .timeNanoseconds = START_NANOSECONDS}));
     RequireAnswer(SAMPLE_OWNER_ANSWERED, Done<Answer>(Encoding::OwnerAnswered{.answer = {0x38}}));
+    RequireAnswer(SAMPLE_READ_ALLOWED, Done<Answer>(Encoding::ReadAllowed{}));
     RequireAnswer(SAMPLE_OBJECT_CREATED, Done<Answer>(Encoding::ObjectCreated{.change = Link(8, 0x48), .refusal = {}}));
     RequireAnswer(SAMPLE_NO_WRAP_FOR_THIS_DEVICE, NotDone<Answer>(Outcome::Rejected, DetailNumber(Encoding::ServiceDetail::NoWrap)));
   }
@@ -149,7 +156,8 @@ public:
                                    .fingerprint = Name(0x78),
                                    .isBoundHere = true,
                                    .passedHandles = {Granted()},
-                                   .values = SomeValues()};
+                                   .values = SomeValues(),
+                                   .timeNanoseconds = START_NANOSECONDS};
     RequireSample(SAMPLE_SERVE_CALL, Encoding::BrokerToRuntime{call}, Encoding::WriteBrokerToRuntime, Encoding::ReadBrokerToRuntime);
     Encoding::ServeCall lookUp = call;
     lookUp.purpose = Encoding::LookUp{.intent = Name(0x72), .endsAtNanoseconds = LATER_NANOSECONDS, .boundTo = Name(0x14)};
@@ -161,9 +169,28 @@ public:
     Assert::IsTrue(Encoding::WriteBrokerToRuntime(lookUp).has_value());
     lookUp.purpose = Encoding::FirstSend{.intent = Name(0x72), .endsAtNanoseconds = LATER_NANOSECONDS};
     RequireFault(EncodingFault::Contradiction, Encoding::WriteBrokerToRuntime(lookUp));
+    // A call comes with the broker's time: none is not a time before every end.
+    Encoding::ServeCall timeless = call;
+    timeless.timeNanoseconds = 0;
+    RequireFault(EncodingFault::TimeOutOfRange, Encoding::WriteBrokerToRuntime(timeless));
     RequireSample(SAMPLE_VIEW_CHANGED, Encoding::BrokerToRuntime{Encoding::ViewChanged{.view = 7}}, Encoding::WriteBrokerToRuntime,
                   Encoding::ReadBrokerToRuntime);
+    const Encoding::CheckResult check{
+      .component = {0x51, 0x52},
+      .shape = SampleShape(),
+      .interfaceHash = Name(0x71),
+      .operation = 5,
+      .values = SomeValues(),
+      .answers = {{.interfaceHash = Name(0x74), .operation = 6, .values = {1}, .outcome = Outcome::Done, .detail = 0, .results = {2}}},
+      .outcome = Outcome::Rejected,
+      .detail = 256,
+      .result = {3}};
+    RequireSample(SAMPLE_CHECK_RESULT, Encoding::BrokerToRuntime{check}, Encoding::WriteBrokerToRuntime, Encoding::ReadBrokerToRuntime);
     using Answer = Encoding::BrokerToRuntimeAnswer;
+    RequireSample(SAMPLE_RESULT_IS_SAME, Done<Answer>(Encoding::ResultChecked{.isSame = true}), Encoding::WriteBrokerToRuntimeAnswer,
+                  Encoding::ReadBrokerToRuntimeAnswer);
+    RequireSample(SAMPLE_RESULT_DIFFERS, Done<Answer>(Encoding::ResultChecked{.isSame = false}), Encoding::WriteBrokerToRuntimeAnswer,
+                  Encoding::ReadBrokerToRuntimeAnswer);
     RequireSample(SAMPLE_CALL_SERVED,
                   Done<Answer>(Encoding::CallServed{.isWorkOwed = false, .handles = {DelegatedCapability()}, .values = SomeValues()}),
                   Encoding::WriteBrokerToRuntimeAnswer, Encoding::ReadBrokerToRuntimeAnswer);
@@ -253,7 +280,7 @@ public:
   {
     for (const std::uint8_t number : {std::uint8_t{0}, std::uint8_t{4}})
     {
-      const Encoding::HostsFound found{.hosts = {}, .sensitivity = static_cast<Encoding::TaskSensitivity>(number)};
+      const Encoding::HostsFound found{.hosts = {}, .sensitivity = static_cast<Encoding::TaskSensitivity>(number), .limit = {}};
       RequireFault(EncodingFault::UnknownNumber, Encoding::WriteRuntimeToBrokerAnswer(Done<Encoding::RuntimeToBrokerAnswer>(found)));
     }
   }
@@ -262,12 +289,12 @@ public:
   {
     std::vector<Encoding::HostCandidate> hosts = TwoHosts();
     hosts[0].nodePlace = Encoding::NodePlace::Rented;
-    RequireFault(EncodingFault::Contradiction,
-                 Encoding::WriteRuntimeToBrokerAnswer(Done<Encoding::RuntimeToBrokerAnswer>(Encoding::HostsFound{.hosts = hosts})));
+    RequireFault(EncodingFault::Contradiction, Encoding::WriteRuntimeToBrokerAnswer(
+                                                 Done<Encoding::RuntimeToBrokerAnswer>(Encoding::HostsFound{.hosts = hosts, .limit = {}})));
     hosts = TwoHosts();
     hosts[1].nodePlace.reset();
-    RequireFault(EncodingFault::Contradiction,
-                 Encoding::WriteRuntimeToBrokerAnswer(Done<Encoding::RuntimeToBrokerAnswer>(Encoding::HostsFound{.hosts = hosts})));
+    RequireFault(EncodingFault::Contradiction, Encoding::WriteRuntimeToBrokerAnswer(
+                                                 Done<Encoding::RuntimeToBrokerAnswer>(Encoding::HostsFound{.hosts = hosts, .limit = {}})));
   }
 
   TEST_METHOD(ACommittedChangeHasAPlace)

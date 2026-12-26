@@ -83,7 +83,7 @@ three rules. They are in `Encoding/TaskRequests.h` and are answered by `BrokerCo
 *(the second half added by package P37, not yet reviewed by the owner)*. So a task that a second root key marks not
 sensitive as well takes its hosting along, and nothing of it rests on the first key any more.
 
-**Request 7 is for replacing a root key** *(added by package P37, not yet reviewed by the owner)*. Asked of a key that
+**Request 10 is for replacing a root key** *(added by package P37, not yet reviewed by the owner)*. Asked of a key that
 counts, it answers what stops with the key. Asked without a key, it answers what stopped with every key that counts no
 more, and so waits for you. Both are judged by the same rules as an approval in use, except for the one question whether
 its root key is in force.

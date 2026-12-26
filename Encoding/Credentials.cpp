@@ -1,9 +1,11 @@
 // Encoding/Credentials.cpp
 #include "pch.h"
 #include "Encoding/Credentials.h"
+#include "Encoding/AgentDelegation.h"
 #include "Encoding/Approval.h"
 #include "Encoding/HostingDecision.h"
 #include "Encoding/SharedLayouts.h"
+#include "Encoding/TaskRegions.h"
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 
@@ -25,6 +27,10 @@ namespace
     return Crypto::HashKind::Approval;
   case CredentialKind::Withdrawal:
     return Crypto::HashKind::Withdrawal;
+  case CredentialKind::TaskRegions:
+    return Crypto::HashKind::TaskRegions;
+  case CredentialKind::AgentDelegation:
+    return Crypto::HashKind::AgentDelegation;
   case CredentialKind::WorkingKeyCertificate:
     break;
   }
@@ -43,6 +49,10 @@ namespace
     return APPROVAL_BYTES_MAX;
   case CredentialKind::Withdrawal:
     return WITHDRAWAL_BYTES_MAX;
+  case CredentialKind::TaskRegions:
+    return TASK_REGIONS_BYTES_MAX;
+  case CredentialKind::AgentDelegation:
+    return AGENT_DELEGATION_BYTES_MAX;
   case CredentialKind::WorkingKeyCertificate:
     break;
   }
@@ -62,7 +72,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.List(_credentials.items, 0, CREDENTIALS_MAX,
                 [&_archive, &previous](auto& _credential)
                 {
-                  _archive.Enumerated(_credential.kind);
+                  DescribeCredentialKind(_archive, _credential.kind);
                   _archive.Bytes(_credential.item, 1, ItemBytesMax(_credential.kind));
                   _archive.Bytes(_credential.signatures, 1, SIGNATURE_RECORD_BYTES_MAX);
                   const Crypto::Hash256 name = NameOf(_credential);

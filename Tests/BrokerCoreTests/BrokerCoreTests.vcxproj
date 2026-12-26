@@ -135,6 +135,8 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="AddressBookTests.cpp" />
+    <ClCompile Include="AgentTests.cpp" />
+    <ClCompile Include="AuditLogTests.cpp" />
     <ClCompile Include="ApprovalOrderHarnessTests.cpp" />
     <ClCompile Include="ApprovalTests.cpp" />
     <ClCompile Include="ApproverSignatureTests.cpp" />
@@ -155,6 +157,7 @@
     <ClCompile Include="BackupTests.cpp" />
     <ClCompile Include="NodeHostTests.cpp" />
     <ClCompile Include="NodeServingTests.cpp" />
+    <ClCompile Include="OutsideTests.cpp" />
     <ClCompile Include="OwnerDoorTests.cpp" />
     <ClCompile Include="PairingTests.cpp" />
     <ClCompile Include="ReviewTests.cpp" />
@@ -179,7 +182,10 @@
     <ClInclude Include="Machine.h" />
     <ClInclude Include="SecurityKeySays.h" />
     <ClInclude Include="NodeStoreStandIn.h" />
+    <ClInclude Include="Office.h" />
+    <ClInclude Include="Abroad.h" />
     <ClInclude Include="StoreStandIn.h" />
+    <ClInclude Include="Team.h" />
     <ClInclude Include="pch.h" />
   </ItemGroup>
   <ItemGroup>
@@ -188,6 +194,18 @@
     </ProjectReference>
     <ProjectReference Include="..\..\Tools\SimulatedPlatform\SimulatedPlatform.vcxproj">
       <Project>{E7F03851-BA50-41A2-B6D9-1135CCF8B98F}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Tools\OutsideMock\OutsideMock.vcxproj">
+      <Project>{86D7F7F8-3FD4-4B12-833B-5243DA36ACE9}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Tools\Assembler\Assembler.vcxproj">
+      <Project>{360B8DD5-BE79-4906-9FA5-CD9332D3978B}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Tools\ComponentWriter\ComponentWriter.vcxproj">
+      <Project>{39DCD668-A884-48BD-B6A1-B45EA1F77A8E}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\..\Runtime\Runtime.vcxproj">
+      <Project>{D95C76B0-0D95-4F6E-8B75-6271DD7356CB}</Project>
     </ProjectReference>
     <ProjectReference Include="..\..\Rules\Rules.vcxproj">
       <Project>{4E6197D1-1F9A-4FD6-BF16-7E9EA861837A}</Project>

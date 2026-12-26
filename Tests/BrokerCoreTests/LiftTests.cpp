@@ -285,7 +285,8 @@ public:
     const std::vector<Encoding::PeerRequest> all{Encoding::PeerCall{},      Encoding::PeerSync{},           Encoding::PeerKeyAsk{},
                                                  Encoding::PairingCommit{}, Encoding::PairingOpen{},        Encoding::PairingFetch{},
                                                  Encoding::PeerKeyEvents{}, Encoding::PeerBackup{},         Encoding::PeerAddresses{},
-                                                 Encoding::PeerLocks{},     Encoding::IntroductionCommit{}, Encoding::IntroductionOpen{}};
+                                                 Encoding::PeerLocks{},     Encoding::IntroductionCommit{}, Encoding::IntroductionOpen{},
+                                                 Encoding::OutsideDo{},     Encoding::OutsideFind{}};
     Assert::AreEqual(std::variant_size_v<Encoding::PeerRequest>, all.size());
     for (const Encoding::PeerRequest& request : all)
     {

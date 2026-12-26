@@ -107,8 +107,18 @@ struct ObjectIsStopped
   bool operator==(const ObjectIsStopped&) const = default;
 };
 
-/// What a withdrawal is about. A new kind goes at the end, with a new version.
-using WithdrawnMatter = std::variant<TaskIsSensitive, ObjectIsStopped>;
+/// The agent does nothing more: ends every delegation to it and every approval that names it, for good. It is the one matter
+/// of which nothing that is given later counts, whatever it names (ADR-090).
+struct AgentIsStopped
+{
+  Crypto::Hash256 agent{};
+
+  bool operator==(const AgentIsStopped&) const = default;
+};
+
+/// What a withdrawal is about. A new kind goes at the end, with a new version. AgentIsStopped joined version 1 before any
+/// release had it.
+using WithdrawnMatter = std::variant<TaskIsSensitive, ObjectIsStopped, AgentIsStopped>;
 
 /// How many of its device's earlier withdrawals about the matter one withdrawal may replace. A device that holds more of
 /// its own than this, which takes a copied key, leaves the rest standing.

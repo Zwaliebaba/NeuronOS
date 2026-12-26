@@ -4,6 +4,7 @@
 
 #include "BrokerCore/EffectsJournal.h"
 #include "Crypto/HashKind.h"
+#include "Encoding/AgentDelegation.h"
 #include "Encoding/AppManifest.h"
 #include "Encoding/Change.h"
 #include "Encoding/KeyEvent.h"
@@ -42,6 +43,12 @@ std::optional<std::expected<void, std::uint32_t>> ObjectCreations::Judge(const E
   if (device == nullptr || device->role == Encoding::DeviceRole::Node)
   {
     return refuse(DetailOf(PCode::Detail::CapabilityInvalid));
+  }
+  // What an agent is, it is for its task, and a log is the broker's own (ADR-090, ADR-091).
+  const bool isStrayAgent = _creation.objectType == Encoding::AGENT_OBJECT_TYPE && !_creation.owningTask;
+  if (isStrayAgent || _creation.objectType == Encoding::AUDIT_LOG_OBJECT_TYPE)
+  {
+    return refuse(DetailOf(PCode::Detail::BadValue));
   }
   if (_creation.binding)
   {

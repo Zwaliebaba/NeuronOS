@@ -16,10 +16,13 @@
 #include "Encoding/Change.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/Manifest.h"
+#include "Encoding/OutsideMessages.h"
+#include "Encoding/RegionName.h"
 #include "Encoding/ServiceAnswer.h"
 #include "Encoding/ServiceParts.h"
 #include "Encoding/SigningChain.h"
 #include "Encoding/Token.h"
+#include "PCode/ComponentShape.h"
 
 #include <array>
 #include <cstddef>
@@ -167,8 +170,19 @@ struct CommitCreation
   bool operator==(const CommitCreation&) const = default;
 };
 
+/// Asked before each read of an object that a program makes as an agent (ADR-091): whether the agent may read it now, on
+/// this device. The broker has counted the read before it says yes, and the runtime gives nothing out before that. So a
+/// read shows in the audit trail, and an agent that was stopped reads nothing more here.
+struct ReadAsAgent
+{
+  Crypto::Hash256 agent{};
+  Crypto::Hash256 object{};
+
+  bool operator==(const ReadAsAgent&) const = default;
+};
+
 using RuntimeToBroker = std::variant<FindHosts, FindCapabilities, CheckCapability, SendCall, CommitVersion, JudgeChanges, AwaitDevice,
-                                     FindEpoch, FindKeepingKey, OwnerAsks, CommitCreation>;
+                                     FindEpoch, FindKeepingKey, OwnerAsks, CommitCreation, ReadAsAgent>;
 
 /// Whether the task an object belongs to is sensitive, as far as the broker can tell now.
 enum class TaskSensitivity : std::uint8_t
@@ -182,6 +196,7 @@ struct HostsFound
 {
   std::vector<HostCandidate> hosts;                       // in the hosting set's order
   TaskSensitivity sensitivity = TaskSensitivity::Unknown; // of the object's task, for whoever plans where it runs
+  RegionLimit limit;                                      // of the same task, by what this device holds
 
   bool operator==(const HostsFound&) const = default;
 };
@@ -255,6 +270,9 @@ struct EpochFound
 struct KeepingKeyFound
 {
   SecretKeyBytes key{}; // a secret, as an epoch's key is
+  /// What the broker takes the time to be, as with every call it hands over (ServeCall). The runtime has asked for the
+  /// key before it does anything, so it has a time before it judges or forgets anything. Never zero.
+  std::uint64_t timeNanoseconds = 0;
 
   bool operator==(const KeepingKeyFound&) const = default;
 };
@@ -264,6 +282,11 @@ struct OwnerAnswered
   std::vector<std::uint8_t> answer; // as unread as the request
 
   bool operator==(const OwnerAnswered&) const = default;
+};
+
+struct ReadAllowed
+{
+  bool operator==(const ReadAllowed&) const = default;
 };
 
 struct ObjectCreated
@@ -276,7 +299,7 @@ struct ObjectCreated
 
 using RuntimeToBrokerAnswer =
   ServiceAnswer<std::variant<HostsFound, CapabilitiesFound, CapabilityChecked, CallAnswered, VersionCommitted, ChangesJudged, DeviceReached,
-                             EpochFound, KeepingKeyFound, OwnerAnswered, ObjectCreated>>;
+                             EpochFound, KeepingKeyFound, OwnerAnswered, ObjectCreated, ReadAllowed>>;
 
 // ── The broker asks the runtime ──
 
@@ -296,6 +319,9 @@ struct ServeCall
   bool isBoundHere = true;
   std::vector<GrantedCapability> passedHandles;
   std::vector<std::uint8_t> values;
+  /// What the broker took the time to be when it handed the call over: never behind its time floor (ADR-115). The runtime
+  /// judges the end of the intent by it, and not by a clock of its own. Never zero.
+  std::uint64_t timeNanoseconds = 0;
 
   bool operator==(const ServeCall&) const = default;
 };
@@ -309,7 +335,26 @@ struct ViewChanged
   bool operator==(const ViewChanged&) const = default;
 };
 
-using BrokerToRuntime = std::variant<ServeCall, ViewChanged>;
+/// Runs a component again that a machine which isn't yours says it ran (ADR-092), with nothing beside what is in here. A
+/// call it makes is answered from `answers`, in their order, or not at all: it holds no capability, reads no clock, and
+/// nothing it does is kept.
+struct CheckResult
+{
+  std::vector<std::uint8_t> component;
+  PCode::ComponentShape shape; // as the order had it; only the instance holds the component against it (ADR-142)
+  Crypto::Hash256 interfaceHash{};
+  std::uint32_t operation = 0;
+  std::vector<std::uint8_t> values;
+  std::vector<RecordedAnswer> answers;
+  // What the machine says came of it.
+  PCode::Outcome outcome = PCode::Outcome::Done;
+  std::uint32_t detail = 0;
+  std::vector<std::uint8_t> result;
+
+  bool operator==(const CheckResult&) const = default;
+};
+
+using BrokerToRuntime = std::variant<ServeCall, ViewChanged, CheckResult>;
 
 struct CallServed
 {
@@ -325,7 +370,15 @@ struct ViewTaken
   bool operator==(const ViewTaken&) const = default;
 };
 
-using BrokerToRuntimeAnswer = ServiceAnswer<std::variant<CallServed, ViewTaken>>;
+/// Only once it ran here to an end. Where it did not, the answer's outcome says why, and nothing is known of the result.
+struct ResultChecked
+{
+  bool isSame = false;
+
+  bool operator==(const ResultChecked&) const = default;
+};
+
+using BrokerToRuntimeAnswer = ServiceAnswer<std::variant<CallServed, ViewTaken, ResultChecked>>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteRuntimeToBroker(const RuntimeToBroker& _request) noexcept;
 [[nodiscard]] std::expected<RuntimeToBroker, EncodingFault> ReadRuntimeToBroker(std::span<const std::uint8_t> _bytes) noexcept;

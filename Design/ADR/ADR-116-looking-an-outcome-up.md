@@ -95,7 +95,7 @@ Both were there before lookups, and are fixed here.
 
 P41 forgets served intents. The store's half is built ([ADR-115](ADR-115-forgetting-served-intents.md)): the mark and
 what is forgotten under it are one record, and the store refuses an intent that the mark covers. The runtime's half is
-not, and the list below is still owed by it. For *never* to stay true:
+built too (the same ADR, "The runtime's half"), and does each thing of the list below. For *never* to stay true:
 
 - **Make `forgottenThroughSeconds` durable before anything is forgotten**, and hand it to the core when it starts.
   `Rules::ForgottenThroughAfter` says how far.
@@ -117,14 +117,15 @@ not, and the list below is still owed by it. For *never* to stay true:
 - **A write that changed nothing may be answered *never*.** An activation that neither wrote, kept nor called leaves no
   record ([ADR-060](ADR-060-the-runtime-service.md)), so there is nothing to tell it from one that never came. No
   effect is denied by that.
-- **The receiver's time is the port's wall clock**, as everywhere in the runtime's service (ADR-060), and not yet the
-  broker's time floor. A clock that is set two days ahead says *never* early. The stored *never* still holds.
+- **The receiver's time is the broker's** since ADR-115: what the broker said with the call, never behind its time floor.
+  The broker's clock is still this device's own, so a clock that is set two days ahead says *never* early. The stored
+  *never* still holds.
 - **The order of writes on a channel is relied on.** What the store does for one caller, it does in the order asked.
 - **A kept intent that ends *needs checking* is not looked up by itself.** Its object is told, as before.
 - **A stored *never* costs one small record for each lookup that gets one**, until P41 forgets. Only a caller with the
   right to make the write can cause it.
-- **Outside systems** look up in their own way (P30). The purpose and the three answers leave room: an adapter answers
-  one of them, and *never* only if the provider promises it.
+- **Outside systems** are looked up by the promise their entry makes ([ADR-093](ADR-093-machines-that-are-not-yours.md)), with
+  the same three answers, and *never* only if the interface promises it.
 
 ## How it was tested
 

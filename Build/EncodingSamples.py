@@ -31,7 +31,9 @@ KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT, KIND_SESSION = 2, 6, 
 KIND_APP_MANIFEST = 23
 KIND_MACHINE_SESSION = 42
 KIND_BACKUP_PERMIT = 46
+KIND_AGENT_DELEGATION = 56
 KIND_APPROVAL, KIND_WITHDRAWAL = 28, 29
+KIND_OUTSIDE_QUESTION, KIND_OUTSIDE_STATEMENT, KIND_TASK_REGIONS = 59, 60, 61
 KIND_INTERFACE, KIND_EXPORT_DECISION, KIND_EFFECT_APPROVAL, KIND_JOURNAL_ENTRY, KIND_SPENDING_TOTAL = 8, 38, 39, 40, 41
 
 # Which record a fuzzed input is: its first byte (Fuzz/EncodingFuzz/EncodingFuzz.cpp).
@@ -51,7 +53,9 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "BackupRecord", "BackupHead", "BackupQuestion", "BackupAnswer", "BackupBook", "RecoveryNote",
            "RecoveryKeyLocks",
            "EffectOrder", "ExportDecision", "ExportPermit", "EffectApproval", "JournalEntry", "SpendingTotal", "JournalStart",
-           "ToldLocks", "SecurityKeyAsk", "SecurityKeyAnswer"]
+           "ToldLocks", "SecurityKeyAsk", "SecurityKeyAnswer",
+           "OutsideQuestion", "OutsideStatement", "RunTerms", "OutsideRequest", "OutsideResult", "TaskRegions",
+           "AgentDelegation", "AuditBatch", "AuditMark"]
 
 
 def u8(value):
@@ -259,7 +263,18 @@ def allow_spending():
 def withdrawals():
   head = VERSION + SIGNER + name(0x98)
   return {"TaskIsSensitive": head + u8(1) + name(0x93) + listed([name(0x95), name(0x96)]),
-          "ObjectIsStopped": head + u8(2) + name(0x91) + name(0x92) + listed([])}
+          "ObjectIsStopped": head + u8(2) + name(0x91) + name(0x92) + listed([]),
+          "AgentIsStopped": head + u8(3) + name(0x98) + listed([])}
+
+
+def agent_scope():
+  """What an agent may do, from ADR-090: on two devices, to read one object and to do all with another."""
+  grants = [name(0x91) + u32(1), name(0x94) + u32(7)]
+  return listed([name(0x11), name(0x92)]) + listed(grants) + u64(5_000_000) + u64(100) + u64(START + HOUR)
+
+
+def agent_delegation():
+  return VERSION + name(0x98) + name(0x93) + agent_scope() + SIGNER + POSITION + LIFETIME + listed([name(0x95)])
 
 
 def task_records():
@@ -273,8 +288,11 @@ def task_records():
     ("StopHosting", "TaskRequest", VERSION + u8(4) + name(0x91) + name(0x92)),
     ("MarkSensitive", "TaskRequest", VERSION + u8(5) + name(0x93)),
     ("AskTasks", "TaskRequest", VERSION + u8(6) + listed([name(0x93), name(0x98)])),
-    ("AskWhatRestsOnAKey", "TaskRequest", VERSION + u8(7) + optional(root_key)),
-    ("AskWhatRestsOnNone", "TaskRequest", VERSION + u8(7) + u8(0)),
+    ("DelegateToAgent", "TaskRequest", VERSION + u8(7) + name(0x98) + agent_scope()),
+    ("StopAgent", "TaskRequest", VERSION + u8(8) + name(0x98)),
+    ("WriteTrail", "TaskRequest", VERSION + u8(9)),
+    ("AskWhatRestsOnAKey", "TaskRequest", VERSION + u8(10) + optional(root_key)),
+    ("AskWhatRestsOnNone", "TaskRequest", VERSION + u8(10) + u8(0)),
     ("ApprovalDrafted", "TaskAnswer", VERSION + u8(1) + sized(b"\x01\x02\x03")),
     ("ApprovalGiven", "TaskAnswer", VERSION + u8(2) + name(0x95)),
     ("ObjectHosted", "TaskAnswer", VERSION + u8(3) + name(0x97)),
@@ -282,8 +300,12 @@ def task_records():
     ("TaskMarkedSensitive", "TaskAnswer", VERSION + u8(5)),
     ("TasksKnown", "TaskAnswer", VERSION + u8(6) + listed([name(0x93) + u8(0) + u8(1), name(0x98) + u8(1) + u8(0)])
      + listed([name(0x97) + name(0x93) + name(0x91) + name(0x92) + optional(name(0x95)) + u64(START + HOUR),
-               name(0x99) + name(0x98) + name(0x94) + name(0x11) + u8(0) + u64(START + HOUR)])),
-    ("WhatRestsOn", "TaskAnswer", VERSION + u8(7)
+               name(0x99) + name(0x98) + name(0x94) + name(0x11) + u8(0) + u64(START + HOUR)])
+     + listed([name(0x98) + name(0x93) + u8(2) + u64(START + HOUR) + agent_scope()])),
+    ("AgentDelegated", "TaskAnswer", VERSION + u8(7) + name(0x97)),
+    ("AgentStopped", "TaskAnswer", VERSION + u8(8)),
+    ("TrailWritten", "TaskAnswer", VERSION + u8(9)),
+    ("WhatRestsOn", "TaskAnswer", VERSION + u8(10)
      + listed([name(0x95) + name(0x93) + u8(1) + allow_hosting(), name(0x96) + name(0x98) + u8(2),
                name(0x97) + name(0x98) + u8(3) + allow_spending()]) + u32(5)
      + listed([name(0x97) + name(0x93) + name(0x91) + name(0x92) + optional(name(0x95)) + u64(START + HOUR)]) + u32(1)),
@@ -349,8 +371,9 @@ def broker_records():
     ("KeysOfMachine", "MachineKeys", VERSION + u8(1) + listed([secret(1, 0xC6, 32)]) + listed([secret(257, 0xC7, 32)])),
     ("MachinesKnown", "KnownMachines", VERSION + listed(sorted(
       [ROOT_ONE + bytes(15) + u8(1) + u16(4000), PAIR + bytes(10) + b"\xff\xff\x0a\x00\x00\x02" + u16(4001)],
-      key=lambda machine: group_name(machine[:-18])))),
-    ("NoMachineKnown", "KnownMachines", VERSION + listed([])),
+      key=lambda machine: group_name(machine[:-18]))) + listed([])),
+    ("MachinesOutside", "KnownMachines", VERSION + listed([]) + listed(outside_machines())),
+    ("NoMachineKnown", "KnownMachines", VERSION + listed([]) + listed([])),
     ("DevicesWithheld", "WithheldDevices", VERSION + name(0x20) + listed([name(0x21), name(0x22)])),
     ("AddressesOfDevices", "DeviceAddresses", VERSION + listed([
       name(0x21) + listed([bytes(10) + b"\xff\xff\x0a\x00\x00\x02" + u16(4100)]) + listed([]),
@@ -386,6 +409,10 @@ def broker_records():
     ("IntroductionOpen", "PeerRequest", VERSION + u8(12) + PAIR + name(0x76) + u8(2) + name(0x77)),
     ("IntroductionChallenge", "PeerAnswer", VERSION + u8(12) + PAIR + name(0x78)),
     ("IntroductionOpened", "PeerAnswer", VERSION + u8(13)),
+    ("OutsideDo", "PeerRequest", VERSION + u8(13) + sized(b"\x81\x82")),
+    ("OutsideFind", "PeerRequest", VERSION + u8(14) + sized(b"\x83")),
+    ("OutsideDone", "PeerAnswer", VERSION + u8(14) + sized(b"\x84\x85") + sized(b"\x86")),
+    ("OutsideFound", "PeerAnswer", VERSION + u8(15) + sized(b"\x87") + sized(b"\x88")),
   ]
 
 
@@ -481,7 +508,7 @@ def effects():
   """What leaves your devices and what is kept of it, from ADR-088 and ADR-089: (sample, record, kind of its name, bytes)."""
   instance, device = u8(2) + name(0x98), u8(1) + name(0x11)
   send_data, booking, payment = u8(1), u8(2), u8(4)
-  regions = listed([u32(1), u32(0x0102)])
+  regions = listed([sized(b"eu-north"), sized(b"eu-west")])
 
   # Who asks, the kind, the destination and its interface, the operation, the most it may spend, the decision, the
   # approval, and the fields by their numbers.
@@ -516,6 +543,57 @@ def effects():
     ("SpendingTotal", "SpendingTotal", None, total),
     ("JournalStart", "JournalStart", None, start),
   ]
+
+
+def outside_machines():
+  """Two machines that are not yours, in the order of their keys: one that is only sent data, one that is sent effects."""
+  compute = (ROOT_ONE, bytes(15) + u8(1) + u16(4300) + u8(1) + name(0x71) + sized(b"us-east") + u8(0) + u8(1))
+  system = (PAIR, bytes(10) + b"\xff\xff\x0a\x00\x00\x02" + u16(4301) + u8(2) + name(0x79) + sized(b"eu-west") + u8(1) + u8(3))
+  return [keys + rest for keys, rest in sorted((compute, system), key=lambda machine: group_name(machine[0]))]
+
+
+def task_regions():
+  """To which regions a task is limited, signed by the device that decides it (ADR-093)."""
+  regions = listed([sized(b"eu-north"), sized(b"eu-west")])
+  head = VERSION + name(0x93) + SIGNER
+  return {
+    "TaskRegions": head + name(0x9A) + u8(1) + regions + listed([]),
+    "TaskRegionsNoMore": head + name(0x9B) + u8(0) + listed([]) + listed([name(0x9C), name(0x9D)]),
+  }
+
+
+def outside_records():
+  """What a device and a machine that is not yours say to each other, and what the person asks about one (ADR-092,
+  ADR-093): (sample, record, kind of its name, bytes)."""
+  intent = name(0x72) + u64(START + HOUR)
+  fields = listed([u32(1) + sized(b""), u32(2) + sized(b"\x04\x05")])
+  head = VERSION + name(0xD1) + bytes([0xD5]) * 32 + name(0x71)
+  answer = name(0x74) + u32(6) + sized(b"\x01") + u8(1) + u32(0) + sized(b"\x02\x03")
+  refused_answer = name(0x74) + u32(7) + sized(b"") + u8(REJECTED) + u32(256) + sized(b"")
+  said = VERSION + name(0xD1) + name(0xD6) + sized(b"eu-west") + u64(START)
+  regions = listed([sized(b"eu-north"), sized(b"eu-west")])
+  return [
+    ("QuestionOfData", "OutsideQuestion", KIND_OUTSIDE_QUESTION, head + u8(1) + optional(None) + u32(3) + u64(0) + fields),
+    ("QuestionOfAnEffect", "OutsideQuestion", KIND_OUTSIDE_QUESTION,
+     head + u8(1) + optional(intent) + u32(4) + u64(250_000) + listed([])),
+    ("QuestionOfALookUp", "OutsideQuestion", KIND_OUTSIDE_QUESTION, head + u8(2) + intent),
+    ("StatementOfARun", "OutsideStatement", KIND_OUTSIDE_STATEMENT,
+     said + u8(1) + u32(0) + u64(0) + optional(name(0x63)) + sized(b"\x06\x07") + listed([answer, refused_answer])),
+    ("StatementOfAnEffect", "OutsideStatement", KIND_OUTSIDE_STATEMENT,
+     said + u8(REJECTED) + u32(256) + u64(200_000) + optional(None) + sized(b"") + listed([])),
+    ("RunTerms", "RunTerms", None, VERSION + name(0x71) + u32(5) + listed([name(0x74), name(0x75)])
+     + listed([u8(2) + name(0x71) + u8(2) + listed([u8(1)])]) + u64(4096) + u64(64)),
+    ("KnowMachine", "OutsideRequest", None, VERSION + u8(1) + outside_machines()[0]),
+    ("ForgetMachine", "OutsideRequest", None, VERSION + u8(2) + name(0xD1)),
+    ("AskMachines", "OutsideRequest", None, VERSION + u8(3)),
+    ("LimitRegions", "OutsideRequest", None, VERSION + u8(4) + name(0x93) + regions),
+    ("AskTaskRegions", "OutsideRequest", None, VERSION + u8(5) + name(0x93)),
+    ("MachineIsKnown", "OutsideResult", None, VERSION + u8(1) + name(0xD1)),
+    ("MachineIsForgotten", "OutsideResult", None, VERSION + u8(2)),
+    ("MachinesAre", "OutsideResult", None, VERSION + u8(3) + listed(outside_machines())),
+    ("TaskRegionsAre", "OutsideResult", None, VERSION + u8(4) + u8(1) + regions),
+    ("TaskGoesNowhere", "OutsideResult", None, VERSION + u8(4) + u8(1) + listed([])),
+  ] + [(sample, "TaskRegions", KIND_TASK_REGIONS, data) for sample, data in task_regions().items()]
 
 
 def backup_permits():
@@ -772,6 +850,26 @@ def recovery_key_records():
   ]
 
 
+def audit_records():
+  """What a device's broker writes into its audit log, and where that log stands, from ADR-091."""
+  agent, task = name(0x98), name(0x93)
+  read = agent + task + u8(1) + name(0x91) + u32(0) + u32(0) + u64(7) + u64(START) + u64(START + HOUR)
+  refused = agent + task + u8(3) + bytes(32) + u32(0) + u32(24) + u64(1) + u64(START) + u64(START)
+  effect = task + name(0x72) + u8(2) + agent + name(0x11) + u8(2) + name(0x99) + name(0x95) + u64(500) + u64(START)
+  sent = effect + u8(1)
+  ended = effect + u8(2) + u8(1) + u32(0) + u64(400)
+  gap = optional(u64(START - HOUR) + u64(START))
+  whole = u64(3) + u64(START) + u64(START + HOUR) + gap + listed([read, refused]) + listed([sent, ended]) + \
+    listed([agent + u64(12)]) + u64(2)
+  return [
+    ("AuditBatch", "AuditBatch", VERSION + whole),
+    ("AuditBatchOfAGap", "AuditBatch",
+     VERSION + u64(1) + u64(START) + u64(START) + gap + listed([]) + listed([]) + listed([]) + u64(0)),
+    ("AuditMarkAtFirst", "AuditMark", VERSION + u8(0) + u64(1) + u8(0) + optional(u64(START))),
+    ("AuditMark", "AuditMark", VERSION + optional(name(0x6A)) + u64(4) + optional(name(0x6B)) + u8(0)),
+  ]
+
+
 def samples():
   """Every sample: (its name, its record, the kind its name is taken with or None, its bytes)."""
   found = [(sample, "KeyEvent", KIND_KEY_EVENT, data) for sample, data in key_events().items()]
@@ -786,6 +884,8 @@ def samples():
   found += [(sample, "Approval", KIND_APPROVAL, data) for sample, data in approvals().items()]
   found += [(sample, "ApprovalWithdrawal", KIND_WITHDRAWAL, data) for sample, data in withdrawals().items()]
   found += [(sample, record, None, data) for sample, record, data in task_records()]
+  found += [(sample, record, None, data) for sample, record, data in audit_records()]
+  found.append(("AgentDelegation", "AgentDelegation", KIND_AGENT_DELEGATION, agent_delegation()))
   found += [(sample, "Change", KIND_CHANGE, data) for sample, data in changes().items()]
   chunks = listed([name(0xA1) + name(0xA2) + name(0x11), name(0xA3) + name(0xA2) + name(0x13)])
   head = VERSION + name(0x68) + name(0x11) + u64(8) + u32(1) + u32(1)
@@ -813,7 +913,9 @@ def samples():
   found.append(("Introduction", "SessionIntroduction", None, VERSION + u64(7) + u64(9) + sized(proof)))
 
   items = [(1, KIND_CERTIFICATE, certificate), (2, KIND_TOKEN, tokens()["TokenFromDevice"]), (3, KIND_HOSTING, hosting),
-           (4, KIND_APPROVAL, approvals()["MarkNotSensitive"]), (5, KIND_WITHDRAWAL, withdrawals()["TaskIsSensitive"])]
+           (4, KIND_APPROVAL, approvals()["MarkNotSensitive"]), (5, KIND_WITHDRAWAL, withdrawals()["TaskIsSensitive"]),
+           (9, KIND_AGENT_DELEGATION, agent_delegation()),
+           (10, KIND_TASK_REGIONS, task_regions()["TaskRegions"])]
   items.sort(key=lambda item: hash_of(item[1], item[2]))
   credentials = [u8(number) + sized(data) + sized(signature_record(hash_of(kind, data))) for number, kind, data in items]
   found.append(("CredentialsOfEachKind", "Credentials", None, VERSION + listed(credentials)))
@@ -843,6 +945,7 @@ def samples():
   found += [(sample, record, None, data) for sample, record, data in node_records()]
   found += [(sample, record, None, data) for sample, record, data in backup_records(certificate)]
   found += effects()
+  found += outside_records()
   return found
 
 

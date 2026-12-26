@@ -1008,8 +1008,9 @@ attribute; for any other compiler, to nothing.
 | 17 | `NcDetailNeverHappened` | not committed | The write that was looked up did not happen, and never will |
 | 18 | `NcDetailStillUnknown` | needs checking | What became of the write that was looked up is not known, or not to whoever was asked. It may be asked again |
 | 19 | `NcDetailRetryAllowed` | rejected | `lookupi` on a write that may still be retried |
+| 20 | `NcDetailRestsOnItsWord` | done | a result from a machine that is not yours, which it computed with answers of its own that nobody checked |
 
-Numbers 20 to 255 are kept for NeuronCore.
+Numbers 21 to 255 are kept for NeuronCore.
 
 **An example**
 

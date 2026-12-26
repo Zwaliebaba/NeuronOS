@@ -1,7 +1,7 @@
 // Encoding/Credentials.h
 //
 // What a call between machines names by hash and its receiver may not have yet: certificates, tokens, hosting
-// decisions, approvals and withdrawals, each with the signatures over it. A sender leaves out what it knows the
+// decisions, approvals, withdrawals and agent delegations, each with the signatures over it. A sender leaves out what it knows the
 // receiver holds, so that a chain of delegations does not travel with every call.
 //
 // The items are bytes here, and each is read by its own reader. This record is not signed and proves nothing: every
@@ -29,9 +29,18 @@ enum class CredentialKind : std::uint8_t
   WorkingKeyCertificate = 1,
   Token = 2,
   HostingDecision = 3,
-  Approval = 4,  // signed by a root key and by the deciding device: two groups
-  Withdrawal = 5 // ends the approvals and the hosting decisions it names
+  Approval = 4,        // signed by a root key and by the deciding device: two groups
+  Withdrawal = 5,      // ends the approvals, the hosting decisions or the agent it is about
+  AgentDelegation = 9, // what an agent may do for a task (ADR-090)
+  TaskRegions = 10     // limits a task to regions (Encoding/TaskRegions.h)
 };
+
+/// The numbers between the two groups of kinds belong to other records, or to none yet, so the last number says too little.
+[[nodiscard]] constexpr bool IsCredentialKind(CredentialKind _kind) noexcept
+{
+  return (_kind >= CredentialKind::WorkingKeyCertificate && _kind <= CredentialKind::Withdrawal) ||
+         _kind == CredentialKind::AgentDelegation || _kind == CredentialKind::TaskRegions;
+}
 
 struct Credential
 {

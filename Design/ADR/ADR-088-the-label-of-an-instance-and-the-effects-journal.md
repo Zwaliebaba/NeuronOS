@@ -36,8 +36,9 @@ sensitive, sensitive), and what is unknown for a task counts as sensitive.
 **What the broker can't check.** A program that the installation starts runs as no object and has no creation. For it
 the broker has only `SendCall.task`, which the runtime states. A stated task that differs from the creation's is
 *rejected*; without a creation the statement stands. The runtime states it for an app's view, which is opened in a task
-([ADR-107](ADR-107-how-neuroncore-asks-you.md)). A program that is started with the runtime is in no task, and nothing is
-stated for it.
+([ADR-107](ADR-107-how-neuroncore-asks-you.md)). For a program that is started with the
+runtime it states the task of the objects that program was handed to call, and refuses to start one that was handed
+objects of two ([ADR-090](ADR-090-agents-and-what-stops-them.md)). One whose objects are in no task states none.
 
 **What a taken-over runtime could do**, on the device it runs on:
 
@@ -120,9 +121,9 @@ approve again.
 
 `EffectsJournal::Dispatch`, for effects, on the deciding device. `CallSending::SendData`, for data, on the device that
 holds it, after the deciding device's permit
-([ADR-089](ADR-089-export-decisions-approvals-of-effects-and-amounts.md)). Both go through `Outside`, which the product
-does not provide yet: a broker without one answers *not committed*, detail 235. Tests provide a stand-in. Real outside
-systems and mocks are P30.
+([ADR-089](ADR-089-export-decisions-approvals-of-effects-and-amounts.md)). Both go through `Outside`, which reaches
+the machines a person added ([ADR-093](ADR-093-machines-that-are-not-yours.md)). A destination that is not among them is
+*not committed*, detail 235.
 
 **The off-site backup is a third place, with a rule of its own** and no export decision
 ([Execution.md](../Execution.md#egress)): `MayLeaveForBackup` in `BrokerCore/BackupEgress.h`, which ADR-082 describes.
@@ -143,7 +144,9 @@ On Linux with g++ 13, on simulated machines (`Tests/BrokerCoreTests/EffectsTests
 
 ## Limits
 
-- **The journal is serial.** A destination that is slow holds up every other effect of that task on that device.
+- **The journal is serial for each task.** A destination that is slow holds up every other effect of that task on that
+  device. It holds up nothing else since P30: not another task, and not what a person decides, approves, ends or asks
+  about this one. At most 48 of the 64 places for requests are for effects, so that ending a decision finds one.
 - **Entries are never forgotten.** The journal grows with every intent; forgetting is P41's.
 - **What an effect was is only on the deciding device.** Other devices see that an intent was taken, not its order.
   The audit trail is P29's.

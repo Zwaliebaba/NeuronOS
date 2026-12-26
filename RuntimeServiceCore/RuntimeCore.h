@@ -25,6 +25,7 @@
 #include "RuntimeServiceCore/ContentSeal.h"
 #include "RuntimeServiceCore/PlacementKnowledge.h"
 #include "RuntimeServiceCore/PlacementPlan.h"
+#include "RuntimeServiceCore/ResultCheck.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
 #include "RuntimeServiceCore/ViewHanding.h"
 
@@ -91,8 +92,17 @@ struct RuntimeSettings
   /// The skew the freshness rule allows between two of your devices. A lookup is told that an intent never happens only
   /// once this much more than its end has passed (ADR-116). The broker's freshness period is as long.
   std::uint64_t skewSeconds = std::uint64_t{24} * 3600;
-  /// The latest end of any intent this device has forgotten. Nothing is forgotten yet; what forgets will move it.
+  /// The latest end of any intent this device has forgotten. The store keeps it (ADR-115): the core reads it at each
+  /// start before it serves a call, and takes the higher of the two.
   std::uint64_t forgottenThroughSeconds = 0;
+  /// How long the record of an intent stays after its end and the skew, so that a lookup that comes late is still
+  /// answered with what happened (ADR-115). Thirty days: longer than a device is usually away.
+  std::uint64_t keepRecordsSeconds = std::uint64_t{30} * 24 * 3600;
+  /// When records are looked through for what may be forgotten: this long after a start, and then at this interval.
+  /// What goes is a month old, so nothing is lost by looking late, and a start is not made slower by it. NO_DEADLINE as
+  /// the first switches forgetting off.
+  std::uint64_t forgetFirstNanoseconds = std::uint64_t{2} * 3600 * 1'000'000'000;
+  std::uint64_t forgetEveryNanoseconds = std::uint64_t{24} * 3600 * 1'000'000'000;
   /// Of how many intents the core remembers that a write of theirs may still arrive at the store.
   std::size_t unsettledIntentsMax = 4096;
   /// The end a kept intent is given at the first attempt that is sent.
@@ -302,9 +312,18 @@ private:
     KeptAwait,
     KeptResolve,
     ReadPrograms,
+    WatchAllowed,
     WatchObject,
     WatchHosts,
-    WatchSync
+    WatchSync,
+    CheckLaunch,
+    CheckStart,
+    CheckEnter,
+    ReadMark,
+    ForgetListServed,
+    ForgetListKept,
+    ForgetReadKept,
+    Forget
   };
 
   struct Waiting
@@ -435,6 +454,8 @@ private:
     std::vector<Crypto::Hash256> targets;                              // the objects its links may lead to
     std::map<Crypto::Hash256, Encoding::ActiveBinding> targetBindings; // of those that are active objects known here
     std::size_t nextTarget = 0;
+    std::optional<Crypto::Hash256> task; // of a program: the task of the objects it was handed to call
+    bool hasTarget = false;              // one of them was found, so `task` says what the others have to be of
     std::uint64_t instance = 0;
     std::vector<ViewEvent> eventsBefore; // what a view is told first, once it is bound
     bool isLaunched = false;
@@ -490,6 +511,22 @@ private:
   void HandleKept(Kept& _kept, What _what, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
   void HandleStartup(What _what, const Crypto::Hash256& _name, std::span<const std::uint8_t> _record) noexcept;
 
+  // Forgetting served intents and the time they are judged by (RuntimeServiceCore/Forgetting.cpp, ADR-115).
+  /// The broker said what it takes the time to be.
+  void TakeBrokersTime(std::uint64_t _timeNanoseconds) noexcept;
+  /// The time an intent's end is judged by: what the broker said last, and the steady time since. Never behind the
+  /// broker's time floor as it was then.
+  [[nodiscard]] std::uint64_t TimeNanoseconds() const noexcept;
+  void AskMark() noexcept;
+  /// Whether an answer that came in is the forgetting's, which then took it.
+  [[nodiscard]] bool TakeForForgetting(const Waiting& _waiting, std::span<const std::uint8_t> _record,
+                                       std::optional<Ipc::CallEnd> _end) noexcept;
+  void StartForgetting() noexcept;
+  void ListServedToForget(const std::optional<Crypto::Hash256>& _after) noexcept;
+  void ListKeptToForget(const Crypto::Hash256& _after) noexcept;
+  void ForgetWhatWasFound() noexcept;
+  void EndForgetting(std::uint64_t _nextAfterNanoseconds) noexcept;
+
   // ── What the store holds of the runtime's own (ADR-073) ──
   void AskKeepingKey() noexcept;
   [[nodiscard]] std::vector<std::uint8_t> SealedRecord(const Crypto::Hash256& _name, const RuntimeRecord& _record) const noexcept;
@@ -518,6 +555,7 @@ private:
   void OnLookedUp(Serving& _serving, PCode::Outcome _outcome, std::uint32_t _detail, std::vector<std::uint8_t> _values) noexcept;
   void ReadObject(Serving& _serving) noexcept;
   void Prepare(Serving& _serving) noexcept;
+  [[nodiscard]] std::uint64_t NextInstanceNumber() noexcept;
   void Launch(Serving& _serving) noexcept;
   void StartInstanceIfReady(Serving& _serving) noexcept;
   void ContinueApp(Serving& _serving) noexcept;
@@ -580,6 +618,7 @@ private:
   /// Hands the view what its manifest asks for of its task, now that both are read.
   void HandToView(Serving& _serving) noexcept;
   void RefreshWatch(Serving& _serving) noexcept;
+  void ReadWatched(Serving& _serving, const WatchBinding& _watch) noexcept;
   void OnWatchAnswer(Serving& _serving, What _what, std::span<const std::uint8_t> _record) noexcept;
   void OnWatchRead(Serving& _serving, bool _isNotYetSynced) noexcept;
   void WakeWatchers(const Crypto::Hash256& _object) noexcept;
@@ -587,6 +626,29 @@ private:
   [[nodiscard]] std::uint32_t KeptCountOf(const Crypto::Hash256& _object) const noexcept;
   void ReadBase(Serving& _serving) noexcept;
   void ContinueBase(Serving& _serving) noexcept;
+
+  // ── Running a component again, to check what another machine says it gave (ADR-092) ──
+  struct Checking
+  {
+    std::uint64_t brokerCall = 0;
+    std::uint64_t deadlineNanoseconds = 0;
+    std::uint64_t instance = 0;
+    bool isLaunched = false;
+    bool hasChannel = false;
+    bool hasInstanceEnded = false;
+    ResultCheck check;
+  };
+
+  void OnCheckResult(std::uint64_t _call, std::uint64_t _deadlineNanoseconds, Encoding::CheckResult _asked) noexcept;
+  void LaunchCheck(std::uint64_t _id, Checking& _checking) noexcept;
+  void StartCheckIfReady(std::uint64_t _id, Checking& _checking) noexcept;
+  void HandleCheck(std::uint64_t _id, What _what, std::span<const std::uint8_t> _record, std::optional<Ipc::CallEnd> _end) noexcept;
+  void OnCallOutOfCheck(std::uint64_t _id, std::uint64_t _call, std::span<const std::uint8_t> _record) noexcept;
+  /// Answers the broker and ends the instance. Without a verdict the check could not be made.
+  void EndCheck(std::uint64_t _id, std::optional<bool> _isSame) noexcept;
+  void EndLateChecks() noexcept;
+  /// The number of the check that runs in this instance, or zero.
+  [[nodiscard]] std::uint64_t CheckOfInstance(std::uint64_t _instance) const noexcept;
 
   // ── Kept intents ──
   void TakeKept(const KeptIntentRecord& _record) noexcept;
@@ -611,7 +673,8 @@ private:
   std::uint64_t m_lastServing = 0;
   std::uint64_t m_lastInstance = 0;
   std::map<std::uint64_t, Serving> m_servings;
-  std::map<std::uint64_t, std::uint64_t> m_instances; // an instance's number, and the call it serves
+  std::map<std::uint64_t, Checking> m_checks;         // by numbers of the same count as the servings
+  std::map<std::uint64_t, std::uint64_t> m_instances; // an instance's number, and the call it serves or the check
   std::map<Crypto::Hash256, ObjectQueue> m_objects;
   std::map<Crypto::Hash256, Kept> m_kept;        // by the name of its record
   std::vector<Crypto::Hash256> m_writtenObjects; // for `TakeWrittenObjects`
@@ -630,7 +693,35 @@ private:
   bool m_hasLostTrack = false; // there were more than it remembers, so it says of no intent that it never happens
   /// Intents of which the record that they never happen was asked for and may not have been stored. None is started.
   std::set<Crypto::Hash256> m_closing;
-  std::vector<std::uint64_t> m_early; // calls that came before the keeping key did
+  std::vector<std::uint64_t> m_early; // calls that came before the keeping key and the mark did
+
+  /// What the broker said the time was, and the steady time when it said so.
+  struct BrokersTime
+  {
+    std::uint64_t timeNanoseconds = 0;
+    std::uint64_t atMonotonicNanoseconds = 0;
+  };
+  std::optional<BrokersTime> m_brokersTime;
+  bool m_isMarkRead = false;                               // forgottenThroughSeconds is the store's, read after this start
+  std::uint64_t m_markAskAtNanoseconds = Ipc::NO_DEADLINE; // when it is asked for again
+  /// One look through the records for what may be forgotten.
+  struct ForgettingPass
+  {
+    struct Found
+    {
+      Crypto::Hash256 name{};
+      std::uint64_t endSeconds = 0;
+    };
+    std::uint64_t bySeconds = 0;     // what ended by this second may go
+    std::vector<Found> intents;      // served intents, by their names
+    std::vector<Found> values;       // activations' records, by the names they are kept under
+    std::size_t readCount = 0;       // kept values that were asked for and are not read yet
+    Crypto::Hash256 listedThrough{}; // the last kept value's name that was listed
+    bool isListedToTheEnd = false;
+    bool isCutShort = false; // more may go than one record of the store names
+  };
+  std::optional<ForgettingPass> m_forgetting;
+  std::uint64_t m_forgetAtNanoseconds = Ipc::NO_DEADLINE; // when the next look begins
   static constexpr std::size_t EARLY_CALLS_MAX = 64;
 };
 

@@ -242,7 +242,9 @@ Encoding::RankHosts PlacementPlan::Ranking(const PlacementKnowledge& _knowledge)
   Encoding::RankHosts rank;
   rank.object = m_object;
   rank.needs.isSensitive = FactOf(m_found.sensitivity);
-  rank.needs.isRegionLimited = Fact::No; // nothing can limit an active object to regions yet
+  // The device that decides the task limits it, and this one goes by what it has heard of that (ADR-093).
+  rank.needs.isRegionLimited = m_found.limit.isLimited ? Fact::Yes : Fact::No;
+  rank.needs.regions = m_found.limit.regions;
   if (m_needs)
   {
     rank.needs.hardware = m_needs->hardware;
@@ -260,7 +262,8 @@ Encoding::RankHosts PlacementPlan::Ranking(const PlacementKnowledge& _knowledge)
                                                            .reachesObjects = Fact::Yes,
                                                            .isCleared = Fact::Yes,
                                                            .hasCapabilities = Fact::Yes,
-                                                           .holdsData = holds == m_holdsData.end() ? Fact::Unknown : holds->second});
+                                                           .holdsData = holds == m_holdsData.end() ? Fact::Unknown : holds->second,
+                                                           .isYours = Fact::Yes});
     if (measured != _knowledge.measured.end())
     {
       candidate.measured = measured->second;
