@@ -517,6 +517,63 @@ public:
     office.Refused(office.Hosting(office.house.ledger), DetailOf(PCode::Detail::CapabilityInvalid)); // it has one place
   }
 
+  // Behind a locked device's session there may be a thief, who ends the list of key events where it suits (ADR-144).
+  TEST_METHOD(ARoundWithALockedDeviceMakesNoViewFresh)
+  {
+    const Household house;
+    Machine machine(house, {CENTER}, true);
+    Stranger& laptop = Held(machine.around.stranger); // which plays the laptop
+    laptop.isLocked = true;
+    laptop.answer = [](const Session::RequestArrived& _request)
+    {
+      const auto request = Encoding::ReadPeerRequest(_request.request);
+      const auto& sync = std::get<Encoding::PeerSync>(*request);
+      return std::optional(
+        *Encoding::WritePeerAnswer(Encoding::PeerSyncAnswer{.outcome = Outcome::Done, .detail = 0, .message = sync.message}));
+    };
+    machine.Start();
+    Assert::IsTrue(machine.RunUntil([&machine] { return machine.HasSaid("is ready"); }), L"the broker did not start");
+    const Hash256 name = house.devices[LAPTOP].name;
+    const Encoding::HostObject hosted{.object = house.counter,
+                                      .host = house.devices[EDGE].name,
+                                      .issuedAtNanoseconds = WALL_START,
+                                      .expiresAtNanoseconds = WALL_START + 30 * DAY};
+    const auto detail = [&machine, &hosted]
+    {
+      const auto answer = machine.Ask(0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest(
+                                           {.desk = Encoding::OwnerDesk::Tasks, .body = *Encoding::WriteTaskRequest(hosted)})});
+      return Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer)->detail;
+    };
+    const auto sync = [&machine]
+    {
+      return machine.AskAsStranger(0, *Encoding::WritePeerRequest(Encoding::PeerSync{.timeLeftNanoseconds = 10 * SECOND, .message = {1}}))
+               .outcome == Session::RequestOutcome::Answered;
+    };
+    const auto carry = [&machine, &name]
+    { return machine.AskAsStore(0, Encoding::CarrySync{.device = name, .objects = {}, .message = {2}}).outcome == Outcome::Done; };
+    Assert::AreEqual(DetailOf(ServiceDetail::ViewNotFresh), detail());
+
+    // The laptop comes locked. The store's round with it reads its list of key events to the end, and says so.
+    Assert::IsTrue(sync(), L"the locked laptop got no session");
+    Assert::IsTrue(carry(), L"no round was carried to the locked laptop");
+    machine.ReadLogOf(0, name);
+    Assert::AreEqual(DetailOf(ServiceDetail::ViewNotFresh), detail(), L"a round with a locked device made this one fresh");
+    machine.ReadLogOf(0, name);
+    Assert::AreEqual(DetailOf(ServiceDetail::ViewNotFresh), detail(), L"while it is here locked, its word made this one fresh");
+
+    // It comes as itself while a round is under way that began with the locked one. That round counts for nothing
+    // either, and the next one does.
+    Assert::IsTrue(carry());
+    laptop.isLocked = false;
+    laptop.isAnotherMachine = true;
+    Assert::IsTrue(sync(), L"the unlocked laptop got no session");
+    machine.ReadLogOf(0, name);
+    Assert::AreEqual(DetailOf(ServiceDetail::ViewNotFresh), detail(), L"a round that began with a locked device made this one fresh");
+    Assert::IsTrue(carry());
+    machine.ReadLogOf(0, name);
+    Assert::AreEqual(std::uint32_t{0}, detail(), L"the device itself did not make this one fresh");
+  }
+
   // The same by way of the whole broker: the runtime brings the request to the owner's door (ADR-076).
   TEST_METHOD(TheBrokerTakesRequestsAtTheOwnersDoorAndRenewsByItself)
   {

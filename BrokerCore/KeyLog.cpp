@@ -972,6 +972,47 @@ std::vector<Crypto::Hash256> KeyLog::Members() const noexcept
   return members;
 }
 
+std::vector<Crypto::Hash256> KeyLog::NewsOf(const Crypto::Hash256& _device) const noexcept
+{
+  std::vector<Crypto::Hash256> news;
+  const Rules::DeviceStanding standing = Rules::StandingOf(m_judged, _device);
+  if (!standing.isYours || (!standing.isRemoved && !standing.isSuspended))
+  {
+    return news;
+  }
+  for (std::size_t index = 0; index < m_judged.events.size() && news.size() < NEWS_EVENTS_MAX; ++index)
+  {
+    const Rules::KeyEvent& event = m_judged.events[index];
+    if (event.subject != _device)
+    {
+      continue;
+    }
+    // A removal says all there is to say. Of the suspensions, those a lift has ended may be among them: whoever is
+    // told judges what it was sent as it judges everything.
+    const bool isNews = standing.isRemoved ? event.kind == Rules::KeyEventKind::Remove && Rules::IsRemovalInForce(m_judged, index)
+                                           : event.kind == Rules::KeyEventKind::Suspend &&
+                                               m_judged.standings[index] == Rules::EventStanding::Counts && m_judged.isSpent[index] == 0;
+    if (isNews)
+    {
+      news.push_back(event.id);
+    }
+  }
+  return news; // the judged events are in the order of their names
+}
+
+std::vector<Crypto::Hash256> KeyLog::DevicesWithNews() const noexcept
+{
+  std::vector<Crypto::Hash256> devices;
+  for (const Rules::KeyEvent& event : m_judged.events)
+  {
+    if (event.kind == Rules::KeyEventKind::AddDevice && !NewsOf(event.id).empty())
+    {
+      devices.push_back(event.id);
+    }
+  }
+  return devices;
+}
+
 bool KeyLog::IsAccepted(const Crypto::Hash256& _device) const noexcept
 {
   const Rules::DeviceStanding standing = Rules::StandingOf(m_judged, _device);

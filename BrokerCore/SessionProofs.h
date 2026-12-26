@@ -18,15 +18,18 @@
 #include "BrokerCore/MachineSigner.h"
 #include "BrokerCore/TrustedClock.h"
 #include "Crypto/Hash256.h"
+#include "Encoding/DeviceKeys.h"
 #include "Encoding/Keys.h"
 #include "Encoding/RecoveryNumbers.h"
 #include "Encoding/SessionCertificate.h"
+#include "Encoding/StandingCertificate.h"
 #include "Encoding/WorkingKeyCertificate.h"
 #include "Platform/Port.h"
 #include "Session/PeerName.h"
 #include "Session/SessionIdentity.h"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -41,19 +44,29 @@ inline constexpr std::uint64_t SESSION_KEY_NANOSECONDS = NANOSECONDS_PER_SECOND 
 /// How long the other end takes it: for as long as it is used, and as much longer as two clocks may differ.
 inline constexpr std::uint64_t SESSION_CERTIFICATE_NANOSECONDS = SESSION_KEY_NANOSECONDS + FRESHNESS_NANOSECONDS;
 
+/// The longest a standing key is taken for after the working key signed for it (ADR-144). A locked device that is not
+/// unlocked for this long stops receiving, and a certificate that says more is refused whatever else it says.
+inline constexpr std::uint64_t STANDING_CERTIFICATE_NANOSECONDS = NANOSECONDS_PER_SECOND * 3600 * 24 * 30;
+
 /// Who this machine is in its sessions: a device of an identity, or a machine with keys and nothing else. Exactly one of
 /// the two is there, and outlives whoever is given this.
 struct SessionSelf
 {
-  const LocalIdentity* identity = nullptr; // it has its signer
+  const LocalIdentity* identity = nullptr; // it has its signer, unless the device is locked
   const MachineSigner* machine = nullptr;
   const TrustedClock* clock = nullptr; // the identity's own where there is one
+  /// Where the device is locked (ADR-144): its standing key, which is all it proves a session with. The identity then
+  /// has no signer, and the device is a peer of the locked kind to the others.
+  const Encoding::StandingKeys* standing = nullptr;
 
   /// As the session names this machine to itself.
   [[nodiscard]] Session::PeerName Name() const noexcept
   {
-    return identity != nullptr ? Session::PeerName{.kind = Session::PeerKind::Device, .name = identity->Self()}
-                               : Session::PeerName{.kind = Session::PeerKind::Machine, .name = machine->Name()};
+    if (identity == nullptr)
+    {
+      return {.kind = Session::PeerKind::Machine, .name = machine->Name()};
+    }
+    return {.kind = standing != nullptr ? Session::PeerKind::Locked : Session::PeerKind::Device, .name = identity->Self()};
   }
 };
 
@@ -88,6 +101,13 @@ public:
   /// At a machine that asks to join: the name of the keys of whoever answered it. It is the same one from the first
   /// answer until the asking ends, and nobody else is a peer meanwhile.
   [[nodiscard]] const std::optional<Crypto::Hash256>& ApproverKeys() const noexcept;
+
+  /// Whether this machine takes a locked device of yours as a peer at all (ADR-144): only a device does, by its log,
+  /// and not while it is locked itself. Two locked devices have nothing to say to each other that either believes.
+  [[nodiscard]] bool TakesLocked() const noexcept;
+  /// How to find out whether a device has a session here as itself. While it has, the same device is no peer as a
+  /// locked one. Unless it is set, no device is taken to be here.
+  void SetDeviceThere(std::function<bool(const Crypto::Hash256&)>&& _isThere) noexcept;
 
   /// Whether this machine, which has no identity, is a storage node that lets a machine on no list show a permission to
   /// read (ADR-082). While it is, whoever dials it and shows keys that sign for its session key themselves is a peer of
@@ -144,12 +164,22 @@ private:
   [[nodiscard]] bool IsKeyAccepted(const Encoding::WorkingKeyCertificate& _certificate) const noexcept;
   [[nodiscard]] bool IsOutside(const Crypto::Hash256& _machineKeys) const noexcept;
   [[nodiscard]] bool IsLifted(const Crypto::Hash256& _device) const noexcept;
+  /// Whether the device a certificate names is one that is told when it comes (ADR-144): removed or suspended.
+  [[nodiscard]] bool IsToBeTold(const Encoding::WorkingKeyCertificate& _certificate) const noexcept;
   /// Whether the keys signed for the session key, themselves or by way of a working key. Where they did it by a working
   /// key, its certificate is written to `_outCertificate`.
   [[nodiscard]] bool ShowsKey(const Encoding::SessionProof& _proof, const Crypto::Hash256& _machineKeys,
                               const Crypto::SessionPublicKey& _sessionKey,
                               std::optional<Encoding::WorkingKeyCertificate>& _outCertificate) const noexcept;
   [[nodiscard]] std::shared_ptr<const Session::OwnSessionKey> MakeKey(std::uint64_t _issuedAtNanoseconds) const noexcept;
+  [[nodiscard]] std::shared_ptr<const Session::OwnSessionKey> MakeLockedKey(std::shared_ptr<Session::OwnSessionKey>&& _key,
+                                                                            const Crypto::SessionPublicKey& _sessionKey,
+                                                                            std::uint64_t _issuedAtNanoseconds) const noexcept;
+  /// Whom the proof of a locked device shows (ADR-144): a device the log accepts, under a working key that counts, whose
+  /// standing key signed for the session key. None for anything less, and none at a machine that has no log. A device
+  /// that is suspended or removed and dialed here comes out as one that is told.
+  [[nodiscard]] std::optional<Session::PeerName> LockedOwnerOf(Session::HandshakeRole _role, const Crypto::SessionPublicKey& _sessionKey,
+                                                               std::span<const std::uint8_t> _proof) const noexcept;
   /// Whether something that was signed for a time counts now.
   [[nodiscard]] bool IsInForce(std::uint64_t _issuedAtNanoseconds, std::uint64_t _expiresAtNanoseconds) const noexcept;
 
@@ -157,6 +187,7 @@ private:
   SessionSelf m_self;
   std::map<Crypto::Hash256, Encoding::KeyGroup> m_machines; // by name; bounded by whoever sets them
   std::map<Crypto::Hash256, Encoding::KeyGroup> m_outside;  // the same, of those that are not yours
+  std::function<bool(const Crypto::Hash256&)> m_isDeviceThere;
   bool m_isPairingOpen = false;
   bool m_isJoining = false;
   bool m_isReadingOpen = false;

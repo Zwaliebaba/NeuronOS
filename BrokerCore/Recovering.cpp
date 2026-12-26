@@ -148,13 +148,13 @@ SettledLog SettleLog(const Crypto::Hash256& _identity, std::span<const Encoding:
 }
 
 Recovering::Recovering(Platform::Port& _port, Neighbor& _store, PeerSessions& _sessions, NodeHost& _node, const TrustedClock& _clock,
-                       const MachineSigner& _signer) noexcept
+                       const MachineSigner& _signer, const KeyLock& _lock) noexcept
   : m_port(_port),
     m_sessions(_sessions),
     m_node(_node),
     m_clock(_clock),
     m_signer(_signer),
-    m_adopting(_port, _store, _clock, _signer)
+    m_adopting(_port, _store, _clock, _signer, _lock)
 {
 }
 

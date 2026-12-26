@@ -4,9 +4,12 @@
 // broker believes nothing in it, and a development tool's inbox stands in for the screen.
 #include "pch.h"
 #include "BrokerCore/ServingParts.h"
+#include "Encoding/DeviceLock.h"
+#include "Encoding/LockDesk.h"
 #include "Encoding/OwnerRequest.h"
 #include "Tests/BrokerCoreTests/Household.h"
 #include "Tests/BrokerCoreTests/Machine.h"
+#include "Tests/BrokerCoreTests/UnderLock.h"
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
@@ -366,6 +369,47 @@ public:
     Assert::IsFalse(desk.machine.RunUntil([&desk, number] { return desk.Store().Number() != number; }, 10 * SECOND));
     Assert::IsTrue(kept == desk.Store().brokerValues[Encoding::KEPT_OWNER_OUTBOX]);
     Assert::IsFalse(desk.Store().isBroken);
+  }
+
+  /// Whoever has the disk for a minute can add a lock to a record that doesn't cover its locks. It opens nothing. But one of
+  /// kind 4 makes the device one of a test, and then what lies in the inbox is done in the owner's name. The desk opens
+  /// only a stand-in's lock in this build, so the lock that is there is one too here: what the test holds is that a record
+  /// whose locks somebody changed is not served. That no lock of kind 4 stands beside another is the encoding's to hold.
+  TEST_METHOD(ReviewALockThatSomebodyAddedMakesNoDeviceOneOfATest)
+  {
+    Desk desk(LAPTOP);
+    const Hash256 center = desk.house.devices[CENTER].name;
+    Bytes& kept = desk.Store().brokerValues.at(Encoding::KEPT_DEVICE_KEYS);
+    const auto keys = Encoding::ReadDeviceKeys(kept);
+    const Hash256 machine = Held(BrokerCore::MachineNameOf(Held(keys).deviceKeys));
+    std::vector<Encoding::DeviceLock> locks;
+    locks.push_back(std::move(Held(Encoding::MakeDeviceLock(machine, Encoding::DeviceLockKind::StandIn, Filled(0x4C), {},
+                                                            LockSecretOfTheTests(), RecordKeyOfTheTests()))));
+    auto record = std::move(Held(Encoding::SealDeviceKeys(machine, Held(keys), RecordKeyOfTheTests(), std::move(locks))));
+
+    // From here on without a secret: a lock that opens for nobody, and a wish. The record's seal covers the list of
+    // locks (finding 17), so the record no longer opens.
+    record.locks.insert(record.locks.begin(), {.kind = Encoding::DeviceLockKind::StandIn,
+                                               .salt = Filled(1),
+                                               .detail = {},
+                                               .sealedKey = Bytes(Encoding::DEVICE_LOCK_SEALED_KEY_BYTES)});
+    kept = Held(Encoding::WriteDeviceLockRecord(record));
+    desk.Store().brokerValues[Encoding::KEPT_OWNER_INBOX] =
+      *Encoding::WriteOwnerInbox({.requests = {{.number = 1, .record = Desk::Request(Encoding::AskSuspend{center})}}});
+
+    desk.machine.Start();
+    Assert::IsTrue(desk.machine.RunUntil([&desk] { return desk.machine.HasSaid("this machine is locked"); }));
+    const Encoding::AskUnlock unlock{.kind = Encoding::DeviceLockKind::StandIn, .typed = TypedOfTheTests()};
+    const Bytes request = *Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Lock, .body = *Encoding::WriteLockRequest(unlock)});
+    // Whether this unlocks the device or refuses the record that somebody changed is the build's to choose. So is
+    // whether an answer still arrives: this build ends in the turn in which it answers, and nobody waits for it here.
+    desk.machine.At(0).runtimeAsked.emplace_back(RuntimeAsked{.request = Encoding::OwnerAsks{request}, .timeLeftNanoseconds = 20 * SECOND});
+    static_cast<void>(desk.machine.RunUntil([&desk] { return desk.machine.At(0).exitStatus.has_value(); }, 10 * SECOND));
+    Assert::IsTrue(desk.machine.At(0).exitStatus == BrokerCore::EXIT_NOT_STARTED, L"a record that somebody changed was served");
+    static_cast<void>(
+      desk.machine.RunUntil([&desk] { return desk.Store().brokerValues.contains(Encoding::KEPT_OWNER_OUTBOX); }, 10 * SECOND));
+    Assert::IsFalse(desk.Store().brokerValues.contains(Encoding::KEPT_OWNER_OUTBOX),
+                    L"a wish that nobody at this device had was carried out in the owner's name");
   }
 };
 

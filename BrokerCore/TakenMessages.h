@@ -34,11 +34,13 @@ enum class Standing : std::uint8_t
   // others were seen (ADR-140), and the recovery key's locks (ADR-137). The key events are what a device sends another
   // whose suspension was lifted (ADR-124), and that one takes them as from any device. Addresses go to accepted devices
   // only and are taken from them only: no storage node, no stranger and no device that was lifted or suspended has a
-  // session of this kind. Locks are heard from home devices only, which the part that keeps them checks.
+  // session of this kind. Locks are heard from home devices only, which the part that keeps them checks. A suspension
+  // of this device itself is what a device that holds it tells this one (ADR-144), with the key events before it.
   const bool isBetweenDevices =
     std::holds_alternative<Encoding::PeerCall>(_request) || std::holds_alternative<Encoding::PeerSync>(_request) ||
     std::holds_alternative<Encoding::PeerKeyAsk>(_request) || std::holds_alternative<Encoding::PeerKeyEvents>(_request) ||
-    std::holds_alternative<Encoding::PeerAddresses>(_request) || std::holds_alternative<Encoding::PeerLocks>(_request);
+    std::holds_alternative<Encoding::PeerAddresses>(_request) || std::holds_alternative<Encoding::PeerLocks>(_request) ||
+    std::holds_alternative<Encoding::PeerSuspension>(_request);
   // What a machine that asks to join says to the device that approves (ADR-076).
   const bool isOfAPairing = std::holds_alternative<Encoding::PairingCommit>(_request) ||
                             std::holds_alternative<Encoding::PairingOpen>(_request) ||
@@ -61,12 +63,17 @@ enum class Standing : std::uint8_t
     {
     case Session::PeerKind::Device:
       return isBetweenDevices;
+    case Session::PeerKind::Locked:
+      // A locked device of yours: the round of sync and nothing else (ADR-144). Not a call, a key, key events outside
+      // a round, addresses or the recovery key's locks.
+      return std::holds_alternative<Encoding::PeerSync>(_request);
     case Session::PeerKind::Pairing:
       return isOfAPairing;              // and there is such a session only while the person has a pairing open
     case Session::PeerKind::Machine:    // a storage node is asked and asks nothing
     case Session::PeerKind::Reader:     // there is no such session at a device
     case Session::PeerKind::Lifted:     // it is told of its lift, and nothing is taken from it: a thief has no door to offer anything
     case Session::PeerKind::Introduced: // it is asked to store for this device and answers: it asks nothing of it
+    case Session::PeerKind::Told:       // it is told that it is suspended or removed, and nothing is taken from it (ADR-144)
     case Session::PeerKind::Outside:    // a machine that is not yours is asked and answers. Whatever it asks ends its session (ADR-093)
       return false;
     }

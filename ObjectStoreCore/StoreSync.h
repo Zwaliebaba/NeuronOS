@@ -135,6 +135,10 @@ private:
     SharedObjects shared;
     std::unique_ptr<SyncRound> round;
     bool isRoundAsked = false; // the round was begun because of what the peer stated
+    /// The cursors as they stood before the first answer of this round that came from the peer while it was locked
+    /// (ADR-144). They are put back when the round ends: how far a list was read and what of it was set aside is
+    /// never remembered from such an answer, or the device itself would be read from behind what a thief left out.
+    std::optional<PeerCursors> cursorsBelieved;
     /// A question the round wants asked, which waits for what it states to be durable, or for room in the channel.
     std::optional<RoundAsk> ask;
     std::uint64_t askReceipt = 0;

@@ -17,12 +17,10 @@ namespace Neuron::SystemTests
 namespace
 {
 
-/// At how many places between the caller's first line and its second the power is cut.
-#if defined(__SANITIZE_ADDRESS__)
-constexpr std::uint64_t CUT_COUNT = 6;
-#else
+/// At how many places between the caller's first line and its second the power is cut. The record is lost on its way
+/// in a short stretch of those steps only, about a tenth of them when this was measured with a device's keys under a
+/// lock (ADR-144). Six places, which the build under AddressSanitizer had to save time, all fell beside it.
 constexpr std::uint64_t CUT_COUNT = 24;
-#endif
 
 /// Past the end of a program's writes, and past the skew that two of your devices may have: a day each.
 constexpr std::uint64_t OFF_SECONDS = std::uint64_t{49} * 3600;

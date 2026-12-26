@@ -60,6 +60,8 @@ struct ServingParts
   std::optional<Encoding::StateHeirs> stated{}; // what the store was told last (StateHeirs)
   bool isRenewingKey = false;                   // a new working key is being made and kept (BrokerCore/KeyRenewal.h)
   bool hasNewKey = false;                       // and it is kept: the broker ends, and starts again under it
+  bool keepsStandingKey = false;                // a person opened this device's lock since the start (ADR-144)
+  bool hasEnded = false;                        // what these parts served is over while the broker goes on: they judge and state no more
 };
 
 /// How a check's refusal reads to whoever asked: a PCode::Detail where the app is meant, and else a ServiceDetail.
@@ -87,6 +89,8 @@ void Answer(Neighbor& _store, Ipc::IncomingCallId _call, const Encoding::StoreTo
 /// crash is offered again by whoever has a use for it.
 [[nodiscard]] std::vector<Encoding::RecordVerdict> TakeCredentials(ServingParts& _parts,
                                                                    const Encoding::Credentials& _credentials) noexcept;
+/// Has the store keep credentials that the book took and did not hold before. They take no place on the chain.
+void KeepCredentials(ServingParts& _parts, Encoding::Credentials&& _added) noexcept;
 
 /// What follows at once when the key log holds other events than before, and before anything else is served: from here
 /// on a suspended device is refused, and what the runtime has judged is judged again.

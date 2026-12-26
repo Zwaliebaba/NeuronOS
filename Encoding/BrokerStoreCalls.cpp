@@ -129,6 +129,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _serve.device);
   _archive.Bytes(_serve.message, 0, SYNC_BYTES_MAX);
   DescribeChoice(_archive, _serve.scope);
+  _archive.Flag(_serve.isBelieved);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ReadCreation>& _read) noexcept
@@ -349,6 +350,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SyncCarried>& _carried) noexcept
 {
   _archive.Bytes(_carried.message, 0, SYNC_BYTES_MAX);
+  _archive.Flag(_carried.isBelieved);
 }
 
 std::expected<std::vector<std::uint8_t>, EncodingFault> WriteBrokerToStore(const BrokerToStore& _request) noexcept

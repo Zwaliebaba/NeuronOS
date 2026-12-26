@@ -19,6 +19,8 @@
 #include "Encoding/Credentials.h"
 #include "Encoding/DeviceAddresses.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/DeviceLock.h"
+#include "Encoding/LockDesk.h"
 #include "Encoding/Effect.h"
 #include "Encoding/KnownMachines.h"
 #include "Encoding/EpochRecord.h"
@@ -39,6 +41,7 @@
 #include "Encoding/RecoveryNote.h"
 #include "Encoding/ServedMachines.h"
 #include "Encoding/SessionCertificate.h"
+#include "Encoding/StandingCertificate.h"
 #include "Encoding/DeviceScreen.h"
 #include "Encoding/StartedPrograms.h"
 #include "Encoding/StoreRecord.h"
@@ -179,6 +182,19 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_NUMBER_IN_USE, ReadAndWrite<Encoding::ReadLauncherAnswer, Encoding::WriteLauncherAnswer>},
   Sample{SAMPLE_STOP_SERVICE, SERVICE_CALL},
   Sample{SAMPLE_KEYS_OF_DEVICE, ReadAndWrite<Encoding::ReadDeviceKeys, Encoding::WriteDeviceKeys>},
+  Sample{SAMPLE_LOCKED_KEYS_OF_DEVICE, ReadAndWrite<Encoding::ReadDeviceLockRecord, Encoding::WriteDeviceLockRecord>},
+  Sample{SAMPLE_LOCKED_KEYS_OF_MACHINE, ReadAndWrite<Encoding::ReadDeviceLockRecord, Encoding::WriteDeviceLockRecord>},
+  Sample{SAMPLE_ASK_HOW_THE_LOCK_STANDS, ReadAndWrite<Encoding::ReadLockRequest, Encoding::WriteLockRequest>},
+  Sample{SAMPLE_ASK_TO_UNLOCK, ReadAndWrite<Encoding::ReadLockRequest, Encoding::WriteLockRequest>},
+  Sample{SAMPLE_LOCK_IS_SHUT, ReadAndWrite<Encoding::ReadLockResult, Encoding::WriteLockResult>},
+  Sample{SAMPLE_NO_LOCK_AT_ALL, ReadAndWrite<Encoding::ReadLockResult, Encoding::WriteLockResult>},
+  Sample{SAMPLE_LOCK_OPENED, ReadAndWrite<Encoding::ReadLockResult, Encoding::WriteLockResult>},
+  Sample{SAMPLE_STANDING_CERTIFICATE, ReadAndWrite<Encoding::ReadStandingCertificate, Encoding::WriteStandingCertificate>},
+  Sample{SAMPLE_LOCKED_SESSION_CERTIFICATE, ReadAndWrite<Encoding::ReadLockedSessionCertificate, Encoding::WriteLockedSessionCertificate>},
+  Sample{SAMPLE_LOCKED_PROOF, ReadAndWrite<Encoding::ReadLockedSessionProof, Encoding::WriteLockedSessionProof>},
+  Sample{SAMPLE_KEYS_THAT_STAND, ReadAndWrite<Encoding::ReadStandingKeys, Encoding::WriteStandingKeys>},
+  Sample{SAMPLE_NEWS_THAT_LOCKED, ReadAndWrite<Encoding::ReadNewsLockedFor, Encoding::WriteNewsLockedFor>},
+  Sample{SAMPLE_LOCK_OF_A_SECURITY_KEY, ReadAndWrite<Encoding::ReadSecurityKeyLockDetail, Encoding::WriteSecurityKeyLockDetail>},
   Sample{SAMPLE_FLOOR, ReadAndWrite<Encoding::ReadTimeFloor, Encoding::WriteTimeFloor>},
   Sample{SAMPLE_MACHINE_SESSION_CERTIFICATE,
          ReadAndWrite<Encoding::ReadMachineSessionCertificate, Encoding::WriteMachineSessionCertificate>},
@@ -270,6 +286,8 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_INTRODUCTION_OPEN, PEER_REQUEST},
   Sample{SAMPLE_INTRODUCTION_CHALLENGE, PEER_ANSWER},
   Sample{SAMPLE_INTRODUCTION_OPENED, PEER_ANSWER},
+  Sample{SAMPLE_PEER_SUSPENSION, PEER_REQUEST},
+  Sample{SAMPLE_PEER_SUSPENSION_TAKEN, PEER_ANSWER},
   Sample{SAMPLE_BACKUP_PERMIT, BACKUP_PERMIT},
   Sample{SAMPLE_BACKUP_PERMIT_WITH_FALLBACK, BACKUP_PERMIT},
   Sample{SAMPLE_ASK_NODE_HAVE, NODE_REQUEST},

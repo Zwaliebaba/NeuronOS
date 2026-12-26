@@ -88,9 +88,10 @@ public:
     RequireRequest(SAMPLE_READ_CHAIN, Encoding::ReadChain{.device = Name(0x14), .after = 7});
     RequireRequest(SAMPLE_BROKER_READS_KEPT_VALUE, Encoding::ReadKeptValue{.name = Name(0x05)});
     RequireRequest(SAMPLE_BROKER_LISTS_KEPT_VALUES, Encoding::ListKeptValues{});
-    RequireRequest(SAMPLE_SERVE_SYNC, Encoding::ServeSync{.device = Name(0x14), .message = {0x51}, .scope = SampleScope()});
+    RequireRequest(SAMPLE_SERVE_SYNC,
+                   Encoding::ServeSync{.device = Name(0x14), .message = {0x51}, .scope = SampleScope(), .isBelieved = true});
     RequireRequest(SAMPLE_SERVE_SYNC_OF_EVERYTHING,
-                   Encoding::ServeSync{.device = Name(0x14), .message = {0x51}, .scope = Encoding::EveryObject{}});
+                   Encoding::ServeSync{.device = Name(0x14), .message = {0x51}, .scope = Encoding::EveryObject{}, .isBelieved = false});
     RequireRequest(SAMPLE_READ_CREATION, Encoding::ReadCreation{.object = Name(0x68)});
     using Encoding::KeyRecordKind;
     RequireRequest(SAMPLE_COMMIT_KEY_RECORD,
@@ -173,13 +174,14 @@ public:
                          .verdicts = {RecordVerdict::Taken, RecordVerdict::Refused, RecordVerdict::NotYet, RecordVerdict::Spent}}));
     RequireStoreAnswer(SAMPLE_CREDENTIALS_TAKEN, Done<StoreAnswer>(Encoding::CredentialsTaken{.verdicts = {RecordVerdict::NotYet}}));
     RequireStoreAnswer(SAMPLE_CHAIN_TAKEN, Done<StoreAnswer>(Encoding::ChainTaken{.signedUpTo = 8}));
-    RequireStoreAnswer(SAMPLE_SYNC_CARRIED, Done<StoreAnswer>(Encoding::SyncCarried{.message = {0x51}}));
+    RequireStoreAnswer(SAMPLE_SYNC_CARRIED, Done<StoreAnswer>(Encoding::SyncCarried{.message = {0x51}, .isBelieved = true}));
   }
 
   TEST_METHOD(AScopeThatNobodyFilledInNamesNoObject)
   {
     // Forgetting to say what two devices share must never come out as everything.
     const Encoding::ServeSync serve{.device = Name(0x14), .message = {0x51}, .scope = {}};
+    Assert::IsFalse(serve.isBelieved, L"a device that nobody vouched for is believed");
     Assert::IsTrue(std::holds_alternative<Encoding::NamedObjects>(serve.scope));
     Assert::IsTrue(std::get<Encoding::NamedObjects>(serve.scope).objects.empty());
   }

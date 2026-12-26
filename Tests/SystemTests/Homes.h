@@ -16,6 +16,7 @@
 #include "Encoding/BackupDesk.h"
 #include "Encoding/BackupMessages.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/DeviceLock.h"
 #include "Encoding/Keys.h"
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/OwnerRequest.h"
@@ -715,7 +716,7 @@ public:
   [[nodiscard]] Encoding::KeyGroup MachineKeysOf(At _at) const
   {
     const auto kept = KeptAt(_at, Encoding::KEPT_MACHINE_KEYS);
-    const auto keys = kept ? Encoding::ReadMachineKeys(*kept) : std::unexpected(Encoding::EncodingFault{});
+    const auto keys = kept ? Encoding::ReadKeptMachineKeys(*kept) : std::nullopt;
     const auto signer = keys ? BrokerCore::MachineSigner::Open(*keys) : nullptr;
     if (signer == nullptr)
     {
@@ -727,7 +728,7 @@ public:
   [[nodiscard]] Encoding::KeyGroup DeviceKeysOf(At _at) const
   {
     const auto kept = KeptAt(_at, Encoding::KEPT_DEVICE_KEYS);
-    const auto keys = kept ? Encoding::ReadDeviceKeys(*kept) : std::unexpected(Encoding::EncodingFault{});
+    const auto keys = kept ? Encoding::ReadKeptDeviceKeys(*kept) : std::nullopt;
     const auto signer = keys ? BrokerCore::MachineSigner::Open(
                                  {.sealing = keys->sealing, .signingKeys = keys->deviceKeys, .unwrappingKeys = keys->unwrappingKeys})
                              : nullptr;

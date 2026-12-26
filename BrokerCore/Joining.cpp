@@ -19,17 +19,18 @@
 namespace Neuron::BrokerCore
 {
 
-Joining::Joining(Platform::Port& _port, Neighbor& _gate, Neighbor& _store, std::unique_ptr<MachineSigner>&& _signer,
+Joining::Joining(Platform::Port& _port, Neighbor& _gate, Neighbor& _store, std::unique_ptr<MachineSigner>&& _signer, KeyLock&& _lock,
                  std::span<const Encoding::KnownMachine> _machines) noexcept
   : port(_port),
     store(_store),
     signer(std::move(_signer)),
+    lock(std::move(_lock)),
     clock(_port, std::nullopt),
     sessions(_port, _gate, SessionSelf{.identity = nullptr, .machine = signer.get(), .clock = &clock}, std::nullopt,
              [this](Session::RequestArrived&& _request) { OnRequest(std::move(_request)); }),
-    joiner(_port, _store, sessions, clock, *signer),
+    joiner(_port, _store, sessions, clock, *signer, lock),
     node(_port, _store, sessions, clock, *signer, _machines),
-    recovering(_port, _store, sessions, node, clock, *signer),
+    recovering(_port, _store, sessions, node, clock, *signer, lock),
     introduction(_port, sessions, node, *signer)
 {
   sessions.SetMachines(_machines);
@@ -157,9 +158,20 @@ void Joining::MakeNewKeys(NodeHost::OnAnswer&& _onAnswer) noexcept
 {
   // Kept in place of the old ones in one write, before anyone is shown them. This run goes on with the old keys in its
   // sessions, so it ends when the store has answered, and the next one reads what the store holds.
+  //
+  // New keys are new secrets, which no store has seen: they get a lock of their own (ADR-144). In this stage the only
+  // lock that can be made is a stand-in's. Keys that lie under a lock of another kind are therefore not replaced here:
+  // that would put the machine's next keys under a lock that anybody opens, which nobody asked for (the code review's
+  // finding 19). Whoever builds the making of those locks makes one of the same kind here.
+  if (lock.IsThere() && !lock.IsStandIn())
+  {
+    _onAnswer({.outcome = PCode::Outcome::Rejected, .detail = DetailOf(PCode::Detail::BadValue), .body = {}});
+    return;
+  }
   const auto keys = DrawMachineKeys(port);
-  auto bytes = keys
-                 ? Encoding::WriteMachineKeys(*keys)
+  const auto newLock = keys ? KeyLock::MakeStandIn(port, *keys) : std::nullopt;
+  auto bytes = newLock
+                 ? newLock->Write(*keys)
                  : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
   if (!bytes)
   {

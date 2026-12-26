@@ -39,6 +39,9 @@ namespace Neuron::BrokerCore
 /// device can use up its room.
 inline constexpr std::size_t CERTIFICATES_PER_DEVICE_MAX = 64;
 
+/// How many events a removed or suspended device is told of at most. One is enough to say it.
+inline constexpr std::size_t NEWS_EVENTS_MAX = 4;
+
 class KeyLog
 {
 public:
@@ -125,6 +128,12 @@ public:
   [[nodiscard]] std::vector<Crypto::Hash256> Members() const noexcept;
   /// Yours, and neither removed nor suspended as far as is known here, nor withheld.
   [[nodiscard]] bool IsAccepted(const Crypto::Hash256& _device) const noexcept;
+  /// What a device that is removed or suspended is told (ADR-144), by name and in ascending order: the removals of it
+  /// that are in force, or for a device that is only suspended the suspensions of it that count, NEWS_EVENTS_MAX at
+  /// most. Nothing for any other device, and nothing for one that is only left out until a first sync.
+  [[nodiscard]] std::vector<Crypto::Hash256> NewsOf(const Crypto::Hash256& _device) const noexcept;
+  /// The devices there is such news of, in ascending order.
+  [[nodiscard]] std::vector<Crypto::Hash256> DevicesWithNews() const noexcept;
   /// Devices that this one was told are suspended before it held the suspensions (ADR-125): a machine that joined by a
   /// code, until its first sync. None of them is accepted, whatever the events say. An empty list ends it.
   /// `_teller` is the device that said so, and whose log holds the suspensions.

@@ -9,15 +9,21 @@
 #include "BrokerCore/SessionProofs.h"
 #include "BrokerCore/TakenMessages.h"
 #include "CppUnitTest.h"
+#include "Encoding/DeviceLock.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/PeerMessages.h"
+#include "Encoding/StandingCertificate.h"
+#include "Encoding/OwnerRequest.h"
+#include "Encoding/LockDesk.h"
+#include "Tests/BrokerCoreTests/UnderLock.h"
 #include "Tests/BrokerCoreTests/Books.h"
 #include "Tests/BrokerCoreTests/Household.h"
 #include "Tests/BrokerCoreTests/HouseholdIdentity.h"
 #include "Tests/BrokerCoreTests/Machine.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -119,6 +125,88 @@ struct Scene
 TEST_CLASS(LiftTests)
 {
 public:
+  TEST_METHOD(ANewWorkingKeyIsKeptUnderTheLockTheOldOneWasUnder)
+  {
+    // The lock record is written again when the working key is made anew, under the same record key and with the same
+    // ways in (ADR-144). Nothing of the new key is in the store in the clear.
+    Scene scene({CENTER, LAPTOP});
+    StoreStandIn& store = scene.machine.At(1).store;
+    PutUnderLock(store);
+    const Bytes keptBefore = store.brokerValues.at(Encoding::KEPT_DEVICE_KEYS);
+    scene.Start();
+    scene.Suspend();
+    static_cast<void>(scene.Lift());
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(1).exitStatus.has_value(); }),
+                   L"the lift did not reach the suspended device");
+    Assert::AreEqual(BrokerCore::EXIT_RENEWED, Held(scene.machine.At(1).exitStatus));
+
+    const Bytes keptAfter = store.brokerValues.at(Encoding::KEPT_DEVICE_KEYS);
+    Assert::IsTrue(Encoding::IsDeviceLockRecord(keptAfter) && keptAfter != keptBefore, L"the new key is not under the lock");
+    const auto before = Encoding::ReadDeviceLockRecord(keptBefore);
+    const auto after = Encoding::ReadDeviceLockRecord(keptAfter);
+    Assert::IsTrue(before.has_value() && after.has_value());
+    Assert::IsTrue(after->locks == before->locks && after->machine == before->machine && after->device == before->device);
+    Assert::IsFalse(after->certificate == before->certificate);
+    const auto keysBefore = Encoding::ReadKeptDeviceKeys(keptBefore);
+    const auto keysAfter = Encoding::ReadKeptDeviceKeys(keptAfter);
+    Assert::IsTrue(keysBefore.has_value() && keysAfter.has_value());
+    Assert::IsFalse(Held(keysAfter).workingKeys == Held(keysBefore).workingKeys);
+    Assert::IsTrue(Held(keysAfter).deviceKeys == Held(keysBefore).deviceKeys);
+    Assert::IsTrue(std::ranges::search(keptAfter, Held(keysAfter).workingKeys.front().Bytes().first(16)).empty(),
+                   L"the new working key stands in the store in the clear");
+
+    // Started again, it serves under the new key.
+    scene.machine.At(1).isRestartAsked = true;
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.ReadyCount() == 3; }), L"it did not start under its new key");
+  }
+
+  // A device that a person unlocked keeps a standing key, and a renewal ends the working key that signed it. The next
+  // standing key is kept with the renewal, so the device receives when it starts again locked (ADR-144, review 26).
+  TEST_METHOD(ARenewalKeepsAStandingKeyUnderTheNewWorkingKey)
+  {
+    Scene scene({CENTER, LAPTOP});
+    StoreStandIn& store = scene.machine.At(1).store;
+    PutUnderLock(store, LockSecretOfTheTests());
+    const auto unlock = [&scene]
+    {
+      const auto answer = scene.machine.Ask(
+        1, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Lock,
+                                                             .body = *Encoding::WriteLockRequest(Encoding::AskUnlock{
+                                                               .kind = Encoding::DeviceLockKind::StandIn, .typed = TypedOfTheTests()})})});
+      Assert::IsTrue(Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer)->outcome == PCode::Outcome::Done);
+    };
+    scene.machine.Start();
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("this machine is locked"); }));
+    unlock();
+    Assert::IsTrue(scene.machine.RunUntil([&store] { return store.brokerValues.contains(Encoding::KEPT_STANDING_KEYS); }));
+    const Bytes standingBefore = store.brokerValues.at(Encoding::KEPT_STANDING_KEYS);
+
+    // Suspended, it locks, and is unlocked again. Then the lift reaches it.
+    scene.Suspend();
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(1).exitStatus == BrokerCore::EXIT_LOCKED; }),
+                   L"a device that a person unlocked did not lock when it heard of its suspension");
+    scene.machine.At(1).isRestartAsked = true;
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.SaidCount("this machine is locked") == 2; }));
+    unlock();
+    static_cast<void>(scene.Lift());
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(1).exitStatus.has_value(); }, 5 * Machine::MINUTE),
+                   L"the lift did not reach the suspended device");
+    Assert::AreEqual(BrokerCore::EXIT_RENEWED, Held(scene.machine.At(1).exitStatus));
+
+    // The standing key it keeps now names the new certificate, which is the last the store was handed.
+    const auto standing = Encoding::ReadStandingKeys(store.brokerValues.at(Encoding::KEPT_STANDING_KEYS));
+    Assert::IsTrue(standing.has_value() && store.brokerValues.at(Encoding::KEPT_STANDING_KEYS) != standingBefore);
+    const auto certificate = Encoding::ReadStandingCertificate(standing->certificate);
+    Assert::IsTrue(certificate.has_value());
+    Assert::IsTrue(certificate->signer.certificate == Encoding::NameOf(store.credentials.back()),
+                   L"the standing key rests on the working key that was replaced");
+    // So it starts again as a locked device that receives.
+    scene.machine.At(1).isRestartAsked = true;
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("It receives from your other devices"); }),
+                   L"after a renewal the locked device receives nothing");
+    Assert::IsFalse(store.isBroken || scene.machine.around.isBroken);
+  }
+
   TEST_METHOD(ALiftReachesASuspendedDeviceThatNobodyTouches)
   {
     Scene scene({CENTER, LAPTOP});
@@ -213,7 +301,8 @@ public:
     scene.Suspend();
     scene.Wait(2 * Machine::MINUTE);
     Assert::IsTrue(thief.arrived.empty(), L"a suspended device was dialled");
-    Assert::IsFalse(scene.machine.ReachAsStranger(0));
+    // What it gets when it comes is the news and nothing else (Tests/BrokerCoreTests/NewsTests.cpp). Not a lift.
+    Assert::IsFalse(scene.machine.ReachAsStranger(0, PeerName{.kind = PeerKind::Lifted, .name = scene.house.devices[CENTER].name}));
 
     // Lifted and removed in one go: the center hears both before it turns to anyone.
     const Hash256 laptop = scene.house.devices[LAPTOP].name;
@@ -230,7 +319,6 @@ public:
     scene.machine.At(0).store.events.push_back(removal);
     scene.Wait(2 * Machine::MINUTE);
     Assert::IsTrue(thief.arrived.empty(), L"a removed device was dialled");
-    Assert::IsFalse(scene.machine.ReachAsStranger(0));
     Assert::IsFalse(scene.machine.ReachAsStranger(0, PeerName{.kind = PeerKind::Lifted, .name = scene.house.devices[CENTER].name}));
   }
 
@@ -286,14 +374,26 @@ public:
                                                  Encoding::PairingCommit{}, Encoding::PairingOpen{},        Encoding::PairingFetch{},
                                                  Encoding::PeerKeyEvents{}, Encoding::PeerBackup{},         Encoding::PeerAddresses{},
                                                  Encoding::PeerLocks{},     Encoding::IntroductionCommit{}, Encoding::IntroductionOpen{},
-                                                 Encoding::OutsideDo{},     Encoding::OutsideFind{}};
+                                                 Encoding::OutsideDo{},     Encoding::OutsideFind{},        Encoding::PeerSuspension{}};
     Assert::AreEqual(std::variant_size_v<Encoding::PeerRequest>, all.size());
     for (const Encoding::PeerRequest& request : all)
     {
       Assert::IsFalse(IsTaken(Standing::Device, PeerKind::Lifted, request));
       Assert::IsFalse(IsTaken(Standing::Joining, PeerKind::Lifted, request));
+      // Nor from a device that is suspended or removed, which is told and asked nothing (ADR-144).
+      Assert::IsFalse(IsTaken(Standing::Device, PeerKind::Told, request));
+      Assert::IsFalse(IsTaken(Standing::Joining, PeerKind::Told, request));
+      Assert::IsFalse(IsTaken(Standing::Node, PeerKind::Told, request));
     }
     Assert::IsTrue(IsTaken(Standing::Device, PeerKind::Device, Encoding::PeerKeyEvents{}));
+    // A suspension of itself is what a device takes from a device of yours, and from nobody else.
+    Assert::IsTrue(IsTaken(Standing::Device, PeerKind::Device, Encoding::PeerSuspension{}));
+    for (const PeerKind kind :
+         {PeerKind::Machine, PeerKind::Pairing, PeerKind::Reader, PeerKind::Lifted, PeerKind::Introduced, PeerKind::Locked, PeerKind::Told})
+    {
+      Assert::IsFalse(IsTaken(Standing::Device, kind, Encoding::PeerSuspension{}));
+    }
+    Assert::IsFalse(IsTaken(Standing::Joining, PeerKind::Device, Encoding::PeerSuspension{}));
     Assert::IsFalse(IsTaken(Standing::Device, PeerKind::Machine, Encoding::PeerKeyEvents{}));
     Assert::IsFalse(IsTaken(Standing::Device, PeerKind::Pairing, Encoding::PeerKeyEvents{}));
     Assert::IsFalse(IsTaken(Standing::Joining, PeerKind::Device, Encoding::PeerKeyEvents{}));

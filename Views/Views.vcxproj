@@ -153,6 +153,7 @@
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
     <ClCompile Include="ListMaker.cpp" />
+    <ClCompile Include="LockPage.cpp" />
     <ClCompile Include="MachinePage.cpp" />
     <ClCompile Include="NameWords.cpp" />
     <ClCompile Include="PlacementParts.cpp" />
@@ -169,6 +170,7 @@
     <ClInclude Include="PageParts.h" />
     <ClInclude Include="QuestionView.h" />
     <ClInclude Include="ShownWorkspace.h" />
+    <ClInclude Include="TypedSecret.h" />
     <ClInclude Include="ShownPackage.h" />
     <ClInclude Include="SigningText.h" />
     <ClInclude Include="WorkspaceView.h" />

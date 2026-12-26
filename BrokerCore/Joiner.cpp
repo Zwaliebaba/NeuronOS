@@ -58,12 +58,12 @@ constexpr std::uint64_t LAST_WAIT_NANOSECONDS = 30 * SECOND;
 
 } // namespace
 
-Joiner::Joiner(Platform::Port& _port, Neighbor& _store, PeerSessions& _sessions, const TrustedClock& _clock,
-               const MachineSigner& _signer) noexcept
+Joiner::Joiner(Platform::Port& _port, Neighbor& _store, PeerSessions& _sessions, const TrustedClock& _clock, const MachineSigner& _signer,
+               const KeyLock& _lock) noexcept
   : m_port(_port),
     m_sessions(_sessions),
     m_signer(_signer),
-    m_adopting(_port, _store, _clock, _signer)
+    m_adopting(_port, _store, _clock, _signer, _lock)
 {
 }
 

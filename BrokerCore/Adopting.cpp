@@ -31,11 +31,13 @@ constexpr std::uint32_t ED25519 = static_cast<std::uint32_t>(Crypto::SignatureAl
 
 } // namespace
 
-Adopting::Adopting(Platform::Port& _port, Neighbor& _store, const TrustedClock& _clock, const MachineSigner& _signer) noexcept
+Adopting::Adopting(Platform::Port& _port, Neighbor& _store, const TrustedClock& _clock, const MachineSigner& _signer,
+                   const KeyLock& _lock) noexcept
   : m_port(_port),
     m_store(_store),
     m_clock(_clock),
-    m_signer(_signer)
+    m_signer(_signer),
+    m_lock(_lock)
 {
 }
 
@@ -151,7 +153,7 @@ void Adopting::ReadKeys() noexcept
                  const auto* read = answer && answer->results ? std::get_if<Encoding::KeptValueRead>(&*answer->results) : nullptr;
                  const auto keys =
                    read != nullptr && read->bytes
-                     ? Encoding::ReadMachineKeys(*read->bytes)
+                     ? m_lock.ReadMachineKeys(*read->bytes)
                      : std::expected<Encoding::MachineKeys, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
                  if (!keys)
                  {
@@ -205,7 +207,8 @@ void Adopting::Finish(const Encoding::MachineKeys& _keys) noexcept
                                   .signatures = {}};
   ownKeys.certificate = Encoding::NameOf(credential);
   credential.signatures = m_signer.SignWorkingKeyCertificate(ownKeys.certificate);
-  auto keys = Encoding::WriteDeviceKeys(ownKeys);
+  // Under the lock the machine's keys were under: the same secrets, and the working key beside them (ADR-144).
+  auto keys = m_lock.Write(ownKeys);
   auto credentials =
     credential.item.empty() || credential.signatures.empty()
       ? std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated))

@@ -115,8 +115,10 @@ Encoding::BrokerToStoreAnswer StoreSync::Serve(const Encoding::ServeSync& _reque
   if (const auto* stated = std::get_if<Sync::CompareChains>(&*request))
   {
     // A device this store has no key event of yet is answered, since the broker let it through, but nothing is kept
-    // of what it states.
-    if (const auto found = m_peers.find(_request.device); found != m_peers.end())
+    // of what it states. The same goes for a device that is locked (ADR-144): behind its session there may be a thief,
+    // who would state that it holds everything, and a cache device would then drop what is nowhere else (ADR-117).
+    // What it stated before, when it was believed, stays as it was.
+    if (const auto found = m_peers.find(_request.device); found != m_peers.end() && _request.isBelieved)
     {
       TakeStatement(found->second, *stated, shared, _nowNanoseconds);
     }
@@ -815,6 +817,11 @@ void StoreSync::TakeAnswer(Peer& _peer, std::span<const std::uint8_t> _record, s
     EndRound(_peer, RoundEnd::Refused, _nowNanoseconds); // what the other store sent is not an answer
     return;
   }
+  if (!carried->isBelieved && !_peer.cursorsBelieved)
+  {
+    _peer.cursorsBelieved = _peer.cursors;
+    _peer.round->NoteNotBelieved();
+  }
   _peer.round->TakePeerAnswer(std::move(*message));
   TakeChangedObjects(_peer);
 }
@@ -837,6 +844,18 @@ void StoreSync::EndRound(Peer& _peer, RoundEnd _end, std::uint64_t _nowNanosecon
   const bool hasMadeProgress = _peer.round->HasMadeProgress();
   const bool wasAsked = _peer.isRoundAsked;
   _peer.round.reset();
+  if (_peer.cursorsBelieved)
+  {
+    // The items a locked peer gave are kept, each on its own proof. Its lists are read anew from where the device
+    // itself was read to. Where the log gained a weighty event meanwhile, that still starts them over.
+    const bool isStartedOver = _peer.cursors.startOverCount != _peer.cursorsBelieved->startOverCount;
+    _peer.cursors = std::move(*_peer.cursorsBelieved);
+    _peer.cursorsBelieved.reset();
+    if (isStartedOver)
+    {
+      _peer.cursors.StartKeyEventsOver();
+    }
+  }
   _peer.ask.reset();
   _peer.call.reset(); // its answer, if one comes, is for nobody
   _peer.asked.clear();

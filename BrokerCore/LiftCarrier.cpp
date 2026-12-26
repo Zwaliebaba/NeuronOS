@@ -254,6 +254,10 @@ void LiftCarrier::Receive(Encoding::PeerKeyEvents&& _sent, OnDone&& _onDone) noe
 void LiftCarrier::SubmitNext(const std::shared_ptr<std::deque<Encoding::SignedRecord>>& _events,
                              const std::shared_ptr<OnDone>& _onDone) noexcept
 {
+  if (m_parts.hasEnded)
+  {
+    _events->clear(); // nothing more is judged by a log that is no longer the device's
+  }
   if (_events->empty())
   {
     (*_onDone)();

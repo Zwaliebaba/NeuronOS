@@ -14,6 +14,7 @@
 #include "Encoding/Change.h"
 #include "Encoding/Chunk.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/DeviceLock.h"
 #include "Encoding/EpochKey.h"
 #include "Encoding/EpochRecord.h"
 #include "Encoding/HostingDecision.h"
@@ -348,7 +349,9 @@ public:
         else if (kept != nullptr && kept->service == Encoding::KeepingService::Broker)
         {
           Assert::IsTrue(kept->name == Encoding::KEPT_DEVICE_KEYS && kept->value.has_value());
-          const auto keys = Encoding::ReadDeviceKeys(kept->value.value_or(Bytes{}));
+          // Under a lock, and no secret in the clear (ADR-144). The lock is a stand-in's, which this opens as a broker does.
+          Assert::IsTrue(Encoding::IsDeviceLockRecord(kept->value.value_or(Bytes{})), L"a device's keys lie open in the fixture");
+          const auto keys = Encoding::ReadKeptDeviceKeys(kept->value.value_or(Bytes{}));
           Assert::IsTrue(keys.has_value() && keys->sealing == Encoding::KeySealing::Open);
           Assert::IsTrue(keys->identity == state.names.identity && keys->device == device && keys->certificate == certificate);
           Assert::IsTrue(Makes(keys->deviceKeys, signing.at(device)));
@@ -429,7 +432,7 @@ public:
           if (const auto* kept = std::get_if<Encoding::KeptValueEntry>(&entry);
               kept != nullptr && kept->service == Encoding::KeepingService::Broker && kept->name == Encoding::KEPT_DEVICE_KEYS)
           {
-            const auto keys = Encoding::ReadDeviceKeys(kept->value.value_or(Bytes{}));
+            const auto keys = Encoding::ReadKeptDeviceKeys(kept->value.value_or(Bytes{}));
             Assert::IsTrue(keys.has_value() && keys->unwrappingKeys.size() == 1);
             own.emplace(keys->unwrappingKeys[0].Bytes().first<Crypto::XWING_SEED_BYTES>());
           }

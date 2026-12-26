@@ -40,8 +40,12 @@ PeerSessions::PeerSessions(Platform::Port& _port, Neighbor& _gate, const Session
     m_randomness(_port),
     m_proofs(_port, _self),
     m_endpoint(_self.Name(), m_proofs, m_randomness),
+    m_isLocked(_self.standing != nullptr),
     m_onRequest(std::move(_onRequest))
 {
+  // While a device is here as itself, nobody is here as the same device locked (ADR-144).
+  m_proofs.SetDeviceThere([this](const Crypto::Hash256& _device)
+                          { return m_endpoint.HasConnection({.kind = Session::PeerKind::Device, .name = _device}); });
   m_book.SetHint(_peerAddress);
 }
 
@@ -123,6 +127,12 @@ void PeerSessions::NoteDevice(const Session::PeerName& _peer, bool _isThere) noe
   }
   const bool wasDialled = m_dialling.contains(_peer.name);
   const auto address = m_endpoint.AddressOf(_peer);
+  if (_isThere)
+  {
+    // It has proved its working key. A session that the same device has as a locked one ends: whoever holds a copy
+    // of its standing key does not sync on beside it (ADR-144).
+    EndLocked(_peer.name);
+  }
   if (_isThere && address)
   {
     m_dialling.erase(_peer.name);
@@ -138,6 +148,20 @@ void PeerSessions::NoteDevice(const Session::PeerName& _peer, bool _isThere) noe
   {
     m_dialling.erase(_peer.name);
     m_book.NoteFailed(_peer.name, m_port.MonotonicNanoseconds());
+  }
+}
+
+void PeerSessions::EndLocked(const Crypto::Hash256& _device) noexcept
+{
+  const Session::PeerName locked{.kind = Session::PeerKind::Locked, .name = _device};
+  if (m_endpoint.HasConnection(locked))
+  {
+    // A listed peer's connections end when it is taken from the list, and it is put back at once: it may come again
+    // when the device is locked again, and is refused while the device is there (BrokerCore/SessionProofs.h).
+    m_endedLocked = _device;
+    TellEndpoint();
+    m_endedLocked.reset();
+    TellEndpoint();
   }
 }
 
@@ -189,7 +213,7 @@ void PeerSessions::TellEndpoint() noexcept
   const std::vector<Crypto::Hash256> machines = m_proofs.Machines();
   const std::vector<Crypto::Hash256> outside = m_proofs.OutsideMachines();
   std::vector<Session::PeerName> peers;
-  peers.reserve(m_devices.size() + machines.size() + outside.size() + m_lifted.size() + 2);
+  peers.reserve(2 * m_devices.size() + machines.size() + outside.size() + m_lifted.size() + m_awaitingNews.size() + 2);
   for (const Crypto::Hash256& device : m_devices)
   {
     peers.push_back({.kind = Session::PeerKind::Device, .name = device});
@@ -205,6 +229,24 @@ void PeerSessions::TellEndpoint() noexcept
   for (const Crypto::Hash256& device : m_lifted)
   {
     peers.push_back({.kind = Session::PeerKind::Lifted, .name = device});
+  }
+  for (const Crypto::Hash256& device : m_awaitingNews)
+  {
+    if (m_endedNews != device)
+    {
+      peers.push_back({.kind = Session::PeerKind::Told, .name = device});
+    }
+  }
+  if (m_proofs.TakesLocked())
+  {
+    // Each of your devices may come locked (ADR-144). Whether one is a peer as that is the proofs' to say, each time.
+    for (const Crypto::Hash256& device : m_devices)
+    {
+      if (m_endedLocked != device)
+      {
+        peers.push_back({.kind = Session::PeerKind::Locked, .name = device});
+      }
+    }
   }
   if (m_approver)
   {
@@ -236,6 +278,11 @@ bool PeerSessions::Ask(const Crypto::Hash256& _device, std::vector<std::uint8_t>
   {
     return false;
   }
+  if (IsLockedThere(_device))
+  {
+    // It is there, and locked: it has no working key to answer a device's session with, so none is tried (ADR-144).
+    return false;
+  }
   const bool wasDialled = m_dialling.contains(_device);
   const auto address = AddressFor(_device);
   const bool isAsked = address && Ask({.kind = Session::PeerKind::Device, .name = _device}, *address, std::move(_request),
@@ -262,6 +309,41 @@ bool PeerSessions::Reach(const Crypto::Hash256& _device, std::uint64_t _deadline
     m_dialling.erase(_device); // the session had no room for it, so no try is under way
   }
   return isAsked;
+}
+
+bool PeerSessions::IsLockedThere(const Crypto::Hash256& _device) const noexcept
+{
+  return m_endpoint.HasConnection({.kind = Session::PeerKind::Locked, .name = _device}) &&
+         !m_endpoint.HasConnection({.kind = Session::PeerKind::Device, .name = _device});
+}
+
+void PeerSessions::LookFor(const Crypto::Hash256& _device) noexcept
+{
+  const Session::PeerName peer{.kind = Session::PeerKind::Device, .name = _device};
+  if (m_isQuiet || m_endpoint.HasConnection(peer) || m_dialling.contains(_device))
+  {
+    return;
+  }
+  const std::uint64_t now = m_port.MonotonicNanoseconds();
+  const auto address = m_book.Dial(_device, now);
+  if (!address)
+  {
+    return;
+  }
+  m_dialling[_device] = *address;
+  if (!Reach(peer, *address, now + Session::REACH_NANOSECONDS, [](bool) {}))
+  {
+    m_dialling.erase(_device); // the session had no room for it, so no try is under way
+  }
+}
+
+bool PeerSessions::AskLocked(const Crypto::Hash256& _device, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
+                             OnEnded&& _onEnded) noexcept
+{
+  const Session::PeerName peer{.kind = Session::PeerKind::Locked, .name = _device};
+  const auto address = m_endpoint.AddressOf(peer);
+  return !m_isQuiet && address && IsLockedThere(_device) &&
+         Ask(peer, *address, std::move(_request), _deadlineNanoseconds, std::move(_onEnded));
 }
 
 bool PeerSessions::IsAway(const Crypto::Hash256& _device) const noexcept
@@ -352,6 +434,41 @@ void PeerSessions::DismissReader(const Crypto::Hash256& _machine) noexcept
 bool PeerSessions::IsReaderConnected(const Crypto::Hash256& _machine) const noexcept
 {
   return m_endpoint.HasConnection({.kind = Session::PeerKind::Reader, .name = _machine});
+}
+
+void PeerSessions::SetAwaitingNews(std::span<const Crypto::Hash256> _devices) noexcept
+{
+  if (!std::ranges::equal(m_awaitingNews, _devices))
+  {
+    m_awaitingNews.assign(_devices.begin(), _devices.end());
+    TellEndpoint();
+  }
+}
+
+bool PeerSessions::IsThereForNews(const Crypto::Hash256& _device) const noexcept
+{
+  return m_endpoint.HasConnection({.kind = Session::PeerKind::Told, .name = _device});
+}
+
+bool PeerSessions::TellNews(const Crypto::Hash256& _device, std::vector<std::uint8_t>&& _request, std::uint64_t _deadlineNanoseconds,
+                            OnEnded&& _onEnded) noexcept
+{
+  // Over the session the device made, and to no address this end holds of it: nobody dials such a device.
+  const Session::PeerName peer{.kind = Session::PeerKind::Told, .name = _device};
+  const auto address = m_endpoint.AddressOf(peer);
+  return address && m_endpoint.HasConnection(peer) && Ask(peer, *address, std::move(_request), _deadlineNanoseconds, std::move(_onEnded));
+}
+
+void PeerSessions::EndNews(const Crypto::Hash256& _device) noexcept
+{
+  if (IsThereForNews(_device))
+  {
+    // As a locked device's session is ended: off the list, and on it again at once.
+    m_endedNews = _device;
+    TellEndpoint();
+    m_endedNews.reset();
+    TellEndpoint();
+  }
 }
 
 void PeerSessions::SetLifted(std::span<const Crypto::Hash256> _devices) noexcept
@@ -496,7 +613,8 @@ void PeerSessions::TellAddresses() noexcept
 {
   const std::uint64_t now = m_port.MonotonicNanoseconds();
   m_nextTellNanoseconds = UINT64_MAX;
-  if (m_isQuiet)
+  // A locked device is believed nothing, where the others are least of all, and it is sent the round of sync alone.
+  if (m_isQuiet || m_isLocked)
   {
     return;
   }
@@ -562,6 +680,11 @@ void PeerSessions::Tell(Session::SessionEvent&& _event) noexcept
   const auto note = [this](const Session::PeerName& _device, bool _isThere)
   {
     NoteDevice(_device, _isThere);
+    if (_isThere && _device.kind == Session::PeerKind::Locked)
+    {
+      // Here locked, it is not here as a device, whatever was heard of it before: nobody plans work on it (ADR-144).
+      m_there.erase({.kind = Session::PeerKind::Device, .name = _device.name});
+    }
     if (_isThere)
     {
       m_there.insert(_device);
@@ -602,6 +725,14 @@ void PeerSessions::Tell(Session::SessionEvent&& _event) noexcept
         std::ranges::find(m_devices, another->shown.name) != m_devices.end())
     {
       m_book.NoteSeen(another->shown.name, another->address);
+    }
+    else if (another->asked.kind == Session::PeerKind::Device && another->shown.kind == Session::PeerKind::Locked &&
+             another->asked.name == another->shown.name && m_dialling.erase(another->asked.name) != 0)
+    {
+      // The device that was looked for answered there, locked (ADR-144). It is not away and it is nobody else, so the
+      // try does not count as a failure. Nor is the address noted as where the device is: whoever has its standing
+      // key answers like that from anywhere, and so the next try goes to the next address that is known of it.
+      m_book.NoteLocked(another->asked.name);
     }
   }
 }

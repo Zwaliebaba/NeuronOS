@@ -387,14 +387,16 @@ public:
   {
     SyncWorld world(21, 2);
     world.StartAll();
-    const auto garbage = world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{
-                                        .device = world.NodeAt(1).device, .message = Bytes(40, 0xa5), .scope = Encoding::EveryObject{}}});
+    const auto garbage =
+      world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{
+                     .device = world.NodeAt(1).device, .message = Bytes(40, 0xa5), .scope = Encoding::EveryObject{}, .isBelieved = true}});
     Assert::IsTrue(garbage.has_value() && std::get<Encoding::BrokerToStoreAnswer>(*garbage).outcome != PCode::Outcome::Done);
     // A later version of sync is told that this one does not know it.
     Bytes later = Written(Sync::WriteSyncRequest(Sync::ListRecords{.list = Sync::RecordList::KeyEvents, .start = 0, .before = {}}));
     later[0] = 2;
-    const auto unknown = world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{
-                                        .device = world.NodeAt(1).device, .message = later, .scope = Encoding::EveryObject{}}});
+    const auto unknown =
+      world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{
+                     .device = world.NodeAt(1).device, .message = later, .scope = Encoding::EveryObject{}, .isBelieved = true}});
     Assert::IsTrue(unknown.has_value() && std::get<Encoding::BrokerToStoreAnswer>(*unknown).outcome == PCode::Outcome::UnsupportedVersion);
     Assert::IsFalse(world.NodeAt(0).storeExitStatus.has_value());
   }
@@ -461,6 +463,91 @@ public:
     world.Cut(0, 1, false);
     world.RunFor(2 * MINUTE);
     Assert::IsTrue(world.MissingAt(0, object, 1) == std::uint64_t{0});
+  }
+
+  TEST_METHOD(WhatALockedDeviceStatesItHoldsIsNotKept)
+  {
+    // A locked device proved a key that whoever has the machine has too (ADR-144). It is sent what it lacks and gives
+    // what it holds, and that it says it holds something counts for nothing: otherwise a thief states that the stolen
+    // machine holds everything, and a cache device drops what is nowhere else (ADR-117).
+    SyncWorld world(37, 2);
+    world.NodeAt(1).isLocked = true;
+    world.StartAll();
+    const Hash256 object = world.MustCreate(0);
+    Assert::IsTrue(world.Write(0, object));
+    Assert::IsTrue(world.RunUntilSame(3 * MINUTE), L"a locked device was not sent what it lacks");
+    world.RunFor(2 * MINUTE);
+    Assert::IsTrue(world.MissingAt(0, object, 1) == std::uint64_t{2}, L"a locked device was believed to hold what it says");
+    // It gives what it holds all the same: what it wrote before it was locked arrives, and proves itself.
+    Assert::IsTrue(world.Write(1, object));
+    Assert::IsTrue(world.RunUntilSame(3 * MINUTE), L"nothing was taken from a locked device");
+    // The device it states to is believed by it as ever.
+    Assert::IsTrue(world.MissingAt(1, object, 0) == std::uint64_t{0});
+    // Unlocked, it proves a working key again, and its next statement counts.
+    world.NodeAt(1).isLocked = false;
+    world.RunFor(3 * MINUTE);
+    Assert::IsTrue(world.MissingAt(0, object, 1) == std::uint64_t{0});
+  }
+
+  // How far a list was read, and what of it was set aside, is remembered from one round to the next. What a locked
+  // device answered must not stand there when the device itself comes: the round with it would pass over a withdrawal
+  // and still say that the log was read to its end (ADR-144).
+  static void RequireNotHidden(std::uint64_t _seed, std::function<Bytes(const Bytes&, Bytes)> (*_lie)(const Hash256&, const Hash256&))
+  {
+    SyncWorld world(_seed, 2);
+    world.Cut(0, 1);
+    world.StartAll();
+    const Encoding::Credential hidden = SomeCertificate(0x41);
+    const Encoding::Credential known = SomeCertificate(0x42);
+    for (const Encoding::Credential& credential : {hidden, known})
+    {
+      SyncWorld::Require(1, world.Ask(1, Encoding::BrokerToStore{Encoding::CommitEntries{
+                                           {Encoding::CommitCredentials{Written(Encoding::WriteCredentials({.items = {credential}}))}}}}));
+    }
+    // Whoever has a copy of its standing key answers as the device, locked.
+    world.NodeAt(1).isLocked = true;
+    world.NodeAt(0).rewriteAnswer = _lie(Encoding::NameOf(hidden), Encoding::NameOf(known));
+    world.Cut(0, 1, false);
+    world.RunFor(3 * MINUTE);
+    Assert::IsTrue(world.Index(0)->HoldsRecord(Encoding::NameOf(known)), L"no round went over the locked session");
+    Assert::IsFalse(world.Index(0)->HoldsRecord(Encoding::NameOf(hidden)));
+    // Then the device itself comes, and keeps the rules.
+    world.NodeAt(1).isLocked = false;
+    world.NodeAt(0).rewriteAnswer = nullptr;
+    const std::uint64_t readBefore = world.NodeAt(0).logsReadCount;
+    world.RunFor(10 * MINUTE);
+    Assert::IsTrue(world.NodeAt(0).logsReadCount > readBefore, L"no round with the device itself read its log to the end");
+    Assert::IsTrue(world.Index(0)->HoldsRecord(Encoding::NameOf(hidden)),
+                   L"the device's log counts as read to its end, without the record a locked session hid");
+  }
+
+  TEST_METHOD(ReviewARecordALockedDeviceLeftOutOfItsListIsReadFromTheDeviceItself)
+  {
+    RequireNotHidden(61,
+                     [](const Hash256& _hidden, const Hash256& _known)
+                     {
+                       return Rewriting<Sync::RecordsListed>([_hidden, _known](Sync::RecordsListed& _listed)
+                                                             { std::ranges::replace(_listed.names, _hidden, _known); });
+                     });
+  }
+
+  TEST_METHOD(ReviewARecordALockedDeviceGaveWithABrokenSignatureIsReadFromTheDeviceItself)
+  {
+    RequireNotHidden(62,
+                     [](const Hash256& _hidden, const Hash256&)
+                     {
+                       return Rewriting<Sync::RecordsFetched>(
+                         [_hidden](Sync::RecordsFetched& _fetched)
+                         {
+                           for (Sync::FetchedRecord& record : _fetched.records)
+                           {
+                             if (record.signatures == SignaturesOver(_hidden))
+                             {
+                               record.signatures = ForgedSignaturesOver(_hidden);
+                             }
+                           }
+                         });
+                     });
   }
 
   // While a store waits for a record it asked another device for, the same record can come another way: a device hands
@@ -594,7 +681,8 @@ public:
     std::erase_if(stated.chains, [&world](const Sync::ChainStatement& _chain) { return _chain.device == world.NodeAt(0).device; });
     const auto served = world.Ask(0, Encoding::BrokerToStore{Encoding::ServeSync{.device = world.NodeAt(1).device,
                                                                                  .message = Written(Sync::WriteSyncRequest(stated)),
-                                                                                 .scope = Encoding::EveryObject{}}});
+                                                                                 .scope = Encoding::EveryObject{},
+                                                                                 .isBelieved = true}});
     Assert::IsTrue(SyncWorld::ResultsOf<Encoding::SyncServed>(served) != nullptr);
     Assert::IsTrue(world.MissingAt(0, object, 1) == std::uint64_t{2}, L"what a device no longer states was still counted as held");
   }

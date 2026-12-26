@@ -16,9 +16,11 @@
     <ClCompile Include="HeirTests.cpp" />
     <ClCompile Include="IntroductionTests.cpp" />
     <ClCompile Include="JoinTests.cpp" />
+    <ClCompile Include="KeyLockTests.cpp" />
     <ClCompile Include="KnownMachineTests.cpp" />
     <ClCompile Include="LifecycleTests.cpp" />
     <ClCompile Include="LiftTests.cpp" />
+    <ClCompile Include="NewsTests.cpp" />
     <ClCompile Include="SwitchTests.cpp" />
     <ClCompile Include="KeyLogTests.cpp" />
     <ClCompile Include="BackupLocksTests.cpp" />
@@ -37,6 +39,7 @@
     <ClCompile Include="SecurityKeyDeskTests.cpp" />
     <ClCompile Include="SecurityKeyQuestionTests.cpp" />
     <ClCompile Include="ServiceTests.cpp" />
+    <ClCompile Include="LockedStartTests.cpp" />
     <ClCompile Include="SessionProofsTests.cpp" />
     <ClCompile Include="SyncScopeTests.cpp" />
     <ClCompile Include="TaskDecisionsTests.cpp" />
@@ -54,6 +57,9 @@
     <ClInclude Include="Office.h" />
     <ClInclude Include="Abroad.h" />
     <ClInclude Include="StoreStandIn.h" />
+    <ClInclude Include="UnderLock.h" />
+    <ClInclude Include="UnderSecurityKeyLock.h" />
+    <ClInclude Include="ServiceScene.h" />
     <ClInclude Include="Team.h" />
     <ClInclude Include="pch.h" />
   </ItemGroup>

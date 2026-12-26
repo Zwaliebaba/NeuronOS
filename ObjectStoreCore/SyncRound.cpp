@@ -98,7 +98,7 @@ std::optional<RoundAsk> SyncRound::Next() noexcept
     case Phase::ReadScope:
       // Asked anew in every round and after its credentials: a hosting decision may have come, or ended.
       m_phase = Phase::AwaitScope;
-      return Encoding::ReadSyncScope{.device = m_peer, .hasReadLog = m_hasReadLog};
+      return Encoding::ReadSyncScope{.device = m_peer, .hasReadLog = m_hasReadLog && m_isBelieved};
     case Phase::Compare:
       if (m_compareCount == ROUND_COMPARES_MAX)
       {
@@ -242,6 +242,11 @@ bool SyncRound::HasPeerBroken() const noexcept
 bool SyncRound::HasMadeProgress() const noexcept
 {
   return m_hasMadeProgress;
+}
+
+void SyncRound::NoteNotBelieved() noexcept
+{
+  m_isBelieved = false;
 }
 
 bool SyncRound::IsStoreFull() const noexcept

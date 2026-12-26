@@ -99,24 +99,30 @@ std::expected<void, Refusal> CheckEgress(const LocalIdentity& _identity, const C
 std::vector<Encoding::RecordVerdict> TakeCredentials(ServingParts& _parts, const Encoding::Credentials& _credentials) noexcept
 {
   CredentialBook::Taken taken = _parts.identity.credentials.Take(_credentials);
-  if (!taken.added.items.empty())
-  {
-    _parts.view.Bump();
-    _parts.committer.Commit(
-      [added = std::move(taken.added)](const Encoding::ChainPlace&) -> std::optional<CommitPlan>
-      {
-        auto record = Encoding::WriteCredentials(added);
-        if (!record)
-        {
-          return std::nullopt;
-        }
-        CommitPlan plan;
-        plan.entries.emplace_back(Encoding::CommitCredentials{std::move(*record)});
-        return plan;
-      },
-      [](CommitEnd&&) {});
-  }
+  KeepCredentials(_parts, std::move(taken.added));
   return taken.verdicts;
+}
+
+void KeepCredentials(ServingParts& _parts, Encoding::Credentials&& _added) noexcept
+{
+  if (_added.items.empty())
+  {
+    return;
+  }
+  _parts.view.Bump();
+  _parts.committer.Commit(
+    [added = std::move(_added)](const Encoding::ChainPlace&) -> std::optional<CommitPlan>
+    {
+      auto record = Encoding::WriteCredentials(added);
+      if (!record)
+      {
+        return std::nullopt;
+      }
+      CommitPlan plan;
+      plan.entries.emplace_back(Encoding::CommitCredentials{std::move(*record)});
+      return plan;
+    },
+    [](CommitEnd&&) {});
 }
 
 void StateHeirs(ServingParts& _parts) noexcept
@@ -145,6 +151,10 @@ void StateHeirs(ServingParts& _parts) noexcept
 
 void OnKeyLogChanged(ServingParts& _parts) noexcept
 {
+  if (_parts.hasEnded)
+  {
+    return; // another log is read from the store by now, and what follows from this one is nobody's to state
+  }
   LocalIdentity& identity = _parts.identity;
   identity.clock.TakeLowering(identity.log.Judged());
   _parts.sessions.KeepAddressesOf(identity.log.Members());

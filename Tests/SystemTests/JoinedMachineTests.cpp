@@ -18,6 +18,7 @@
 #include "Encoding/BackupDesk.h"
 #include "Encoding/DeviceAddresses.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/DeviceLock.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
@@ -277,8 +278,7 @@ struct Joining
   [[nodiscard]] std::optional<Encoding::DeviceKeys> DeviceAt(At _at) const
   {
     const auto kept = homes.KeptAt(_at, Encoding::KEPT_DEVICE_KEYS);
-    const auto keys = kept ? Encoding::ReadDeviceKeys(*kept) : std::unexpected(Encoding::EncodingFault{});
-    return keys ? std::optional(*keys) : std::nullopt;
+    return kept ? Encoding::ReadKeptDeviceKeys(*kept) : std::nullopt;
   }
   [[nodiscard]] bool HoldsEvent(At _at, const Hash256& _event) const
   {

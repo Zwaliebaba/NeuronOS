@@ -49,8 +49,9 @@ public:
   using Build = std::function<std::optional<CommitPlan>(const Encoding::ChainPlace&)>;
   using OnCommitted = std::function<void(CommitEnd&&)>;
 
-  /// The chain book holds this device's chain already. What is passed outlives the committer.
-  Committer(Neighbor& _store, const Signer& _signer, ChainBook& _chains) noexcept;
+  /// The chain book holds this device's chain already. What is passed outlives the committer. Without a signer, which
+  /// is a locked device (ADR-144), a commit whose plan has an item for the chain is refused, and every other is made.
+  Committer(Neighbor& _store, const Crypto::Hash256& _device, const Signer* _signer, ChainBook& _chains) noexcept;
 
   void Commit(Build&& _build, OnCommitted&& _onCommitted) noexcept;
 
@@ -64,6 +65,10 @@ public:
   /// Something the broker acts on already could not be made durable. It ends as it does when a commit is lost, and
   /// starts again with what the store holds.
   void GiveUp() noexcept;
+  /// Whatever it served is over while the broker goes on (ADR-144: the lock of a locked device was opened). What
+  /// waits is not made, and neither is what is asked from now on: each is told that it needs checking. The commit
+  /// that is under way is told what the store says of it.
+  void End() noexcept;
 
 private:
   struct Waiting
@@ -75,12 +80,14 @@ private:
   void Settle(CallResult&& _result, const std::optional<Encoding::ItemLink>& _link, const OnCommitted& _onCommitted) noexcept;
 
   Neighbor& m_store;
-  const Signer& m_signer;
+  Crypto::Hash256 m_device{};
+  const Signer* m_signer; // none at a locked device, which commits nothing that takes a place on its chain
   ChainBook& m_chains;
   Encoding::ItemLink m_end;
   std::deque<Waiting> m_waiting;
   bool m_isUnderWay = false;
   bool m_isLost = false;
+  bool m_hasEnded = false;
 };
 
 } // namespace Neuron::BrokerCore

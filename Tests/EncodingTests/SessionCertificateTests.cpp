@@ -3,6 +3,7 @@
 // What shows in a session who is at an end, against the bytes of a second writer, and each rule broken once.
 #include "pch.h"
 #include "Encoding/SessionCertificate.h"
+#include "Encoding/StandingCertificate.h"
 #include "Tests/EncodingTests/SampleValues.h"
 #include "Tests/EncodingTests/Samples.h"
 
@@ -103,6 +104,62 @@ public:
     refused(EncodingFault::NameMissing, [](auto& _certificate) { _certificate.sessionKey = {}; });
     refused(EncodingFault::TimeOutOfRange,
             [](auto& _certificate) { _certificate.expiresAtNanoseconds = _certificate.issuedAtNanoseconds - 1; });
+  }
+
+  TEST_METHOD(TheBytesOfALockedDevicesCertificatesAndItsProof)
+  {
+    const Encoding::StandingCertificate standing{.signer = Signer(),
+                                                 .standingKeys = Pair(),
+                                                 .issuedAtNanoseconds = START_NANOSECONDS,
+                                                 .expiresAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS};
+    RequireSample(SAMPLE_STANDING_CERTIFICATE, SAMPLE_STANDING_CERTIFICATE_HASH, Crypto::HashKind::StandingCertificate, standing,
+                  Encoding::WriteStandingCertificate, Encoding::ReadStandingCertificate);
+    Encoding::LockedSessionCertificate session{.device = Name(0x11),
+                                               .standingCertificate = Name(0x13),
+                                               .sessionKey = {},
+                                               .issuedAtNanoseconds = START_NANOSECONDS,
+                                               .expiresAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS};
+    session.sessionKey.fill(0xA7);
+    RequireSample(SAMPLE_LOCKED_SESSION_CERTIFICATE, SAMPLE_LOCKED_SESSION_CERTIFICATE_HASH, Crypto::HashKind::LockedSessionCertificate,
+                  session, Encoding::WriteLockedSessionCertificate, Encoding::ReadLockedSessionCertificate);
+
+    const auto proof = Encoding::ReadLockedSessionProof(BytesOf(SAMPLE_LOCKED_PROOF));
+    Assert::IsTrue(proof.has_value());
+    Assert::IsTrue(proof->machineKeys == Pair() && proof->workingKeyCertificate == BytesOf(SAMPLE_CERTIFICATE));
+    Assert::IsTrue(proof->standingCertificate == BytesOf(SAMPLE_STANDING_CERTIFICATE));
+    Assert::IsTrue(proof->sessionCertificate == BytesOf(SAMPLE_LOCKED_SESSION_CERTIFICATE));
+    RequireSample(SAMPLE_LOCKED_PROOF, *proof, Encoding::WriteLockedSessionProof, Encoding::ReadLockedSessionProof);
+
+    // The two proofs are told apart by how they begin, and neither reads as the other.
+    Assert::IsTrue(Encoding::IsLockedSessionProof(BytesOf(SAMPLE_LOCKED_PROOF)));
+    Assert::IsFalse(Encoding::IsLockedSessionProof(BytesOf(SAMPLE_SESSION_PROOF)));
+    Assert::IsFalse(Encoding::IsLockedSessionProof(BytesOf(SAMPLE_MACHINE_PROOF)));
+    Assert::IsFalse(Encoding::IsLockedSessionProof(Bytes{2}));
+    Assert::IsFalse(Encoding::ReadSessionProof(BytesOf(SAMPLE_LOCKED_PROOF)).has_value());
+    Assert::IsFalse(Encoding::ReadLockedSessionProof(BytesOf(SAMPLE_SESSION_PROOF)).has_value());
+    // A locked session's certificate has the layout of a device's: three names and a lifetime. What keeps a signature
+    // over the one from being one over the other is the kind of the hash, as everywhere (ADR-003).
+    Assert::IsTrue(Crypto::HashOf(Crypto::HashKind::SessionCertificate, BytesOf(SAMPLE_LOCKED_SESSION_CERTIFICATE)) !=
+                   Crypto::HashOf(Crypto::HashKind::LockedSessionCertificate, BytesOf(SAMPLE_LOCKED_SESSION_CERTIFICATE)));
+
+    // Every link of a locked device's proof is there.
+    for (auto part : {&Encoding::LockedSessionProof::workingKeyCertificate, &Encoding::LockedSessionProof::workingKeySignatures,
+                      &Encoding::LockedSessionProof::standingCertificate, &Encoding::LockedSessionProof::standingSignatures,
+                      &Encoding::LockedSessionProof::sessionCertificate, &Encoding::LockedSessionProof::sessionSignatures})
+    {
+      Encoding::LockedSessionProof without = *proof;
+      (without.*part).clear();
+      Assert::IsFalse(Encoding::WriteLockedSessionProof(without).has_value());
+    }
+    Encoding::LockedSessionCertificate nameless = session;
+    nameless.standingCertificate = {};
+    RequireFault(EncodingFault::NameMissing, Encoding::WriteLockedSessionCertificate(nameless));
+    nameless = session;
+    nameless.device = {};
+    RequireFault(EncodingFault::NameMissing, Encoding::WriteLockedSessionCertificate(nameless));
+    Encoding::StandingCertificate backwards = standing;
+    backwards.expiresAtNanoseconds = backwards.issuedAtNanoseconds;
+    RequireFault(EncodingFault::TimeOutOfRange, Encoding::WriteStandingCertificate(backwards));
   }
 
   TEST_METHOD(AnIntroductionHasBothIdsAndAProofThatFits)

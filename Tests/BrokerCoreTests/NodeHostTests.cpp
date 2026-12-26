@@ -345,11 +345,12 @@ public:
   {
     using BrokerCore::IsTaken;
     using BrokerCore::Standing;
-    const std::vector<Encoding::PeerRequest> others{
-      Encoding::PeerCall{}, Encoding::PeerSync{}, Encoding::PeerKeyAsk{}, Encoding::PairingCommit{}, Encoding::PairingOpen{},
-      Encoding::PairingFetch{}, Encoding::PeerKeyEvents{}, Encoding::PeerAddresses{}, Encoding::PeerLocks{},
-      // Without an introduction open, which is how IsTaken is asked here.
-      Encoding::IntroductionCommit{}, Encoding::IntroductionOpen{}, Encoding::OutsideDo{}, Encoding::OutsideFind{}};
+    const std::vector<Encoding::PeerRequest> others{Encoding::PeerCall{}, Encoding::PeerSync{}, Encoding::PeerKeyAsk{},
+                                                    Encoding::PairingCommit{}, Encoding::PairingOpen{}, Encoding::PairingFetch{},
+                                                    Encoding::PeerKeyEvents{}, Encoding::PeerAddresses{}, Encoding::PeerLocks{},
+                                                    // Without an introduction open, which is how IsTaken is asked here.
+                                                    Encoding::IntroductionCommit{}, Encoding::IntroductionOpen{}, Encoding::OutsideDo{},
+                                                    Encoding::OutsideFind{}, Encoding::PeerSuspension{}};
     Assert::AreEqual(std::variant_size_v<Encoding::PeerRequest>, others.size() + 1, L"a new message is on no list until it is put on one");
     const auto kinds = {PeerKind::Device, PeerKind::Machine,    PeerKind::Pairing, PeerKind::Reader,
                         PeerKind::Lifted, PeerKind::Introduced, PeerKind::Outside};

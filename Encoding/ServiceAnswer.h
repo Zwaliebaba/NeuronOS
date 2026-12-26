@@ -64,6 +64,9 @@ enum class ServiceDetail : std::uint32_t
   ResultDiffers = 83,         // the component was run again here on what the result is said to rest on, and gave another (ADR-092)
   RegionNotAllowed = 84,      // the task is limited to regions, and this is none of them (ADR-093)
   NodeIsOutside = 85,         // it is on the list of machines that are not yours, and becomes no storage node while it is (ADR-093)
+  DeviceLocked = 86,          // this device is locked: its broker has no key, and serves the desk that unlocks it alone (ADR-144)
+  WrongLockSecret = 87,       // no lock of that kind on this device opens for that secret (ADR-144)
+  NoMoreTries = 88,           // what counts the guesses takes no more for now (ADR-144)
   NotHere = 192,              // the answerer holds nothing by that name
   ChunkMissing = 193,         // a manifest names a chunk that is not stored
   ManifestMissing = 194,      // a change names a manifest that neither came with it nor is stored

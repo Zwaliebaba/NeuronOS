@@ -92,7 +92,7 @@ private:
   {
     Service(Platform::Port& _port, const Neighbors& _neighbors, std::unique_ptr<BrokerCore::LocalIdentity>&& _identity)
       : identity(std::move(_identity)),
-        committer(*_neighbors[2], *identity->signer, identity->chains),
+        committer(*_neighbors[2], identity->Self(), identity->signer.get(), identity->chains),
         checks(*_neighbors[2], identity->creations, identity->orders),
         sessions(_port, *_neighbors[1], BrokerCore::SessionSelf{.identity = identity.get(), .machine = nullptr, .clock = &identity->clock},
                  {}, [](Session::RequestArrived&&) {}),

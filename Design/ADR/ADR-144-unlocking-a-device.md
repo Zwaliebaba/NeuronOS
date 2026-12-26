@@ -3,8 +3,8 @@
 **Status:** design only, second version. The owner asked for it on 2026-12-24 and chose what a locked device may still
 do (D20 in the build plan): it receives and stores what is encrypted, and reads nothing and runs nothing. Everything
 else here is a proposal of this ADR. An attack review did not pass the first version and passed this one as a design
-([What the review changed](#what-the-review-changed)). **Nothing is built, nothing was run on
-a TPM, and the code needs a review of its own.** Package P61 builds it.
+([What the review changed](#what-the-review-changed)). **Nothing was run on a TPM, and the code needs a review of
+its own.** Package P61 builds it, and how far it has come is in [What is built](#what-is-built).
 
 ## Context
 
@@ -90,8 +90,9 @@ the chip keys.
 
 ### What the secret opens
 
-The device's secrets are kept as one sealed record, the **lock record**, in place of the open one
-(`Encoding/DeviceKeys.h`, sealing *Locked*, 2). Sealed in it are:
+The device's secrets are kept as one sealed record, the **lock record**, in place of the open one. It is a record of
+its own (`Encoding/DeviceLock.h`), which begins with version 3 where the open records begin with 2 and 1, so that
+neither is ever read as the other. Sealed in it are:
 
 - the secrets of the working key, and of every key or half of a key that the device holds in software: today all of
   them, after P36 the ML-KEM half beside the unwrapping key and what the hedging and keeping keys are derived from
@@ -304,9 +305,15 @@ A lock does not seal the store. Whoever has the disk of a locked device, and any
 the store keeps unsealed: your key-event log, each device's signing chain with the kind of every item
 ([ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md)), manifests with sizes and times, epoch records with the
 names of their readers, tokens, hosting decisions and approvals, where your devices are
-([ADR-140](ADR-140-where-your-devices-are.md)), and the names of started programs (ADR-073). **This list is read from
-the ADRs and not from the code.** P61 begins by making it from a store, with a test that fails when something new
-appears in the clear. Sealing more of it under a key from the lock record is possible and is a later decision.
+([ADR-140](ADR-140-where-your-devices-are.md)), and the names of started programs (ADR-073). **The list is kept by a
+test** (`Tests/SystemTests/SealedStoreTests.cpp`, `AStoreKeepsNothingThatTheListOfWhatItShowsDoesNotName`): it reads
+both stores of the demonstrator as the disk has them, and fails when a store keeps a kind of item, an entry or a kept
+value that the test's list does not name with what it shows. Of the broker's own values the disk also shows the time
+floor, the machines it knows and serves, the backup's book, and for each lock of the recovery key its root key and
+salt. Of a machine's keys the disk shows the lock record: which machine it is, the identity, the device and the
+certificate, and the kind and salt of each lock. The same test opens the lock records of the two fixture devices,
+whose lock is a stand-in's, and searches everything both stores wrote for each secret key: none is there.
+Sealing more of it under a key from the lock record is possible and is a later decision.
 
 ## What it rests on, and has not been tried
 
@@ -396,18 +403,226 @@ Microsoft's documentation, read on 2026-12-24. Nine and a half years is half a m
 - On the owner's machine: the six points above, then kinds 1 and 3 on its chip, and kind 2 once there are security
   keys.
 
+## What is built
+
+On the branch of P61, not on main, built with g++ on Linux alone and not yet reviewed:
+
+- **The lock record and its locks** (`Encoding/DeviceLock.h`), as [What the secret opens](#what-the-secret-opens)
+  has them, with a fuzz target and tests of what it refuses. A lock holds a *detail* of up to 512 bytes, which its
+  kind writes and which is bound into the lock: the point of a lock of kind 1, the credential of one of kind 2.
+  **The whole list of locks is part of what the record's seal covers** (the code review's finding 17): a record whose
+  locks were changed, added to or taken from does not open. Otherwise whoever writes to a locked device's disk
+  appends a lock of kind 4 that opens for nobody, and the device counts as a test's once its owner unlocks it. **A
+  record has locks of kind 4 alone or none of them** (finding 18): a record key that ever stood under a stand-in's
+  lock is known to whoever kept a copy, so a real lock is never added to such a record and its device gets new keys.
+- **The broker keeps keys under it** (`BrokerCore/KeyLock.h`). Keys that a broker draws, at a machine's first start
+  and when it is asked for new ones, are written as a lock record and never open. The record is written again under
+  the same record key and the same locks when the machine becomes a device and when its working key is made anew. A
+  broker that has a lock reads no open record.
+- **In this stage the one lock that is made is a stand-in's, under a secret that everybody knows, and the broker
+  opens it by itself at its start.** So no secret key is in a store's file in the clear, and nothing is protected from
+  whoever has the machine. Nobody is asked for a PIN yet, and no device that the product makes starts locked.
+- **A broker whose lock does not open by itself starts locked** (`BrokerCore/Broker.h`). It reads nothing past the
+  lock and draws no key in its place. It takes no session, since what the gate brings is dropped unread, and it
+  answers whatever its store or its runtime asks with detail 86, unread. The one thing it serves is desk 8
+  (`Encoding/LockDesk.h`): how the lock stands with the kinds of its ways in, and unlocking by a way in of a named
+  kind with what a person typed for it, six to 64 bytes, or nothing. What comes of that is tried against the locks of
+  that kind alone. For a stand-in's lock the secret is derived from what was typed
+  (`Encoding::StandInLockSecretOf`), so that a test and the fixture tool can make a device that starts locked. For the
+  kinds 1 and 3 nothing is tried yet and the answer is detail 87, until the process for the chip is there to ask.
+  A lock of kind 2 is opened by a security key, as is said further down. A secret that opens none is
+  answered with detail 87 and changes nothing. One that opens lets the broker read on from where it stopped, and it
+  then starts as it does today, as a device or as a machine that is no device yet. An unlocked or lockless broker
+  answers a secret with how its lock stands and tries it against nothing. Unlocked is the broker's memory alone:
+  after any new start it is locked again. Only a test and the fixture tool (`--center-pin`) make such a lock so far, of kind 4. Still to come: the broker
+  counts no wrong tries (the chip does, for the PIN), and detail 88 is given out by nothing.
+  **Before a lock of kind 1 to 3 is made, the desk's request for it carries a PIN or nothing** (finding 19): by
+  [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md) neither the runtime nor the screen sees what a chip or
+  a security key answered, and a wrong try reaches the chip from this desk alone. A machine whose keys are under a
+  lock of another kind than 4 is not given new keys, because the only lock this stage makes is a stand-in's.
+- **The other end takes a locked device for what it is** (`BrokerCore/SessionProofs.h`,
+  `Encoding/StandingCertificate.h`). A proof of its own, told from a device's by its version, has one link more: the
+  machine's keys sign for the working key, the working key for a standing key for 30 days at most, the standing key
+  for the session key, each under a hash kind of its own (62 and 63). A device takes it only from a device its log
+  accepts under a working key that counts, never from itself, and names the peer `Locked` (`PeerKind` 8), which
+  has bounds of its own and may ask the round of sync alone. A standing key that is the device's working key or one of
+  its machine's keys is refused (finding 20), or the proof would say nothing a device's proof does not.
+- **An unlocked device syncs with a locked one, and believes nothing it states** (`BrokerCore/PeerSessions.h`,
+  `BrokerCore/StoreQuestions.h`). A broker lists each of its devices as a `Locked` peer beside the device itself. A
+  locked peer's round of sync is handed to the store, any other request ends its connection. The store's round is
+  carried to a device over its locked session where it has no other. With every question of a round the broker
+  tells the store whether the peer is believed (`ServeSync.isBelieved`), and the store keeps no statement of what a
+  peer holds from one that is not: nothing is dropped or left unsent because a locked device said it has it. A
+  round that was carried to a locked device, or that ends while the device is here locked, makes nothing fresh and
+  ends no told list of what is withheld, whatever the store read. Where a locked device's session came from is not
+  kept as the device's address, and a dial to a device that a locked one answers is neither a failure of that
+  address nor a sighting. **Nobody is here as a device and as the same device locked**: a locked proof is refused
+  while the device has a session as itself, and the locked session ends when the device comes as itself. Each of
+  these has a test.
+- **What a locked device answered is not remembered either** (the review's findings 22 to 24). The broker tells the
+  store with each carried answer whether it came from the device itself (`SyncCarried.isBelieved`). A round with an
+  answer that did not never says that the log was read to its end, and when it ends, how far the device's lists were
+  read and what of them was set aside stand as they stood before that answer. Otherwise a thief leaves a withdrawal
+  out of a list, and the device itself is later read from behind it. While a round goes over a locked session, the
+  device itself is still looked for at the address book's pace, and a locked answer to a dial moves the next try to
+  the device's next address: a copy of a standing key keeps nobody from finding the device.
+- **A device that a person unlocked makes a standing key** (`BrokerCore/StandingKey.h`). After each unlocking at
+  desk 8 the broker draws a new key, has the working key sign its certificate, and has the store keep both in the
+  clear as kept value 15 (`Encoding::StandingKeys`), in the place of the one before. The certificate ends after 30
+  days, or with the working key's certificate where that is sooner (finding 21), and a key equal to the working key
+  or a machine key is never certified (finding 20). A device that is suspended, removed or not certified since a lift
+  makes none, and neither does one whose lock opens by itself, which is never locked. A test shows that another
+  device takes a session proved with what the store holds. While the device stays unlocked it makes the next one
+  when the last is half over, and one that could make none, because it was suspended or only reads a backup, tries
+  again every ten minutes (the review's points 26 and 27). When a lift makes the device draw a new working key, the
+  next standing key is kept in the same commit, signed by the new working key: the broker starts again after that,
+  locked, and the key it had rests on a working key that counts no more. Here the key is software's; in a chip it
+  comes with P36's port.
+- **A locked device that kept a standing key receives** (`BrokerCore/Broker.h`, `LockedService`). Its broker reads no
+  key. It reads the names beside the lock, the standing key, the time floor, the log, the credentials and the chains,
+  and judges them as an unlocked broker does. It takes the standing key only where the log bears it out: the
+  certificate is this device's, signed by a working key of it that the log holds and that counts since the last
+  lift, for 30 days at most and in force, no key the device has otherwise, and the secrets make the keys it names.
+  Whoever writes to the disk writes the names and the key alike, so nothing else ties them. Otherwise the broker is
+  as locked as one without a standing key. With it, the broker proves its sessions as a peer of the locked kind,
+  dials your devices when its store has a round for them, takes from them the round of sync alone, and tells its
+  store that they are believed. It answers its store the five questions that sync asks, each judged by the log, and
+  everything else, of the store and of the runtime, with detail 86 as before. It puts nothing on its chain: a commit
+  with an item for it is refused. It takes no locked peer itself, tells no addresses, and makes no working key anew.
+  When the lock is opened all of that ends, sessions included, and the identity is read from the store again with
+  its keys. A test runs two brokers through it, both ways, and one hands the broker forged standing keys.
+  When the lock is opened, the part that served while locked gets no turn any more and its standing secret is wiped,
+  and it stays in memory until the broker ends: the store may still answer what it asked (finding 28).
+- **A device that is here locked is nowhere to send work.** A call for it ends at once as unreachable with detail 86,
+  and so does a wait for it (`AwaitDevice`): nobody waits out a deadline to learn that somebody has to unlock it
+  first. While it is here locked it does not count as reachable, whatever was heard of it before, so placement
+  ranks it as a device that is away. **Not yet**: the workspace does not show such a device as locked, which needs a
+  field in what the broker says of your machines and comes with the lock page.
+- **An event that a root key signed can be handed in at a locked device**, where that device reads its log, which
+  is after it was unlocked once. Of the identity's desk it serves that one ask (`IdentityDesk::ServeLocked`), and
+  every other with detail 86: preparing an event says what the device has seen, a suspension is signed by it, and
+  the list of devices is for whoever unlocked it. The event is judged by the log and kept by the store, in a commit
+  that takes no place on the chain, before the answer goes. A broker that can't tell what became of such a commit
+  ends and starts again locked. A device that was never unlocked reads no log and takes nothing.
+  **Left as it is until after main** (finding 25, with the review's agreement): a device that locks does not tell the
+  other end that its session as a device is over. The session layer ends a connection without a word, so the other
+  end refuses the locked proof until that connection has been idle for five minutes. Nobody gains by those minutes.
+- **A device that is suspended or removed is told when it comes** (`BrokerCore/NewsCarrier.h`). To a device that
+  holds the event, such a device is a peer of a kind of its own, `Told`, when it dials in under its working key or,
+  locked, under its standing key, and only then: nobody dials it. Whatever it asks is neither read nor answered. It
+  is sent the removal with what that rests on, as key events, or the suspensions that count, each with the
+  certificate of the working key that signed it (`PeerSuspension`), after the key events they rest on. Then the
+  session is ended. A device that comes again within a minute is told nothing, then within two, and so on up to an
+  hour. A device that only reads a backup tells nobody. The room for such sessions is their own: eight connections,
+  one for each device.
+- **A device that is told locks once** (`BrokerCore/OwnNews.h`). A removal is a key event and is kept as one, locked
+  or not: what a device tells is taken one event after the other, as if it were handed in at the desk, and each is
+  kept by the store before the next is judged and before the answer goes. A
+  suspension is shown to the log the broker holds in memory, which checks it as it checks every suspension, and only
+  if it names this device. The certificate that comes with it goes through the book of credentials and is kept by
+  the store. The suspension itself is not: it is an item of its signer's chain and reaches a
+  store with that chain, which nobody sends a suspended device. **What the log holds and the store does not is that
+  one record and nothing else** (findings 29 and 30): the log says "taken" for a name it holds whatever signature
+  comes with it later, so anything else held in memory alone would let a device that was taken over have the store
+  keep what the next start refuses, and that device would never start again. A suspension that the store was given
+  with a signature that is no good is given up at the next start, and is about this device alone.
+  So a broker that starts again knows of its
+  suspension only once it was told again. A device that a person unlocked then writes the names of the events into
+  kept value 16 (`Encoding::NewsLockedFor`, 64 names, the oldest makes way), and when that is durable its broker ends
+  with status 4, which starts it again locked. Where the list can't be read or kept it locks all the same. News
+  whose name is in the list locks nothing, so the device can be unlocked and stays so. A device whose lock opens by
+  itself has nothing to lock with. It takes nothing of a suspension it is told and goes on as a device that has not
+  heard: what it signs is held by the cut either way, and one that knew and could not lock would only stop working.
+  In this stage that is every device the product makes. A locked device that is told says so and
+  stays locked. Tests run each of these with two brokers. **Not yet**: the lock page does not say that the device was
+  suspended or removed, or offer to destroy the keys of a removed one. A device that a switch to new root
+  keys leaves out is left out here on purpose: the others don't tell it, and when it learns of the switch it says so
+  and does not lock. That is looked at again with bringing devices back (ADR-148).
+- **A device that a person unlocked locks again, by stopping** (`BrokerCore/Broker.h`, `LauncherCore/Launcher.cpp`).
+  Not yet reviewed by the owner or for security. The runtime tells the broker how the seat stands
+  (`RuntimeToBroker` `TellSeat`): *taken* when somebody typed, pressed or moved the pointer, at most once a minute,
+  and *left* when the person presses *Lock it* on the card of the device. The broker holds the keys, so it keeps the
+  time: it ends when it is told that the seat was left, and when nobody told it for a quarter of an hour that the
+  seat is taken, so a runtime or a screen that hangs keeps no device open. It ends with status 103
+  (`Encoding::STATUS_DEVICE_LOCKS`), as it does when it locks for news of a suspension, and the launcher ends
+  everything that runs and starts all of it again, which starts locked. Where a lock opens by itself, or there is
+  none, the broker never locks and says so in its answer, and the card offers nothing. Decided while building:
+  - **The gate and the store are started again too**, unlike *Locking is stopping* above has it. The launcher starts
+    every service again when one of them ends (ADR-057), because the others hold the ends of its channels. Neither
+    holds a key, so nothing is lost by it.
+  - **The quarter of an hour is fixed.** Setting it shorter is not built.
+  - **The time is looked at before any call is taken, and at least every five seconds** (finding 37). The clock goes
+    on while a machine sleeps and Windows's wait does not, so the first thing the broker hears after waking may be of
+    whoever woke the machine. A device whose time is over locks whatever it hears, and it learns within five seconds
+    of waking that the time is over. Holding sleep back is still the real answer, and is the port's.
+  - **Whatever a person does counts as being there** (finding 38): what an app's view takes and what a question takes
+    as much as what the workspace takes. A key that is held down does not (finding 40).
+  - **No new standing key is made at the moment of locking.** The one in the store was renewed at half its life, so
+    it is good for up to 15 days more, and for less where the working key's certificate ends sooner: the device then
+    syncs less long while it is locked (finding 41).
+  - **The platform's word that the seat was left** (its own lock screen, sleep, another user) **is not built**, and
+    neither is holding sleep back. Both are the port's, with P36.
+- **The lock page** (`Views/LockPage.cpp`, `RuntimeServiceCore/LockSeat.h`). Not yet reviewed by the owner or for
+  security. When the broker answers what the runtime asks first with detail 86, the runtime shows the lock page and
+  nothing else: no task, no device, no name. The page says which ways in the lock has, that a stand-in's lock is a
+  test's and protects nothing, and, where no root security key opens the lock, that a forgotten PIN is the end of
+  this device. What is typed is kept in a buffer of its own that wipes itself (`Views/TypedSecret.h`), never in a
+  text field or a string. The picture and what a screen reader is told have a mark for each letter and no letter.
+  A wrong try is said to be one (87), and so is a chip that takes no more (88). The card of the device you sit at
+  says at all times that its lock is a test's.
+  **What is typed is not wiped everywhere.** It is wiped in the view, in the wish, in the request as the runtime
+  writes it and in the broker. It is not wiped in the input the screen's process sends, in the runtime's book of
+  calls that wait to be sent, or in the buffers of the channels (ADR-072, what it does not do). All of these end
+  with their processes when the device locks. **That is acceptable for a stand-in's lock alone** (finding 39): before
+  a lock of kind 1 to 3 is made, these three are wiped once the request has gone and kept out of dumps and the page
+  file, and a test searches the processes' memory for the PIN after unlocking.
+  **Not yet**: a way in of kind 1 or 3 has no button, and the page says that this version can't ask the chip. The page does not say how long ago the device synced, how long to wait after too many tries, that
+  the chip's keys are gone, or that the device was suspended or removed. The workspace of another device does not
+  show this one as locked.
+- **A lock of kind 2 is opened by a root security key** (`BrokerCore/Broker.h`, `Encoding/DeviceLock.h`). Not yet
+  reviewed by the owner or for security, and no real security key has been near it. Such a lock says in its detail
+  which root key's security key opens it and names that key's credential for unlocking, by its ID and its public
+  key (ADR-146). The detail is bound into the lock, so one that was changed opens nothing. Asked to unlock by this
+  kind, a locked broker asks the security key itself, through the process that P36 built: for a secret, under the
+  name for unlocking and no other, with the PIN, by the one credential the lock names. The salt it asks with is a
+  hash, of a kind of its own (`HashKind` 64), of the identity, the machine's name, the root key and the lock's salt,
+  so the secret is this device's and this lock's. Each lock of kind 2 is asked for by itself, in the record's order,
+  until one opens, because each has its own salt: with a lock for both root keys, the second key refuses the first
+  question and answers the second. An answer is checked against the public key in the lock before its secret is
+  tried, and whether the secret is right only the lock says. The request carries nothing that was typed, and what
+  comes with it all the same is wiped unread: the PIN is the security key's, and Windows asks for it in its own
+  window. The runtime waits 130 seconds for this one call, a little longer than the broker waits for the key, and
+  **the broker gives the question up when whoever asked waits no longer**, so that no lock opens for nobody and no
+  window of Windows's stays up without an asker. While a key is asked a second request is answered with how the
+  lock stands. The lock page has a button for it and says where to look while the key is asked.
+  **No device the product makes has such a lock.** A record has stand-in's locks alone or none, so a lock of kind 2
+  can't be added to a device of this stage, whose first lock is a stand-in's: tests put a device's keys under one
+  with a security key that everybody knows. **Not built: making such a lock at a device.** It follows the first lock
+  that is real, of kind 1 or 3, because how that one is made decides how a second way in is added to its record, and
+  until then nothing could reach it. **Not tried**: a whole device with the launcher and the screen, which waits for
+  the runtime's side of P36, and a real security key (H2). The page does not tell a key that refused from one that
+  nobody touched: both are answered with detail 87.
+- **A store whose keys lie open is left as it was found**: its broker has no lock and writes its keys back open. That
+  is the store of a unit test. The fixture tool writes lock records, with a stand-in's lock. This way in has to go
+  before a real identity is made.
+- **A stand-in for the recovery key's secret and the owner's inbox are taken where the device's keys lie open or its
+  own lock has a stand-in's way in** ([below](#what-p61-takes-from-the-lists)), which in this stage is every device.
+
 ## What P61 takes from the lists
 
-Package P61. Broker kept value 15 (the standing key and its certificates), `PeerKind` 8 (`Locked`), `HashKind` 62 to
-64 (the standing certificate, a locked session's certificate, what a security key is asked for a lock), `ServiceDetail`
-86 to 88, desk 8, `RuntimeToBroker` 13 (lock now). `DeviceKeys` becomes version 3.
+Package P61. Broker kept values 15 (the standing key and its certificates) and 16 (the news a device has locked
+for), `PeerKind` 8 (`Locked`) and 9 (`Told`), the peer request `PeerSuspension` with its answer, at the end of both
+lists, `HashKind` 62 to 64 (the standing certificate, a locked session's certificate, what a security key is asked for
+a lock), `ServiceDetail` 86 to 88, desk 8, `RuntimeToBroker` 13 (`TellSeat`: lock now, and that somebody is here). The launcher's status 103 says that a
+broker ended to lock. `DeviceKeys` becomes version 3.
 
 P36 keeps the port's rows: a key in the chip with an authorization, a lock key, the agreement, and asking a security
 key. P61 keeps the lock record, the states, the `Locked` peer and the lock page.
 
 **P61 also changes one sentence of ADR-136.** A stand-in lock of the recovery key may be made or opened only "where
 its own device keys lie open in the store". With the lock record nothing lies open, so the condition becomes: only
-where the device's own lock is of kind 4.
+where the device's own lock is of kind 4. The same holds for the owner's inbox (ADR-076). As built, a lock with any
+way in of kind 4 counts, since one such way in protects nothing.
 
 ## What the review changed
 

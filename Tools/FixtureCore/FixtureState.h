@@ -60,6 +60,9 @@ struct FixtureInput
   /// and the recovery key still come from `seed`: they stand for what a person carries. `edgeRecords` is then empty, and
   /// so are the names that are the edge's.
   std::optional<FixtureSeed> centerOnlySeed = std::nullopt;
+  /// The center starts locked, and opens when somebody types this at its lock page (ADR-144): six to 64 bytes. The lock
+  /// is a stand-in's all the same and protects nothing. Empty: its broker opens the lock by itself, as the edge's does.
+  std::string_view centerLockTyped = {};
 };
 
 /// The names everything in a fixture goes by.

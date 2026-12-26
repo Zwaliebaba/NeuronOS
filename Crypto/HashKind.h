@@ -74,7 +74,13 @@ enum class HashKind : std::uint32_t
   // What passes between a device and a machine that is not yours (ADR-092), and a task's limit to regions (ADR-093).
   OutsideQuestion = 59,
   OutsideStatement = 60,
-  TaskRegions = 61
+  TaskRegions = 61,
+  // How a locked device shows who it is (ADR-144). Nothing but a session accepts a signature over either.
+  StandingCertificate = 62,      // what a working key signs for a standing key
+  LockedSessionCertificate = 63, // what a standing key signs for a session key
+  // The salt a root security key is asked with for the secret that opens a device's lock (ADR-144). It is no hash that
+  // anything signs, and the security key gives its secret for the recovery key under another name and another salt.
+  DeviceLockSecretSalt = 64
 };
 
 /// The hash of `_bytes` as a thing of kind `_kind`: BLAKE2b with a 32-byte result (ADR-003) over the kind's four

@@ -154,6 +154,23 @@ public:
     return publicKey;
   }
 
+  /// Of a credential for another use, as a lock names it (ADR-146).
+  [[nodiscard]] std::array<std::uint8_t, Crypto::SECURITY_KEY_PUBLIC_KEY_BYTES> PublicKeyFor(Crypto::SecurityKeyPurpose _purpose) const
+  {
+    std::array<std::uint8_t, Crypto::SECURITY_KEY_PUBLIC_KEY_BYTES> publicKey{};
+    const auto after = std::ranges::copy(m_point, publicKey.begin()).out;
+    std::ranges::copy(Crypto::NameHashOf(_purpose), after);
+    return publicKey;
+  }
+
+  /// The secret that the credential of that ID gives for a salt.
+  [[nodiscard]] static SaidNumber SecretOf(std::span<const std::uint8_t> _id, std::span<const std::uint8_t> _salt)
+  {
+    SaidBytes material(_id.begin(), _id.end());
+    AppendTo(material, _salt);
+    return Sha256Of(material);
+  }
+
   /// The message that the asking process sends back.
   [[nodiscard]] SaidBytes Answer(std::span<const std::uint8_t> _ask)
   {
@@ -194,9 +211,7 @@ public:
     Sign(said, isSecret ? Crypto::SecretClientData(ask->purpose, ask->subject, ask->fresh) : Crypto::SigningClientData(ask->subject));
     if (isSecret)
     {
-      SaidBytes material = held->id;
-      AppendTo(material, ask->subject);
-      const auto secret = Sha256Of(material);
+      const auto secret = SecretOf(held->id, ask->subject);
       said.secret.assign(secret.begin(), secret.end());
     }
     return said.Message();

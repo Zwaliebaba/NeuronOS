@@ -41,6 +41,13 @@ void CallBook::AskBroker(const Encoding::RuntimeToBroker& _request, OnBrokerAnsw
       { onAnswer(AnswerIn(Encoding::ReadRuntimeToBrokerAnswer(_record))); });
 }
 
+void CallBook::AskBrokerFor(std::uint64_t _waitNanoseconds, const Encoding::RuntimeToBroker& _request, OnBrokerAnswer _onAnswer) noexcept
+{
+  Ask(
+    Neighbor::Broker, Encoding::WriteRuntimeToBroker(_request), [onAnswer = std::move(_onAnswer)](std::span<const std::uint8_t> _record)
+    { onAnswer(AnswerIn(Encoding::ReadRuntimeToBrokerAnswer(_record))); }, 0, _waitNanoseconds);
+}
+
 void CallBook::AskScreen(const Encoding::RuntimeToScreen& _request, OnScreenAnswer _onAnswer) noexcept
 {
   Ask(Neighbor::Screen, Encoding::WriteRuntimeToScreen(_request), [onAnswer = std::move(_onAnswer)](std::span<const std::uint8_t> _record)
@@ -78,7 +85,7 @@ void CallBook::DropInstance(std::uint64_t _instance) noexcept
 }
 
 void CallBook::Ask(Neighbor _to, std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault> _record, OnRecord _onRecord,
-                   std::uint64_t _instance) noexcept
+                   std::uint64_t _instance, std::uint64_t _waitNanoseconds) noexcept
 {
   const std::uint64_t tag = ++m_lastTag;
   m_waiting.emplace(tag, std::move(_onRecord));
@@ -87,11 +94,12 @@ void CallBook::Ask(Neighbor _to, std::expected<std::vector<std::uint8_t>, Encodi
     m_unsendable.push_back(tag); // answered in TakeOutputs, so that no caller hears of it before Ask returns
     return;
   }
-  m_outputs.emplace_back(OutgoingCall{.to = _to,
-                                      .instance = _instance,
-                                      .tag = tag,
-                                      .record = *std::move(_record),
-                                      .deadlineNanoseconds = m_now.monotonicNanoseconds + CALL_NANOSECONDS});
+  m_outputs.emplace_back(
+    OutgoingCall{.to = _to,
+                 .instance = _instance,
+                 .tag = tag,
+                 .record = *std::move(_record),
+                 .deadlineNanoseconds = m_now.monotonicNanoseconds + (_waitNanoseconds != 0 ? _waitNanoseconds : CALL_NANOSECONDS)});
 }
 
 void CallBook::Answer(Neighbor _to, std::uint64_t _call, std::vector<std::uint8_t> _record) noexcept

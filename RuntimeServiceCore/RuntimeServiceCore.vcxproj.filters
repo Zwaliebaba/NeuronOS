@@ -24,6 +24,7 @@
     <ClCompile Include="ContentSeal.cpp" />
     <ClCompile Include="LargeContent.cpp" />
     <ClCompile Include="DeviceAdding.cpp" />
+    <ClCompile Include="LockSeat.cpp" />
     <ClCompile Include="MachineDesk.cpp" />
     <ClCompile Include="ObjectReader.cpp" />
     <ClCompile Include="PlacementKnowledge.cpp" />
@@ -55,6 +56,7 @@
     <ClInclude Include="ContentSeal.h" />
     <ClInclude Include="LargeContent.h" />
     <ClInclude Include="DeviceAdding.h" />
+    <ClInclude Include="LockSeat.h" />
     <ClInclude Include="MachineDesk.h" />
     <ClInclude Include="ObjectReader.h" />
     <ClInclude Include="PlacementKnowledge.h" />

@@ -201,6 +201,24 @@ public:
     Assert::AreEqual<std::size_t>(1, installation.CountOf("Screen: started"));
   }
 
+  TEST_METHOD(ABrokerThatLocksTakesEverythingThatHeldAKeyWithIt)
+  {
+    // Locking is stopping (ADR-144): the broker ends with a status of its own, and the screen, the runtime and the
+    // instances end with it. A process that has ended holds no key. All of them start again, and say why.
+    SimulatedInstallation installation;
+    installation.LaunchAndSettleWithScreen();
+    const auto before = Services(installation);
+    const ProcessNumber instance = installation.The("Instance");
+    installation.Simulation().Crash(installation.The("Broker"), Encoding::STATUS_DEVICE_LOCKS);
+    Assert::IsTrue(installation.Simulation().RunUntil([&] { return installation.CountOf("Screen: started") == 2; }, 5 * SECOND));
+    installation.Simulation().RunFor(SECOND);
+    Assert::AreEqual(before.size(), ReplacedCount(before, Services(installation)));
+    Assert::IsFalse(instance == installation.The("Instance"), L"an instance outlived the lock");
+    installation.RequireLine("Launcher: This machine locks. Every service is started again, locked.");
+    Assert::AreEqual<std::size_t>(0, installation.CountOf("the identity broker ended with status"));
+    Assert::IsTrue(installation.Stop() == LauncherCore::EXIT_STOPPED);
+  }
+
   TEST_METHOD(AnyOtherServiceTakesEverythingWithIt)
   {
     for (const std::string_view program : {"ObjectStore", "Broker", "RuntimeService"})

@@ -175,9 +175,12 @@
     <ClCompile Include="Introducing.cpp" />
     <ClCompile Include="Joiner.cpp" />
     <ClCompile Include="Joining.cpp" />
+    <ClCompile Include="KeyLock.cpp" />
     <ClCompile Include="KeyLog.cpp" />
     <ClCompile Include="KeyRenewal.cpp" />
     <ClCompile Include="LiftCarrier.cpp" />
+    <ClCompile Include="NewsCarrier.cpp" />
+    <ClCompile Include="OwnNews.cpp" />
     <ClCompile Include="LogSyncs.cpp" />
     <ClCompile Include="MachineSigner.cpp" />
     <ClCompile Include="Neighbor.cpp" />
@@ -204,6 +207,7 @@
     <ClCompile Include="RuntimeQuestions.cpp" />
     <ClCompile Include="ServingParts.cpp" />
     <ClCompile Include="SessionProofs.cpp" />
+    <ClCompile Include="StandingKey.cpp" />
     <ClCompile Include="SignatureCheck.cpp" />
     <ClCompile Include="Signer.cpp" />
     <ClCompile Include="StoredKeyEvents.cpp" />
@@ -218,7 +222,10 @@
     <ClInclude Include="Introducing.h" />
     <ClInclude Include="Joiner.h" />
     <ClInclude Include="Joining.h" />
+    <ClInclude Include="KeyLock.h" />
     <ClInclude Include="LiftCarrier.h" />
+    <ClInclude Include="NewsCarrier.h" />
+    <ClInclude Include="OwnNews.h" />
     <ClInclude Include="MachineSigner.h" />
     <ClInclude Include="PairingDesk.h" />
     <ClInclude Include="Recovering.h" />
@@ -272,6 +279,7 @@
     <ClInclude Include="RuntimeQuestions.h" />
     <ClInclude Include="ServingParts.h" />
     <ClInclude Include="SessionProofs.h" />
+    <ClInclude Include="StandingKey.h" />
     <ClInclude Include="SignatureCheck.h" />
     <ClInclude Include="Signer.h" />
     <ClInclude Include="StoredKeyEvents.h" />

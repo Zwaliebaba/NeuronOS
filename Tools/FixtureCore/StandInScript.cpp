@@ -6,10 +6,13 @@
 #include "Crypto/SigningKey.h"
 #include "Encoding/BackupDesk.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/DeviceLock.h"
+#include "Encoding/Keys.h"
 #include "Encoding/StoreRecord.h"
 #include "Platform/Event.h"
 
 #include <algorithm>
+#include <expected>
 #include <functional>
 #include <string_view>
 #include <utility>
@@ -231,7 +234,18 @@ std::expected<void, FixtureFault> LeaveStandInScript(Platform::Port& _port, cons
     Encoding::MachineKeys keys;
     keys.signingKeys.emplace_back(ED25519, FixtureSecret(_script.seed, SigningPurpose(_script.role)));
     keys.unwrappingKeys.emplace_back(Crypto::WRAP_ALGORITHM_XWING, FixtureSecret(_script.seed, UnwrappingPurpose(_script.role)));
-    auto value = Encoding::WriteMachineKeys(keys);
+    // Under a lock, as a broker keeps the keys it draws itself (ADR-144), and the lock is a stand-in's.
+    Encoding::RecordKey recordKey;
+    std::ranges::copy(FixtureSecret(_script.seed, "stand-in lock record key"), recordKey.Fill().begin());
+    Encoding::KeyGroup group;
+    {
+      const Crypto::SigningKey signing(keys.signingKeys.front().Bytes().first<Crypto::ED25519_SEED_BYTES>());
+      const Crypto::PublicKeyView made = signing.PublicKey();
+      group.keys.push_back({.algorithm = ED25519, .bytes = {made.bytes.begin(), made.bytes.end()}});
+    }
+    const auto machine = Encoding::NameOf(group);
+    auto value = machine ? Encoding::WriteUnderStandIn(*machine, keys, recordKey, FixtureSecret(_script.seed, "stand-in lock salt"))
+                         : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(machine.error()));
     if (!value)
     {
       return std::unexpected(FixtureFault::NotEncoded);

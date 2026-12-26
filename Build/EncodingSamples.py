@@ -30,6 +30,7 @@ KIND_KEY_GROUP, KIND_CERTIFICATE, KIND_TOKEN, KIND_HOSTING, KIND_CALL, KIND_INTE
 KIND_CHUNK, KIND_EPOCH, KIND_KEY_GRANT, KIND_WRAP_CONTEXT, KIND_SESSION = 2, 6, 20, 21, 22
 KIND_APP_MANIFEST = 23
 KIND_MACHINE_SESSION = 42
+KIND_STANDING, KIND_LOCKED_SESSION = 62, 63
 KIND_BACKUP_PERMIT = 46
 KIND_AGENT_DELEGATION = 56
 KIND_APPROVAL, KIND_WITHDRAWAL = 28, 29
@@ -56,7 +57,10 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "ToldLocks", "SecurityKeyAsk", "SecurityKeyAnswer",
            "OutsideQuestion", "OutsideStatement", "RunTerms", "OutsideRequest", "OutsideResult", "TaskRegions",
            "AgentDelegation", "AuditBatch", "AuditMark",
-           "RootKeyRequest", "RootKeyResult", "RootKeyBook"]
+           "RootKeyRequest", "RootKeyResult", "RootKeyBook",
+           "DeviceLockRecord", "LockRequest", "LockResult",
+           "StandingCertificate", "LockedSessionCertificate", "LockedSessionProof", "StandingKeys", "NewsLockedFor",
+           "SecurityKeyLockDetail"]
 
 
 def u8(value):
@@ -366,6 +370,25 @@ def broker_records():
   chain = u8(1) + link_place(8, 0x61)
   return [
     ("KeysOfDevice", "DeviceKeys", keys + listed([secret(1, 0xC3, 32), secret(2, 0xC4, 128)]) + listed([secret(257, 0xC5, 32)])),
+    # A machine's secrets under a lock (ADR-144): whose they are, the machine's signing keys, what a locked broker reads
+    # of the device, the ways in (1 PIN and chip, 2 a security key, 4 a stand-in, each with a salt, what it says and the sealed record key), and
+    # the sealed keys. The sealed bytes here are no cipher's: the layout is what these samples hold.
+    ("LockedKeysOfDevice", "DeviceLockRecord",
+     u16(3) + u8(2) + name(0xD0) + name(0xC1) + name(0x11) + name(0x12)
+     + listed([u8(1) + name(0x31) + sized(b"") + sized(bytes(range(64))),
+               u8(2) + name(0x30) + sized(b"\x01\x02\x03") + sized(bytes(range(64, 128)))])
+     + sized(bytes(range(48)))),
+    ("LockedKeysOfMachine", "DeviceLockRecord",
+     u16(3) + u8(1) + name(0xD0) + bytes(96) + listed([u8(4) + name(0x30) + sized(b"") + sized(bytes(range(64)))])
+     + sized(bytes(range(33)))),
+    # The desk where a device is unlocked (ADR-144): how the lock stands, and opening it by a way in of a kind, with
+    # what was typed for it or nothing. A standing is 1 no lock, 2 unlocked, 3 locked, and comes with the kinds of the ways in.
+    ("AskHowTheLockStands", "LockRequest", VERSION + u8(1)),
+    ("AskToUnlock", "LockRequest", VERSION + u8(2) + u8(4) + sized(b"482913")),
+    ("AskToUnlockWithNothingTyped", "LockRequest", VERSION + u8(2) + u8(2) + sized(b"")),
+    ("LockIsShut", "LockResult", VERSION + u8(1) + u8(3) + listed([u8(1), u8(2)])),
+    ("NoLockAtAll", "LockResult", VERSION + u8(1) + u8(1) + listed([])),
+    ("LockOpened", "LockResult", VERSION + u8(2)),
     ("Floor", "TimeFloor", VERSION + u64(START + HOUR) + u64(START)),
     ("KeysOfMachine", "MachineKeys", VERSION + u8(1) + listed([secret(1, 0xC6, 32)]) + listed([secret(257, 0xC7, 32)])),
     ("MachinesKnown", "KnownMachines", VERSION + listed(sorted(
@@ -412,6 +435,9 @@ def broker_records():
     ("OutsideFind", "PeerRequest", VERSION + u8(14) + sized(b"\x83")),
     ("OutsideDone", "PeerAnswer", VERSION + u8(14) + sized(b"\x84\x85") + sized(b"\x86")),
     ("OutsideFound", "PeerAnswer", VERSION + u8(15) + sized(b"\x87") + sized(b"\x88")),
+    # A suspended device is told (ADR-144): a certificate and a suspension, each with its signatures.
+    ("PeerSuspension", "PeerRequest", VERSION + u8(15) + sized(b"\x57\x58") + sized(b"\x59") + sized(b"\x5a") + sized(b"\x5b\x5c")),
+    ("PeerSuspensionTaken", "PeerAnswer", VERSION + u8(16)),
   ]
 
 
@@ -951,6 +977,24 @@ def samples():
   found.append(("MachineProof", "SessionProof", None, VERSION + PAIR + sized(b"") + sized(b"") + sized(machine_session) +
                 sized(signature_record(hash_of(KIND_MACHINE_SESSION, machine_session)))))
   found.append(("Introduction", "SessionIntroduction", None, VERSION + u64(7) + u64(9) + sized(proof)))
+  # A locked device (ADR-144): the working key signs for a standing key, and that one for the session key. The proof
+  # begins with version 2, by which it is told from a device's.
+  standing = VERSION + SIGNER + PAIR + LIFETIME
+  locked_session = VERSION + name(0x11) + name(0x13) + name(0xA7) + LIFETIME
+  found.append(("StandingCertificate", "StandingCertificate", KIND_STANDING, standing))
+  found.append(("LockedSessionCertificate", "LockedSessionCertificate", KIND_LOCKED_SESSION, locked_session))
+  # What a device keeps of its standing key, in the clear: the certificate, the working key's signatures, the secrets.
+  found.append(("KeysThatStand", "StandingKeys", None, VERSION + sized(standing) +
+                sized(signature_record(hash_of(KIND_STANDING, standing))) + listed([u32(1) + sized(bytes([0xC8]) * 32), u32(7) + sized(bytes([0xC9]) * 48)])))
+  # The news a device has locked for (ADR-144): the names of two key events, oldest first and in no other order.
+  found.append(("NewsThatLocked", "NewsLockedFor", None, VERSION + listed([name(0x5E), name(0x2D)])))
+  # What a lock of kind 2 says (ADR-146): the root key, and its credential for unlocking by its ID and its public key.
+  found.append(("LockOfASecurityKey", "SecurityKeyLockDetail", None,
+                VERSION + name(0xB1) + sized(bytes([0x52]) * 16) + sized(bytes([0x04]) + bytes([0x53]) * 96)))
+  found.append(("LockedProof", "LockedSessionProof", None, u16(2) + PAIR + sized(certificate) +
+                sized(signature_record(hash_of(KIND_CERTIFICATE, certificate))) + sized(standing) +
+                sized(signature_record(hash_of(KIND_STANDING, standing))) + sized(locked_session) +
+                sized(signature_record(hash_of(KIND_LOCKED_SESSION, locked_session)))))
 
   items = [(1, KIND_CERTIFICATE, certificate), (2, KIND_TOKEN, tokens()["TokenFromDevice"]), (3, KIND_HOSTING, hosting),
            (4, KIND_APPROVAL, approvals()["MarkNotSensitive"]), (5, KIND_WITHDRAWAL, withdrawals()["TaskIsSensitive"]),

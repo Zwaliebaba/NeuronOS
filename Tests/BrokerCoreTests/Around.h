@@ -104,6 +104,8 @@ struct Stranger
   std::size_t device = LAPTOP; // the one it says it is
   /// With this it is no device: a machine that has this key and shows it.
   std::optional<TestKey> machineKey;
+  /// It is the device, locked (ADR-144): it shows a standing key and not the working key.
+  bool isLocked = false;
   /// Whom it takes for a peer beside the household's devices.
   std::vector<Session::PeerName> alsoPeers;
   /// Set while it stands on the way to the broker at this place, in whose stead it is reached.
@@ -227,6 +229,7 @@ private:
     std::optional<Platform::ChannelId> stray;
     std::vector<Platform::ChannelId> asking; // the processes that ask a security key
     bool isStopMade = false;
+    std::vector<Ipc::CallArrived> slow; // what its store has not answered yet (StoreStandIn::isSlowToServe)
   };
   struct Travelling
   {
@@ -341,6 +344,15 @@ private:
       {
         if (const auto* arrived = std::get_if<Ipc::CallArrived>(&*event))
         {
+          const Installation& installation = *m_state.installations[_place];
+          const bool isSlow = neighbor == STORE && (installation.store.isSlowToServe || installation.store.isSlowToCommit);
+          if (const auto request = Encoding::ReadBrokerToStore(isSlow ? arrived->record : Bytes{});
+              request && ((installation.store.isSlowToServe && std::holds_alternative<Encoding::ServeSync>(*request)) ||
+                          (installation.store.isSlowToCommit && std::holds_alternative<Encoding::CommitEntries>(*request))))
+          {
+            m_ends[_place].slow.push_back(*arrived);
+            continue;
+          }
           auto answer = Serve(_place, neighbor, arrived->record);
           m_state.isBroken = m_state.isBroken || !answer;
           static_cast<void>(calls.Answer(arrived->call, std::move(answer).value_or(Bytes{})).has_value());
@@ -441,6 +453,12 @@ private:
   void MakeCalls(std::size_t _place) noexcept
   {
     Installation& installation = *m_state.installations[_place];
+    for (const Ipc::CallArrived& late : installation.store.isSlowToServe || installation.store.isSlowToCommit
+                                          ? std::vector<Ipc::CallArrived>{}
+                                          : std::exchange(m_ends[_place].slow, {}))
+    {
+      static_cast<void>(m_ends[_place].links[STORE]->Calls().Answer(late.call, *Serve(_place, STORE, late.record)).has_value());
+    }
     for (RuntimeAsked& asked : installation.runtimeAsked)
     {
       Make(_place, RUNTIME, asked, &Encoding::WriteRuntimeToBroker, &Encoding::ReadRuntimeToBrokerAnswer);
@@ -512,7 +530,7 @@ private:
     }
     else
     {
-      m_identity.emplace(m_state.household, stranger.device);
+      m_identity.emplace(m_state.household, stranger.device, stranger.isLocked);
     }
     m_endpoint = std::make_unique<Session::Endpoint>(self, *m_identity, m_randomness);
     SetStrangersPeers();

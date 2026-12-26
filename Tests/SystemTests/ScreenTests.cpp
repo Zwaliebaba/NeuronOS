@@ -52,7 +52,7 @@ using ScreenCore::DescribedItem;
 constexpr std::uint64_t SEEN_NANOSECONDS_MAX = 90 * SECOND;
 
 /// Two devices of yours with a screen, and on both the view, if there is one.
-FixtureCore::FixtureState TwoHomesWith(std::span<const std::uint8_t> _view, bool _isEdgeCache = false)
+FixtureCore::FixtureState TwoHomesWith(std::span<const std::uint8_t> _view, bool _isEdgeCache = false, std::string_view _centerPin = {})
 {
   const DemonstratorComponents& components = Demonstrator();
   const auto built = FixtureCore::BuildFixture({.seed = 1,
@@ -62,7 +62,8 @@ FixtureCore::FixtureState TwoHomesWith(std::span<const std::uint8_t> _view, bool
                                                 .callerComponent = _view,
                                                 .helperComponents = {},
                                                 .isEdgeHome = true,
-                                                .isEdgeCache = _isEdgeCache});
+                                                .isEdgeCache = _isEdgeCache,
+                                                .centerLockTyped = _centerPin});
   Assert::IsTrue(built.has_value(), L"the fixture must build");
   return built ? *built : FixtureCore::FixtureState{};
 }
@@ -70,6 +71,15 @@ FixtureCore::FixtureState TwoHomesWith(std::span<const std::uint8_t> _view, bool
 const FixtureCore::FixtureState& TwoHomes()
 {
   static const FixtureCore::FixtureState STATE = TwoHomesWith({});
+  return STATE;
+}
+
+constexpr std::string_view PIN_OF_THE_CENTER = "482913";
+
+/// The first one starts locked, and opens when somebody types its PIN (ADR-144).
+const FixtureCore::FixtureState& TwoHomesOneLocked()
+{
+  static const FixtureCore::FixtureState STATE = TwoHomesWith({}, false, PIN_OF_THE_CENTER);
   return STATE;
 }
 
@@ -397,6 +407,19 @@ struct Desk
   Desk(std::uint64_t _seed, WithPhone /*unused*/)
     : keys(1),
       pair(_seed, WithTallWindows(), HomeAndCache(), &keys)
+  {
+    for (const Side side : BOTH_SIDES)
+    {
+      pair.LaunchWithScreen(side);
+    }
+  }
+  struct WithLockedCenter
+  {
+  };
+  /// Someone at each, and the center starts locked.
+  Desk(std::uint64_t _seed, WithLockedCenter /*unused*/)
+    : keys(1),
+      pair(_seed, WithTallWindows(), TwoHomesOneLocked(), &keys)
   {
     for (const Side side : BOTH_SIDES)
     {
@@ -1485,6 +1508,65 @@ public:
     for (const Side side : BOTH_SIDES)
     {
       desk.AwaitGone(side, "Two devices published a version of this app while they were apart");
+    }
+  }
+
+  TEST_METHOD(ADeviceIsUnlockedAtItsScreenLockedThereAndLocksWhenNobodyIsAtIt)
+  {
+    Desk desk(71, Desk::WithLockedCenter{});
+    desk.Await(Side::Center, "This device is locked");
+    desk.Await(Side::Center, "This lock is a test");
+    Assert::IsFalse(desk.Sees(Side::Center, "YOUR TASKS") || desk.Sees(Side::Center, "Your devices"), L"a locked device shows no work");
+
+    // A wrong PIN is said to be one, and nothing of what was typed is on the screen.
+    desk.Type(Side::Center, "111111");
+    Assert::IsFalse(desk.Sees(Side::Center, "111111"), L"the PIN is on the screen");
+    desk.Hit(Side::Center, Platform::Key::Enter);
+    desk.Await(Side::Center, "That does not unlock this device");
+    Assert::IsTrue(desk.Sees(Side::Center, "This device is locked"));
+
+    // The right one opens it, and the device works as any other: what is made at it reaches the other one.
+    desk.Type(Side::Center, PIN_OF_THE_CENTER);
+    desk.Press(Side::Center, "Unlock");
+    desk.CreateTask(Side::Center, "Water the plants");
+    desk.Await(Side::Edge, "Water the plants");
+
+    // Locking it ends everything on it, and all of it starts again locked. Nothing of your work is shown.
+    desk.Press(Side::Center, "Your devices");
+    desk.Await(Side::Center, "Its lock is a test");
+    Assert::IsFalse(desk.Sees(Side::Edge, "Lock it"), L"a device whose lock opens by itself has nothing to lock with");
+    desk.Press(Side::Center, "Lock it");
+    desk.Await(Side::Center, "This device is locked");
+    Assert::IsFalse(desk.Sees(Side::Center, "Water the plants"));
+
+    // It opens again, with what it had. When nobody does anything at it for a quarter of an hour, it locks by itself.
+    desk.Type(Side::Center, PIN_OF_THE_CENTER);
+    desk.Hit(Side::Center, Platform::Key::Enter);
+    desk.Await(Side::Center, "Water the plants");
+    desk.pair.Simulation().RunFor(600 * SECOND);
+    Assert::IsTrue(desk.Sees(Side::Center, "Water the plants"), L"ten minutes are no quarter of an hour");
+    desk.Press(Side::Center, "Your devices"); // somebody is here, so the time starts over
+    desk.pair.Simulation().RunFor(600 * SECOND);
+    Assert::IsTrue(desk.Sees(Side::Center, "Your devices") && !desk.Sees(Side::Center, "This device is locked"));
+    desk.pair.Simulation().RunFor(360 * SECOND);
+    desk.Await(Side::Center, "This device is locked");
+  }
+
+  // Attacks on 97d484e: somebody is at the device, and what they do goes elsewhere than to the workspace.
+  TEST_METHOD(ADeviceStaysOpenForSomebodyWhoIsAnsweringAQuestion)
+  {
+    Desk desk(72, Desk::WithLockedCenter{});
+    desk.Await(Side::Center, "This device is locked");
+    desk.Type(Side::Center, PIN_OF_THE_CENTER);
+    desk.Press(Side::Center, "Unlock");
+    desk.Press(Side::Center, "Your devices");
+    desk.Press(Side::Center, "Remove …");
+    desk.Await(Side::Center, "Not now", ScreenLayer::Request);
+    for (int minute = 0; minute < 20; ++minute)
+    {
+      desk.pair.Simulation().RunFor(60 * SECOND);
+      Assert::IsFalse(desk.Sees(Side::Center, "This device is locked"), L"it locked under somebody who was reading a question");
+      desk.Hit(Side::Center, Platform::Key::Tab);
     }
   }
 

@@ -141,6 +141,14 @@ template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::
 
 template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<PeerLocksNotTaken>& /*_taken*/) noexcept {}
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PeerSuspension>& _told) noexcept
+{
+  Describe(_archive, _told.certificate);
+  Describe(_archive, _told.suspension);
+}
+
+template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<PeerSuspensionTaken>& /*_taken*/) noexcept {}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<IntroductionCommit>& _commit) noexcept
 {
   _archive.U32(_commit.number);

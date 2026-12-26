@@ -204,4 +204,10 @@ inline constexpr std::uint32_t STATUS_STORE_UNREAD = 101;
 /// The person closed the window, which stops the installation, as closing the launcher's own window does (ADR-106).
 inline constexpr std::uint32_t STATUS_SCREEN_CLOSED = 102;
 
+// ── What the broker tells it ──
+
+/// The device locks (ADR-144): the broker ends, and with it everything that held a key or what a key opened. All of it
+/// starts again, locked.
+inline constexpr std::uint32_t STATUS_DEVICE_LOCKS = 103;
+
 } // namespace Neuron::Encoding

@@ -53,7 +53,7 @@ enum class OwnerDesk : std::uint8_t
   Backup = 5,    // storage nodes, the backup and coming back from it: Encoding/BackupDesk.h
   Reserved6 = 6, // given out in the build plan and not built yet
   Outside = 7,   // machines that are not yours, and a task's limit to regions: Encoding/OutsideDesk.h
-  Reserved8 = 8, // given out as well and not built yet
+  Lock = 8,      // unlocking this device, the one desk a locked broker serves: Encoding/LockDesk.h (ADR-144)
   RootKeys = 9   // root keys on security keys: Encoding/RootKeyDesk.h
 };
 
@@ -304,7 +304,8 @@ using IdentityResult = std::variant<EventPrepared, EventSubmitted, DeviceSuspend
 //
 // Until a screen is built, a development tool writes requests into a kept value of the broker's while the installation
 // is stopped, and the broker carries each out once when it starts, and keeps the answers (ADR-076). The broker looks at
-// the inbox only where its device keys lie open in the store, which is so for fixture keys and for nothing else.
+// the inbox only where its device keys lie open in the store or under a stand-in's lock (ADR-144), which is so for
+// fixture keys and for nothing else.
 
 inline constexpr Crypto::Hash256 KEPT_OWNER_INBOX{3};
 inline constexpr Crypto::Hash256 KEPT_OWNER_OUTBOX{4};

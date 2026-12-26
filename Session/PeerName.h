@@ -36,7 +36,15 @@ enum class PeerKind : std::uint8_t
   Introduced = 6,
   /// A machine that is not yours: an outside system or untrusted compute, named by its key group (ADR-093). This end
   /// dials it, and nobody who dials this end is ever one. It is asked and it answers, and nothing is taken from it.
-  Outside = 7
+  Outside = 7,
+  /// A device of yours that is locked (ADR-144), named as a device is. It has shown a standing key, which whoever has
+  /// the machine has too: so it is sent and gives what sync carries, sealed or signed, and nothing it says is believed.
+  /// No code that asks which device signed something is handed a peer of this kind.
+  Locked = 8,
+  /// A device of yours that is suspended, or one that was yours and is removed, named as a device is (ADR-144). It came
+  /// under a key it still has, locked or not, and has not heard. This end tells it the event and what that rests on,
+  /// takes nothing from it, and ends the session.
+  Told = 9
 };
 
 struct PeerName
@@ -88,6 +96,22 @@ inline constexpr std::size_t CONNECTIONS_PER_LIFTED_MAX = 1;
 inline constexpr std::size_t REQUESTS_PER_LIFTED_MAX = 2;
 inline constexpr std::size_t LIFTED_OUTGOING_BYTES_MAX = std::size_t{4} * 1024 * 1024;
 inline constexpr std::size_t LIFTED_INCOMING_BYTES_MAX = std::size_t{64} * 1024;
+
+// A locked device of yours syncs and does nothing else. It has room of its own, so that a thief with a locked machine
+// never pushes out a device, and one such machine has one connection and a second while the first is lost.
+inline constexpr std::size_t LOCKED_CONNECTIONS_MAX = 16;
+inline constexpr std::size_t CONNECTIONS_PER_LOCKED_MAX = 2;
+inline constexpr std::size_t REQUESTS_PER_LOCKED_MAX = 8;
+inline constexpr std::size_t LOCKED_OUTGOING_BYTES_MAX = std::size_t{32} * 1024 * 1024;
+inline constexpr std::size_t LOCKED_INCOMING_BYTES_MAX = std::size_t{32} * 1024 * 1024;
+
+// A device that is suspended or removed is sent a few key events and nothing else, over one connection. It has room of
+// its own, so that whoever holds such a device pushes out nobody.
+inline constexpr std::size_t TOLD_CONNECTIONS_MAX = 8;
+inline constexpr std::size_t CONNECTIONS_PER_TOLD_MAX = 1;
+inline constexpr std::size_t REQUESTS_PER_TOLD_MAX = 2;
+inline constexpr std::size_t TOLD_OUTGOING_BYTES_MAX = std::size_t{4} * 1024 * 1024;
+inline constexpr std::size_t TOLD_INCOMING_BYTES_MAX = std::size_t{64} * 1024;
 
 // A reader at a storage node is a stranger until its permission was taken, so there is room for few. What it is sent is
 // a backup, piece by piece; what it sends is a permission and names.
@@ -147,6 +171,18 @@ inline constexpr std::size_t OUTSIDE_INCOMING_BYTES_MAX = std::size_t{16} * 1024
             .requestsPerPeerMax = REQUESTS_PER_LIFTED_MAX,
             .outgoingBytesMax = LIFTED_OUTGOING_BYTES_MAX,
             .incomingBytesMax = LIFTED_INCOMING_BYTES_MAX};
+  case PeerKind::Locked:
+    return {.connectionsMax = LOCKED_CONNECTIONS_MAX,
+            .connectionsPerPeerMax = CONNECTIONS_PER_LOCKED_MAX,
+            .requestsPerPeerMax = REQUESTS_PER_LOCKED_MAX,
+            .outgoingBytesMax = LOCKED_OUTGOING_BYTES_MAX,
+            .incomingBytesMax = LOCKED_INCOMING_BYTES_MAX};
+  case PeerKind::Told:
+    return {.connectionsMax = TOLD_CONNECTIONS_MAX,
+            .connectionsPerPeerMax = CONNECTIONS_PER_TOLD_MAX,
+            .requestsPerPeerMax = REQUESTS_PER_TOLD_MAX,
+            .outgoingBytesMax = TOLD_OUTGOING_BYTES_MAX,
+            .incomingBytesMax = TOLD_INCOMING_BYTES_MAX};
   case PeerKind::Introduced:
     return {.connectionsMax = INTRODUCED_CONNECTIONS_MAX,
             .connectionsPerPeerMax = CONNECTIONS_PER_INTRODUCED_MAX,

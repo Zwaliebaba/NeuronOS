@@ -214,6 +214,10 @@ struct ServeSync
   Crypto::Hash256 device{};
   std::vector<std::uint8_t> message;
   SyncScope scope; // what the two may both have, as the broker sees it now
+  /// Whether what the device states of itself in the message counts here. It does for a device that proved a working
+  /// key. A locked device proved a standing key, which whoever has the machine has too (ADR-144): its question is
+  /// answered, and nothing is kept of what it says it holds. One that nobody filled in is not believed.
+  bool isBelieved = false;
 
   bool operator==(const ServeSync&) const = default;
 };
@@ -587,6 +591,9 @@ struct ChainTaken
 struct SyncCarried
 {
   std::vector<std::uint8_t> message;
+  /// Whether the answer came over a session that the device proved as itself. One that came from a locked device
+  /// (ADR-144) is used for the items in it, and nothing it says of that device's lists is remembered.
+  bool isBelieved = false;
 
   bool operator==(const SyncCarried&) const = default;
 };
