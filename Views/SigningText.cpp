@@ -456,6 +456,70 @@ std::optional<QuestionText> TextOfAddingThisMachine(std::span<const std::uint8_t
   return text;
 }
 
+std::optional<QuestionText> TextOfSwitch(const Encoding::SwitchPrepared& _prepared, const Crypto::Hash256& _rootKey,
+                                         const ShownWorkspace& _workspace) noexcept
+{
+  const auto event = Encoding::ReadKeyEvent(_prepared.event);
+  const auto* change = event ? std::get_if<Encoding::SwitchRootKeys>(&event->body) : nullptr;
+  if (change == nullptr)
+  {
+    return std::nullopt;
+  }
+  QuestionText text;
+  text.isSigned = true;
+  text.title = "Switch to these root keys?";
+  text.approveLabel = "Switch";
+  bool areKeys = true;
+  for (const Encoding::KeyGroup& rootKey : change->rootKeys)
+  {
+    areKeys = AddKeyLine(text, "Your root key from now on", rootKey) && areKeys;
+  }
+  areKeys = AddKeyLine(text, "With the fallback key", change->fallbackKey) && areKeys;
+  if (!areKeys)
+  {
+    return std::nullopt;
+  }
+  text.lines.push_back(
+    {.label = "That key is spent", .text = "The next one is the one you wrote down just now. Keep it where the old one was."});
+  AddWarning(text, "No root key undoes a switch. If nobody holds the keys above, nothing changes your identity again.");
+  // From here on it is what this device's broker worked out, and not what is signed.
+  for (const Crypto::Hash256& ended : _prepared.rootKeysEnded)
+  {
+    text.lines.push_back({.label = "This key stops counting", .text = LongWords(ended)});
+  }
+  for (const Crypto::Hash256& device : _prepared.devicesLost)
+  {
+    AddDevice(text, "No device of yours any more", device, _workspace);
+  }
+  for (const Crypto::Hash256& device : _prepared.devicesBack)
+  {
+    AddDevice(text, "A device of yours again", device, _workspace);
+  }
+  if (!_prepared.devicesHeld.empty())
+  {
+    text.lines.push_back({.label = "Not brought back",
+                          .text = Filled("{} of your devices, which were removed or suspended when a forged event took them away.",
+                                         {std::to_string(_prepared.devicesHeld.size())})});
+  }
+  if (!_prepared.eventsVoided.empty())
+  {
+    text.lines.push_back(
+      {.label = "Made void",
+       .text = Filled("{} events in all, by what this device has heard of.", {std::to_string(_prepared.eventsVoided.size())})});
+  }
+  if (_prepared.endsContest)
+  {
+    text.lines.push_back({.label = "Your identity", .text = "Is contested now, and is not after the switch."});
+  }
+  if (!_prepared.isViewFresh)
+  {
+    AddWarning(text, "This device has not heard from your other devices lately. What it has not heard of is void after the switch too. "
+                     "Let your devices sync first where you can.");
+  }
+  text.lines.push_back(KeyLine(_rootKey));
+  return text;
+}
+
 std::optional<QuestionText> TextOfApproval(std::span<const std::uint8_t> _approval, const ShownWorkspace& _workspace) noexcept
 {
   const auto approval = Encoding::ReadApproval(_approval);

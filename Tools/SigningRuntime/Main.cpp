@@ -27,6 +27,7 @@ int main()
     return static_cast<int>(Neuron::RuntimeServiceCore::RuntimeExit::BadStart);
   }
   Neuron::FixtureCore::FixtureRootKeys rootKeys(SEED);
-  Neuron::RuntimeServiceCore::RuntimeProgram program(**port, Neuron::RuntimeServiceCore::RuntimeSettings{}, &rootKeys);
+  Neuron::FixtureCore::FixtureFallbackKeys fallbackKeys(SEED);
+  Neuron::RuntimeServiceCore::RuntimeProgram program(**port, Neuron::RuntimeServiceCore::RuntimeSettings{}, &rootKeys, &fallbackKeys);
   return static_cast<int>(Neuron::Platform::RunProgram(**port, program));
 }

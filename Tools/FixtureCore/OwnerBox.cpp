@@ -318,6 +318,47 @@ Encoding::KeyGroup FallbackKeyGroup() noexcept
   return group;
 }
 
+FixtureFallbackKeys::FixtureFallbackKeys(FixtureSeed _seed) noexcept
+  : m_seed(_seed)
+{
+}
+
+bool FixtureFallbackKeys::IsStandIn() const noexcept
+{
+  return true;
+}
+
+void FixtureFallbackKeys::Open(OnOpened _onOpened) noexcept
+{
+  const Encoding::KeyGroup group = FallbackKeyGroup();
+  _onOpened(&group);
+}
+
+void FixtureFallbackKeys::MakeNext(OnNext _onNext) noexcept
+{
+  const Crypto::Hash256 commitment = FixtureSecret(m_seed, "next fallback key, which nobody has");
+  _onNext(&commitment);
+}
+
+void FixtureFallbackKeys::Sign(const Crypto::Hash256& _name, OnSigned _onSigned) noexcept
+{
+  static_assert(FIXTURE_FALLBACK_SECRET_BYTES == Crypto::HASH_BASED_SECRET_BYTES);
+  const Crypto::HashBasedSigningKey fallback(FIXTURE_FALLBACK_SECRET);
+  const auto fallbackName = Encoding::NameOf(FallbackKeyGroup());
+  std::vector<std::uint8_t> signature(fallback.SignatureBytes());
+  if (!fallbackName || !fallback.Sign(_name, signature))
+  {
+    _onSigned(nullptr);
+    return;
+  }
+  const auto record =
+    Together(_name, {{.keyGroup = *fallbackName,
+                      .signatures = {{.algorithm = static_cast<std::uint32_t>(fallback.Algorithm()), .bytes = std::move(signature)}}}});
+  _onSigned(record ? &*record : nullptr);
+}
+
+void FixtureFallbackKeys::GiveUp() noexcept {}
+
 std::expected<Encoding::SwitchWish, FixtureFault> SwitchWishFor(FixtureSeed _seed, std::vector<Crypto::Hash256> _notYours) noexcept
 {
   const Crypto::SigningKey three(FixtureSecret(_seed, PurposeOf(FixtureRootKey::Three)));

@@ -121,9 +121,29 @@ template <class Results, class Answer> [[nodiscard]] Results* DoneIn(std::option
           {.hash = provided.watch, .use = InterfaceUse::Watch},     {.hash = provided.view, .use = InterfaceUse::View}};
 }
 
+/// One record of the signatures that several records hold over one subject, in the order of the groups' names. Nothing
+/// where one can't be read, or where they are not all over the same.
+[[nodiscard]] std::optional<std::vector<std::uint8_t>> TogetherSigned(std::span<const std::vector<std::uint8_t>> _records) noexcept
+{
+  Encoding::SignatureRecord together;
+  for (const std::vector<std::uint8_t>& bytes : _records)
+  {
+    auto record = Encoding::ReadSignatureRecord(bytes);
+    if (!record || (!together.groups.empty() && record->subject != together.subject))
+    {
+      return std::nullopt;
+    }
+    together.subject = record->subject;
+    std::ranges::move(record->groups, std::back_inserter(together.groups));
+  }
+  std::ranges::sort(together.groups, {}, &Encoding::GroupSignature::keyGroup);
+  auto written = Encoding::WriteSignatureRecord(together);
+  return written ? std::optional(std::move(*written)) : std::nullopt;
+}
+
 } // namespace
 
-WorkspaceHost::WorkspaceHost(RootKeys* _rootKeys) noexcept
+WorkspaceHost::WorkspaceHost(RootKeys* _rootKeys, FallbackKeys* _fallbackKeys) noexcept
   : m_keys({.onChanged = [this] { Gather(); },
             .say =
               [this](std::string _words, bool _isBad)
@@ -145,6 +165,11 @@ WorkspaceHost::WorkspaceHost(RootKeys* _rootKeys) noexcept
                   .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
                   .onChanged = [this] { Gather(); },
                   .sayRefused = [this](const Encoding::OwnerAnswer& _answer) { SayRefused(_answer.outcome, _answer.detail); }}),
+    m_switching({.ask = [this](const Encoding::IdentityRequest& _request, OnIdentity _then) { AskIdentity(_request, std::move(_then)); },
+                 .keysHere = [this] { return m_keys.Keys(); },
+                 .onChanged = [this] { Gather(); },
+                 .sayRefused = [this](const Encoding::OwnerAnswer& _answer) { SayRefused(_answer.outcome, _answer.detail); }}),
+    m_fallbackKeys(_fallbackKeys),
     m_adding(
       {.ask = [this](const Encoding::PairingRequest& _request, DeviceAdding::OnAnswer _then) { AskPairing(_request, std::move(_then)); },
        .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
@@ -1517,6 +1542,7 @@ void WorkspaceHost::Gather() noexcept
   shown.keyStep = m_keys.Shown();
   shown.isNewKeyUnsure = m_keys.IsUnsure();
   shown.resting = m_resting;
+  shown.rootKeySwitch = m_switching.Shown();
   shown.waiting = m_waiting;
   const Views::WhatStops& waiting = m_waiting;
   shown.package = m_shown.package;
@@ -2471,6 +2497,102 @@ void WorkspaceHost::KeepWrittenDown(const std::vector<WorkspaceCore::WrittenDown
     });
 }
 
+void WorkspaceHost::PrepareSwitch() noexcept
+{
+  if (m_fallbackKeys == nullptr || !m_switching.CanPrepare())
+  {
+    m_view.Say("Say first which two root keys are yours after the switch. One of your root keys has to be here to sign it.", true);
+    m_isDirty = true;
+    return;
+  }
+  // The key that was written down first: where it is no key, nothing new is made to be written down for nothing.
+  m_fallbackKeys->Open(
+    [this](const Encoding::KeyGroup* _fallbackKey)
+    {
+      if (_fallbackKey == nullptr || m_fallbackKeys == nullptr)
+      {
+        m_view.Say("Nothing was done: the fallback key was not taken.", true);
+        m_isDirty = true;
+        return;
+      }
+      m_fallbackKeys->MakeNext(
+        [this, fallbackKey = *_fallbackKey](const Crypto::Hash256* _next)
+        {
+          if (_next == nullptr)
+          {
+            m_view.Say("Nothing was done: the next fallback key was not written down.", true);
+            m_isDirty = true;
+            return;
+          }
+          m_switching.Prepare(fallbackKey, *_next);
+        });
+    });
+}
+
+void WorkspaceHost::AskAboutSwitch() noexcept
+{
+  const std::optional<Views::ShownSwitch>& shown = m_switching.Shown();
+  if (!shown || !shown->prepared || m_switching.Event().empty() || !m_keys.IsReady())
+  {
+    return;
+  }
+  auto text = Views::TextOfSwitch(*shown->prepared, m_switching.Signer(), m_shown);
+  if (!text)
+  {
+    SayRefused(PCode::Outcome::Rejected, 0);
+    return;
+  }
+  // What is signed is what the question was about, whatever is prepared by the time the person says yes.
+  std::vector<Crypto::Hash256> keys{m_switching.Signer()};
+  std::ranges::copy(m_switching.ToShow(), std::back_inserter(keys));
+  Ask(*std::move(text), [this, event = m_switching.Event(), keys = std::move(keys)] { SignSwitch(event, keys, {}); });
+}
+
+void WorkspaceHost::SignSwitch(std::vector<std::uint8_t> _event, std::vector<Crypto::Hash256> _keys,
+                               std::vector<std::vector<std::uint8_t>> _signed) noexcept
+{
+  if (m_switching.Event() != _event || m_fallbackKeys == nullptr)
+  {
+    m_view.Say("Nothing was done: the switch was changed meanwhile. Ask for it again.", true);
+    m_isDirty = true;
+    return;
+  }
+  if (_signed.size() < _keys.size())
+  {
+    const Crypto::Hash256 rootKey = _keys[_signed.size()];
+    m_keys.Sign({.rootKey = rootKey, .kind = SignedKind::KeyEvent, .hasOther = false}, _event,
+                [this, _event, _keys, _signed](const std::vector<std::uint8_t>& _signatures) mutable
+                {
+                  _signed.push_back(_signatures);
+                  SignSwitch(std::move(_event), std::move(_keys), std::move(_signed));
+                });
+    return;
+  }
+  // The fallback key last: it signs once, and is spent whether or not the switch is taken.
+  m_fallbackKeys->Sign(Crypto::HashOf(Crypto::HashKind::KeyEvent, _event),
+                       [this, _event, _signed](const std::vector<std::uint8_t>* _byFallbackKey)
+                       {
+                         if (_byFallbackKey == nullptr || _signed.empty() || m_switching.Event() != _event)
+                         {
+                           m_view.Say("Nothing was done: the fallback key did not sign.", true);
+                           m_isDirty = true;
+                           return;
+                         }
+                         // The signer's and the fallback key's go with the event. The others' only show that those keys
+                         // are held (ADR-078).
+                         const std::vector<std::vector<std::uint8_t>> withEvent{_signed.front(), *_byFallbackKey};
+                         auto signatures = TogetherSigned(withEvent);
+                         auto shown =
+                           _signed.size() > 1 ? TogetherSigned(std::span(_signed).subspan(1)) : std::optional(std::vector<std::uint8_t>{});
+                         if (!signatures || !shown)
+                         {
+                           SayRefused(PCode::Outcome::Rejected, 0);
+                           return;
+                         }
+                         m_switching.Submit(std::move(*signatures), std::move(*shown));
+                       });
+}
+
 void WorkspaceHost::Approve(const Crypto::Hash256& _task, const Encoding::ApprovalBody& _body, const Then& _then,
                             const std::optional<Crypto::Hash256>& _notBy) noexcept
 {
@@ -2832,6 +2954,55 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   else if (const auto* first = std::get_if<Views::ApproveFirstWish>(&_wish))
   {
     ApproveFirst(*first);
+  }
+  else if (std::holds_alternative<Views::BeginSwitchWish>(_wish))
+  {
+    if (m_fallbackKeys == nullptr)
+    {
+      m_view.Say("Nothing here can take your fallback key yet, so a switch can't be made at this screen.", true);
+      m_isDirty = true;
+      return;
+    }
+    m_switching.Begin();
+  }
+  else if (std::holds_alternative<Views::StopSwitchWish>(_wish))
+  {
+    if (m_fallbackKeys != nullptr)
+    {
+      m_fallbackKeys->GiveUp();
+    }
+    m_switching.Stop();
+  }
+  else if (const auto* ofKey = std::get_if<Views::SwitchKeyWish>(&_wish))
+  {
+    m_switching.SayOfKey(ofKey->rootKey, ofKey->isNotYours);
+  }
+  else if (const auto* ofEvent = std::get_if<Views::SwitchEventWish>(&_wish))
+  {
+    m_switching.SayOfEvent(ofEvent->event, ofEvent->isNotYours);
+  }
+  else if (const auto* kept = std::get_if<Views::SwitchKeepWish>(&_wish))
+  {
+    m_switching.Keep(kept->rootKey, kept->stays);
+  }
+  else if (const auto* newKey = std::get_if<Views::SwitchNewKeyWish>(&_wish))
+  {
+    if (m_switching.Shown())
+    {
+      m_keys.Make(newKey->isUnsureAllowed, [this](const Encoding::KeyGroup& _made) { m_switching.AddNew(_made); });
+    }
+  }
+  else if (const auto* back = std::get_if<Views::SwitchBringBackWish>(&_wish))
+  {
+    m_switching.BringBack(back->device, back->comesBack);
+  }
+  else if (std::holds_alternative<Views::PrepareSwitchWish>(_wish))
+  {
+    PrepareSwitch();
+  }
+  else if (std::holds_alternative<Views::SignSwitchWish>(_wish))
+  {
+    AskAboutSwitch();
   }
   else if (std::holds_alternative<Views::GoOnWithKeyWish>(_wish))
   {

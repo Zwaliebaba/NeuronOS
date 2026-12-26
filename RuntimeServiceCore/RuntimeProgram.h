@@ -71,7 +71,9 @@ class RuntimeProgram final : public Platform::Program
 {
 public:
   /// `_rootKeys` outlives the program, and is nothing in the product until a security key can sign (RootKeys.h).
-  explicit RuntimeProgram(Platform::Port& _port, const RuntimeSettings& _settings = {}, RootKeys* _rootKeys = nullptr) noexcept;
+  /// `_fallbackKeys` the same, until the process that holds the window can take a fallback key (FallbackKeys.h).
+  explicit RuntimeProgram(Platform::Port& _port, const RuntimeSettings& _settings = {}, RootKeys* _rootKeys = nullptr,
+                          FallbackKeys* _fallbackKeys = nullptr) noexcept;
 
   [[nodiscard]] Platform::NextTurn Start() noexcept override;
   [[nodiscard]] Platform::NextTurn OnEvent(const Platform::Event& _event) noexcept override;

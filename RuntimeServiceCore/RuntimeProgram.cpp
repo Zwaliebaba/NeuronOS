@@ -90,10 +90,11 @@ template <class Result> void Disregard(const Result& /*result*/) noexcept {}
 
 } // namespace
 
-RuntimeProgram::RuntimeProgram(Platform::Port& _port, const RuntimeSettings& _settings, RootKeys* _rootKeys) noexcept
+RuntimeProgram::RuntimeProgram(Platform::Port& _port, const RuntimeSettings& _settings, RootKeys* _rootKeys,
+                               FallbackKeys* _fallbackKeys) noexcept
   : m_port(_port),
     m_core(_settings),
-    m_workspace(_rootKeys)
+    m_workspace(_rootKeys, _fallbackKeys)
 {
 }
 

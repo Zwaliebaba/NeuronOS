@@ -350,6 +350,62 @@ struct SetWeightsWish
   bool operator==(const SetWeightsWish&) const = default;
 };
 
+// The switch to new root keys, after one was stolen or an event was forged (ADR-078, ADR-148).
+
+/// Ask what there is to choose from. Nothing is changed until a switch is handed in.
+struct BeginSwitchWish
+{
+  bool operator==(const BeginSwitchWish&) const = default;
+};
+struct StopSwitchWish
+{
+  bool operator==(const StopSwitchWish&) const = default;
+};
+/// That root key was not yours, or was after all.
+struct SwitchKeyWish
+{
+  Crypto::Hash256 rootKey{};
+  bool isNotYours = false;
+  bool operator==(const SwitchKeyWish&) const = default;
+};
+/// The same of one event that a root key signed.
+struct SwitchEventWish
+{
+  Crypto::Hash256 event{};
+  bool isNotYours = false;
+  bool operator==(const SwitchEventWish&) const = default;
+};
+/// That root key is one of yours after the switch, or is not.
+struct SwitchKeepWish
+{
+  Crypto::Hash256 rootKey{};
+  bool stays = false;
+  bool operator==(const SwitchKeepWish&) const = default;
+};
+/// Make a new root key that is one of yours after the switch.
+struct SwitchNewKeyWish
+{
+  bool isUnsureAllowed = false; // even where it may be on the security key of another one
+  bool operator==(const SwitchNewKeyWish&) const = default;
+};
+/// A device that was removed or suspended when a forged event took it away comes back all the same, or does not.
+struct SwitchBringBackWish
+{
+  Crypto::Hash256 device{};
+  bool comesBack = false;
+  bool operator==(const SwitchBringBackWish&) const = default;
+};
+/// Type the fallback key in, write the next one down, and have the broker say what the switch would do.
+struct PrepareSwitchWish
+{
+  bool operator==(const PrepareSwitchWish&) const = default;
+};
+/// Ask about the switch that was prepared, sign it and hand it in.
+struct SignSwitchWish
+{
+  bool operator==(const SignSwitchWish&) const = default;
+};
+
 using WorkspaceWish =
   std::variant<CreateTaskWish, SetGoalWish, FinishWish, GiveNameWish, ClearNameWish, MarkSensitiveWish, HostWish, StopHostingWish,
                SuspendWish, LiftWish, RemoveWish, BackUpNowWish, ForgetNodeWish, IntroduceNodeWish, ConfirmNodeWish, StopAddingWish,
@@ -358,7 +414,8 @@ using WorkspaceWish =
                OpenRecoveryKeyWish, LockRecoveryKeyWish, CloseRecoveryKeyWish, LookAtRootKeyWish, MakeRootKeyWish, ReplaceRootKeyWish,
                ApproveFirstWish, GoOnWithKeyWish, GiveUpKeyWish, UseOtherKeyWish, BringInAppWish, DropPackageWish, LookAtPackageWish,
                PickAppWish, OfferVersionWish, PickForViewWish, MakeForViewWish, PreferWish, DescribeWish, SetWeightsWish,
-               NumbersCheckedWish, ComeBackWish, LetReadWish, BecomeDeviceWish, StopComingBackWish>;
+               NumbersCheckedWish, ComeBackWish, LetReadWish, BecomeDeviceWish, StopComingBackWish, BeginSwitchWish, StopSwitchWish,
+               SwitchKeyWish, SwitchEventWish, SwitchKeepWish, SwitchNewKeyWish, SwitchBringBackWish, PrepareSwitchWish, SignSwitchWish>;
 
 struct WorkspacePicture
 {
@@ -409,7 +466,8 @@ private:
     RecoveryKey,
     RootKey, // that is being replaced
     Restore, // of this device from a backup
-    Machine  // the only one where this machine is no device
+    Machine, // the only one where this machine is no device
+    Switch   // to new root keys
   };
   struct Scroll
   {
@@ -455,6 +513,8 @@ private:
   [[nodiscard]] std::int32_t DrawAddDevice(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] static std::int32_t DrawRestore(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] static std::int32_t DrawRecoveryKey(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
+  [[nodiscard]] static std::int32_t DrawSwitch(ListMaker& _maker, const ShownWorkspace& _workspace, const ShownSwitch& _switch,
+                                               std::int32_t _width) noexcept;
   [[nodiscard]] static std::int32_t DrawRootKey(ListMaker& _maker, const ShownWorkspace& _workspace, const Crypto::Hash256& _rootKey,
                                                 std::int32_t _width) noexcept;
   /// A field with its hint, and the first line below it.
@@ -480,6 +540,7 @@ private:
   [[nodiscard]] bool ActOnPlacement(const Target& _target, const ShownWorkspace& _workspace) noexcept;
   /// The same for a root key that is being replaced, and for the security key that something waits for.
   [[nodiscard]] bool ActOnRootKey(const Target& _target) noexcept;
+  [[nodiscard]] bool ActOnSwitch(const Target& _target) noexcept;
   void Act(const Target& _target, const ShownWorkspace& _workspace) noexcept;
   void MoveFocus(bool _isBack) noexcept;
   void Focus(const Target& _target) noexcept;

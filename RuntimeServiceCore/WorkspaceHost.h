@@ -30,7 +30,9 @@
 #include "RuntimeServiceCore/PackageDesk.h"
 #include "RuntimeServiceCore/PlacementKnowledge.h"
 #include "RuntimeServiceCore/RecoveryKeyDesk.h"
+#include "RuntimeServiceCore/FallbackKeys.h"
 #include "RuntimeServiceCore/RootKeyDesk.h"
+#include "RuntimeServiceCore/Switching.h"
 #include "RuntimeServiceCore/RootKeys.h"
 #include "RuntimeServiceCore/RuntimeRecords.h"
 #include "RuntimeServiceCore/TaskPinning.h"
@@ -56,7 +58,8 @@ class WorkspaceHost
 {
 public:
   /// `_rootKeys` outlive the host. Without them, what takes a root key can't be approved here.
-  explicit WorkspaceHost(RootKeys* _rootKeys = nullptr) noexcept;
+  /// `_fallbackKeys` outlives the host too, or is null where nothing here can hold a fallback key: then no switch is made.
+  explicit WorkspaceHost(RootKeys* _rootKeys = nullptr, FallbackKeys* _fallbackKeys = nullptr) noexcept;
   WorkspaceHost(const WorkspaceHost&) = delete;
   WorkspaceHost& operator=(const WorkspaceHost&) = delete;
 
@@ -237,6 +240,15 @@ private:
   void WriteToTask(const Crypto::Hash256& _task, const std::function<bool(WorkspaceCore::Edit&)>& _write) noexcept;
   void GiveName(const std::string& _name, const std::optional<Crypto::Hash256>& _target) noexcept;
   void AskIdentity(const Encoding::IdentityRequest& _request, OnIdentity _then) noexcept;
+  // ── The switch to new root keys (Switching.h) ──
+  /// Has the fallback key typed in and the next one written down, and the switch prepared with them.
+  void PrepareSwitch() noexcept;
+  /// Asks about the switch that is prepared, and has it signed by all that sign it.
+  void AskAboutSwitch() noexcept;
+  /// Signs the switch with the root keys that are left of `_keys`, one after another, then with the fallback key, and
+  /// hands it in. `_signed` is what the keys before them answered: the signer's first.
+  void SignSwitch(std::vector<std::uint8_t> _event, std::vector<Crypto::Hash256> _keys,
+                  std::vector<std::vector<std::uint8_t>> _signed) noexcept;
   void AskTask(const Encoding::TaskRequest& _request, OnTask _then) noexcept;
   void AskBackup(const Encoding::BackupRequest& _request, OnBackup _then) noexcept;
   /// The answer of one of the broker's desks, or why there is none. Its body is the desk's own.
@@ -287,6 +299,8 @@ private:
   RootKeyDesk m_keys;
   MachineDesk m_machine;
   ComingBack m_comingBack;
+  Switching m_switching;
+  FallbackKeys* m_fallbackKeys;
   DeviceAdding m_adding;
   PackageDesk m_packages;
   AppShelf m_shelf;
