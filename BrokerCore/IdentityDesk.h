@@ -10,6 +10,10 @@
 //
 // A request may arrive twice. Suspending a device that this device has suspended already answers with the suspension
 // that stands, and an event that is held already is held once.
+//
+// A switch to new root keys is prepared like any other event, and differently in three things (ADR-078): it is prepared
+// while the identity is contested, since it is what ends the contest; the answer says what it would void, by the rules
+// that will judge it; and it is taken only when every root key it names has signed it, so that somebody holds them.
 #pragma once
 
 #include "BrokerCore/ServingParts.h"
@@ -45,7 +49,15 @@ private:
   /// (ADR-077). None when the store did not say.
   void FindHeirStart(const Crypto::Hash256& _removedDevice, const Encoding::ItemLink& _cut, OnHeirStart&& _onStart) noexcept;
   void PrepareWith(const Crypto::Hash256& _rootKey, Encoding::KeyEventBody&& _body, const OnAnswer& _onAnswer) const noexcept;
+  /// A switch as the fallback key and a root key are to sign it, with what it would void (ADR-078).
+  void PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding::SwitchWish& _wish, const OnAnswer& _onAnswer) const noexcept;
+  /// Whether this device could still sign, and every root key still approve, under a list of algorithms (ADR-079).
+  [[nodiscard]] bool LeavesSigners(const Encoding::AcceptedAlgorithms& _algorithms) const noexcept;
   void Submit(Encoding::AskSubmit&& _asked, OnAnswer&& _onAnswer) noexcept;
+  void SubmitSwitch(Encoding::AskSubmitSwitch&& _asked, OnAnswer&& _onAnswer) noexcept;
+  /// Takes an event that was read already into the log, and has the store keep it.
+  void Take(Encoding::SignedRecord&& _event, OnAnswer&& _onAnswer) noexcept;
+  void ListEvents(const OnAnswer& _onAnswer) const noexcept;
   void Suspend(const Encoding::AskSuspend& _asked, OnAnswer&& _onAnswer) noexcept;
   void ListDevices(const OnAnswer& _onAnswer) const noexcept;
 
