@@ -174,7 +174,7 @@ profile for each confined program, and nothing removes those yet.
   the test tools.
 - Use a security key, or the chip in your PC, for your keys.
 - Switch to new root keys after one was stolen. The page is there, under *Your devices*, and nothing takes your fallback
-  key yet ([ADR-155](ADR/ADR-155-the-page-of-the-switch.md)).
+  key yet ([ADR-157](ADR/ADR-157-the-page-of-the-switch.md)).
 - Bring in an app, or open one other than those the test tools put in. The programs for it are there, and the button is
   not.
 - Lock NeuronCore with a PIN. Whoever sits at a device that runs can read what is on it.

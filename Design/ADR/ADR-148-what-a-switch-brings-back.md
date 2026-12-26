@@ -6,7 +6,7 @@ The rest was taken while carrying out the build plan the owner asked for (packag
 [ADR-078](ADR-078-the-switch-through-the-owners-door.md#limits) left to it) and is not yet reviewed by the owner.
 **Built: the shelf with its marks, the switch that names it, the start of a device that is void, and the carrier. Not
 built: adding a first device anew.** The page that asks the person is
-[ADR-155](ADR-155-the-page-of-the-switch.md). It changes what a broker keeps of the
+[ADR-157](ADR-157-the-page-of-the-switch.md). It changes what a broker keeps of the
 key-event log, so it is reviewed for security before its code is merged. Three reviews (2026-12-26) found it not
 ready; what they found is closed below or stands under Limits. The state after the owner's choice is not reviewed.
 
