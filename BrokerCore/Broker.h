@@ -34,6 +34,8 @@
 #include "BrokerCore/OutsideMachines.h"
 #include "BrokerCore/PairingDesk.h"
 #include "BrokerCore/RuntimeQuestions.h"
+#include "BrokerCore/SecurityKeyAsker.h"
+#include "BrokerCore/SecurityKeyDesk.h"
 #include "BrokerCore/ServingParts.h"
 #include "BrokerCore/StoreQuestions.h"
 #include "BrokerCore/TaskDecisions.h"
@@ -150,6 +152,7 @@ private:
   void StartWithoutIdentity() noexcept;
   void BeginJoining(const Encoding::MachineKeys& _keys, KeyLock&& _lock) noexcept;
   void FailToStart(std::string_view _reason) noexcept;
+  void OpenRootKeysDesk() noexcept;
   void RefuseWithoutIdentity(Neighbor& _neighbor, Ipc::CallArrived& _call) noexcept;
   void RefuseWithoutIdentity(Neighbor& _neighbor, Ipc::IncomingCallId _call) noexcept;
   void TakeLockedCall(Neighbor& _neighbor, Ipc::CallArrived&& _call) noexcept;
@@ -188,6 +191,8 @@ private:
   std::unique_ptr<LockedService> m_lockedService;      // there while a device that kept a standing key is locked
   std::unique_ptr<LockedService> m_endedLockedService; // which answers of the store still find after the unlocking
   std::unique_ptr<Joining> m_joining;                  // in its place where the store holds no identity
+  std::unique_ptr<SecurityKeyAsker> m_securityKeys;    // there from the start
+  std::unique_ptr<SecurityKeyDesk> m_rootKeys;         // there with a service or a joining, never while locked
   // Locked (ADR-144): the machine's keys are under a lock that waits for a secret. The broker has no key. It signs
   // nothing, reads nothing a session brings, and answers the desk that unlocks it alone.
   bool m_isLocked = false;

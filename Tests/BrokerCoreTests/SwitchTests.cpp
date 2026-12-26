@@ -445,6 +445,60 @@ public:
     Assert::IsFalse(seat.Store().isBroken);
   }
 
+  TEST_METHOD(ASwitchByAReplacedInKeyEndsTheContestOfTheKeyItReplacedThroughTheDoor)
+  {
+    // ADR-149's third case, through the broker and its door. The second root key replaced the first by a new key, and
+    // the new key added a device. Whoever holds the removed first key replaces the second key from the inception
+    // alone: the identity is contested. The owner holds the new key and the fallback key.
+    const TestKey newKey(40);
+    Encoding::SignedRecord contesting;
+    Hash256 added{};
+    Seat seat(CENTER,
+              [&](Household& _house)
+              {
+                contesting =
+                  _house.RootEvent(Encoding::ReplaceRootKey{.removedKey = _house.rootKeys[1].Name(), .addedKey = TestKey(6).Group()}, 0);
+                static_cast<void>(
+                  _house.AddRootEvent(Encoding::ReplaceRootKey{.removedKey = _house.rootKeys[0].Name(), .addedKey = newKey.Group()}, 1));
+                added = AddSignedBy(_house, newKey, ForgedDevice());
+              });
+    seat.Start();
+    const auto isYours = [&seat, &added]
+    {
+      const auto devices = seat.Devices().devices;
+      const auto found = std::ranges::find(devices, added, &Encoding::KnownDevice::device);
+      return found != devices.end() && !found->isRemoved;
+    };
+    Assert::IsTrue(isYours(), L"the new key's device is not yours to begin with: the test is wrong");
+    const auto taken = seat.machine.AskAsStore(0, Encoding::TakeKeyEvents{{contesting}});
+    Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(taken).verdicts == std::vector{RecordVerdict::Taken});
+    seat.Store().events.push_back(contesting);
+    Assert::IsTrue(seat.Devices().isContested, L"the removed key did not contest the identity: the test is wrong");
+
+    const Encoding::SwitchPrepared prepared = seat.Done<Encoding::SwitchPrepared>(
+      Encoding::AskPrepare{.rootKey = newKey.Name(), .wish = WishFor({NameOfEvent(contesting.record)})});
+    Assert::IsTrue(prepared.endsContest, L"the prepared switch does not end the contest");
+    const Hash256 name = NameOfEvent(prepared.event);
+    const auto submitted = seat.Done<Encoding::EventSubmitted>(
+      Encoding::AskSubmitSwitch{.event = {.record = prepared.event, .signatures = SignedByAll(name, {TestKey(FALLBACK), newKey})},
+                                .shown = SignedByAll(name, {TestKey(NEW_ROOT_ONE), TestKey(NEW_ROOT_TWO)})});
+    Assert::IsTrue(submitted.verdict == RecordVerdict::Taken && submitted.counts, L"the switch does not count");
+    static_cast<void>(seat.machine.RunUntil([] { return false; }, SECOND));
+    const Encoding::DevicesKnown after = seat.Devices();
+    Assert::IsFalse(after.isContested, L"the identity is still contested");
+    Assert::IsTrue(after.rootKeys == prepared.rootKeys);
+    Assert::IsTrue(isYours(), L"the new key's device is lost");
+    Assert::IsFalse(seat.Store().isBroken);
+
+    // The removed key signs once more, from the inception alone: nothing changes.
+    const Encoding::SignedRecord again =
+      seat.house.RootEvent(Encoding::ReplaceRootKey{.removedKey = seat.house.rootKeys[1].Name(), .addedKey = TestKey(41).Group()}, 0);
+    static_cast<void>(seat.machine.AskAsStore(0, Encoding::TakeKeyEvents{{again}}));
+    static_cast<void>(seat.machine.RunUntil([] { return false; }, SECOND));
+    Assert::IsFalse(seat.Devices().isContested, L"a key that the switch ended contests the identity again");
+    Assert::IsTrue(seat.Devices().rootKeys == prepared.rootKeys && isYours());
+  }
+
   TEST_METHOD(TwoSwitchesThatDidNotKnowEachOtherLeaveTheIdentityContested)
   {
     // Whoever holds the fallback key and a root key switches on a device that has not heard of your switch.

@@ -92,6 +92,10 @@ struct Installation
   std::optional<std::uint64_t> strayLabel; // a channel is to be handed over under this label
   bool isStrayClosed = false;
   bool isUnplugged = false; // its gate passes nothing on, either way
+  /// What the security key that is plugged in says to an ask. Without one the launcher answers that there is no screen.
+  std::function<Bytes(std::span<const std::uint8_t>)> securityKey;
+  bool isNobodyTouching = false; // nobody touches it, and Windows's window stays
+  std::size_t openAskCount = 0;  // the windows that stand
 };
 
 /// The machine that the test plays, by its session.
@@ -196,6 +200,7 @@ public:
       {
         m_state.installations[place]->isStrayClosed = true;
       }
+      TakeAsk(place, _event);
       for (const auto& link : m_ends[place].links)
       {
         link->Handle(_event);
@@ -222,6 +227,7 @@ private:
     std::array<std::unique_ptr<Ipc::ChannelLink>, NEIGHBOR_COUNT> links;
     std::array<std::map<Ipc::OutgoingCallId, OnAnswer>, NEIGHBOR_COUNT> made;
     std::optional<Platform::ChannelId> stray;
+    std::vector<Platform::ChannelId> asking; // the processes that ask a security key
     bool isStopMade = false;
     std::vector<Ipc::CallArrived> slow; // what its store has not answered yet (StoreStandIn::isSlowToServe)
   };
@@ -410,7 +416,38 @@ private:
       }
       return Encoding::WriteBrokerToGateAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::DatagramsSent{}});
     }
-    return std::unexpected(Encoding::EncodingFault::UnknownNumber); // a broker asks nothing of the launcher
+    // All that a broker asks of the launcher is a process that asks a security key.
+    const auto call = Encoding::ReadLauncherCall(_record);
+    const auto* const ask = call ? std::get_if<Encoding::AskSecurityKeyProcess>(&*call) : nullptr;
+    if (ask == nullptr)
+    {
+      return std::unexpected(Encoding::EncodingFault::UnknownNumber);
+    }
+    if (!installation.securityKey)
+    {
+      return Encoding::WriteLauncherAnswer(Encoding::LauncherAnswer::NoScreen);
+    }
+    const auto pair = m_port.CreateChannelPair();
+    static_cast<void>(m_port.HandChannel(pair->second, m_ends[_place].process, ask->question).has_value());
+    m_ends[_place].asking.push_back(pair->first);
+    ++installation.openAskCount;
+    return Encoding::WriteLauncherAnswer(Encoding::LauncherAnswer::Done);
+  }
+
+  /// Plays the process that asks a security key: the ask comes, the answer goes, and a closed channel ends it.
+  void TakeAsk(std::size_t _place, const Platform::Event& _event) noexcept
+  {
+    Installation& installation = *m_state.installations[_place];
+    std::vector<Platform::ChannelId>& asking = m_ends[_place].asking;
+    if (const auto* message = std::get_if<Platform::MessageArrived>(&_event);
+        message != nullptr && std::ranges::contains(asking, message->channel) && !installation.isNobodyTouching)
+    {
+      static_cast<void>(m_port.Send(message->channel, installation.securityKey(message->bytes)).has_value());
+    }
+    if (const auto* closed = std::get_if<Platform::ChannelClosed>(&_event); closed != nullptr)
+    {
+      installation.openAskCount -= std::erase(asking, closed->channel);
+    }
   }
 
   void MakeCalls(std::size_t _place) noexcept

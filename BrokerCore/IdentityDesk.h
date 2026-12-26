@@ -17,6 +17,7 @@
 #pragma once
 
 #include "BrokerCore/ServingParts.h"
+#include "Crypto/Hash256.h"
 #include "Encoding/OwnerRequest.h"
 
 #include <cstdint>
@@ -26,6 +27,12 @@
 
 namespace Neuron::BrokerCore
 {
+
+/// Whether an event may be prepared that makes this a root key. A public half looks no different on a page when it is
+/// somebody else's, so it is one that stands in the past the event names, which only a switch has, or one that this
+/// broker made on a security key. Where the keys are fixtures any is taken (ADR-146).
+[[nodiscard]] bool MayBecomeRootKey(const Crypto::Hash256& _rootKey, std::span<const Crypto::Hash256> _standingInThePast, bool _isMadeHere,
+                                    bool _hasFixtureKeys) noexcept;
 
 class IdentityDesk
 {
@@ -52,9 +59,9 @@ private:
   /// The last link of a removed device's chain, at or below the cut, up to which this device's store holds every item
   /// (ADR-077). None when the store did not say.
   void FindHeirStart(const Crypto::Hash256& _removedDevice, const Encoding::ItemLink& _cut, OnHeirStart&& _onStart) noexcept;
-  void PrepareWith(const Crypto::Hash256& _rootKey, Encoding::KeyEventBody&& _body, const OnAnswer& _onAnswer) const noexcept;
+  void PrepareWith(const Crypto::Hash256& _rootKey, Encoding::KeyEventBody&& _body, const OnAnswer& _onAnswer) noexcept;
   /// A switch as the fallback key and a root key are to sign it, with what it would void (ADR-078).
-  void PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding::SwitchWish& _wish, const OnAnswer& _onAnswer) const noexcept;
+  void PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding::SwitchWish& _wish, const OnAnswer& _onAnswer) noexcept;
   /// Whether this device could still sign, and every root key still approve, under a list of algorithms (ADR-079).
   [[nodiscard]] bool LeavesSigners(const Encoding::AcceptedAlgorithms& _algorithms) const noexcept;
   void Submit(Encoding::AskSubmit&& _asked, OnAnswer&& _onAnswer) noexcept;

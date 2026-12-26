@@ -332,7 +332,7 @@ public:
                       .app = APP,
                       .holder = {.kind = Encoding::PrincipalKind::Agent, .name = NameOf(31, 1)},
                       .arguments = {'c', 0},
-                      .imports = {Encoding::WatchImport{.object = TALLY}, Encoding::WatchImport{.object = FOREIGN}}}}};
+                      .imports = {Encoding::WatchImport{.object = TALLY}, Encoding::WatchImport{.object = VAULT}}}}};
       world.kept[Encoding::STARTED_PROGRAMS_NAME] = Encoding::WriteStartedPrograms(programs).value_or(std::vector<std::uint8_t>{});
       world.agentMayRead = TALLY;
       world.isNextAgentReadLate = isLate;
@@ -351,7 +351,7 @@ public:
       Assert::IsTrue(seen[0].outcome == (isLate ? PCode::Outcome::TimedOut : PCode::Outcome::Done));
       Assert::IsTrue(seen[1].outcome == PCode::Outcome::Rejected && seen[1].values.empty());
       Assert::AreEqual(std::size_t{2}, world.agentReads.size());
-      Assert::IsTrue(world.agentReads[0].object == TALLY && world.agentReads[1].object == FOREIGN);
+      Assert::IsTrue(world.agentReads[0].object == TALLY && world.agentReads[1].object == VAULT);
     }
   }
 
@@ -375,14 +375,33 @@ public:
     Assert::IsTrue(!started.world.localSends.empty() && started.world.localSends[0].task == TASK);
     Assert::IsTrue(started.world.localSends[0].capability.delegation.has_value(), L"and only an agent's delegation is left out");
 
-    Started mixed(true);
+    std::vector<Encoding::ProgramImport> callsTwo = CallerImports(TALLY);
+    callsTwo.push_back(CallerImports(FOREIGN)[1]);
+    std::vector<Encoding::ProgramImport> watchesAnother = CallerImports(TALLY);
+    watchesAnother[0] = Encoding::WatchImport{.object = FOREIGN};
+    const std::vector<Encoding::ProgramImport> onlyWatches{Encoding::WatchImport{.object = TALLY},
+                                                           Encoding::WatchImport{.object = FOREIGN}};
+    for (const std::vector<Encoding::ProgramImport>& imports : {callsTwo, watchesAnother, onlyWatches})
+    {
+      Started mixed(true);
+      mixed.world.StartCaller(imports);
+      Rig other(mixed.world);
+      other.Run(60 * ONE_SECOND);
+      Assert::IsTrue(mixed.world.started.empty(), L"it was started with objects of two tasks");
+      Assert::AreEqual(std::size_t{1}, CountOf(mixed.world, "a program was handed objects of more than one task, and is not started"));
+    }
+  }
+
+  TEST_METHOD(AProgramIsNotStartedWithAnObjectThatIsNotHere)
+  {
+    Started started(true);
     std::vector<Encoding::ProgramImport> imports = CallerImports(TALLY);
-    imports.push_back(CallerImports(FOREIGN)[1]);
-    mixed.world.StartCaller(std::move(imports));
-    Rig other(mixed.world);
-    other.Run(60 * ONE_SECOND);
-    Assert::IsTrue(mixed.world.started.empty(), L"it was started with objects of two tasks");
-    Assert::AreEqual(std::size_t{1}, CountOf(mixed.world, "a program was handed objects of more than one task, and is not started"));
+    imports[0] = Encoding::WatchImport{.object = NameOf(40, 1)};
+    started.world.StartCaller(std::move(imports));
+    Rig rig(started.world);
+    rig.Run(60 * ONE_SECOND);
+    Assert::IsTrue(started.world.started.empty(), L"nothing says which task the object is of");
+    Assert::AreEqual(std::size_t{1}, CountOf(started.world, "a program was handed an object that is not here, and is not started"));
   }
 
   TEST_METHOD(ARecordThatCanNotBeReadStartsNothing)

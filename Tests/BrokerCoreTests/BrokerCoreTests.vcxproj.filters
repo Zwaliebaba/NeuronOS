@@ -34,7 +34,9 @@
     <ClCompile Include="ReviewTests.cpp" />
     <ClCompile Include="ReceivedCallTests.cpp" />
     <ClCompile Include="RecoveryKeyTests.cpp" />
+    <ClCompile Include="RootKeyMakerTests.cpp" />
     <ClCompile Include="SecurityKeyAskerTests.cpp" />
+    <ClCompile Include="SecurityKeyDeskTests.cpp" />
     <ClCompile Include="SecurityKeyQuestionTests.cpp" />
     <ClCompile Include="ServiceTests.cpp" />
     <ClCompile Include="LockedStartTests.cpp" />
@@ -49,6 +51,7 @@
     <ClInclude Include="Household.h" />
     <ClInclude Include="HouseholdIdentity.h" />
     <ClInclude Include="Machine.h" />
+    <ClInclude Include="KnownSecurityKey.h" />
     <ClInclude Include="SecurityKeySays.h" />
     <ClInclude Include="NodeStoreStandIn.h" />
     <ClInclude Include="Office.h" />

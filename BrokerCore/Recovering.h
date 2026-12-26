@@ -40,12 +40,14 @@
 #include "BrokerCore/TrustedClock.h"
 #include "Encoding/BackupDesk.h"
 #include "Encoding/OwnerRequest.h"
+#include "Encoding/RootKeyDesk.h"
 #include "Platform/Port.h"
 
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -67,6 +69,11 @@ public:
   /// Whether a request at the backup desk is one of these.
   [[nodiscard]] static bool IsAskedHere(const Encoding::BackupRequest& _request) noexcept;
   void Ask(const Encoding::BackupRequest& _request, OnAnswer&& _onAnswer) noexcept;
+  /// The root keys that the nodes named, none of them judged.
+  [[nodiscard]] std::vector<Encoding::KeyGroup> RootKeys() const noexcept;
+  /// Whether a root key has to sign exactly this now for the recovery to go on.
+  [[nodiscard]] bool IsPrepared(Encoding::RootKeySigns _kind, const Crypto::Hash256& _rootKey,
+                                std::span<const std::uint8_t> _record) const noexcept;
   /// The store was asked to keep this machine as a device: the broker starts again and reads what is there.
   [[nodiscard]] bool HasEnded() const noexcept;
   /// A recovery was begun and has not failed. Nothing else that makes this machine a device may begin meanwhile.

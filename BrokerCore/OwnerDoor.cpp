@@ -20,14 +20,22 @@ using PCode::Outcome;
 /// A kept value and what a call's answer has around it.
 constexpr std::uint32_t BOX_ANSWER_BYTES_MAX = static_cast<std::uint32_t>(Encoding::OWNER_BOX_BYTES_MAX) + 4096;
 
-/// Reads one of the broker's kept values. None where there is none, or where the store did not say.
+} // namespace
+
 void ReadKept(Neighbor& _store, const Crypto::Hash256& _name,
               std::function<void(std::optional<std::vector<std::uint8_t>>&&)>&& _onRead) noexcept
+{
+  ReadKeptOrSilence(_store, _name, [onRead = std::move(_onRead)](bool /*_hasStoreSaid*/, std::optional<std::vector<std::uint8_t>>&& _bytes)
+                    { onRead(std::move(_bytes)); });
+}
+
+void ReadKeptOrSilence(Neighbor& _store, const Crypto::Hash256& _name,
+                       std::function<void(bool, std::optional<std::vector<std::uint8_t>>&&)>&& _onRead) noexcept
 {
   auto record = Encoding::WriteBrokerToStore(Encoding::BrokerToStore{Encoding::ReadKeptValue{_name}});
   if (!record)
   {
-    _onRead(std::nullopt);
+    _onRead(false, std::nullopt);
     return;
   }
   _store.Call(std::move(*record), BOX_ANSWER_BYTES_MAX, Ipc::NO_DEADLINE,
@@ -40,11 +48,9 @@ void ReadKept(Neighbor& _store, const Crypto::Hash256& _name,
                 auto* read = answer && answer->outcome == Outcome::Done && answer->results
                                ? std::get_if<Encoding::KeptValueRead>(&*answer->results)
                                : nullptr;
-                onRead(read != nullptr ? std::move(read->bytes) : std::nullopt);
+                onRead(read != nullptr, read != nullptr ? std::move(read->bytes) : std::nullopt);
               });
 }
-
-} // namespace
 
 OwnerDoor::OwnerDoor(ServingParts& _parts) noexcept
   : m_parts(_parts),
@@ -70,6 +76,11 @@ void OwnerDoor::SetOutsideDesk(Desk&& _desk) noexcept
 void OwnerDoor::SetPairingDesk(Desk&& _desk) noexcept
 {
   m_pairing = std::move(_desk);
+}
+
+void OwnerDoor::SetRootKeysDesk(Desk&& _desk) noexcept
+{
+  m_rootKeys = std::move(_desk);
 }
 
 void OwnerDoor::Ask(std::span<const std::uint8_t> _request, std::uint64_t _deadlineNanoseconds, OnAnswer&& _onAnswer) noexcept
@@ -113,6 +124,13 @@ void OwnerDoor::Ask(std::span<const std::uint8_t> _request, std::uint64_t _deadl
     if (m_outside)
     {
       m_outside(request->body, _deadlineNanoseconds, std::move(_onAnswer));
+      return;
+    }
+    break;
+  case Encoding::OwnerDesk::RootKeys:
+    if (m_rootKeys)
+    {
+      m_rootKeys(request->body, _deadlineNanoseconds, std::move(_onAnswer));
       return;
     }
     break;

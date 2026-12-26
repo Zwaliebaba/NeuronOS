@@ -36,6 +36,8 @@ from RunDemonstrator import Failure, note
 ROOT = demonstrator.ROOT
 PACKAGE_NAME = "TwoMachines"
 MARKER = "PACKAGE.txt"
+# Only an installation that somebody sits at starts these (ADR-122, ADR-146).
+SCREEN_PROGRAMS = ("Screen.exe", "SecurityKey.exe")
 SCRIPTS = ("Build/RunInstallation.py", "Build/RunDemonstrator.py", "Design/Demonstrator.md")
 # The C runtime's libraries: what a machine without Visual Studio does not have. The rest a program imports is Windows'.
 RUNTIME_PREFIXES = ("vcruntime", "msvcp", "concrt", "ucrtbased")
@@ -129,7 +131,8 @@ def pack_programs(output, built, components, runtime_folders):
       shutil.copyfile(library, folder / library.name)  # the bytes alone, not who may reach the original
     libraries.update(library.name for library in needed)
 
-  services = {name: built / name for name in demonstrator.PROGRAMS if name != "Fixture.exe"} | {"Screen.exe": built / "Screen.exe"}
+  services = {name: built / name for name in demonstrator.PROGRAMS if name != "Fixture.exe"}
+  services |= {name: built / name for name in SCREEN_PROGRAMS}
   pack(output / installation.PROGRAMS.name, services)
   pack(output / installation.STAND_IN_PROGRAMS.name, services | {"RuntimeService.exe": built / "StandIn.exe"})
   pack(output / installation.SIGNING_PROGRAMS.name, services | {"RuntimeService.exe": built / "SigningRuntime.exe"})
@@ -141,7 +144,7 @@ def pack_programs(output, built, components, runtime_folders):
 def prepare(configuration, output, is_arm64_too):
   platform = demonstrator.native_platform()
   built, components = demonstrator.build_folders(platform, configuration)
-  programs_needed = demonstrator.PROGRAMS + ("StandIn.exe", "SigningRuntime.exe", "Screen.exe")
+  programs_needed = demonstrator.PROGRAMS + ("StandIn.exe", "SigningRuntime.exe") + SCREEN_PROGRAMS
   need(built, programs_needed)
   need(components, demonstrator.COMPONENTS)
   arm64_built = demonstrator.build_folders("ARM64", configuration)[0]

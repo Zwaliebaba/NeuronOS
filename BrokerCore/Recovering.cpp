@@ -165,6 +165,26 @@ bool Recovering::IsAskedHere(const Encoding::BackupRequest& _request) noexcept
          std::holds_alternative<Encoding::AskContinueFromBackup>(_request) || std::holds_alternative<Encoding::AskStopRecovery>(_request);
 }
 
+std::vector<Encoding::KeyGroup> Recovering::RootKeys() const noexcept
+{
+  return m_attempt ? m_attempt->rootKeys : std::vector<Encoding::KeyGroup>{};
+}
+
+bool Recovering::IsPrepared(Encoding::RootKeySigns _kind, const Crypto::Hash256& _rootKey,
+                            std::span<const std::uint8_t> _record) const noexcept
+{
+  if (!m_attempt)
+  {
+    return false;
+  }
+  const auto isIt = [_record](const std::vector<std::uint8_t>& _written) { return std::ranges::equal(_written, _record); };
+  // Any of them may sign the permissions, and the one that did signs the event.
+  return _kind == Encoding::RootKeySigns::BackupPermit
+           ? m_attempt->stage == RecoveryStage::AwaitingPermits && std::ranges::any_of(m_attempt->permits, isIt)
+           : _kind == Encoding::RootKeySigns::KeyEvent && m_attempt->stage == RecoveryStage::AwaitingSignature &&
+               _rootKey == m_attempt->rootKey && isIt(m_attempt->addDevice);
+}
+
 bool Recovering::HasEnded() const noexcept
 {
   return m_hasEnded;

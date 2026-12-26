@@ -10,7 +10,10 @@
     <ClCompile Include="OwnNews.cpp" />
     <ClCompile Include="MachineSigner.cpp" />
     <ClCompile Include="Recovering.cpp" />
+    <ClCompile Include="PreparedRecords.cpp" />
+    <ClCompile Include="SecurityKeyDesk.cpp" />
     <ClCompile Include="Restoring.cpp" />
+    <ClCompile Include="RootKeyMaker.cpp" />
     <ClCompile Include="RecoveryKey.cpp" />
     <ClCompile Include="SecurityKeyAsker.cpp" />
     <ClCompile Include="SecurityKeyQuestion.cpp" />
@@ -78,7 +81,10 @@
     <ClInclude Include="MachineSigner.h" />
     <ClInclude Include="PairingDesk.h" />
     <ClInclude Include="Recovering.h" />
+    <ClInclude Include="PreparedRecords.h" />
+    <ClInclude Include="SecurityKeyDesk.h" />
     <ClInclude Include="Restoring.h" />
+    <ClInclude Include="RootKeyMaker.h" />
     <ClInclude Include="RecoveryKey.h" />
     <ClInclude Include="SecurityKeyAsker.h" />
     <ClInclude Include="SecurityKeyQuestion.h" />

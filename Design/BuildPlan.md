@@ -54,7 +54,7 @@ The owner paused the work, and ended the pause the same day. How to take it up a
 | What | Where | What it still needs |
 |---|---|---|
 | P62, the trial | Draft PR 182, `claude/project-thread-8iacjs` | ADR 147, written from what the trial's Debug jobs log. Only then a change to the port |
-| P36, the broker's side | `claude/project-thread-k42gmc` | Two medium findings of the security review (45 and 46), and a whole run of `BrokerCoreTests`. MSVC has not built it. Its kept value 16 becomes 17, since P61 has 16. Then the runtime's side |
+| P36, the broker's side | `claude/project-thread-3s8g8g`, which took over `-k42gmc` | Findings 45 and 46 are fixed, P23 is in it, security keys sign a switch, and its kept value is 17. The security review has passed it. Green CI: MSVC has not built it. Then the runtime's side |
 | P37, replacing a root key and approving again first. P50, the numbers for a total loss and coming back | No branch: [two bundles in the handover package](Restarting.md#going-on-with-the-open-work), under `screen/` | The review has passed an earlier state of both. What was added since is unreviewed |
 | P61 | `claude/project-thread-nakged` | A PIN in the chip and a security key as ways in, which need P36's process for them, and a last security review. Stopping as a way to lock and the lock page are built, with a test's lock that a typed text opens, and are unreviewed. The product's lock today opens by a secret that everybody knows, so it protects nothing yet. It merges after M2 |
 | P49, the counting of days | Two commits, b426148 and a3e5cfe, which `main` holds and took back again. They are to be cherry-picked anew | The dropping itself waited for P47, which is in |

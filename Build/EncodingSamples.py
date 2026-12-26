@@ -57,6 +57,7 @@ RECORDS = ["KeyEvent", "WorkingKeyCertificate", "Token", "HostingDecision", "Cha
            "ToldLocks", "SecurityKeyAsk", "SecurityKeyAnswer",
            "OutsideQuestion", "OutsideStatement", "RunTerms", "OutsideRequest", "OutsideResult", "TaskRegions",
            "AgentDelegation", "AuditBatch", "AuditMark",
+           "RootKeyRequest", "RootKeyResult", "RootKeyBook",
            "DeviceLockRecord", "LockRequest", "LockResult",
            "StandingCertificate", "LockedSessionCertificate", "LockedSessionProof", "StandingKeys", "NewsLockedFor"]
 
@@ -901,6 +902,34 @@ def audit_records():
   ]
 
 
+def root_key_records():
+  """Root keys on security keys: what the person asks, how it goes, and what a device keeps of their credentials (ADR-146)."""
+  progress = lambda stage, rest: VERSION + u8(1) + u64(0x77) + u8(stage) + rest
+  nothing_made = optional(None) + u8(0) + u8(0) + optional(None) + sized(b"")
+  credential = lambda fill: sized(bytes([fill]) * 16) + sized(bytes([fill + 1]) * 97)
+  new = credential(0x41) + optional(credential(0x43)) + optional(credential(0x45))
+  learned = credential(0x47) + optional(None) + optional(None)
+  return [
+    ("AskMakeRootKey", "RootKeyRequest", VERSION + u8(1) + u64(0x77) + u8(1)),
+    ("AskSignWithRootKey", "RootKeyRequest", VERSION + u8(2) + u64(0x77) + group_name(ROOT_ONE) + u8(3) + sized(b"\x58\x59")),
+    ("AskGoOnWithRootKey", "RootKeyRequest", VERSION + u8(3) + u64(0x77)),
+    ("AskGiveUpRootKey", "RootKeyRequest", VERSION + u8(4) + u64(0x77)),
+    ("AskRootKeyProgress", "RootKeyRequest", VERSION + u8(5) + u64(0x77)),
+    ("AskRootKeysHere", "RootKeyRequest", VERSION + u8(6)),
+    ("RootKeyTouch", "RootKeyResult", progress(2, optional(group_name(ROOT_ONE)) + u32(1) + u32(7) + nothing_made)),
+    ("RootKeySwap", "RootKeyResult", progress(3, optional(None) + u32(2) + u32(7) + nothing_made)),
+    ("RootKeyMade", "RootKeyResult",
+     progress(4, optional(None) + u32(0) + u32(0) + optional(None) + u8(0) + u8(0) + optional(ROOT_ONE) + sized(b""))),
+    ("RootKeySigned", "RootKeyResult",
+     progress(4, optional(None) + u32(0) + u32(0) + optional(None) + u8(0) + u8(0) + optional(None) + sized(b"\x5A\x5B"))),
+    ("RootKeyNotMade", "RootKeyResult",
+     progress(5, optional(None) + u32(0) + u32(0) + optional(u8(10)) + u8(0) + u8(1) + optional(None) + sized(b""))),
+    ("RootKeysAreHere", "RootKeyResult", VERSION + u8(2) + listed([name(0x31), name(0x32)])),
+    ("BookOfTwoRootKeys", "RootKeyBook", VERSION + listed([new, learned])),
+    ("BookOfNoRootKey", "RootKeyBook", VERSION + listed([])),
+  ]
+
+
 def samples():
   """Every sample: (its name, its record, the kind its name is taken with or None, its bytes)."""
   found = [(sample, "KeyEvent", KIND_KEY_EVENT, data) for sample, data in key_events().items()]
@@ -917,6 +946,7 @@ def samples():
   found += [(sample, record, None, data) for sample, record, data in task_records()]
   found += [(sample, record, None, data) for sample, record, data in audit_records()]
   found.append(("AgentDelegation", "AgentDelegation", KIND_AGENT_DELEGATION, agent_delegation()))
+  found += [(sample, record, None, data) for sample, record, data in root_key_records()]
   found += [(sample, "Change", KIND_CHANGE, data) for sample, data in changes().items()]
   chunks = listed([name(0xA1) + name(0xA2) + name(0x11), name(0xA3) + name(0xA2) + name(0x13)])
   head = VERSION + name(0x68) + name(0x11) + u64(8) + u32(1) + u32(1)
