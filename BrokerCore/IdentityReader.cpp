@@ -265,6 +265,7 @@ void IdentityReader::ReadFloor() noexcept
                                    floor = *kept;
                                  }
                                  m_identity = std::make_unique<LocalIdentity>(m_port, m_keys->identity, floor);
+                                 m_identity->log.KeepShelf();
                                  m_identity->log.ReadStore(true);
                                  ReadEvents(0);
                                });

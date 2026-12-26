@@ -45,6 +45,8 @@ inline constexpr std::size_t CERTIFICATES_PER_DEVICE_MAX = 64;
 /// How many bytes of records the shelf holds for one root key (ADR-148): what one kept value holds, less the room that
 /// writing the list takes. Each root key has that much, and only whoever holds the key can use it up.
 inline constexpr std::size_t SHELF_BYTES_MAX = Encoding::KEPT_BYTES_MAX - 4096;
+/// How many suspensions of one device the shelf keeps. A device that is suspended once is suspended.
+inline constexpr std::size_t SHELF_SUSPENSIONS_PER_DEVICE_MAX = 4;
 /// What one record on the shelf is counted as beside its own bytes: the two lengths it is written with.
 inline constexpr std::size_t SHELF_RECORD_OVERHEAD_BYTES = 8;
 
@@ -99,6 +101,9 @@ public:
     Crypto::Hash256 rootKey{};
     std::vector<Encoding::SignedRecord> records;
   };
+  /// From here on this log keeps a shelf. Only the log of a device's own identity does: a store writes it down there,
+  /// and nowhere else. Without it nothing is kept, and what TakeShelf is given is not taken.
+  void KeepShelf() noexcept;
   /// Between the two calls the events that are taken are the store's own, read at a start.
   void ReadStore(bool _isReading) noexcept;
   /// Every key that an event held here names as a root key, whether it still is one or not: the keys that may have a shelf.
@@ -127,6 +132,16 @@ public:
   [[nodiscard]] const Crypto::Hash256* FindShelvedDeviceOf(const Crypto::Hash256& _signingKeys) const noexcept;
   /// The devices whose additions the shelf holds, in the order of their names and at most `_countMax`.
   [[nodiscard]] std::vector<Crypto::Hash256> ShelvedDeviceNames(std::size_t _countMax) const noexcept;
+  /// What the shelf holds, as the person is shown it beside the log's events: a switch brings these back unless the
+  /// person says that they are not theirs. In ascending order of their names.
+  struct KeptEvent
+  {
+    Crypto::Hash256 id{};
+    Rules::KeyEventKind kind{};
+    Crypto::Hash256 signer{};
+    Crypto::Hash256 subject{};
+  };
+  [[nodiscard]] std::vector<KeptEvent> KeptEvents() const noexcept;
   /// Whether the shelf holds an event of this name.
   [[nodiscard]] bool IsShelved(const Crypto::Hash256& _name) const noexcept;
 
@@ -240,7 +255,10 @@ private:
   };
   struct ShelvedEvent
   {
-    Crypto::Hash256 signer{}; // the root key
+    Crypto::Hash256 signer{}; // the root key in whose room it is kept
+    Crypto::Hash256 author{}; // who signed it: that root key, or for a suspension the device
+    Rules::KeyEventKind kind{};
+    Crypto::Hash256 subject{}; // the device that a removal or a suspension is about
     Encoding::SignedRecord record;
     std::uint64_t order = 0; // rises with each record that is kept
   };
@@ -260,7 +278,8 @@ private:
                        Encoding::KeyEvent&& _event) noexcept;
   void Hold(const Crypto::Hash256& _name, const Crypto::Hash256& _signer, Encoding::KeyEvent&& _event,
             const Encoding::SignedRecord* _record = nullptr) noexcept;
-  /// Keeps an event that is about to be forgotten, if it counted here and a root key signed it.
+  /// Keeps an event that is about to be forgotten, if it counted here and a root key signed it, or if it is a
+  /// suspension of a device whose addition is held or kept.
   void PutOnShelf(const Crypto::Hash256& _name, const HeldEvent& _held) noexcept;
   /// Takes from the shelf what belongs to a key that no held event names as a root key any more.
   void DropShelvesWithoutKey() noexcept;
@@ -299,6 +318,7 @@ private:
   mutable bool m_areShelvedDevicesRead = false;
   bool m_isOffering = false;
   bool m_isReadingStore = false;
+  bool m_hasShelf = false;
   std::uint64_t m_revision = 0;
   std::vector<Crypto::Hash256> m_withheld;
   Crypto::Hash256 m_withheldBy{};

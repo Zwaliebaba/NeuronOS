@@ -2,9 +2,10 @@
 
 **Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-26
 (package P50, for the limit that [ADR-078](ADR-078-the-switch-through-the-owners-door.md#limits) left to it). **Built:
-the shelf, the switch that names it, and the start of a device that is void. Not built: the carrier, and adding a first
+the shelf, the switch that names it, the start of a device that is void, and the carrier. Not built: adding a first
 device anew.** It changes what a broker keeps of the key-event log, so it is reviewed for security before its code is
-merged. That review has not been done.
+merged. A first review (2026-12-26) found it not ready. What it found is closed below, except for one case that waits
+for a decision on the rules: see "Open after the first review". The carrier has not been reviewed.
 
 ## Context
 
@@ -62,6 +63,21 @@ device signs. At a start the store's events all pass for ones that counted: the 
   have needed is gone. A switch that counts can itself be left unnamed by a later one, so no held event says that
   something is gone for good. What you left out on purpose therefore stays on the shelf, and comes back only if you
   later say that the switch which left it out was not yours.
+- **A kept event is its key's.** An event does not say who signed it: the signatures lie beside it. One whose name is
+  on the shelf is taken into the log from the shelf alone, under the key it was kept for. Offered from outside with
+  another root key's signature it is set aside. Otherwise whoever holds one root key signs your kept additions too and
+  moves them into that key's room.
+- **What comes back from the shelf and is left out again is kept again**, as is one that is offered from outside while
+  it is kept.
+- **A suspension is kept with the device it suspends**, in the room of the key that added that device, four for each
+  device at most. A root key signs no suspension, so this is the one kind of record in a room that its key did not
+  sign. A device that comes back comes back as suspended as it was.
+- **What removes or suspends a device never leaves the shelf alone.** When it makes way, the addition of its device
+  goes with it. So no device comes back less held than it was.
+- **Each record of a room is checked against the room's key when a start reads it**, a suspension excepted, which is
+  checked when it is offered.
+- **Only the log of a device's own identity keeps a shelf.** A storage node's logs and the logs that joining and
+  recovering make keep nothing: no store would write it down there.
 - **A shelf that can't be read is forgotten**, and stops no start. It gives nothing any standing, so the log is then
   as it would be had nothing been kept.
 
@@ -86,10 +102,13 @@ Those are named in the switch, beside the events of the log that it names.
 - `SwitchPrepared::devicesBack` lists the devices that come back, as it does today for a removal that the switch
   voids. The screen says of each that it is a device of yours again, and that a device which is to stay removed is
   removed again.
-- **What the person said is not theirs comes back in no way.** An event on the shelf that rests on an event of
-  `notYours` is not offered. A device that the forger added and then voided themselves is therefore not brought back.
-- **A switch names 2,048 events** (`HAD_SEEN_CEILING`). Where that is too few, what comes from the shelf makes
-  way first, and of that the additions of devices last.
+- **The person is shown what was kept, and can say that it is not theirs.** The list of events has the kept ones
+  beside the log's, as events that count for nothing, and `notYours` takes their names. A kept event that is named
+  there is no part of the past, and nothing that rests on it is offered. This matters: a forger who holds a root key
+  of yours adds a device with it, resting on the inception, and voids it again. Nothing in the log tells that addition
+  from one of yours. It is in `devicesBack` unless the person says that it is not theirs.
+- **A switch names 2,048 events** (`HAD_SEEN_CEILING`). Where that is too few, nothing comes from the shelf: a part of it
+  could be an addition without the removal or the suspension that held its device.
 - **Taking the switch offers the shelf again**, as taking any switch or replacement of a root key does. The store is
   given the switch first, then the events that came back, then the shelf without them, and only then drops what the
   switch made void: one commit each, in that order (`DropSpentKeyEvents`). A power cut in between leaves an event on
@@ -114,10 +133,11 @@ was**, which is no device of yours: it signs nothing that counts and makes no se
 A device that was brought back does not know it. In its own log it is still no device, so it dials nobody and answers
 nobody.
 
-**A device that holds a switch hands it to every device that the switch brought back**, as a lift is handed to a
-lifted device ([ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md), `BrokerCore/LiftCarrier.h`). It dials the device as a peer
-of a kind of its own, `Switched`, number 10. It sends the switch, the records that the switch names from its shelf, and
-what they rest on. Nothing else is sent and nothing is taken.
+**A device that holds a switch which counts hands it to every device of yours, once after each start**, as a lift is handed to a
+lifted device ([ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md), `BrokerCore/LiftCarrier.h`). To the
+sender the other device is a device like any other, and it dials it as one. The other end, which is void in its own
+log, takes the caller for a peer of a kind of its own, `Switched`, number 10. The switch is sent with what it rests on.
+A device that holds it already answers and keeps nothing twice.
 
 - **The other end knows the caller from its own shelf.** A device that is void accepts a peer of this kind only from a
   machine whose addition is on its shelf, by the keys that addition names. Without a shelf entry it answers nobody, as
@@ -125,9 +145,13 @@ what they rest on. Nothing else is sent and nothing is taken.
 - **What arrives is key events and nothing else**, within the ceilings of a carried lift. Each is checked as every key
   event is, and judged from the log alone (R25). A caller that is not what it seems can make the device read events,
   and can make it believe nothing.
+- **A carried switch is taken as sync would bring it.** At the screen a switch is handed in with proof that its new
+  root keys are held. One that another device hands over was made elsewhere, and counts by its signatures alone.
 - **The device then offers its own shelf again**, by the rule above, and is a device of yours once its addition counts.
-  It makes a new working key and starts again, as a lifted device does.
-- **It is tried again**, further apart each time, for as long as the device has not been heard as a device.
+  It keeps its working key: no lift asked for a new one.
+- **It is tried again**, further apart each time, until the device has answered.
+- **A device whose addition the other end did not keep is not let in**, and that end stays void until a device it
+  kept reaches it.
 - **A storage node is not void**: it has no identity and serves the machines on its list
   ([ADR-082](ADR-082-the-storage-node-and-who-may-use-it.md)). It takes the switch from a device as it takes any key
   event. Whether it then asks for the records it had dropped is tested when this is built, and written here.
@@ -149,15 +173,25 @@ device of a new identity (P60), which needs the same step. The device is new and
 
 - **The shelf holds what counted on this device.** An addition that this device never held, or that it dropped before
   this was built, is not on it. Another device's shelf may hold it, and the carried switch brings it.
-- **Until the carrier is built, a switch brings the devices back on the machine where it is made, and nowhere else.**
-  Each other device still holds the forger's log and is no device there. A second switch made at another device's
-  screen is not the way out: it is another event, signed with the same fallback key, and what the rules make of the
-  two has not been tried. The one switch has to reach the others.
+- **A second switch made at another device's screen is not a way to the same end.** It is another event, signed with
+  the same fallback key, and what the rules make of the two has not been tried. The one switch has to reach the
+  others, which is what the carrier is for.
 - **A key that was named as a root key after the last event was read at a start has its shelf read at the next one.**
   The keys are taken from the events that were held when the shelves were asked for.
 - **The room is the forger's to fill for the keys they hold.** If the forger holds the key that added your devices, the
   additions that were kept first go first. That takes more
-  additions than a household has devices, and each has to count before it is voided.
+  additions than a household has devices, and each has to count before it is voided. An event's size is its signer's
+  choice, though: with 2,048 names it is 64 KB, and sixteen of those fill a room.
+- **Open after the first review: a key that came in by a replacement.** The root key that signed a replacement can
+  later sign a rival to it with a lower hash. The replacement is then void, with all that the new key signed, and a
+  switch signed by the new key is void with it. That is in the rules and not in this record, and the owner decides it.
+  Until then the shelf fails in that case too: a room goes when no held event names its key, a start reads rooms only
+  for keys that held events name, and a switch that rests on a kept event is not taken. Three tests in
+  `Tests/BrokerCoreTests/SwitchTests.cpp` whose names begin with `Review` say what should hold, and fail.
+- **Whether a store takes a suspension a second time** when it comes back from the shelf has been run against the
+  tests' stand-in for the store only.
+- **Offering the shelf checks every kept signature again**, each time a switch or a replacement of a root key is
+  taken. With many rooms that is much work for one small event. Not measured.
 - **A forgery and the loss of every device together are not covered.** The empty machine asks a storage node, and the
   node holds the forger's log, so it refuses a permission that your replaced root key signed
   ([ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md#limits-of-coming-back) says the same of a contested

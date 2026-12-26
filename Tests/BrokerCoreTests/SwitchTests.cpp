@@ -781,6 +781,243 @@ public:
     Assert::IsFalse(seat.Store().isBroken || edgeStore.isBroken);
   }
 
+  // ── Review of ADR-148 (2026-12-26). Each test says what should hold. ──
+
+  [[nodiscard]] static Encoding::SignedRecord RecordOf(const Seat& _seat, const Hash256& _event)
+  {
+    const auto found = std::ranges::find_if(_seat.house.events,
+                                            [&_event](const Encoding::SignedRecord& _held) { return NameOfEvent(_held.record) == _event; });
+    Assert::IsTrue(found != _seat.house.events.end());
+    return *found;
+  }
+  /// Hands events to the broker as its store does after a round, whatever it makes of them.
+  static std::vector<RecordVerdict> Offer(Seat& _seat, const std::vector<Encoding::SignedRecord>& _events)
+  {
+    const auto taken = _seat.machine.AskAsStore(0, Encoding::TakeKeyEvents{_events});
+    const std::vector<RecordVerdict> verdicts = ResultOf<Encoding::KeyEventsTaken>(taken).verdicts;
+    for (std::size_t index = 0; index < _events.size(); ++index)
+    {
+      if (verdicts[index] == RecordVerdict::Taken)
+      {
+        _seat.Store().events.push_back(_events[index]);
+      }
+    }
+    static_cast<void>(_seat.machine.RunUntil([] { return false; }, SECOND));
+    return verdicts;
+  }
+
+  TEST_METHOD(ReviewADeviceTheForgerAddedAndVoidedDoesNotComeBackWithTheSwitch)
+  {
+    // The forger holds the second root key. They add a device with it, which rests on the inception alone. Then they
+    // replace the first root key, and with the key they gained replace the second without naming their own device: it
+    // is void, it counted here, and so it is kept. The owner leaves both replacements unnamed. Nothing they can say
+    // keeps the forger's device out, because it is not in the log to be pointed at.
+    const TestKey forgers(66);
+    Hash256 forged{};
+    Seat seat(CENTER, [&forged](Household& _house) { forged = _house.AddRootEvent(ForgedDevice(), 1); });
+    const Forgery forgery = Forge(seat, forgers);
+    Encoding::KeyEvent next = *Encoding::ReadKeyEvent(forgery.record.record);
+    next.restsOn.push_back(forgery.name);
+    next.restsOn = Sorted(std::move(next.restsOn));
+    next.body = Encoding::ReplaceRootKey{.removedKey = seat.house.rootKeys[1].Name(), .addedKey = TestKey(67).Group()};
+    const Encoding::SignedRecord second = seat.house.RootSigned(next, forgers);
+    seat.Start();
+    Assert::IsTrue(seat.Knows(forged));
+    Take(seat, forgery.record);
+    Take(seat, second);
+    Assert::IsFalse(seat.Knows(forged));
+    Assert::AreEqual(std::size_t{1}, ShelvedCount(seat, 1), L"the forger's device is not kept: the test is wrong");
+    // It is among the events that the person is shown to choose from, as one that counts for nothing. Nothing in the
+    // log tells it from an addition of the owner's with the same key, so a switch that does not say otherwise would
+    // bring it back, and its preview says so.
+    const Encoding::EventsKnown listed = seat.Done<Encoding::EventsKnown>(Encoding::AskEvents{});
+    const auto shown = std::ranges::find(listed.events, forged, &Encoding::KnownEvent::event);
+    Assert::IsTrue(shown != listed.events.end() && !shown->counts, L"what was kept is not shown to choose from");
+    Assert::IsTrue(std::ranges::is_sorted(listed.events, {}, &Encoding::KnownEvent::event));
+    const Encoding::SwitchPrepared unsaid = seat.Prepare(WishFor({forgery.name, NameOfEvent(second.record)}), 0);
+    Assert::IsTrue(std::ranges::contains(unsaid.devicesBack, forged), L"the preview hides a device that would come back");
+
+    // The person says that it is not theirs, and it stays out. The owner's devices come back.
+    const Encoding::SwitchPrepared prepared = seat.Switch(WishFor({forgery.name, NameOfEvent(second.record), forged}), 0);
+    Assert::IsFalse(std::ranges::contains(prepared.devicesBack, forged), L"the switch names the forger's device");
+    Assert::IsTrue(prepared.devicesBack == forgery.devices);
+    Assert::IsFalse(seat.Knows(forged), L"the forger's device is a device of yours again");
+    Assert::IsTrue(seat.Knows(seat.house.devices[CENTER].name));
+  }
+
+  TEST_METHOD(ReviewAnAdditionThatIsOfferedAgainBesideANewReplacementStaysKept)
+  {
+    // After the forgery the additions are kept. Whoever syncs with this device offers one of them again, as the owner
+    // signed it, together with any new replacement of a root key. The addition is void as before.
+    Seat seat(CENTER);
+    const Forgery forgery = Forge(seat, TestKey(66));
+    Encoding::KeyEvent other = *Encoding::ReadKeyEvent(forgery.record.record);
+    other.body = Encoding::ReplaceRootKey{.removedKey = seat.house.rootKeys[0].Name(), .addedKey = TestKey(68).Group()};
+    const Encoding::SignedRecord rival = seat.house.RootSigned(other, seat.house.rootKeys[1]);
+    seat.Start();
+    Take(seat, forgery.record);
+    Assert::AreEqual(forgery.devices.size(), ShelvedCount(seat, 0));
+
+    const Hash256 laptop = seat.house.devices[LAPTOP].name;
+    static_cast<void>(Offer(seat, {RecordOf(seat, laptop), rival}));
+    Assert::IsFalse(seat.Knows(laptop));
+    Assert::AreEqual(forgery.devices.size(), ShelvedCount(seat, 0), L"an addition is neither in the log nor kept");
+  }
+
+  TEST_METHOD(ReviewAnAdditionIsNotMovedToTheRoomOfTheForgersKey)
+  {
+    // An event does not say who signed it: its signatures lie beside it. The forger signs the owner's addition with
+    // the root key they hold, and the log takes it as that key's. When it is void again it is kept in the forger's
+    // room, where the forger decides what makes way.
+    const TestKey forgers(66);
+    Seat seat(CENTER);
+    const Forgery forgery = Forge(seat, forgers);
+    Encoding::KeyEvent next = *Encoding::ReadKeyEvent(forgery.record.record);
+    next.restsOn.push_back(forgery.name);
+    next.restsOn = Sorted(std::move(next.restsOn));
+    next.body = Encoding::ReplaceRootKey{.removedKey = seat.house.rootKeys[1].Name(), .addedKey = TestKey(67).Group()};
+    const Encoding::SignedRecord second = seat.house.RootSigned(next, forgers);
+    seat.Start();
+    Take(seat, forgery.record);
+    const Hash256 laptop = seat.house.devices[LAPTOP].name;
+    Encoding::SignedRecord resigned = RecordOf(seat, laptop);
+    resigned.signatures = seat.house.rootKeys[1].Sign(laptop);
+    const std::vector<RecordVerdict> verdicts = Offer(seat, {resigned});
+    Logger::WriteMessage(verdicts.front() == RecordVerdict::Taken ? L"the addition is taken under the other root key's signature"
+                                                                  : L"the addition is not taken under the other root key's signature");
+    Logger::WriteMessage(seat.Knows(laptop) ? L"and it counts" : L"and it does not count");
+    static_cast<void>(Offer(seat, {second}));
+    const std::size_t owners = ShelvedCount(seat, 0);
+    const std::size_t theirs = ShelvedCount(seat, 1);
+    Logger::WriteMessage(theirs == 1 ? L"it is kept under the key that the forger holds" : L"it is not kept under the forger's key");
+    Assert::AreEqual(forgery.devices.size(), owners, L"the room of the key that signed the additions lost one");
+    Assert::AreEqual(std::size_t{0}, theirs, L"the room of the key that the forger holds gained one");
+  }
+
+  /// A household whose first root key was replaced by the second, years ago, and the new key added a device. The forger
+  /// holds the second root key, and signs another replacement of the old first key that does not name the owner's and
+  /// has the lower hash: the owner's replacement is void, and with it all that the new key signed.
+  struct Usurped
+  {
+    TestKey newKey{40};
+    Hash256 replacement{};
+    Hash256 added{};
+    Encoding::SignedRecord rival;
+  };
+  [[nodiscard]] static std::function<void(Household&)> Usurp(Usurped& _outUsurped)
+  {
+    return [&_outUsurped](Household& _house)
+    {
+      _outUsurped.replacement =
+        _house.AddRootEvent(Encoding::ReplaceRootKey{.removedKey = _house.rootKeys[0].Name(), .addedKey = _outUsurped.newKey.Group()}, 1);
+      const Encoding::SignedRecord owners = _house.events.back();
+      _outUsurped.added = AddSignedBy(_house, _outUsurped.newKey, ForgedDevice());
+      Encoding::KeyEvent rival = *Encoding::ReadKeyEvent(owners.record);
+      for (std::uint8_t key = 100; key < 250; ++key)
+      {
+        rival.body = Encoding::ReplaceRootKey{.removedKey = _house.rootKeys[0].Name(), .addedKey = TestKey(key).Group()};
+        _outUsurped.rival = _house.RootSigned(rival, _house.rootKeys[1]);
+        if (NameOfEvent(_outUsurped.rival.record) < _outUsurped.replacement)
+        {
+          return;
+        }
+      }
+      Assert::Fail(L"no rival with a lower hash");
+    };
+  }
+
+  TEST_METHOD(ReviewWhatAKeySignedIsKeptWhenTheEventThatNamedTheKeyIsTakenAway)
+  {
+    Usurped usurped;
+    Seat seat(CENTER, Usurp(usurped));
+    seat.Start();
+    Assert::IsTrue(seat.Knows(usurped.added));
+    Take(seat, usurped.rival);
+    Assert::IsFalse(seat.Knows(usurped.added), L"the rival did not void the owner's replacement: the test is wrong");
+    Assert::IsFalse(seat.StoreHolds(usurped.replacement));
+    Assert::AreEqual(std::size_t{1}, ShelvedCount(seat, 1), L"the owner's replacement is not kept");
+    Assert::IsTrue(seat.Store().brokerValues.contains(Encoding::KeptShelfName(usurped.newKey.Name())),
+                   L"what the owner's new root key signed is not kept");
+  }
+
+  TEST_METHOD(ReviewASwitchOfAReplacedInKeyStandsAgainstALaterRivalOfTheKeyThatBroughtItIn)
+  {
+    // No broker: the log alone, which holds everything. The owner's switch is made before the rival is known, is signed
+    // by the new root key and the fallback key, names all, and counts. It ends the second root key. Whoever holds that
+    // ended key then signs the rival replacement, which rests on the inception alone.
+    Usurped usurped;
+    Household house;
+    Usurp(usurped)(house);
+    BrokerCore::KeyLog& log = *house.author;
+    const Encoding::KeyEvent event =
+      log.WithLists({.restsOn = {},
+                     .hadSeen = {},
+                     .body = Encoding::SwitchRootKeys{.fallbackKey = TestKey(FALLBACK).Group(),
+                                                      .rootKeys = ByName({TestKey(NEW_ROOT_ONE).Group(), TestKey(NEW_ROOT_TWO).Group()}),
+                                                      .nextFallbackCommitment = TestKey(NEXT_FALLBACK).Name()}},
+                    usurped.newKey.Name());
+    const Bytes bytes = *Encoding::WriteKeyEvent(event);
+    const Hash256 name = NameOfEvent(bytes);
+    const Encoding::SignedRecord change{.record = bytes, .signatures = SignedByAll(name, {TestKey(FALLBACK), usurped.newKey})};
+    const auto counts = [&log](const Hash256& _event)
+    {
+      const std::size_t index = Rules::FindEvent(log.Judged(), _event);
+      return index != Rules::NO_EVENT && log.Judged().standings[index] == Rules::EventStanding::Counts;
+    };
+    Assert::IsTrue(log.TakeEvents({&change, 1}).front() == RecordVerdict::Taken && counts(name), L"the switch does not count");
+    static_cast<void>(log.TakeEvents({&usurped.rival, 1}));
+    Assert::IsFalse(log.Judged().isContested, L"a key that the switch ended contests the identity");
+    Assert::IsTrue(counts(name), L"the switch no longer counts");
+    Assert::IsTrue(counts(usurped.added), L"the device of the new key is void");
+  }
+
+  TEST_METHOD(ReviewASuspendedDeviceComesBackSuspended)
+  {
+    // The laptop was stolen, and the center suspended it. Then the forgery, and the switch that undoes it.
+    Seat seat(CENTER,
+              [](Household& _house)
+              {
+                _house.events.push_back(_house.Suspension(CENTER, LAPTOP, {}));
+                _house.Show(_house.events.back());
+              });
+    const Forgery forgery = Forge(seat, TestKey(66));
+    seat.Start();
+    const Hash256 laptop = seat.house.devices[LAPTOP].name;
+    const auto isSuspended = [&seat, &laptop]
+    {
+      const auto devices = seat.Devices().devices;
+      const auto found = std::ranges::find(devices, laptop, &Encoding::KnownDevice::device);
+      return found != devices.end() && found->isSuspended;
+    };
+    Assert::IsTrue(isSuspended(), L"the laptop is not suspended to begin with: the test is wrong");
+    Take(seat, forgery.record);
+    const Encoding::SwitchPrepared prepared = seat.Switch(WishFor({forgery.name}), 0);
+    Assert::IsTrue(std::ranges::contains(prepared.devicesBack, laptop));
+    Assert::IsTrue(isSuspended(), L"the stolen laptop is a device of yours again, and not suspended");
+  }
+
+  TEST_METHOD(ReviewASwitchThatRestsOnAKeptEventIsTaken)
+  {
+    Usurped usurped;
+    Seat seat(CENTER, Usurp(usurped));
+    seat.Start();
+    Take(seat, usurped.rival);
+    // The owner holds the new key and the fallback key. In the past the switch names, the new key is a root key.
+    const Hash256 rival = NameOfEvent(usurped.rival.record);
+    const OwnerAnswer asked = seat.Ask(Encoding::AskPrepare{.rootKey = usurped.newKey.Name(), .wish = WishFor({rival})});
+    Assert::AreEqual(std::uint32_t{0}, asked.detail,
+                     asked.detail == DetailOf(ServiceDetail::SwitchWouldNotCount) ? L"the switch would not count" : L"the desk refused");
+    const Encoding::SwitchPrepared prepared = std::get<Encoding::SwitchPrepared>(*Encoding::ReadIdentityResult(asked.body));
+    const Hash256 name = NameOfEvent(prepared.event);
+    const OwnerAnswer answer = seat.Ask(
+      Encoding::AskSubmitSwitch{.event = {.record = prepared.event, .signatures = SignedByAll(name, {TestKey(FALLBACK), usurped.newKey})},
+                                .shown = SignedByAll(name, {TestKey(NEW_ROOT_ONE), TestKey(NEW_ROOT_TWO)})});
+    Assert::AreEqual(static_cast<std::uint32_t>(Outcome::Done), static_cast<std::uint32_t>(answer.outcome),
+                     L"the switch that was prepared is not taken");
+    Assert::IsTrue(seat.Devices().rootKeys == prepared.rootKeys);
+    Assert::IsTrue(std::ranges::contains(prepared.devicesBack, usurped.added), L"the device of the new key does not come back");
+  }
+
   TEST_METHOD(AShelfThatCanNotBeReadStopsNoStartAndIsForgotten)
   {
     Seat seat(CENTER);

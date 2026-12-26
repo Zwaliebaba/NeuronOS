@@ -430,6 +430,10 @@ void IdentityDesk::PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding
   for (const Crypto::Hash256& name : _wish.notYours)
   {
     const std::size_t index = Rules::FindEvent(judged, name);
+    if (index == Rules::NO_EVENT && identity.log.IsShelved(name))
+    {
+      continue; // one that the broker kept, and that this switch would bring back (ADR-148): it is then left where it is
+    }
     if (index == Rules::NO_EVENT || judged.events[index].kind == Rules::KeyEventKind::Inception ||
         judged.events[index].kind == Rules::KeyEventKind::Suspend)
     {
@@ -733,6 +737,22 @@ void IdentityDesk::ListEvents(const OnAnswer& _onAnswer) const noexcept
                             .counts = judged.standings[index] == Rules::EventStanding::Counts,
                             .isKept = judged.standings[index] == Rules::EventStanding::Kept});
   }
+  // And what the broker kept of the events that a root key's event took away (ADR-148). They count for nothing. A
+  // switch brings them back, so the person has to be able to say of each that it is not theirs.
+  for (const KeyLog::KeptEvent& kept : m_parts.identity.log.KeptEvents())
+  {
+    if (known.events.size() == Encoding::SWITCH_NAMES_MAX)
+    {
+      break;
+    }
+    known.events.push_back({.event = kept.id,
+                            .kind = static_cast<std::uint8_t>(static_cast<std::uint8_t>(kept.kind) + 1u),
+                            .signer = kept.signer,
+                            .subject = kept.kind == Rules::KeyEventKind::AddDevice ? kept.id : kept.subject,
+                            .counts = false,
+                            .isKept = false});
+  }
+  std::ranges::sort(known.events, {}, &Encoding::KnownEvent::event);
   _onAnswer(With(Outcome::Done, 0, known));
 }
 
