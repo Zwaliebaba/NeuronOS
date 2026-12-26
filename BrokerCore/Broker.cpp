@@ -17,6 +17,7 @@
 #include "Encoding/TaskRequests.h"
 
 #include <algorithm>
+#include <iterator>
 #include <string>
 #include <variant>
 #include <vector>
