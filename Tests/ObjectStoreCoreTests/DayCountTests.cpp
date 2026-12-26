@@ -140,7 +140,7 @@ public:
     }
   }
 
-  TEST_METHOD(AClockThatJumpsAheadCostsSevenDaysForEachDayCounted)
+  TEST_METHOD(AClockThatIsPushedAheadWhileTheProcessRunsCreditsNothing)
   {
     std::optional<DayCountState> disk;
     Life life(disk, TODAY);
@@ -148,15 +148,39 @@ public:
     Assert::AreEqual(std::uint64_t{1}, life.Days());
     life.SetWall(life.Wall() + (3'650 * WALL_DAY));
     Assert::AreEqual(std::uint64_t{1}, life.Days(), L"a wall clock alone counts nothing");
-    life.Run(DAY_NANOSECONDS);
-    Assert::AreEqual(std::uint64_t{9}, life.Days());
-    // From there the clock shows no more than a day for a day.
-    life.Run(DAY_NANOSECONDS);
-    Assert::AreEqual(std::uint64_t{10}, life.Days());
-    // Set right again, it is behind what it showed: nothing is credited until time has caught up.
-    life.SetWall(TODAY + (3 * WALL_DAY));
+    // The steady clock saw all the time since the start, so none of it was time away.
     life.Run(30 * DAY_NANOSECONDS);
-    Assert::AreEqual(std::uint64_t{40}, life.Days());
+    Assert::AreEqual(std::uint64_t{31}, life.Days());
+  }
+
+  TEST_METHOD(AClockThatJumpsAheadCostsSevenDaysForEachStart)
+  {
+    std::optional<DayCountState> disk;
+    std::int64_t wall = TODAY;
+    {
+      Life life(disk, wall);
+      life.Run(DAY_NANOSECONDS);
+      Assert::AreEqual(std::uint64_t{1}, life.Days());
+      wall = life.Wall();
+    }
+    {
+      // The next start finds the clock ten years ahead.
+      Life life(disk, wall + (3'650 * WALL_DAY));
+      life.Run(DAY_NANOSECONDS);
+      Assert::AreEqual(std::uint64_t{1 + 1 + 7}, life.Days());
+      // From there on a day is a day.
+      life.Run(2 * DAY_NANOSECONDS);
+      Assert::AreEqual(std::uint64_t{11}, life.Days());
+      wall = life.Wall();
+    }
+    // Set right again, it is behind what it showed: nothing is credited until time has caught up, start after start.
+    for (std::uint32_t start = 0; start != 5; ++start)
+    {
+      Life life(disk, TODAY + (4 * WALL_DAY) + (static_cast<std::int64_t>(start) * 3 * WALL_DAY));
+      life.Run(DAY_NANOSECONDS);
+    }
+    Life life(disk, TODAY + (30 * WALL_DAY));
+    Assert::AreEqual(std::uint64_t{16}, life.Days());
   }
 
   TEST_METHOD(AnEmptyClockBatteryCreditsNothing)

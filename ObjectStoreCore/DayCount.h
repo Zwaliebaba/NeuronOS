@@ -18,7 +18,7 @@ inline constexpr std::uint64_t DAY_NANOSECONDS = Encoding::DAY_PART_NANOSECONDS_
 /// How days are counted, in numbers. Chosen, not measured.
 struct DayCountRule
 {
-  /// How many days of being away are credited at most each time a day was counted.
+  /// How many days of being away are credited at most for each start, when the first day after it is counted.
   std::uint64_t awayDaysMax = 7;
   /// How much counted time may be lost when the process ends: the state is kept again once it has moved by this much.
   std::uint64_t keepEveryNanoseconds = std::uint64_t{60} * 60 * 1'000'000'000;
@@ -63,6 +63,7 @@ private:
   DayCountState m_state;
   DayCountState m_kept;
   std::uint64_t m_steadyNanoseconds = 0; // when time was last counted
+  bool m_isAwayOpen = true;              // no day was counted since this process started, so time away may still be credited
 };
 
 } // namespace Neuron::ObjectStoreCore

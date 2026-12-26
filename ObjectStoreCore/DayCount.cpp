@@ -60,10 +60,13 @@ void DayCount::Advance(std::uint64_t _steadyNanoseconds, std::int64_t _wallNanos
     const std::uint64_t ran = counted > (UINT64_MAX - m_state.wallAtDayNanoseconds) / DAY_NANOSECONDS
                                 ? UINT64_MAX
                                 : m_state.wallAtDayNanoseconds + (counted * DAY_NANOSECONDS);
-    if (!isWallBehind && wall > ran)
+    // Only a start can have time away before it: the steady clock saw all the time since, sleep included. So a wall clock
+    // that is pushed ahead while the process runs credits nothing.
+    if (m_isAwayOpen && !isWallBehind && wall > ran)
     {
       m_state.dayCount += std::min((wall - ran) / DAY_NANOSECONDS, m_rule.awayDaysMax);
     }
+    m_isAwayOpen = false;
     m_state.wallAtDayNanoseconds = std::max(ran, wall);
   }
   m_state.partNanoseconds += passed;
