@@ -1543,16 +1543,21 @@ public:
     desk.Press(Side::Center, "Count the votes");
     desk.Await(Side::Center, "Runs on Node");
     desk.pair.Simulation().RunFor(3 * SECOND);
-    // Both of what the node runs: the last button, and then the third.
-    for (const bool isLast : {true, false})
+    // Both of what the node runs. The question says which device a button stops: the order on the page goes by names.
+    for (std::size_t stoppedCount = 0; stoppedCount < 2; ++stoppedCount)
     {
-      const auto stops = desk.Seen(Side::Center, "Stop …");
-      Assert::AreEqual(isLast ? std::size_t{5} : std::size_t{4}, stops.size());
-      const Drawing::PixelRectangle& box = stops[isLast ? 4 : 2].visible;
-      desk.PressAt(Side::Center, (box.left + box.right) / 2, (box.top + box.bottom) / 2);
-      desk.Await(Side::Center, "Stop a device from running an object?", ScreenLayer::Request);
-      desk.Answer(Side::Center, "Stop it");
-      desk.AwaitGone(Side::Center, "Stop it", ScreenLayer::Request);
+      const std::size_t buttonCount = desk.Seen(Side::Center, "Stop …").size();
+      bool isStopped = false;
+      for (std::size_t index = 0; index < buttonCount && !isStopped; ++index)
+      {
+        const Drawing::PixelRectangle box = desk.Seen(Side::Center, "Stop …")[index].visible;
+        desk.PressAt(Side::Center, (box.left + box.right) / 2, (box.top + box.bottom) / 2);
+        desk.Await(Side::Center, "Stop a device from running an object?", ScreenLayer::Request);
+        isStopped = desk.Sees(Side::Center, "Node", ScreenLayer::Request);
+        desk.Answer(Side::Center, isStopped ? "Stop it" : "Not now");
+        desk.AwaitGone(Side::Center, "Stop a device from running an object?", ScreenLayer::Request);
+      }
+      Assert::IsTrue(isStopped, L"no button stops what the node runs");
       desk.pair.Simulation().RunFor(3 * SECOND);
     }
     desk.AwaitGone(Side::Center, "Runs on Node");

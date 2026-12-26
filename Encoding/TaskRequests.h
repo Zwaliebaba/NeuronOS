@@ -129,8 +129,8 @@ struct AskWhatRestsOn
   bool operator==(const AskWhatRestsOn&) const = default;
 };
 
-using TaskRequest = std::variant<DraftApproval, GiveApproval, HostObject, StopHosting, MarkSensitive, AskTasks, DelegateToAgent, StopAgent, WriteTrail,
-                                 AskWhatRestsOn>;
+using TaskRequest = std::variant<DraftApproval, GiveApproval, HostObject, StopHosting, MarkSensitive, AskTasks, DelegateToAgent, StopAgent,
+                                 WriteTrail, AskWhatRestsOn>;
 
 struct ApprovalDrafted
 {
