@@ -55,7 +55,19 @@ Runners differ by up to two times, so read each figure beside its build. The Deb
 scaled by its build the gain there is about two times. Under Asan it is about three.
 
 With every project optimized (run 51904046493), the Debug suites took 13 minutes, all passing, after a build of 22 minutes on
-a slow runner. @@QUICK@@
+a slow runner.
+
+The check that a change waits for, as decided here, run 51927950552, all green. A job's whole time is from its start to its end:
+
+| Job | Build | Tests | Whole job |
+|---|---|---|---|
+| Tests (services) | 16.5 min | 9.1 min | 26 min |
+| Tests (rest) | 15.2 min | 7.9 min | 25 min |
+| Crypto in Release | 0.9 min | 9.5 min | 11 min |
+| clang-tidy, two jobs | | 10.8 and 4.7 min | 11 and 5 min |
+
+So a change waits about 26 minutes once its jobs have runners. Leaving the test projects unoptimized was tried beside it
+(run 51927945658): the suites then took 14.5 and 13.9 minutes, the builds 11.1 and 14.2, and the slower job 30.
 
 AddressSanitizer on optimized code was tried in the same run and is not used: in `NccCoreTests` and `ObjectStoreCoreTests`
 processes ended without a result. No report was printed. The cause was not looked for; the compiler's tests of deep nesting
