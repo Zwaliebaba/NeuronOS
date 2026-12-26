@@ -260,7 +260,10 @@ class Child:
 
   def finish(self, word=None, seconds=demonstrator.STEP_SECONDS_MAX + FIREWALL_SECONDS_MAX):
     if word is not None and self.process.poll() is None:
-      self.say(word)
+      try:
+        self.say(word)
+      except OSError:
+        pass  # it ended by itself in between, and its status says how
     try:
       status = self.process.wait(seconds)
     except subprocess.TimeoutExpired:

@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <expected>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -138,16 +139,27 @@ void PrintName(const Neuron::Crypto::Hash256& _name)
   return EXIT_DONE;
 }
 
-/// What the installation in a folder holds, read on a port of its own.
-[[nodiscard]] std::optional<Neuron::FixtureCore::HeldInstallation> ReadHeld(const std::string& _folder)
+/// A port with the installation in a folder open on it, or null once it has said why not.
+[[nodiscard]] std::unique_ptr<Neuron::Platform::Port> OpenAt(const std::string& _folder)
 {
-  const auto port = Neuron::Platform::OpenPort();
+  auto port = Neuron::Platform::OpenPort();
   if (!port || !(*port)->OpenInstallation(BytesOf(_folder)))
   {
     Say("can't open the installation, whose folder has to exist:", _folder);
+    return nullptr;
+  }
+  return std::move(*port);
+}
+
+/// What the installation in a folder holds, read on a port of its own.
+[[nodiscard]] std::optional<Neuron::FixtureCore::HeldInstallation> ReadHeld(const std::string& _folder)
+{
+  const auto port = OpenAt(_folder);
+  if (!port)
+  {
     return std::nullopt;
   }
-  auto held = Neuron::FixtureCore::ReadHeldInstallation(**port, STORE_TIMEOUT_NANOSECONDS);
+  auto held = Neuron::FixtureCore::ReadHeldInstallation(*port, STORE_TIMEOUT_NANOSECONDS);
   if (!held || !held->keys)
   {
     Say("there is no device in", _folder);
@@ -156,9 +168,11 @@ void PrintName(const Neuron::Crypto::Hash256& _name)
   return std::move(*held);
 }
 
-[[nodiscard]] int LeaveScript(Neuron::Platform::Port& _port, const Neuron::FixtureCore::StandInOptions& _options)
+/// A node's script names the device it serves, which another installation knows. That one is read first: a process has
+/// one port at a time, and a port one installation.
+[[nodiscard]] int LeaveScript(Neuron::FixtureCore::StandInRole _role, const Neuron::FixtureCore::StandInOptions& _options)
 {
-  Neuron::FixtureCore::StandInInput input{.role = *_options.role,
+  Neuron::FixtureCore::StandInInput input{.role = _role,
                                           .seed = _options.seed,
                                           .identity = _options.identity.value_or(Neuron::Crypto::Hash256{}),
                                           .served = {},
@@ -167,7 +181,7 @@ void PrintName(const Neuron::Crypto::Hash256& _name)
   if (!_options.servedFolder.empty())
   {
     const auto held = ReadHeld(_options.servedFolder);
-    if (!held)
+    if (!held || !held->keys)
     {
       return EXIT_NOT_RUN;
     }
@@ -180,8 +194,13 @@ void PrintName(const Neuron::Crypto::Hash256& _name)
     input.identity = held->keys->identity;
     input.served = served->second.signingKeys;
   }
+  const auto port = OpenAt(_options.installationFolder);
+  if (!port)
+  {
+    return EXIT_NOT_RUN;
+  }
   const auto script = Neuron::FixtureCore::MakeStandInScript(input);
-  if (!script || !Neuron::FixtureCore::LeaveStandInScript(_port, *script, STORE_TIMEOUT_NANOSECONDS))
+  if (!script || !Neuron::FixtureCore::LeaveStandInScript(*port, *script, STORE_TIMEOUT_NANOSECONDS))
   {
     Say("can't leave the script in", _options.installationFolder);
     return EXIT_NOT_RUN;
@@ -196,26 +215,25 @@ void PrintName(const Neuron::Crypto::Hash256& _name)
   if (_options.isNameAsked)
   {
     const auto held = ReadHeld(_options.installationFolder);
-    if (!held)
+    if (!held || !held->keys)
     {
       return EXIT_NOT_RUN;
     }
     PrintName(held->keys->identity);
     return EXIT_DONE;
   }
-  const auto port = Neuron::Platform::OpenPort();
-  if (!port || !(*port)->OpenInstallation(BytesOf(_options.installationFolder)))
-  {
-    Say("can't open the installation, whose folder has to exist:", _options.installationFolder);
-    return EXIT_NOT_RUN;
-  }
   if (_options.role)
   {
-    return LeaveScript(**port, _options);
+    return LeaveScript(*_options.role, _options);
+  }
+  const auto port = OpenAt(_options.installationFolder);
+  if (!port)
+  {
+    return EXIT_NOT_RUN;
   }
   if (_options.step)
   {
-    return EndOfStep(Neuron::FixtureCore::RunIdentityStep(**port, *_options.step, _options.seed, STORE_TIMEOUT_NANOSECONDS),
+    return EndOfStep(Neuron::FixtureCore::RunIdentityStep(*port, *_options.step, _options.seed, STORE_TIMEOUT_NANOSECONDS),
                      _options.installationFolder, "the identity broker has not done what was asked of it");
   }
   if (_options.joined)
@@ -226,10 +244,10 @@ void PrintName(const Neuron::Crypto::Hash256& _name)
     {
       return EXIT_NOT_RUN;
     }
-    return EndOfStep(Neuron::FixtureCore::RunJoinedStep(**port, *_options.joined, *merge, *caller, STORE_TIMEOUT_NANOSECONDS),
+    return EndOfStep(Neuron::FixtureCore::RunJoinedStep(*port, *_options.joined, *merge, *caller, STORE_TIMEOUT_NANOSECONDS),
                      _options.installationFolder, "the installation does not hold yet what this step reads");
   }
-  const auto names = Neuron::FixtureCore::ReadChangeNames(**port, STORE_TIMEOUT_NANOSECONDS);
+  const auto names = Neuron::FixtureCore::ReadChangeNames(*port, STORE_TIMEOUT_NANOSECONDS);
   if (!names)
   {
     Say("can't read the object store of", _options.installationFolder);
