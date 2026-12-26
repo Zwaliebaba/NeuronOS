@@ -63,7 +63,7 @@ enum class Standing : std::uint8_t
       return isBetweenDevices;
     case Session::PeerKind::Pairing:
       return isOfAPairing;            // and there is such a session only while the person has a pairing open
-    case Session::PeerKind::Switched: // it hands over key events, which are checked as every key event is (ADR-148)
+    case Session::PeerKind::Switched: // only a switch by the fallback key and what it names: LiftCarrier::Receive (ADR-148)
       return std::holds_alternative<Encoding::PeerKeyEvents>(_request);
     case Session::PeerKind::Machine:    // a storage node is asked and asks nothing
     case Session::PeerKind::Reader:     // there is no such session at a device

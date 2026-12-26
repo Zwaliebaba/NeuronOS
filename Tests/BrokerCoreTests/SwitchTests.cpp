@@ -16,9 +16,11 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <initializer_list>
 #include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -1016,6 +1018,91 @@ public:
                      L"the switch that was prepared is not taken");
     Assert::IsTrue(seat.Devices().rootKeys == prepared.rootKeys);
     Assert::IsTrue(std::ranges::contains(prepared.devicesBack, usurped.added), L"the device of the new key does not come back");
+  }
+
+  // ── Second look (2026-12-26) ──
+
+  [[nodiscard]] static bool IsKept(Seat& _seat, std::size_t _rootKey, const Hash256& _event)
+  {
+    const auto kept = _seat.Store().brokerValues.find(Encoding::KeptShelfName(_seat.house.rootKeys[_rootKey].Name()));
+    const auto shelf =
+      kept == _seat.Store().brokerValues.end()
+        ? std::expected<Encoding::KeyEventShelf, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated))
+        : Encoding::ReadKeyEventShelf(kept->second);
+    return shelf && std::ranges::any_of(shelf->events,
+                                        [&_event](const Encoding::SignedRecord& _held) { return NameOfEvent(_held.record) == _event; });
+  }
+
+  TEST_METHOD(SecondLookARoomThatOverflowsNeitherReachesIntoAnotherRoomNorLosesARemovalAlone)
+  {
+    // The second root key removed the laptop: the owner did, before the key was stolen. Whoever holds that key now
+    // signs eighteen large events with it. Then the forgery: the first root key is replaced, and then the second,
+    // without naming anything. The removal and the large events are kept in the room of the second key, which
+    // overflows: the removal was kept first and makes way.
+    const TestKey forgers(66);
+    Hash256 removal{};
+    Seat seat(CENTER,
+              [&removal](Household& _house)
+              {
+                std::vector<Encoding::SignedRecord> large;
+                Hash256 lowest = Filled(0xFF);
+                for (std::uint8_t number = 0; number < 18; ++number)
+                {
+                  Encoding::KeyEvent event = _house.author->WithLists(
+                    {.restsOn = {}, .hadSeen = {}, .body = Encoding::LowerTimeFloor{WALL_START + number}}, _house.rootKeys[1].Name());
+                  event.hadSeen.clear();
+                  for (std::size_t name = 0; name < Encoding::HAD_SEEN_EVENTS_MAX; ++name)
+                  {
+                    Hash256 unknown = Filled(0xEE);
+                    unknown[0] = static_cast<std::uint8_t>(name >> 8);
+                    unknown[1] = static_cast<std::uint8_t>(name);
+                    event.hadSeen.push_back(unknown);
+                  }
+                  large.push_back(_house.RootSigned(event, _house.rootKeys[1]));
+                  lowest = std::min(lowest, NameOfEvent(large.back().record));
+                }
+                // A removal whose name comes before theirs, so that it is kept first. One in nineteen is.
+                for (std::uint64_t cut = 1; cut < 4000; ++cut)
+                {
+                  const Encoding::SignedRecord tried = _house.RootEvent(
+                    Encoding::RemoveDevice{
+                      .device = _house.devices[LAPTOP].name, .cut = {.number = cut, .hash = Filled(1)}, .heir = {}, .keeps = {}},
+                    1);
+                  if (NameOfEvent(tried.record) < lowest)
+                  {
+                    removal = NameOfEvent(tried.record);
+                    _house.events.push_back(tried);
+                    _house.Show(tried);
+                    break;
+                  }
+                }
+                Assert::IsTrue(removal != Hash256{}, L"no removal with a low name");
+                for (const Encoding::SignedRecord& event : large)
+                {
+                  _house.events.push_back(event);
+                  _house.Show(event);
+                }
+              });
+    const Forgery forgery = Forge(seat, forgers);
+    Encoding::KeyEvent next = *Encoding::ReadKeyEvent(forgery.record.record);
+    next.restsOn.push_back(forgery.name);
+    next.restsOn = Sorted(std::move(next.restsOn));
+    next.body = Encoding::ReplaceRootKey{.removedKey = seat.house.rootKeys[1].Name(), .addedKey = TestKey(67).Group()};
+    const Encoding::SignedRecord second = seat.house.RootSigned(next, forgers);
+    const Hash256 laptop = seat.house.devices[LAPTOP].name;
+    seat.Start();
+    Assert::IsTrue(seat.IsRemoved(laptop), L"the laptop is not removed to begin with: the test is wrong");
+    Take(seat, forgery.record);
+    Take(seat, second);
+    const bool isAdditionKept = IsKept(seat, 0, laptop);
+    // Wherever it is: the builder keeps a removal with the device it removes, which is the first key's here.
+    const bool isRemovalKept = IsKept(seat, 1, removal) || IsKept(seat, 0, removal);
+    Logger::WriteMessage((std::to_string(ShelvedCount(seat, 0)) + " in the first key's room, " + std::to_string(ShelvedCount(seat, 1)) +
+                          " in the second's; the laptop's addition is " + (isAdditionKept ? "kept" : "gone") + ", its removal is " +
+                          (isRemovalKept ? "kept" : "gone"))
+                           .c_str());
+    Assert::IsFalse(isAdditionKept && !isRemovalKept, L"the removal is gone and the addition it removed is kept");
+    Assert::IsTrue(isAdditionKept, L"the first key's room lost an addition to the overflow of the second key's room");
   }
 
   TEST_METHOD(AShelfThatCanNotBeReadStopsNoStartAndIsForgotten)

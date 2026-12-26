@@ -69,13 +69,19 @@ device signs. At a start the store's events all pass for ones that counted: the 
   moves them into that key's room.
 - **What comes back from the shelf and is left out again is kept again**, as is one that is offered from outside while
   it is kept.
-- **A suspension is kept with the device it suspends**, in the room of the key that added that device, four for each
-  device at most. A root key signs no suspension, so this is the one kind of record in a room that its key did not
-  sign. A device that comes back comes back as suspended as it was.
-- **What removes or suspends a device never leaves the shelf alone.** When it makes way, the addition of its device
-  goes with it. So no device comes back less held than it was.
-- **Each record of a room is checked against the room's key when a start reads it**, a suspension excepted, which is
-  checked when it is offered.
+- **What holds a device is kept with the device**: a suspension or a removal goes into the room of the key that added
+  the device it is about. Where that key did not sign it, it is a guest there: one for each signer and device, and
+  8 KB at most. So nothing in one room hangs on what another room has space for, and whoever holds one root key
+  fills another key's room only by a small record for each device that is in it. A suspension that can be no guest
+  is not kept. A device that comes back comes back as suspended and as removed as it was.
+- **A removal that can be no guest is kept as its key's event, and the device's addition is then not kept**, unless
+  another removal is kept with it: in its key's room the removal can make way alone, and the device would come back
+  less held than it was. Whoever holds a root key of yours can so keep a device from coming back, by a large
+  removal of it. That device is then added anew (P60).
+- **What removes or suspends a device and is kept with it never makes way alone.** The addition of its device, which
+  is in the same room, goes with it. No room is reached into from another.
+- **Each record of a room is checked against the room's key when a start reads it**, a guest excepted, which is
+  checked when it is offered and taken back only under the key that signed it.
 - **Only the log of a device's own identity keeps a shelf.** A storage node's logs and the logs that joining and
   recovering make keep nothing: no store would write it down there.
 - **A shelf that can't be read is forgotten**, and stops no start. It gives nothing any standing, so the log is then
@@ -109,6 +115,9 @@ Those are named in the switch, beside the events of the log that it names.
   from one of yours. It is in `devicesBack` unless the person says that it is not theirs.
 - **A switch names 2,048 events** (`HAD_SEEN_CEILING`). Where that is too few, nothing comes from the shelf: a part of it
   could be an addition without the removal or the suspension that held its device.
+- **Kept events are shown all or not at all.** The list that the person chooses from holds 2,048 events too. Where
+  the log's and the kept ones together are more, no kept one is listed and none is offered to the switch: what
+  can't be pointed at as not yours is not brought back.
 - **Taking the switch offers the shelf again**, as taking any switch or replacement of a root key does. The store is
   given the switch first, then the events that came back, then the shelf without them, and only then drops what the
   switch made void: one commit each, in that order (`DropSpentKeyEvents`). A power cut in between leaves an event on
@@ -142,7 +151,12 @@ A device that holds it already answers and keeps nothing twice.
 - **The other end knows the caller from its own shelf.** A device that is void accepts a peer of this kind only from a
   machine whose addition is on its shelf, by the keys that addition names. Without a shelf entry it answers nobody, as
   today.
-- **What arrives is key events and nothing else**, within the ceilings of a carried lift. Each is checked as every key
+- **Of what arrives only a switch by the fallback key is looked at, and the events it names.** The caller may be a
+  machine of the forger's: one that the forger added and voided is on every shelf. A forger holds a root key and not
+  the fallback key. So the device first looks for switches that are signed by the fallback key they show, to which an
+  inception or a switch that it holds committed (or a switch before it in the same message), and drops every event
+  that is neither such a switch nor in its lists (`KeyLog::IsByTheFallbackKey`, `LiftCarrier::Receive`).
+- **What is left is key events and nothing else**, within the ceilings of a carried lift. Each is checked as every key
   event is, and judged from the log alone (R25). A caller that is not what it seems can make the device read events,
   and can make it believe nothing.
 - **A carried switch is taken as sync would bring it.** At the screen a switch is handed in with proof that its new
@@ -189,7 +203,9 @@ device of a new identity (P60), which needs the same step. The device is new and
   for keys that held events name, and a switch that rests on a kept event is not taken. Three tests in
   `Tests/BrokerCoreTests/SwitchTests.cpp` whose names begin with `Review` say what should hold, and fail.
 - **Whether a store takes a suspension a second time** when it comes back from the shelf has been run against the
-  tests' stand-in for the store only.
+  tests' stand-in for the store only. The store's judge was read for it (`ObjectStoreCore/CommitJudge.cpp`): a
+  suspension whose link the chain still holds goes to the place it has, and needs what it rests on, which is
+  returned before it. No system test runs it.
 - **Offering the shelf checks every kept signature again**, each time a switch or a replacement of a root key is
   taken. With many rooms that is much work for one small event. Not measured.
 - **A forgery and the loss of every device together are not covered.** The empty machine asks a storage node, and the

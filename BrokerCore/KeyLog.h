@@ -45,8 +45,13 @@ inline constexpr std::size_t CERTIFICATES_PER_DEVICE_MAX = 64;
 /// How many bytes of records the shelf holds for one root key (ADR-148): what one kept value holds, less the room that
 /// writing the list takes. Each root key has that much, and only whoever holds the key can use it up.
 inline constexpr std::size_t SHELF_BYTES_MAX = Encoding::KEPT_BYTES_MAX - 4096;
-/// How many suspensions of one device the shelf keeps. A device that is suspended once is suspended.
-inline constexpr std::size_t SHELF_SUSPENSIONS_PER_DEVICE_MAX = 4;
+/// How large a suspension or a removal may be that is kept in the room of another key than its signer's, with the
+/// device it is about.
+inline constexpr std::size_t SHELF_GUEST_BYTES_MAX = std::size_t{8} * 1024;
+/// How many events the person is shown to choose from when a switch is prepared (Encoding::SWITCH_NAMES_MAX). Where
+/// the log's and the kept ones together are more, no kept one is shown, and so none is offered to a switch: what
+/// can't be pointed at is not brought back.
+inline constexpr std::size_t SHELF_SHOWN_EVENTS_MAX = 2048;
 /// What one record on the shelf is counted as beside its own bytes: the two lengths it is written with.
 inline constexpr std::size_t SHELF_RECORD_OVERHEAD_BYTES = 8;
 
@@ -142,6 +147,8 @@ public:
     Crypto::Hash256 subject{};
   };
   [[nodiscard]] std::vector<KeptEvent> KeptEvents() const noexcept;
+  /// Whether the kept events are shown and offered: only when all of them fit the list beside the log's.
+  [[nodiscard]] bool IsShelfShown() const noexcept;
   /// Whether the shelf holds an event of this name.
   [[nodiscard]] bool IsShelved(const Crypto::Hash256& _name) const noexcept;
 
@@ -175,6 +182,12 @@ public:
   /// changes, so that what an event would do can be shown before anybody signs it (ADR-078).
   [[nodiscard]] Rules::JudgedLog JudgedWith(const Encoding::KeyEvent& _event, const Crypto::Hash256& _name,
                                             const Crypto::Hash256& _rootKey) const noexcept;
+
+  /// Whether this is a switch that the fallback key signed which it shows, and an inception or a switch that is held
+  /// here, or `_alsoCommitted`, committed to that key. Only who holds the fallback key makes one. Nothing is taken,
+  /// and what the root key's signature beside it is worth is not looked at.
+  [[nodiscard]] bool IsByTheFallbackKey(const Encoding::SignedRecord& _event,
+                                        std::span<const Crypto::Hash256> _alsoCommitted = {}) const noexcept;
 
   /// The event that added a device, whether or not it counts.
   [[nodiscard]] const Encoding::AddDevice* FindDevice(const Crypto::Hash256& _device) const noexcept;
@@ -313,6 +326,8 @@ private:
   std::set<Crypto::Hash256> m_changedShelves;      // the root keys whose shelf the store keeps otherwise
   std::vector<Encoding::SignedRecord> m_returned;  // back in the log from the shelf, and not yet in the store
   std::uint64_t m_shelfOrder = 0;
+  /// Devices whose addition is not kept in the round that is being judged: a removal of theirs could not be kept with them.
+  std::set<Crypto::Hash256> m_unkeptDevices;
   std::set<Crypto::Hash256> m_offeredFromStore;                            // offered from the shelf while the store still held them
   mutable std::map<Crypto::Hash256, Encoding::AddDevice> m_shelvedDevices; // read from the shelf when first asked for
   mutable bool m_areShelvedDevicesRead = false;

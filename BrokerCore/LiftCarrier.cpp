@@ -309,8 +309,30 @@ void LiftCarrier::End(Load _load, const Crypto::Hash256& _device, bool _isDelive
 
 // ── The device that is told ──
 
-void LiftCarrier::Receive(Encoding::PeerKeyEvents&& _sent, OnDone&& _onDone) noexcept
+void LiftCarrier::Receive(Encoding::PeerKeyEvents&& _sent, bool _isOfASwitch, OnDone&& _onDone) noexcept
 {
+  if (_isOfASwitch)
+  {
+    // The switches first, in the order they came in: one may be signed by the key that the one before committed to.
+    const KeyLog& log = m_parts.identity.log;
+    std::vector<Crypto::Hash256> committed;
+    std::set<Crypto::Hash256> named;
+    for (const Encoding::SignedRecord& event : _sent.events)
+    {
+      const auto read = log.IsByTheFallbackKey(event, committed)
+                          ? Encoding::ReadKeyEvent(event.record)
+                          : std::expected<Encoding::KeyEvent, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
+      if (!read)
+      {
+        continue;
+      }
+      committed.push_back(std::get<Encoding::SwitchRootKeys>(read->body).nextFallbackCommitment);
+      named.insert(NameOf(event));
+      named.insert(read->restsOn.begin(), read->restsOn.end());
+      named.insert(read->hadSeen.begin(), read->hadSeen.end());
+    }
+    std::erase_if(_sent.events, [&named](const Encoding::SignedRecord& _event) { return !named.contains(NameOf(_event)); });
+  }
   auto events = std::make_shared<std::deque<Encoding::SignedRecord>>();
   for (Encoding::SignedRecord& event : _sent.events)
   {

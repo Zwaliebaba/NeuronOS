@@ -739,6 +739,8 @@ void IdentityDesk::ListEvents(const OnAnswer& _onAnswer) const noexcept
   }
   // And what the broker kept of the events that a root key's event took away (ADR-148). They count for nothing. A
   // switch brings them back, so the person has to be able to say of each that it is not theirs.
+  // All of them or none: KeptEvents gives none where they would not all fit, and then a switch is offered none.
+  static_assert(SHELF_SHOWN_EVENTS_MAX == Encoding::SWITCH_NAMES_MAX);
   for (const KeyLog::KeptEvent& kept : m_parts.identity.log.KeptEvents())
   {
     if (known.events.size() == Encoding::SWITCH_NAMES_MAX)

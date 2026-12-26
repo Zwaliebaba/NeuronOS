@@ -218,7 +218,8 @@ void Broker::Service::OnRequest(Session::RequestArrived&& _request) noexcept
   if (auto* sent = std::get_if<Encoding::PeerKeyEvents>(&*request))
   {
     // It says nothing of what was taken: whoever holds a device that was suspended learns nothing from the answer.
-    lifts.Receive(std::move(*sent), [answer] { answer(Encoding::PeerKeyEventsTaken{}); });
+    lifts.Receive(std::move(*sent), _request.peer.kind == Session::PeerKind::Switched,
+                  [answer] { answer(Encoding::PeerKeyEventsTaken{}); });
     return;
   }
   // Only a device asks what follows, and the session has named it by the event that added it.

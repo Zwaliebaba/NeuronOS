@@ -64,7 +64,11 @@ public:
   [[nodiscard]] std::uint64_t NextWakeNanoseconds() const noexcept;
 
   /// Key events that another device sent. `_onDone` is called once, when each was looked at.
-  void Receive(Encoding::PeerKeyEvents&& _sent, OnDone&& _onDone) noexcept;
+  ///
+  /// `_isOfASwitch`: the sender is a machine that this void device only kept the addition of (PeerKind::Switched),
+  /// and that may be the forger's. Of what it sends only a switch is looked at that the fallback key signed, which a
+  /// forger does not hold, and the events that such a switch names (ADR-148).
+  void Receive(Encoding::PeerKeyEvents&& _sent, bool _isOfASwitch, OnDone&& _onDone) noexcept;
 
 private:
   struct Carried
