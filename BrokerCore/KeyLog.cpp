@@ -317,7 +317,7 @@ std::vector<RecordVerdict> KeyLog::TakeEvents(std::span<const Encoding::SignedRe
                           return held != m_events.end() && m_added.contains(_name) && !held->second.record.record.empty() &&
                                  Rules::LayerOf(held->second.rules.kind) <= Rules::LayerOf(Rules::KeyEventKind::ReplaceRootKey);
                         });
-  if (mayBringBack)
+  if (mayBringBack || !m_pulled.empty())
   {
     OfferShelf();
   }
@@ -403,7 +403,7 @@ RecordVerdict KeyLog::TakeRootSigned(const Crypto::Hash256& _name, const Encodin
   const Encoding::GroupSignature* rootSignature = nullptr;
   for (const Encoding::GroupSignature& group : _signatures.groups)
   {
-    (m_rootKeys.contains(group.keyGroup) ? rootSignature : fallbackSignature) = &group;
+    (FindSigningKey(group.keyGroup) != nullptr ? rootSignature : fallbackSignature) = &group;
   }
   if (rootSignature == nullptr)
   {
@@ -414,7 +414,7 @@ RecordVerdict KeyLog::TakeRootSigned(const Crypto::Hash256& _name, const Encodin
   {
     return RecordVerdict::Refused;
   }
-  RecordVerdict verdict = ToRecord(CheckGroup(m_rootKeys.at(rootSignature->keyGroup), _name, *rootSignature));
+  RecordVerdict verdict = ToRecord(CheckGroup(*FindSigningKey(rootSignature->keyGroup), _name, *rootSignature));
   if (verdict != RecordVerdict::Taken)
   {
     return verdict;
@@ -452,6 +452,12 @@ RecordVerdict KeyLog::TakeRootSigned(const Crypto::Hash256& _name, const Encodin
   }
   Rules::KeyEvent described;
   WriteBody(described, event->body, std::make_index_sequence<std::variant_size_v<Encoding::KeyEventBody>>{});
+  if (change != nullptr && !m_isOffering && !HoldsAll(event->restsOn))
+  {
+    // A switch may rest on an event that was made void and is kept: the replacement that brought its signing key in
+    // (ADR-149). That is held again with it, and the rules say what it is worth.
+    PullFromShelf(event->restsOn, 0);
+  }
   if (!HoldsAll(event->restsOn) || !HasRoomFor(described.kind))
   {
     return RecordVerdict::NotYet;
@@ -984,11 +990,75 @@ void KeyLog::LeaveMark(const HeldEvent& _held) noexcept
   }
 }
 
+void KeyLog::PullFromShelf(std::span<const Crypto::Hash256> _names, std::size_t _depth) noexcept
+{
+  for (const Crypto::Hash256& name : _names)
+  {
+    const auto shelved = m_shelf.find(name);
+    if (shelved == m_shelf.end() || m_events.contains(name))
+    {
+      continue;
+    }
+    // A copy: the shelf may change while the log takes it.
+    const Encoding::SignedRecord record = shelved->second.record;
+    if (const auto event = Encoding::ReadKeyEvent(record.record); event && _depth < SHELF_PULL_DEPTH_MAX)
+    {
+      PullFromShelf(event->restsOn, _depth + 1);
+    }
+    m_isOffering = true;
+    const RecordVerdict verdict = TakeEvent(record);
+    m_isOffering = false;
+    if (verdict == RecordVerdict::Taken && m_events.contains(name))
+    {
+      m_pulled.insert(name);
+    }
+  }
+}
+
+const Encoding::KeyGroup* KeyLog::FindSigningKey(const Crypto::Hash256& _name) const noexcept
+{
+  if (const auto found = m_rootKeys.find(_name); found != m_rootKeys.end())
+  {
+    return &found->second;
+  }
+  const auto kept = m_keptKeys.find(_name);
+  return kept == m_keptKeys.end() ? nullptr : &kept->second;
+}
+
+void KeyLog::FindKeptKeys() noexcept
+{
+  m_keptKeys.clear();
+  std::vector<const ShelvedEvent*> naming;
+  for (const auto& [name, shelved] : m_shelf)
+  {
+    if (shelved.kind == Rules::KeyEventKind::ReplaceRootKey && m_rootKeys.contains(shelved.signer))
+    {
+      naming.push_back(&shelved);
+    }
+  }
+  // The first that were kept, so that what comes later takes no room from them.
+  std::ranges::sort(naming, {}, &ShelvedEvent::order);
+  for (const ShelvedEvent* shelved : naming)
+  {
+    const auto event = Encoding::ReadKeyEvent(shelved->record.record);
+    const auto* replacement = event ? std::get_if<Encoding::ReplaceRootKey>(&event->body) : nullptr;
+    if (replacement == nullptr || m_keptKeys.size() >= SHELF_KEPT_KEYS_MAX)
+    {
+      continue;
+    }
+    if (const Crypto::Hash256 key = NameOfRead(replacement->addedKey); !m_rootKeys.contains(key))
+    {
+      m_keptKeys.emplace(key, replacement->addedKey);
+    }
+  }
+}
+
 void KeyLog::DropShelvesWithoutKey() noexcept
 {
+  FindKeptKeys();
   for (auto shelved = m_shelf.begin(); shelved != m_shelf.end();)
   {
-    if (m_rootKeys.contains(shelved->second.signer))
+    if (FindSigningKey(shelved->second.signer) != nullptr)
     {
       ++shelved;
       continue;
@@ -1000,7 +1070,7 @@ void KeyLog::DropShelvesWithoutKey() noexcept
   std::erase_if(m_marks,
                 [this](const auto& _mark)
                 {
-                  const bool isGone = !m_rootKeys.contains(_mark.second.room);
+                  const bool isGone = FindSigningKey(_mark.second.room) == nullptr;
                   if (isGone)
                   {
                     m_changedShelves.insert(_mark.second.room);
@@ -1016,8 +1086,8 @@ void KeyLog::TakeShelf(const Crypto::Hash256& _rootKey, Encoding::KeyEventShelf&
     // The store keeps something under the shelf's name that holds nothing: it is told to forget it.
     m_changedShelves.insert(_rootKey);
   }
-  const auto rootKey = m_rootKeys.find(_rootKey);
-  if (!m_hasShelf || rootKey == m_rootKeys.end())
+  const Encoding::KeyGroup* rootKey = FindSigningKey(_rootKey);
+  if (!m_hasShelf || rootKey == nullptr)
   {
     m_changedShelves.insert(_rootKey);
     return;
@@ -1046,9 +1116,8 @@ void KeyLog::TakeShelf(const Crypto::Hash256& _rootKey, Encoding::KeyEventShelf&
     Describe(described, name, _rootKey, std::move(*event));
     const bool isSigned =
       signatures && signatures->subject == name &&
-      std::ranges::any_of(
-        signatures->groups, [&](const Encoding::GroupSignature& _signature)
-        { return _signature.keyGroup == _rootKey && CheckGroup(rootKey->second, name, _signature) == SignatureVerdict::Holds; });
+      std::ranges::any_of(signatures->groups, [&](const Encoding::GroupSignature& _signature)
+                          { return _signature.keyGroup == _rootKey && CheckGroup(*rootKey, name, _signature) == SignatureVerdict::Holds; });
     if (!isSigned || record.record.empty() || record.record.size() > Encoding::KEY_EVENT_BYTES_MAX || heldBytes > SHELF_BYTES_MAX)
     {
       // Not what this log wrote. The store is told the shelf as it is taken here.
@@ -1063,18 +1132,22 @@ void KeyLog::TakeShelf(const Crypto::Hash256& _rootKey, Encoding::KeyEventShelf&
                                  .order = ++m_shelfOrder};
     m_areShelvedDevicesRead = false;
   }
+  // What was taken may name a key that has a room of its own.
+  FindKeptKeys();
 }
 
 void KeyLog::OfferShelf() noexcept
 {
   if (m_shelf.empty())
   {
+    m_pulled.clear();
     return;
   }
-  // After a power cut an event can be in the log and on the shelf. It is the log's.
+  // After a power cut an event can be in the log and on the shelf. It is the log's. Not so what was taken from the
+  // shelf a moment ago for a switch that rests on it: that is settled below with what is offered now.
   for (auto shelved = m_shelf.begin(); shelved != m_shelf.end();)
   {
-    if (!m_events.contains(shelved->first))
+    if (!m_events.contains(shelved->first) || m_pulled.contains(shelved->first))
     {
       ++shelved;
       continue;
@@ -1085,6 +1158,14 @@ void KeyLog::OfferShelf() noexcept
   }
   // An event is taken only once what it rests on is held, so this goes round until a round takes nothing more.
   std::vector<Crypto::Hash256> offered; // in the order in which the log took them, so each after what it rests on
+  for (const Crypto::Hash256& name : m_pulled)
+  {
+    if (m_events.contains(name) && m_shelf.contains(name))
+    {
+      offered.push_back(name);
+    }
+  }
+  m_pulled.clear();
   // Taking an event may judge, and judging may put something on the shelf: so the names are listed first.
   std::vector<Crypto::Hash256> names;
   names.reserve(m_shelf.size());
@@ -1304,6 +1385,10 @@ std::vector<Crypto::Hash256> KeyLog::RootKeyNames() const noexcept
   std::vector<Crypto::Hash256> names;
   names.reserve(m_rootKeys.size());
   for (const auto& [name, key] : m_rootKeys)
+  {
+    names.push_back(name);
+  }
+  for (const auto& [name, key] : m_keptKeys)
   {
     names.push_back(name);
   }

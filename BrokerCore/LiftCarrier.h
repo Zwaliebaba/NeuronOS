@@ -31,6 +31,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <span>
 #include <vector>
@@ -44,6 +45,9 @@ inline constexpr std::size_t CARRIED_LOG_EVENTS_MAX = 4096;
 inline constexpr std::size_t CARRIED_LOG_BYTES_MAX = std::size_t{16} * 1024 * 1024;
 /// From how many devices a void device takes a switch: those of the lowest names among the additions it kept.
 inline constexpr std::size_t SWITCHED_DEVICES_MAX = 64;
+/// How many names a void device remembers of what switches by the fallback key named, across the messages of those
+/// who hand them over. Past that it forgets them all and starts again.
+inline constexpr std::size_t SWITCH_NAMED_MAX = 8192;
 inline constexpr std::uint64_t LIFT_FIRST_WAIT_NANOSECONDS = std::uint64_t{60} * 1'000'000'000;
 inline constexpr std::uint64_t LIFT_LAST_WAIT_NANOSECONDS = std::uint64_t{15} * 60 * 1'000'000'000;
 
@@ -97,6 +101,7 @@ private:
   Submit m_submit;
   std::map<Crypto::Hash256, Carried> m_devices;
   std::map<Crypto::Hash256, Carried> m_switched; // `lifts` holds the switches and what they name
+  std::set<Crypto::Hash256> m_namedBySwitches;   // by switches that the fallback key signed, while this device is void
   std::uint64_t m_revision = 0;
   bool m_hasLooked = false;
 };

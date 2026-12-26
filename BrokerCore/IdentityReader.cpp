@@ -342,11 +342,23 @@ void IdentityReader::ReadShelves() noexcept
   // would be had nothing been kept.
   if (m_shelvesToRead.empty())
   {
+    // A shelf that was read may name a key that has one of its own: of a replacement that was made void.
+    for (const Crypto::Hash256& rootKey : m_identity->log.RootKeyNames())
+    {
+      if (!m_shelvesRead.contains(rootKey))
+      {
+        m_shelvesToRead.push_back(rootKey);
+      }
+    }
+  }
+  if (m_shelvesToRead.empty())
+  {
     SettleLog();
     return;
   }
   const Crypto::Hash256 rootKey = m_shelvesToRead.back();
   m_shelvesToRead.pop_back();
+  m_shelvesRead.insert(rootKey);
   Ask<Encoding::KeptValueRead>(Encoding::ReadKeptValue{Encoding::KeptShelfName(rootKey)},
                                [this, rootKey](Encoding::KeptValueRead&& _read)
                                {

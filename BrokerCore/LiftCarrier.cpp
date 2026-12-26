@@ -164,6 +164,10 @@ void LiftCarrier::FindSwitched() noexcept
     answered = identity.log.ShelvedDeviceNames(SWITCHED_DEVICES_MAX);
     std::erase(answered, identity.Self());
   }
+  if (answered.empty())
+  {
+    m_namedBySwitches.clear();
+  }
   m_parts.sessions.SetSwitched(answered);
 }
 
@@ -247,7 +251,31 @@ void LiftCarrier::Read(Load _load, const Crypto::Hash256& _device) noexcept
                           End(_load, _device, false);
                           return;
                         }
-                        Send(_load, _device, LiftMessages(*_events, carried->second.lifts));
+                        std::deque<Encoding::PeerKeyEvents> messages = LiftMessages(*_events, carried->second.lifts);
+                        if (_load == Load::Switch && messages.size() > 1)
+                        {
+                          // The other end looks only at what a switch names, and the switch comes last. So where there
+                          // is more than one message, the switches go ahead alone: they are not taken yet, and say
+                          // what of the messages that follow is theirs.
+                          Encoding::PeerKeyEvents ahead;
+                          for (const Encoding::PeerKeyEvents& message : messages)
+                          {
+                            for (const Encoding::SignedRecord& event : message.events)
+                            {
+                              const auto read = Encoding::ReadKeyEvent(event.record);
+                              if (read && std::holds_alternative<Encoding::SwitchRootKeys>(read->body) &&
+                                  ahead.events.size() < Encoding::PAIRING_EVENTS_MAX)
+                              {
+                                ahead.events.push_back(event);
+                              }
+                            }
+                          }
+                          if (!ahead.events.empty())
+                          {
+                            messages.push_front(std::move(ahead));
+                          }
+                        }
+                        Send(_load, _device, std::move(messages));
                       });
 }
 
@@ -316,7 +344,12 @@ void LiftCarrier::Receive(Encoding::PeerKeyEvents&& _sent, bool _isOfASwitch, On
     // The switches first, in the order they came in: one may be signed by the key that the one before committed to.
     const KeyLog& log = m_parts.identity.log;
     std::vector<Crypto::Hash256> committed;
-    std::set<Crypto::Hash256> named;
+    // What a switch named that came in an earlier message counts too: a switch with what it names fills several.
+    std::set<Crypto::Hash256>& named = m_namedBySwitches;
+    if (named.size() > SWITCH_NAMED_MAX)
+    {
+      named.clear();
+    }
     for (const Encoding::SignedRecord& event : _sent.events)
     {
       const auto read = log.IsByTheFallbackKey(event, committed)

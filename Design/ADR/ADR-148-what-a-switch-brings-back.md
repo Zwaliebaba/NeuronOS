@@ -1,11 +1,13 @@
 # ADR-148 — What a switch brings back, and how it reaches a device that is void
 
-**Status:** not yet reviewed by the owner. Taken while carrying out the build plan the owner asked for, 2026-12-26
-(package P50, for the limit that [ADR-078](ADR-078-the-switch-through-the-owners-door.md#limits) left to it). **Built:
-the shelf, the switch that names it, the start of a device that is void, and the carrier. Not built: adding a first
-device anew.** It changes what a broker keeps of the key-event log, so it is reviewed for security before its code is
-merged. A first review (2026-12-26) found it not ready. What it found is closed below, except for one case that waits
-for a decision on the rules: see "Open after the first review". The carrier has not been reviewed.
+**Status:** the owner chose its way of deciding by root key on 2026-12-26 ("You name the stolen root key"), and the
+rule it rests on for a key that a replacement brought in ([ADR-149](ADR-149-a-switch-stands-on-the-fallback-key.md)).
+The rest was taken while carrying out the build plan the owner asked for (package P50, for the limit that
+[ADR-078](ADR-078-the-switch-through-the-owners-door.md#limits) left to it) and is not yet reviewed by the owner.
+**Built: the shelf with its marks, the switch that names it, the start of a device that is void, and the carrier. Not
+built: adding a first device anew, and the page that asks the person.** It changes what a broker keeps of the
+key-event log, so it is reviewed for security before its code is merged. Three reviews (2026-12-26) found it not
+ready; what they found is closed below or stands under Limits. The state after the owner's choice is not reviewed.
 
 ## Context
 
@@ -69,19 +71,24 @@ device signs. At a start the store's events all pass for ones that counted: the 
   moves them into that key's room.
 - **What comes back from the shelf and is left out again is kept again**, as is one that is offered from outside while
   it is kept.
-- **What holds a device is kept with the device**: a suspension or a removal goes into the room of the key that added
-  the device it is about. Where that key did not sign it, it is a guest there: one for each signer and device, and
-  8 KB at most. So nothing in one room hangs on what another room has space for, and whoever holds one root key
-  fills another key's room only by a small record for each device that is in it. A suspension that can be no guest
-  is not kept. A device that comes back comes back as suspended and as removed as it was.
-- **A removal that can be no guest is kept as its key's event, and the device's addition is then not kept**, unless
-  another removal is kept with it: in its key's room the removal can make way alone, and the device would come back
-  less held than it was. Whoever holds a root key of yours can so keep a device from coming back, by a large
-  removal of it. That device is then added anew (P60).
-- **What removes or suspends a device and is kept with it never makes way alone.** The addition of its device, which
-  is in the same room, goes with it. No room is reached into from another.
-- **Each record of a room is checked against the room's key when a start reads it**, a guest excepted, which is
-  checked when it is offered and taken back only under the key that signed it.
+- **A room is filled by its own key alone.** Nothing that another key or a device signed is kept in it, so whoever
+  holds one root key takes no room from another.
+- **What held a device leaves a mark.** A suspension is not kept, and a removal is kept as its key's event, where it
+  may make way. When either was made void, and not used up as a suspension is by its lift, the room of the key that
+  added the device gets a mark for that device: that it was removed or suspended, and up to four root keys behind
+  it (of a removal its signer, of a suspension the key that added the device that suspended), with a flag for more.
+  A mark has one size whatever was signed and however often, a room holds 4,096 of them, and they leave most of the
+  room to events. A room that is full of marks holds every device in it. The mark is written whether the addition is
+  kept or still in the log, it is stored with the shelf and so outlives a start, and it goes when its device comes
+  back.
+- **A mark holds, whoever signed what it stands for.** A device with a mark does not come back unless the person
+  names it. See "The person names the root keys that were not theirs" for why the key behind it decides nothing.
+- **Each record of a room is checked against the room's key when a start reads it.** A mark is not signed: see
+  Limits.
+- **A key that only a kept event names has a room too**, if that event is a replacement and lies in the room of a key
+  that a held event names: sixteen such keys at most, the first that were kept. That is the key that a replacement
+  brought in which was later made void, with what the owner signed with it. A start reads those rooms after the
+  others.
 - **Only the log of a device's own identity keeps a shelf.** A storage node's logs and the logs that joining and
   recovering make keep nothing: no store would write it down there.
 - **A shelf that can't be read is forgotten**, and stops no start. It gives nothing any standing, so the log is then
@@ -116,8 +123,12 @@ Those are named in the switch, beside the events of the log that it names.
 - **A switch names 2,048 events** (`HAD_SEEN_CEILING`). Where that is too few, nothing comes from the shelf: a part of it
   could be an addition without the removal or the suspension that held its device.
 - **Kept events are shown all or not at all.** The list that the person chooses from holds 2,048 events too. Where
-  the log's and the kept ones together are more, no kept one is listed and none is offered to the switch: what
-  can't be pointed at as not yours is not brought back.
+  the log's and the kept ones that are left after the keys which were not theirs together are more, no kept one is
+  listed and none is offered to the switch: what can't be pointed at as not yours is not brought back.
+- **A switch that rests on a kept event is taken with it.** With [ADR-149](ADR-149-a-switch-stands-on-the-fallback-key.md)
+  a switch may be signed by a key that a replacement brought in, and stands although that replacement was made void.
+  The replacement is then on the shelf and not in the log, so taking the switch takes it from the shelf first, four
+  steps deep at most, and the rules say what each is worth.
 - **Taking the switch offers the shelf again**, as taking any switch or replacement of a root key does. The store is
   given the switch first, then the events that came back, then the shelf without them, and only then drops what the
   switch made void: one commit each, in that order (`DropSpentKeyEvents`). A power cut in between leaves an event on
@@ -146,7 +157,9 @@ nobody.
 lifted device ([ADR-124](ADR-124-a-session-with-a-machine-known-by-its-key.md), `BrokerCore/LiftCarrier.h`). To the
 sender the other device is a device like any other, and it dials it as one. The other end, which is void in its own
 log, takes the caller for a peer of a kind of its own, `Switched`, number 10. The switch is sent with what it rests on.
-A device that holds it already answers and keeps nothing twice.
+A device that holds it already answers and keeps nothing twice. Where the switch and what it names fill more than one
+message, the switches go ahead in a message of their own, and the other end remembers what they named for the
+messages that follow.
 
 - **The other end knows the caller from its own shelf.** A device that is void accepts a peer of this kind only from a
   machine whose addition is on its shelf, by the keys that addition names. Without a shelf entry it answers nobody, as
@@ -177,118 +190,24 @@ on another machine, or every device was removed on purpose. For that, a root key
 hand, on that machine, as the last step of coming back does (`BrokerCore/Adopting.h`). It is built with the first
 device of a new identity (P60), which needs the same step. The device is new and holds no work of the old ones.
 
-## Proposed after the third review: decide by key, and mark instead of keeping
+### The person names the root keys that were not theirs
 
-Not built, not reviewed, not decided by the owner. It is read beside ADR-149. This section stays out of anything that
-is pushed while what it describes is open.
+The owner's choice of 2026-12-26, after the third review found that whoever holds one root key could make the shelf
+as it was then give back nothing: by a large removal of each device, by more events than can be listed, or by many
+small records that were kept with the owner's devices.
 
-### Why
-
-The third security review (`/mnt/project-files/review/back-after-forgery-findings.md`, "Third look") found no way
-left to make a switch bring back more than the owner wants. It found three cheap ways to make it bring back
-nothing, for whoever holds one root key:
-
-- a large removal of each device. It can't be kept with the device, so the device's addition is not kept either;
-- more than 2,048 events in the log and on the shelf together. Then no kept event is shown, and none is offered;
-- many small removals and suspensions of the owner's devices under many signers. They are kept as guests in the
-  owner's room, the room overflows, and what makes way takes additions with it.
-
-All three come from one choice in the design as built: the shelf protects the owner by throwing away whatever it
-cannot keep whole. The code is public, so a thief will use them. The owner is then where P23 left them: the switch
-ends the thief's keys and no device comes back.
-
-### The proposal
-
-Two changes. The rules (`Rules/`) are not touched.
-
-#### 1. The person says which root key was not theirs
-
-Today the person points at events (`SwitchWish::notYours`, 2,048 at most). The proposal adds root keys to the
-wish. Of a key that is named:
-
-- no kept event that it signed is offered to the switch, in whatever room it lies;
-- every root key that it brought in by a replacement is named with it, and so on down;
-- no mark (below) that goes back to it counts.
-
-So what a thief signs with keys of their own making costs the person one choice, however much there is. It is not
-counted against the 2,048 names, since none of it is named or shown one by one. The list on the screen holds the
-kept events of the keys that are left, which only the holders of those keys can fill.
-
-#### 2. A mark instead of a kept removal or suspension
-
-A removal or a suspension of a device is no longer kept with the device as a guest. Instead the room of the key
-that added the device holds a mark of fixed size for that device: that it was removed or suspended when the log
-lost that event, and the names of up to four root keys behind it (for a removal its signer, for a suspension the
-key that added the suspending device), with one more bit for "and others". About 130 bytes for each device,
-whatever was signed. The mark is written whether the device's addition is on the shelf or still in the log, and it
-is part of the kept value, so it outlives a start.
-
-At the switch:
-
-- a device with no mark that counts comes back as today;
-- a device with a mark that counts is shown as "was removed" or "was suspended", and does not come back unless the
-  person says so for that device. If they do, it comes back as a device like any other, since the removal itself is
-  gone. They can remove or suspend it again afterwards;
-- a removal that a kept key signed and that fits its own key's room is still kept there and offered, as today. The
-  mark only stands in where it is not.
-
-No addition is thrown away any more because of what somebody else signed. A room is filled only by its own key
-and by one small mark for each device that the key added.
-
-### What it closes
-
-- 17: all three ways above. A large removal leaves a mark. A flood under the thief's keys is one choice. Guests
-  no longer exist.
-- 18: nothing of another signer's is kept in the owner's room but the fixed mark.
-- 19: the mark is stored, so nothing is forgotten over a start.
-- 21: no guest removal is read from the store unchecked. A mark is read unchecked, and the worst a changed mark
-  does is ask the person about a device, or stop asking about one (see the weakest point).
-
-It does not touch finding 1 (ADR-149), finding 3 (the replacement that a switch rests on has to be kept and
-offered with it, which stays to be built under any of A, B and C), or finding 20 (a switch carried in several
-messages, a small fix in the carrier).
-
-### Cost
-
-- **Formats.** The kept shelf (broker kept value 18) gets a list of marks, and `SwitchWish` gets a list of root
-  keys and a list of devices to bring back in spite of a mark. Nothing of this is on `main` or in any store yet,
-  so no version step is needed. Samples and the fuzz corpus are made again.
-- **Code.** `KeyLog::PutOnShelf` gets simpler (no guests, no pairs that go together, no `m_unkeptDevices`).
-  `WithLists`, `JudgedWith`, `IdentityDesk::WhatChanges` and `ListEvents` learn keys and marks.
-  `SwitchPrepared` gets "held" devices beside `devicesBack`. About the size of the second fix round.
-- **The screen.** The switch page asks one more question, which keys were not yours, and one for each marked
-  device. Views work that P23's page does not have today.
-- **Review.** A fourth look, at least for the wish, the marks and the preview.
-- **What the owner loses against the design as built:** a device that was removed or suspended by a key that is
-  not named no longer comes back held on its own. It stays away until the person decides.
-
-### The weakest point
-
-**A stolen key is also your key.** "Not yours" by key works cleanly for keys that the thief made and brought in by
-a replacement. The key that was stolen in the first place signed your events before the theft and the thief's
-after it, and nothing in the log tells the two apart: there is no time in it, and the thief chooses what an event
-says it had seen (R25). So for that key the person has two bad choices. Name it, and the devices that you added
-with it do not come back and are added anew (P60). Do not name it, and you are back to pointing at single events,
-within 2,048, where the thief can still flood that one key's room and the list. The proposal bounds the damage to
-the room of the stolen key. It does not remove it. With both root keys stolen nothing of this helps, as today.
-
-Three smaller ones:
-
-- The thief can mark every device, by one small removal each under the stolen key. Naming that key clears the
-  marks. Not naming it leaves a question for each device, and the person may not know the answer.
-- A mark says that a device was held, and cannot hold it. Bringing a marked device back is a decision of the
-  person at a moment when they have just been robbed. The page must make "no" the answer that needs no thought.
-- Whoever writes the store can drop a mark, and the device then comes back unheld. The store is the same machine's
-  own and already has to be trusted for the shelf's being there at all, but a guest removal as built at least could
-  not be made to lie. If that matters, the marks of a room can be bound to the device key with a signature of this
-  device, at the cost of one more thing that a void device has to be able to do.
-
-### What I would decide first
-
-Whether naming the stolen key itself, and adding its devices anew, is an acceptable end for the common case of
-one stolen key. If it is, this proposal is sound and smaller than what is built. If it is not, no shelf design
-that I can see gets around the fact that a stolen key's events look like yours, and the honest alternative is
-"keep it as built" with its limits written down, or to drop bringing devices back and add every device anew.
+- `SwitchWish::notYourKeys` names root keys that were not the person's. No kept event that one of them signed is
+  named by the switch, nor one of a key that one of them brought in by a replacement, held or kept, and so on down.
+  What a thief signs with keys of their own making costs one choice, however much it is, and does not count against
+  the 2,048 names. `AskEvents` takes the same keys, so that the list shows what the switch would be offered.
+- `SwitchPrepared::devicesHeld` lists the kept devices that have a mark. They do not come back.
+  `SwitchWish::broughtBack` names those that are to come back all the same: as devices like any other, since what
+  held them is gone. The person can remove or suspend one again afterwards.
+- **A mark holds also when the key behind it is named as not theirs.** The proposal had it the other way, so that a
+  thief's removals would cost the person nothing. But a stolen key is also the owner's key: the removal that the
+  owner signed with it before the theft looks like the thief's, and a laptop that was removed because it was lost
+  would come back with every switch that names the key. So the keys in a mark are for the page to show, and only
+  the person lifts a mark, device by device.
 
 ## What this forecloses
 
@@ -309,16 +228,22 @@ that I can see gets around the fact that a stolen key's events look like yours, 
   additions that were kept first go first. That takes more
   additions than a household has devices, and each has to count before it is voided. An event's size is its signer's
   choice, though: with 2,048 names it is 64 KB, and sixteen of those fill a room.
-- **Open after the first review: a key that came in by a replacement.** The root key that signed a replacement can
-  later sign a rival to it with a lower hash. The replacement is then void, with all that the new key signed, and a
-  switch signed by the new key is void with it. That is in the rules and not in this record, and the owner decides it.
-  Until then the shelf fails in that case too: a room goes when no held event names its key, a start reads rooms only
-  for keys that held events name, and a switch that rests on a kept event is not taken. Three tests in
-  `Tests/BrokerCoreTests/SwitchTests.cpp` whose names begin with `Review` say what should hold, and fail.
-- **Whether a store takes a suspension a second time** when it comes back from the shelf has been run against the
-  tests' stand-in for the store only. The store's judge was read for it (`ObjectStoreCore/CommitJudge.cpp`): a
-  suspension whose link the chain still holds goes to the place it has, and needs what it rests on, which is
-  returned before it. No system test runs it.
+- **A stolen key is also your key.** Naming a key as not yours is clean for keys that the thief made. The key that
+  was stolen signed your events before the theft and the thief's after it, and nothing in the log tells them apart
+  (R25). Name it, and the devices that you added with it do not come back and are added anew. Do not name it, and
+  you point at single events within 2,048, where the thief can still flood that key's own room and the list. The
+  damage is bounded to the room of the stolen key. With both root keys stolen nothing here helps.
+- **Whoever holds a root key can have you asked about every device**, by one removal of each that is then made void.
+  The marks do not say which of them were yours.
+- **A mark is not signed.** Whoever writes the store can drop one, and the device then comes back unheld. The store
+  is this machine's own and is trusted with the shelf's being there at all.
+- **The key that signed a replacement holds the room it is kept in.** After ADR-149 a switch by the key that the
+  replacement brought in stands, but a device takes it only with that replacement, which it holds, keeps, or is
+  handed. Whoever holds the signing key can fill its room until the replacement makes way. A device that then
+  receives the switch from another device of yours gets the replacement with it. A device that has neither waits.
+- **ADR-149's rule is not on `main` yet.** This record is built against it. Until it is, three tests in
+  `Tests/BrokerCoreTests/SwitchTests.cpp` whose names begin with `Review` fail without it, and neither they nor
+  this paragraph are pushed.
 - **Offering the shelf checks every kept signature again**, each time a switch or a replacement of a root key is
   taken. With many rooms that is much work for one small event. Not measured.
 - **A forgery and the loss of every device together are not covered.** The empty machine asks a storage node, and the

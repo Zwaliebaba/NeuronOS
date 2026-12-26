@@ -1030,6 +1030,37 @@ public:
     Assert::IsFalse(isMarked);
   }
 
+  TEST_METHOD(NothingComesBackThatARootKeySignedWhichWasNotYours)
+  {
+    // The forgery replaced the first root key and so made void what that key had signed. The person says that the
+    // first key itself was not theirs any more: then nothing that is kept of it is listed or comes back, and the
+    // devices are added anew.
+    Seat seat(CENTER);
+    const Forgery forgery = Forge(seat, TestKey(66));
+    seat.Start();
+    Take(seat, forgery.record);
+    Assert::IsTrue(ShelvedCount(seat, 0) != 0);
+    const auto keptListed = [&seat](std::vector<Hash256> _notYourKeys)
+    {
+      const Encoding::EventsKnown listed = seat.Done<Encoding::EventsKnown>(Encoding::AskEvents{.notYourKeys = std::move(_notYourKeys)});
+      return std::ranges::count_if(listed.events, [&seat](const Encoding::KnownEvent& _event)
+                                   { return !_event.counts && _event.signer == seat.house.rootKeys[0].Name(); });
+    };
+    Assert::AreEqual(static_cast<std::ptrdiff_t>(ShelvedCount(seat, 0)), keptListed({}));
+    Assert::AreEqual(std::ptrdiff_t{0}, keptListed({seat.house.rootKeys[0].Name()}));
+
+    Encoding::SwitchWish wish = WishFor({forgery.name});
+    wish.notYourKeys = {Filled(0x77)};
+    Assert::AreEqual(DetailOf(ServiceDetail::NotHere),
+                     seat.Ask(Encoding::AskPrepare{.rootKey = seat.house.rootKeys[1].Name(), .wish = wish}).detail,
+                     L"a key that this log does not know is named as not yours");
+    wish.notYourKeys = {seat.house.rootKeys[0].Name()};
+    const Encoding::SwitchPrepared without = seat.Prepare(wish, 1);
+    Assert::IsTrue(without.devicesBack.empty() && without.devicesHeld.empty());
+    wish.notYourKeys.clear();
+    Assert::IsTrue(seat.Prepare(wish, 1).devicesBack == forgery.devices);
+  }
+
   TEST_METHOD(AMarkOutlivesAStartAndHoldsWhoeverSignedWhatHeldTheDevice)
   {
     // The owner removed the laptop with the second root key. That key is stolen later, and the person names it as not
