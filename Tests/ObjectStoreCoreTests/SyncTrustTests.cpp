@@ -5,6 +5,8 @@
 // found a signature for, and a change stands where it says it stands. A store that is answered anything else keeps
 // what it had, stays up, and takes the same things from a device that keeps the rules.
 #include "pch.h"
+#include "Encoding/BackupReading.h"
+#include "ObjectStoreCore/BackupReading.h"
 #include "ObjectStoreCore/ChainShape.h"
 #include "Sync/SyncMessage.h"
 #include "Tests/ObjectStoreCoreTests/SyncWorld.h"
@@ -802,6 +804,11 @@ public:
       Assert::IsTrue(std::ranges::any_of(ofWriter->second, [number](const Sync::NumberSpan& _span)
                                          { return _span.first <= number && number <= _span.last; }));
     }
+    // A backup takes them as complete: nothing more of them comes from this store, and the value is whole.
+    ObjectStoreCore::ItemReading reading;
+    const Encoding::AskBackupHeld every{.changes = away.writes, .records = {}};
+    Assert::IsTrue(std::get<Encoding::BackupHeld>(ObjectStoreCore::AnswerForBackup(*index, every, reading)).missingCount == 0,
+                   L"a backup would wait for content that was given up");
     // And it is a store that opens again.
     world.SwitchOff(1);
     Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
