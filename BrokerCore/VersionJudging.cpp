@@ -60,6 +60,7 @@ void VersionJudging::Serve(Ipc::IncomingCallId _call, const Encoding::JudgeVersi
   const auto asked = std::make_shared<Asked>();
   asked->call = _call;
   asked->question = _question;
+  asked->view = m_parts.view.Number();
   // During a contest nobody can suspend anything, so nothing is said to be admitted (ADR-130).
   if (m_parts.identity.isReadOnly || m_parts.identity.log.Judged().isContested)
   {
@@ -98,6 +99,10 @@ void VersionJudging::JudgePage(const std::shared_ptr<Asked>& _asked, const std::
   m_parts.checks.Run(
     [this, _asked, _page](bool _isLast)
     {
+      if (_asked->isRead)
+      {
+        return Finish(*_asked, _isLast); // made again for the order's sake
+      }
       const Authority& authority = m_parts.identity.authority;
       const Crypto::Hash256& object = _asked->question.object;
       // What the page adds is put together first: the check may be made again from its start.
@@ -141,9 +146,12 @@ void VersionJudging::JudgePage(const std::shared_ptr<Asked>& _asked, const std::
           line = authority.LineOf(object);
         }
         // A write of a device outside the deciding line is no part of the object's order, and keeps nothing (ADR-077).
-        const bool isOfLine = std::ranges::contains(line, change->signer.device, &LineMember::device);
-        writes.push_back({.name = name, .follows = write->follows, .isOfLine = isOfLine});
-        if (!isOfLine)
+        // Nor does one of a removed device above its heir's start (BrokerCore/Orders.cpp), but that one is its device's
+        // own and is judged: it is held, and then nothing of the object is admitted.
+        const auto member = std::ranges::find(line, change->signer.device, &LineMember::device);
+        writes.push_back(
+          {.name = name, .follows = write->follows, .isOfLine = member != line.end() && change->place.number <= member->countsThrough});
+        if (member == line.end())
         {
           continue;
         }
@@ -198,35 +206,59 @@ void VersionJudging::JudgePage(const std::shared_ptr<Asked>& _asked, const std::
       _asked->readCount += _page->changes.size();
       if (_page->isLast)
       {
-        Finish(*_asked);
+        _asked->isRead = true;
+        return Finish(*_asked, _isLast);
       }
-      else
-      {
-        ReadPage(_asked);
-      }
+      ReadPage(_asked);
       return CheckStep::Done;
     });
 }
 
-void VersionJudging::Finish(const Asked& _asked) noexcept
+CheckStep VersionJudging::Finish(const Asked& _asked, bool _isLast) noexcept
 {
   using Encoding::VersionsVerdict;
-  // One head, by the writes of those who decide. Two are two values, and none is a store that holds a circle.
-  if (_asked.unfollowed.size() != 1)
+  LocalIdentity& identity = m_parts.identity;
+  // What the value is. Where an heir decides, it is where the order ends as the broker judges it: a removed device's
+  // writes above the heir's start are no part of it, whatever follows what.
+  std::optional<Crypto::Hash256> value;
+  const Encoding::CreateObject* creation = identity.creations.Find(_asked.question.object);
+  if (creation != nullptr && identity.authority.IsInherited(*creation))
   {
-    Say(_asked, _asked.unfollowed.empty() ? VersionsVerdict::NotYet : VersionsVerdict::NotAdmitted);
-    return;
+    const auto head = identity.authority.OrderHeadOf(_asked.question.object, *creation);
+    if (!head && head.error() == Refusal::CreationMissing && !_isLast)
+    {
+      return CheckStep::NeedsCreations; // the order is read first
+    }
+    if (head)
+    {
+      value = *head;
+    }
   }
-  const Crypto::Hash256& value = *_asked.unfollowed.begin();
+  else if (creation != nullptr && _asked.unfollowed.size() == 1)
+  {
+    value = *_asked.unfollowed.begin();
+  }
+  else if (creation != nullptr && _asked.unfollowed.size() > 1)
+  {
+    Say(_asked, VersionsVerdict::NotAdmitted); // two heads are two values
+    return CheckStep::Done;
+  }
+  if (!value)
+  {
+    Say(_asked, VersionsVerdict::NotYet);
+    return CheckStep::Done;
+  }
   if (_asked.isOneNotAdmitted)
   {
     Say(_asked, VersionsVerdict::NotAdmitted, value);
-    return;
+    return CheckStep::Done;
   }
-  // The store asked about another head than there is now, or about a version that is not among the writes: it asks again.
-  const bool isAsSeen = _asked.hasSeenVersion && value == _asked.question.head;
-  const bool isSettled = isAsSeen && !_asked.isOneNotYet && !m_parts.identity.log.Judged().isContested && IsViewFreshFor(_asked.signers);
+  // The store asked about another head than there is now, or about a version that is not among the writes: it asks
+  // again. So it does when the broker took anything it judges by while the pages were read.
+  const bool isAsSeen = _asked.hasSeenVersion && *value == _asked.question.head && _asked.view == m_parts.view.Number();
+  const bool isSettled = isAsSeen && !_asked.isOneNotYet && !identity.log.Judged().isContested && IsViewFreshFor(_asked.signers);
   Say(_asked, isSettled ? VersionsVerdict::Admitted : VersionsVerdict::NotYet, value);
+  return CheckStep::Done;
 }
 
 bool VersionJudging::IsViewFreshFor(const std::set<Crypto::Hash256>& _signers) const noexcept
@@ -267,7 +299,7 @@ void VersionJudging::Say(const Asked& _asked, Encoding::VersionsVerdict _verdict
          Encoding::StoreToBrokerAnswer{.outcome = PCode::Outcome::Done,
                                        .detail = 0,
                                        .results = Encoding::VersionsJudged{.verdict = _verdict,
-                                                                           .view = m_parts.identity.orders.Pass(),
+                                                                           .view = m_parts.view.Number(),
                                                                            .value = _value,
                                                                            .identityTurn = LastTurnOf(m_parts.identity.log.Judged())}});
 }

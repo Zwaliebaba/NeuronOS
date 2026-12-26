@@ -128,7 +128,20 @@ A store never hears of a suspension, so it can't know whether what replaced a ve
 - **Nothing is admitted while the identity is contested**: nobody can suspend anything then. The answer names the last
   switch of root keys that counts, which is also what ends a contest, so that a store can start its counts again after
   one it never saw.
-- The answer names the version that is the value now.
+- **The answer names the version that is the value now**: where an heir decides, the end of the order as the broker
+  judges it, and else the one write that nothing follows. A removed device's writes above its heir's start are no part
+  of the order. They are held, so nothing more of such an object is admitted.
+- **The answer carries the number of the broker's view**, which grows whenever the broker takes something it judges
+  by. The writes are judged a page at a time, and a view that changed between the question and the answer is *not yet*.
+
+### An heir's start
+
+An heir goes on from as far as its store holds what the removed device made
+([ADR-077](ADR-077-who-decides-after-a-removal.md)). A version without content is not held in that sense. **The store
+answers with two places** (`HeldThroughRead`): the one before the first version without content, and the one it gets
+to when such a version counts because a later version of the same object, on the same chain and not above the cut, is
+whole here. With the second it gives those later versions, 64 at most. **The broker takes the second place only if it
+admits each of them**, and the first otherwise: the store can't know what is admitted.
 
 ### Backups
 
@@ -138,8 +151,7 @@ complete where every head of its object is whole.
 
 ## What follows, and is not built
 
-What an heir's start makes of a version without content, a device that comes back from a backup, and the
-dropping itself. They come in further pull requests, and this record is completed with them. In short, a version of such an object will go only when all of this holds on the
+A device that comes back from a backup, and the dropping itself. They come in further pull requests, and this record is completed with them. In short, a version of such an object will go only when all of this holds on the
 device that drops it:
 
 - the broker says that every version from it up to the head is admitted, as above;
@@ -198,7 +210,9 @@ On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer. MSVC runs
   the old value stays; the version a store names is no reason to take one; one more than the bound still arrives;
   three objects do not pass the bound together; *given up* for an object that keeps everything is refused; a backup
   counts those versions as complete.
+- `Tests/BrokerCoreTests/HeirTests.cpp`: the heir starts beyond versions without content only where the broker admits
+  the later version the store names. `SyncTrustTests.cpp`: the two places a store gives.
 - `Tests/BrokerCoreTests/VersionJudgingTests.cpp`: yes only once a device that signed none of the versions was heard
   from; another head or an unknown version; two heads; a write from outside the line; a version above a suspension's
-  cut; a contested identity. The stand-in store gives two writes a page, so each of these reads several. **Not tested:** a
+  cut; a contested identity; an heir that has written nothing and one that has; the view's number. The stand-in store gives two writes a page, so each of these reads several. **Not tested:** a
   household of two, the switch named in the answer, and an object with more writes than are judged.

@@ -809,6 +809,25 @@ public:
     const Encoding::AskBackupHeld every{.changes = away.writes, .records = {}};
     Assert::IsTrue(std::get<Encoding::BackupHeld>(ObjectStoreCore::AnswerForBackup(*index, every, reading)).missingCount == 0,
                    L"a backup would wait for content that was given up");
+    // An heir's start: the writer's chain is held up to before the first version without content, or through the
+    // newest where the broker admits that one, which is named for it. Below the newest there is nothing to count them by.
+    const auto heldThrough = [&world](std::uint64_t _upTo)
+    {
+      const auto answer = world.Ask(1, Encoding::BrokerToStore{Encoding::ReadHeldThrough{.device = world.NodeAt(0).device, .upTo = _upTo}});
+      const auto* ofBroker = answer ? std::get_if<Encoding::BrokerToStoreAnswer>(&*answer) : nullptr;
+      const auto* read = ofBroker != nullptr && ofBroker->results ? std::get_if<Encoding::HeldThroughRead>(&*ofBroker->results) : nullptr;
+      Assert::IsNotNull(read, L"the store did not say how far it holds the chain");
+      return read == nullptr ? Encoding::HeldThroughRead{} : *read;
+    };
+    const std::uint64_t firstOld = index->FindChange(away.writes[1])->number;
+    const std::uint64_t newest = index->FindChange(away.writes.back())->number;
+    const Encoding::HeldThroughRead all = heldThrough(newest);
+    Assert::AreEqual(firstOld - 1, all.through.number);
+    Assert::AreEqual(newest, all.throughWithLater.number);
+    Assert::IsTrue(all.later == std::vector<Bytes>{index->FindChange(away.writes.back())->bytes});
+    const Encoding::HeldThroughRead below = heldThrough(newest - 1);
+    Assert::AreEqual(firstOld - 1, below.through.number);
+    Assert::IsTrue(below.throughWithLater == below.through && below.later.empty());
     // And it is a store that opens again.
     world.SwitchOff(1);
     Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());

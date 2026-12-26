@@ -169,6 +169,70 @@ public:
     AreEqual(VersionsVerdict::NotAdmitted, seat.Judge(first, second), L"a version that is held for review was said to be admitted");
   }
 
+  TEST_METHOD(WhereAnHeirDecidesTheValueIsWhereItsOrderEnds)
+  {
+    // The center wrote three versions and is removed, and the laptop takes over after the first. The other two are no
+    // part of the order, though nothing follows the third: the value is the first, and that is what a device that gave
+    // the first up has to fetch again.
+    Household house;
+    const Bytes first = WriteLedger(house, CENTER, house.ledger);
+    const Encoding::ItemLink start = house.chains[CENTER].end;
+    const Bytes second = WriteLedger(house, CENTER, NameOf(first));
+    const Bytes third = WriteLedger(house, CENTER, NameOf(second));
+    Seat seat(house, {first, second, third});
+    seat.Hear(EDGE);
+    AreEqual(VersionsVerdict::Admitted, seat.Judge(first, third));
+    Assert::AreEqual(static_cast<int>(RecordVerdict::Taken), static_cast<int>(seat.Offer(house.RootEvent(Encoding::RemoveDevice{
+                                                               .device = house.devices[CENTER].name,
+                                                               .cut = house.chains[CENTER].end,
+                                                               .heir = Encoding::Heir{.device = house.devices[LAPTOP].name, .start = start},
+                                                               .keeps = {}}))));
+    const Encoding::VersionsJudged judged = seat.Judge(first, third);
+    AreEqual(VersionsVerdict::NotAdmitted, judged, L"versions above the heir's start are held, and were said to be admitted");
+    Assert::IsTrue(judged.value == NameOf(first), L"the value is not where the heir's order ends");
+    // They stay held, so nothing more of this object is admitted, also when the store asks with the right head.
+    AreEqual(VersionsVerdict::NotAdmitted, seat.Judge(first, first));
+  }
+
+  TEST_METHOD(OnceTheHeirHasWrittenItsWriteIsTheValue)
+  {
+    // As before, and the laptop has written after the first version. Two writes have nothing that follows them, the
+    // center's third and the heir's, and the heir's is the value.
+    Household house;
+    const Bytes first = WriteLedger(house, CENTER, house.ledger);
+    const Encoding::ItemLink start = house.chains[CENTER].end;
+    const Bytes second = WriteLedger(house, CENTER, NameOf(first));
+    const Bytes third = WriteLedger(house, CENTER, NameOf(second));
+    const Hash256 removal =
+      house.AddRootEvent(Encoding::RemoveDevice{.device = house.devices[CENTER].name,
+                                                .cut = house.chains[CENTER].end,
+                                                .heir = Encoding::Heir{.device = house.devices[LAPTOP].name, .start = start},
+                                                .keeps = {}});
+    house.position = {removal}; // the heir writes as one that knows it is the heir
+    const Bytes heirs = WriteLedger(house, LAPTOP, NameOf(first));
+    Seat seat(house, {first, second, third, heirs});
+    seat.Hear(EDGE);
+    const Encoding::VersionsJudged judged = seat.Judge(first, heirs);
+    Assert::IsTrue(judged.value == NameOf(heirs), L"two writes that nothing follows left the value unnamed");
+    AreEqual(VersionsVerdict::NotAdmitted, judged);
+    AreEqual(VersionsVerdict::Admitted, seat.Judge(heirs, heirs), L"the heir's own version, after which nothing is held");
+  }
+
+  TEST_METHOD(TheAnswerNamesTheBrokersViewAndAnotherViewWhileItReadsIsNoYes)
+  {
+    Household house;
+    const Bytes first = WriteLedger(house, CENTER, house.ledger);
+    const Bytes second = WriteLedger(house, CENTER, NameOf(first));
+    Seat seat(house, {first, second});
+    seat.Hear(EDGE);
+    const Encoding::VersionsJudged before = seat.Judge(first, second);
+    AreEqual(VersionsVerdict::Admitted, before);
+    Assert::IsTrue(seat.Judge(first, second).view == before.view, L"nothing was taken, and the view has another number");
+    Assert::AreEqual(static_cast<int>(RecordVerdict::Taken),
+                     static_cast<int>(seat.Offer(house.Suspension(LAPTOP, EDGE, house.chains[EDGE].end))));
+    Assert::IsTrue(seat.Judge(first, second).view > before.view, L"a suspension was taken, and the view has the same number");
+  }
+
   TEST_METHOD(NothingIsAdmittedWhileTheIdentityIsContested)
   {
     Household house;

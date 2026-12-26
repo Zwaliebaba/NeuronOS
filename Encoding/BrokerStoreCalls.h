@@ -466,9 +466,19 @@ struct WritesRead
   bool operator==(const WritesRead&) const = default;
 };
 
+/// How many later versions an answer names for versions without content (ADR-130). With more, the second place ends
+/// before the version that would take one more.
+inline constexpr std::size_t HELD_LATER_VERSIONS_MAX = 64;
+
 struct HeldThroughRead
 {
-  ItemLink through; // the place before the first link where nothing is held that far
+  /// The place before the first link whose item is not held, or whose version is here without its content (ADR-130).
+  ItemLink through;
+  /// The same where a version without content counts as held because a later version of its object, on the same
+  /// chain and at or below the number asked for, is here whole. The store can't know whether those are admitted, so
+  /// it names them, and the broker takes this place only if it admits each. Equal to `through` where there is none.
+  ItemLink throughWithLater;
+  std::vector<std::vector<std::uint8_t>> later; // Change records, each once
 
   bool operator==(const HeldThroughRead&) const = default;
 };
@@ -620,10 +630,11 @@ enum class VersionsVerdict : std::uint8_t
 struct VersionsJudged
 {
   VersionsVerdict verdict = VersionsVerdict::NotYet;
-  /// Grows in this life of the broker whenever what it judges by has changed. Two answers with the same number were
-  /// given on the same log, chains and certificates.
+  /// The number of the broker's view of your identity, which grows in this life of the broker whenever it takes
+  /// something that it judges by. Two answers with the same number were given on the same log, chains and certificates.
   std::uint64_t view = 0;
-  /// The version that is the object's value as the broker judges it, where it can say.
+  /// The version that is the object's value as the broker judges it, where it can say: the last write in the order of
+  /// an object that an heir decides, and else the one write that nothing follows.
   std::optional<Crypto::Hash256> value;
   /// The last event that ended a contest of the identity or switched its root keys, as the log stands. Another name
   /// than the store kept starts every count again.

@@ -225,6 +225,9 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<HeldThroughRead>& _read) noexcept
 {
   Describe(_archive, _read.through);
+  Describe(_archive, _read.throughWithLater);
+  _archive.List(_read.later, 0, HELD_LATER_VERSIONS_MAX,
+                [&_archive](auto& _change) { DescribeRecordBytes(_archive, _change, CHANGE_BYTES_MAX); });
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<EpochsListed>& _listed) noexcept

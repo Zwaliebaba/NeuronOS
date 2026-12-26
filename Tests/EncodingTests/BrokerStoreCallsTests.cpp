@@ -142,8 +142,13 @@ public:
     RequireAnswer(SAMPLE_EPOCH_READ, Done<Answer>(Encoding::EpochRead{.record = {0x34}, .grant = {}}));
     RequireAnswer(SAMPLE_EPOCH_READ_WITH_ITS_GRANT, Done<Answer>(Encoding::EpochRead{.record = {0x34}, .grant = {0x35}}));
     RequireAnswer(SAMPLE_WRITES_READ, Done<Answer>(Encoding::WritesRead{.changes = {{0x31}, {0x32}}, .count = 6, .isLast = true}));
-    RequireAnswer(SAMPLE_HELD_THROUGH_READ, Done<Answer>(Encoding::HeldThroughRead{.through = Link(9, 0x49)}));
-    RequireAnswer(SAMPLE_NOTHING_HELD_THROUGH, Done<Answer>(Encoding::HeldThroughRead{}));
+    RequireAnswer(SAMPLE_HELD_THROUGH_READ,
+                  Done<Answer>(Encoding::HeldThroughRead{.through = Link(9, 0x49), .throughWithLater = Link(9, 0x49), .later = {}}));
+    RequireAnswer(SAMPLE_HELD_THROUGH_WITH_LATER_VERSIONS,
+                  Done<Answer>(Encoding::HeldThroughRead{.through = Link(4, 0x44),
+                                                         .throughWithLater = Link(9, 0x49),
+                                                         .later = {std::vector<std::uint8_t>{0x31}, std::vector<std::uint8_t>{0x32}}}));
+    RequireAnswer(SAMPLE_NOTHING_HELD_THROUGH, Done<Answer>(Encoding::HeldThroughRead{.through = {}, .throughWithLater = {}, .later = {}}));
     RequireAnswer(SAMPLE_ORDER_HEAD_STATED, Done<Answer>(Encoding::OrderHeadStated{}));
     RequireAnswer(SAMPLE_HEIRS_STATED, Done<Answer>(Encoding::HeirsStated{}));
     RequireAnswer(SAMPLE_NODE_SERVED, Done<Answer>(Encoding::NodeServed{.answer = {0x63}}));
