@@ -62,7 +62,7 @@ yet.** Every key is a public test key, and what can be done without the test too
 |---|---|
 | Waiting, clocks, randomness, memory, console, start-up | Built |
 | Channels | Built |
-| Processes and confinement | Built, with a second fence beside the AppContainer ([ADR-147](ADR/ADR-147-a-second-fence-around-a-confined-process.md)). It held in the registry of the owner's two PCs, whose runs stopped before their end and are to be repeated |
+| Processes and confinement | Built, with a second fence beside the AppContainer ([ADR-147](ADR/ADR-147-a-second-fence-around-a-confined-process.md)). On the owner's two PCs it left nothing open for writing in the registry or on the system's drive, as far as the tests could look |
 | UDP | Built, with the network grant ([ADR-037](ADR/ADR-037-udp-on-windows.md)) |
 | Storage | Built ([ADR-035](ADR/ADR-035-byte-stores-on-windows.md), [ADR-112](ADR/ADR-112-a-damaged-store-is-refused.md), [ADR-113](ADR/ADR-113-reading-back-and-removing.md)) |
 | Display and input | Built ([ADR-122](ADR/ADR-122-a-window-keys-and-the-pointer.md)). `Screen` uses it |
