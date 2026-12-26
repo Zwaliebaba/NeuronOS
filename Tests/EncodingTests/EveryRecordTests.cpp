@@ -35,6 +35,7 @@
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
 #include "Encoding/RecoveryKeyLocks.h"
+#include "Encoding/RootKeyDesk.h"
 #include "Encoding/RecoveryNote.h"
 #include "Encoding/ServedMachines.h"
 #include "Encoding/SessionCertificate.h"
@@ -126,6 +127,9 @@ constexpr RoundTrip BACKUP_BOOK = ReadAndWrite<Encoding::ReadBackupBook, Encodin
 constexpr RoundTrip RECOVERY_NOTE = ReadAndWrite<Encoding::ReadRecoveryNote, Encoding::WriteRecoveryNote>;
 constexpr RoundTrip RECOVERY_KEY_LOCKS = ReadAndWrite<Encoding::ReadRecoveryKeyLocks, Encoding::WriteRecoveryKeyLocks>;
 constexpr RoundTrip TOLD_LOCKS = ReadAndWrite<Encoding::ReadToldLocks, Encoding::WriteToldLocks>;
+constexpr RoundTrip ROOT_KEY_REQUEST = ReadAndWrite<Encoding::ReadRootKeyRequest, Encoding::WriteRootKeyRequest>;
+constexpr RoundTrip ROOT_KEY_RESULT = ReadAndWrite<Encoding::ReadRootKeyResult, Encoding::WriteRootKeyResult>;
+constexpr RoundTrip ROOT_KEY_BOOK = ReadAndWrite<Encoding::ReadRootKeyBook, Encoding::WriteRootKeyBook>;
 
 constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_INCEPTION, KEY_EVENT},
@@ -342,6 +346,20 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_NO_LOCKS, RECOVERY_KEY_LOCKS},
   Sample{SAMPLE_LOCKS_OF_TWO_TELLERS, TOLD_LOCKS},
   Sample{SAMPLE_NO_TOLD_LOCKS, TOLD_LOCKS},
+  Sample{SAMPLE_ASK_MAKE_ROOT_KEY, ROOT_KEY_REQUEST},
+  Sample{SAMPLE_ASK_SIGN_WITH_ROOT_KEY, ROOT_KEY_REQUEST},
+  Sample{SAMPLE_ASK_GO_ON_WITH_ROOT_KEY, ROOT_KEY_REQUEST},
+  Sample{SAMPLE_ASK_GIVE_UP_ROOT_KEY, ROOT_KEY_REQUEST},
+  Sample{SAMPLE_ASK_ROOT_KEY_PROGRESS, ROOT_KEY_REQUEST},
+  Sample{SAMPLE_ASK_ROOT_KEYS_HERE, ROOT_KEY_REQUEST},
+  Sample{SAMPLE_ROOT_KEY_TOUCH, ROOT_KEY_RESULT},
+  Sample{SAMPLE_ROOT_KEY_SWAP, ROOT_KEY_RESULT},
+  Sample{SAMPLE_ROOT_KEY_MADE, ROOT_KEY_RESULT},
+  Sample{SAMPLE_ROOT_KEY_SIGNED, ROOT_KEY_RESULT},
+  Sample{SAMPLE_ROOT_KEY_NOT_MADE, ROOT_KEY_RESULT},
+  Sample{SAMPLE_ROOT_KEYS_ARE_HERE, ROOT_KEY_RESULT},
+  Sample{SAMPLE_BOOK_OF_TWO_ROOT_KEYS, ROOT_KEY_BOOK},
+  Sample{SAMPLE_BOOK_OF_NO_ROOT_KEY, ROOT_KEY_BOOK},
   Sample{SAMPLE_ASK_RECOVERY_KEY_STATE, BACKUP_REQUEST},
   Sample{SAMPLE_ASK_UNLOCK_RECOVERY_KEY, BACKUP_REQUEST},
   Sample{SAMPLE_ASK_LOCK_RECOVERY_KEY, BACKUP_REQUEST},

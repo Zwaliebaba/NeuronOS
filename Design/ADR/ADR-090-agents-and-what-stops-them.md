@@ -139,8 +139,9 @@ approved this" can make an agent ask, and the answer is still *waiting for appro
 A started program names whose capabilities it acts with, which may be an agent. It has no object whose creation says its
 task, so:
 
-- **The runtime says the task**, which is that of the objects the program was handed to call, and refuses to start a
-  program that was handed objects of more than one. This holds for every started program, as
+- **The runtime says the task**, which is that of the objects the program was handed, to call or to watch. It refuses to
+  start a program that was handed objects of more than one task, or an object whose creation is not here, since nothing
+  says that object's task. This holds for every started program, as
   [ADR-088](ADR-088-the-label-of-an-instance-and-the-effects-journal.md) asks. The broker holds an agent's call against the task its delegation names as well.
 - **The broker names the delegation.** The runtime isn't told of a renewal, so it sends an agent's call without one, and
   the broker takes the one that counts now. It is then judged as if the runtime had named it.

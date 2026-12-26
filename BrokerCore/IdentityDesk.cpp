@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "BrokerCore/IdentityDesk.h"
 #include "BrokerCore/PairingDesk.h"
+#include "BrokerCore/SecurityKeyDesk.h"
 #include "BrokerCore/SignatureCheck.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/KeyEvent.h"
@@ -196,6 +197,12 @@ void IdentityDesk::Serve(std::span<const std::uint8_t> _body, std::uint64_t /*_d
   }
 }
 
+bool MayBecomeRootKey(const Crypto::Hash256& _rootKey, std::span<const Crypto::Hash256> _standingInThePast, bool _isMadeHere,
+                      bool _hasFixtureKeys) noexcept
+{
+  return _hasFixtureKeys || _isMadeHere || std::ranges::contains(_standingInThePast, _rootKey);
+}
+
 // ── An event for a root key to sign ──
 
 void IdentityDesk::Prepare(const Encoding::AskPrepare& _asked, OnAnswer&& _onAnswer) noexcept
@@ -361,6 +368,16 @@ void IdentityDesk::Prepare(const Encoding::AskPrepare& _asked, OnAnswer&& _onAns
   }
   else if (const auto* replaced = std::get_if<Encoding::ReplaceRootKey>(&_asked.wish))
   {
+    // A new root key is one that this broker made on a security key, or a fixture's. Another one's public half looks no
+    // different on a page, and whoever holds it would be this identity.
+    const bool isMadeHere = m_parts.securityKeys != nullptr && m_parts.securityKeys->IsMadeHere(replaced->addedKey);
+    // One whose signatures the log doesn't accept would sign key events, and then no approval and no permit for a backup.
+    if (!MayBecomeRootKey(Encoding::NameOf(replaced->addedKey).value_or(Crypto::Hash256{}), {}, isMadeHere, identity.hasFixtureKeys) ||
+        !identity.log.AreAlgorithmsAccepted(replaced->addedKey))
+    {
+      _onAnswer(BadValue());
+      return;
+    }
     PrepareWith(_asked.rootKey, Encoding::KeyEventBody{*replaced}, _onAnswer);
   }
   else if (const auto* stated = std::get_if<Encoding::SetAlgorithms>(&_asked.wish))
@@ -402,8 +419,7 @@ bool IdentityDesk::LeavesSigners(const Encoding::AcceptedAlgorithms& _algorithms
 
 // ── A switch, for the fallback key and a root key to sign ──
 
-void IdentityDesk::PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding::SwitchWish& _wish,
-                                 const OnAnswer& _onAnswer) const noexcept
+void IdentityDesk::PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding::SwitchWish& _wish, const OnAnswer& _onAnswer) noexcept
 {
   constexpr std::size_t ROOT_KEYS_JUDGED = 2; // the rules judge two root keys, and the encoding has room for more
   const LocalIdentity& identity = m_parts.identity;
@@ -412,6 +428,22 @@ void IdentityDesk::PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding
   {
     _onAnswer(BadValue());
     return;
+  }
+  // A root key that the switch names is one that stood in the past it names, or one that this broker made on a security
+  // key. That the log named it once is not enough: the forgery that a switch undoes named the forger's key, and the
+  // fallback key would be spent on keeping it. A key that was made here counts as that while no event of that past made
+  // it a root key: one that was a root key and was replaced since may be in a thief's hand, and the book still has it.
+  const Rules::JudgedLog past = _wish.notYours.empty() ? judged : identity.log.JudgedWithout(_wish.notYours);
+  const std::vector<Crypto::Hash256> stood = RootKeysOf(past);
+  for (const Encoding::KeyGroup& rootKey : _wish.rootKeys)
+  {
+    const bool isMadeHere = m_parts.securityKeys != nullptr && m_parts.securityKeys->HasMade(rootKey) &&
+                            !identity.log.IsRootKeyNamedIn(past, Encoding::NameOf(rootKey).value_or(Crypto::Hash256{}));
+    if (!MayBecomeRootKey(Encoding::NameOf(rootKey).value_or(Crypto::Hash256{}), stood, isMadeHere, identity.hasFixtureKeys))
+    {
+      _onAnswer(BadValue());
+      return;
+    }
   }
   // What is to be left unnamed has to be an event that is held here and that a root key signed. Anything else is a
   // mistake in the list, and a switch is not made from a list with a mistake in it.
@@ -448,13 +480,28 @@ void IdentityDesk::PrepareSwitch(const Crypto::Hash256& _rootKey, const Encoding
     _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::SwitchWouldNotCount)));
     return;
   }
+  // A root key whose signatures the log doesn't accept would sign key events, and then no approval and no permit. The
+  // log that says so is the one with the switch in it: a list of algorithms that the switch leaves out goes with it, and
+  // a forged list must not stop the switch that ends it.
+  if (!std::ranges::all_of(_wish.rootKeys,
+                           [&](const Encoding::KeyGroup& _named) { return identity.log.AreAlgorithmsAcceptedIn(after, _named); }))
+  {
+    _onAnswer(BadValue());
+    return;
+  }
+  // The root key of the past signs it beside the fallback key, and each root key that it names signs it too (SubmitSwitch).
+  m_parts.prepared.Note(Encoding::RootKeySigns::KeyEvent, _rootKey, *bytes);
+  for (const Encoding::KeyGroup& rootKey : _wish.rootKeys)
+  {
+    m_parts.prepared.Note(Encoding::RootKeySigns::KeyEvent, Encoding::NameOf(rootKey).value_or(Crypto::Hash256{}), *bytes);
+  }
   Encoding::SwitchPrepared prepared = WhatChanges(judged, after);
   prepared.event = std::move(*bytes);
   prepared.isViewFresh = identity.IsViewFresh();
   _onAnswer(With(Outcome::Done, 0, prepared));
 }
 
-void IdentityDesk::PrepareWith(const Crypto::Hash256& _rootKey, Encoding::KeyEventBody&& _body, const OnAnswer& _onAnswer) const noexcept
+void IdentityDesk::PrepareWith(const Crypto::Hash256& _rootKey, Encoding::KeyEventBody&& _body, const OnAnswer& _onAnswer) noexcept
 {
   const Encoding::KeyEvent event = m_parts.identity.log.WithLists({.restsOn = {}, .hadSeen = {}, .body = std::move(_body)}, _rootKey);
   auto bytes = Encoding::WriteKeyEvent(event);
@@ -463,6 +510,7 @@ void IdentityDesk::PrepareWith(const Crypto::Hash256& _rootKey, Encoding::KeyEve
     _onAnswer(BadValue()); // the wish does not make an event: a key group that is none, or more than an event holds
     return;
   }
+  m_parts.prepared.Note(Encoding::RootKeySigns::KeyEvent, _rootKey, *bytes);
   _onAnswer(With(Outcome::Done, 0, Encoding::EventPrepared{std::move(*bytes)}));
 }
 

@@ -112,6 +112,12 @@ public:
   /// changes, so that what an event would do can be shown before anybody signs it (ADR-078).
   [[nodiscard]] Rules::JudgedLog JudgedWith(const Encoding::KeyEvent& _event, const Crypto::Hash256& _name,
                                             const Crypto::Hash256& _rootKey) const noexcept;
+  /// The log as it was before these events: what rested on one of them is not judged there. It is the past that a
+  /// switch names which leaves them out.
+  [[nodiscard]] Rules::JudgedLog JudgedWithout(std::span<const Crypto::Hash256> _notYours) const noexcept;
+  /// Whether an event that counts in such a judging made the key group of that name a root key: the inception, a
+  /// replacement or a switch.
+  [[nodiscard]] bool IsRootKeyNamedIn(const Rules::JudgedLog& _judged, const Crypto::Hash256& _rootKey) const noexcept;
 
   /// The event that added a device, whether or not it counts.
   [[nodiscard]] const Encoding::AddDevice* FindDevice(const Crypto::Hash256& _device) const noexcept;
@@ -160,6 +166,9 @@ public:
   /// A root key that was ever named, by the name of its group. Whether it still counts is in Judged().rootKeys.
   [[nodiscard]] const Encoding::KeyGroup* FindRootKey(const Crypto::Hash256& _name) const noexcept;
 
+  /// All of those, by their names.
+  [[nodiscard]] const std::map<Crypto::Hash256, Encoding::KeyGroup>& KnownRootKeys() const noexcept;
+
   /// The signing keys of a device that was ever added, by the name of their group.
   [[nodiscard]] const Encoding::KeyGroup* FindDeviceKeys(const Crypto::Hash256& _group) const noexcept;
 
@@ -176,6 +185,12 @@ public:
   /// Whether a signature made now may use this algorithm: every list that counts and that no later one replaced has it.
   [[nodiscard]] bool IsAlgorithmAccepted(std::uint32_t _algorithm) const noexcept;
   [[nodiscard]] bool AreAlgorithmsAccepted(const Encoding::KeyGroup& _group) const noexcept;
+  /// The same by another judging of this log, as JudgedWith and JudgedWithout give it: a switch leaves events out, and a
+  /// list of algorithms among them goes with them (ADR-078).
+  [[nodiscard]] bool AreAlgorithmsAcceptedIn(const Rules::JudgedLog& _judged, const Encoding::KeyGroup& _group) const noexcept;
+  /// Whether any list that is held here has this algorithm, whatever the list counts for. Where none has, no switch
+  /// brings one back.
+  [[nodiscard]] bool IsAlgorithmInAnyList(std::uint32_t _algorithm) const noexcept;
   /// The same for a way of wrapping a key, which the lists name apart from the ways of signing.
   [[nodiscard]] bool IsWrappingAccepted(std::uint32_t _algorithm) const noexcept;
 
@@ -219,8 +234,11 @@ private:
   const Encoding::KeyGroup* m_recoveryKey = nullptr;                           // in an event of m_events
   std::map<Crypto::Hash256, Encoding::KeyGroup> m_workingKeys;                 // by the name of the group
   std::map<Crypto::Hash256, std::size_t> m_certificateCounts;                  // by the name of the device key that signed them
-  std::vector<std::vector<std::uint32_t>> m_acceptedAlgorithms;                // each list in force
-  std::vector<std::vector<std::uint32_t>> m_acceptedWrapping;                  // and its ways of wrapping
+  /// The lists of algorithms that count in a judging of this log and that no other such list had seen.
+  [[nodiscard]] std::vector<const Encoding::AcceptedAlgorithms*> ListsInForce(const Rules::JudgedLog& _judged) const noexcept;
+
+  std::vector<std::vector<std::uint32_t>> m_acceptedAlgorithms; // each list in force
+  std::vector<std::vector<std::uint32_t>> m_acceptedWrapping;   // and its ways of wrapping
   Rules::JudgedLog m_judged;
   std::set<Crypto::Hash256> m_added;      // held since the last call of TakeEvents began
   std::set<Crypto::Hash256> m_refused;    // of those, the ones that never had authority

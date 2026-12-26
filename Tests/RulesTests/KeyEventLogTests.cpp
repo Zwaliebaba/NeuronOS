@@ -752,6 +752,169 @@ public:
     world.AddAfterAll(MakeLowerTimeFloor(Id(22), LAPTOP, 5));
     Assert::IsTrue(Rules::LoweredTimeFloor(world.Judge()) == 700);
   }
+  // ── ADR-149: a switch stands on the fallback key. ──
+
+  TEST_METHOD(ASwitchByAKeyThatAReplacementBroughtInStandsAgainstALaterRival)
+  {
+    // The second key replaced the first by the third, long ago, and the third added a device. The owner switches with
+    // the third key, which ends the second. Whoever holds the second key then signs another replacement of the first
+    // key, from the inception alone and with the lower hash: by ADR-032, choice 2, it stands against the owner's.
+    World world = Household();
+    const Crypto::Hash256 replacement = world.AddAfterAll(MakeReplaceRootKey(Id(20), SECOND_KEY, FIRST_KEY, THIRD_KEY));
+    const Crypto::Hash256 added = world.AddAfterAll(MakeAddDevice(Id(21), THIRD_KEY, Rules::DeviceRole::Home, true));
+    const Crypto::Hash256 change = world.AddAfterAll(MakeSwitch(Id(22), THIRD_KEY, FALLBACK_KEY, THIRD_KEY, FOURTH_KEY, NEXT_FALLBACK_KEY));
+    const Crypto::Hash256 later = world.AddAfterAll(MakeAddDevice(Id(23), FOURTH_KEY, Rules::DeviceRole::Home, true));
+    Expect(world.Judge(), change, EventStanding::Counts);
+    const Crypto::Hash256 rival = world.Add(MakeReplaceRootKey(Id(15), SECOND_KEY, FIRST_KEY, FIFTH_KEY), {INCEPTION});
+    const Crypto::Hash256 theirs = world.Add(MakeAddDevice(Id(16), FIFTH_KEY, Rules::DeviceRole::Home, true), {INCEPTION, rival});
+    const Rules::JudgedLog judged = world.Judge();
+    Assert::IsFalse(judged.isContested);
+    Expect(judged, change, EventStanding::Counts);
+    Expect(judged, rival, EventStanding::Void);
+    Expect(judged, theirs, EventStanding::Void);
+    Expect(judged, replacement, EventStanding::Counts);
+    Expect(judged, added, EventStanding::Counts);
+    Expect(judged, later, EventStanding::Counts);
+    Assert::IsTrue(judged.rootKeys[0] == THIRD_KEY && judged.rootKeys[1] == FOURTH_KEY);
+    Assert::IsTrue(Rules::MemberCount(judged) == 5);
+  }
+
+  TEST_METHOD(ASwitchThatLeavesOutTheRivalOfItsOwnKeysReplacementUndoesIt)
+  {
+    // The same, with the rival known first: the owner's replacement is void, the third key never was a root key, and
+    // what it signed is void. The switch names what is yours and leaves the rival out. In the past it rests on, the
+    // third key is a root key.
+    World world = Household();
+    const std::vector<Crypto::Hash256> household = HouseholdFrontier();
+    const Crypto::Hash256 replacement = world.Add(MakeReplaceRootKey(Id(20), SECOND_KEY, FIRST_KEY, THIRD_KEY), household);
+    const Crypto::Hash256 added = world.Add(MakeAddDevice(Id(21), THIRD_KEY, Rules::DeviceRole::Home, true), {replacement});
+    const Crypto::Hash256 rival = world.Add(MakeReplaceRootKey(Id(15), SECOND_KEY, FIRST_KEY, FIFTH_KEY), {INCEPTION});
+    const Rules::JudgedLog usurped = world.Judge();
+    Expect(usurped, replacement, EventStanding::Void);
+    Assert::IsFalse(Rules::StandingOf(usurped, added).isYours);
+    Assert::IsTrue(usurped.rootKeys[0] == FIFTH_KEY || usurped.rootKeys[1] == FIFTH_KEY);
+
+    const Crypto::Hash256 change =
+      world.Add(MakeSwitch(Id(22), THIRD_KEY, FALLBACK_KEY, THIRD_KEY, FOURTH_KEY, NEXT_FALLBACK_KEY), {added});
+    const Rules::JudgedLog judged = world.Judge();
+    Assert::IsFalse(judged.isContested);
+    Expect(judged, change, EventStanding::Counts);
+    Expect(judged, rival, EventStanding::Void);
+    Expect(judged, replacement, EventStanding::Counts);
+    Assert::IsTrue(Rules::StandingOf(judged, added).isYours);
+    Assert::IsTrue(judged.rootKeys[0] == THIRD_KEY && judged.rootKeys[1] == FOURTH_KEY);
+  }
+
+  TEST_METHOD(ASwitchByAKeyThatAReplacementBroughtInEndsTheContestOfTheKeyItReplaced)
+  {
+    // ADR-032, finding 1, with the other key in hand: the first key was replaced by the third, and whoever finds the
+    // first key removes the second from the inception. The two replacements remove each other's signer. The owner
+    // holds the third key and the fallback key.
+    World world = Household();
+    const Crypto::Hash256 replacement = world.AddAfterAll(MakeReplaceRootKey(Id(20), SECOND_KEY, FIRST_KEY, THIRD_KEY));
+    const Crypto::Hash256 added = world.AddAfterAll(MakeAddDevice(Id(21), THIRD_KEY, Rules::DeviceRole::Home, true));
+    const std::vector<Crypto::Hash256> yours{added};
+    const Crypto::Hash256 contesting = world.Add(MakeReplaceRootKey(Id(30), FIRST_KEY, SECOND_KEY, FIFTH_KEY), {INCEPTION});
+    Assert::IsTrue(world.Judge().isContested);
+    const Crypto::Hash256 change = world.Add(MakeSwitch(Id(22), THIRD_KEY, FALLBACK_KEY, THIRD_KEY, FOURTH_KEY, NEXT_FALLBACK_KEY), yours);
+    const Rules::JudgedLog judged = world.Judge();
+    Assert::IsFalse(judged.isContested);
+    Expect(judged, change, EventStanding::Counts);
+    Expect(judged, contesting, EventStanding::Void);
+    Expect(judged, replacement, EventStanding::Counts);
+    Expect(judged, added, EventStanding::Counts);
+  }
+
+  TEST_METHOD(AfterBothRootKeysWereReplacedASwitchStillStandsAgainstEitherOldKey)
+  {
+    // Both keys of the inception are gone: the second replaced the first by the third, and the third replaced the
+    // second by the fourth. Neither key the owner holds was a root key at the inception, so every switch they can sign
+    // rests on a replacement. Whoever finds the second key signs a rival of the first replacement.
+    World world = Household();
+    world.AddAfterAll(MakeReplaceRootKey(Id(20), SECOND_KEY, FIRST_KEY, THIRD_KEY));
+    world.AddAfterAll(MakeReplaceRootKey(Id(21), THIRD_KEY, SECOND_KEY, FOURTH_KEY));
+    const Crypto::Hash256 added = world.AddAfterAll(MakeAddDevice(Id(22), FOURTH_KEY, Rules::DeviceRole::Home, true));
+    const std::vector<Crypto::Hash256> yours{added};
+    const Crypto::Hash256 rival = world.Add(MakeReplaceRootKey(Id(15), SECOND_KEY, FIRST_KEY, FIFTH_KEY), {INCEPTION});
+    Assert::IsTrue(world.Judge().isContested);
+    for (const Crypto::Hash256& signer : {THIRD_KEY, FOURTH_KEY})
+    {
+      World switched = world;
+      const Crypto::Hash256 change =
+        switched.Add(MakeSwitch(Id(23), signer, FALLBACK_KEY, THIRD_KEY, FOURTH_KEY, NEXT_FALLBACK_KEY), yours);
+      const Rules::JudgedLog judged = switched.Judge();
+      Assert::IsFalse(judged.isContested);
+      Expect(judged, change, EventStanding::Counts);
+      Expect(judged, rival, EventStanding::Void);
+      Expect(judged, added, EventStanding::Counts);
+      Assert::IsTrue(Rules::MemberCount(judged) == 4);
+    }
+  }
+
+  TEST_METHOD(ASwitchOnTheNextFallbackKeyStandsAgainstARivalToo)
+  {
+    // After a first switch its authority comes from a switch, not from the inception. The third key replaces the
+    // fourth by the fifth, the fifth switches with the next fallback key, and the third key's holder signs a rival of
+    // that replacement with the lower hash.
+    World world = Household();
+    const Crypto::Hash256 first = world.AddAfterAll(MakeSwitch(Id(20), FIRST_KEY, FALLBACK_KEY, THIRD_KEY, FOURTH_KEY, NEXT_FALLBACK_KEY));
+    const Crypto::Hash256 replacement = world.AddAfterAll(MakeReplaceRootKey(Id(25), THIRD_KEY, FOURTH_KEY, FIFTH_KEY));
+    const Crypto::Hash256 added = world.AddAfterAll(MakeAddDevice(Id(26), FIFTH_KEY, Rules::DeviceRole::Home, true));
+    const std::vector<Crypto::Hash256> yours{added};
+    const Crypto::Hash256 rival = world.Add(MakeReplaceRootKey(Id(21), THIRD_KEY, FOURTH_KEY, Id(6)), {first});
+    Expect(world.Judge(), replacement, EventStanding::Void);
+    const Crypto::Hash256 second = world.Add(MakeSwitch(Id(27), FIFTH_KEY, NEXT_FALLBACK_KEY, THIRD_KEY, FIFTH_KEY, Id(7)), yours);
+    const Rules::JudgedLog judged = world.Judge();
+    Assert::IsFalse(judged.isContested);
+    Expect(judged, first, EventStanding::Counts);
+    Expect(judged, second, EventStanding::Counts);
+    Expect(judged, rival, EventStanding::Void);
+    Expect(judged, replacement, EventStanding::Counts);
+    Expect(judged, added, EventStanding::Counts);
+    Assert::IsTrue(judged.rootKeys[0] == THIRD_KEY && judged.rootKeys[1] == FIFTH_KEY);
+    Assert::IsTrue(judged.fallbackCommitment == Id(7));
+  }
+
+  TEST_METHOD(ASwitchThatNamesTheRivalStandsAndTakesTheRivalWithIt)
+  {
+    // Only a made-up event does this: a device rests a switch on a key that is a root key as it judges what it names.
+    // The switch names the rival and rests on the replacement that the rival voids. It stands, because it has the
+    // fallback key and a key that was a root key in what it rests on, and what it named it accepted: the rival counts
+    // up to the switch, the owner's replacement is void, and so is what the third key signed before.
+    World world = Household();
+    world.restsOnEveryMaker = true;
+    const Crypto::Hash256 replacement = world.AddAfterAll(MakeReplaceRootKey(Id(20), SECOND_KEY, FIRST_KEY, THIRD_KEY));
+    const Crypto::Hash256 added = world.AddAfterAll(MakeAddDevice(Id(21), THIRD_KEY, Rules::DeviceRole::Home, true));
+    const Crypto::Hash256 rival = world.Add(MakeReplaceRootKey(Id(15), SECOND_KEY, FIRST_KEY, FIFTH_KEY), {INCEPTION});
+    const Crypto::Hash256 change = world.AddAfterAll(MakeSwitch(Id(22), THIRD_KEY, FALLBACK_KEY, THIRD_KEY, FOURTH_KEY, NEXT_FALLBACK_KEY));
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, change, EventStanding::Counts);
+    Expect(judged, rival, EventStanding::Counts);
+    Expect(judged, replacement, EventStanding::Void);
+    Expect(judged, added, EventStanding::Void);
+    Assert::IsFalse(judged.isContested);
+    Assert::IsTrue(judged.rootKeys[0] == THIRD_KEY && judged.rootKeys[1] == FOURTH_KEY);
+  }
+
+  TEST_METHOD(ASwitchFallsWithTheSwitchThatCommittedToItsFallbackKey)
+  {
+    // Rule 4 still holds between switches. Two switches with the same fallback key are contradictory. A further switch
+    // with the fallback key that one of them committed to does not end the contest for its side, though it names the
+    // other: its authority is that commitment, and the commitment is void.
+    World world = Household();
+    world.restsOnEveryMaker = true;
+    const Crypto::Hash256 theirCommitment = Id(7);
+    const Crypto::Hash256 one = world.AddAfterAll(MakeSwitch(Id(20), FIRST_KEY, FALLBACK_KEY, THIRD_KEY, FOURTH_KEY, NEXT_FALLBACK_KEY));
+    const Crypto::Hash256 other =
+      world.Add(MakeSwitch(Id(21), SECOND_KEY, FALLBACK_KEY, SECOND_KEY, FIFTH_KEY, theirCommitment), {INCEPTION});
+    const Crypto::Hash256 further = world.AddAfterAll(MakeSwitch(Id(22), FIFTH_KEY, theirCommitment, SECOND_KEY, FIFTH_KEY, Id(6)));
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, one, EventStanding::Void);
+    Expect(judged, other, EventStanding::Void);
+    Expect(judged, further, EventStanding::Void);
+    Assert::IsTrue(judged.isContested);
+    Assert::IsTrue(judged.rootKeys[0] == FIRST_KEY && judged.rootKeys[1] == SECOND_KEY);
+  }
 };
 
 } // namespace Neuron::RulesTests
