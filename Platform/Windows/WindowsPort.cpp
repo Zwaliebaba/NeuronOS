@@ -1073,12 +1073,19 @@ private:
     if (told.empty())
       return false;
     const auto* const held = reinterpret_cast<const TOKEN_GROUPS*>(told.data());
-    const std::span names(&held->Groups[0], held->GroupCount);
-    return std::ranges::all_of(_writers,
-                               [&names](const SID_AND_ATTRIBUTES& _writer) {
-                                 return std::ranges::any_of(names, [&_writer](const SID_AND_ATTRIBUTES& _name)
-                                                            { return EqualSid(_name.Sid, _writer.Sid) != FALSE; });
-                               });
+    std::size_t foundCount = 0;
+    for (const SID_AND_ATTRIBUTES& writer : _writers)
+    {
+      for (const SID_AND_ATTRIBUTES& name : std::span(&held->Groups[0], held->GroupCount))
+      {
+        if (EqualSid(name.Sid, writer.Sid) != FALSE)
+        {
+          ++foundCount;
+          break;
+        }
+      }
+    }
+    return foundCount == _writers.size();
   }
 
   [[nodiscard]] bool BuildFrom(DWORD _flags, std::span<SID_AND_ATTRIBUTES> _writers) noexcept
