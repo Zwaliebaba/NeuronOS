@@ -162,9 +162,12 @@ def remove_rules(role, whats=("in", "in backup-node", "in checkpoint-node", "cut
 
 
 def open_gate(role, what, own, peer_address, peer_ports, programs=PROGRAMS):
-  """Lets the other machine's gates, and nothing else, send to this machine's gate. Outbound is allowed by default."""
+  """Lets the other machine's gates, and nothing else, send to this machine's gate. Outbound is allowed by default. While
+  two machines pair, the rule names no address of this machine: a machine that looks for the other sends to the whole
+  network, and Windows takes the address a datagram was sent to for the local one."""
   profile = "Any" if peer_address.is_loopback else "Private"
-  add_rule(role, what, f"-Direction Inbound -Action Allow -Profile {profile} -LocalAddress {own[0]} -LocalPort {own[1]} "
+  local = "" if role in PAIRING else f"-LocalAddress {own[0]} "
+  add_rule(role, what, f"-Direction Inbound -Action Allow -Profile {profile} {local}-LocalPort {own[1]} "
                        f"-RemoteAddress {peer_address} -RemotePort {','.join(str(port) for port in peer_ports)}", programs)
 
 
