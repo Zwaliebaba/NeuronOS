@@ -5,13 +5,17 @@
 #include "pch.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/StoreRecord.h"
+#include "ObjectStoreCore/ContentKeeping.h"
+#include "ObjectStoreCore/ItemFetching.h"
 #include "ObjectStoreCore/ObjectStorage.h"
 #include "ObjectStoreCore/VersionAging.h"
 #include "Tests/ObjectStoreCoreTests/StoreFixtures.h"
 #include "Tests/ObjectStoreCoreTests/StoreMachine.h"
 
 #include <cstdint>
+#include <algorithm>
 #include <format>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -37,7 +41,9 @@ struct Bench
     : machine(1),
       port(PortOf(machine)),
       storage(port),
-      aging(storage, _rule)
+      fetching(storage),
+      keeping(storage, fetching),
+      aging(storage, keeping, _rule)
   {
     storage.Open();
     while (!storage.IsOpen())
@@ -81,6 +87,7 @@ struct Bench
     const MadeChange creation = writer.CreateValue();
     const FixtureEpoch epoch = EpochOf(creation.name);
     Assert::IsTrue(storage.KeepItem(Encoding::ItemKind::EpochRecord, epoch.record).has_value());
+    items[{Encoding::ItemKind::EpochRecord, epoch.name}] = epoch.record;
     Put(creation);
     return creation;
   }
@@ -90,6 +97,7 @@ struct Bench
   {
     const Bytes chunk = ChunkOf(std::format("content {}", ++contentCount));
     Assert::IsTrue(storage.KeepItem(Encoding::ItemKind::Chunk, chunk).has_value());
+    items[{Encoding::ItemKind::Chunk, ChunkName(chunk)}] = chunk;
     const MadeChange write = writer.WriteValue(_creation.name, std::move(_follows), {ChunkName(chunk)});
     Put(write);
     return write;
@@ -100,6 +108,8 @@ struct Bench
     std::vector<Bytes> manifests;
     if (!_change.entry.manifest.empty())
     {
+      items[{Encoding::ItemKind::Manifest, Encoding::NameOfItem(Encoding::ItemKind::Manifest, _change.entry.manifest)}] =
+        _change.entry.manifest;
       manifests.push_back(_change.entry.manifest);
     }
     Assert::IsTrue(storage
@@ -117,7 +127,56 @@ struct Bench
     Assert::IsTrue(question.has_value(), L"the broker was not asked");
     Assert::IsTrue(asked.version == _version.name && asked.head == _head.name, L"it was asked about another stretch");
     const Encoding::VersionsJudged judged{.verdict = _verdict, .view = 1, .value = {}, .identityTurn = _identityTurn};
-    aging.TakeAnswer(&judged);
+    aging.TakeAnswer(&judged, now);
+  }
+
+  /// Everything is durable, and what the keeping wants read back is, as the store's service does it.
+  void ReadBack()
+  {
+    storage.WriteWaiting();
+    while (!storage.IsDurable(storage.Receipt()))
+    {
+      storage.Handle(port.Wait(Platform::WAIT_FOREVER));
+      storage.WriteWaiting();
+    }
+    keeping.State({});
+    for (const auto& [name, held] : storage.Index().Objects())
+    {
+      for (const Hash256& head : held.heads)
+      {
+        keeping.WantReadBack(head); // as the aging asks once something beside it is due
+      }
+    }
+    now += 2 * ObjectStoreCore::KEEPING_LOOK_NANOSECONDS;
+    keeping.Advance(now, [] { return ObjectStoreCore::ContentKeeping::ShownNumbers{}; });
+    for (auto item = keeping.NextToReadBack(); item; item = keeping.NextToReadBack())
+    {
+      keeping.NoteReadBack(*item, items.at(*item));
+    }
+  }
+
+  [[nodiscard]] bool IsWhole(const MadeChange& _version) const
+  {
+    const ObjectStoreCore::HeldChange* change = storage.Index().FindChange(_version.name);
+    const ObjectStoreCore::HeldManifest* manifest =
+      change == nullptr || !change->manifest ? nullptr : storage.Index().FindManifest(change->manifest.value_or(Hash256{}));
+    return manifest != nullptr && std::ranges::all_of(manifest->chunks, [this](const Hash256& _chunk)
+                                                      { return storage.Index().FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr; });
+  }
+
+  [[nodiscard]] Hash256 FirstChunkOf(const MadeChange& _version) const
+  {
+    const ObjectStoreCore::HeldChange* change = storage.Index().FindChange(_version.name);
+    const ObjectStoreCore::HeldManifest* manifest =
+      change == nullptr ? nullptr : storage.Index().FindManifest(change->manifest.value_or(Hash256{}));
+    Assert::IsTrue(manifest != nullptr && !manifest->chunks.empty());
+    return manifest == nullptr ? Hash256{} : *manifest->chunks.begin();
+  }
+
+  [[nodiscard]] bool IsGivenUp(const MadeChange& _version) const
+  {
+    const HeldVersionNotes* noted = Noted(_version);
+    return noted != nullptr && noted->content == ObjectStoreCore::VersionContent::GivenUp;
   }
 
   [[nodiscard]] std::optional<std::uint64_t> CountBegan(const MadeChange& _version) const
@@ -159,11 +218,14 @@ struct Bench
   Machine machine;
   Platform::Port& port;
   ObjectStoreCore::ObjectStorage storage;
+  ObjectStoreCore::ItemFetching fetching;
+  ObjectStoreCore::ContentKeeping keeping;
   VersionAging aging;
   DeviceChain writer{0x13};
   std::uint64_t now = 1;
   std::uint64_t contentCount = 0;
-  MadeChange object; // of ValueOf
+  MadeChange object;                                             // of ValueOf
+  std::map<std::pair<Encoding::ItemKind, Hash256>, Bytes> items; // what was stored, by name
   std::uint64_t day = 0;
 };
 
@@ -291,7 +353,7 @@ public:
     const Bytes chunk = ChunkOf("anything");
     Assert::IsTrue(bench.storage.KeepItem(Encoding::ItemKind::Chunk, chunk).has_value());
     const Encoding::VersionsJudged yes{.verdict = VersionsVerdict::Admitted, .view = 1, .value = {}, .identityTurn = {}};
-    bench.aging.TakeAnswer(&yes);
+    bench.aging.TakeAnswer(&yes, bench.now);
     Assert::IsFalse(bench.CountBegan(versions[1]).has_value());
     // It is asked again at the next look.
     bench.GoToDay(3);
@@ -344,7 +406,7 @@ public:
     for (auto question = bench.aging.NextQuestion(); question; question = bench.aging.NextQuestion(), ++count)
     {
       Assert::IsTrue(asked.insert(question->object).second, L"an object was asked about twice");
-      bench.aging.TakeAnswer(&yes);
+      bench.aging.TakeAnswer(&yes, bench.now);
     }
     Assert::AreEqual(ObjectStoreCore::AGING_ASKS_MAX, count);
     // The rest have their turn after the next look.
@@ -352,9 +414,116 @@ public:
     for (auto question = bench.aging.NextQuestion(); question; question = bench.aging.NextQuestion())
     {
       Assert::IsTrue(asked.insert(question->object).second, L"an object was asked about again while others wait");
-      bench.aging.TakeAnswer(&yes);
+      bench.aging.TakeAnswer(&yes, bench.now);
     }
     Assert::AreEqual(values.size(), asked.size());
+  }
+
+  TEST_METHOD(AVersionGoesOnceItsCountHasRunAndTheBrokerSaysYesAgain)
+  {
+    Bench bench;
+    const std::vector<MadeChange> versions = bench.ValueOf(4);
+    bench.GoToDay(2);
+    bench.Answer(versions[1], versions[3], VersionsVerdict::Admitted);
+    bench.GoToDay(91);
+    Assert::IsFalse(bench.aging.NextQuestion().has_value(), L"eighty-nine days have passed, and the broker is asked");
+    bench.GoToDay(92);
+    // The head was stored in this life and never read back: nothing goes on the first yes.
+    bench.Answer(versions[1], versions[3], VersionsVerdict::Admitted);
+    Assert::IsTrue(bench.IsWhole(versions[1]) && !bench.IsGivenUp(versions[1]), L"a version went beside a head that was not read back");
+    bench.ReadBack();
+    bench.GoToDay(93);
+    bench.Answer(versions[1], versions[3], VersionsVerdict::Admitted);
+    Assert::IsTrue(bench.IsGivenUp(versions[1]) && bench.IsGivenUp(versions[2]));
+    Assert::IsFalse(bench.IsWhole(versions[1]) || bench.IsWhole(versions[2]), L"the content is given up and still here");
+    Assert::IsTrue(bench.IsWhole(versions[0]), L"the version that stays for good went");
+    Assert::IsTrue(bench.IsWhole(versions[3]), L"the head went");
+    Assert::IsTrue(bench.storage.Index().IsGivenUpChunk(bench.FirstChunkOf(versions[1])));
+    // Nothing is left to ask.
+    bench.GoToDay(200);
+    Assert::IsFalse(bench.aging.NextQuestion().has_value());
+  }
+
+  TEST_METHOD(NothingGoesOnANoOrNotYetOrAnotherTurnOfTheIdentity)
+  {
+    Bench bench;
+    const std::vector<MadeChange> versions = bench.ValueOf(3);
+    bench.GoToDay(2);
+    bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted, Name(0x71));
+    bench.ReadBack();
+    bench.GoToDay(100);
+    bench.Answer(versions[1], versions[2], VersionsVerdict::NotYet, Name(0x71));
+    Assert::IsTrue(bench.IsWhole(versions[1]) && bench.CountBegan(versions[1]) == 2, L"not yet only waits");
+    bench.GoToDay(101);
+    bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted, Name(0x72));
+    Assert::IsTrue(bench.IsWhole(versions[1]), L"a contest ended meanwhile, and the version went");
+    Assert::IsTrue(bench.CountBegan(versions[1]) == 101, L"the count begins again with the turn");
+    bench.GoToDay(150);
+    Assert::IsFalse(bench.aging.NextQuestion().has_value());
+    bench.GoToDay(191);
+    bench.Answer(versions[1], versions[2], VersionsVerdict::NotAdmitted, Name(0x72));
+    Assert::IsTrue(bench.IsWhole(versions[1]) && !bench.CountBegan(versions[1]).has_value(), L"a no stops the count and drops nothing");
+  }
+
+  TEST_METHOD(NothingGoesOfAnObjectThatWasUsedLatelyOrWhileTheAnswerIsOld)
+  {
+    Bench bench;
+    const std::vector<MadeChange> versions = bench.ValueOf(3);
+    bench.GoToDay(2);
+    bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted);
+    bench.ReadBack();
+    bench.GoToDay(100);
+    bench.keeping.NoteUse(bench.object.name, bench.now);
+    bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted);
+    Assert::IsTrue(bench.IsWhole(versions[1]), L"something of the object was read a moment ago");
+    // The store writes something between the question and the answer.
+    bench.now += 2 * ObjectStoreCore::KEEPING_USED_NANOSECONDS;
+    bench.GoToDay(101);
+    Assert::IsTrue(bench.aging.NextQuestion().has_value());
+    const Bytes chunk = ChunkOf("anything");
+    Assert::IsTrue(bench.storage.KeepItem(Encoding::ItemKind::Chunk, chunk).has_value());
+    const Encoding::VersionsJudged yes{.verdict = VersionsVerdict::Admitted, .view = 1, .value = {}, .identityTurn = {}};
+    bench.aging.TakeAnswer(&yes, bench.now);
+    Assert::IsTrue(bench.IsWhole(versions[1]), L"the answer was older than what the store holds");
+    bench.ReadBack();
+    bench.GoToDay(102);
+    bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted);
+    Assert::IsFalse(bench.IsWhole(versions[1]));
+  }
+
+  TEST_METHOD(AChunkThatAKeptVersionNamesStays)
+  {
+    // The head of a second object names the chunk of an old version of the first. Giving that version up takes the
+    // note and leaves the chunk.
+    Bench bench;
+    const std::vector<MadeChange> versions = bench.ValueOf(3);
+    const Hash256 shared = bench.FirstChunkOf(versions[1]);
+    const MadeChange other = bench.Create();
+    bench.Put(bench.writer.WriteValue(other.name, {other.name}, {shared}));
+    bench.GoToDay(2);
+    bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted);
+    bench.ReadBack();
+    bench.GoToDay(100);
+    bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted);
+    Assert::IsTrue(bench.IsGivenUp(versions[1]));
+    Assert::IsTrue(bench.storage.Index().FindItem(Encoding::ItemKind::Chunk, shared) != nullptr, L"a chunk went that a kept version names");
+  }
+
+  TEST_METHOD(AVersionGivenUpThatIsTheValueAgainIsAskedForAgain)
+  {
+    Bench bench;
+    const std::vector<MadeChange> versions = bench.ValueOf(4);
+    bench.GoToDay(2);
+    bench.Answer(versions[1], versions[3], VersionsVerdict::Admitted);
+    bench.ReadBack();
+    bench.GoToDay(100);
+    bench.Answer(versions[1], versions[3], VersionsVerdict::Admitted);
+    Assert::IsTrue(bench.IsGivenUp(versions[1]) && bench.IsGivenUp(versions[2]));
+    // An heir's order ends at the third version: it and what lies above it count again, and what lies below does not.
+    bench.aging.NoteValue(bench.object.name, versions[2].name);
+    Assert::IsTrue(bench.IsGivenUp(versions[1]));
+    Assert::IsTrue(bench.Noted(versions[2])->content == ObjectStoreCore::VersionContent::WithoutContent);
+    Assert::IsTrue(bench.storage.Index().LacksContent(versions[2].name));
   }
 
   TEST_METHOD(NothingIsNotedWhileDroppingIsOffOrForAnObjectThatKeepsEverything)

@@ -7,6 +7,7 @@
 #include "ObjectStoreCore/StoreIndex.h"
 
 #include <algorithm>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -15,8 +16,9 @@ namespace Neuron::ObjectStoreCore
 
 using Encoding::VersionNoteKind;
 
-VersionAging::VersionAging(ObjectStorage& _storage, const HistoryRule& _rule) noexcept
+VersionAging::VersionAging(ObjectStorage& _storage, ContentKeeping& _keeping, const HistoryRule& _rule) noexcept
   : m_storage(_storage),
+    m_keeping(_keeping),
     m_rule(_rule)
 {
 }
@@ -215,14 +217,18 @@ void VersionAging::PickQuestions() noexcept
       next = objects.begin();
     }
     const HeldObject& object = next->second;
-    const bool isOneUncounted = IsSettled(next->first, object) &&
-                                std::ranges::any_of(object.writes,
-                                                    [&](const Crypto::Hash256& _write)
-                                                    {
-                                                      const HeldVersionNotes* noted = m_storage.Index().FindVersionNotes(_write);
-                                                      return MayGrowOld(object, _write) && (noted == nullptr || !noted->countBeganDay);
-                                                    });
-    if (isOneUncounted)
+    const std::optional<Encoding::DayCountEntry>& kept = m_storage.Index().DayCountKept();
+    const std::uint64_t today = kept ? kept->dayCount : 0;
+    // One that has no count yet, or one whose count has run.
+    const bool isOneToAskFor = IsSettled(next->first, object) &&
+                               std::ranges::any_of(object.writes,
+                                                   [&](const Crypto::Hash256& _write)
+                                                   {
+                                                     const HeldVersionNotes* noted = m_storage.Index().FindVersionNotes(_write);
+                                                     return MayGrowOld(object, _write) &&
+                                                            (noted == nullptr || !noted->countBeganDay || IsDue(object, _write, today));
+                                                   });
+    if (isOneToAskFor)
     {
       m_toAsk.push_back(next->first);
     }
@@ -252,7 +258,122 @@ std::optional<Encoding::JudgeVersions> VersionAging::NextQuestion() noexcept
   return std::nullopt;
 }
 
-void VersionAging::TakeAnswer(const Encoding::VersionsJudged* _judged) noexcept
+bool VersionAging::IsDue(const HeldObject& _object, const Crypto::Hash256& _version, std::uint64_t _today) const noexcept
+{
+  const StoreIndex& index = m_storage.Index();
+  const HeldVersionNotes* noted = index.FindVersionNotes(_version);
+  if (noted == nullptr || !noted->countBeganDay || _today < *noted->countBeganDay || _today - *noted->countBeganDay < m_rule.periodDays ||
+      !MayGrowOld(_object, _version))
+  {
+    return false;
+  }
+  // Whether it stood for the period, also where the note of that is yet to be written.
+  const std::optional<std::uint64_t> replaced = noted->headSinceDay ? ReplacedOnDay(_object, _version) : std::nullopt;
+  if (noted->headSinceDay && (!replaced || *replaced < *noted->headSinceDay || *replaced - *noted->headSinceDay >= m_rule.periodDays))
+  {
+    return false;
+  }
+  // None of its chunks was stored again in this life: somebody may be about to name one.
+  const HeldChange* change = index.FindChange(_version);
+  const HeldManifest* manifest = change == nullptr || !change->manifest ? nullptr : index.FindManifest(*change->manifest);
+  return manifest != nullptr && std::ranges::none_of(manifest->chunks,
+                                                     [&index](const Crypto::Hash256& _chunk)
+                                                     {
+                                                       const HeldItem* item = index.FindItem(Encoding::ItemKind::Chunk, _chunk);
+                                                       return item != nullptr && item->wantedMark == WANTED_FOR_LIFE;
+                                                     });
+}
+
+void VersionAging::GiveUp(const Crypto::Hash256& _name, const HeldObject& _object, const std::vector<Crypto::Hash256>& _due,
+                          std::uint64_t _nowNanoseconds, Encoding::VersionNotesEntry& _entry) noexcept
+{
+  const StoreIndex& index = m_storage.Index();
+  const Crypto::Hash256& head = *_object.heads.begin();
+  if (_due.empty() || m_storage.IsRewriting() || m_keeping.WasUsedLately(_name, _nowNanoseconds))
+  {
+    return; // at a later look, with a new answer
+  }
+  if (!m_keeping.IsReadBackWhole(head))
+  {
+    m_keeping.WantReadBack(head);
+    return;
+  }
+  // A chunk goes only if no manifest names it but those of versions that are given up, before or now.
+  std::set<Crypto::Hash256> manifestsGivenUp;
+  std::set<Crypto::Hash256> chunks;
+  const auto manifestOf = [&index](const Crypto::Hash256& _version) -> std::optional<Crypto::Hash256>
+  {
+    const HeldChange* change = index.FindChange(_version);
+    return change == nullptr ? std::nullopt : change->manifest;
+  };
+  for (const auto& [version, noted] : index.VersionNotes())
+  {
+    if (const auto manifest = manifestOf(version); manifest && noted.content == VersionContent::GivenUp)
+    {
+      manifestsGivenUp.insert(*manifest);
+    }
+  }
+  for (const Crypto::Hash256& version : _due)
+  {
+    const Crypto::Hash256 name = manifestOf(version).value_or(Crypto::Hash256{});
+    const HeldManifest* manifest = index.FindManifest(name);
+    if (manifest == nullptr)
+    {
+      continue;
+    }
+    manifestsGivenUp.insert(name);
+    for (const Crypto::Hash256& chunk : manifest->chunks)
+    {
+      if (index.FindItem(Encoding::ItemKind::Chunk, chunk) != nullptr)
+      {
+        chunks.insert(chunk);
+      }
+    }
+  }
+  for (const auto& [name, manifest] : index.Manifests())
+  {
+    if (manifestsGivenUp.contains(name))
+    {
+      continue;
+    }
+    for (const Crypto::Hash256& chunk : manifest.chunks)
+    {
+      chunks.erase(chunk);
+    }
+  }
+  for (const Crypto::Hash256& version : _due)
+  {
+    _entry.notes.push_back({.version = version, .kind = VersionNoteKind::GivenUp, .day = 0, .device = {}});
+  }
+  _entry.chunks.assign(chunks.begin(), chunks.end());
+}
+
+void VersionAging::NoteValue(const Crypto::Hash256& _object, const Crypto::Hash256& _value) noexcept
+{
+  const StoreIndex& index = m_storage.Index();
+  const HeldObject* object = index.FindObject(_object);
+  if (!m_rule.isDroppingOn || object == nullptr || !object->creation.isEachVersionWhole)
+  {
+    return;
+  }
+  Encoding::VersionNotesEntry entry{.notes = {}, .chunks = {}, .identityTurn = {}};
+  bool isFromValue = false;
+  for (const Crypto::Hash256& write : object->writes)
+  {
+    isFromValue = isFromValue || write == _value;
+    const HeldVersionNotes* noted = isFromValue ? index.FindVersionNotes(write) : nullptr;
+    if (noted != nullptr && noted->content == VersionContent::GivenUp && entry.notes.size() != Encoding::VERSION_NOTES_MAX)
+    {
+      entry.notes.push_back({.version = write, .kind = VersionNoteKind::WithoutContent, .day = 0, .device = {}});
+    }
+  }
+  if (!entry.notes.empty())
+  {
+    static_cast<void>(Write(std::move(entry))); // without room now, at the next answer that names the value
+  }
+}
+
+void VersionAging::TakeAnswer(const Encoding::VersionsJudged* _judged, std::uint64_t _nowNanoseconds) noexcept
 {
   const std::optional<Asked> asked = std::exchange(m_asked, std::nullopt);
   const StoreIndex& index = m_storage.Index();
@@ -262,9 +383,17 @@ void VersionAging::TakeAnswer(const Encoding::VersionsJudged* _judged) noexcept
     return;
   }
   const HeldObject* object = index.FindObject(asked->question.object);
-  if (object == nullptr || _judged->verdict == Encoding::VersionsVerdict::NotYet)
+  if (object == nullptr)
   {
     return;
+  }
+  if (_judged->value)
+  {
+    NoteValue(asked->question.object, *_judged->value);
+  }
+  if (_judged->verdict == Encoding::VersionsVerdict::NotYet || asked->receipt != m_storage.Receipt())
+  {
+    return; // also where what was given up is asked for again: the rest waits for the next answer
   }
   Encoding::VersionNotesEntry entry{.notes = {}, .chunks = {}, .identityTurn = {}};
   const bool isTurnKept = _judged->identityTurn == index.IdentityTurn();
@@ -276,12 +405,18 @@ void VersionAging::TakeAnswer(const Encoding::VersionsJudged* _judged) noexcept
   const bool isYes = _judged->verdict == Encoding::VersionsVerdict::Admitted && (isTurnKept || _judged->identityTurn.has_value());
   const std::uint64_t today = index.DayCountKept()->dayCount;
   bool isFromAsked = false;
+  std::vector<Crypto::Hash256> due;
   for (const Crypto::Hash256& write : object->writes)
   {
     isFromAsked = isFromAsked || write == asked->question.version;
-    if (entry.notes.size() == Encoding::VERSION_NOTES_MAX)
+    if (entry.notes.size() + due.size() >= Encoding::VERSION_NOTES_MAX)
     {
       break; // the rest at a later look
+    }
+    if (isYes && isFromAsked && !entry.identityTurn && IsDue(*object, write, today))
+    {
+      due.push_back(write);
+      continue;
     }
     const HeldVersionNotes* noted = index.FindVersionNotes(write);
     const bool isCounted = noted != nullptr && noted->countBeganDay && !entry.identityTurn;
@@ -294,6 +429,7 @@ void VersionAging::TakeAnswer(const Encoding::VersionsJudged* _judged) noexcept
       entry.notes.push_back({.version = write, .kind = VersionNoteKind::CountStopped, .day = 0, .device = {}});
     }
   }
+  GiveUp(asked->question.object, *object, due, _nowNanoseconds, entry);
   if (!entry.notes.empty() || entry.identityTurn)
   {
     static_cast<void>(Write(std::move(entry))); // without room now, the question is asked again

@@ -17,11 +17,22 @@
 // oldest version that may go: a yes for that stretch is a yes for every version above it. A no, a second head or a
 // head that is not whole stops the count, which begins anew with the next yes. An answer is thrown away if the store
 // wrote anything since it asked. Another turn of the identity than the one noted starts every count again.
+//
+// The content of a version goes when its count has run for the period and the broker says yes once more, in the turn
+// in which the answer is taken: the store's receipt is compared and the entry written with nothing awaited between.
+// Then the head has to be whole here, durable and read back from the byte store in this life; nothing of the object
+// was used lately and no chunk of the version was stored again in this life; the version did not stand for the period;
+// and the store is not being written anew. A chunk goes only if no manifest of a version that is kept names it, in any
+// object. The entry names the versions and the chunks.
+//
+// A version given up that the broker names as its object's value, or that lies above the value, is without content
+// from then on and asked of the other devices again, as one taken without content is.
 #pragma once
 
 #include "Crypto/Hash256.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/StoreRecord.h"
+#include "ObjectStoreCore/ContentKeeping.h"
 #include "ObjectStoreCore/ObjectStorage.h"
 
 #include <cstddef>
@@ -44,8 +55,8 @@ inline constexpr std::size_t AGING_ASKS_MAX = 16;
 class VersionAging
 {
 public:
-  /// The storage outlives this.
-  VersionAging(ObjectStorage& _storage, const HistoryRule& _rule) noexcept;
+  /// The storage and the keeping outlive this.
+  VersionAging(ObjectStorage& _storage, ContentKeeping& _keeping, const HistoryRule& _rule) noexcept;
 
   /// Takes a look if one is due.
   void Advance(std::uint64_t _nowNanoseconds) noexcept;
@@ -55,7 +66,9 @@ public:
   /// The next question for this device's broker, if one is due and none is out. Whoever takes it brings the answer.
   [[nodiscard]] std::optional<Encoding::JudgeVersions> NextQuestion() noexcept;
   /// The broker's answer to the question that is out, or nothing where none came.
-  void TakeAnswer(const Encoding::VersionsJudged* _judged) noexcept;
+  void TakeAnswer(const Encoding::VersionsJudged* _judged, std::uint64_t _nowNanoseconds) noexcept;
+  /// The broker named this version as the object's value. What was given up of it and above it is asked for again.
+  void NoteValue(const Crypto::Hash256& _object, const Crypto::Hash256& _value) noexcept;
 
 private:
   /// Notes the heads that have no day yet and the versions that stood long, as far as one record holds. False if
@@ -76,6 +89,11 @@ private:
   /// Picks the objects to ask the broker about next.
   void PickQuestions() noexcept;
   [[nodiscard]] bool Write(Encoding::VersionNotesEntry _entry) noexcept;
+  /// Whether a version whose count has run may go now, by everything but the broker's word.
+  [[nodiscard]] bool IsDue(const HeldObject& _object, const Crypto::Hash256& _version, std::uint64_t _today) const noexcept;
+  /// Adds the notes that give these versions up and the chunks that go with them. Nothing if nothing may go now.
+  void GiveUp(const Crypto::Hash256& _name, const HeldObject& _object, const std::vector<Crypto::Hash256>& _due,
+              std::uint64_t _nowNanoseconds, Encoding::VersionNotesEntry& _entry) noexcept;
 
   struct Asked
   {
@@ -84,6 +102,7 @@ private:
   };
 
   ObjectStorage& m_storage;
+  ContentKeeping& m_keeping;
   HistoryRule m_rule;
   std::optional<std::uint64_t> m_lookedReceipt;
   std::uint64_t m_lookedNanoseconds = 0;
