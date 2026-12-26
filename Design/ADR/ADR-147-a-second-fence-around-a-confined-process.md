@@ -79,14 +79,16 @@ an AppContainer leaves them. The port's gives them up, which came after the revi
   found the one folder that it had opened itself. On x64 it couldn't read the lists of 17 folders and 14 files, nor list
   18 folders; on ARM64 that was 19, 39 and 20. What it would have found without the fence was not measured. It left the
   tree because it takes five to six minutes.
-
 - **On the owner's two PCs the fence held in the registry, and showed one limit.** Both ran `PlatformTests` from `main`
-  (764b4ee2) on 2026-12-26 as an ordinary account: 667,444 keys on the x64 PC and 492,234 on the ARM64 one. Of the keys
-  that the suite could read, none that belongs to Windows or a program let the process change anything. Without the
-  fence, runs of the same day had found the open key and its twin on both. But the process could change the list of a key that the
-  test had made for the PC's users, because there the account owned it. On CI the administrators had owned it, whom the
-  token holds for denying only. The test stopped at that key. So the walk with the network, and the tries of the 1,443 and
-  1,541 keys that the suite couldn't read, are still to come on these PCs.
+  (956b2d2d) on 2026-12-26 as an ordinary account, and it passed on both. The walk took 667,456 keys on the x64 PC and
+  492,247 on the ARM64 one, and as many with the network, less one on x64. Only the keys that the test opens on purpose
+  were found. The probe tried the 1,443 and 1,541 keys that the suite couldn't read, and none opened for a change. Without
+  the fence, runs of the same day had found the open key and its twin on both.
+- **The limit is about what the account owns.** A first run stopped at a key that the test had made for the PC's users:
+  the process could change its list, because there the account owned it. On CI the administrators had owned it, whom the
+  token holds for denying only. The test now makes one key of each kind on every machine. Where the container may only
+  read, the process can't change the list of a key that the account owns.
+- **A registry link was refused** on both PCs, also below a key where the process has every right.
 
 Windows holds services of type `SERVICE_SID_TYPE_RESTRICTED` in much the same way: to the service's own name, *Everyone*,
 the logon, and one more name for this purpose
@@ -127,8 +129,6 @@ needed to start a process with a narrowed copy of one's own token
 - **The registry of accounts that are not signed in**, which Windows hasn't loaded.
 - **Folders and files on another PC.** Only the runners' were looked at, and only drive `C:`. The programs that a person
   installs bring their own.
-- **An ordinary account's walk with the network, and the keys that it can't read itself.** The runs on the owner's two
-  PCs stopped before those.
 - **The key store for `Chip`**, which isn't built. ADR-146's trials ran without this fence, so they have to be repeated
   with it before `Chip` is built on them.
 - **A launcher without a logon of its own**, such as one that Windows starts as a service. The token then holds the other
