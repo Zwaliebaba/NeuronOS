@@ -143,7 +143,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<CommitCreation>& _commit) noexcept
 {
   Describe(_archive, _commit.creation);
-  _archive.Require(!_commit.creation.binding, EncodingFault::Contradiction);
+  _archive.Require(!_commit.creation.binding || _commit.creation.owningTask, EncodingFault::Contradiction);
   DescribeKeptValues(_archive, _commit.kept);
 }
 

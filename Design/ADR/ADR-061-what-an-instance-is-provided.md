@@ -60,8 +60,9 @@ as ncc reads them. The runtime knows each by the hash of its description.
 - **A message of an instance is at most 1 MiB**, which is what a kept intent can hold.
 - **A program the installation starts is bound by its record, and not by what it holds**
   (`Encoding/StartedPrograms.h`, ADR-060). The record names one thing for each import, in the
-  component's order: the console, an active object with the capability to call it by, an object to
-  watch, or the frame a view draws in ([ADR-107](ADR-107-how-neuroncore-asks-you.md)). The runtime
+  component's order: the console, an active object with the capability to call it by, or an object
+  to watch. What a view is handed is worked out in the same form
+  ([ADR-128](ADR-128-the-view-of-an-app-you-publish.md)). The runtime
   checks each against the component: the hash for the console and the watch, the interface the record
   names for an object, and a splittable link for the last two. One that does not fit, or a count that
   differs, and the program is not run.

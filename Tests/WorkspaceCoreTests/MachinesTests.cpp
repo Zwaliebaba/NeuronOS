@@ -82,6 +82,30 @@ public:
     }
   }
 
+  TEST_METHOD(WhatWasTypedInApartIsAllShownUntilOneIsTypedAgain)
+  {
+    MergeDocument machines(OBJECT);
+    Assert::IsTrue(WorkspaceCore::WrittenOf(machines, SERVER) == WorkspaceCore::WrittenOfMachine{});
+    std::array copies = Apart(Described("us-east", 5, true), Described("eu-west", 5, true));
+    for (const MergeDocument& copy : copies)
+    {
+      const WorkspaceCore::WrittenOfMachine written = WorkspaceCore::WrittenOf(copy, SERVER);
+      Assert::AreEqual(std::size_t{2}, written.regions.size());
+      Assert::IsTrue(std::ranges::contains(written.regions, BytesOf("eu-west")) &&
+                     std::ranges::contains(written.regions, BytesOf("us-east")));
+      Assert::IsTrue(written.costsMicrocentsPerHour == std::vector<std::uint64_t>{5} && written.energies.empty());
+      Assert::IsTrue(WorkspaceCore::WrittenOf(copy, PHONE) == WorkspaceCore::WrittenOfMachine{});
+    }
+    Edit edit;
+    Assert::IsTrue(WorkspaceCore::SetRegion(edit, SERVER, BytesOf("eu-west")));
+    const MadeVersion chosen = MakeVersion(copies[0], Name(4), edit);
+    TakeAll(copies[1], std::vector{chosen});
+    for (const MergeDocument& copy : copies)
+    {
+      Assert::IsTrue(WorkspaceCore::WrittenOf(copy, SERVER).regions == std::vector<Encoding::RegionName>{BytesOf("eu-west")});
+    }
+  }
+
   TEST_METHOD(WhatDoesNotReadIsUnknown)
   {
     MergeDocument machines(OBJECT);
