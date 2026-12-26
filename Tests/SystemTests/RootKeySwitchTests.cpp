@@ -1,0 +1,247 @@
+// Tests/SystemTests/RootKeySwitchTests.cpp
+//
+// The switch to new root keys between two whole installations (Design/Identity.md, "The fallback key"; ADR-078). The
+// person at the screen is played by the fixture tool, as in LifecycleTests.cpp, and so are the holders of the root
+// keys and of the fallback key, none of which is a secret in a fixture.
+#include "pch.h"
+#include "CppUnitTest.h"
+
+#include "Crypto/HashKind.h"
+#include "Encoding/KeyEvent.h"
+#include "Encoding/OwnerRequest.h"
+#include "Encoding/StoreRecord.h"
+#include "Tests/SystemTests/SimulatedPair.h"
+#include "Tools/FixtureCore/OwnerBox.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+using Microsoft::VisualStudio::CppUnitTestFramework::Assert;
+
+namespace Neuron::SystemTests
+{
+namespace
+{
+
+using Bytes = std::vector<std::uint8_t>;
+
+constexpr FixtureCore::FixtureSeed FIXTURE_SEED = 1;
+constexpr std::uint64_t ANSWER_NANOSECONDS_MAX = 120 * SECOND;
+constexpr std::uint64_t CALLER_NANOSECONDS_MAX = 300 * SECOND;
+constexpr std::string_view CALLER_IS_DONE = "caller: record: done";
+
+/// Two installations and the person who owns them.
+struct Owner
+{
+  explicit Owner(std::uint64_t _seed)
+    : pair(_seed)
+  {
+  }
+
+  /// Every key event a machine's store was given, in the order it was.
+  [[nodiscard]] std::vector<Bytes> EventsOf(Side _side) const
+  {
+    std::vector<Bytes> events;
+    for (const Bytes& bytes : pair.StoreRecordsOf(_side))
+    {
+      const auto record = Encoding::ReadStoreRecord(bytes);
+      const auto* commit = record ? std::get_if<Encoding::StoreCommit>(&*record) : nullptr;
+      for (std::size_t index = 0; commit != nullptr && index < commit->entries.size(); ++index)
+      {
+        if (const auto* held = std::get_if<Encoding::KeyEventEntry>(&commit->entries[index]))
+        {
+          events.push_back(held->event);
+        }
+      }
+    }
+    return events;
+  }
+
+  [[nodiscard]] bool HoldsEvent(Side _side, const Bytes& _event) const
+  {
+    return std::ranges::contains(EventsOf(_side), _event);
+  }
+
+  /// The outbox a machine's broker last made durable.
+  [[nodiscard]] Encoding::OwnerOutbox OutboxOf(Side _side) const
+  {
+    Encoding::OwnerOutbox outbox;
+    for (const Bytes& bytes : pair.StoreRecordsOf(_side))
+    {
+      const auto record = Encoding::ReadStoreRecord(bytes);
+      const auto* commit = record ? std::get_if<Encoding::StoreCommit>(&*record) : nullptr;
+      for (std::size_t index = 0; commit != nullptr && index < commit->entries.size(); ++index)
+      {
+        const auto* kept = std::get_if<Encoding::KeptValueEntry>(&commit->entries[index]);
+        if (kept != nullptr && kept->service == Encoding::KeepingService::Broker && kept->name == Encoding::KEPT_OWNER_OUTBOX &&
+            kept->value)
+        {
+          outbox = Encoding::ReadOwnerOutbox(*kept->value).value_or(outbox);
+        }
+      }
+    }
+    return outbox;
+  }
+
+  /// Leaves requests at a machine that is stopped, starts it, and gives the broker's answers once it has carried all out.
+  [[nodiscard]] std::vector<Encoding::OwnerAnswer> Ask(Side _side, const std::vector<Encoding::IdentityRequest>& _requests)
+  {
+    std::vector<Bytes> records;
+    records.reserve(_requests.size());
+    for (const Encoding::IdentityRequest& request : _requests)
+    {
+      records.push_back(
+        *Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Identity, .body = *Encoding::WriteIdentityRequest(request)}));
+    }
+    const FixtureCore::OwnerBoxes boxes = pair.ExchangeOwnerBoxes(_side, records);
+    pair.Launch(_side);
+    const std::uint64_t until = pair.Simulation().NowNanoseconds() + ANSWER_NANOSECONDS_MAX;
+    Encoding::OwnerOutbox outbox;
+    while (outbox.doneThrough < boxes.lastNumber && pair.Simulation().NowNanoseconds() < until)
+    {
+      pair.Simulation().RunFor(250 * MILLISECOND);
+      outbox = OutboxOf(_side);
+    }
+    if (outbox.doneThrough < boxes.lastNumber)
+    {
+      pair.Fail("the broker did not carry out what the person asked");
+    }
+    std::vector<Encoding::OwnerAnswer> answers;
+    for (const Encoding::NumberedRecord& answer : outbox.answers)
+    {
+      if (answer.number >= boxes.firstNumber)
+      {
+        answers.push_back(Encoding::ReadOwnerAnswer(answer.record).value_or(Encoding::OwnerAnswer{}));
+      }
+    }
+    Assert::AreEqual(_requests.size(), answers.size());
+    return answers;
+  }
+
+  template <class Result> [[nodiscard]] Result Done(const Encoding::OwnerAnswer& _answer) const
+  {
+    if (_answer.outcome != PCode::Outcome::Done)
+    {
+      pair.Fail(std::format("the broker refused what the person asked, with detail {}", _answer.detail));
+    }
+    const auto result = Encoding::ReadIdentityResult(_answer.body);
+    Assert::IsTrue(result.has_value() && std::holds_alternative<Result>(*result));
+    return std::get<Result>(*result);
+  }
+
+  void StopAt(Side _side)
+  {
+    Assert::IsTrue(pair.Stop(_side).has_value(), L"the installation did not stop");
+  }
+
+  void Reconcile(std::string_view _otherwise)
+  {
+    if (!pair.Simulation().RunUntil([this] { return pair.IsReconciled(); }, CALLER_NANOSECONDS_MAX))
+    {
+      pair.Fail(_otherwise);
+    }
+  }
+
+  /// A node nobody of the household added: the edge's own event, with keys that nobody holds.
+  [[nodiscard]] Encoding::AddDevice StrangersNode() const
+  {
+    for (const Bytes& bytes : EventsOf(Side::Center))
+    {
+      const auto event = Encoding::ReadKeyEvent(bytes);
+      const auto* added = event ? std::get_if<Encoding::AddDevice>(&event->body) : nullptr;
+      if (added != nullptr && added->role == Encoding::DeviceRole::Node)
+      {
+        Encoding::AddDevice second = *added;
+        for (Encoding::PublicKey& key : second.signingKeys.keys)
+        {
+          key.bytes.front() ^= 1u;
+        }
+        return second;
+      }
+    }
+    pair.Fail("the fixture has no node");
+    return Encoding::AddDevice{};
+  }
+
+  SimulatedPair pair;
+  const FixtureCore::FixtureNames& names = Fixture().names;
+};
+
+} // namespace
+
+TEST_CLASS(RootKeySwitchTests)
+{
+public:
+  TEST_METHOD(AForgedDeviceIsUndoneOnBothMachinesByASwitch)
+  {
+    Owner owner(5);
+    owner.pair.LaunchBoth();
+    owner.pair.RequireSaid(Side::Edge, CALLER_IS_DONE, CALLER_NANOSECONDS_MAX);
+    owner.Reconcile("the two did not reconcile before anything was asked");
+
+    // Somebody who can sign as the first root key adds a node of their own at the center. Nothing tells that signature
+    // from yours, so both machines take the node for a device of yours.
+    const FixtureCore::FixtureRootKey one = FixtureCore::FixtureRootKey::One;
+    const Crypto::Hash256 rootKey = FixtureCore::RootKeyName(FIXTURE_SEED, one).value_or(Crypto::Hash256{});
+    owner.StopAt(Side::Center);
+    const auto forgedEvent = owner.Done<Encoding::EventPrepared>(
+      owner.Ask(Side::Center, {Encoding::AskPrepare{.rootKey = rootKey, .wish = owner.StrangersNode()}}).front());
+    const auto forged = FixtureCore::SignWithRootKey(FIXTURE_SEED, one, forgedEvent.event);
+    Assert::IsTrue(forged.has_value());
+    const Crypto::Hash256 forgedDevice = Crypto::HashOf(Crypto::HashKind::KeyEvent, forged->record);
+    owner.StopAt(Side::Center);
+    Assert::IsTrue(owner.Done<Encoding::EventSubmitted>(owner.Ask(Side::Center, {Encoding::AskSubmit{*forged}}).front()).counts);
+    if (!owner.pair.Simulation().RunUntil([&] { return owner.HoldsEvent(Side::Edge, forged->record); }, ANSWER_NANOSECONDS_MAX))
+    {
+      owner.pair.Fail("the forged event did not reach the other installation");
+    }
+
+    // You see a device that is not yours, and take the fallback key out. The center shows what a switch that leaves
+    // that event out would void, before anything is signed.
+    const auto wish = FixtureCore::SwitchWishFor(FIXTURE_SEED, {forgedDevice});
+    Assert::IsTrue(wish.has_value());
+    owner.StopAt(Side::Center);
+    const auto prepared = owner.Done<Encoding::SwitchPrepared>(
+      owner.Ask(Side::Center, {Encoding::AskDevices{}, Encoding::AskPrepare{.rootKey = rootKey, .wish = *wish}}).back());
+    Assert::IsTrue(prepared.devicesLost == std::vector{forgedDevice});
+    Assert::IsTrue(prepared.eventsVoided == std::vector{forgedDevice});
+    Assert::AreEqual(std::size_t{2}, prepared.rootKeys.size());
+    Assert::AreEqual(std::size_t{2}, prepared.rootKeysEnded.size());
+    Assert::IsTrue(prepared.devicesBack.empty() && !prepared.endsContest);
+
+    // The fallback key and a root key sign it, the new root keys show themselves, and the center takes it.
+    const auto signedSwitch = FixtureCore::SignSwitch(FIXTURE_SEED, one, prepared.event);
+    Assert::IsTrue(signedSwitch.has_value());
+    owner.StopAt(Side::Center);
+    const auto answers = owner.Ask(Side::Center, {*signedSwitch, Encoding::AskDevices{}});
+    const auto submitted = owner.Done<Encoding::EventSubmitted>(answers[0]);
+    Assert::IsTrue(submitted.verdict == Encoding::RecordVerdict::Taken && submitted.counts);
+    const auto atCenter = owner.Done<Encoding::DevicesKnown>(answers[1]);
+    Assert::IsTrue(atCenter.rootKeys == prepared.rootKeys);
+    Assert::IsFalse(std::ranges::contains(atCenter.devices, forgedDevice, &Encoding::KnownDevice::device));
+    Assert::AreEqual(std::size_t{2}, atCenter.devices.size());
+
+    // The edge hears of the switch as of any event, and comes to the same: the forged node is no device of yours, the
+    // root keys are the new ones, and the two of you go on as before.
+    if (!owner.pair.Simulation().RunUntil([&] { return owner.HoldsEvent(Side::Edge, prepared.event); }, ANSWER_NANOSECONDS_MAX))
+    {
+      owner.pair.Fail("the switch did not reach the other installation");
+    }
+    owner.Reconcile("after the switch the two did not come to hold the same");
+    owner.StopAt(Side::Edge);
+    const auto atEdge = owner.Done<Encoding::DevicesKnown>(owner.Ask(Side::Edge, {Encoding::AskDevices{}}).front());
+    Assert::IsTrue(atEdge.rootKeys == prepared.rootKeys);
+    Assert::IsFalse(atEdge.isContested);
+    Assert::IsFalse(std::ranges::contains(atEdge.devices, forgedDevice, &Encoding::KnownDevice::device));
+    Assert::AreEqual(std::size_t{2}, atEdge.devices.size());
+    Assert::IsTrue(owner.pair.Lines(Side::Edge, "no longer a device of yours").empty());
+    Assert::IsTrue(owner.pair.Lines(Side::Center, "no longer a device of yours").empty());
+  }
+};
+
+} // namespace Neuron::SystemTests

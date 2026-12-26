@@ -11,6 +11,8 @@
 #include "Encoding/Keys.h"
 #include "Encoding/Layout.h"
 #include "Encoding/Manifest.h"
+#include "Encoding/PeerAddress.h"
+#include "Encoding/RegionName.h"
 #include "Encoding/SigningChain.h"
 #include "Encoding/Token.h"
 #include "PCode/ComponentShape.h"
@@ -30,7 +32,7 @@ template <> struct LastNumber<LinkKind>
 };
 template <> struct LastNumber<CredentialKind>
 {
-  static constexpr CredentialKind VALUE = CredentialKind::Withdrawal;
+  static constexpr CredentialKind VALUE = CredentialKind::TaskRegions;
 };
 
 /// What a port's wall clock can say: nanoseconds since 1970 in a signed 64-bit number.
@@ -186,6 +188,43 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeTime(_archive, _floor.timeNanoseconds);
 }
 
+/// The root keys of an identity, each a group, in ascending order of their names. A group that could not be written
+/// has no name and has already been refused.
+template <class Archive>
+void DescribeRootKeys(Archive& _archive, typename Archive::template Field<std::vector<KeyGroup>>& _rootKeys) noexcept
+{
+  Crypto::Hash256 previous{};
+  _archive.List(_rootKeys, 1, ROOT_KEYS_MAX,
+                [&_archive, &previous](auto& _rootKey)
+                {
+                  Describe(_archive, _rootKey);
+                  const Crypto::Hash256 name = NameOf(_rootKey).value_or(Crypto::Hash256{});
+                  _archive.Require(previous < name, EncodingFault::NotInOrder);
+                  previous = name;
+                });
+}
+
+template <class Archive>
+void DescribeAlgorithms(Archive& _archive, typename Archive::template Field<std::vector<std::uint32_t>>& _algorithms,
+                        std::size_t _minCount) noexcept
+{
+  std::uint32_t previous = 0;
+  _archive.List(_algorithms, _minCount, ACCEPTED_ALGORITHMS_MAX,
+                [&_archive, &previous](auto& _algorithm) { DescribeAlgorithm(_archive, _algorithm, previous); });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AcceptedAlgorithms>& _algorithms) noexcept
+{
+  // An identity that accepts no signature could never change again. One that wraps nothing yet is allowed.
+  DescribeAlgorithms(_archive, _algorithms.signing, 1);
+  DescribeAlgorithms(_archive, _algorithms.wrapping, 0);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SetAlgorithms>& _change) noexcept
+{
+  Describe(_archive, _change.algorithms);
+}
+
 template <> struct LastNumber<PrincipalKind>
 {
   static constexpr PrincipalKind VALUE = PrincipalKind::ActiveObject;
@@ -202,6 +241,44 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _chunk.address);
   DescribeName(_archive, _chunk.epoch);
   DescribeName(_archive, _chunk.writer);
+}
+
+template <class Archive> void DescribeRegion(Archive& _archive, typename Archive::template Field<RegionName>& _region) noexcept
+{
+  _archive.Bytes(_region, 1, REGION_NAME_BYTES_MAX);
+  _archive.Require(IsRegionName(_region), EncodingFault::UnknownNumber);
+}
+
+/// Regions that are a set: in ascending order, compared as bytes, and each once.
+template <class Archive>
+void DescribeRegions(Archive& _archive, typename Archive::template Field<std::vector<RegionName>>& _regions, std::size_t _minCount) noexcept
+{
+  RegionName previous;
+  _archive.List(_regions, _minCount, REGIONS_MAX,
+                [&_archive, &previous](auto& _region)
+                {
+                  DescribeRegion(_archive, _region);
+                  _archive.Require(previous < _region, EncodingFault::NotInOrder);
+                  previous = _region;
+                });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<RegionLimit>& _limit) noexcept
+{
+  _archive.Flag(_limit.isLimited);
+  DescribeRegions(_archive, _limit.regions, 0);
+  _archive.Require(_limit.isLimited || _limit.regions.empty(), EncodingFault::Contradiction);
+}
+
+/// Where a machine is to be dialled.
+template <class Archive> void DescribeAddress(Archive& _archive, typename Archive::template Field<PeerAddress>& _address) noexcept
+{
+  for (auto& octet : _address.ipv6)
+  {
+    _archive.U8(octet);
+  }
+  _archive.U16(_address.portNumber);
+  _archive.Require(_address.portNumber != 0, EncodingFault::Contradiction);
 }
 
 template <> struct LastNumber<HardwareKind>
@@ -251,6 +328,14 @@ void DescribeInterfaces(Archive& _archive, typename Archive::template Field<std:
                   _archive.List(_entry.operations, 0, PCode::SHAPE_OPERATIONS_MAX,
                                 [&_archive](auto& _operation) { _archive.Enumerated(_operation); });
                 });
+}
+
+/// A whole shape: the interfaces, and what the component takes of memory.
+template <class Archive> void DescribeShape(Archive& _archive, typename Archive::template Field<PCode::ComponentShape>& _shape) noexcept
+{
+  DescribeInterfaces(_archive, _shape.interfaces);
+  _archive.U64(_shape.memoryBytes);
+  _archive.U64(_shape.frameSlotCount);
 }
 
 } // namespace Neuron::Encoding

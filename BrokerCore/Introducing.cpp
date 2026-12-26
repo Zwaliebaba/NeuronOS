@@ -775,6 +775,13 @@ void DeviceIntroduction::Turn() noexcept
   }
   switch (m_parts.sessions.IntroductionRefusal())
   {
+  case SessionProofs::NodeRefusal::Outside:
+    if (!m_parts.sessions.IntroducedKeys())
+    {
+      End(Encoding::NodeAskStage::Refused, DetailOf(Encoding::ServiceDetail::NodeIsOutside));
+      return;
+    }
+    break;
   case SessionProofs::NodeRefusal::None:
     break;
   case SessionProofs::NodeRefusal::OfTheLog:

@@ -9,7 +9,7 @@ namespace Neuron::Encoding
 
 template <> struct LastNumber<OwnerDesk>
 {
-  static constexpr OwnerDesk VALUE = OwnerDesk::Backup;
+  static constexpr OwnerDesk VALUE = OwnerDesk::Outside;
 };
 
 template <> struct LastNumber<RecordVerdict>
@@ -54,6 +54,15 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeItem(_archive, _wish.last);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SwitchWish>& _wish) noexcept
+{
+  Describe(_archive, _wish.fallbackKey);
+  DescribeRootKeys(_archive, _wish.rootKeys);
+  DescribeName(_archive, _wish.nextFallbackCommitment);
+  _archive.Require(NameOf(_wish.fallbackKey).value_or(Crypto::Hash256{}) != _wish.nextFallbackCommitment, EncodingFault::Contradiction);
+  DescribeNames(_archive, _wish.notYours, 0, HAD_SEEN_EVENTS_MAX);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskPrepare>& _asked) noexcept
 {
   DescribeName(_archive, _asked.rootKey);
@@ -69,6 +78,13 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskSuspend>& _asked) noexcept
 {
   DescribeName(_archive, _asked.device);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskSubmitSwitch>& _asked) noexcept
+{
+  _archive.Bytes(_asked.event.record, 1, KEY_EVENT_BYTES_MAX);
+  _archive.Bytes(_asked.event.signatures, 1, SIGNATURE_RECORD_BYTES_MAX);
+  _archive.Bytes(_asked.shown, 0, SIGNATURE_RECORD_BYTES_MAX);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<IdentityRequest>& _request) noexcept
@@ -114,6 +130,39 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                 });
   _archive.Flag(_known.isContested);
   DescribeNames(_archive, _known.rootKeys, 0, ROOT_KEYS_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SwitchPrepared>& _prepared) noexcept
+{
+  _archive.Bytes(_prepared.event, 1, KEY_EVENT_BYTES_MAX);
+  _archive.Flag(_prepared.isViewFresh);
+  _archive.Flag(_prepared.endsContest);
+  DescribeNames(_archive, _prepared.rootKeys, 0, ROOT_KEYS_MAX);
+  DescribeNames(_archive, _prepared.rootKeysEnded, 0, ROOT_KEYS_MAX);
+  DescribeNames(_archive, _prepared.devicesLost, 0, KNOWN_DEVICES_MAX);
+  DescribeNames(_archive, _prepared.devicesBack, 0, KNOWN_DEVICES_MAX);
+  DescribeNames(_archive, _prepared.eventsVoided, 0, SWITCH_NAMES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<EventsKnown>& _known) noexcept
+{
+  Crypto::Hash256 previous{};
+  _archive.List(_known.events, 0, SWITCH_NAMES_MAX,
+                [&_archive, &previous](auto& _event)
+                {
+                  DescribeName(_archive, _event.event);
+                  _archive.Require(previous < _event.event, EncodingFault::NotInOrder);
+                  previous = _event.event;
+                  _archive.U8(_event.kind);
+                  _archive.Require(_event.kind >= 1 && _event.kind <= std::variant_size_v<KeyEventBody>, EncodingFault::UnknownNumber);
+                  // All zeros is "none" here, which DescribeName would refuse.
+                  _archive.Hash(_event.signer);
+                  _archive.Hash(_event.subject);
+                  _archive.Flag(_event.counts);
+                  _archive.Flag(_event.isKept);
+                  _archive.Require(!(_event.counts && _event.isKept), EncodingFault::Contradiction);
+                });
+  _archive.Flag(_known.isContested);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<IdentityResult>& _result) noexcept
