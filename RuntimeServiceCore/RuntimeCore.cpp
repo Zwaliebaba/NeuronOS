@@ -53,12 +53,6 @@ constexpr std::uint32_t CONTENT_VERSION = 1;
   return hash;
 }
 
-/// A detail an app may see: NeuronCore's own and an interface's, and none of those the services keep to themselves.
-[[nodiscard]] std::uint32_t DetailForApp(std::uint32_t _detail) noexcept
-{
-  return _detail >= Encoding::SERVICE_DETAIL_FIRST && _detail < PCode::DETAIL_FIRST_OF_AN_INTERFACE ? 0 : _detail;
-}
-
 /// What says that two writes across a splittable link ask for the same thing.
 [[nodiscard]] Crypto::Hash256 FingerprintOfCall(const Crypto::Hash256& _object, const Crypto::Hash256& _interfaceHash,
                                                 std::uint32_t _operation, std::span<const std::uint8_t> _values) noexcept
@@ -535,7 +529,9 @@ void RuntimeCore::OnTime(const Moment& _now) noexcept
     if (serving.callOut && IsWait(serving.handles[serving.callOut->binding]) &&
         serving.callOut->deadlineNanoseconds <= m_now.monotonicNanoseconds)
     {
-      AnswerCallOut(serving, PCode::Outcome::TimedOut, 0);
+      const std::uint64_t call = serving.callOut->call;
+      AbandonCallOut(serving); // what was asked for this wait answers no later one
+      AnswerInstance(serving.instance, call, PCode::Outcome::TimedOut, 0, {});
     }
   }
   std::vector<Crypto::Hash256> due;
@@ -1889,6 +1885,16 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
     const auto created = read != std::nullopt ? ReadCreation(target, read->creation) : std::nullopt;
     if (created != std::nullopt && created->binding)
     {
+      // An instance is handed objects of one task only (AGENTS.md R23). A program runs as no object, whose creation would
+      // say its task, so what it was handed says it, and the broker is told with every call (ADR-088, ADR-090).
+      if (_serving.program && _serving.hasTarget && _serving.task != created->owningTask)
+      {
+        m_outputs.emplace_back(ConsoleText{"a program was handed objects of more than one task, and is not started"});
+        FinishNone(_serving, PCode::Outcome::Rejected, DetailNumber(PCode::Detail::LinkMismatch));
+        return;
+      }
+      _serving.hasTarget = true;
+      _serving.task = created->owningTask;
       _serving.targetBindings.insert_or_assign(target, *created->binding);
     }
     ++_serving.nextTarget;
@@ -2194,6 +2200,7 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
   case What::ForgetReadKept:
   case What::Forget:
     return;
+  case What::WatchAllowed:
   case What::WatchObject:
   case What::WatchHosts:
   case What::WatchSync:
@@ -2626,10 +2633,19 @@ void RuntimeCore::SendRemote(Serving& _serving) noexcept
   Encoding::SendCall send;
   send.caller = _serving.program ? _serving.program->holder
                                  : Encoding::Principal{.kind = Encoding::PrincipalKind::ActiveObject, .name = _serving.object};
-  send.task =
-    _serving.view ? std::optional(_serving.view->task) : std::nullopt; // of an active object the broker reads it from the creation
+  // A view is in the task it was opened in, and any other program in that of what it was handed to call. Of an active
+  // object the broker reads it from the creation.
+  if (_serving.program)
+  {
+    send.task = _serving.view ? std::optional(_serving.view->task) : _serving.task;
+  }
   send.receiver = receiver;
   send.capability = remote.capability;
+  if (send.caller.kind == Encoding::PrincipalKind::Agent)
+  {
+    // What an agent was given is renewed while it runs, so the broker names the delegation that counts now (ADR-090).
+    send.capability.delegation.reset();
+  }
   send.interfaceHash = remote.interfaceHash;
   send.operation = callOut.request.operation;
   send.values = callOut.request.values;

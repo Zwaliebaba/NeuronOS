@@ -1,6 +1,7 @@
 // BrokerCore/RuntimeQuestions.cpp
 #include "pch.h"
 #include "BrokerCore/RuntimeQuestions.h"
+#include "BrokerCore/AuditLog.h"
 #include "BrokerCore/EffectsJournal.h"
 #include "BrokerCore/RegionLimits.h"
 #include "Rules/DecidedOrder.h"
@@ -134,6 +135,16 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindCapa
     {
       LocalIdentity& identity = m_parts.identity;
       Encoding::CapabilitiesFound found{.view = m_parts.view.Number(), .capabilities = {}};
+      if (holder.kind == PrincipalKind::Agent)
+      {
+        const bool isWhole = FindOfAgent(holder, found.capabilities);
+        if (!isWhole && !_isLast)
+        {
+          return CheckStep::NeedsCreations;
+        }
+        Say(_call, {.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(found)});
+        return CheckStep::Done;
+      }
       const bool isObject = holder.kind == PrincipalKind::ActiveObject;
       const auto hosting = isObject ? identity.authority.FindHosting(holder.name, identity.Self())
                                     : std::expected<Crypto::Hash256, Refusal>(Crypto::Hash256{});
@@ -169,6 +180,76 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::FindCapa
       }
       Say(_call, {.outcome = PCode::Outcome::Done, .detail = 0, .results = std::move(found)});
       return CheckStep::Done;
+    });
+}
+
+bool RuntimeQuestions::FindOfAgent(const Encoding::Principal& _agent, std::vector<Encoding::GrantedCapability>& _outFound) const noexcept
+{
+  const LocalIdentity& identity = m_parts.identity;
+  _outFound.clear();
+  const auto delegation = identity.authority.FindAgentDelegation(_agent.name, identity.Self());
+  if (!delegation)
+  {
+    return delegation.error() != Refusal::CreationMissing;
+  }
+  // No more than AGENT_GRANTS_MAX, which an answer has room for.
+  bool isWhole = true;
+  for (const Encoding::AgentGrant& grant : identity.credentials.FindAgentDelegation(*delegation)->scope.grants)
+  {
+    const auto granted = identity.authority.FindGrant(
+      _agent, identity.Self(), {.object = grant.object, .delegation = Encoding::Delegation{.token = *delegation, .hostingDecision = {}}});
+    isWhole = isWhole && (granted || granted.error() != Refusal::CreationMissing);
+    if (granted)
+    {
+      _outFound.push_back(*granted);
+    }
+  }
+  return isWhole;
+}
+
+void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::ReadAsAgent& _question) noexcept
+{
+  const Encoding::Principal agent{.kind = PrincipalKind::Agent, .name = _question.agent};
+  BeginUse(
+    m_parts, agent,
+    [this, _call, agent, object = _question.object](bool _isBegun)
+    {
+      if (!_isBegun)
+      {
+        Reject(_call, DetailOf(Encoding::ServiceDetail::TrailNotKept));
+        return;
+      }
+      m_parts.checks.Run(
+        [this, _call, agent, object](bool _isLast)
+        {
+          const LocalIdentity& identity = m_parts.identity;
+          const auto delegation = identity.authority.FindAgentDelegation(agent.name, identity.Self());
+          auto granted = delegation ? identity.authority.FindGrant(
+                                        agent, identity.Self(),
+                                        {.object = object, .delegation = Encoding::Delegation{.token = *delegation, .hostingDecision = {}}})
+                                    : std::expected<Encoding::GrantedCapability, Refusal>(std::unexpected(delegation.error()));
+          if (granted && (granted->rights & Encoding::RIGHT_READ) == 0)
+          {
+            granted = std::unexpected(Refusal::Invalid);
+          }
+          if (!granted && granted.error() == Refusal::CreationMissing && !_isLast)
+          {
+            return CheckStep::NeedsCreations;
+          }
+          const std::uint32_t detail = granted ? 0 : DetailOf(granted.error());
+          NoteUse(
+            m_parts, agent,
+            {.agent = {}, .kind = Encoding::AuditUseKind::Read, .object = object, .interfaceHash = {}, .operation = 0, .detail = detail});
+          if (granted)
+          {
+            Say(_call, {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::ReadAllowed{}});
+          }
+          else
+          {
+            Reject(_call, detail);
+          }
+          return CheckStep::Done;
+        });
     });
 }
 

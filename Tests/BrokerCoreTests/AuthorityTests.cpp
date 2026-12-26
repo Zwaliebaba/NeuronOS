@@ -181,12 +181,13 @@ public:
     Refused(scene.GrantBy(token), Refusal::Revoked);
   }
 
-  TEST_METHOD(AnAgentIsNotServedYet)
+  TEST_METHOD(ATokenIsNoUseToAnAgent
+  ) // which works by a delegation and nothing else (ADR-090)
   {
     Scene scene;
     const Principal agent{.kind = PrincipalKind::Agent, .name = Filled(9)};
     const Hash256 token = scene.books.Hold(scene.house.Token(CENTER, agent, scene.house.counter, RIGHT_INVOKE));
-    Refused(scene.Rules().FindGrant(agent, scene.Name(EDGE), {scene.house.counter, Encoding::Delegation{token, {}}}), Refusal::Invalid);
+    Refused(scene.Rules().FindGrant(agent, scene.Name(EDGE), {scene.house.counter, Encoding::Delegation{token, {}}}), Refusal::NotHeld);
   }
 
   // ── A token made from another ──

@@ -77,6 +77,7 @@ World::World(Fresh) noexcept
   AddObject(FRONT_CREATION, FRONT_COMPONENT);
   AddObject(LEDGER_CREATION, LEDGER_COMPONENT);
   AddObject(DECOY_CREATION, WRONG_COMPONENT);
+  AddObject(FOREIGN_CREATION, TALLY_COMPONENT);
 }
 
 void World::Restart() noexcept
@@ -84,13 +85,10 @@ void World::Restart() noexcept
   instances.clear();
 }
 
-void World::StartCaller(std::vector<Encoding::ProgramImport> _imports) noexcept
+void World::StartCaller(std::vector<Encoding::ProgramImport> _imports, const Encoding::Principal& _holder) noexcept
 {
-  Encoding::StartedProgram program{.component = ComponentName(CALLER_COMPONENT),
-                                   .app = APP,
-                                   .holder = {.kind = Encoding::PrincipalKind::Device, .name = EDGE},
-                                   .arguments = {'c', 0},
-                                   .imports = std::move(_imports)};
+  Encoding::StartedProgram program{
+    .component = ComponentName(CALLER_COMPONENT), .app = APP, .holder = _holder, .arguments = {'c', 0}, .imports = std::move(_imports)};
   programIntent = RuntimeServiceCore::ProgramIntent(program, 1);
   kept[Encoding::STARTED_PROGRAMS_NAME] =
     Encoding::WriteStartedPrograms({.programs = {std::move(program)}}).value_or(std::vector<std::uint8_t>{});
@@ -117,6 +115,7 @@ std::optional<Encoding::ServeCall> World::TakeLocalCall(const Encoding::SendCall
     kept[value.name] = value.bytes;
   }
   ++localSendCount;
+  localSends.push_back(_send);
   localSendTasks.push_back(_send.task);
   Encoding::ServeCall call;
   call.callerDevice = EDGE;
@@ -257,11 +256,12 @@ InstanceMove World::NextMove(FakeInstance& _instance) noexcept
   {
     ledger.sawPostDenied = true;
   }
-  const App& app = _instance.component == TALLY_COMPONENT    ? tallyApp
-                   : _instance.component == CALLER_COMPONENT ? callerApp
-                   : _instance.component == VIEW_COMPONENT   ? callerApp
-                   : _instance.component == FRONT_COMPONENT  ? frontApp
-                                                             : vaultApp;
+  const App& app = _instance.component == TALLY_COMPONENT     ? tallyApp
+                   : _instance.component == CALLER_COMPONENT  ? callerApp
+                   : _instance.component == VIEW_COMPONENT    ? callerApp
+                   : _instance.component == WATCHER_COMPONENT ? callerApp
+                   : _instance.component == FRONT_COMPONENT   ? frontApp
+                                                              : vaultApp;
   const AppStep step = app ? app(_instance.entered.interfaceIndex, _instance.entered.operation, _instance.entered.values, _instance.replies)
                            : AppStep{AppFault{}};
   if (const auto* call = std::get_if<AppCall>(&step))
@@ -661,6 +661,19 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
     else
     {
       done(Encoding::EpochFound{.epoch = isLater ? LATER_EPOCH : EPOCH, .writer = EDGE, .key = isLater ? LATER_EPOCH_KEY : EPOCH_KEY});
+    }
+  }
+  else if (const auto* read = std::get_if<Encoding::ReadAsAgent>(&_request))
+  {
+    agentReads.push_back(*read);
+    if (agentReads.size() <= agentReadsMax && (!agentMayRead || *agentMayRead == read->object))
+    {
+      done(Encoding::ReadAllowed{});
+    }
+    else
+    {
+      answer =
+        Answer{.outcome = PCode::Outcome::Rejected, .detail = static_cast<std::uint32_t>(PCode::Detail::CapabilityRevoked), .results = {}};
     }
   }
   else if (const auto* owner = std::get_if<Encoding::OwnerAsks>(&_request))

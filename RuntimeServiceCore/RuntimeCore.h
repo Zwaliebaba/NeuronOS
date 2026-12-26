@@ -318,6 +318,7 @@ private:
     KeptAwait,
     KeptResolve,
     ReadPrograms,
+    WatchAllowed,
     WatchObject,
     WatchHosts,
     WatchSync,
@@ -471,6 +472,8 @@ private:
     std::vector<Crypto::Hash256> targets;                              // the objects its links may lead to
     std::map<Crypto::Hash256, Encoding::ActiveBinding> targetBindings; // of those that are active objects known here
     std::size_t nextTarget = 0;
+    std::optional<Crypto::Hash256> task; // of a program: the task of the objects it was handed to call
+    bool hasTarget = false;              // one of them was found, so `task` says what the others have to be of
     std::uint64_t instance = 0;
     std::vector<ViewEvent> eventsBefore; // what a view is told first, once it is bound
     bool isLaunched = false;
@@ -654,6 +657,7 @@ private:
   /// Hands the view what its manifest asks for of its task, now that both are read.
   void HandToView(Serving& _serving) noexcept;
   void RefreshWatch(Serving& _serving) noexcept;
+  void ReadWatched(Serving& _serving, const WatchBinding& _watch) noexcept;
   void OnWatchAnswer(Serving& _serving, What _what, std::span<const std::uint8_t> _record) noexcept;
   void OnWatchRead(Serving& _serving, bool _isNotYetSynced) noexcept;
   void WakeWatchers(const Crypto::Hash256& _object) noexcept;

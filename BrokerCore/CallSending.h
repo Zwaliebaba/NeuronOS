@@ -57,9 +57,21 @@ private:
   [[nodiscard]] std::optional<std::expected<void, std::uint32_t>> JudgeLabel(const Encoding::SendCall& _asked, bool _isLast) noexcept;
   /// Of an order that only sends data, keeps the order here and makes the call the question whether it may leave.
   void TurnIntoQuestion(Sending& _sending) noexcept;
+  /// Names the delegation an agent works by now in a call that names none, or says why there is none that counts.
+  [[nodiscard]] std::expected<void, Refusal> NameDelegation(Encoding::SendCall& _asked) const noexcept;
+  void CheckAndDispatch(const std::shared_ptr<Sending>& _sending) noexcept;
   void Dispatch(const std::shared_ptr<Sending>& _sending) noexcept;
   /// Sends the data of an order, once the device that decides its task has said that it may leave.
   void SendData(const std::shared_ptr<Sending>& _sending, std::span<const std::uint8_t> _permit) noexcept;
+  /// Whether it may still go, noted as an agent's use where it is one, and then the only place where data leaves.
+  void HandToOutside(const std::shared_ptr<Sending>& _sending, const Encoding::ExportPermit& _permit) noexcept;
+  /// Why the data of an order may not leave after all, by what is known now.
+  struct Withheld
+  {
+    PCode::Outcome outcome = PCode::Outcome::Rejected;
+    std::uint32_t detail = 0;
+  };
+  [[nodiscard]] std::optional<Withheld> WhyWithheld(const Sending& _sending, const Encoding::ExportPermit& _permit) noexcept;
   /// What the machine answered, held against the evidence that the call asked for (ADR-092). Nothing of a result that
   /// falls short of it reaches the runtime.
   void TakeResult(const std::shared_ptr<Sending>& _sending, OutsideAnswer&& _answer) noexcept;
