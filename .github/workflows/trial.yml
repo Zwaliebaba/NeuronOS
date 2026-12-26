@@ -1,0 +1,37 @@
+name: Trial
+on:
+  push:
+    branches: [claude/project-thread-18b6p7]
+concurrency:
+  group: trial
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: microsoft/setup-msbuild@v2
+      - shell: pwsh
+        run: |
+          Write-Output "processors: $env:NUMBER_OF_PROCESSORS"
+          Get-CimInstance Win32_Processor | Format-List Name, NumberOfCores, NumberOfLogicalProcessors
+          msbuild NeuronCore.slnx "/t:Tests\CoreLibraryTests" /p:Configuration=Debug /p:Platform=x64 /m /nologo /v:minimal
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vstest = & $vswhere -latest -products * -find '**\vstest.console.exe' | Select-Object -First 1
+          $dll = "x64\Debug\CoreLibraryTests.dll"
+          Measure-Command { & $vstest $dll /ListFullyQualifiedTests "/ListTestsTargetPath:names.txt" | Out-Host } | Select-Object TotalSeconds
+          $names = @(Get-Content names.txt)
+          Write-Output "names: $($names.Count)"; $names | Select-Object -First 5 | ForEach-Object { "[$_]" }
+          Set-Content some.rsp "/Tests:$($names[0]),$($names[1]),$($names[2])"
+          Write-Output "--- rsp"
+          & $vstest $dll "@some.rsp" /Platform:x64 "/Logger:trx;LogFileName=a.trx" /ResultsDirectory:R1
+          Write-Output "exit $LASTEXITCODE"
+          Write-Output "--- arg"
+          & $vstest $dll "/Tests:$($names[0]),$($names[1])" /Platform:x64 "/Logger:trx;LogFileName=b.trx" /ResultsDirectory:R2
+          Write-Output "exit $LASTEXITCODE"
+          Get-ChildItem R1, R2 -Recurse | ForEach-Object FullName
+          Get-Content R2\b.trx -ErrorAction SilentlyContinue
+          exit 0
