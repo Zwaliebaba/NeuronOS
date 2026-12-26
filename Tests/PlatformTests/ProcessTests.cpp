@@ -558,6 +558,9 @@ public:
     constexpr std::uint64_t FOLDERS_MILLISECONDS_MAX = 900'000;
     constexpr std::uint64_t FILES_MILLISECONDS_MAX = 900'000;
     constexpr std::size_t SHOWN_MAX = 200;
+    constexpr ACCESS_MASK WRITING = FILE_WRITE_DATA | FILE_APPEND_DATA;
+    constexpr ACCESS_MASK CHANGING =
+      FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES | FILE_DELETE_CHILD | DELETE | WRITE_DAC | WRITE_OWNER;
     const std::filesystem::path open = InstallationFolder() / std::format(L"Open{}", GetCurrentProcessId());
     const std::filesystem::path ofOwner = InstallationFolder() / std::format(L"Owner{}", GetCurrentProcessId());
     MakeFolder(open, L"(A;;FA;;;WD)(A;;FA;;;AC)(A;;FA;;;S-1-15-2-2)");
@@ -593,8 +596,7 @@ public:
           ++count;
           const auto rights = RightsOn(reach, _path);
           unread += rights ? 0u : 1u;
-          if (!rights || (*rights & (FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES | FILE_DELETE_CHILD |
-                                     DELETE | WRITE_DAC | WRITE_OWNER)) == 0)
+          if (!rights || (*rights & CHANGING) == 0)
             return;
           if (_path.ends_with(open.filename().wstring()))
             onOpen = *rights;
@@ -637,9 +639,9 @@ public:
     Assert::IsTrue(RemoveDirectoryW(open.c_str()) != FALSE);
     Assert::IsTrue(RemoveDirectoryW(ofOwner.c_str()) != FALSE);
     Assert::IsFalse(isCutShort, L"every folder and file was looked at");
-    Assert::IsTrue((onOpen & FILE_WRITE_DATA) != 0, L"the folder that admits it is found");
-    Assert::AreEqual<ACCESS_MASK>(WRITE_DAC, onOwners & (WRITE_DAC | FILE_WRITE_DATA | FILE_APPEND_DATA),
-                                  L"what the account owns: the list may be changed, and nothing written before that");
+    Assert::AreEqual(WRITING, onOpen & WRITING, L"the folder that admits it is found");
+    Assert::IsTrue((onOwners & WRITE_DAC) != 0, L"what the account owns: the list may be changed");
+    Assert::AreEqual<ACCESS_MASK>(0, onOwners & WRITING, L"and nothing written before that");
   }
 
 private:

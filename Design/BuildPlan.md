@@ -67,7 +67,8 @@ The owner paused the work, and ended the pause the same day. How to take it up a
 4. **P47 is in** ([ADR-126](ADR/ADR-126-large-content-from-an-app.md),
    [ADR-127](ADR/ADR-127-an-edit-names-what-it-did-not-touch.md)). P62 is in too, with
    [ADR-147](ADR/ADR-147-a-second-fence-around-a-confined-process.md). Its registry walk passed on the owner's
-   two PCs. Their files are still to be looked at. P61 goes on in its branch.
+   two PCs. The files of the x64 one are still to be
+   looked at. P61 goes on in its branch.
 5. **After the owner's first run:** P26's second run, with suspend, lift, remove and unlock, which ends at M2. After M2
    come P61's merge, P38, P52 and P54. P60 follows P36, P50 and P61.
 
