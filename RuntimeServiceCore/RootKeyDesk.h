@@ -59,7 +59,7 @@ public:
 private:
   [[nodiscard]] std::uint64_t Begin(const Views::ShownKeyStep& _step) noexcept;
   /// Takes what the try with this number says. True when it is done.
-  [[nodiscard]] bool Take(std::uint64_t _try, const RootKeyProgress& _progress, bool _hasResult) noexcept;
+  [[nodiscard]] bool Take(std::uint64_t _attempt, const RootKeyProgress& _progress, bool _hasResult) noexcept;
 
   Host m_host;
   RootKeys* m_keys;

@@ -85,6 +85,11 @@ public:
   void Sign(const Crypto::Hash256& _rootKey, RuntimeServiceCore::SignedKind _kind, std::span<const std::uint8_t> _record,
             OnSigned _onProgress) noexcept override
   {
+    if (const auto end = std::exchange(endsLaterWith, std::nullopt))
+    {
+      m_pending = [end, _onProgress] { _onProgress({.stage = *end}, nullptr); };
+      return;
+    }
     if (const auto end = std::exchange(endsWith, std::nullopt))
     {
       _onProgress({.stage = *end}, nullptr);
@@ -115,8 +120,9 @@ public:
   }
 
   bool isWaiting = false;
-  bool isUnsure = false;                         // whether a new key is on another security key than the rest
-  std::optional<Views::RootKeyStage> endsWith{}; // the next signing, without a signature
+  bool isUnsure = false;                              // whether a new key is on another security key than the rest
+  std::optional<Views::RootKeyStage> endsWith{};      // the next signing, without a signature
+  std::optional<Views::RootKeyStage> endsLaterWith{}; // the same, once the key is touched
 
 private:
   void Begin(std::function<void()> _do)
@@ -1564,6 +1570,27 @@ public:
     desk.keys.Touch();
     const bool isHostedAnew = desk.pair.Simulation().RunUntil([&desk] { return desk.Sees(Side::Center, "Runs on Node"); }, 30 * SECOND);
     Assert::IsFalse(isHostedAnew, L"what the person stopped was hosted anew without a question");
+  }
+
+  /// What has to be prepared anew comes when the signer says so, and the person may be reading another question by then.
+  TEST_METHOD(ReviewAskingAnewTakesNoOtherQuestionAway)
+  {
+    Desk desk(41, Desk::WithNode{});
+    desk.Await(Side::Center, "Runs on Node");
+    desk.pair.Simulation().RunFor(5 * SECOND);
+    desk.Press(Side::Center, "Mark sensitive …");
+    desk.Agree(Side::Center, "Mark a task as sensitive?", "Mark it sensitive", "Mark not sensitive …");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.keys.endsLaterWith = Views::RootKeyStage::NotPrepared;
+    desk.Press(Side::Center, "Mark not sensitive …");
+    desk.Agree(Side::Center, "Mark a task as not sensitive?", "Mark it not sensitive", "Give it up");
+    desk.pair.Simulation().RunFor(3 * SECOND);
+    desk.Press(Side::Center, "Stop …");
+    desk.Await(Side::Center, "Stop a device from running an object?", ScreenLayer::Request);
+    desk.keys.Touch();
+    desk.pair.Simulation().RunFor(40 * SECOND);
+    Assert::IsTrue(desk.Sees(Side::Center, "Stop a device from running an object?", ScreenLayer::Request),
+                   L"a question that nobody answered went away, and another one is in its place");
   }
 
   TEST_METHOD(ARootKeyIsReplacedAndWhatStoppedWaitsOnEachThingUntilItIsApprovedAgain)

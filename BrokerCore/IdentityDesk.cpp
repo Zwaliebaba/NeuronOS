@@ -361,6 +361,12 @@ void IdentityDesk::Prepare(const Encoding::AskPrepare& _asked, OnAnswer&& _onAns
   }
   else if (const auto* replaced = std::get_if<Encoding::ReplaceRootKey>(&_asked.wish))
   {
+    // It would be a root key, and nothing it approves would count, nor would a storage node take its permit (ADR-079).
+    if (!identity.log.AreAlgorithmsAccepted(replaced->addedKey))
+    {
+      _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::AlgorithmsLockOut)));
+      return;
+    }
     PrepareWith(_asked.rootKey, Encoding::KeyEventBody{*replaced}, _onAnswer);
   }
   else if (const auto* stated = std::get_if<Encoding::SetAlgorithms>(&_asked.wish))
