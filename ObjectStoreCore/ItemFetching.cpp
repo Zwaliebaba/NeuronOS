@@ -77,6 +77,12 @@ bool ItemFetching::MayStillCome(const ItemKey& _key, std::span<const Crypto::Has
                              { return !wanted.triedFor.contains(_device) && !wanted.brokenWith.contains(_device); });
 }
 
+bool ItemFetching::HasComeToNothing(const ItemKey& _key) const noexcept
+{
+  const auto found = m_wanted.find(_key);
+  return found != m_wanted.end() && IsIdle(found->second) && found->second.bytes.empty();
+}
+
 void ItemFetching::KeepOnly(const std::set<ItemKey>& _behind) noexcept
 {
   std::erase_if(m_wanted, [&_behind](const auto& _entry)

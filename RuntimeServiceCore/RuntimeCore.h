@@ -632,7 +632,11 @@ private:
   void AskPiece(Serving& _serving, const Encoding::ManifestChunk& _named) noexcept;
   /// Asks for what the step needs. True when it needs nothing.
   [[nodiscard]] bool TakeStep(Serving& _serving, LargeContent::Step _step) noexcept;
-  void FailContent(Serving& _serving, PCode::Outcome _outcome) noexcept;
+  /// Detail 68 where the store's answer says that it gave the content up, which no waiting brings back from this device
+  /// (ADR-130), and nothing of whatever else a store may say.
+  [[nodiscard]] static std::uint32_t NotKeptDetailOf(std::span<const std::uint8_t> _record) noexcept;
+  /// The detail says more where the store said more: that the content is of a version this device gave up (ADR-130).
+  void FailContent(Serving& _serving, PCode::Outcome _outcome, std::uint32_t _detail = 0) noexcept;
   void FetchPieces(Serving& _serving) noexcept;
   void HandleContent(Serving& _serving, What _what, std::span<const std::uint8_t> _record) noexcept;
   void KeeperCall(Serving& _serving) noexcept;

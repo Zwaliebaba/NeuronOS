@@ -112,7 +112,19 @@ Sync has version 2 ([ADR-062](ADR-062-what-object-stores-say-to-each-other.md)),
   rounds with it. Beyond the bound, what was held back last for **another** object is forgotten and read from its chain
   again later.
 - **A read of content that was given up here** answers *not available offline* with the detail *not kept* (68), after
-  the others were asked as for any item that is not here.
+  the others were asked as for any item that is not here. **The runtime passes that detail on to the app** with its
+  refusal (`RuntimeCore::FailContent`), so an app can tell content that no waiting brings back from this device from
+  content that has not come yet. Nothing gives content up yet, so no app sees it.
+- **A home device goes on asking for the content of a version it took without.** Another device may have kept it.
+  At each look at what is kept (`ContentKeeping::LookForContent`), once the runtime has stated its tasks, the missing
+  chunks of such versions are wanted like any single item (`ItemFetching`): asked of every device that can be reached,
+  held against their names, and asked for once more after each round with a device. What this store gave up itself
+  is not asked for, and a cache device asks for nothing of the kind.
+  **256 chunks are asked for at once**, in the order of the versions' names. One that a device could not give makes
+  way for the next until a round has ended again, so content that nobody kept does not stand in the way of content
+  that somebody kept. Up to 65,536 such chunks are remembered; beyond that they stay wanted and the rest waits.
+- **Once every chunk of such a version is here, the store notes that its content is here** (kind 9), in a record of
+  its own. Until that is written the state is worked out from the chunks, so nothing depends on it.
 
 ### The broker says whether versions are admitted
 
@@ -214,11 +226,16 @@ On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer. MSVC runs
   versions without content in one step with the newest, and at every moment its value is whole; with no whole version
   the old value stays; the version a store names is no reason to take one; one more than the bound still arrives;
   three objects do not pass the bound together; a write that does not count for the order closes nothing; what was
-  held back and came whole from a third device is not noted; *given up* for an object that keeps everything is refused; a backup
+  held back and came whole from a third device is not noted; content that a third device kept is fetched and noted
+  as here, also after a start; content that nobody kept does not stand in the way of content that somebody kept; *given up* for an object that keeps everything is refused; a backup
   counts those versions as complete.
 - `Tests/BrokerCoreTests/HeirTests.cpp`: the heir starts beyond versions without content only where the broker admits
   the later version the store names. `SyncTrustTests.cpp`: the two places a store gives.
 - `Tests/BrokerCoreTests/VersionJudgingTests.cpp`: yes only once a device that signed none of the versions was heard
   from; another head or an unknown version; two heads; a write from outside the line; a version above a suspension's
-  cut; a contested identity; an heir that has written nothing and one that has; the view's number. The stand-in store gives two writes a page, so each of these reads several. **Not tested:** a
+  cut; a contested identity; an heir that has written nothing and one that has; the view's number; a view that moves while the writes are read. The stand-in store gives two writes a page, so each of these reads several. **Not tested:** a
   household of two, the switch named in the answer, and an object with more writes than are judged.
+- `Tests/RuntimeServiceCoreTests/ContentCallTests.cpp`: an app is told *not kept* where the store says so, and not
+  where a chunk is only missing. **Not tested:** asking for content where more than 65,536 chunks came to nothing, and
+  two devices of which only the second to answer kept a chunk while more is wanted than at once: the chunk then waits
+  for the next round.

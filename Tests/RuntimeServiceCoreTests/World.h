@@ -443,6 +443,7 @@ public:
   std::uint64_t commitsBeforeLaterEpoch = 0;      // it begins at this commit of a version, where it is not zero
   std::set<Crypto::Hash256> droppedChunks;        // a cache device's store let these go, and fetches one again when it is read
   std::map<Crypto::Hash256, std::uint64_t> reads; // how often each chunk was read
+  std::set<Crypto::Hash256> givenUpChunks;        // the store gave these up, as of an old version, and says so
   bool isReadKeyRefused = false;                  // the broker has no wrap of an epoch's key for this device, and nobody gives one
   std::uint64_t readKeyAskCount = 0;
   App tallyApp;
