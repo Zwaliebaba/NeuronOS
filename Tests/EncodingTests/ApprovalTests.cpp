@@ -1,8 +1,11 @@
 // Tests/EncodingTests/ApprovalTests.cpp: what a root key approves, what takes it back, and what is asked about a task.
 #include "pch.h"
+#include "Encoding/AgentDelegation.h"
 #include "Encoding/Approval.h"
 #include "Encoding/Effect.h"
+#include "Encoding/StoreRecord.h"
 #include "Encoding/TaskRequests.h"
+#include "Encoding/Token.h"
 #include "Tests/EncodingTests/SampleValues.h"
 #include "Tests/EncodingTests/Samples.h"
 
@@ -78,6 +81,26 @@ void RequireAnswer(std::string_view _hex, const Encoding::TaskAnswer& _answer)
   RequireSample(_hex, _answer, Encoding::WriteTaskAnswer, Encoding::ReadTaskAnswer);
 }
 
+[[nodiscard]] Encoding::AgentScope SampleScope()
+{
+  return {.runsOn = {Name(0x11), Name(0x92)},
+          .grants = {{.object = Name(0x91), .rights = Encoding::RIGHT_READ}, {.object = Name(0x94), .rights = Encoding::RIGHTS_ALL}},
+          .budget = {.costMicrocentsMax = 5'000'000, .callsMax = 100},
+          .untilNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS};
+}
+
+[[nodiscard]] Encoding::AgentDelegation SampleDelegation()
+{
+  return {.agent = Name(0x98),
+          .task = Name(0x93),
+          .scope = SampleScope(),
+          .signer = Signer(),
+          .position = Position(),
+          .issuedAtNanoseconds = START_NANOSECONDS,
+          .expiresAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS,
+          .after = {Name(0x95)}};
+}
+
 [[nodiscard]] Encoding::TasksKnown SampleTasks()
 {
   return {.tasks = {{.task = Name(0x93), .isSensitive = false, .isDecidedHere = true},
@@ -93,7 +116,12 @@ void RequireAnswer(std::string_view _hex, const Encoding::TaskAnswer& _answer)
                         .object = Name(0x94),
                         .host = Name(0x11),
                         .approval = {},
-                        .expiresAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS}}};
+                        .expiresAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS}},
+          .agents = {{.agent = Name(0x98),
+                      .task = Name(0x93),
+                      .standing = Encoding::AgentStanding::Paused,
+                      .expiresAtNanoseconds = START_NANOSECONDS + HOUR_NANOSECONDS,
+                      .scope = SampleScope()}}};
 }
 
 } // namespace
@@ -183,6 +211,8 @@ public:
     RequireRequest(SAMPLE_STOP_HOSTING, Encoding::StopHosting{.object = Name(0x91), .host = Name(0x92)});
     RequireRequest(SAMPLE_MARK_SENSITIVE, Encoding::MarkSensitive{.task = Name(0x93)});
     RequireRequest(SAMPLE_ASK_TASKS, Encoding::AskTasks{.tasks = {Name(0x93), Name(0x98)}});
+    RequireRequest(SAMPLE_DELEGATE_TO_AGENT, Encoding::DelegateToAgent{.agent = Name(0x98), .scope = SampleScope()});
+    RequireRequest(SAMPLE_STOP_AGENT, Encoding::StopAgent{.agent = Name(0x98)});
   }
 
   TEST_METHOD(AnswersAboutATask)
@@ -193,6 +223,48 @@ public:
     RequireAnswer(SAMPLE_HOSTING_STOPPED, Encoding::HostingStopped{.objects = {Name(0x91), Name(0x94)}});
     RequireAnswer(SAMPLE_TASK_MARKED_SENSITIVE, Encoding::TaskMarkedSensitive{});
     RequireAnswer(SAMPLE_TASKS_KNOWN, SampleTasks());
+    RequireAnswer(SAMPLE_AGENT_DELEGATED, Encoding::AgentDelegated{.delegation = Name(0x97)});
+    RequireAnswer(SAMPLE_AGENT_STOPPED, Encoding::AgentStopped{});
+  }
+
+  TEST_METHOD(ADelegationToAnAgent)
+  {
+    RequireSample(SAMPLE_AGENT_DELEGATION, SAMPLE_AGENT_DELEGATION_HASH, Crypto::HashKind::AgentDelegation, SampleDelegation(),
+                  Encoding::WriteAgentDelegation, Encoding::ReadAgentDelegation);
+    RequireSample(SAMPLE_AGENT_IS_STOPPED, SAMPLE_AGENT_IS_STOPPED_HASH, Crypto::HashKind::Withdrawal,
+                  SampleWithdrawal(Encoding::AgentIsStopped{Name(0x98)}), Encoding::WriteApprovalWithdrawal,
+                  Encoding::ReadApprovalWithdrawal);
+    Assert::AreEqual(Encoding::RIGHTS_ALL, Encoding::RightsOver(SampleScope(), Name(0x94)));
+    Assert::AreEqual(std::uint32_t{0}, Encoding::RightsOver(SampleScope(), Name(0x92)));
+
+    const auto refused = [](EncodingFault _fault, const auto& _change)
+    {
+      Encoding::AgentDelegation delegation = SampleDelegation();
+      _change(delegation);
+      RequireFault(_fault, Encoding::WriteAgentDelegation(delegation));
+    };
+    refused(EncodingFault::TimeOutOfRange, [](auto& _delegation) { --_delegation.scope.untilNanoseconds; }); // it outlives its scope
+    refused(EncodingFault::CountOutOfRange, [](auto& _delegation) { _delegation.scope.runsOn.clear(); });
+    refused(EncodingFault::CountOutOfRange, [](auto& _delegation) { _delegation.scope.grants.clear(); });
+    refused(EncodingFault::UnknownNumber, [](auto& _delegation) { _delegation.scope.grants[0].rights = 0; });
+    refused(EncodingFault::UnknownNumber, [](auto& _delegation) { _delegation.scope.grants[0].rights = Encoding::RIGHTS_ALL + 1; });
+    refused(EncodingFault::NotInOrder, [](auto& _delegation) { _delegation.scope.grants[1].object = Name(0x91); });
+
+    Encoding::AgentDelegation longest = SampleDelegation();
+    longest.scope.runsOn = Names(Encoding::AGENT_DEVICES_MAX);
+    longest.scope.grants.clear();
+    for (const Crypto::Hash256& object : Names(Encoding::AGENT_GRANTS_MAX))
+    {
+      longest.scope.grants.push_back({.object = object, .rights = Encoding::RIGHT_READ});
+    }
+    longest.position = Names(Encoding::LOG_POSITION_EVENTS_MAX);
+    longest.after = Names(Encoding::GIVEN_AFTER_MAX);
+    const auto written = Encoding::WriteAgentDelegation(longest);
+    Assert::IsTrue(written.has_value());
+    // And a store takes it, which holds every kind of credential to one length.
+    const Encoding::StoreCommit commit{
+      .entries = {Encoding::CredentialEntry{.kind = Encoding::CredentialKind::AgentDelegation, .credential = *written}}};
+    Assert::IsTrue(Encoding::WriteStoreRecord(commit).has_value());
   }
 
   TEST_METHOD(WhatIsKnownOfTasksIsInOrder)

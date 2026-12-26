@@ -13,6 +13,7 @@
 // anybody opens (BrokerCore/KeyLock.h; ADR-144). The broker says so on the console each time it starts.
 #pragma once
 
+#include "BrokerCore/AuditLog.h"
 #include "BrokerCore/Backup.h"
 #include "BrokerCore/RecoveryKey.h"
 #include "BrokerCore/Restoring.h"
@@ -100,6 +101,7 @@ private:
     IdentityView view;
     ServingParts parts;
     EpochKeys epochs;
+    AuditLog audit;
     RuntimeQuestions runtimeQuestions;
     VersionCommits versions;
     ObjectCreations newObjects;

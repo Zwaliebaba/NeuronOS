@@ -113,6 +113,12 @@ documents are inputs to an agent's decisions. An agent's authority comes only fr
 it was handed and the approvals you gave. A page that says "book the suite" changes nothing about
 what the agent may do.
 
+**You stop an agent for good.** Any of your home or cache devices can, also offline. Where
+the stop has arrived, nothing more is let through. A device that is cut off lets the agent act until
+its delegation runs out, a day at most. An agent runs on your home and cache devices only, and what it
+was given never changes: for anything else you make another agent
+([ADR-090](ADR/ADR-090-agents-and-what-stops-them.md), not yet reviewed).
+
 ### The effects journal
 
 **Sending data out and causing an effect are two things.** Data sent to untrusted compute leaves
@@ -146,15 +152,18 @@ Because the journal is in one place, in order:
 
 **NeuronCore writes the audit trail, not the agent.** The identity broker and the runtime see every
 capability an agent uses, and record each use in an append-only log that the agent cannot write to.
-The trail is complete for everything that passes those points, even when an agent is buggy, and
-costs nothing extra, because the broker sees those uses anyway.
+The trail is complete for everything that passes those points, even when an agent is buggy. What an agent
+read is the runtime's word, so a runtime that was taken over can leave that out. Uses are
+added up and written every ten minutes while an agent works, with a mark kept beforehand, so a power
+cut loses ten minutes at most and never the knowledge that it did ([ADR-091](ADR/ADR-091-the-audit-trail.md), not yet reviewed).
 
 - Each device's broker records what happened on that device in its own single-writer log, and the
   trail you read is all of those logs together, plus the effects journals.
 - **Gaps are shown, not hidden.** If a device's log never synced before the device was
   lost, the trail says that part is unavailable. An outside effect whose provider never confirmed it
   is shown as *not confirmed*.
-- **The audit trail is as sensitive as the task** it describes.
+- **The audit trail is as sensitive as the task** it describes. It holds no contents, but names what was used and
+  where things were sent, and it never leaves your home and cache devices.
 
 ### Approval
 

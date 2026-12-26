@@ -150,6 +150,7 @@
     <ClCompile Include="pch.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="AuditTrail.cpp" />
     <ClCompile Include="Entries.cpp" />
     <ClCompile Include="Machines.cpp" />
     <ClCompile Include="MergeDocument.cpp" />
@@ -159,6 +160,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="AuditTrail.h" />
     <ClInclude Include="Entries.h" />
     <ClInclude Include="Machines.h" />
     <ClInclude Include="MergeDocument.h" />

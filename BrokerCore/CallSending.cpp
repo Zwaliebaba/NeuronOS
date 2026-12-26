@@ -1,6 +1,8 @@
 // BrokerCore/CallSending.cpp
 #include "pch.h"
 #include "BrokerCore/CallSending.h"
+#include "BrokerCore/AuditLog.h"
+#include "BrokerCore/Outside.h"
 #include "BrokerCore/RegionLimits.h"
 #include "BrokerCore/Restoring.h"
 #include "Crypto/HashKind.h"
@@ -170,6 +172,17 @@ std::optional<std::expected<void, std::uint32_t>> CallSending::JudgeLabel(const 
     }
     label = caller->owningTask;
   }
+  if (_asked.caller.kind == Encoding::PrincipalKind::Agent)
+  {
+    // Its grant was found by the delegation the call names, so that says which task the agent is of.
+    const Encoding::AgentDelegation* delegation =
+      _asked.capability.delegation ? m_parts.identity.credentials.FindAgentDelegation(_asked.capability.delegation->token) : nullptr;
+    if (delegation == nullptr || (label && delegation->task != label))
+    {
+      return std::expected<void, std::uint32_t>(std::unexpected(DetailOf(Encoding::ServiceDetail::TaskMismatch)));
+    }
+    label = delegation->task;
+  }
   if (!label)
   {
     return std::expected<void, std::uint32_t>{}; // the device's own call, or an object's that is in no task
@@ -288,6 +301,13 @@ std::optional<std::expected<void, std::uint32_t>> CallSending::JudgeTaskCall(con
       return refuseFor(hosting.error());
     }
   }
+  else if (_asked.caller.kind == Encoding::PrincipalKind::Agent)
+  {
+    if (const auto works = identity.authority.CheckAgentOf(_asked.caller.name, task, self); !works)
+    {
+      return refuseFor(works.error());
+    }
+  }
   else if (_asked.caller != own)
   {
     return refuse(DetailOf(PCode::Detail::CapabilityInvalid));
@@ -303,49 +323,89 @@ std::optional<std::expected<void, std::uint32_t>> CallSending::JudgeTaskCall(con
 
 void CallSending::SendData(const std::shared_ptr<Sending>& _sending, std::span<const std::uint8_t> _permit) noexcept
 {
-  if (!_sending->data)
+  auto permit = Encoding::ReadExportPermit(_permit);
+  if (!permit)
   {
     End(*_sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::DecisionNeeded));
     return;
   }
-  const Encoding::EffectOrder& order = *_sending->data;
-  const auto permit = Encoding::ReadExportPermit(_permit);
-  const std::uint64_t now = m_parts.identity.clock.NowNanoseconds();
-  if (!permit || permit->decision != order.decision || permit->goodUntilNanoseconds <= now)
+  // Where an agent's data goes is in the trail before it leaves (ADR-091), and so the mark comes first.
+  BeginUse(m_parts, _sending->asked.caller,
+           [this, _sending, permit = std::move(*permit)](bool _isBegun)
+           {
+             if (_isBegun)
+             {
+               HandToOutside(_sending, permit);
+             }
+             else
+             {
+               End(*_sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::TrailNotKept));
+             }
+           });
+}
+
+std::optional<CallSending::Withheld> CallSending::WhyWithheld(const Sending& _sending, const Encoding::ExportPermit& _permit) noexcept
+{
+  const auto refused = [](std::uint32_t _detail) { return Withheld{.outcome = PCode::Outcome::Rejected, .detail = _detail}; };
+  if (!_sending.data || _permit.decision != _sending.data->decision ||
+      _permit.goodUntilNanoseconds <= m_parts.identity.clock.NowNanoseconds())
   {
-    End(*_sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::DecisionNeeded));
-    return;
+    return refused(DetailOf(Encoding::ServiceDetail::DecisionNeeded));
   }
-  Outside* outside = m_parts.outside;
+  const Encoding::EffectOrder& order = *_sending.data;
+  const Outside* outside = m_parts.outside;
   const auto region = outside != nullptr ? outside->RegionOf(order.destination, order.interfaceHash, order.kind) : std::nullopt;
   if (!region)
   {
-    End(*_sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::NoWayOut));
-    return;
+    return refused(DetailOf(Encoding::ServiceDetail::NoWayOut));
   }
-  if (!std::ranges::binary_search(permit->regions, *region))
+  if (!std::ranges::binary_search(_permit.regions, *region))
   {
-    End(*_sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::DecisionNeeded));
-    return;
+    return refused(DetailOf(Encoding::ServiceDetail::DecisionNeeded));
   }
   // The device that decides held the decision against the task's limit. This one may have heard of a later limit.
-  if (!Encoding::Allows(LimitOf(m_parts.identity, _sending->asked.capability.object), *region))
+  if (!Encoding::Allows(LimitOf(m_parts.identity, _sending.asked.capability.object), *region))
   {
-    End(*_sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::RegionNotAllowed));
-    return;
+    return refused(DetailOf(Encoding::ServiceDetail::RegionNotAllowed));
   }
   // A suspension may have come in while the other device was asked.
-  if (const auto judged = Judge(_sending->asked, true); !judged || !*judged)
+  if (const auto judged = Judge(_sending.asked, true); !judged || !*judged)
   {
-    End(*_sending, PCode::Outcome::Rejected, judged ? judged->error() : DetailOf(Refusal::CreationMissing));
-    return;
+    return refused(judged ? judged->error() : DetailOf(Refusal::CreationMissing));
   }
   // What no answer could meet is not sent, or the data would leave for nothing.
-  if (!CanBeMet(_sending->asked.evidence, order))
+  if (!CanBeMet(_sending.asked.evidence, order))
   {
-    End(*_sending, PCode::Outcome::NotTrusted, DetailOf(Encoding::ServiceDetail::EvidenceFails));
+    return Withheld{.outcome = PCode::Outcome::NotTrusted, .detail = DetailOf(Encoding::ServiceDetail::EvidenceFails)};
+  }
+  return std::nullopt;
+}
+
+void CallSending::HandToOutside(const std::shared_ptr<Sending>& _sending, const Encoding::ExportPermit& _permit) noexcept
+{
+  const std::optional<Withheld> withheld = WhyWithheld(*_sending, _permit);
+  Outside* outside = m_parts.outside;
+  // Noted before any way out of here, since a use that has begun keeps the log's mark open until it is.
+  const bool canSend = _sending->data.has_value() && outside != nullptr;
+  const std::uint32_t refusal = withheld ? withheld->detail : DetailOf(Encoding::ServiceDetail::NoWayOut);
+  NoteUse(m_parts, _sending->asked.caller,
+          {.agent = {},
+           .kind = Encoding::AuditUseKind::DataSent,
+           .object = _sending->data ? _sending->data->destination : Crypto::Hash256{},
+           .interfaceHash = {},
+           .operation = 0,
+           .detail = canSend && !withheld ? 0 : refusal});
+  if (withheld)
+  {
+    End(*_sending, withheld->outcome, withheld->detail);
     return;
   }
+  if (!canSend)
+  {
+    End(*_sending, PCode::Outcome::Rejected, refusal);
+    return;
+  }
+  const Encoding::EffectOrder& order = *_sending->data;
   // The one place where data leaves (BrokerCore/Outside.h).
   outside->Send({.destination = order.destination,
                  .intent = std::nullopt,
@@ -467,14 +527,44 @@ void CallSending::Serve(Ipc::IncomingCallId _call, Encoding::SendCall&& _sending
     End(*sending, PCode::Outcome::Rejected, DetailOf(PCode::Detail::BadValue));
     return;
   }
+  BeginUse(m_parts, sending->asked.caller,
+           [this, sending](bool _isBegun)
+           {
+             if (_isBegun)
+             {
+               CheckAndDispatch(sending);
+             }
+             else
+             {
+               End(*sending, PCode::Outcome::Rejected, DetailOf(Encoding::ServiceDetail::TrailNotKept));
+             }
+           });
+}
+
+void CallSending::CheckAndDispatch(const std::shared_ptr<Sending>& _sending) noexcept
+{
   m_parts.checks.Run(
-    [this, sending](bool _isLast)
+    [this, sending = _sending](bool _isLast)
     {
-      const auto judged = Judge(sending->asked, _isLast);
+      const auto named = NameDelegation(sending->asked);
+      if (!named && named.error() == Refusal::CreationMissing && !_isLast)
+      {
+        return CheckStep::NeedsCreations;
+      }
+      const auto judged = named ? Judge(sending->asked, _isLast)
+                                : std::optional(std::expected<void, std::uint32_t>(std::unexpected(DetailOf(named.error()))));
       if (!judged)
       {
         return CheckStep::NeedsCreations;
       }
+      const Encoding::SendCall& asked = sending->asked;
+      NoteUse(m_parts, asked.caller,
+              {.agent = {},
+               .kind = Encoding::AuditUseKind::CallSent,
+               .object = asked.capability.object,
+               .interfaceHash = asked.interfaceHash,
+               .operation = asked.operation,
+               .detail = *judged ? 0 : judged->error()});
       if (*judged)
       {
         TurnIntoQuestion(*sending);
@@ -486,6 +576,33 @@ void CallSending::Serve(Ipc::IncomingCallId _call, Encoding::SendCall&& _sending
       }
       return CheckStep::Done;
     });
+}
+
+std::expected<void, Refusal> CallSending::NameDelegation(Encoding::SendCall& _asked) const noexcept
+{
+  const LocalIdentity& identity = m_parts.identity;
+  if (_asked.caller.kind != Encoding::PrincipalKind::Agent || _asked.capability.delegation)
+  {
+    return {};
+  }
+  const Encoding::CreateObject* callee = m_parts.identity.creations.Find(_asked.capability.object);
+  if (callee == nullptr && !m_parts.identity.creations.IsAbsent(_asked.capability.object))
+  {
+    return std::unexpected(Refusal::CreationMissing);
+  }
+  if (callee != nullptr && IsTaskObject(*callee))
+  {
+    return {}; // the task's own operations take none
+  }
+  // A delegation is renewed while the agent runs, and the runtime isn't told which one counts now. Naming it gives the
+  // agent nothing: what it says is judged next, as if the runtime had named it.
+  const auto delegation = identity.authority.FindAgentDelegation(_asked.caller.name, identity.Self());
+  if (!delegation)
+  {
+    return std::unexpected(delegation.error());
+  }
+  _asked.capability.delegation = Encoding::Delegation{.token = *delegation, .hostingDecision = {}};
+  return {};
 }
 
 void CallSending::TurnIntoQuestion(Sending& _sending) noexcept

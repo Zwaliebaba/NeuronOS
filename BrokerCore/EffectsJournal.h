@@ -63,13 +63,6 @@ inline constexpr std::size_t JOURNAL_EFFECTS_ASKED_MAX = 48;
 inline constexpr std::size_t JOURNAL_TASKS_MAX = 256;
 inline constexpr std::size_t JOURNAL_TAKEN_MAX = std::size_t{1} << 16u;
 
-/// Whether an object is the object of a task: of that type, in no task itself and bound to no app. Its calls are served
-/// by the effects journal of the device that decides it, and by no runtime.
-[[nodiscard]] constexpr bool IsTaskObject(const Encoding::CreateObject& _creation) noexcept
-{
-  return _creation.objectType == Encoding::TASK_OBJECT_TYPE && !_creation.owningTask.has_value() && !_creation.binding.has_value();
-}
-
 /// Whether an export decision lets the fields of an order leave for its destination now. It says nothing of the region.
 [[nodiscard]] bool IsOrderCovered(const Encoding::ExportDecision& _decision, const Crypto::Hash256& _task,
                                   const Encoding::EffectOrder& _order, std::uint64_t _nowNanoseconds) noexcept;
@@ -102,6 +95,7 @@ private:
     std::uint64_t deadlineNanoseconds = 0;
     OnAnswer onAnswer;
     bool isHeir = false;
+    std::optional<Encoding::Principal> agent; // that asked, once the trail has a use of it under way
 
     // Of an effect and of a question whether data may leave:
     Encoding::EffectOrder order;
@@ -142,6 +136,12 @@ private:
   [[nodiscard]] std::optional<Judged> JudgeOrderCaller(const Asked& _asked, bool _isLast) noexcept;
 
   void Pump() noexcept;
+  /// Has the audit log begin the use where an agent asks from a device on which it works, and then checks. False where it
+  /// is no agent's use, or one that has begun.
+  [[nodiscard]] bool BeginAsAgent(const AskedPtr& _asked) noexcept;
+  void Check(const AskedPtr& _asked) noexcept;
+  /// What is kept of the effect now, for the audit trail.
+  void NoteEntry(const Asked& _asked) noexcept;
   void Begin(const AskedPtr& _asked) noexcept;
   void Finish(const AskedPtr& _asked, Encoding::AnswerRecord&& _answer) noexcept;
   void Refuse(const AskedPtr& _asked, PCode::Outcome _outcome, std::uint32_t _detail) noexcept;

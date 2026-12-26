@@ -5,6 +5,7 @@
 #pragma once
 
 #include "Encoding/EncodingFault.h"
+#include "Encoding/ServiceAnswer.h"
 #include "Ipc/Frame.h"
 #include "PCode/Outcome.h"
 
@@ -74,6 +75,12 @@ inline void AppendU64(std::vector<std::uint8_t>& _bytes, std::uint64_t _value) n
 [[nodiscard]] inline std::uint32_t DetailNumber(PCode::Detail _detail) noexcept
 {
   return static_cast<std::uint32_t>(_detail);
+}
+
+/// A detail an app may see: NeuronCore's own and an interface's, and none of those the services keep to themselves.
+[[nodiscard]] inline std::uint32_t DetailForApp(std::uint32_t _detail) noexcept
+{
+  return _detail >= Encoding::SERVICE_DETAIL_FIRST && _detail < PCode::DETAIL_FIRST_OF_AN_INTERFACE ? 0 : _detail;
 }
 
 /// The results of an answer if it has those of this kind, whatever its outcome. By value: most answers are read where

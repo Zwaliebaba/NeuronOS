@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "BrokerCore/VersionCommits.h"
 
+#include "BrokerCore/AuditLog.h"
 #include "BrokerCore/EpochKeys.h"
 #include "Crypto/HashKind.h"
 #include "Encoding/Manifest.h"
@@ -50,7 +51,8 @@ std::optional<std::expected<void, std::uint32_t>> VersionCommits::Judge(const En
   {
     return _isLast ? std::optional(refuse(DetailOf(Encoding::ServiceDetail::NotHere))) : std::nullopt;
   }
-  if (object->objectType != _version.objectType)
+  // The audit log is the broker's own, so that no program of this device can say something else in it (ADR-091).
+  if (object->objectType != _version.objectType || object->objectType == Encoding::AUDIT_LOG_OBJECT_TYPE)
   {
     return refuse(DetailOf(PCode::Detail::BadValue));
   }
@@ -59,17 +61,17 @@ std::optional<std::expected<void, std::uint32_t>> VersionCommits::Judge(const En
     return refuse(DetailOf(Encoding::ServiceDetail::NotDecidedHere));
   }
 
-  // Whoever writes needs the right to: an active object by the token it holds, and this device by its own authority,
-  // which on a node covers what is hosted there and nothing else.
+  // Whoever writes needs the right to: an active object by the token it holds, an agent by its delegation, and this
+  // device by its own authority, which on a node covers what is hosted there and nothing else.
   Encoding::Principal writer{.kind = Encoding::PrincipalKind::Device, .name = self};
   if (_version.delegation)
   {
-    const Encoding::Token* token = identity.credentials.FindToken(_version.delegation->token);
-    if (token == nullptr)
+    const auto holder = identity.authority.HolderOf(*_version.delegation);
+    if (!holder)
     {
       return refuse(DetailOf(PCode::Detail::CapabilityInvalid));
     }
-    writer = token->holder;
+    writer = *holder;
   }
   const auto granted = identity.authority.FindGrant(writer, self, {.object = _version.object, .delegation = _version.delegation});
   if (!granted)
@@ -145,13 +147,51 @@ void VersionCommits::Serve(Ipc::IncomingCallId _call, Encoding::CommitVersion&& 
 {
   auto version = std::make_shared<Version>(
     Version{.call = _call, .asked = std::move(_version), .deadlineNanoseconds = _deadlineNanoseconds, .change = {}, .inheritedHead = {}});
+  Begin(version);
+}
+
+void VersionCommits::Begin(const std::shared_ptr<Version>& _version) noexcept
+{
+  const Encoding::Principal writer = m_parts.identity.authority.CallerOf(_version->asked.delegation, m_parts.identity.Self());
+  BeginUse(m_parts, writer,
+           [this, version = _version, writer](bool _isBegun)
+           {
+             if (_isBegun)
+             {
+               CheckAndCommit(version, writer);
+             }
+             else
+             {
+               Reject(*version, DetailOf(Encoding::ServiceDetail::TrailNotKept));
+             }
+           });
+}
+
+void VersionCommits::CheckAndCommit(const std::shared_ptr<Version>& _version, const Encoding::Principal& _writer) noexcept
+{
   m_parts.checks.Run(
-    [this, version](bool _isLast)
+    [this, version = _version, _writer, isNoted = false](bool _isLast) mutable
     {
+      if (_writer.kind != Encoding::PrincipalKind::Agent &&
+          m_parts.identity.authority.CallerOf(version->asked.delegation, m_parts.identity.Self()).kind == Encoding::PrincipalKind::Agent)
+      {
+        Begin(version); // the delegation came in since, and an agent's use is begun as one
+        return CheckStep::Done;
+      }
       const auto judged = Judge(version->asked, _isLast);
       if (!judged)
       {
         return CheckStep::NeedsCreations;
+      }
+      if (!std::exchange(isNoted, true)) // the order of its writes may take more than one round
+      {
+        NoteUse(m_parts, _writer,
+                {.agent = {},
+                 .kind = Encoding::AuditUseKind::Write,
+                 .object = version->asked.object,
+                 .interfaceHash = {},
+                 .operation = 0,
+                 .detail = *judged ? 0 : judged->error()});
       }
       if (!*judged)
       {

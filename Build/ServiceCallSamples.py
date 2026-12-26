@@ -122,8 +122,9 @@ def runtime_and_broker():
       "OwnerAsks": request(10, sized(b"\x36\x37")),
       "CreateNote": request(11, u8(1) + u32(6) + optional(name(0x73)) + NO + KEPT),
       "CreateTask": request(11, u8(2) + name(0x11) + u32(3) + NO + NO + listed([])),
-      "SeatTaken": request(12, u8(1)),
-      "SeatLeft": request(12, u8(2)),
+      "ReadAsAgent": request(12, name(0x98) + name(0x91)),
+      "SeatTaken": request(13, u8(1)),
+      "SeatLeft": request(13, u8(2)),
     },
     ("RuntimeToBroker", True): {
       "HostsFound": done(1, listed(HOSTS) + u8(3) + NO + listed([])),
@@ -140,7 +141,8 @@ def runtime_and_broker():
       "KeepingKeyFound": done(9, bytes([0xE6]) * 32 + u64(START)),
       "OwnerAnswered": done(10, sized(b"\x38")),
       "ObjectCreated": done(11, optional(link(8, 0x48)) + NOT_REFUSED),
-      "SeatTold": done(12, YES),
+      "ReadAllowed": done(12),
+      "SeatTold": done(13, YES),
       "NoWrapForThisDevice": refused(REJECTED, NO_WRAP),
     },
     ("BrokerToRuntime", False): {
@@ -308,6 +310,7 @@ def broker_and_store():
       "ReadForBackup": request(17, sized(b"\x64\x65")),
       "ListEpochsWithoutGrant": request(18, name(0xC0) + name(0x11) + name(0xA1)),
       "ListEpochsWithoutGrantFromTheFirst": request(18, name(0xC0) + name(0x11) + bytes(32)),
+      "KeepLogChunk": request(19, sized(b"\x36")),
     },
     ("BrokerToStore", True): {
       "EntriesCommitted": done(1, NOT_REFUSED),
@@ -333,6 +336,7 @@ def broker_and_store():
       "NodeServed": done(16, sized(b"\x63")),
       "BackupRead": done(17, sized(b"\x66")),
       "EpochsWithoutGrantListed": done(18, listed([name(0x68) + name(0xA2), name(0x69) + name(0xA4)]) + name(0xA7) + NO),
+      "LogChunkKept": done(19),
     },
     ("StoreToBroker", False): {
       "TakeKeyEvents": request(1, listed([SIGNED])),

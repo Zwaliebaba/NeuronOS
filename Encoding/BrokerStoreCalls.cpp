@@ -1,6 +1,7 @@
 // Encoding/BrokerStoreCalls.cpp
 #include "pch.h"
 #include "Encoding/BrokerStoreCalls.h"
+#include "Encoding/Chunk.h"
 #include "Encoding/Credentials.h"
 #include "Encoding/EpochRecord.h"
 #include "Encoding/ServiceLayouts.h"
@@ -139,6 +140,11 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<KeepKeyGrant>& _keep) noexcept
 {
   DescribeRecordBytes(_archive, _keep.grant, KEY_GRANT_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<KeepLogChunk>& _keep) noexcept
+{
+  DescribeRecordBytes(_archive, _keep.chunk, CHUNK_BYTES_MAX);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ListEpochs>& _list) noexcept

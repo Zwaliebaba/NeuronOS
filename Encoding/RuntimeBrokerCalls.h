@@ -170,6 +170,17 @@ struct CommitCreation
   bool operator==(const CommitCreation&) const = default;
 };
 
+/// Asked before each read of an object that a program makes as an agent (ADR-091): whether the agent may read it now, on
+/// this device. The broker has counted the read before it says yes, and the runtime gives nothing out before that. So a
+/// read shows in the audit trail, and an agent that was stopped reads nothing more here.
+struct ReadAsAgent
+{
+  Crypto::Hash256 agent{};
+  Crypto::Hash256 object{};
+
+  bool operator==(const ReadAsAgent&) const = default;
+};
+
 /// What the runtime knows of the seat at a device that a person unlocked (ADR-144, "Two layers").
 enum class SeatState : std::uint8_t
 {
@@ -188,7 +199,7 @@ struct TellSeat
 };
 
 using RuntimeToBroker = std::variant<FindHosts, FindCapabilities, CheckCapability, SendCall, CommitVersion, JudgeChanges, AwaitDevice,
-                                     FindEpoch, FindKeepingKey, OwnerAsks, CommitCreation, TellSeat>;
+                                     FindEpoch, FindKeepingKey, OwnerAsks, CommitCreation, ReadAsAgent, TellSeat>;
 
 /// Whether the task an object belongs to is sensitive, as far as the broker can tell now.
 enum class TaskSensitivity : std::uint8_t
@@ -290,6 +301,11 @@ struct OwnerAnswered
   bool operator==(const OwnerAnswered&) const = default;
 };
 
+struct ReadAllowed
+{
+  bool operator==(const ReadAllowed&) const = default;
+};
+
 struct ObjectCreated
 {
   std::optional<ItemLink> change; // its place on this device's chain, and the object's name; none when it was refused
@@ -310,7 +326,7 @@ struct SeatTold
 
 using RuntimeToBrokerAnswer =
   ServiceAnswer<std::variant<HostsFound, CapabilitiesFound, CapabilityChecked, CallAnswered, VersionCommitted, ChangesJudged, DeviceReached,
-                             EpochFound, KeepingKeyFound, OwnerAnswered, ObjectCreated, SeatTold>>;
+                             EpochFound, KeepingKeyFound, OwnerAnswered, ObjectCreated, ReadAllowed, SeatTold>>;
 
 // ── The broker asks the runtime ──
 

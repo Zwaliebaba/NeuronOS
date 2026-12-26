@@ -107,6 +107,7 @@ public:
     RequireRequest(SAMPLE_READ_HELD_THROUGH, Encoding::ReadHeldThrough{.device = Name(0x14), .upTo = 9});
     RequireRequest(SAMPLE_STATE_ORDER_HEAD, Encoding::StateOrderHead{.object = Name(0x68), .head = Name(0x69)});
     RequireRequest(SAMPLE_SERVE_NODE, Encoding::ServeNode{.call = {0x61, 0x62}});
+    RequireRequest(SAMPLE_KEEP_LOG_CHUNK, Encoding::KeepLogChunk{.chunk = {0x36}});
     RequireRequest(SAMPLE_READ_FOR_BACKUP, Encoding::ReadForBackup{.question = {0x64, 0x65}});
     RequireRequest(SAMPLE_LIST_EPOCHS_WITHOUT_GRANT,
                    Encoding::ListEpochsWithoutGrant{.keyGroup = Name(0xC0), .signedBy = Name(0x11), .after = Name(0xA1)});
@@ -147,6 +148,7 @@ public:
     RequireAnswer(SAMPLE_ORDER_HEAD_STATED, Done<Answer>(Encoding::OrderHeadStated{}));
     RequireAnswer(SAMPLE_HEIRS_STATED, Done<Answer>(Encoding::HeirsStated{}));
     RequireAnswer(SAMPLE_NODE_SERVED, Done<Answer>(Encoding::NodeServed{.answer = {0x63}}));
+    RequireAnswer(SAMPLE_LOG_CHUNK_KEPT, Done<Answer>(Encoding::LogChunkKept{}));
     RequireAnswer(SAMPLE_BACKUP_READ, Done<Answer>(Encoding::BackupRead{.answer = {0x66}}));
     RequireAnswer(SAMPLE_EPOCHS_WITHOUT_GRANT_LISTED,
                   Done<Answer>(Encoding::EpochsWithoutGrantListed{
