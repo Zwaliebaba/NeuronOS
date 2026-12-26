@@ -31,6 +31,7 @@
     <ClCompile Include="KeyEventShelf.cpp" />
     <ClCompile Include="KnownMachines.cpp" />
     <ClCompile Include="LauncherRecords.cpp" />
+    <ClCompile Include="RootKeyDesk.cpp" />
     <ClCompile Include="SecurityKeyRecords.cpp" />
     <ClCompile Include="Manifest.cpp" />
     <ClCompile Include="NodeCalls.cpp" />
@@ -103,6 +104,7 @@
     <ClInclude Include="KeyEventShelf.h" />
     <ClInclude Include="KnownMachines.h" />
     <ClInclude Include="LauncherRecords.h" />
+    <ClInclude Include="RootKeyDesk.h" />
     <ClInclude Include="SecurityKeyRecords.h" />
     <ClInclude Include="Layout.h" />
     <ClInclude Include="Manifest.h" />

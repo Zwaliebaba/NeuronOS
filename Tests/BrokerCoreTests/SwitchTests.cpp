@@ -1508,6 +1508,19 @@ public:
                  DetailOf(Detail::CapabilityInvalid));
   }
 
+  /// The other order than ADR-079 has: the list stands already, and the root key that comes is of none of its algorithms.
+  /// It would count as a root key, and nothing it approves would, nor would a storage node take its permit.
+  TEST_METHOD(ReviewARootKeyThatTheListLeavesOutTakesNoPlace)
+  {
+    Seat seat(CENTER);
+    seat.Start();
+    const Encoding::KeyGroup hashBased{
+      .keys = {{.algorithm = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::SlhDsaSha2Small128), .bytes = Bytes(32, 7)}}};
+    seat.Refuses(Encoding::AskPrepare{.rootKey = seat.house.rootKeys[1].Name(),
+                                      .wish = Encoding::ReplaceRootKey{.removedKey = seat.house.rootKeys[0].Name(), .addedKey = hashBased}},
+                 DetailOf(ServiceDetail::AlgorithmsLockOut));
+  }
+
   TEST_METHOD(ADeviceThatKnowsOnlyAWithdrawnAlgorithmSaysSoAndSignsNothingThatCounts)
   {
     // A list made elsewhere, by a device that has another algorithm, reaches a device that has only the old one.

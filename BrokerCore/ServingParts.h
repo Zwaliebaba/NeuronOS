@@ -11,6 +11,7 @@
 #include "BrokerCore/LocalIdentity.h"
 #include "BrokerCore/Neighbor.h"
 #include "BrokerCore/PeerSessions.h"
+#include "BrokerCore/PreparedRecords.h"
 #include "Crypto/Hash256.h"
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Credentials.h"
@@ -35,6 +36,7 @@ class Outside;
 /// R8: a public aggregate, so plain fields. The broker owns all of it, and it outlives every part that serves calls.
 class RecoveryKey;
 class Restoring;
+class SecurityKeyDesk;
 
 struct ServingParts
 {
@@ -52,6 +54,8 @@ struct ServingParts
   EpochKeys* epochs = nullptr;                              // set once it is made, which takes the parts
   AuditLog* audit = nullptr;                                // set once it is made: what agents use here is noted in it
   Outside* outside = nullptr;                               // the way to machines that are not yours (BrokerCore/Outside.h)
+  SecurityKeyDesk* securityKeys = nullptr;                  // set once it is made: the root keys that are security keys
+  PreparedRecords prepared{};                               // what a root key may be asked to sign
   KeyLog::SpentEvents droppingKeyEvents{};                  // what the commit under way has the store drop
   std::vector<Encoding::SignedRecord> returningKeyEvents{}; // or hold again, from the shelf (ADR-148)
   std::vector<KeyLog::Shelf> keepingShelves{};              // or keep of the shelf

@@ -52,7 +52,9 @@ enum class OwnerDesk : std::uint8_t
   Pairing = 4,   // pairing a device by a code: Encoding/PairingRequest.h
   Backup = 5,    // storage nodes, the backup and coming back from it: Encoding/BackupDesk.h
   Reserved6 = 6, // given out in the build plan and not built yet
-  Outside = 7    // machines that are not yours, and a task's limit to regions: Encoding/OutsideDesk.h
+  Outside = 7,   // machines that are not yours, and a task's limit to regions: Encoding/OutsideDesk.h
+  Reserved8 = 8, // given out as well and not built yet
+  RootKeys = 9   // root keys on security keys: Encoding/RootKeyDesk.h
 };
 
 struct OwnerRequest

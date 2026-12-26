@@ -103,9 +103,9 @@ std::uint64_t RootKeyDesk::Begin(const Views::ShownKeyStep& _step) noexcept
   return ++m_try;
 }
 
-bool RootKeyDesk::Take(std::uint64_t _try, const RootKeyProgress& _progress, bool _hasResult) noexcept
+bool RootKeyDesk::Take(std::uint64_t _attempt, const RootKeyProgress& _progress, bool _hasResult) noexcept
 {
-  if (_try != m_try || !m_shown)
+  if (_attempt != m_try || !m_shown)
   {
     return false;
   }

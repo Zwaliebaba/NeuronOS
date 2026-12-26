@@ -2210,6 +2210,13 @@ void WorkspaceHost::GiveName(const std::string& _name, const std::optional<Crypt
 
 void WorkspaceHost::Ask(Views::QuestionText _text, Then _onApproved) noexcept
 {
+  if (m_question)
+  {
+    // What a security key took its time for comes when it comes, and the person may be reading another question by then.
+    m_view.Say("Something else was asked meanwhile. Nothing was done with the rest: ask for it again.", true);
+    m_isDirty = true;
+    return;
+  }
   std::string note;
   if (_text.isSigned && m_keys.IsStandIn())
   {
