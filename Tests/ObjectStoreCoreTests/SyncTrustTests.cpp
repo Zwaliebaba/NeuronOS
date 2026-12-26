@@ -463,6 +463,60 @@ public:
     Assert::IsTrue(world.MissingAt(0, object, 1) == std::uint64_t{0});
   }
 
+  // While a store waits for a record it asked another device for, the same record can come another way: a device hands
+  // the event to the broker, or a round with a third device brings it. What the first device then answers is of a
+  // record that is held, and what is held keeps the signature it was checked with.
+  TEST_METHOD(ReviewASignatureThatComesLateDoesNotReplaceTheOneThatIsHeld)
+  {
+    SyncWorld world(
+      63, 2, {.delayFirstNanoseconds = SECOND, .delayLastNanoseconds = SECOND, .patienceNanoseconds = 20 * SECOND, .silentPerMillion = 0});
+    world.Cut(0, 1);
+    world.StartAll();
+    const Bytes event = KeyEventAfter({KeyEventName(world.InceptionEvent())}, 7);
+    const Hash256 name = KeyEventName(event);
+    const Encoding::BrokerToStore commit{
+      Encoding::CommitEntries{{Encoding::CommitKeyEvent{event}, Encoding::CommitSignatures{SignaturesOver(name)}}}};
+    SyncWorld::Require(1, world.Ask(1, commit));
+    world.NodeAt(0).rewriteAnswer = Rewriting<Sync::RecordsFetched>(
+      [name](Sync::RecordsFetched& _fetched)
+      {
+        for (Sync::FetchedRecord& record : _fetched.records)
+        {
+          record.signatures = record.signatures == SignaturesOver(name) ? ForgedSignaturesOver(name) : record.signatures;
+        }
+      });
+    world.Cut(0, 1, false);
+    const auto isOnItsWay = [&world, &event]
+    {
+      return std::ranges::any_of(
+        world.Letters(),
+        [&event](const Letter& _letter)
+        {
+          const auto* carried = _letter.to == 0 && _letter.isAnswer && _letter.answer.results
+                                  ? std::get_if<Encoding::SyncCarried>(&*_letter.answer.results)
+                                  : nullptr;
+          const auto answer = carried ? Sync::ReadSyncAnswer(carried->message) : std::unexpected(Encoding::EncodingFault::Truncated);
+          const auto* fetched = answer ? std::get_if<Sync::RecordsFetched>(&*answer) : nullptr;
+          return fetched != nullptr &&
+                 std::ranges::any_of(fetched->records, [&event](const Sync::FetchedRecord& _record) { return _record.record == event; });
+        });
+    };
+    for (int step = 0; step != 6000 && !isOnItsWay(); ++step)
+    {
+      world.RunFor(50 * MILLISECOND);
+    }
+    Assert::IsTrue(isOnItsWay(), L"the event was never fetched");
+    // The broker of the first machine was handed the event meanwhile, checked it, and has the store keep it.
+    world.NodeAt(0).knownKeyEvents.insert(name);
+    SyncWorld::Require(0, world.Ask(0, commit));
+    Assert::IsTrue(isOnItsWay(), L"the answer came before the event was kept");
+    Assert::IsTrue(*world.Index(0)->FindSignatures(name) == SignaturesOver(name));
+    world.RunFor(5 * SECOND);
+    const auto index = world.Index(0);
+    const auto* held = index->FindSignatures(name);
+    Assert::IsTrue(held != nullptr && *held == SignaturesOver(name), L"a forged signature took the place of the one that was checked");
+  }
+
   TEST_METHOD(ALaterStatementReplacesTheOneBeforeIt)
   {
     // A device whose store was set back to an older state says less than it said before, and is taken at its word.

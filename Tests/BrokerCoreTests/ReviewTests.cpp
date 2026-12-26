@@ -9,6 +9,7 @@
 #include "BrokerCore/Pairing.h"
 #include "BrokerCore/TrustedClock.h"
 #include "Encoding/OwnerRequest.h"
+#include "Encoding/PeerMessages.h"
 #include "Encoding/WorkingKeyCertificate.h"
 #include "Tests/BrokerCoreTests/Books.h"
 #include "Tests/BrokerCoreTests/Household.h"
@@ -653,6 +654,117 @@ public:
     again.Store() = seat.Store();
     Assert::IsTrue(again.Starts());
     Assert::IsTrue(again.Known(EDGE).isSuspended, L"nobody lifted the suspension");
+  }
+
+  // What is held is taken again only under signatures that hold for it, since whoever asks may keep it as it is shown.
+  TEST_METHOD(ReviewAnEventThatIsHeldIsTakenAgainOnlyAsItIsSigned)
+  {
+    Household house;
+    const Encoding::SignedRecord first = house.RootEvent(
+      Encoding::RemoveDevice{.device = house.devices[CENTER].name, .cut = house.chains[CENTER].end, .heir = {}, .keeps = {}});
+    const Encoding::SignedRecord suspension = house.Suspension(LAPTOP, EDGE, house.chains[EDGE].end);
+    Books center(house, CENTER);
+    KeyLog& log = center.identity->log;
+    const auto verdictOn = [&log](const Encoding::SignedRecord& _event) { return log.TakeEvents({&_event, 1}).front(); };
+    AreEqual(RecordVerdict::Taken, verdictOn(suspension));
+    AreEqual(RecordVerdict::Taken, verdictOn(first));
+    AreEqual(RecordVerdict::Taken, verdictOn(first));
+    AreEqual(RecordVerdict::Taken, verdictOn(suspension));
+    AreEqual(RecordVerdict::Taken, verdictOn(house.events.front()));
+
+    // The signature of another event, said to be about this one.
+    house.Show(first);
+    const Encoding::SignedRecord other = house.RootEvent(
+      Encoding::NameHeir{.removedDevice = house.devices[CENTER].name, .heir = {.device = house.devices[LAPTOP].name, .start = {}}});
+    auto moved = *Encoding::ReadSignatureRecord(other.signatures);
+    moved.subject = NameOfEvent(first);
+    Assert::IsTrue(verdictOn({.record = first.record, .signatures = *Encoding::WriteSignatureRecord(moved)}) != RecordVerdict::Taken,
+                   L"an event was taken under a signature that does not hold");
+    // One that holds, by a root key that the event is not held under.
+    Assert::IsTrue(verdictOn({.record = first.record, .signatures = house.rootKeys[1].Sign(NameOfEvent(first))}) != RecordVerdict::Taken,
+                   L"an event was taken under another root key than it is held under");
+    Assert::IsTrue(verdictOn({.record = first.record, .signatures = {}}) != RecordVerdict::Taken, L"an event was taken unsigned");
+    Assert::IsTrue(verdictOn({.record = house.events.front().record, .signatures = first.signatures}) != RecordVerdict::Taken,
+                   L"the inception was taken under the signature of another event");
+    // A suspension: the right link, signed by a device that is not its signer.
+    const auto link = Encoding::ReadSignatureRecord(suspension.signatures)->subject;
+    Assert::IsTrue(verdictOn({.record = suspension.record, .signatures = house.devices[EDGE].workingKey.Sign(link)}) !=
+                     RecordVerdict::Taken,
+                   L"a suspension was taken under another device's signature");
+    Assert::IsTrue(verdictOn({.record = suspension.record, .signatures = first.signatures}) != RecordVerdict::Taken,
+                   L"a suspension was taken under the signature of another event");
+    AreEqual(RecordVerdict::Taken, verdictOn(first));
+  }
+
+  // The same of a whole broker: it is handed an event by another device, and then shown it by its store under a signature
+  // that does not hold. A store keeps what is called taken as it is shown, and the broker reads that at its next start.
+  TEST_METHOD(ReviewABrokerStartsAgainAfterAHeldEventIsShownUnderAnotherSignature)
+  {
+    Household house;
+    Machine machine(house, {EDGE}, true);
+    StoreStandIn& edge = machine.At(0).store;
+    machine.Start();
+    Assert::IsTrue(machine.RunUntil([&machine] { return machine.HasSaid("is ready"); }));
+    const Encoding::SignedRecord first = house.RootEvent(
+      Encoding::RemoveDevice{.device = house.devices[CENTER].name, .cut = house.chains[CENTER].end, .heir = {}, .keeps = {}});
+    house.Show(first);
+    const Encoding::SignedRecord other = house.RootEvent(
+      Encoding::NameHeir{.removedDevice = house.devices[CENTER].name, .heir = {.device = house.devices[LAPTOP].name, .start = {}}});
+    const auto told = machine.AskAsStranger(0, *Encoding::WritePeerRequest(Encoding::PeerKeyEvents{{first}}));
+    Assert::IsTrue(told.outcome == Session::RequestOutcome::Answered, L"the device took nothing");
+    const auto held = std::ranges::find(edge.events, first);
+    Assert::IsTrue(held != edge.events.end(), L"the store was not handed the event before the answer");
+
+    auto moved = *Encoding::ReadSignatureRecord(other.signatures);
+    moved.subject = NameOfEvent(first);
+    const Encoding::SignedRecord late{.record = first.record, .signatures = *Encoding::WriteSignatureRecord(moved)};
+    const RecordVerdict verdict = ResultOf<Encoding::KeyEventsTaken>(machine.AskAsStore(0, Encoding::TakeKeyEvents{{late}})).verdicts.at(0);
+    if (verdict == RecordVerdict::Taken)
+    {
+      held->signatures = late.signatures;
+    }
+    machine.CutPower();
+    machine.Start();
+    static_cast<void>(machine.RunUntil([] { return false; }, 10 * SECOND));
+    Assert::IsFalse(machine.At(0).exitStatus.has_value(), L"the broker did not start again");
+    Assert::IsTrue(verdict != RecordVerdict::Taken, L"an event was called taken under a signature that does not hold");
+  }
+
+  // The same of what the credentials' book holds.
+  TEST_METHOD(ReviewACredentialThatIsHeldIsTakenAgainOnlyAsItIsSigned)
+  {
+    Household house;
+    Books edge(house, EDGE);
+    const auto verdictOn = [&edge](const Credential& _item)
+    { return edge.identity->credentials.Take(Household::Together({_item})).verdicts.at(0); };
+    const auto resigned = [](Credential _item, Bytes _signatures)
+    {
+      _item.signatures = std::move(_signatures);
+      return _item;
+    };
+    const Credential& certificate = house.devices[CENTER].certificate;
+    const Hash256 certificateName = Encoding::NameOf(certificate);
+    Assert::IsTrue(edge.identity->log.FindCertificate(certificateName) != nullptr);
+    AreEqual(RecordVerdict::Taken, verdictOn(certificate));
+    auto moved = *Encoding::ReadSignatureRecord(house.devices[LAPTOP].certificate.signatures);
+    moved.subject = certificateName;
+    Assert::IsTrue(verdictOn(resigned(certificate, *Encoding::WriteSignatureRecord(moved))) != RecordVerdict::Taken,
+                   L"a certificate was taken under a signature that does not hold");
+    // One that holds, by a device that the certificate does not name.
+    Assert::IsTrue(verdictOn(resigned(certificate, house.devices[LAPTOP].deviceKey.Sign(certificateName))) != RecordVerdict::Taken,
+                   L"a certificate was taken under another device's signature");
+
+    const Credential withdrawal = house.Withdrawn(LAPTOP, Encoding::TaskIsSensitive{house.otherTask});
+    const Hash256 withdrawalName = edge.Hold(withdrawal);
+    AreEqual(RecordVerdict::Taken, verdictOn(withdrawal));
+    Assert::IsTrue(verdictOn(resigned(withdrawal, house.devices[CENTER].workingKey.Sign(withdrawalName))) != RecordVerdict::Taken,
+                   L"a withdrawal was taken under another device's signature");
+    Assert::IsTrue(verdictOn(resigned(withdrawal, certificate.signatures)) != RecordVerdict::Taken,
+                   L"a withdrawal was taken under a signature that does not hold");
+
+    AreEqual(RecordVerdict::Taken, verdictOn(house.released));
+    Assert::IsTrue(verdictOn(resigned(house.released, certificate.signatures)) != RecordVerdict::Taken,
+                   L"an approval was taken under a signature that does not hold");
   }
 };
 

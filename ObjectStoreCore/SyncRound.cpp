@@ -483,6 +483,12 @@ void SyncRound::AskForWhatItRestsOn(const Sync::FetchedRecord& _waiting) noexcep
 
 void SyncRound::KeepRecord(const Sync::FetchedRecord& _record) noexcept
 {
+  if (Index().HoldsRecord(NameOfRecord(_record)))
+  {
+    // It came another way while the answer was under way. What is held keeps the signatures it was taken with: a commit
+    // would write these over them, and nobody has looked at these.
+    return;
+  }
   Encoding::StoreCommit commit;
   if (_record.kind == Sync::RecordKind::KeyEvent)
   {

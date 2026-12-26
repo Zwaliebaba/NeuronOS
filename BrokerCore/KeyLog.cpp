@@ -215,7 +215,7 @@ RecordVerdict KeyLog::TakeEvent(const Encoding::SignedRecord& _event) noexcept
   const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, _event.record);
   if (m_events.contains(name))
   {
-    return RecordVerdict::Taken;
+    return CheckHeld(name, _event);
   }
   if (_event.signatures.empty())
   {
@@ -236,6 +236,57 @@ RecordVerdict KeyLog::TakeEvent(const Encoding::SignedRecord& _event) noexcept
     return TakeRootSigned(name, _event, *signatures);
   }
   return TakeSuspension(name, _event, *signatures);
+}
+
+RecordVerdict KeyLog::CheckHeld(const Crypto::Hash256& _name, const Encoding::SignedRecord& _event) const noexcept
+{
+  const auto signatures = Encoding::ReadSignatureRecord(_event.signatures);
+  if (!signatures)
+  {
+    return RecordVerdict::Refused;
+  }
+  // The event was read and judged when it was taken, so what has to sign it is known: the key it is held under, and
+  // beside it what the event itself names.
+  const HeldEvent& held = m_events.at(_name);
+  const auto* suspension = std::get_if<Encoding::SuspendDevice>(&held.event.body);
+  const auto* change = std::get_if<Encoding::SwitchRootKeys>(&held.event.body);
+  const Crypto::Hash256 subject =
+    suspension != nullptr ? Encoding::LinkOf(suspension->signer.device, suspension->place, Encoding::LinkKind::KeyEvent, _name) : _name;
+  if (signatures->subject != subject || signatures->groups.size() != (change != nullptr ? 2u : 1u))
+  {
+    return RecordVerdict::Refused;
+  }
+  const Encoding::WorkingKeyCertificate* certificate = suspension != nullptr ? FindCertificate(suspension->signer.certificate) : nullptr;
+  std::size_t signerCount = 0;
+  for (const Encoding::GroupSignature& group : signatures->groups)
+  {
+    const Encoding::KeyGroup* key = nullptr;
+    if (suspension != nullptr)
+    {
+      key = certificate != nullptr && certificate->device == held.rules.signer && NameOfRead(certificate->workingKeys) == group.keyGroup
+              ? &certificate->workingKeys
+              : nullptr;
+      signerCount += key != nullptr ? 1 : 0;
+    }
+    else if (group.keyGroup == held.rules.signer)
+    {
+      key = FindRootKey(group.keyGroup);
+      signerCount += key != nullptr ? 1 : 0;
+    }
+    else if (change != nullptr && NameOfRead(change->fallbackKey) == group.keyGroup)
+    {
+      key = &change->fallbackKey;
+    }
+    if (key == nullptr)
+    {
+      return RecordVerdict::Refused;
+    }
+    if (const RecordVerdict verdict = ToRecord(CheckGroup(*key, subject, group)); verdict != RecordVerdict::Taken)
+    {
+      return verdict;
+    }
+  }
+  return signerCount == 1 ? RecordVerdict::Taken : RecordVerdict::Refused;
 }
 
 std::vector<RecordVerdict> KeyLog::TakeEvents(std::span<const Encoding::SignedRecord> _events) noexcept
@@ -626,14 +677,23 @@ void KeyLog::Judge() noexcept
 RecordVerdict KeyLog::TakeCertificate(std::span<const std::uint8_t> _item, std::span<const std::uint8_t> _signatures) noexcept
 {
   const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::WorkingKeyCertificate, _item);
-  if (m_certificates.contains(name))
-  {
-    return RecordVerdict::Taken;
-  }
   const auto signatures = Encoding::ReadSignatureRecord(_signatures);
   if (!signatures || signatures->subject != name || signatures->groups.size() != 1)
   {
     return RecordVerdict::Refused;
+  }
+  if (const auto held = m_certificates.find(name); held != m_certificates.end())
+  {
+    // Whoever is told that it was taken may keep it as it is shown, so the signature shown has to hold as well: by the
+    // key of the device that the certificate names, as when it was taken.
+    const Encoding::AddDevice* device = FindDevice(held->second.device);
+    if (device == nullptr)
+    {
+      return RecordVerdict::Spent;
+    }
+    return NameOfRead(device->signingKeys) != signatures->groups[0].keyGroup
+             ? RecordVerdict::Refused
+             : ToRecord(CheckGroup(device->signingKeys, name, signatures->groups[0]));
   }
   const Encoding::GroupSignature& signature = signatures->groups[0];
   const auto deviceKeys = m_deviceKeys.find(signature.keyGroup);

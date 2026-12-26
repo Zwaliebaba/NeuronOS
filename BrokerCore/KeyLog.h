@@ -177,6 +177,9 @@ private:
 
   [[nodiscard]] Encoding::RecordVerdict TakeInception(const Crypto::Hash256& _name, const Encoding::SignedRecord& _event,
                                                       const Encoding::SignatureRecord& _signatures) noexcept;
+  /// The verdict on a held event that is shown again. Whoever is told that it was taken may keep it as it is shown, so
+  /// the signatures shown have to hold as well, and be by the key the event is held under.
+  [[nodiscard]] Encoding::RecordVerdict CheckHeld(const Crypto::Hash256& _name, const Encoding::SignedRecord& _event) const noexcept;
   [[nodiscard]] Encoding::RecordVerdict TakeRootSigned(const Crypto::Hash256& _name, const Encoding::SignedRecord& _event,
                                                        const Encoding::SignatureRecord& _signatures) noexcept;
   [[nodiscard]] Encoding::RecordVerdict TakeSuspension(const Crypto::Hash256& _name, const Encoding::SignedRecord& _event,
