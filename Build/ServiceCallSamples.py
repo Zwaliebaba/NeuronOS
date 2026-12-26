@@ -340,6 +340,7 @@ def broker_and_store():
       "TakeChain": request(3, name(0x14) + STRETCH + signatures),
       "CarrySync": request(4, name(0x14) + carried),
       "ReadSyncScope": request(5, name(0x14) + YES),
+      "JudgeVersions": request(6, name(0x68) + name(0x81) + name(0x85)),
     },
     ("StoreToBroker", True): {
       "KeyEventsTaken": done(1, listed([u8(1), u8(2), u8(3), u8(4)])),
@@ -348,6 +349,8 @@ def broker_and_store():
       "SyncCarried": done(4, sized(b"\x51")),
       "SyncScopeRead": done(5, scope),
       "ScopeOfEverythingRead": done(5, everything),
+      "VersionsJudged": done(6, u8(1) + u64(7) + optional(name(0x85)) + optional(name(0x90))),
+      "VersionsNotYetJudged": done(6, u8(3) + u64(7) + optional(None) + optional(None)),
     },
   }
 

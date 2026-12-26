@@ -71,6 +71,7 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
     receiving(parts),
     sending(parts, receiving),
     storeQuestions(parts),
+    versionJudging(parts),
     door(parts),
     pairing(parts),
     backup(parts),
@@ -818,6 +819,10 @@ void Broker::TakeStoreCall(Ipc::CallArrived&& _call) noexcept
   else if (const auto* scope = std::get_if<Encoding::ReadSyncScope>(&*request))
   {
     questions.Serve(_call.call, *scope);
+  }
+  else if (const auto* versions = std::get_if<Encoding::JudgeVersions>(&*request))
+  {
+    m_service->versionJudging.Serve(_call.call, *versions);
   }
 }
 

@@ -167,6 +167,13 @@ public:
                         Encoding::CarrySync{.device = Name(0x14), .objects = {Name(0x68), Name(0x73)}, .message = {0x51}});
     RequireStoreRequest(SAMPLE_READ_SYNC_SCOPE, Encoding::ReadSyncScope{.device = Name(0x14), .hasReadLog = true});
     RequireStoreAnswer(SAMPLE_SYNC_SCOPE_READ, Done<StoreAnswer>(Encoding::SyncScopeRead{.scope = SampleScope()}));
+    RequireStoreRequest(SAMPLE_JUDGE_VERSIONS, Encoding::JudgeVersions{.object = Name(0x68), .version = Name(0x81), .head = Name(0x85)});
+    RequireStoreAnswer(SAMPLE_VERSIONS_JUDGED,
+                       Done<StoreAnswer>(Encoding::VersionsJudged{
+                         .verdict = Encoding::VersionsVerdict::Admitted, .view = 7, .value = Name(0x85), .identityTurn = Name(0x90)}));
+    RequireStoreAnswer(SAMPLE_VERSIONS_NOT_YET_JUDGED,
+                       Done<StoreAnswer>(Encoding::VersionsJudged{
+                         .verdict = Encoding::VersionsVerdict::NotYet, .view = 7, .value = {}, .identityTurn = {}}));
     RequireStoreAnswer(SAMPLE_SCOPE_OF_EVERYTHING_READ, Done<StoreAnswer>(Encoding::SyncScopeRead{.scope = Encoding::EveryObject{}}));
     RequireStoreAnswer(SAMPLE_KEY_EVENTS_TAKEN,
                        Done<StoreAnswer>(Encoding::KeyEventsTaken{

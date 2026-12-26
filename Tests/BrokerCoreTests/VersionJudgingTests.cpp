@@ -1,0 +1,190 @@
+// Tests/BrokerCoreTests/VersionJudgingTests.cpp
+//
+// What the broker answers when the object store asks whether every version from one of them up to the head is
+// admitted (ADR-130, BrokerCore/VersionJudging.h).
+#include "pch.h"
+#include "BrokerCore/Broker.h"
+#include "BrokerCore/VersionJudging.h"
+#include "Tests/BrokerCoreTests/Books.h"
+#include "Tests/BrokerCoreTests/Household.h"
+#include "Tests/BrokerCoreTests/Machine.h"
+
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
+
+namespace Neuron::BrokerCoreTests
+{
+
+namespace
+{
+
+using Encoding::RecordVerdict;
+using Encoding::VersionsVerdict;
+
+[[nodiscard]] Hash256 NameOf(const Bytes& _change)
+{
+  return Crypto::HashOf(Crypto::HashKind::Change, _change);
+}
+
+/// A write to the ledger, which the center decides, as the next link of a device's chain.
+[[nodiscard]] Bytes WriteLedger(Household& _house, std::size_t _device, const Hash256& _follows)
+{
+  const Household::Chain& chain = _house.chains[_device];
+  Bytes change =
+    *Encoding::WriteChange({.signer = _house.devices[_device].Signer(),
+                            .place = {.number = chain.end.number + 1, .previous = chain.end.hash},
+                            .position = _house.position,
+                            .delegation = {},
+                            .intent = {},
+                            .body = Encoding::WriteObject{.object = _house.ledger, .follows = {_follows}, .manifest = Filled(0x61)}});
+  _house.Extend(_device, NameOf(change), Encoding::LinkKind::Change);
+  return change;
+}
+
+/// The laptop's broker, whose store holds what the center wrote to the ledger.
+struct Seat
+{
+  explicit Seat(Household& _house, std::vector<Bytes> _writes)
+    : house(_house),
+      machine(_house, {LAPTOP})
+  {
+    machine.At(0).store.writes[house.ledger] = std::move(_writes);
+    machine.Start();
+    Assert::IsTrue(machine.RunUntil([this] { return machine.HasSaid("is ready"); }));
+  }
+
+  [[nodiscard]] Encoding::VersionsJudged Judge(const Bytes& _version, const Bytes& _head)
+  {
+    return ResultOf<Encoding::VersionsJudged>(
+      machine.AskAsStore(0, Encoding::JudgeVersions{.object = house.ledger, .version = NameOf(_version), .head = NameOf(_head)}));
+  }
+
+  [[nodiscard]] RecordVerdict Offer(const Encoding::SignedRecord& _event)
+  {
+    const auto answer = machine.AskAsStore(0, Encoding::TakeKeyEvents{{_event}});
+    const RecordVerdict verdict = ResultOf<Encoding::KeyEventsTaken>(answer).verdicts.front();
+    if (verdict == RecordVerdict::Taken)
+    {
+      machine.At(0).store.events.push_back(_event);
+    }
+    return verdict;
+  }
+
+  /// A round with that device has read its key events to their end.
+  void Hear(std::size_t _device)
+  {
+    machine.ReadLogOf(0, house.devices[_device].name);
+  }
+
+  Household& house;
+  Machine machine;
+};
+
+void AreEqual(VersionsVerdict _expected, const Encoding::VersionsJudged& _judged, const wchar_t* _message = L"")
+{
+  Assert::AreEqual(static_cast<int>(_expected), static_cast<int>(_judged.verdict), _message);
+}
+
+} // namespace
+
+TEST_CLASS(VersionJudgingTests)
+{
+public:
+  TEST_METHOD(VersionsAreAdmittedOnAViewThatADeviceWhichSignedNoneOfThemMadeFresh)
+  {
+    Household house;
+    const Bytes first = WriteLedger(house, CENTER, house.ledger);
+    const Bytes second = WriteLedger(house, CENTER, NameOf(first));
+    const Bytes third = WriteLedger(house, CENTER, NameOf(second));
+    Seat seat(house, {first, second, third});
+
+    // Nobody was heard from: a suspension of the center could be on its way.
+    AreEqual(VersionsVerdict::NotYet, seat.Judge(first, third), L"said on a view that nobody made fresh");
+    // The center signed them, so it is no witness for its own work while there is a third device.
+    seat.Hear(CENTER);
+    AreEqual(VersionsVerdict::NotYet, seat.Judge(first, third), L"the device that signed them vouched for them");
+    seat.Hear(EDGE);
+    const Encoding::VersionsJudged judged = seat.Judge(first, third);
+    AreEqual(VersionsVerdict::Admitted, judged);
+    Assert::IsTrue(judged.value == NameOf(third));
+    Assert::IsFalse(judged.identityTurn.has_value(), L"no switch was ever made");
+    AreEqual(VersionsVerdict::Admitted, seat.Judge(second, third));
+    AreEqual(VersionsVerdict::Admitted, seat.Judge(third, third));
+  }
+
+  TEST_METHOD(AnotherHeadThanTheStoreSawOrAVersionThatIsNotThereIsNoYes)
+  {
+    Household house;
+    const Bytes first = WriteLedger(house, CENTER, house.ledger);
+    const Bytes second = WriteLedger(house, CENTER, NameOf(first));
+    Seat seat(house, {first, second});
+    seat.Hear(EDGE);
+    const Encoding::VersionsJudged judged = seat.Judge(first, first);
+    AreEqual(VersionsVerdict::NotYet, judged, L"the store named a head that is none");
+    Assert::IsTrue(judged.value == NameOf(second), L"the value as it is was not named");
+    Household other;
+    const Bytes unknown = WriteLedger(other, CENTER, Filled(0x5c));
+    AreEqual(VersionsVerdict::NotYet, seat.Judge(unknown, second));
+    // And an object that the store does not hold.
+    const auto answer =
+      seat.machine.AskAsStore(0, Encoding::JudgeVersions{.object = Filled(0x5d), .version = NameOf(first), .head = NameOf(second)});
+    AreEqual(VersionsVerdict::NotYet, ResultOf<Encoding::VersionsJudged>(answer));
+  }
+
+  TEST_METHOD(TwoHeadsAreNotAdmitted)
+  {
+    Household house;
+    const Bytes first = WriteLedger(house, CENTER, house.ledger);
+    const Bytes second = WriteLedger(house, CENTER, NameOf(first));
+    const Bytes beside = WriteLedger(house, CENTER, NameOf(first));
+    Seat seat(house, {first, second, beside});
+    seat.Hear(EDGE);
+    AreEqual(VersionsVerdict::NotAdmitted, seat.Judge(first, beside));
+  }
+
+  TEST_METHOD(AWriteOfADeviceThatDoesNotDecideKeepsNothing)
+  {
+    // The node writes to the ledger, and the center's next write follows that. It is no part of the order.
+    Household house;
+    const Bytes first = WriteLedger(house, CENTER, house.ledger);
+    const Bytes stray = WriteLedger(house, EDGE, NameOf(first));
+    const Bytes second = WriteLedger(house, CENTER, NameOf(stray));
+    const Bytes last = WriteLedger(house, EDGE, NameOf(second));
+    Seat seat(house, {first, stray, second, last});
+    seat.Hear(EDGE);
+    const Encoding::VersionsJudged judged = seat.Judge(first, second);
+    AreEqual(VersionsVerdict::Admitted, judged, L"one write that any device can make kept every version");
+    Assert::IsTrue(judged.value == NameOf(second));
+  }
+
+  TEST_METHOD(AVersionAboveASuspensionsCutIsNotAdmitted)
+  {
+    Household house;
+    const Bytes first = WriteLedger(house, CENTER, house.ledger);
+    const Encoding::ItemLink cut = house.chains[CENTER].end;
+    const Bytes second = WriteLedger(house, CENTER, NameOf(first));
+    Seat seat(house, {first, second});
+    seat.Hear(EDGE);
+    AreEqual(VersionsVerdict::Admitted, seat.Judge(first, second));
+    Assert::AreEqual(static_cast<int>(RecordVerdict::Taken), static_cast<int>(seat.Offer(house.Suspension(LAPTOP, CENTER, cut))));
+    AreEqual(VersionsVerdict::NotAdmitted, seat.Judge(first, second), L"a version that is held for review was said to be admitted");
+  }
+
+  TEST_METHOD(NothingIsAdmittedWhileTheIdentityIsContested)
+  {
+    Household house;
+    const Bytes first = WriteLedger(house, CENTER, house.ledger);
+    const Bytes second = WriteLedger(house, CENTER, NameOf(first));
+    const Encoding::SignedRecord rival =
+      house.RootEvent(Encoding::ReplaceRootKey{.removedKey = house.rootKeys[0].Name(), .addedKey = TestKey(6).Group()}, 1);
+    const Encoding::SignedRecord own =
+      house.RootEvent(Encoding::ReplaceRootKey{.removedKey = house.rootKeys[1].Name(), .addedKey = TestKey(5).Group()});
+    Seat seat(house, {first, second});
+    seat.Hear(EDGE);
+    AreEqual(VersionsVerdict::Admitted, seat.Judge(first, second));
+    Assert::IsTrue(seat.Offer(own) == RecordVerdict::Taken);
+    Assert::IsTrue(seat.Offer(rival) == RecordVerdict::Taken);
+    AreEqual(VersionsVerdict::NotYet, seat.Judge(first, second), L"nobody can suspend anything during a contest");
+  }
+};
+
+} // namespace Neuron::BrokerCoreTests
