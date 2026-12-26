@@ -196,8 +196,10 @@ void StandInProgram::Send() noexcept
     return;
   }
   const auto* identityRequest = std::get_if<Encoding::IdentityRequest>(&*m_next);
+  const auto* backupRequest = std::get_if<Encoding::BackupRequest>(&*m_next);
   const auto body = identityRequest != nullptr ? Encoding::WriteIdentityRequest(*identityRequest)
-                                               : Encoding::WriteBackupRequest(std::get<Encoding::BackupRequest>(*m_next));
+                    : backupRequest != nullptr ? Encoding::WriteBackupRequest(*backupRequest)
+                                               : std::unexpected(Encoding::EncodingFault::Truncated);
   const auto desk = identityRequest != nullptr ? Encoding::OwnerDesk::Identity : Encoding::OwnerDesk::Backup;
   const auto request = body ? Encoding::WriteOwnerRequest({.desk = desk, .body = *body}) : std::unexpected(body.error());
   auto record =
