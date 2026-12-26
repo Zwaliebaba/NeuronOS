@@ -25,7 +25,7 @@ using Encoding::EncodingFault;
   first.address.ipv6[15] = 1;
   Encoding::KnownMachine second{.keys = Pair(), .address = {.ipv6 = {}, .portNumber = 4001}};
   second.address.ipv6 = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 10, 0, 0, 2};
-  Encoding::KnownMachines machines{.machines = {first, second}};
+  Encoding::KnownMachines machines{.machines = {first, second}, .outside = {}};
   std::ranges::sort(machines.machines, {},
                     [](const Encoding::KnownMachine& _machine) { return Encoding::NameOf(_machine.keys).value_or(Crypto::Hash256{}); });
   return machines;

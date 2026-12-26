@@ -74,6 +74,10 @@ struct Installation
                                            .detail = 0,
                                            .results = Encoding::CallServed{.isWorkOwed = false, .handles = {}, .values = _call.values}};
   };
+  std::vector<Encoding::CheckResult> checked;
+  /// What its runtime says of a result that is to be run again. Unless a test says otherwise it has no room to do it.
+  std::function<Encoding::BrokerToRuntimeAnswer(const Encoding::CheckResult&)> check = [](const Encoding::CheckResult&)
+  { return Encoding::BrokerToRuntimeAnswer{.outcome = PCode::Outcome::Busy, .detail = 0, .results = {}}; };
   std::optional<std::uint32_t> exitStatus;
   bool isStopAsked = false;
   bool isRestartAsked = false; // once it has ended, it is started again, as the launcher does
@@ -366,6 +370,11 @@ private:
       {
         installation.viewsTold.push_back(view->view);
         return Encoding::WriteBrokerToRuntimeAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::ViewTaken{}});
+      }
+      if (const auto* check = std::get_if<Encoding::CheckResult>(&*request))
+      {
+        installation.checked.push_back(*check);
+        return Encoding::WriteBrokerToRuntimeAnswer(installation.check(*check));
       }
       installation.served.push_back(*std::get_if<Encoding::ServeCall>(&*request));
       m_state.onLeft();

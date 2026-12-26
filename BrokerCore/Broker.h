@@ -25,6 +25,8 @@
 #include "BrokerCore/ObjectCreations.h"
 #include "BrokerCore/OwnerDoor.h"
 #include "BrokerCore/Introducing.h"
+#include "BrokerCore/OutsideDesk.h"
+#include "BrokerCore/OutsideMachines.h"
 #include "BrokerCore/PairingDesk.h"
 #include "BrokerCore/RuntimeQuestions.h"
 #include "BrokerCore/ServingParts.h"
@@ -57,8 +59,8 @@ inline constexpr std::uint32_t EXIT_RENEWED = 3;     // it has a new working key
 class Broker final : public Platform::Program
 {
 public:
-  /// The port outlives the broker, and so does the way to machines that are not yours, where one is given
-  /// (BrokerCore/Outside.h). Without one nothing is sent to any.
+  /// The port outlives the broker. A test may give it another way to machines that are not yours (BrokerCore/Outside.h),
+  /// which then outlives it too. Without one it reaches those that were written down on this device.
   explicit Broker(Platform::Port& _port, Outside* _outside = nullptr) noexcept;
   ~Broker() override;
 
@@ -79,6 +81,7 @@ private:
     Committer committer;
     CheckRunner checks;
     PeerSessions sessions;
+    OutsideMachines outsideMachines;
     DeviceWatch watch;
     IdentityView view;
     ServingParts parts;
@@ -97,6 +100,7 @@ private:
     DeviceIntroduction introduction;
     LiftCarrier lifts;
     TaskDecisions tasks;
+    OutsideDesk outsideDesk;
   };
 
   void TakeChannel(const Platform::ChannelHandedIn& _handed) noexcept;

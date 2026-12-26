@@ -37,9 +37,9 @@ was so when its package was planned, so *today* there is that day. This table is
 
 | State on 2026-12-25, 22:00 UTC | Packages |
 |---|---|
-| On `main`, whole | P01 to P22, P24, P25, P27, P28, P31 to P35, P39 to P48, P51, P53, P55 to P59 |
+| On `main`, whole | P01 to P22, P24, P25, P27, P28, P30 to P35, P39 to P48, P51, P53, P55 to P59 |
 | On `main` in part | P26: the run in which one machine joins the other by short numbers waits for the owner (D19), and the steps to suspend, lift, remove and unlock are to come. P36, its signature format and the process that asks a security key. P37, without replacing a root key on the screen. P50, whose screen lacks the numbers for a total loss and beginning a recovery |
-| In an open pull request | P30 (174). The trial for P62 (182, a draft) |
+| In an open pull request | The trial for P62 (182, a draft) |
 | Built, not on `main` | P29 and P23. The rest of P37, which replaces a root key, and the rest of P50. P36's broker, which makes a root key on a security key and asks it for a signature |
 | Begun | P61, about two thirds. P36's keys inside a TPM. P49, of which only the counting of days is built |
 | Not begun | P38, P52, P54, P60 |
@@ -53,9 +53,8 @@ The owner paused the work, and ended the pause the same day. How to take it up a
 
 | What | Where | What it still needs |
 |---|---|---|
-| P30 | PR 174, `claude/project-thread-fj57g9` | The security review has passed it. Green CI, and `main`'s table in this file |
 | P62, the trial | Draft PR 182, `claude/project-thread-8iacjs` | ADR 147, written from what the trial's Debug jobs log. Only then a change to the port |
-| P29 | `claude/project-thread-5gw8gx`, which holds P30 too | The security review has passed it. `main` merged in after P30, then its own pull request. MSVC has not built it |
+| P29 | `claude/project-thread-5gw8gx` | The security review has passed it. `main` merged in, then its own pull request. MSVC has not built it |
 | P23 | `claude/project-thread-11y7e5` | It is fitted to `main` (b4f367a3), and its last small change was never built. The broker, fixture and system tests have not finished on it, the security review is to come, and MSVC has not built it. It keeps the security keys' algorithm in the list of accepted ones |
 | P36, the broker's side | `claude/project-thread-k42gmc` | Two medium findings of the security review (45 and 46), a whole run of `BrokerCoreTests`, and P23 before it. MSVC has not built it. Its kept value 16 becomes 17, since P61 has 16. Then the runtime's side |
 | P37, replacing a root key and approving again first. P50, the numbers for a total loss and coming back | No branch: [two bundles in the handover package](Restarting.md#going-on-with-the-open-work), under `screen/` | P29 before them. The review has passed an earlier state of both. What was added since is unreviewed |
@@ -66,8 +65,7 @@ The owner paused the work, and ended the pause the same day. How to take it up a
 
 1. **`main` itself is sound.** Four changes met there for the first time (143, 170, 178 and 179), and all eleven jobs of
    run 51699592599 passed.
-2. **Merge what is open, once green:** 174. The runtime's half of P41 (184), the timing test (190) and the screens of P57
-   and P37 are in.
+2. **What was open is in:** P30, the runtime's half of P41, the timing test and the screens of P57 and P37.
 3. **Then one after another:** P29, P37's replacing of a root key, and P50's last pages. Beside them P23, and P36's broker side after it.
 4. **P47 is in** ([ADR-126](ADR/ADR-126-large-content-from-an-app.md),
    [ADR-127](ADR/ADR-127-an-edit-names-what-it-did-not-touch.md)). P62's ADR can be written too, and P61 goes on in its branch.

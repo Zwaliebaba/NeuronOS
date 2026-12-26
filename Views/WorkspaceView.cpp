@@ -165,6 +165,8 @@ struct Tones
   {
   case Encoding::ServiceDetail::NodeKeysRefused:
     return "What answered there is one of your own devices, or shows keys that your devices don’t accept. It can’t be your storage node.";
+  case Encoding::ServiceDetail::NodeIsOutside:
+    return "You wrote that machine down as one that isn’t yours. It can’t be your storage node as long as it is on that list.";
   case Encoding::ServiceDetail::NodeHasOtherUse:
     return "That node already does the other of the two. The backup and the note of which one was the latest have to be on two machines.";
   default:

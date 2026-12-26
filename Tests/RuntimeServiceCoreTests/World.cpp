@@ -580,7 +580,8 @@ std::optional<std::vector<std::uint8_t>> World::ServeBroker(const Encoding::Runt
                                           .role = Encoding::DeviceRole::Home,
                                           .nodePlace = std::nullopt,
                                           .isThisDevice = !isLedger,
-                                          .isReachable = !isLedger || isLinkUp}}};
+                                          .isReachable = !isLedger || isLinkUp}},
+                               .limit = {}};
     found.sensitivity = sensitivity;
     if (hosts->object == TALLY)
     {

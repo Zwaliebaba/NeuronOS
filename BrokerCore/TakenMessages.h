@@ -63,10 +63,11 @@ enum class Standing : std::uint8_t
       return isBetweenDevices;
     case Session::PeerKind::Pairing:
       return isOfAPairing;              // and there is such a session only while the person has a pairing open
-    case Session::PeerKind::Machine:    // a storage node is asked and asks nothing; an outside system's messages are added with it
+    case Session::PeerKind::Machine:    // a storage node is asked and asks nothing
     case Session::PeerKind::Reader:     // there is no such session at a device
     case Session::PeerKind::Lifted:     // it is told of its lift, and nothing is taken from it: a thief has no door to offer anything
     case Session::PeerKind::Introduced: // it is asked to store for this device and answers: it asks nothing of it
+    case Session::PeerKind::Outside:    // a machine that is not yours is asked and answers. Whatever it asks ends its session (ADR-093)
       return false;
     }
     return false;

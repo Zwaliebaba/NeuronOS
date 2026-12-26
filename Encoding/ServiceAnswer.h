@@ -57,6 +57,10 @@ enum class ServiceDetail : std::uint32_t
   NodeHasOtherUse = 75,       // it is this device's node for the other use already, and one machine for both checks nothing (ADR-131)
   DeviceWasRemoved = 76,      // the identity's log names these keys as a removed device's (ADR-076, ADR-131)
   ServesMachines = 77,        // a machine that stores for others does not become a device until it serves nobody (ADR-131)
+  EvidenceFails = 82,         // the evidence of a machine that is not yours is missing, doesn't hold or falls short (ADR-092)
+  ResultDiffers = 83,         // the component was run again here on what the result is said to rest on, and gave another (ADR-092)
+  RegionNotAllowed = 84,      // the task is limited to regions, and this is none of them (ADR-093)
+  NodeIsOutside = 85,         // it is on the list of machines that are not yours, and becomes no storage node while it is (ADR-093)
   NotHere = 192,              // the answerer holds nothing by that name
   ChunkMissing = 193,         // a manifest names a chunk that is not stored
   ManifestMissing = 194,      // a change names a manifest that neither came with it nor is stored

@@ -86,7 +86,8 @@ typedef enum NcDetail : uint32_t
   NcDetailLinkMismatch = 16,
   NcDetailNeverHappened = 17,
   NcDetailStillUnknown = 18,
-  NcDetailRetryAllowed = 19
+  NcDetailRetryAllowed = 19,
+  NcDetailRestsOnItsWord = 20
 } NcDetail;
 
 constexpr uint32_t NC_DETAIL_FIRST = 256;
