@@ -296,7 +296,7 @@ public:
     Assert::IsTrue(asDevice->identity == scene.house.identity && asDevice->device == device);
     const auto keys = Encoding::ReadKeptDeviceKeys(kept);
     Assert::IsTrue(keys.has_value() && keys->device == device && keys->deviceKeys == std::vector{scene.own.Secret()});
-    for (const auto* secrets : {&keys->deviceKeys, &keys->workingKeys, &keys->unwrappingKeys})
+    for (const auto* secrets : {&Held(keys).deviceKeys, &Held(keys).workingKeys, &Held(keys).unwrappingKeys})
     {
       Assert::IsTrue(std::ranges::search(kept, secrets->front().Bytes().first(16)).empty(), L"a secret stands in the store in the clear");
     }
@@ -435,9 +435,7 @@ public:
     // The keys a machine shows before it is anyone's device are under the lock as well. Locked, it shows none, takes
     // no session and can't be asked to join. Unlocked, it is the machine it was (ADR-144).
     Scene scene;
-    std::array<std::uint8_t, Encoding::DEVICE_LOCK_SECRET_BYTES> secret{};
-    secret.fill(0x5E);
-    PutUnderLock(scene.JoinerStore(), secret);
+    PutUnderLock(scene.JoinerStore(), LockSecretOfTheTests());
     const Bytes kept = scene.JoinerStore().brokerValues.at(Encoding::KEPT_MACHINE_KEYS);
     scene.machine.Start();
     Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("this machine is locked"); }),
@@ -451,9 +449,9 @@ public:
                    refused.detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::DeviceLocked));
     Assert::IsTrue(scene.JoinerStore().brokerValues.at(Encoding::KEPT_MACHINE_KEYS) == kept, L"a locked machine made new keys");
 
-    const OwnerAnswer unlocked = scene.Ask(scene.joiner, Encoding::OwnerDesk::Lock,
-                                           *Encoding::WriteLockRequest(Encoding::AskUnlock{.kind = Encoding::DeviceLockKind::StandIn,
-                                                                                           .secret = {secret.begin(), secret.end()}}));
+    const OwnerAnswer unlocked =
+      scene.Ask(scene.joiner, Encoding::OwnerDesk::Lock,
+                *Encoding::WriteLockRequest(Encoding::AskUnlock{.kind = Encoding::DeviceLockKind::StandIn, .typed = TypedOfTheTests()}));
     Assert::IsTrue(unlocked.outcome == Outcome::Done);
     Assert::IsTrue(std::holds_alternative<Encoding::DeviceUnlocked>(*Encoding::ReadLockResult(unlocked.body)));
     Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("no device of anyone's yet"); }),

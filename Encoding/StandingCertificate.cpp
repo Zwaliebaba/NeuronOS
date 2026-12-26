@@ -66,7 +66,7 @@ std::expected<LockedSessionProof, EncodingFault> ReadLockedSessionProof(std::spa
 bool IsLockedSessionProof(std::span<const std::uint8_t> _bytes) noexcept
 {
   return _bytes.size() >= 2 && _bytes[0] == static_cast<std::uint8_t>(LOCKED_SESSION_PROOF_VERSION & 0xFFu) &&
-         _bytes[1] == static_cast<std::uint8_t>(LOCKED_SESSION_PROOF_VERSION >> 8);
+         _bytes[1] == static_cast<std::uint8_t>(std::uint32_t{LOCKED_SESSION_PROOF_VERSION} >> 8u);
 }
 
 } // namespace Neuron::Encoding

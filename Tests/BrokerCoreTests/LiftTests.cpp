@@ -150,9 +150,9 @@ public:
     const auto keysBefore = Encoding::ReadKeptDeviceKeys(keptBefore);
     const auto keysAfter = Encoding::ReadKeptDeviceKeys(keptAfter);
     Assert::IsTrue(keysBefore.has_value() && keysAfter.has_value());
-    Assert::IsFalse(keysAfter->workingKeys == keysBefore->workingKeys);
-    Assert::IsTrue(keysAfter->deviceKeys == keysBefore->deviceKeys);
-    Assert::IsTrue(std::ranges::search(keptAfter, keysAfter->workingKeys.front().Bytes().first(16)).empty(),
+    Assert::IsFalse(Held(keysAfter).workingKeys == Held(keysBefore).workingKeys);
+    Assert::IsTrue(Held(keysAfter).deviceKeys == Held(keysBefore).deviceKeys);
+    Assert::IsTrue(std::ranges::search(keptAfter, Held(keysAfter).workingKeys.front().Bytes().first(16)).empty(),
                    L"the new working key stands in the store in the clear");
 
     // Started again, it serves under the new key.
@@ -166,16 +166,13 @@ public:
   {
     Scene scene({CENTER, LAPTOP});
     StoreStandIn& store = scene.machine.At(1).store;
-    std::array<std::uint8_t, Encoding::DEVICE_LOCK_SECRET_BYTES> secret{};
-    secret.fill(0x5E);
-    PutUnderLock(store, secret);
-    const auto unlock = [&scene, &secret]
+    PutUnderLock(store, LockSecretOfTheTests());
+    const auto unlock = [&scene]
     {
-      const auto answer =
-        scene.machine.Ask(1, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest(
-                               {.desk = Encoding::OwnerDesk::Lock,
-                                .body = *Encoding::WriteLockRequest(Encoding::AskUnlock{.kind = Encoding::DeviceLockKind::StandIn,
-                                                                                        .secret = {secret.begin(), secret.end()}})})});
+      const auto answer = scene.machine.Ask(
+        1, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Lock,
+                                                             .body = *Encoding::WriteLockRequest(Encoding::AskUnlock{
+                                                               .kind = Encoding::DeviceLockKind::StandIn, .typed = TypedOfTheTests()})})});
       Assert::IsTrue(Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer)->outcome == PCode::Outcome::Done);
     };
     scene.machine.Start();

@@ -6,6 +6,7 @@
 
 #include "Crypto/Hash256.h"
 #include "Encoding/BackupDesk.h"
+#include "Encoding/DeviceLock.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerAddress.h"
@@ -240,6 +241,15 @@ struct ShownMachine
   bool operator==(const ShownMachine&) const = default;
 };
 
+/// A device whose keys are under a lock that is shut (ADR-144). The broker has no key then, and nothing else is shown.
+struct ShownLock
+{
+  std::vector<Encoding::DeviceLockKind> waysIn; // none until the broker said which there are
+  bool isAsked = false;                         // a way in is being tried
+
+  bool operator==(const ShownLock&) const = default;
+};
+
 struct ShownWorkspace
 {
   bool isLoaded = false; // all that this device has of it was read once
@@ -256,6 +266,9 @@ struct ShownWorkspace
   std::optional<Encoding::RecoveryKeyState> recoveryKey; // at a home device (ADR-136)
   std::optional<ShownPairing> pairing;
   std::optional<ShownMachine> machine; // then there is nothing else
+  std::optional<ShownLock> lock;       // and the same then
+  bool canBeLocked = false;            // a person unlocked this device, so that it can be locked again (ADR-144)
+  bool hasLockOfATest = false;         // which protects nothing
   ShownPackage package;                // an app that somebody brings in here (ADR-142)
   std::string packageTrouble;          // why publishing it did not work the last time, in words
   std::vector<ShownApp> apps;          // those whose versions could be read here
@@ -266,6 +279,9 @@ struct ShownWorkspace
 
 /// While a decision is renewed there are two in force for the same host. A person sees one, which is the later one.
 void AddHosting(ShownObject& _outObject, const ShownHosting& _hosting) noexcept;
+/// The first way in that is opened with what a person types here, if this build can try one. The chip and the security
+/// keys are asked by a process of their own (ADR-146), which P36 brings.
+[[nodiscard]] std::optional<Encoding::DeviceLockKind> FirstTypedWay(const ShownLock& _lock) noexcept;
 [[nodiscard]] const ShownTask* FindTask(const ShownWorkspace& _workspace, const Crypto::Hash256& _task) noexcept;
 /// How many of the root keys that count have no lock of the recovery key that this device knows of.
 [[nodiscard]] std::size_t RootKeysWithoutLock(const ShownWorkspace& _workspace) noexcept;

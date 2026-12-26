@@ -151,6 +151,10 @@ void StateHeirs(ServingParts& _parts) noexcept
 
 void OnKeyLogChanged(ServingParts& _parts) noexcept
 {
+  if (_parts.hasEnded)
+  {
+    return; // another log is read from the store by now, and what follows from this one is nobody's to state
+  }
   LocalIdentity& identity = _parts.identity;
   identity.clock.TakeLowering(identity.log.Judged());
   _parts.sessions.KeepAddressesOf(identity.log.Members());

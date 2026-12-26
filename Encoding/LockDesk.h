@@ -28,12 +28,18 @@ struct AskLockState
   bool operator==(const AskLockState&) const = default;
 };
 
-/// Opens the lock with the secret of one way in. The secret is tried only against locks of the kind it is said to be.
-/// Where the device is not locked, nothing is tried and the answer says how the lock stands.
+/// What a person may type for a way in: a PIN of six digits or more, which may be any text (ADR-144).
+inline constexpr std::size_t LOCK_TYPED_BYTES_MIN = 6;
+inline constexpr std::size_t LOCK_TYPED_BYTES_MAX = 64;
+
+/// Opens the lock by one way in. The request carries what the person typed for it, or nothing: never what a chip or a
+/// security key answered, which the broker asks for itself and which neither the runtime nor the screen sees (ADR-146).
+/// What comes of it is tried only against locks of the kind that is named. Where the device is not locked, nothing is
+/// tried and the answer says how the lock stands.
 struct AskUnlock
 {
   DeviceLockKind kind = DeviceLockKind::StandIn;
-  std::vector<std::uint8_t> secret; // DEVICE_LOCK_SECRET_BYTES
+  std::vector<std::uint8_t> typed; // nothing, or LOCK_TYPED_BYTES_MIN to LOCK_TYPED_BYTES_MAX. Whoever reads it wipes it
 
   bool operator==(const AskUnlock&) const = default;
 };

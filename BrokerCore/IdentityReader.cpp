@@ -178,7 +178,8 @@ std::optional<Encoding::StandingKeys> IdentityReader::TakeStandingKeys() noexcep
 
 const Crypto::Hash256& IdentityReader::IdentityName() const noexcept
 {
-  return m_keys ? m_keys->identity : m_shut->record.identity;
+  static constexpr Crypto::Hash256 NONE{};
+  return m_keys ? m_keys->identity : m_shut ? m_shut->record.identity : NONE;
 }
 
 void IdentityReader::ReadStandingKeys() noexcept

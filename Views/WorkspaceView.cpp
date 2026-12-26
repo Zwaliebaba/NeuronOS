@@ -270,6 +270,15 @@ std::optional<WorkspacePicture> WorkspaceView::Draw(const ShownWorkspace& _works
   {
     m_page = Page::Restore;
   }
+  if (!_workspace.lock)
+  {
+    m_typedForLock.Wipe();
+    m_isLockSeen = false;
+  }
+  else if (!std::exchange(m_isLockSeen, true))
+  {
+    Focus({.control = Control::LockPinField});
+  }
   // A second time where what is there now is shorter than what was scrolled to.
   for (int pass = 0;; ++pass)
   {
@@ -279,9 +288,10 @@ std::optional<WorkspacePicture> WorkspaceView::Draw(const ShownWorkspace& _works
     maker.Begin({.control = Control::Panel, .number = WINDOW_PANEL}, Units(0, 0, m_room.width, m_room.height),
                 Plain(Drawing::Role::Window, "Neuron OS"));
     maker.Fill(Units(0, 0, m_room.width, m_room.height), 0, Palette::GROUND);
-    // A machine that is no device of anyone's has no tasks beside it.
-    const std::int32_t side = _workspace.machine ? 0 : std::min(SIDE_WIDTH, m_room.width / 2);
-    if (!_workspace.machine)
+    // A machine that is no device of anyone's has no tasks beside it, and a locked device shows none.
+    const bool isAlone = _workspace.machine || _workspace.lock;
+    const std::int32_t side = isAlone ? 0 : std::min(SIDE_WIDTH, m_room.width / 2);
+    if (!isAlone)
     {
       DrawSide(maker, _workspace, side);
     }
@@ -405,8 +415,14 @@ void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace
     {.control = Control::Panel, .number = MAIN_PANEL}, Units(_left, 0, panelWidth, height),
     {.role = Drawing::Role::Group, .states = ItemState::CLIPS, .name = {}, .value = {}, .scrollUnits = m_main.at, .contentUnits = 0});
   std::int32_t content = 0;
-  switch (_workspace.machine ? Page::Machine : m_page)
+  switch (_workspace.lock ? Page::Lock : _workspace.machine ? Page::Machine : m_page)
   {
+  case Page::Lock:
+    if (_workspace.lock)
+    {
+      content = DrawLock(_maker, *_workspace.lock, width);
+    }
+    break;
   case Page::Machine:
     if (_workspace.machine)
     {
@@ -767,6 +783,11 @@ std::int32_t WorkspaceView::DrawDevices(ListMaker& _maker, const ShownWorkspace&
       _maker.Line(described, CARD_PADDING, inner, inside, QUIET);
       inner += LineHeight(QUIET.sizeUnits) + 8;
     }
+    if (device.isThisDevice && _workspace.hasLockOfATest)
+    {
+      // Wherever its lock is spoken of, it is said (ADR-144).
+      inner += _maker.Paragraph("Its lock is a test’s, which protects nothing.", CARD_PADDING, inner, inside, QUIET) + 8;
+    }
     inner += DrawStates(_maker, _workspace, device.states, CARD_PADDING, inner, inside);
     const std::int32_t naming = DrawNaming(_maker, _workspace, device.device, inner, _width);
     inner += naming;
@@ -786,6 +807,10 @@ std::int32_t WorkspaceView::DrawDevices(ListMaker& _maker, const ShownWorkspace&
     if (device.isThisDevice && _workspace.backup)
     {
       row.Add({.control = Control::OpenBackup}, "Its backup");
+    }
+    if (device.isThisDevice && _workspace.canBeLocked)
+    {
+      row.Add({.control = Control::LockNow}, "Lock it");
     }
     if (!device.isRemoved && !device.isThisDevice)
     {
@@ -1104,6 +1129,12 @@ void WorkspaceView::MoveFocus(bool _isBack) noexcept
 
 bool WorkspaceView::TakeText(const std::vector<std::uint8_t>& _text) noexcept
 {
+  if (m_focus && m_focus->control == Control::LockPinField)
+  {
+    // It goes into no string. What would make it longer than a way in takes is left out.
+    const bool isText = std::ranges::none_of(_text, [](std::uint8_t _byte) { return _byte < 0x20 || _byte == 0x7F; });
+    return isText && m_typedForLock.Add(_text);
+  }
   TextField* field = FocusedField();
   const std::string text(_text.begin(), _text.end());
   if (field == nullptr || !m_focus || !CoreLibrary::IsPlainText(text))
@@ -1133,8 +1164,27 @@ bool WorkspaceView::TakeKey(const Encoding::KeyPressed& _key, const ShownWorkspa
   if (key == Key::Escape)
   {
     StopTyping();
+    m_typedForLock.Wipe();
     m_words.clear();
     return true;
+  }
+  if (m_focus && m_focus->control == Control::LockPinField)
+  {
+    if (key == Key::Backspace)
+    {
+      m_typedForLock.RemoveLast();
+      return true;
+    }
+    if (key == Key::Enter && !_key.isRepeated && _workspace.lock)
+    {
+      // The first way in that takes what is typed, which is the one whose button comes first.
+      if (const auto way = FirstTypedWay(*_workspace.lock))
+      {
+        Act({.control = Control::Unlock, .number = static_cast<std::uint32_t>(*way)}, _workspace);
+      }
+      return true;
+    }
+    return false;
   }
   if (TextField* field = FocusedField())
   {
@@ -1304,7 +1354,7 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
     m_main.at = 0;
   };
   m_words.clear();
-  if (ActOnJoining(_target.control, _workspace) || ActOnPackage(_target) || ActOnPlacement(_target, _workspace))
+  if (ActOnLock(_target) || ActOnJoining(_target.control, _workspace) || ActOnPackage(_target) || ActOnPlacement(_target, _workspace))
   {
     return;
   }
@@ -1533,6 +1583,9 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
   case Control::Panel:
   case Control::Card:
   case Control::Label:
+  case Control::LockPinField:
+  case Control::Unlock:
+  case Control::LockNow:
   case Control::NewTaskField:
   case Control::GoalField:
   case Control::NameField:

@@ -26,6 +26,11 @@ Committer::Committer(Neighbor& _store, const Crypto::Hash256& _device, const Sig
 
 void Committer::Commit(Build&& _build, OnCommitted&& _onCommitted) noexcept
 {
+  if (m_hasEnded)
+  {
+    _onCommitted({.outcome = PCode::Outcome::NeedsChecking, .detail = 0, .refusal = {}});
+    return;
+  }
   m_waiting.push_back({std::move(_build), std::move(_onCommitted)});
 }
 
@@ -42,6 +47,17 @@ bool Committer::IsLost() const noexcept
 void Committer::GiveUp() noexcept
 {
   m_isLost = true;
+}
+
+void Committer::End() noexcept
+{
+  m_hasEnded = true;
+  // Each may ask for another commit, which is answered at once from now on.
+  std::deque<Waiting> waiting = std::exchange(m_waiting, {});
+  for (const Waiting& commit : waiting)
+  {
+    commit.onCommitted({.outcome = PCode::Outcome::NeedsChecking, .detail = 0, .refusal = {}});
+  }
 }
 
 void Committer::Turn() noexcept

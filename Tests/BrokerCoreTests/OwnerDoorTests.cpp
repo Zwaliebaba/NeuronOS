@@ -372,37 +372,34 @@ public:
   }
 
   /// Whoever has the disk for a minute can add a lock to a record that doesn't cover its locks. It opens nothing. But one of
-  /// kind 4 makes the device one of a test, and then what lies in the inbox is done in the owner's name.
+  /// kind 4 makes the device one of a test, and then what lies in the inbox is done in the owner's name. The desk opens
+  /// only a stand-in's lock in this build, so the lock that is there is one too here: what the test holds is that a record
+  /// whose locks somebody changed is not served. That no lock of kind 4 stands beside another is the encoding's to hold.
   TEST_METHOD(ReviewALockThatSomebodyAddedMakesNoDeviceOneOfATest)
   {
     Desk desk(LAPTOP);
     const Hash256 center = desk.house.devices[CENTER].name;
-    std::array<std::uint8_t, Encoding::DEVICE_LOCK_SECRET_BYTES> secret{};
-    secret.fill(0x5E);
     Bytes& kept = desk.Store().brokerValues.at(Encoding::KEPT_DEVICE_KEYS);
     const auto keys = Encoding::ReadDeviceKeys(kept);
-    const Hash256 machine = Held(BrokerCore::MachineNameOf(keys->deviceKeys));
+    const Hash256 machine = Held(BrokerCore::MachineNameOf(Held(keys).deviceKeys));
     std::vector<Encoding::DeviceLock> locks;
-    locks.push_back(
-      *Encoding::MakeDeviceLock(machine, Encoding::DeviceLockKind::PinAndChip, Filled(0x4C), {}, secret, RecordKeyOfTheTests()));
-    auto record = *Encoding::SealDeviceKeys(machine, *keys, RecordKeyOfTheTests(), std::move(locks));
+    locks.push_back(std::move(Held(Encoding::MakeDeviceLock(machine, Encoding::DeviceLockKind::StandIn, Filled(0x4C), {},
+                                                            LockSecretOfTheTests(), RecordKeyOfTheTests()))));
+    auto record = std::move(Held(Encoding::SealDeviceKeys(machine, Held(keys), RecordKeyOfTheTests(), std::move(locks))));
 
-    // From here on without a secret: a lock that opens for nobody, and a wish.
-    record.locks.push_back({.kind = Encoding::DeviceLockKind::StandIn,
-                            .salt = Filled(1),
-                            .detail = {},
-                            .sealedKey = Bytes(Encoding::DEVICE_LOCK_SEALED_KEY_BYTES)});
-    // A stand-in's lock beside a real one is no record at all (finding 18), so no broker reads it. A lock of another
-    // kind beside it is one, and then the record no longer opens: its seal covers the list of locks (finding 17).
-    Assert::IsFalse(Encoding::WriteDeviceLockRecord(record).has_value());
-    record.locks.back().kind = Encoding::DeviceLockKind::ByItself;
-    kept = *Encoding::WriteDeviceLockRecord(record);
+    // From here on without a secret: a lock that opens for nobody, and a wish. The record's seal covers the list of
+    // locks (finding 17), so the record no longer opens.
+    record.locks.insert(record.locks.begin(), {.kind = Encoding::DeviceLockKind::StandIn,
+                                               .salt = Filled(1),
+                                               .detail = {},
+                                               .sealedKey = Bytes(Encoding::DEVICE_LOCK_SEALED_KEY_BYTES)});
+    kept = Held(Encoding::WriteDeviceLockRecord(record));
     desk.Store().brokerValues[Encoding::KEPT_OWNER_INBOX] =
       *Encoding::WriteOwnerInbox({.requests = {{.number = 1, .record = Desk::Request(Encoding::AskSuspend{center})}}});
 
     desk.machine.Start();
     Assert::IsTrue(desk.machine.RunUntil([&desk] { return desk.machine.HasSaid("this machine is locked"); }));
-    const Encoding::AskUnlock unlock{.kind = Encoding::DeviceLockKind::PinAndChip, .secret = {secret.begin(), secret.end()}};
+    const Encoding::AskUnlock unlock{.kind = Encoding::DeviceLockKind::StandIn, .typed = TypedOfTheTests()};
     const Bytes request = *Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Lock, .body = *Encoding::WriteLockRequest(unlock)});
     // Whether this unlocks the device or refuses the record that somebody changed is the build's to choose. So is
     // whether an answer still arrives: this build ends in the turn in which it answers, and nobody waits for it here.

@@ -169,7 +169,8 @@ public:
     RequireFault(EncodingFault::NotInOrder, Encoding::WriteDeviceLockRecord(record));
 
     record = SealedDevice();
-    record.locks.assign(Encoding::DEVICE_LOCKS_MAX + 1, record.locks.front());
+    const Encoding::DeviceLock one = record.locks.front(); // a copy: nothing is assigned from inside what is assigned to
+    record.locks.assign(Encoding::DEVICE_LOCKS_MAX + 1, one);
     RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteDeviceLockRecord(record));
 
     record = SealedDevice();
@@ -236,7 +237,7 @@ public:
 
     // What a way in says of itself is what the broker asks a chip or a security key with.
     changed = lock;
-    changed.detail.back() ^= 1;
+    changed.detail.back() ^= 1u;
     RequireShut(MACHINE, changed, 0x5E, L"a lock opened with its detail changed");
     changed = lock;
     changed.detail.pop_back();
@@ -248,7 +249,7 @@ public:
     for (std::size_t at = 0; at < lock.sealedKey.size(); ++at)
     {
       changed = lock;
-      changed.sealedKey[at] ^= 0x80;
+      changed.sealedKey[at] ^= 0x80u;
       RequireShut(MACHINE, changed, 0x5E, L"a lock opened with a byte of it changed");
     }
     changed = lock;
@@ -290,6 +291,10 @@ public:
     Assert::IsTrue(Encoding::OpenDeviceLock(read->machine, read->locks.front(), Secret(0x5E), key));
     const auto keys = Encoding::OpenDeviceKeys(*read, key);
     Assert::IsTrue(keys.has_value());
+    if (!keys)
+    {
+      return;
+    }
     const auto again = Encoding::WriteDeviceKeys(*keys);
     const auto first = Encoding::WriteDeviceKeys(KeysOfDevice());
     Assert::IsTrue(again.has_value() && first.has_value() && *again == *first, L"other keys came out than went in");
@@ -302,6 +307,10 @@ public:
   {
     const auto record = Encoding::SealMachineKeys(MACHINE, KeysOfMachine(), RecordKeyOf(0xA0), {Locked()});
     Assert::IsTrue(record.has_value());
+    if (!record)
+    {
+      return;
+    }
     Assert::IsTrue(record->holds == Encoding::LockedKeys::Machine && record->identity == Crypto::Hash256{});
     const auto written = Encoding::WriteDeviceLockRecord(*record);
     Assert::IsTrue(written.has_value());
@@ -309,6 +318,10 @@ public:
 
     const auto keys = Encoding::OpenMachineKeys(*record, RecordKeyOf(0xA0));
     Assert::IsTrue(keys.has_value());
+    if (!keys)
+    {
+      return;
+    }
     const auto again = Encoding::WriteMachineKeys(*keys);
     const auto first = Encoding::WriteMachineKeys(KeysOfMachine());
     Assert::IsTrue(again.has_value() && first.has_value() && *again == *first);
@@ -339,7 +352,7 @@ public:
     for (std::size_t at = 0; at < record.sealed.size(); at += 7)
     {
       changed = record;
-      changed.sealed[at] ^= 1;
+      changed.sealed[at] ^= 1u;
       Assert::IsFalse(Encoding::OpenDeviceKeys(changed, key).has_value(), L"opened with a sealed byte changed");
     }
     changed = record;
@@ -349,6 +362,10 @@ public:
     // A machine's record that was sealed as a machine's does not become a device's by saying so.
     const auto machine = Encoding::SealMachineKeys(MACHINE, KeysOfMachine(), key, {Locked()});
     Assert::IsTrue(machine.has_value());
+    if (!machine)
+    {
+      return;
+    }
     changed = *machine;
     changed.holds = Encoding::LockedKeys::Device;
     changed.identity = Name(0xC1);
@@ -384,6 +401,10 @@ public:
       MACHINE, KeysOfDevice(), key,
       {Locked(DeviceLockKind::ByItself, {}, Name(0x31)), Locked(DeviceLockKind::ByItself), Locked(DeviceLockKind::PinAndChip)});
     Assert::IsTrue(record.has_value());
+    if (!record)
+    {
+      return;
+    }
     Assert::IsTrue(record->locks.size() == 3 && std::ranges::is_sorted(record->locks, Encoding::IsDeviceLockBefore));
     Assert::IsTrue(record->locks.front().kind == DeviceLockKind::PinAndChip);
 
@@ -405,6 +426,10 @@ public:
     const auto sealed = Encoding::SealDeviceKeys(MACHINE, KeysOfDevice(), key,
                                                  {Locked(DeviceLockKind::PinAndChip), Locked(DeviceLockKind::SecurityKeyAfterPin)});
     Assert::IsTrue(sealed.has_value() && Encoding::OpenDeviceKeys(*sealed, key).has_value());
+    if (!sealed)
+    {
+      return;
+    }
 
     Encoding::DeviceLockRecord changed = *sealed;
     changed.locks.push_back(Locked(DeviceLockKind::ByItself));
@@ -427,6 +452,10 @@ public:
     // The same for a machine's record.
     const auto machine = Encoding::SealMachineKeys(MACHINE, KeysOfMachine(), key, {Locked(DeviceLockKind::PinAndChip)});
     Assert::IsTrue(machine.has_value() && Encoding::OpenMachineKeys(*machine, key).has_value());
+    if (!machine)
+    {
+      return;
+    }
     changed = *machine;
     changed.locks.push_back(Locked(DeviceLockKind::SecurityKeyAfterPin));
     Assert::IsFalse(Encoding::OpenMachineKeys(changed, key).has_value());
@@ -454,7 +483,10 @@ public:
     RequireSample(SAMPLE_ASK_HOW_THE_LOCK_STANDS, Encoding::LockRequest{Encoding::AskLockState{}}, Encoding::WriteLockRequest,
                   Encoding::ReadLockRequest);
     RequireSample(SAMPLE_ASK_TO_UNLOCK,
-                  Encoding::LockRequest{Encoding::AskUnlock{.kind = DeviceLockKind::StandIn, .secret = Bytes(32, 0x5E)}},
+                  Encoding::LockRequest{Encoding::AskUnlock{.kind = DeviceLockKind::StandIn, .typed = {'4', '8', '2', '9', '1', '3'}}},
+                  Encoding::WriteLockRequest, Encoding::ReadLockRequest);
+    RequireSample(SAMPLE_ASK_TO_UNLOCK_WITH_NOTHING_TYPED,
+                  Encoding::LockRequest{Encoding::AskUnlock{.kind = DeviceLockKind::SecurityKeyAfterPin, .typed = {}}},
                   Encoding::WriteLockRequest, Encoding::ReadLockRequest);
     RequireSample(
       SAMPLE_LOCK_IS_SHUT,
@@ -467,9 +499,13 @@ public:
     RequireSample(SAMPLE_LOCK_OPENED, Encoding::LockResult{Encoding::DeviceUnlocked{}}, Encoding::WriteLockResult,
                   Encoding::ReadLockResult);
 
-    // A secret of another length is none, and a kind nobody gave out is none.
-    RequireFault(EncodingFault::SizeOutOfRange,
-                 Encoding::WriteLockRequest(Encoding::AskUnlock{.kind = DeviceLockKind::StandIn, .secret = Bytes(31, 0x5E)}));
+    // What was typed is nothing, or six bytes to sixty-four. A kind nobody gave out is none.
+    for (const std::size_t byteCount : {std::size_t{1}, std::size_t{5}, std::size_t{65}})
+    {
+      RequireFault(EncodingFault::SizeOutOfRange,
+                   Encoding::WriteLockRequest(Encoding::AskUnlock{.kind = DeviceLockKind::StandIn, .typed = Bytes(byteCount, 0x35)}));
+    }
+    Assert::IsTrue(Encoding::WriteLockRequest(Encoding::AskUnlock{.kind = DeviceLockKind::StandIn, .typed = Bytes(64, 0x35)}).has_value());
     Bytes bytes = BytesOf(SAMPLE_ASK_TO_UNLOCK);
     bytes[3] = 5;
     RequireFault(EncodingFault::UnknownNumber, Encoding::ReadLockRequest(bytes));

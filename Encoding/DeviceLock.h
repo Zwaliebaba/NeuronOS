@@ -118,6 +118,11 @@ struct DeviceLockRecord
 /// fixture tool, and of every machine until the locks of kinds 1 and 3 are built.
 [[nodiscard]] std::array<std::uint8_t, DEVICE_LOCK_SECRET_BYTES> StandInLockSecret() noexcept;
 
+/// The secret of a stand-in's lock for which somebody is to type something: these bytes, gathered into 32. It is the
+/// way a test and the fixture tool make a device that starts locked, so that the lock page and locking can be tried
+/// without a chip. It protects nothing: whoever has the disk tries every text against it, and nothing counts the tries.
+[[nodiscard]] std::array<std::uint8_t, DEVICE_LOCK_SECRET_BYTES> StandInLockSecretOf(std::span<const std::uint8_t> _typed) noexcept;
+
 /// Tries `_secret` against each lock of `_kind`, and against no other. False, with `_outRecordKey` all zeros, when none
 /// of them opens.
 [[nodiscard]] bool OpenDeviceLocks(const DeviceLockRecord& _record, DeviceLockKind _kind,
@@ -142,11 +147,11 @@ struct DeviceLockRecord
 
 /// For a test and for the fixture tool, whose keys are public: the kept value of keys under one stand-in's lock that
 /// the secret everybody knows opens. The record key and the salt are the caller's, so that a fixture is the same bytes
-/// each time it is made.
-[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteUnderStandIn(const Crypto::Hash256& _machine,
-                                                                                        const DeviceKeys& _keys,
-                                                                                        const RecordKey& _recordKey,
-                                                                                        const Crypto::Hash256& _salt) noexcept;
+/// each time it is made. With `_typed` the lock is opened by that text instead (StandInLockSecretOf), so the broker
+/// does not open it by itself and somebody has to type it at the lock page.
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault>
+WriteUnderStandIn(const Crypto::Hash256& _machine, const DeviceKeys& _keys, const RecordKey& _recordKey, const Crypto::Hash256& _salt,
+                  std::span<const std::uint8_t> _typed = {}) noexcept;
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteUnderStandIn(const Crypto::Hash256& _machine,
                                                                                         const MachineKeys& _keys,
                                                                                         const RecordKey& _recordKey,

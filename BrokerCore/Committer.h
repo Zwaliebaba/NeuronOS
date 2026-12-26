@@ -65,6 +65,10 @@ public:
   /// Something the broker acts on already could not be made durable. It ends as it does when a commit is lost, and
   /// starts again with what the store holds.
   void GiveUp() noexcept;
+  /// Whatever it served is over while the broker goes on (ADR-144: the lock of a locked device was opened). What
+  /// waits is not made, and neither is what is asked from now on: each is told that it needs checking. The commit
+  /// that is under way is told what the store says of it.
+  void End() noexcept;
 
 private:
   struct Waiting
@@ -83,6 +87,7 @@ private:
   std::deque<Waiting> m_waiting;
   bool m_isUnderWay = false;
   bool m_isLost = false;
+  bool m_hasEnded = false;
 };
 
 } // namespace Neuron::BrokerCore

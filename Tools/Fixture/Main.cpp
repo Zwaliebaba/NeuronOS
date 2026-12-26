@@ -240,7 +240,7 @@ int main()
   {
     Say(options.error());
     Say("usage: Fixture --seed <n> --center <folder> --edge <folder> --merge <component> --central <component>"
-        " [--caller <component> [--both-ways]] [--time <seconds>]");
+        " [--caller <component> [--both-ways]] [--time <seconds>] [--center-pin <six letters or more>]");
     return EXIT_NOT_RUN;
   }
   const auto mergeComponent = ReadFile(options->mergeComponent);
@@ -274,7 +274,8 @@ int main()
                                                         .callerComponent = *callerComponent,
                                                         .helperComponents = {},
                                                         .isBothWays = options->isBothWays,
-                                                        .centerOnlySeed = centerOnlySeed});
+                                                        .centerOnlySeed = centerOnlySeed,
+                                                        .centerLockTyped = options->centerPin});
   if (!state)
   {
     const bool isComponent = state.error() == FixtureFault::ComponentRefused;

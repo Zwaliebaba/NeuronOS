@@ -444,7 +444,15 @@ void Launcher::OnServiceEnded(std::size_t _index, std::uint32_t _exitStatus) noe
     Say({plan.spokenName, " ended with status ", std::to_string(_exitStatus), " and is started again."});
     return;
   }
-  Say({plan.spokenName, " ended with status ", std::to_string(_exitStatus), ". Every service is started again."});
+  if (plan.service == InstallationProcess::Broker && _exitStatus == Encoding::STATUS_DEVICE_LOCKS)
+  {
+    // Locking is stopping (ADR-144): whatever held a key, or what a key opened, ends, and starts again locked.
+    Say({"This machine locks. Every service is started again, locked."});
+  }
+  else
+  {
+    Say({plan.spokenName, " ended with status ", std::to_string(_exitStatus), ". Every service is started again."});
+  }
   RestartAll(m_allDelay.AfterRunning(now - m_allStartedNanoseconds));
 }
 

@@ -122,6 +122,8 @@ def runtime_and_broker():
       "OwnerAsks": request(10, sized(b"\x36\x37")),
       "CreateNote": request(11, u8(1) + u32(6) + optional(name(0x73)) + NO + KEPT),
       "CreateTask": request(11, u8(2) + name(0x11) + u32(3) + NO + NO + listed([])),
+      "SeatTaken": request(12, u8(1)),
+      "SeatLeft": request(12, u8(2)),
     },
     ("RuntimeToBroker", True): {
       "HostsFound": done(1, listed(HOSTS) + u8(3)),
@@ -137,6 +139,7 @@ def runtime_and_broker():
       "KeepingKeyFound": done(9, bytes([0xE6]) * 32 + u64(START)),
       "OwnerAnswered": done(10, sized(b"\x38")),
       "ObjectCreated": done(11, optional(link(8, 0x48)) + NOT_REFUSED),
+      "SeatTold": done(12, YES),
       "NoWrapForThisDevice": refused(REJECTED, NO_WRAP),
     },
     ("BrokerToRuntime", False): {

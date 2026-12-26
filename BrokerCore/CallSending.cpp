@@ -39,7 +39,9 @@ void CallSending::EndNotSent(const Sending& _sending) noexcept
   if (m_parts.sessions.IsLockedThere(receiver))
   {
     // A call to a locked device is never sent (ADR-144): it has no key to answer a device's session with. The caller
-    // is told that the device is locked, which is not the same as gone.
+    // is told that the device is locked, which is not the same as gone. Whoever came locked may be a copy of its
+    // standing key, so the device itself is looked for: if it is there, the next call finds it.
+    m_parts.sessions.LookFor(receiver);
     End(_sending, PCode::Outcome::Unreachable, DetailOf(Encoding::ServiceDetail::DeviceLocked));
     return;
   }

@@ -609,6 +609,12 @@ void Broker::RefuseWithoutIdentity(Neighbor& _neighbor, Ipc::CallArrived& _call)
   if (&_neighbor == m_runtime.get())
   {
     auto request = Encoding::ReadRuntimeToBroker(_call.record);
+    if (const auto* seat = request ? std::get_if<Encoding::TellSeat>(&*request) : nullptr)
+    {
+      // A machine that is no device yet has keys under its lock too, and locks like one.
+      ServeSeat(_call.call, *seat);
+      return;
+    }
     if (auto* asked = request ? std::get_if<Encoding::OwnerAsks>(&*request) : nullptr)
     {
       auto onAnswer = [this, call = _call.call](Encoding::OwnerAnswer&& _answer)
@@ -712,6 +718,21 @@ Encoding::LockStateShown Broker::LockState() const noexcept
   return {.standing = Encoding::LockStanding::Unlocked, .waysIn = lock->WaysIn()};
 }
 
+bool Broker::OpenLock(const Encoding::AskUnlock& _asked) noexcept
+{
+  // A stand-in's secret is made of what was typed, by anybody who has the disk too. The secret of every other way in
+  // comes from the chip or from a security key, which the broker asks itself with what was typed (ADR-146). That
+  // comes with the port's rows for them: until then no lock of those kinds is made, and none is tried.
+  if (_asked.kind != Encoding::DeviceLockKind::StandIn || _asked.typed.empty())
+  {
+    return false;
+  }
+  std::array<std::uint8_t, Encoding::DEVICE_LOCK_SECRET_BYTES> secret = Encoding::StandInLockSecretOf(_asked.typed);
+  const bool isOpen = m_reader->Unlock(_asked.kind, secret);
+  Crypto::SecureWipeObject(secret);
+  return isOpen;
+}
+
 bool Broker::ServeLockDesk(Ipc::IncomingCallId _call, std::span<const std::uint8_t> _ownerRequest) noexcept
 {
   auto owner = Encoding::ReadOwnerRequest(_ownerRequest);
@@ -734,8 +755,7 @@ bool Broker::ServeLockDesk(Ipc::IncomingCallId _call, std::span<const std::uint8
       // Nothing is tried against a lock that is open, so nobody learns from an unlocked device whether a secret fits.
       result = LockState();
     }
-    else if (unlock->secret.size() == Encoding::DEVICE_LOCK_SECRET_BYTES &&
-             m_reader->Unlock(unlock->kind, std::span<const std::uint8_t, Encoding::DEVICE_LOCK_SECRET_BYTES>(unlock->secret)))
+    else if (OpenLock(*unlock))
     {
       // The reader reads the identity with its keys, and what came meanwhile waits for it as at any start. What the
       // device did while it was locked ends here: its sessions as a locked one, and whatever waited in them.
@@ -744,9 +764,13 @@ bool Broker::ServeLockDesk(Ipc::IncomingCallId _call, std::span<const std::uint8
       if (m_endedLockedService)
       {
         m_endedLockedService->standing.secrets.clear(); // wiped: nothing of it signs any more
+        // It gets no turn from here on. What waited for one is told so, and it judges and states nothing more.
+        m_endedLockedService->parts.hasEnded = true;
+        m_endedLockedService->committer.End();
       }
       m_isLocked = false;
       m_wasUnlocked = true;
+      m_lockAtNanoseconds = m_port.MonotonicNanoseconds() + SEAT_IDLE_NANOSECONDS;
       result = Encoding::DeviceUnlocked{};
     }
     else
@@ -755,7 +779,7 @@ bool Broker::ServeLockDesk(Ipc::IncomingCallId _call, std::span<const std::uint8
       // bytes that nobody guesses, and the PIN it may come from is the chip's to count (ADR-144).
       answer.detail = DetailOf(Encoding::ServiceDetail::WrongLockSecret);
     }
-    Crypto::SecureWipe(unlock->secret.data(), unlock->secret.size());
+    Crypto::SecureWipe(unlock->typed.data(), unlock->typed.size());
   }
   if (result)
   {
@@ -766,6 +790,26 @@ bool Broker::ServeLockDesk(Ipc::IncomingCallId _call, std::span<const std::uint8
   }
   AnswerOwner(_call, answer);
   return true;
+}
+
+void Broker::ServeSeat(Ipc::IncomingCallId _call, const Encoding::TellSeat& _tell) noexcept
+{
+  if (m_wasUnlocked)
+  {
+    if (_tell.seat == Encoding::SeatState::Left)
+    {
+      // Locking is stopping: a process that has ended holds no key. The launcher ends the runtime, the instances and
+      // the screen with it and starts all of them again, locked as at any start.
+      Say("The identity broker stops, and this machine locks: its person locked it, or left it.");
+      m_exitStatus = m_exitStatus.value_or(EXIT_LOCKED);
+    }
+    else
+    {
+      m_lockAtNanoseconds = m_port.MonotonicNanoseconds() + SEAT_IDLE_NANOSECONDS;
+    }
+  }
+  Answer(*m_runtime, _call,
+         Encoding::RuntimeToBrokerAnswer{.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::SeatTold{m_wasUnlocked}});
 }
 
 bool Broker::ServeLockedIdentityDesk(Ipc::IncomingCallId _call, std::span<const std::uint8_t> _ownerRequest) noexcept
@@ -879,6 +923,12 @@ Platform::NextTurn Broker::EndTurn() noexcept
     }
   }
   const std::uint64_t now = m_port.MonotonicNanoseconds();
+  if (m_wasUnlocked && !m_exitStatus && now >= m_lockAtNanoseconds)
+  {
+    // Nobody is at it, or what would say so hangs. Either way it is not left open (ADR-144).
+    Say("The identity broker stops, and this machine locks: nobody was at it for a quarter of an hour.");
+    m_exitStatus = EXIT_LOCKED;
+  }
   for (Neighbor* neighbor : {m_launcher.get(), m_gate.get(), m_store.get(), m_runtime.get()})
   {
     neighbor->Send(now);
@@ -986,6 +1036,11 @@ void Broker::TakeRuntimeCall(Ipc::CallArrived&& _call) noexcept
     Answer(
       *m_runtime, _call.call,
       Encoding::RuntimeToBrokerAnswer{.outcome = PCode::Outcome::Rejected, .detail = DetailOf(PCode::Detail::BadValue), .results = {}});
+    return;
+  }
+  if (const auto* seat = std::get_if<Encoding::TellSeat>(&*request))
+  {
+    ServeSeat(_call.call, *seat);
     return;
   }
   Service& service = *m_service;
@@ -1210,6 +1265,10 @@ std::uint64_t Broker::NextWakeNanoseconds() noexcept
   {
     next = std::min({next, m_joining->sessions.NextWakeNanoseconds(), m_joining->joiner.NextWakeNanoseconds(),
                      m_joining->node.NextWakeNanoseconds(), m_joining->NextWakeNanoseconds()});
+  }
+  if (m_wasUnlocked)
+  {
+    next = std::min(next, m_lockAtNanoseconds);
   }
   return next;
 }

@@ -42,7 +42,7 @@ struct Scene
   {
     auto made = KeyLock::MakeStandIn(*books.port, machine);
     Assert::IsTrue(made.has_value(), L"no lock was made");
-    lock = std::move(*made);
+    lock = std::move(Held(made));
   }
 
   Household house;
@@ -113,7 +113,7 @@ public:
     Assert::IsTrue(asMachine.has_value() && asDevice.has_value());
     // The same ways in and the same machine: whoever could open the one opens the other, and nobody else.
     Assert::IsTrue(asDevice->locks == asMachine->locks && asDevice->machine == asMachine->machine);
-    Assert::IsTrue(asDevice->machine == *BrokerCore::MachineNameOf(scene.device.deviceKeys));
+    Assert::IsTrue(asDevice->machine == Held(BrokerCore::MachineNameOf(scene.device.deviceKeys)));
     // What a locked broker reads of the device stands in the clear.
     Assert::IsTrue(asDevice->identity == scene.device.identity && asDevice->device == scene.device.device &&
                    asDevice->certificate == scene.device.certificate);
@@ -189,10 +189,10 @@ public:
                                           Encoding::StandInLockSecret(), recordKey);
     Assert::IsTrue(byPin.has_value());
     std::vector<Encoding::DeviceLock> locks;
-    locks.push_back(std::move(*byPin));
+    locks.push_back(std::move(Held(byPin)));
     const auto sealed = Encoding::SealDeviceKeys(record->machine, scene.device, recordKey, std::move(locks));
     Assert::IsTrue(sealed.has_value());
-    Assert::IsTrue(lock.Take(*Encoding::WriteDeviceLockRecord(*sealed)) == KeyLock::Taken::Locked);
+    Assert::IsTrue(lock.Take(*Encoding::WriteDeviceLockRecord(Held(sealed))) == KeyLock::Taken::Locked);
 
     // A record that begins as a lock record and does not read is not taken for open keys.
     std::vector<std::uint8_t> cut = locked;

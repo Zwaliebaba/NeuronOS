@@ -425,14 +425,17 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
 - **A broker whose lock does not open by itself starts locked** (`BrokerCore/Broker.h`). It reads nothing past the
   lock and draws no key in its place. It takes no session, since what the gate brings is dropped unread, and it
   answers whatever its store or its runtime asks with detail 86, unread. The one thing it serves is desk 8
-  (`Encoding/LockDesk.h`): how the lock stands with the kinds of its ways in, and unlocking with the 32-byte secret
-  of a way in of a named kind, which is tried against the locks of that kind alone. A secret that opens none is
+  (`Encoding/LockDesk.h`): how the lock stands with the kinds of its ways in, and unlocking by a way in of a named
+  kind with what a person typed for it, six to 64 bytes, or nothing. What comes of that is tried against the locks of
+  that kind alone. For a stand-in's lock the secret is derived from what was typed
+  (`Encoding::StandInLockSecretOf`), so that a test and the fixture tool can make a device that starts locked. For the
+  kinds 1 to 3 nothing is tried yet and the answer is detail 87, until P36's process for the chip and the security
+  keys is there to ask. A secret that opens none is
   answered with detail 87 and changes nothing. One that opens lets the broker read on from where it stopped, and it
   then starts as it does today, as a device or as a machine that is no device yet. An unlocked or lockless broker
   answers a secret with how its lock stands and tries it against nothing. Unlocked is the broker's memory alone:
-  after any new start it is locked again. Only a test makes such a lock so far, of kind 4 under a secret of its
-  own. Still to come: the broker counts no wrong tries (the chip does, for the PIN), detail 88 is given out by
-  nothing, and nothing but the broker's end locks it.
+  after any new start it is locked again. Only a test and the fixture tool (`--center-pin`) make such a lock so far, of kind 4. Still to come: the broker
+  counts no wrong tries (the chip does, for the PIN), and detail 88 is given out by nothing.
   **Before a lock of kind 1 to 3 is made, the desk's request for it carries a PIN or nothing** (finding 19): by
   [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md) neither the runtime nor the screen sees what a chip or
   a security key answered, and a wrong try reaches the chip from this desk alone. A machine whose keys are under a
@@ -531,9 +534,41 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   itself has nothing to lock with. It takes nothing of a suspension it is told and goes on as a device that has not
   heard: what it signs is held by the cut either way, and one that knew and could not lock would only stop working.
   In this stage that is every device the product makes. A locked device that is told says so and
-  stays locked. Tests run each of these with two brokers. **Not yet**: the runtime, the instances and the screen do
-  not end with the broker, which is the launcher's step, and the lock page does not say that the device was
+  stays locked. Tests run each of these with two brokers. **Not yet**: the lock page does not say that the device was
   suspended or removed, or offer to destroy the keys of a removed one.
+- **A device that a person unlocked locks again, by stopping** (`BrokerCore/Broker.h`, `LauncherCore/Launcher.cpp`).
+  Not yet reviewed by the owner or for security. The runtime tells the broker how the seat stands
+  (`RuntimeToBroker` `TellSeat`): *taken* when somebody typed, pressed or moved the pointer, at most once a minute,
+  and *left* when the person presses *Lock it* on the card of the device. The broker holds the keys, so it keeps the
+  time: it ends when it is told that the seat was left, and when nobody told it for a quarter of an hour that the
+  seat is taken, so a runtime or a screen that hangs keeps no device open. It ends with status 103
+  (`Encoding::STATUS_DEVICE_LOCKS`), as it does when it locks for news of a suspension, and the launcher ends
+  everything that runs and starts all of it again, which starts locked. Where a lock opens by itself, or there is
+  none, the broker never locks and says so in its answer, and the card offers nothing. Decided while building:
+  - **The gate and the store are started again too**, unlike *Locking is stopping* above has it. The launcher starts
+    every service again when one of them ends (ADR-057), because the others hold the ends of its channels. Neither
+    holds a key, so nothing is lost by it.
+  - **The quarter of an hour is fixed.** Setting it shorter is not built.
+  - **No new standing key is made at the moment of locking.** The one in the store was renewed at half its life, so
+    it is good for 15 days at least.
+  - **The platform's word that the seat was left** (its own lock screen, sleep, another user) **is not built**, and
+    neither is holding sleep back. Both are the port's, with P36.
+- **The lock page** (`Views/LockPage.cpp`, `RuntimeServiceCore/LockSeat.h`). Not yet reviewed by the owner or for
+  security. When the broker answers what the runtime asks first with detail 86, the runtime shows the lock page and
+  nothing else: no task, no device, no name. The page says which ways in the lock has, that a stand-in's lock is a
+  test's and protects nothing, and, where no root security key opens the lock, that a forgotten PIN is the end of
+  this device. What is typed is kept in a buffer of its own that wipes itself (`Views/TypedSecret.h`), never in a
+  text field or a string. The picture and what a screen reader is told have a mark for each letter and no letter.
+  A wrong try is said to be one (87), and so is a chip that takes no more (88). The card of the device you sit at
+  says at all times that its lock is a test's.
+  **What is typed is not wiped everywhere.** It is wiped in the view, in the wish, in the request as the runtime
+  writes it and in the broker. It is not wiped in the input the screen's process sends, in the runtime's book of
+  calls that wait to be sent, or in the buffers of the channels (ADR-072, what it does not do). All of these end
+  with their processes when the device locks.
+  **Not yet**: a way in of kind 1 to 3 has no button, and the page says that this version can't ask the chip or a
+  security key. The page does not say how long ago the device synced, how long to wait after too many tries, that
+  the chip's keys are gone, or that the device was suspended or removed. The workspace of another device does not
+  show this one as locked.
 - **A store whose keys lie open is left as it was found**: its broker has no lock and writes its keys back open. That
   is the store of a unit test. The fixture tool writes lock records, with a stand-in's lock. This way in has to go
   before a real identity is made.
@@ -545,7 +580,8 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
 Package P61. Broker kept values 15 (the standing key and its certificates) and 16 (the news a device has locked
 for), `PeerKind` 8 (`Locked`) and 9 (`Told`), the peer request `PeerSuspension` with its answer, at the end of both
 lists, `HashKind` 62 to 64 (the standing certificate, a locked session's certificate, what a security key is asked for
-a lock), `ServiceDetail` 86 to 88, desk 8, `RuntimeToBroker` 13 (lock now). `DeviceKeys` becomes version 3.
+a lock), `ServiceDetail` 86 to 88, desk 8, `RuntimeToBroker` 13 (`TellSeat`: lock now, and that somebody is here). The launcher's status 103 says that a
+broker ended to lock. `DeviceKeys` becomes version 3.
 
 P36 keeps the port's rows: a key in the chip with an authorization, a lock key, the agreement, and asking a security
 key. P61 keeps the lock record, the states, the `Locked` peer and the lock page.

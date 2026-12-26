@@ -238,7 +238,9 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::AwaitDev
   }
   if (m_parts.sessions.IsLockedThere(device))
   {
-    // It is there, locked. Nobody waits out a deadline to learn that (ADR-144).
+    // It is there, locked. Nobody waits out a deadline to learn that (ADR-144). The device itself is looked for
+    // meanwhile, so that a copy of its standing key does not stand in its way for long.
+    m_parts.sessions.LookFor(device);
     Say(_call, {.outcome = PCode::Outcome::Unreachable, .detail = DetailOf(Encoding::ServiceDetail::DeviceLocked), .results = {}});
     return;
   }

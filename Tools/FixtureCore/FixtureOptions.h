@@ -3,7 +3,7 @@
 // What the fixture tool is asked on its command line:
 //
 //   Fixture --seed 1 --center <folder> --edge <folder> --merge <component> --central <component>
-//           [--caller <component>] [--time <seconds since 1970>]
+//           [--caller <component>] [--time <seconds since 1970>] [--center-pin <six letters or more>]
 //
 // A value in double quotes runs to the next one, and nothing in it has another meaning, as on the launcher's line
 // (ADR-056).
@@ -36,6 +36,7 @@ struct FixtureOptions
   std::string callerComponent; // empty where none was given
   bool isBothWays = false;     // --both-ways, which takes no value: the central machine starts the caller too
   bool isAlone = false;        // --alone, which takes no value: the center alone, with keys drawn now, and no --edge
+  std::string centerPin;       // --center-pin: the center starts locked and opens when this is typed (ADR-144). Six to 64 bytes
 };
 
 /// The options of `_commandLine`, which is without the program's name, or why they can't be taken.

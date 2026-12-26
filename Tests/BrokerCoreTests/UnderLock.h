@@ -8,6 +8,7 @@
 #include "CppUnitTest.h"
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/DeviceLock.h"
+#include "Tests/BrokerCoreTests/Household.h"
 #include "Tests/BrokerCoreTests/StoreStandIn.h"
 
 #include <algorithm>
@@ -21,6 +22,19 @@
 
 namespace Neuron::BrokerCoreTests
 {
+
+/// What a test types to open the lock it made, and the secret that makes of it.
+[[nodiscard]] inline std::vector<std::uint8_t> TypedOfTheTests()
+{
+  return {'4', '8', '2', '9', '1', '3'};
+}
+
+using LockSecret = std::array<std::uint8_t, Encoding::DEVICE_LOCK_SECRET_BYTES>;
+
+[[nodiscard]] inline LockSecret LockSecretOfTheTests()
+{
+  return Encoding::StandInLockSecretOf(TypedOfTheTests());
+}
 
 [[nodiscard]] inline Encoding::RecordKey RecordKeyOfTheTests()
 {
@@ -41,18 +55,18 @@ template <class Keys>
   auto lock = machine ? Encoding::MakeDeviceLock(*machine, Encoding::DeviceLockKind::StandIn, salt, {}, _secret, recordKey) : std::nullopt;
   Assert::IsTrue(lock.has_value(), L"no lock was made");
   std::vector<Encoding::DeviceLock> locks;
-  locks.push_back(std::move(*lock));
+  locks.push_back(std::move(Held(lock)));
   std::optional<Encoding::DeviceLockRecord> record;
   if constexpr (std::is_same_v<Keys, Encoding::DeviceKeys>)
   {
-    record = Encoding::SealDeviceKeys(*machine, _keys, recordKey, std::move(locks));
+    record = Encoding::SealDeviceKeys(Held(machine), _keys, recordKey, std::move(locks));
   }
   else
   {
-    record = Encoding::SealMachineKeys(*machine, _keys, recordKey, std::move(locks));
+    record = Encoding::SealMachineKeys(Held(machine), _keys, recordKey, std::move(locks));
   }
   Assert::IsTrue(record.has_value(), L"no record was sealed");
-  return *Encoding::WriteDeviceLockRecord(*record);
+  return *Encoding::WriteDeviceLockRecord(Held(record));
 }
 
 /// The store's keys, device's or machine's, go under a lock in place.

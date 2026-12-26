@@ -123,7 +123,10 @@ enum class Control : std::uint8_t
   Approve,
   Decline,
   NextPage,
-  PreviousPage
+  PreviousPage,
+  LockPinField, // at a device that is locked: what is typed for a way in (ADR-144)
+  Unlock,       // by the way in of the kind `number`
+  LockNow
 };
 
 struct Target

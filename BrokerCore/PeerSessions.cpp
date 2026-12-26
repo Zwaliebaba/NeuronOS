@@ -40,8 +40,8 @@ PeerSessions::PeerSessions(Platform::Port& _port, Neighbor& _gate, const Session
     m_randomness(_port),
     m_proofs(_port, _self),
     m_endpoint(_self.Name(), m_proofs, m_randomness),
-    m_onRequest(std::move(_onRequest)),
-    m_isLocked(_self.standing != nullptr)
+    m_isLocked(_self.standing != nullptr),
+    m_onRequest(std::move(_onRequest))
 {
   // While a device is here as itself, nobody is here as the same device locked (ADR-144).
   m_proofs.SetDeviceThere([this](const Crypto::Hash256& _device)

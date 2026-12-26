@@ -36,6 +36,7 @@
 #include "BrokerCore/TaskDecisions.h"
 #include "BrokerCore/VersionCommits.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/LauncherRecords.h"
 #include "Encoding/PeerAddress.h"
 #include "Platform/Event.h"
 #include "Platform/Port.h"
@@ -57,7 +58,13 @@ inline constexpr std::uint32_t EXIT_STOPPED = 0;     // it was asked to
 inline constexpr std::uint32_t EXIT_NOT_STARTED = 1; // its start or its identity is not one it can serve with
 inline constexpr std::uint32_t EXIT_LOST = 2;        // it no longer knows where its signing chain ends
 inline constexpr std::uint32_t EXIT_RENEWED = 3;     // it has a new working key or has become a device, and starts again to serve as that
-inline constexpr std::uint32_t EXIT_LOCKED = 4;      // it learned that it is suspended or removed, and starts again locked (ADR-144)
+/// The device locks, and everything starts again locked (ADR-144): its person said so or left the seat, or it learned
+/// that it is suspended or removed.
+inline constexpr std::uint32_t EXIT_LOCKED = Encoding::STATUS_DEVICE_LOCKS;
+
+/// How long a device that a person unlocked stays so while the runtime does not say that somebody is at it (ADR-144,
+/// "Two layers"). It is kept here, by what holds the keys, so that a screen or a runtime that hangs keeps no device open.
+inline constexpr std::uint64_t SEAT_IDLE_NANOSECONDS = 900 * NANOSECONDS_PER_SECOND;
 
 class Broker final : public Platform::Program
 {
@@ -141,10 +148,14 @@ private:
   /// Serves what the person asks at the desk where the device is unlocked (ADR-144), which is served in every state.
   /// False, and nothing was answered, where the request is for another desk.
   [[nodiscard]] bool ServeLockDesk(Ipc::IncomingCallId _call, std::span<const std::uint8_t> _ownerRequest) noexcept;
+  /// Tries a way in against the lock that is shut. True when it opened, and the reader then reads on.
+  [[nodiscard]] bool OpenLock(const Encoding::AskUnlock& _asked) noexcept;
   /// A key event with its signatures, handed in at a locked device that reads its log. False when it is not that.
   [[nodiscard]] bool ServeLockedIdentityDesk(Ipc::IncomingCallId _call, std::span<const std::uint8_t> _ownerRequest) noexcept;
   void AnswerOwner(Ipc::IncomingCallId _call, const Encoding::OwnerAnswer& _answer) noexcept;
   [[nodiscard]] Encoding::LockStateShown LockState() const noexcept;
+  /// What the runtime says of the seat (ADR-144). Only a device that a person unlocked has anything to lock with.
+  void ServeSeat(Ipc::IncomingCallId _call, const Encoding::TellSeat& _tell) noexcept;
   [[nodiscard]] Platform::NextTurn EndTurn() noexcept;
   void TakeCalls() noexcept;
   void TakeLauncherCall(const Ipc::CallArrived& _call) noexcept;
@@ -174,6 +185,7 @@ private:
   bool m_isLocked = false;
   bool m_wasUnlocked = false;                                // a person opened the lock since this start: such a device gets a standing key
   std::uint64_t m_nextStandingKeyNanoseconds = 0;            // when it makes the next one
+  std::uint64_t m_lockAtNanoseconds = 0;                     // when it locks, unless it is told before that somebody is at it
   std::deque<std::pair<Neighbor*, Ipc::CallArrived>> m_held; // calls that came before any of the three
   std::uint64_t m_nextMaintenanceNanoseconds = 0;
   std::optional<std::uint64_t> m_nextExpiryNanoseconds; // on the wall clock

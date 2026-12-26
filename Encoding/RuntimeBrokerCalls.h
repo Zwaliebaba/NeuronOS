@@ -167,8 +167,25 @@ struct CommitCreation
   bool operator==(const CommitCreation&) const = default;
 };
 
+/// What the runtime knows of the seat at a device that a person unlocked (ADR-144, "Two layers").
+enum class SeatState : std::uint8_t
+{
+  Taken = 1, // somebody typed or moved the pointer since the runtime last said so
+  Left = 2   // the person locks the device, or the platform says that the seat was left
+};
+
+/// Says how the seat stands. The broker locks a device that a person unlocked when it is told that the seat was left,
+/// and when nobody has told it for a while that the seat is taken: the broker holds the keys, so it keeps that time, and
+/// a runtime or a screen that hangs keeps no device open. A broker that is locked answers it like everything else.
+struct TellSeat
+{
+  SeatState seat = SeatState::Taken;
+
+  bool operator==(const TellSeat&) const = default;
+};
+
 using RuntimeToBroker = std::variant<FindHosts, FindCapabilities, CheckCapability, SendCall, CommitVersion, JudgeChanges, AwaitDevice,
-                                     FindEpoch, FindKeepingKey, OwnerAsks, CommitCreation>;
+                                     FindEpoch, FindKeepingKey, OwnerAsks, CommitCreation, TellSeat>;
 
 /// Whether the task an object belongs to is sensitive, as far as the broker can tell now.
 enum class TaskSensitivity : std::uint8_t
@@ -277,9 +294,19 @@ struct ObjectCreated
   bool operator==(const ObjectCreated&) const = default;
 };
 
+struct SeatTold
+{
+  /// The broker goes by it: a person unlocked this device, so it locks when the seat is left, which is now where that
+  /// was told, and it ends for that and the device starts again locked. False where there is nothing to lock with: the
+  /// machine's lock opens by itself, or it has none.
+  bool isKept = false;
+
+  bool operator==(const SeatTold&) const = default;
+};
+
 using RuntimeToBrokerAnswer =
   ServiceAnswer<std::variant<HostsFound, CapabilitiesFound, CapabilityChecked, CallAnswered, VersionCommitted, ChangesJudged, DeviceReached,
-                             EpochFound, KeepingKeyFound, OwnerAnswered, ObjectCreated>>;
+                             EpochFound, KeepingKeyFound, OwnerAnswered, ObjectCreated, SeatTold>>;
 
 // ── The broker asks the runtime ──
 

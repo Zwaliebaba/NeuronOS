@@ -19,7 +19,8 @@ template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskUnlock>& _asked) noexcept
 {
   _archive.Enumerated(_asked.kind);
-  _archive.Bytes(_asked.secret, DEVICE_LOCK_SECRET_BYTES, DEVICE_LOCK_SECRET_BYTES);
+  _archive.Bytes(_asked.typed, 0, LOCK_TYPED_BYTES_MAX);
+  _archive.Require(_asked.typed.empty() || _asked.typed.size() >= LOCK_TYPED_BYTES_MIN, EncodingFault::SizeOutOfRange);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<LockStateShown>& _state) noexcept

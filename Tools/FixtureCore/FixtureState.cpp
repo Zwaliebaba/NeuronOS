@@ -179,12 +179,12 @@ struct UnwrappingKey
 static_assert(sizeof(Crypto::Hash256) == Crypto::XWING_SEED_BYTES);
 
 /// A device's keys as its broker keeps them: under a lock (ADR-144), and the lock is a stand-in's, which the broker
-/// opens by itself. The record key and the salt come from the seed like everything else, so nothing here is secret.
+/// opens by itself, or with `_typed` one that opens when somebody types that at the lock page. The record key and the salt come from the seed like everything else, so nothing here is secret.
 [[nodiscard]] std::vector<std::uint8_t> DeviceKeysRecord(Builder& _builder, const Crypto::Hash256& _identity,
                                                          const Crypto::Hash256& _device, const Crypto::Hash256& _certificate,
                                                          const SignerKey& _deviceKey, const SignerKey& _workingKey,
                                                          const UnwrappingKey& _unwrappingKey, const Crypto::Hash256& _recordKey,
-                                                         const Crypto::Hash256& _salt) noexcept
+                                                         const Crypto::Hash256& _salt, std::string_view _typed) noexcept
 {
   Encoding::DeviceKeys keys;
   keys.identity = _identity;
@@ -196,7 +196,8 @@ static_assert(sizeof(Crypto::Hash256) == Crypto::XWING_SEED_BYTES);
   Encoding::RecordKey recordKey;
   std::ranges::copy(_recordKey, recordKey.Fill().begin());
   const auto machine = Encoding::NameOf(_deviceKey.group);
-  return _builder.Take(machine ? Encoding::WriteUnderStandIn(*machine, keys, recordKey, _salt)
+  const std::vector<std::uint8_t> typed(_typed.begin(), _typed.end()); // of a fixture: everybody knows it
+  return _builder.Take(machine ? Encoding::WriteUnderStandIn(*machine, keys, recordKey, _salt, typed)
                                : std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault>(std::unexpected(machine.error())));
 }
 
@@ -644,20 +645,21 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
 
   const auto keepKeys = [&](Records& _store, const Crypto::Hash256& _device, const Crypto::Hash256& _certificate,
                             const SignerKey& _deviceKey, const SignerKey& _workingKey, const UnwrappingKey& _unwrappingKey,
-                            std::string_view _recordKey, std::string_view _salt) noexcept
+                            std::string_view _recordKey, std::string_view _salt, std::string_view _typed) noexcept
   {
     builder.Commit({&_store},
                    {Encoding::KeptValueEntry{.service = Encoding::KeepingService::Broker,
                                              .name = Encoding::KEPT_DEVICE_KEYS,
                                              .value = DeviceKeysRecord(builder, names.identity, _device, _certificate, _deviceKey,
                                                                        _workingKey, _unwrappingKey, FixtureSecret(_input.seed, _recordKey),
-                                                                       FixtureSecret(_input.seed, _salt))}});
+                                                                       FixtureSecret(_input.seed, _salt), _typed)}});
   };
   keepKeys(center, names.centerDevice, names.centerCertificate, centerKey, centerWorking, centerUnwrapping, "center lock record key",
-           "center lock salt");
+           "center lock salt", _input.centerLockTyped);
   if (hasEdge)
   {
-    keepKeys(edge, names.edgeDevice, names.edgeCertificate, edgeKey, edgeWorking, edgeUnwrapping, "edge lock record key", "edge lock salt");
+    keepKeys(edge, names.edgeDevice, names.edgeCertificate, edgeKey, edgeWorking, edgeUnwrapping, "edge lock record key", "edge lock salt",
+             {});
   }
 
   // ── The recovery key's private half, locked once for each root key, on the home device (ADR-136) ──

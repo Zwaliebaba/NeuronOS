@@ -3,6 +3,7 @@
 #include "RuntimeServiceCore/WorkspaceHost.h"
 
 #include "Crypto/HashKind.h"
+#include "Crypto/SecureWipe.h"
 #include "Drawing/Geometry.h"
 #include "Drawing/Utf8.h"
 #include "Encoding/AppManifest.h"
@@ -49,6 +50,16 @@ constexpr std::size_t SHOWN_OBJECTS_MAX = 4096;
 template <class Results, class Answer> [[nodiscard]] Results* DoneIn(std::optional<Answer>& _answer) noexcept
 {
   return _answer && _answer->outcome == PCode::Outcome::Done && _answer->results ? std::get_if<Results>(&*_answer->results) : nullptr;
+}
+
+/// What a desk of the broker answered, or why there is no answer of it.
+[[nodiscard]] Encoding::OwnerAnswer OwnerAnswerOf(std::optional<Encoding::RuntimeToBrokerAnswer>& _answer) noexcept
+{
+  const auto* carried = DoneIn<Encoding::OwnerAnswered>(_answer);
+  auto answer = carried != nullptr ? Encoding::ReadOwnerAnswer(carried->answer) : std::unexpected(Encoding::EncodingFault::Truncated);
+  return answer ? std::move(*answer)
+                : Encoding::OwnerAnswer{
+                    .outcome = _answer ? _answer->outcome : PCode::Outcome::TimedOut, .detail = _answer ? _answer->detail : 0, .body = {}};
 }
 
 /// Why something was not done, for a person.
@@ -136,6 +147,18 @@ WorkspaceHost::WorkspaceHost(RootKeySigner* _signer) noexcept
                .onChanged = [this] { Gather(); },
                .sayWrong = [this](std::string _words) { SayWrong(std::move(_words)); },
                .sayRefused = [this](const Encoding::OwnerAnswer& _answer) { SayRefused(_answer.outcome, _answer.detail); }}),
+    m_lock({.ask = [this](const Encoding::LockRequest& _request, LockSeat::OnLock _then) { AskLock(_request, std::move(_then)); },
+            .tellSeat = [this](Encoding::SeatState _seat, LockSeat::OnSeat _then) { TellSeat(_seat, std::move(_then)); },
+            .askWhatThisIs = [this] { AskDevices(); },
+            .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
+            .onChanged = [this] { Gather(); },
+            .say =
+              [this](std::string _words, bool _isBad)
+            {
+              m_view.Say(std::move(_words), _isBad);
+              m_isDirty = true;
+            },
+            .sayRefused = [this](const Encoding::OwnerAnswer& _answer) { SayRefused(_answer.outcome, _answer.detail); }}),
     m_adding(
       {.ask = [this](const Encoding::PairingRequest& _request, DeviceAdding::OnAnswer _then) { AskPairing(_request, std::move(_then)); },
        .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
@@ -531,6 +554,7 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
   m_reader.OnTime();
   m_pinning.OnTime();
   m_machine.OnTime();
+  m_lock.OnTime();
   m_adding.OnTime();
   m_recoveryKey.OnTime();
   m_packages.OnTime();
@@ -563,9 +587,9 @@ void WorkspaceHost::OnTime(const Moment& _now) noexcept
 std::uint64_t WorkspaceHost::NextDeadlineNanoseconds() const noexcept
 {
   std::uint64_t next = std::min(m_reader.NextDeadlineNanoseconds(), m_pinning.NextDeadlineNanoseconds());
-  for (const std::uint64_t at :
-       {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds(), m_adding.NextNanoseconds(),
-        m_packages.NextNanoseconds(), m_shelf.NextNanoseconds(), m_restoreAtNanoseconds, m_recoveryKey.NextNanoseconds()})
+  for (const std::uint64_t at : {m_retryAtNanoseconds, m_backupAtNanoseconds, m_introduceAtNanoseconds, m_machine.NextNanoseconds(),
+                                 m_lock.NextNanoseconds(), m_adding.NextNanoseconds(), m_packages.NextNanoseconds(),
+                                 m_shelf.NextNanoseconds(), m_restoreAtNanoseconds, m_recoveryKey.NextNanoseconds()})
   {
     next = at == 0 ? next : std::min(next, at);
   }
@@ -720,15 +744,7 @@ void WorkspaceHost::AskDesk(Encoding::OwnerDesk _desk, std::vector<std::uint8_t>
 {
   const auto request = Encoding::WriteOwnerRequest({.desk = _desk, .body = std::move(_body)});
   m_calls.AskBroker(Encoding::OwnerAsks{.request = request.value_or(std::vector<std::uint8_t>{})},
-                    [then = std::move(_then)](std::optional<Encoding::RuntimeToBrokerAnswer>&& _answer)
-                    {
-                      const auto* carried = DoneIn<Encoding::OwnerAnswered>(_answer);
-                      const auto answer = carried != nullptr ? Encoding::ReadOwnerAnswer(carried->answer)
-                                                             : std::unexpected(Encoding::EncodingFault::Truncated);
-                      then(answer.value_or(Encoding::OwnerAnswer{.outcome = _answer ? _answer->outcome : PCode::Outcome::TimedOut,
-                                                                 .detail = _answer ? _answer->detail : 0,
-                                                                 .body = {}}));
-                    });
+                    [then = std::move(_then)](std::optional<Encoding::RuntimeToBrokerAnswer>&& _answer) { then(OwnerAnswerOf(_answer)); });
 }
 
 void WorkspaceHost::AskIdentity(const Encoding::IdentityRequest& _request, OnIdentity _then) noexcept
@@ -771,6 +787,45 @@ void WorkspaceHost::AskPairing(const Encoding::PairingRequest& _request, Machine
           });
 }
 
+void WorkspaceHost::AskLock(const Encoding::LockRequest& _request, LockSeat::OnLock _then) noexcept
+{
+  // What a person typed may be in it, so each copy that is made here is wiped once the next is written, and the broker
+  // wipes what it reads. What waits to be sent is the call book's and the channel's, and is not wiped (ADR-144).
+  Encoding::OwnerRequest owner{.desk = Encoding::OwnerDesk::Lock, .body = {}};
+  if (auto body = Encoding::WriteLockRequest(_request))
+  {
+    owner.body = std::move(*body);
+  }
+  Encoding::OwnerAsks asks{.request = {}};
+  if (auto written = Encoding::WriteOwnerRequest(owner))
+  {
+    asks.request = std::move(*written);
+  }
+  Crypto::SecureWipe(owner.body.data(), owner.body.size());
+  Encoding::RuntimeToBroker asked{std::move(asks)};
+  m_calls.AskBroker(asked,
+                    [then = std::move(_then)](std::optional<Encoding::RuntimeToBrokerAnswer>&& _answer)
+                    {
+                      const Encoding::OwnerAnswer answer = OwnerAnswerOf(_answer);
+                      const auto result = Encoding::ReadLockResult(answer.body);
+                      then(answer, answer.outcome == PCode::Outcome::Done && result ? &*result : nullptr);
+                    });
+  if (auto* sent = std::get_if<Encoding::OwnerAsks>(&asked))
+  {
+    Crypto::SecureWipe(sent->request.data(), sent->request.size());
+  }
+}
+
+void WorkspaceHost::TellSeat(Encoding::SeatState _seat, LockSeat::OnSeat _then) noexcept
+{
+  m_calls.AskBroker(Encoding::TellSeat{.seat = _seat},
+                    [then = std::move(_then)](std::optional<Encoding::RuntimeToBrokerAnswer>&& _answer)
+                    {
+                      const auto* told = DoneIn<Encoding::SeatTold>(_answer);
+                      then(told != nullptr ? std::optional(told->isKept) : std::nullopt);
+                    });
+}
+
 void WorkspaceHost::AskDevices() noexcept
 {
   if (std::exchange(m_isAskingDevices, true))
@@ -786,6 +841,7 @@ void WorkspaceHost::AskDevices() noexcept
                 if (const auto* known = _result != nullptr ? std::get_if<Encoding::DevicesKnown>(_result) : nullptr)
                 {
                   m_machine.Forget();
+                  m_lock.Forget();
                   if (m_hasScreen)
                   {
                     m_recoveryKey.Begin(); // which root keys count may have changed
@@ -805,6 +861,11 @@ void WorkspaceHost::AskDevices() noexcept
                 else if (_answer.detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::NoIdentity))
                 {
                   m_machine.Begin();
+                }
+                else if (_answer.detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::DeviceLocked))
+                {
+                  // Nothing is asked again by the clock: the broker says nothing else until somebody unlocks it here.
+                  m_lock.Begin();
                 }
                 else
                 {
@@ -1458,6 +1519,9 @@ void WorkspaceHost::Gather() noexcept
 {
   Views::ShownWorkspace shown;
   shown.machine = m_machine.Shown();
+  shown.lock = m_lock.Shown();
+  shown.canBeLocked = m_lock.CanBeLocked();
+  shown.hasLockOfATest = m_lock.HasLockOfATest();
   shown.pairing = m_adding.Shown();
   shown.restore = m_restore;
   shown.recoveryKey = m_recoveryKey.Shown();
@@ -2521,6 +2585,14 @@ void WorkspaceHost::CarryOut(const Views::WorkspaceWish& _wish) noexcept
   {
     m_machine.Open();
   }
+  else if (const auto* unlock = std::get_if<Views::UnlockWish>(&_wish))
+  {
+    m_lock.Unlock(unlock->kind, unlock->typed);
+  }
+  else if (std::holds_alternative<Views::LockWish>(_wish))
+  {
+    m_lock.LockNow(); // without a question: whoever may lock it may unlock it
+  }
   else if (const auto* typed = std::get_if<Views::TypeDeviceCodeWish>(&_wish))
   {
     m_machine.TypeCode(typed->code);
@@ -2657,6 +2729,10 @@ void WorkspaceHost::TakeInput(const Encoding::TakeInput& _taken) noexcept
       return;
     }
     m_isDirty = m_view.Take(_taken.input, m_shown) || m_isDirty;
+    if (!std::holds_alternative<Encoding::PressesLost>(_taken.input))
+    {
+      m_lock.OnInput(); // somebody is here
+    }
     if (const auto wish = m_view.TakeWish())
     {
       CarryOut(*wish);

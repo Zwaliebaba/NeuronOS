@@ -6,6 +6,7 @@
 #include "Crypto/SigningKey.h"
 #include "Encoding/Change.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/DeviceLock.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/StoreRecord.h"
 #include "Encoding/Token.h"
@@ -49,7 +50,8 @@ void Look(std::span<const std::uint8_t> _record, Held& _held) noexcept
     {
       if (kept->service == Encoding::KeepingService::Broker && kept->name == Encoding::KEPT_DEVICE_KEYS)
       {
-        if (auto keys = Encoding::ReadDeviceKeys(*kept->value))
+        // Under the lock of a fixture, which the secret everybody knows opens (ADR-144).
+        if (auto keys = Encoding::ReadKeptDeviceKeys(*kept->value))
         {
           _held.keys = std::move(*keys);
         }

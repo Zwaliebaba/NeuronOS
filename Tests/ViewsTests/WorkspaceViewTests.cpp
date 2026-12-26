@@ -946,6 +946,94 @@ public:
     address.ipv6 = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 192, 168, 0, 10};
     Assert::AreEqual(std::string("192.168.0.10:4400"), Views::AddressWords(address));
   }
+
+  TEST_METHOD(ALockedDeviceShowsItsLockAndNothingElse)
+  {
+    using Encoding::DeviceLockKind;
+    Seat seat;
+    seat.workspace.lock = Views::ShownLock{};
+    std::string text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains("This device is locked") && text.contains("Asking how it is opened"));
+    Assert::IsTrue(!text.contains("YOUR TASKS") && !text.contains("Book a trip") && ButtonsIn(seat.Look(), "Your devices").empty(),
+                   L"a locked device shows none of your work");
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Unlock").empty(), L"nobody knows yet how it is opened");
+
+    seat.workspace.lock->waysIn = {DeviceLockKind::StandIn};
+    text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains("This lock is a test’s"), L"a lock that protects nothing says so");
+
+    // What is typed goes to the lock without a press, and no letter of it is in the picture.
+    seat.Type("482913");
+    text = TextIn(seat.Look());
+    Assert::IsFalse(text.contains("482913") || text.contains("4829"), L"the PIN is in the picture");
+    Assert::IsTrue(text.contains("\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\xE2\x80\xA2\n"), L"a mark for each letter");
+    for (const Drawing::Command& command : CommandsOf(seat.Look()))
+    {
+      if (const auto* item = std::get_if<Drawing::BeginItem>(&command))
+      {
+        Assert::IsFalse(item->description.value.contains("4829"), L"the PIN is in what is read aloud");
+      }
+    }
+    seat.Hit(Key::Backspace);
+    seat.Type("7");
+    seat.Hit(Key::Enter);
+    const auto wish = seat.Wanted<Views::UnlockWish>();
+    Assert::IsTrue(wish.kind == DeviceLockKind::StandIn);
+    const std::string_view expected = "482917";
+    Assert::IsTrue(std::ranges::equal(wish.typed.View(), expected, {}, [](std::uint8_t _byte) { return static_cast<char>(_byte); }));
+    Assert::IsFalse(TextIn(seat.Look()).contains("\xE2\x80\xA2"), L"what was typed stays with the view after it was handed on");
+
+    // While it is tried there is nothing to press, and a wrong try leaves the page as it was.
+    seat.workspace.lock->isAsked = true;
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Unlock").empty() && TextIn(seat.Look()).contains("Opening it"));
+    seat.workspace.lock->isAsked = false;
+    seat.Type("12345");
+    seat.Press("Unlock");
+    Assert::IsFalse(seat.view.TakeWish().has_value(), L"that is too short for a PIN");
+    Assert::IsTrue(TextIn(seat.Look()).contains("six digits or more"));
+    seat.Type("6");
+    seat.Press("Unlock");
+    Assert::AreEqual(std::size_t{6}, seat.Wanted<Views::UnlockWish>().typed.View().size());
+
+    // Once it is open the work is back, and what was typed and not sent is gone.
+    seat.Type("999999");
+    seat.workspace.lock.reset();
+    Assert::IsTrue(TextIn(seat.Look()).contains("YOUR TASKS"));
+    seat.workspace.lock = Views::ShownLock{.waysIn = {DeviceLockKind::StandIn}};
+    Assert::IsFalse(TextIn(seat.Look()).contains("\xE2\x80\xA2"));
+  }
+
+  TEST_METHOD(ALockSaysWhatThisVersionCanNotAskYet)
+  {
+    using Encoding::DeviceLockKind;
+    Seat seat;
+    seat.workspace.lock = Views::ShownLock{.waysIn = {DeviceLockKind::PinAndChip}};
+    std::string text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains("can’t ask the chip yet") && text.contains("If you forget the PIN, this device is at its end"));
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Unlock").empty() && ButtonsIn(seat.Look(), "The PIN of this device").empty());
+    Assert::IsFalse(text.contains("a test’s"));
+    seat.Type("482913");
+    seat.Hit(Key::Enter);
+    Assert::IsFalse(seat.view.TakeWish().has_value(), L"there is no way in to try");
+
+    seat.workspace.lock->waysIn = {DeviceLockKind::PinAndChip, DeviceLockKind::SecurityKeyAfterPin};
+    text = TextIn(seat.Look());
+    Assert::IsTrue(text.contains("can’t ask a security key yet") && !text.contains("at its end"));
+  }
+
+  TEST_METHOD(ADeviceThatAPersonUnlockedCanBeLockedAtItsCard)
+  {
+    Seat seat;
+    seat.Press("Your devices");
+    Assert::IsTrue(ButtonsIn(seat.Look(), "Lock it").empty(), L"a device that nobody unlocked has nothing to lock with");
+    Assert::IsFalse(TextIn(seat.Look()).contains("a test’s"));
+    seat.workspace.canBeLocked = true;
+    seat.workspace.hasLockOfATest = true;
+    Assert::AreEqual(std::size_t{1}, ButtonsIn(seat.Look(), "Lock it").size(), L"only this device");
+    Assert::IsTrue(TextIn(seat.Look()).contains("Its lock is a test’s"));
+    seat.Press("Lock it");
+    static_cast<void>(seat.Wanted<Views::LockWish>());
+  }
 };
 
 } // namespace Neuron::ViewsTests

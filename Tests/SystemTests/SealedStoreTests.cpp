@@ -285,6 +285,10 @@ public:
             {
               const auto machine = Encoding::ReadKeptMachineKeys(*kept->value);
               Assert::IsTrue(machine.has_value(), L"a lock record holds no keys that the test's secret opens");
+              if (!machine)
+              {
+                return;
+              }
               secrets.insert(secrets.end(), machine->signingKeys.begin(), machine->signingKeys.end());
               secrets.insert(secrets.end(), machine->unwrappingKeys.begin(), machine->unwrappingKeys.end());
             }

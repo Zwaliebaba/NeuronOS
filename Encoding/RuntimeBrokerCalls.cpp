@@ -12,6 +12,11 @@ template <> struct LastNumber<ChangeVerdict>
   static constexpr ChangeVerdict VALUE = ChangeVerdict::NotYet;
 };
 
+template <> struct LastNumber<SeatState>
+{
+  static constexpr SeatState VALUE = SeatState::Left;
+};
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<FindHosts>& _find) noexcept
 {
   DescribeName(_archive, _find.object);
@@ -151,6 +156,16 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   _archive.Optional(_created.change, [&_archive](auto& _change) { DescribeItem(_archive, _change); });
   Describe(_archive, _created.refusal);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<TellSeat>& _tell) noexcept
+{
+  _archive.Enumerated(_tell.seat);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SeatTold>& _told) noexcept
+{
+  _archive.Flag(_told.isKept);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<ServeCall>& _call) noexcept

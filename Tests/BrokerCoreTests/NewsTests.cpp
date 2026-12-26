@@ -125,9 +125,7 @@ using Secret = std::array<std::uint8_t, Encoding::DEVICE_LOCK_SECRET_BYTES>;
 
 [[nodiscard]] Secret SecretOfTheTest()
 {
-  Secret secret{};
-  secret.fill(0x5E);
-  return secret;
+  return LockSecretOfTheTests();
 }
 
 } // namespace
@@ -252,11 +250,10 @@ public:
     PutUnderLock(edge, SecretOfTheTest());
     const auto unlock = [&machine]
     {
-      const Secret secret = SecretOfTheTest();
-      const auto answer = machine.Ask(0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest(
-                                           {.desk = Encoding::OwnerDesk::Lock,
-                                            .body = *Encoding::WriteLockRequest(Encoding::AskUnlock{
-                                              .kind = Encoding::DeviceLockKind::StandIn, .secret = {secret.begin(), secret.end()}})})});
+      const auto answer = machine.Ask(
+        0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Lock,
+                                                             .body = *Encoding::WriteLockRequest(Encoding::AskUnlock{
+                                                               .kind = Encoding::DeviceLockKind::StandIn, .typed = TypedOfTheTests()})})});
       return Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer)->outcome == PCode::Outcome::Done;
     };
     const auto comes = [&machine, &centerName] { Come(machine, centerName); };
@@ -276,7 +273,7 @@ public:
     // The edge comes to the center with a round of sync, and is told. It keeps what it locks for, and then it ends.
     comes();
     Assert::IsTrue(machine.RunUntil([&machine] { return machine.At(0).exitStatus.has_value(); }), L"a device that was told did not lock");
-    Assert::AreEqual(BrokerCore::EXIT_LOCKED, *machine.At(0).exitStatus);
+    Assert::AreEqual(BrokerCore::EXIT_LOCKED, Held(machine.At(0).exitStatus));
     Assert::IsTrue(machine.HasSaid("This device was suspended by one of your devices."));
     const auto kept = Encoding::ReadNewsLockedFor(edge.brokerValues.at(Encoding::KEPT_NEWS_LOCKED_FOR));
     Assert::IsTrue(kept.has_value() && kept->events == std::vector{NameOf(suspension)}, L"what it locked for was not kept first");
@@ -334,11 +331,10 @@ public:
     PutUnderLock(edge, SecretOfTheTest());
     const auto unlock = [&machine]
     {
-      const Secret secret = SecretOfTheTest();
-      const auto answer = machine.Ask(0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest(
-                                           {.desk = Encoding::OwnerDesk::Lock,
-                                            .body = *Encoding::WriteLockRequest(Encoding::AskUnlock{
-                                              .kind = Encoding::DeviceLockKind::StandIn, .secret = {secret.begin(), secret.end()}})})});
+      const auto answer = machine.Ask(
+        0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Lock,
+                                                             .body = *Encoding::WriteLockRequest(Encoding::AskUnlock{
+                                                               .kind = Encoding::DeviceLockKind::StandIn, .typed = TypedOfTheTests()})})});
       return Encoding::ReadOwnerAnswer(ResultOf<Encoding::OwnerAnswered>(answer).answer)->outcome == PCode::Outcome::Done;
     };
     machine.Start();
@@ -355,8 +351,8 @@ public:
     house.Show(first);
     const SignedRecord second = house.RootEvent(
       Encoding::NameHeir{.removedDevice = house.devices[CENTER].name, .heir = {.device = house.devices[LAPTOP].name, .start = {}}});
-    Assert::IsTrue(std::ranges::find(Encoding::ReadKeyEvent(second.record)->restsOn, NameOf(first)) !=
-                   Encoding::ReadKeyEvent(second.record)->restsOn.end());
+    const auto secondEvent = Encoding::ReadKeyEvent(second.record);
+    Assert::IsTrue(secondEvent.has_value() && std::ranges::contains(secondEvent->restsOn, NameOf(first)));
     Held(machine.around.stranger).alsoPeers = {PeerName{.kind = PeerKind::Locked, .name = house.devices[EDGE].name}};
     const auto told = machine.AskAsStranger(0, *Encoding::WritePeerRequest(Encoding::PeerKeyEvents{{first}}),
                                             PeerName{.kind = PeerKind::Locked, .name = house.devices[EDGE].name});

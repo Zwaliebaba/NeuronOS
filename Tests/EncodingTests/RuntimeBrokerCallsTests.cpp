@@ -106,6 +106,14 @@ public:
                                                                              .owningTask = {},
                                                                              .binding = {}},
                                                                 .kept = {}});
+    RequireRequest(SAMPLE_SEAT_TAKEN, Encoding::TellSeat{.seat = Encoding::SeatState::Taken});
+    RequireRequest(SAMPLE_SEAT_LEFT, Encoding::TellSeat{.seat = Encoding::SeatState::Left});
+  }
+
+  TEST_METHOD(ASeatInNoKnownStateIsRefused)
+  {
+    RequireFault(EncodingFault::UnknownNumber, Encoding::WriteRuntimeToBroker(Encoding::TellSeat{.seat = Encoding::SeatState{0}}));
+    RequireFault(EncodingFault::UnknownNumber, Encoding::WriteRuntimeToBroker(Encoding::TellSeat{.seat = Encoding::SeatState{3}}));
   }
 
   TEST_METHOD(TheAnswersAreTheKnownBytes)
@@ -134,6 +142,7 @@ public:
                   Done<Answer>(Encoding::KeepingKeyFound{.key = Name(0xE6), .timeNanoseconds = START_NANOSECONDS}));
     RequireAnswer(SAMPLE_OWNER_ANSWERED, Done<Answer>(Encoding::OwnerAnswered{.answer = {0x38}}));
     RequireAnswer(SAMPLE_OBJECT_CREATED, Done<Answer>(Encoding::ObjectCreated{.change = Link(8, 0x48), .refusal = {}}));
+    RequireAnswer(SAMPLE_SEAT_TOLD, Done<Answer>(Encoding::SeatTold{.isKept = true}));
     RequireAnswer(SAMPLE_NO_WRAP_FOR_THIS_DEVICE, NotDone<Answer>(Outcome::Rejected, DetailNumber(Encoding::ServiceDetail::NoWrap)));
   }
 

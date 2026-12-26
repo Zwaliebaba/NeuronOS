@@ -55,6 +55,7 @@ struct ServingParts
   bool isRenewingKey = false;                   // a new working key is being made and kept (BrokerCore/KeyRenewal.h)
   bool hasNewKey = false;                       // and it is kept: the broker ends, and starts again under it
   bool keepsStandingKey = false;                // a person opened this device's lock since the start (ADR-144)
+  bool hasEnded = false;                        // what these parts served is over while the broker goes on: they judge and state no more
 };
 
 /// How a check's refusal reads to whoever asked: a PCode::Detail where the app is meant, and else a ServiceDetail.

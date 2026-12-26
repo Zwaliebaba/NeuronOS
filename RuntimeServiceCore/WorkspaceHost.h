@@ -24,6 +24,7 @@
 #include "RuntimeServiceCore/AppShelf.h"
 #include "RuntimeServiceCore/CallBook.h"
 #include "RuntimeServiceCore/DeviceAdding.h"
+#include "RuntimeServiceCore/LockSeat.h"
 #include "RuntimeServiceCore/MachineDesk.h"
 #include "RuntimeServiceCore/ObjectReader.h"
 #include "RuntimeServiceCore/PackageDesk.h"
@@ -238,6 +239,8 @@ private:
   void AskDesk(Encoding::OwnerDesk _desk, std::vector<std::uint8_t> _body,
                std::function<void(const Encoding::OwnerAnswer&)> _then) noexcept;
   void AskPairing(const Encoding::PairingRequest& _request, MachineDesk::OnPairing _then) noexcept;
+  void AskLock(const Encoding::LockRequest& _request, LockSeat::OnLock _then) noexcept;
+  void TellSeat(Encoding::SeatState _seat, LockSeat::OnSeat _then) noexcept;
   /// Has an event put into words, asked about, signed and submitted. The last is called once it counts.
   void PrepareEvent(const Encoding::KeyEventWish& _wish, Then _onDone = {}) noexcept;
   void Approve(const Crypto::Hash256& _task, const Encoding::ApprovalBody& _body, Then _then) noexcept;
@@ -258,6 +261,7 @@ private:
   RootKeySigner* m_signer;
   CallBook m_calls;
   MachineDesk m_machine;
+  LockSeat m_lock;
   DeviceAdding m_adding;
   PackageDesk m_packages;
   AppShelf m_shelf;

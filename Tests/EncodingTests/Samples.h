@@ -914,7 +914,10 @@ inline constexpr std::string_view SAMPLE_ASK_HOW_THE_LOCK_STANDS =
   "010001";
 
 inline constexpr std::string_view SAMPLE_ASK_TO_UNLOCK =
-  "01000204200000005e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e";
+  "0100020406000000343832393133";
+
+inline constexpr std::string_view SAMPLE_ASK_TO_UNLOCK_WITH_NOTHING_TYPED =
+  "0100020200000000";
 
 inline constexpr std::string_view SAMPLE_LOCK_IS_SHUT =
   "01000103020000000102";

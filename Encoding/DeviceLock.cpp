@@ -254,6 +254,17 @@ std::array<std::uint8_t, DEVICE_LOCK_SECRET_BYTES> StandInLockSecret() noexcept
   return secret;
 }
 
+std::array<std::uint8_t, DEVICE_LOCK_SECRET_BYTES> StandInLockSecretOf(std::span<const std::uint8_t> _typed) noexcept
+{
+  constexpr std::string_view LABEL = "NeuronCore stand-in lock, typed";
+  std::array<std::uint8_t, DEVICE_LOCK_SECRET_BYTES> secret{};
+  Crypto::SecretBytes<Crypto::HMAC_BYTES> gathered;
+  Crypto::HkdfExtract(LabelOf(LABEL), _typed, gathered);
+  // 32 bytes are never more than the expansion gives.
+  static_cast<void>(Crypto::HkdfExpand(gathered.View(), LabelOf(LABEL), secret));
+  return secret;
+}
+
 bool OpenDeviceLocks(const DeviceLockRecord& _record, DeviceLockKind _kind, std::span<const std::uint8_t, DEVICE_LOCK_SECRET_BYTES> _secret,
                      RecordKey& _outRecordKey) noexcept
 {
@@ -276,7 +287,9 @@ std::optional<DeviceLockRecord> SealMachineKeys(const Crypto::Hash256& _machine,
   {
     return std::nullopt;
   }
-  DeviceLockRecord record{.holds = LockedKeys::Machine, .machine = _machine};
+  DeviceLockRecord record;
+  record.holds = LockedKeys::Machine;
+  record.machine = _machine;
   if (!SealInto(record, _recordKey, *open, std::move(_locks)))
   {
     return std::nullopt;
@@ -292,8 +305,12 @@ std::optional<DeviceLockRecord> SealDeviceKeys(const Crypto::Hash256& _machine, 
   {
     return std::nullopt;
   }
-  DeviceLockRecord record{
-    .holds = LockedKeys::Device, .machine = _machine, .identity = _keys.identity, .device = _keys.device, .certificate = _keys.certificate};
+  DeviceLockRecord record;
+  record.holds = LockedKeys::Device;
+  record.machine = _machine;
+  record.identity = _keys.identity;
+  record.device = _keys.device;
+  record.certificate = _keys.certificate;
   if (!SealInto(record, _recordKey, *open, std::move(_locks)))
   {
     return std::nullopt;
@@ -347,9 +364,10 @@ namespace
 template <class Keys, class Seal>
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault>
 WriteUnderStandInWith(const Crypto::Hash256& _machine, const Keys& _keys, const RecordKey& _recordKey, const Crypto::Hash256& _salt,
-                      Seal _seal) noexcept
+                      std::span<const std::uint8_t> _typed, Seal _seal) noexcept
 {
-  auto lock = MakeDeviceLock(_machine, DeviceLockKind::StandIn, _salt, {}, StandInLockSecret(), _recordKey);
+  auto lock = MakeDeviceLock(_machine, DeviceLockKind::StandIn, _salt, {},
+                             _typed.empty() ? StandInLockSecret() : StandInLockSecretOf(_typed), _recordKey);
   if (!lock)
   {
     return std::unexpected(EncodingFault::Contradiction);
@@ -363,17 +381,17 @@ WriteUnderStandInWith(const Crypto::Hash256& _machine, const Keys& _keys, const 
 } // namespace
 
 std::expected<std::vector<std::uint8_t>, EncodingFault> WriteUnderStandIn(const Crypto::Hash256& _machine, const DeviceKeys& _keys,
-                                                                          const RecordKey& _recordKey,
-                                                                          const Crypto::Hash256& _salt) noexcept
+                                                                          const RecordKey& _recordKey, const Crypto::Hash256& _salt,
+                                                                          std::span<const std::uint8_t> _typed) noexcept
 {
-  return WriteUnderStandInWith(_machine, _keys, _recordKey, _salt, SealDeviceKeys);
+  return WriteUnderStandInWith(_machine, _keys, _recordKey, _salt, _typed, SealDeviceKeys);
 }
 
 std::expected<std::vector<std::uint8_t>, EncodingFault> WriteUnderStandIn(const Crypto::Hash256& _machine, const MachineKeys& _keys,
                                                                           const RecordKey& _recordKey,
                                                                           const Crypto::Hash256& _salt) noexcept
 {
-  return WriteUnderStandInWith(_machine, _keys, _recordKey, _salt, SealMachineKeys);
+  return WriteUnderStandInWith(_machine, _keys, _recordKey, _salt, {}, SealMachineKeys);
 }
 
 std::optional<DeviceKeys> ReadKeptDeviceKeys(std::span<const std::uint8_t> _kept) noexcept

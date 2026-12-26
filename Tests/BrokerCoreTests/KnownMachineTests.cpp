@@ -359,7 +359,7 @@ public:
     Assert::IsFalse(Encoding::ReadMachineKeys(kept).has_value());
     const auto keys = Encoding::ReadKeptMachineKeys(kept);
     Assert::IsTrue(keys.has_value() && keys->signingKeys.size() == 1 && keys->unwrappingKeys.size() == 1);
-    for (const auto* secrets : {&keys->signingKeys, &keys->unwrappingKeys})
+    for (const auto* secrets : {&Held(keys).signingKeys, &Held(keys).unwrappingKeys})
     {
       const auto secret = secrets->front().Bytes();
       Assert::IsTrue(std::ranges::search(kept, secret.first(16)).empty(), L"a secret key stands in what the store was handed");

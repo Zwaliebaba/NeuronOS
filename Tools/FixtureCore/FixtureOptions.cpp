@@ -2,6 +2,8 @@
 #include "pch.h"
 #include "Tools/FixtureCore/FixtureOptions.h"
 
+#include "Encoding/LockDesk.h"
+
 #include <optional>
 
 namespace Neuron::FixtureCore
@@ -110,12 +112,13 @@ std::expected<FixtureOptions, std::string_view> ReadFixtureOptions(std::string_v
       number = read;
       continue;
     }
-    std::string* const path = option == "--center"    ? &options.centerFolder
-                              : option == "--edge"    ? &options.edgeFolder
-                              : option == "--merge"   ? &options.mergeComponent
-                              : option == "--central" ? &options.centralComponent
-                              : option == "--caller"  ? &options.callerComponent
-                                                      : nullptr;
+    std::string* const path = option == "--center"       ? &options.centerFolder
+                              : option == "--edge"       ? &options.edgeFolder
+                              : option == "--merge"      ? &options.mergeComponent
+                              : option == "--central"    ? &options.centralComponent
+                              : option == "--caller"     ? &options.callerComponent
+                              : option == "--center-pin" ? &options.centerPin
+                                                         : nullptr;
     if (path == nullptr || !path->empty())
     {
       return std::unexpected("there is an option that is unknown, or given twice");
@@ -138,6 +141,11 @@ std::expected<FixtureOptions, std::string_view> ReadFixtureOptions(std::string_v
   if (options.isBothWays && options.callerComponent.empty())
   {
     return std::unexpected("--both-ways needs --caller");
+  }
+  if (!options.centerPin.empty() &&
+      (options.centerPin.size() < Encoding::LOCK_TYPED_BYTES_MIN || options.centerPin.size() > Encoding::LOCK_TYPED_BYTES_MAX))
+  {
+    return std::unexpected("--center-pin is six to 64 letters");
   }
   options.seed = *seed;
   options.issuedAtSeconds = issuedAt.value_or(0);
