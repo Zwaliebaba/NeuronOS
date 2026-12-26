@@ -288,7 +288,9 @@ public:
     desk.switching.Keep(NameOf(Scene::FIRST), true);
     desk.switching.AddNew(GroupOf(9));
     desk.switching.Prepare(GroupOf(0x70), Filled(0x71));
-    desk.Answer(Encoding::SwitchPrepared{.event = {1}});
+    Encoding::SwitchPrepared prepared;
+    prepared.event = {1};
+    desk.Answer(prepared);
     Assert::IsFalse(desk.switching.Event().empty());
 
     desk.switching.SayOfEvent(scene.ownRemoval, true);
