@@ -317,6 +317,7 @@ bool TryKeys(const wchar_t* _provider, const std::wstring& _ownName, const std::
   bool isGood = false;
   if (Step("making a key", Make(provider, BCRYPT_ECDH_P256_ALGORITHM, _ownName)))
   {
+    TryTpmService();
     NCRYPT_KEY_HANDLE key = 0;
     if (Step("opening it again by its name", NCryptOpenKey(provider, &key, _ownName.c_str(), 0, NCRYPT_SILENT_FLAG)))
     {
@@ -340,6 +341,61 @@ bool TryKeys(const wchar_t* _provider, const std::wstring& _ownName, const std::
     NCryptFreeObject(outer);
   NCryptFreeObject(provider);
   return isGood;
+}
+
+/// Says who Windows admits to the TPM's device, as its list has it, and gives back the capabilities that the list names, so
+/// that a way below can hold exactly those. The device is opened to read that list and for nothing else, so nothing is sent
+/// to the TPM.
+std::vector<std::vector<std::uint8_t>> SayWhoReachesTheTpm()
+{
+  std::vector<std::vector<std::uint8_t>> capabilities;
+  HANDLE device = INVALID_HANDLE_VALUE;
+  for (const wchar_t* name : {L"\\\\.\\TPM", L"\\\\.\\GLOBALROOT\\Device\\TPM"})
+  {
+    if (device == INVALID_HANDLE_VALUE)
+      device = CreateFileW(name, READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+  }
+  if (device == INVALID_HANDLE_VALUE)
+  {
+    Win32Step("reading who Windows admits to the TPM's device", ErrorIf(true));
+    return capabilities;
+  }
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  PACL dacl = nullptr;
+  LPWSTR text = nullptr;
+  if (GetSecurityInfo(device, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &descriptor) == ERROR_SUCCESS &&
+      ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &text, nullptr) != FALSE)
+  {
+    std::string list;
+    for (const wchar_t* at = text; *at != L'\0' && list.size() < 2000; ++at)
+      list.push_back(*at >= 0x20 && *at < 0x7F ? static_cast<char>(*at) : '?');
+    Say("who Windows admits to the TPM's device: " + list);
+    for (DWORD index = 0; dacl != nullptr && index < dacl->AceCount && capabilities.size() < 16; ++index)
+    {
+      void* entry = nullptr;
+      if (GetAce(dacl, index, &entry) == FALSE || static_cast<ACE_HEADER*>(entry)->AceType != ACCESS_ALLOWED_ACE_TYPE)
+        continue;
+      const PSID sid = &static_cast<ACCESS_ALLOWED_ACE*>(entry)->SidStart;
+      // A capability's name begins S-1-15-3.
+      if (IsValidSid(sid) != FALSE && GetSidIdentifierAuthority(sid)->Value[5] == 15 && *GetSidSubAuthorityCount(sid) > 1 &&
+          *GetSidSubAuthority(sid, 0) == SECURITY_CAPABILITY_BASE_RID)
+      {
+        const auto* const bytes = static_cast<const std::uint8_t*>(sid);
+        capabilities.emplace_back(bytes, bytes + GetLengthSid(sid));
+      }
+    }
+    Say("  of those, capabilities that a less privileged AppContainer can be given: " + std::to_string(capabilities.size()));
+  }
+  else
+  {
+    Say("who Windows admits to the TPM's device can't be read");
+  }
+  if (text != nullptr)
+    LocalFree(text);
+  if (descriptor != nullptr)
+    LocalFree(descriptor);
+  CloseHandle(device);
+  return capabilities;
 }
 
 /// Lets the container run this program's file. The entry stays on this trial's own file and on no other.
@@ -487,6 +543,7 @@ struct Way
   bool isWithoutWindows; // none of what windows are made of in Windows's kernel, as every service without a window
   Token token;
   bool hasGivenUpMore; // may start no process and make no code, and loads no library from elsewhere
+  bool hasDeviceCapabilities = false; // holds each capability that the list of the TPM's device names
 };
 
 std::vector<std::uint8_t> Told(HANDLE _token, TOKEN_INFORMATION_CLASS _what)
@@ -544,7 +601,8 @@ HANDLE MakeToken(Token _kind)
 }
 
 /// Starts this program in one way, and waits for it. Its exit status, or an error.
-DWORD RunConfined(std::wstring& _path, PSID _container, const Way& _way, const std::wstring& _arguments)
+DWORD RunConfined(std::wstring& _path, PSID _container, const Way& _way, const std::wstring& _arguments,
+                  std::vector<std::vector<std::uint8_t>>& _deviceCapabilities)
 {
   const auto derive = reinterpret_cast<decltype(&DeriveCapabilitySidsFromName)>(
     reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernelbase.dll"), "DeriveCapabilitySidsFromName")));
@@ -558,6 +616,11 @@ DWORD RunConfined(std::wstring& _path, PSID _container, const Way& _way, const s
     if (derive == nullptr || derive(name, &groups, &groupCount, &sids, &sidCount) == FALSE || sidCount == 0)
       return ERROR_NOT_FOUND;
     held.push_back({sids[0], SE_GROUP_ENABLED}); // freed with the process, which ends soon
+  }
+  for (std::vector<std::uint8_t>& capability : _deviceCapabilities)
+  {
+    if (_way.hasDeviceCapabilities)
+      held.push_back({capability.data(), SE_GROUP_ENABLED});
   }
   SECURITY_CAPABILITIES capabilities{_container, held.empty() ? nullptr : held.data(), static_cast<DWORD>(held.size()), 0};
   DWORD lessPrivileged = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
@@ -670,34 +733,39 @@ int Trial(const std::wstring& _kind, const wchar_t* _provider)
   if (NCryptOpenStorageProvider(&provider, _provider, 0) == ERROR_SUCCESS)
     hasOuter = Make(provider, BCRYPT_ECDH_P256_ALGORITHM, outerName) == ERROR_SUCCESS;
 
+  std::vector<std::vector<std::uint8_t>> deviceCapabilities;
+  if (_kind == L"tpm")
+    deviceCapabilities = SayWhoReachesTheTpm();
   const std::vector<const wchar_t*> none;
-  const std::vector<const wchar_t*> all = {L"lpacCryptoServices", L"registryRead", L"lpacCom"};
   const std::vector<const wchar_t*> two = {L"lpacCryptoServices", L"registryRead"};
-  // From the least confined to the most. The first four are in no AppContainer and show what the next candidate of ADR-146
-  // could still give up. PCPKsp.dll names SHELL32.dll, which doesn't load in a process without what windows are made of
-  // (measured on machines without a TPM), so each kind of confinement is tried with it and without.
+  // Measured on the owner's x64 PC with version 3: the TPM's key store needs what windows are made of (PCPKsp.dll names
+  // SHELL32.dll), and Windows's service for the TPM refused a less privileged AppContainer, and a process outside one that had
+  // the token of a confined service and had given up all else. An ordinary AppContainer with this program's own token reached
+  // the keys. So these ways take that one apart: which of the token, the second fence and the other limits it still bears.
+  // From the least confined to the most, as the last that works is the one to go on with.
   const std::vector<Way> ways = {
     {"1, not confined, to compare", Container::None, none, Profile::Open, false, Token::AsItIs, false},
-    {"2, not confined, without what windows are made of", Container::None, none, Profile::Open, true, Token::AsItIs, false},
-    {"3, not confined, with the token of SecurityKey, without what windows are made of", Container::None, none, Profile::Open, true,
-     Token::Lowered, false},
-    {"4, not confined, with the token of a confined service and all else that a process can give up", Container::None, none,
-     Profile::Open, true, Token::Fenced, true},
-    {"5, in an ordinary AppContainer, profile open, with windows", Container::Ordinary, none, Profile::Open, false, Token::AsItIs, false},
-    {"6, in an ordinary AppContainer, profile open, without what windows are made of", Container::Ordinary, none, Profile::Open, true,
+    {"2, not confined, with the token of a confined service (the second fence) and nothing else", Container::None, none, Profile::Open,
+     false, Token::Fenced, false},
+    {"3, not confined, with the token of SecurityKey, and it may start no process, make no code and load no library from elsewhere",
+     Container::None, none, Profile::Open, false, Token::Lowered, true},
+    {"4, in an ordinary AppContainer, profile open, this program's own token", Container::Ordinary, none, Profile::Open, false,
      Token::AsItIs, false},
-    {"7, in a less privileged AppContainer, three capabilities, profile open, with windows", Container::LessPrivileged, all,
-     Profile::Open, false, Token::AsItIs, false},
-    {"8, in a less privileged AppContainer, three capabilities, profile open, without what windows are made of",
-     Container::LessPrivileged, all, Profile::Open, true, Token::AsItIs, false},
-    {"9, Chip with windows: less privileged AppContainer, two capabilities, profile's folder open, the second fence",
-     Container::LessPrivileged, two, Profile::FolderOpen, false, Token::Fenced, false},
-    {"10, the same, and it may start no process, make no code and load no library from elsewhere", Container::LessPrivileged, two,
+    {"5, the same with the token of SecurityKey", Container::Ordinary, none, Profile::Open, false, Token::Lowered, false},
+    {"6, the same with the token of a confined service (the second fence)", Container::Ordinary, none, Profile::Open, false,
+     Token::Fenced, false},
+    {"7, ordinary AppContainer, only the profile's folder open, the token of SecurityKey, all other limits", Container::Ordinary, none,
+     Profile::FolderOpen, false, Token::Lowered, true},
+    {"8, ordinary AppContainer, only the profile's folder open, the second fence, all other limits", Container::Ordinary, none,
      Profile::FolderOpen, false, Token::Fenced, true},
-    {"11, as Chip is meant in ADR-146: way 9 without what windows are made of", Container::LessPrivileged, two, Profile::FolderOpen,
+    {"9, way 8 in a less privileged AppContainer with two capabilities", Container::LessPrivileged, two, Profile::FolderOpen, false,
+     Token::Fenced, true},
+    {"10, way 9 with the token of SecurityKey and each capability that the list of the TPM's device names", Container::LessPrivileged,
+     two, Profile::FolderOpen, false, Token::Lowered, true, true},
+    {"11, way 9 with each capability that the list of the TPM's device names", Container::LessPrivileged, two, Profile::FolderOpen,
+     false, Token::Fenced, true, true},
+    {"12, as Chip is meant in ADR-146: way 9 without what windows are made of", Container::LessPrivileged, two, Profile::FolderOpen,
      true, Token::Fenced, false},
-    {"12, as the broker is today: less privileged AppContainer, no capability, profile closed, the second fence",
-     Container::LessPrivileged, none, Profile::Closed, true, Token::Fenced, false},
   };
   const Way* enough = nullptr;
   std::string reached;
@@ -710,7 +778,7 @@ int Trial(const std::wstring& _kind, const wchar_t* _provider)
     if (way.container != Container::None && !MakeProfileAnew(container, way.profile))
       Say("  its profile can't be prepared");
     else
-      ended = RunConfined(path, container, way, L"child " + _kind + L" \"" + name + L"-" + std::to_wstring(number) + L"\" \"" + outerName + L"\"");
+      ended = RunConfined(path, container, way, L"child " + _kind + L" \"" + name + L"-" + std::to_wstring(number) + L"\" \"" + outerName + L"\"", deviceCapabilities);
     ++number;
     const std::string digits(way.says, std::string(way.says).find(','));
     (ended == 0 ? reached : refused) += ((ended == 0 ? reached : refused).empty() ? "" : ", ") + digits;
@@ -725,7 +793,7 @@ int Trial(const std::wstring& _kind, const wchar_t* _provider)
     // Whether a key outlives its process, and the container's profile, which the port at times makes anew.
     const auto child = [&](const wchar_t* _mode)
     {
-      return RunConfined(path, container, *enough, std::wstring(_mode) + L" " + _kind + L" \"" + name + L"-kept\" \"" + outerName + L"\"") == 0;
+      return RunConfined(path, container, *enough, std::wstring(_mode) + L" " + _kind + L" \"" + name + L"-kept\" \"" + outerName + L"\"", deviceCapabilities) == 0;
     };
     Say(std::string("a key kept for the next start, in way ") + enough->says + ":");
     if (MakeProfileAnew(container, enough->profile) && child(L"keep"))

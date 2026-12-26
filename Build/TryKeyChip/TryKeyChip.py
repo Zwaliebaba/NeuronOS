@@ -515,12 +515,11 @@ def look_for_lockout_authorization(report):
         except OSError:
             pass
     found, refused = registry_values(base)
-    # Every name, so that a value with a name nobody thought of is seen too. A text of 2 bytes is an empty one.
-    for path, name, kind, size in found:
-        is_spoken_of = any(word in name.lower() for word in ("auth", "lockout", "owner", "hash", "pass"))
-        report.say(f"          {'kept' if is_spoken_of else 'also'}: HKLM\\{path}, {name}, type {kind}, {size} bytes")
-    if not found:
-        report.say("          no value was found where Windows keeps the TPM's")
+    # A text of 2 bytes is an empty one. Version 3 said every name: about two thousand, and none more that matters.
+    kept = [item for item in found if any(word in item[1].lower() for word in ("auth", "lockout", "owner", "hash", "pass"))]
+    for path, name, kind, size in kept:
+        report.say(f"          kept: HKLM\\{path}, {name}, type {kind}, {size} bytes")
+    report.say(f"          {len(found)} values in all where Windows keeps the TPM's, of which {len(kept)} have such a name")
     for path in refused:
         report.say(f"          not readable without administrator rights: HKLM\\{path}")
     # Two numbers that are settings and no secrets, read as they are.
@@ -872,7 +871,7 @@ def main():
     if sys.platform != "win32":
         sys.exit("This runs on Windows only.")
     report = Report()
-    report.say(f"TryKeyChip 3, Windows {platform.version()}, {machine()}, Python {platform.python_version()}")
+    report.say(f"TryKeyChip 4, Windows {platform.version()}, {machine()}, Python {platform.python_version()}")
     if arguments.look:
         say_account(report)
         look_for_lockout_authorization(report)
