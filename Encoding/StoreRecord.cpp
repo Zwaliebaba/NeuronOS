@@ -28,7 +28,7 @@ template <> struct LastNumber<ItemKind>
 
 template <> struct LastNumber<VersionNoteKind>
 {
-  static constexpr VersionNoteKind VALUE = VersionNoteKind::WordPutOut;
+  static constexpr VersionNoteKind VALUE = VersionNoteKind::ContentIsHere;
 };
 
 template <> struct LastNumber<KeepingService>

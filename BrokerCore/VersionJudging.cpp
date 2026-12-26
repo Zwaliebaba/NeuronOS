@@ -248,16 +248,19 @@ CheckStep VersionJudging::Finish(const Asked& _asked, bool _isLast) noexcept
     Say(_asked, VersionsVerdict::NotYet);
     return CheckStep::Done;
   }
+  const bool isOrdersEnd = creation != nullptr && identity.authority.IsInherited(*creation);
   if (_asked.isOneNotAdmitted)
   {
-    Say(_asked, VersionsVerdict::NotAdmitted, value);
+    // Where no heir decides, the write that nothing follows is the value only if it is admitted, and that is not
+    // known here: under a suspension the value is the last write below the cut. So none is named.
+    Say(_asked, VersionsVerdict::NotAdmitted, isOrdersEnd ? value : std::nullopt);
     return CheckStep::Done;
   }
   // The store asked about another head than there is now, or about a version that is not among the writes: it asks
   // again. So it does when the broker took anything it judges by while the pages were read.
   const bool isAsSeen = _asked.hasSeenVersion && *value == _asked.question.head && _asked.view == m_parts.view.Number();
   const bool isSettled = isAsSeen && !_asked.isOneNotYet && !identity.log.Judged().isContested && IsViewFreshFor(_asked.signers);
-  Say(_asked, isSettled ? VersionsVerdict::Admitted : VersionsVerdict::NotYet, value);
+  Say(_asked, isSettled ? VersionsVerdict::Admitted : VersionsVerdict::NotYet, isSettled || isOrdersEnd ? value : std::nullopt);
   return CheckStep::Done;
 }
 

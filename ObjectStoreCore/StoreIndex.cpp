@@ -450,6 +450,9 @@ void StoreIndex::TakePart(NotedVersions& _part) noexcept
     case Encoding::VersionNoteKind::WordPutOut:
       noted.stoodLongBy.erase(note.device.value_or(Crypto::Hash256{}));
       break;
+    case Encoding::VersionNoteKind::ContentIsHere:
+      noted.content = VersionContent::Here;
+      break;
     }
     if (forget(*found))
     {
@@ -824,6 +827,19 @@ void StoreIndex::TakeLink(const Crypto::Hash256& _device, const Encoding::ChainE
 const HeldItem* StoreIndex::FindItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name) const noexcept
 {
   return Find(m_items, {_kind, _name});
+}
+
+bool StoreIndex::LacksContent(const Crypto::Hash256& _version) const noexcept
+{
+  const HeldVersionNotes* noted = FindVersionNotes(_version);
+  if (noted == nullptr || noted->content == VersionContent::Here)
+  {
+    return false;
+  }
+  const HeldChange* change = FindChange(_version);
+  const HeldManifest* manifest = change == nullptr || !change->manifest ? nullptr : FindManifest(*change->manifest);
+  return manifest == nullptr || !std::ranges::all_of(manifest->chunks, [this](const Crypto::Hash256& _chunk)
+                                                     { return FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr; });
 }
 
 bool StoreIndex::IsGivenUpChunk(const Crypto::Hash256& _chunk) const noexcept

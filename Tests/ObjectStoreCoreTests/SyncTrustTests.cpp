@@ -874,6 +874,67 @@ public:
     Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
   }
 
+  TEST_METHOD(AWriteThatDoesNotCountForTheOrderClosesNothing)
+  {
+    // The second device is told that it is the writer's heir from the fifth version on, so the sixth is no part of the
+    // order here. A store that says the four between are given up and sends the sixth whole would, were that one taken
+    // as the later version, leave the fifth as the value, with nothing in it.
+    AwayFromAValue away(78);
+    SyncWorld& world = away.world;
+    const std::uint64_t start = world.Index(0)->FindChange(away.writes[4])->number;
+    SyncWorld::Require(1, world.Ask(1, Encoding::BrokerToStore{Encoding::StateHeirs{
+                                         .self = world.NodeAt(1).device,
+                                         .heirs = {{.device = world.NodeAt(0).device, .heir = world.NodeAt(1).device, .start = start}}}}));
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(away.old, away.writes.back());
+    world.Cut(0, 1, false);
+    world.RunFor(5 * MINUTE);
+    const auto index = world.Index(1);
+    Assert::IsTrue(index->FindObject(away.object)->heads == std::set{away.writes.front()}, L"the value is no longer the one it had");
+    Assert::IsTrue(index->VersionNotes().empty(), L"versions were taken without content with a write that is not the value");
+    Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
+  }
+
+  TEST_METHOD(WhatWasHeldBackAndCameWholeFromAnotherDeviceIsNotNotedAsWithoutContent)
+  {
+    // The writer says its four old versions are given up and never gives the newest, so they are held back. A third
+    // device that kept everything brings all of them whole. The writer's next round must not write over that.
+    SyncWorld world(79, 3);
+    world.StartAll();
+    const Hash256 object = world.MustCreateValue(0);
+    Assert::IsTrue(world.Write(0, object));
+    Assert::IsTrue(world.RunUntilHolds(1, object, 1, 5 * MINUTE));
+    world.Cut(0, 1);
+    world.Cut(1, 2);
+    for (std::size_t round = 0; round != 5; ++round)
+    {
+      Assert::IsTrue(world.Write(0, object));
+    }
+    Assert::IsTrue(world.RunUntilHolds(2, object, 6, 10 * MINUTE));
+    const std::vector<Hash256> writes = world.Index(0)->FindObject(object)->writes;
+    const std::set<Hash256> old(writes.begin() + 1, writes.begin() + 5);
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(old, writes.back(), {writes.back()});
+    world.Cut(0, 1, false);
+    world.RunFor(3 * MINUTE);
+    Assert::AreEqual(std::size_t{1}, world.Index(1)->FindObject(object)->writes.size());
+    world.Cut(0, 1);
+    world.NodeAt(1).rewriteAnswer = {}; // the third device answers as it is
+    world.Cut(1, 2, false);
+    Assert::IsTrue(world.RunUntilHolds(1, object, 6, 10 * MINUTE));
+    // The writer goes on, and still says that the old ones are given up.
+    world.Cut(1, 2);
+    Assert::IsTrue(world.Write(0, object));
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(old, writes.back());
+    world.Cut(0, 1, false);
+    Assert::IsTrue(world.RunUntilHolds(1, object, 7, 10 * MINUTE));
+    const auto index = world.Index(1);
+    Assert::IsTrue(index->VersionNotes().empty(), L"versions that are whole here were noted as without content");
+    for (const Hash256& version : old)
+    {
+      Assert::IsTrue(AwayFromAValue::IsWhole(*index, version));
+    }
+    Assert::IsTrue(ObjectStoreCore::SpansWithoutContent(*index).empty());
+  }
+
   TEST_METHOD(OneVersionMoreThanIsHeldBackStillArrives)
   {
     // Four versions come without content, and three are held back. The first three are then taken as they are, so

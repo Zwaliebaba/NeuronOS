@@ -505,6 +505,8 @@ private:
   {
     const HeldChange* change = m_index.FindChange(_note.version);
     // The one note that may stand before its change: the change is taken without content because the note says so.
+    // Only sync writes one, in the record that takes the change (SyncRound::CommitHeldBack). Nothing here holds it to
+    // that, and one for a name that never comes would stay, at VERSION_NOTES_BYTES.
     if (change == nullptr && _note.kind == Encoding::VersionNoteKind::WithoutContent)
     {
       return {};
@@ -518,6 +520,13 @@ private:
     if (hasDay && (!m_index.DayCountKept() || m_index.DayCountKept()->dayCount != _note.day))
     {
       return Refuse(StoreFault::NoteOutOfPlace);
+    }
+    // That the content has come is said of a version that was without it, once every chunk it names is here.
+    if (_note.kind == Encoding::VersionNoteKind::ContentIsHere)
+    {
+      const HeldVersionNotes* noted = m_index.FindVersionNotes(_note.version);
+      return noted != nullptr && noted->content != VersionContent::Here && IsWholeHere(_note.version) ? Verdict{}
+                                                                                                      : Refuse(StoreFault::NoteOutOfPlace);
     }
     // The head never goes, nor anything beside a second head or below a head that is not whole, nor what was never
     // counted or is kept for having stood long. Whether enough days have passed is for whoever asks (ADR-130).

@@ -634,7 +634,8 @@ struct VersionsJudged
   /// something that it judges by. Two answers with the same number were given on the same log, chains and certificates.
   std::uint64_t view = 0;
   /// The version that is the object's value as the broker judges it, where it can say: the last write in the order of
-  /// an object that an heir decides, and else the one write that nothing follows.
+  /// an object that an heir decides, with any verdict, and else the head, only with *admitted*. Where it is left out,
+  /// a store learns that a version it gave up is the value again from the read of its chunk.
   std::optional<Crypto::Hash256> value;
   /// The last event that ended a contest of the identity or switched its root keys, as the log stands. Another name
   /// than the store kept starts every count again.

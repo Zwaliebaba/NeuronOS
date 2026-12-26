@@ -178,7 +178,8 @@ std::map<Crypto::Hash256, std::vector<Sync::NumberSpan>> SpansWithoutContent(con
   std::map<Crypto::Hash256, std::set<std::uint64_t>> numbers;
   for (const auto& [version, noted] : _index.VersionNotes())
   {
-    const HeldChange* change = noted.content == VersionContent::WithoutContent ? _index.FindChange(version) : nullptr;
+    const HeldChange* change =
+      noted.content == VersionContent::WithoutContent && _index.LacksContent(version) ? _index.FindChange(version) : nullptr;
     if (change != nullptr && change->number != 0)
     {
       numbers[change->device].insert(change->number);

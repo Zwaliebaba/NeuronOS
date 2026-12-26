@@ -244,6 +244,15 @@ public:
     Assert::IsTrue(bench.index.IsGivenUpChunk(value.a));
     Assert::IsFalse(bench.index.IsGivenUpChunk(value.b));
     Assert::IsFalse(bench.index.IsGivenUpChunk(Name(0x7e)));
+    // That its content is here again is said only once it is: of a version that lacks nothing it is out of place.
+    Assert::IsTrue(bench.index.LacksContent(old));
+    RequireRefused(StoreFault::NoteOutOfPlace, bench.Note({NoteOf(old, VersionNoteKind::ContentIsHere)}));
+    RequireRefused(StoreFault::NoteOutOfPlace, bench.Note({NoteOf(value.second.name, VersionNoteKind::ContentIsHere)}));
+    Bench again = bench;
+    Assert::IsTrue(again.KeepChunk("a") == value.a);
+    Assert::IsFalse(again.index.LacksContent(old), L"the chunks came, and the version still counts as without content");
+    RequireTaken(again.Note({NoteOf(old, VersionNoteKind::ContentIsHere)}));
+    Assert::IsTrue(again.index.FindVersionNotes(old) == nullptr || again.index.FindVersionNotes(old)->content == VersionContent::Here);
     Assert::IsNull(bench.index.FindItem(Encoding::ItemKind::Chunk, value.a));
     Assert::IsNotNull(bench.index.FindItem(Encoding::ItemKind::Chunk, value.b));
     Assert::IsNotNull(bench.index.FindItem(Encoding::ItemKind::Chunk, value.c));
@@ -435,14 +444,26 @@ public:
     Hash256 head = creation.name;
     for (std::uint64_t number = 2; number != 42; ++number)
     {
-      const MadeChange write = device.WriteValue(creation.name, {head}, {chunk});
-      RequireTaken(bench.Put({write}));
+      // One without content names a chunk that is not here, and comes with the note that says so.
+      const bool isWithout = number <= 4 || number % 2 == 0;
+      const MadeChange write = device.WriteValue(creation.name, {head}, {isWithout ? Name(0x98) : chunk});
       head = write.name;
-      if (number <= 4 || number % 2 == 0)
+      if (!isWithout)
       {
-        RequireTaken(bench.Note({NoteOf(write.name, VersionNoteKind::WithoutContent)}));
-        without.insert(number);
+        RequireTaken(bench.Put({write}, CommitOrigin::Settled));
+        continue;
       }
+      const FixtureEpoch epoch = EpochOf(creation.name);
+      if (bench.index.FindItem(Encoding::ItemKind::EpochRecord, epoch.name) == nullptr)
+      {
+        bench.index.TakeItem(Encoding::ItemKind::EpochRecord, epoch.name, epoch.record, ++bench.takenCount);
+      }
+      RequireTaken(bench.Put(
+        StoreCommit{.entries = {Encoding::VersionNotesEntry{
+                                  .notes = {NoteOf(write.name, VersionNoteKind::WithoutContent)}, .chunks = {}, .identityTurn = {}},
+                                Encoding::ChangeEntry{write.entry.change}}},
+        {{Encoding::NameOfItem(Encoding::ItemKind::Manifest, write.entry.manifest), write.entry.manifest}}, CommitOrigin::Settled));
+      without.insert(number);
     }
     const auto spans = ObjectStoreCore::SpansWithoutContent(bench.index);
     Assert::AreEqual(std::size_t{1}, spans.size());

@@ -1081,6 +1081,14 @@ void SyncRound::CommitBatch() noexcept
   {
     return;
   }
+  // What was held back and has come meanwhile, whole from another store, is held back no longer.
+  std::erase_if(m_cursors.heldBack,
+                [this](const HeldBackChange& _held)
+                {
+                  const bool isHere = Index().FindChange(_held.name) != nullptr;
+                  m_cursors.heldBackBytes -= isHere ? _held.bytes.size() : 0;
+                  return isHere;
+                });
   Encoding::StoreCommit unit;
   for (std::size_t place = m_entryNext; place != m_batchEnd; ++place)
   {
@@ -1108,14 +1116,25 @@ void SyncRound::CommitBatch() noexcept
         continue;
       }
       std::vector<std::vector<std::uint8_t>> manifests;
-      if (const auto* write = std::get_if<Encoding::WriteObject>(&change.change.body))
+      const auto* write = std::get_if<Encoding::WriteObject>(&change.change.body);
+      if (write != nullptr)
       {
         if (const auto manifest = m_manifests.find(write->manifest); manifest != m_manifests.end())
         {
           manifests.push_back(manifest->second);
         }
       }
-      if (isOfHeldBack)
+      // Only the version that becomes the value closes what is held back: a write that counts for the object's order
+      // and follows the last change held back. Any device of yours can send another write to the object, which moves
+      // no head, and a store that lies could close them with one of its own and leave a version without content as
+      // the value. Such a write is taken by itself, if what it follows is here.
+      const auto lastHeldBack =
+        std::ranges::find(m_cursors.heldBack.rbegin(), m_cursors.heldBack.rend(), change.object, &HeldBackChange::object);
+      const HeldObject* object = isOfHeldBack ? Index().FindObject(change.object) : nullptr;
+      const bool closes = object != nullptr && write != nullptr && lastHeldBack != m_cursors.heldBack.rend() &&
+                          Index().CountsForTheOrder(object->creation, change.change.signer.device, change.change.place.number) &&
+                          std::ranges::contains(write->follows, lastHeldBack->name);
+      if (closes)
       {
         if (!CommitHeldBack(unit, change.object, &change, std::move(manifests)))
         {

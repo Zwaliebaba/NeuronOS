@@ -79,7 +79,9 @@ bring 90 days down to 12 at the least, and on one that runs without a break not 
 content** because another device gave it up. The states and what leads to them are store entry 16
 (`Encoding::VersionNotesEntry`): for a version, the day it became the head, the day the count of its 90 days began,
 that the count stopped, that it stood long (by this store's count, or on a device's word, which can be put out again),
-and the two states without content. With *given up* the entry names the chunks that go.
+the two states without content, and that the content is here again. With *given up* the entry names the chunks that go.
+A version counts as without content only while a chunk it names is not here: the note alone does not say so, since the
+chunks may have come from a device that kept them (`StoreIndex::LacksContent`).
 
 - **The commit judge refuses what must never go** (`ObjectStoreCore/CommitJudge`), whoever writes the entry: a note on
   an object that does not say that each version is its whole value; a day that is not this store's count; giving up on
@@ -100,7 +102,9 @@ Sync has version 2 ([ADR-062](ADR-062-what-object-stores-say-to-each-other.md)),
   (`ItemsFetched::givenUp`), so that the asker does not wait for it.
 - **The asker takes nothing on that word.** The version it is told stands for the old one proves nothing: a store that
   lies can name any version. It **holds such a change back** and takes it in the same record as **the next version of
-  the object that comes whole**, with a note *without content* at the front. So the value on a device that was away
+  the object that comes whole and is its value**: a write that counts for the object's order and follows the last change
+  held back, with a note *without content* at the front. Any device of yours can send another write to the object,
+  which moves no head, and that closes nothing. So the value on a device that was away
   goes from the version it had to a whole one, and a cut connection leaves it at one or the other. A change is taken
   alone only where it can't become the value: it does not count for the object's order and every head is whole here.
 - ***Given up* for an object that keeps everything** ends the round with that store.
@@ -129,7 +133,8 @@ A store never hears of a suspension, so it can't know whether what replaced a ve
   switch of root keys that counts, which is also what ends a contest, so that a store can start its counts again after
   one it never saw.
 - **The answer names the version that is the value now**: where an heir decides, the end of the order as the broker
-  judges it, and else the one write that nothing follows. A removed device's writes above its heir's start are no part
+  judges it, and else the head, only together with *admitted*. Under a suspension the write that nothing follows is
+  not the value, so none is named then. A removed device's writes above its heir's start are no part
   of the order. They are held, so nothing more of such an object is admitted.
 - **The answer carries the number of the broker's view**, which grows whenever the broker takes something it judges
   by. The writes are judged a page at a time, and a view that changed between the question and the answer is *not yet*.
@@ -208,7 +213,8 @@ On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer. MSVC runs
 - `Tests/ObjectStoreCoreTests/SyncTrustTests.cpp`, `VersionsWithoutContentTests`: a device that was away takes four
   versions without content in one step with the newest, and at every moment its value is whole; with no whole version
   the old value stays; the version a store names is no reason to take one; one more than the bound still arrives;
-  three objects do not pass the bound together; *given up* for an object that keeps everything is refused; a backup
+  three objects do not pass the bound together; a write that does not count for the order closes nothing; what was
+  held back and came whole from a third device is not noted; *given up* for an object that keeps everything is refused; a backup
   counts those versions as complete.
 - `Tests/BrokerCoreTests/HeirTests.cpp`: the heir starts beyond versions without content only where the broker admits
   the later version the store names. `SyncTrustTests.cpp`: the two places a store gives.

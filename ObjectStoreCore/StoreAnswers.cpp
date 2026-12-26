@@ -476,10 +476,12 @@ private:
   // A version that is here without its content (ADR-130) is not held as an heir needs it. It counts all the same where
   // a later version of its object on this chain is whole here: that one is then what the heir goes on from. So the
   // last whole version of each object on the chain is found first.
+  // One that is no part of its object's order stands in no heir's way, with content or without.
   const auto isWithoutContent = [&index](const Crypto::Hash256& _change)
   {
-    const HeldVersionNotes* noted = index.FindVersionNotes(_change);
-    return noted != nullptr && noted->content != VersionContent::Here;
+    const HeldChange* change = index.FindChange(_change);
+    const HeldObject* object = change == nullptr || !index.LacksContent(_change) ? nullptr : index.FindObject(change->object);
+    return object != nullptr && index.CountsForTheOrder(object->creation, change->device, change->number);
   };
   std::map<Crypto::Hash256, std::pair<std::uint64_t, Crypto::Hash256>> lastWhole; // by object: the number and the change
   for (const Encoding::ChainEntry& entry : chain->line)

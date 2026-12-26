@@ -251,7 +251,8 @@ enum class VersionNoteKind : std::uint8_t
   StoodLongByWord = 5, // a device that sent it said so, and it is one of the versions kept on that device's word
   WithoutContent = 6,  // the change is taken, or will be, without its chunks: others gave it up, and it is still asked for
   GivenUp = 7,         // its content is given up here, by this store's own count
-  WordPutOut = 8       // a device's word for it no longer keeps it: the same device's later words took its place
+  WordPutOut = 8,      // a device's word for it no longer keeps it: the same device's later words took its place
+  ContentIsHere = 9    // its chunks have come after all, from a device that kept them: it is a version like any other again
 };
 
 struct VersionNote

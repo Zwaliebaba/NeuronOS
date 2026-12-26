@@ -120,7 +120,7 @@ public:
     seat.Hear(EDGE);
     const Encoding::VersionsJudged judged = seat.Judge(first, first);
     AreEqual(VersionsVerdict::NotYet, judged, L"the store named a head that is none");
-    Assert::IsTrue(judged.value == NameOf(second), L"the value as it is was not named");
+    Assert::IsFalse(judged.value.has_value(), L"a head was named as the value without being admitted");
     Household other;
     const Bytes unknown = WriteLedger(other, CENTER, Filled(0x5c));
     AreEqual(VersionsVerdict::NotYet, seat.Judge(unknown, second));
@@ -166,7 +166,10 @@ public:
     seat.Hear(EDGE);
     AreEqual(VersionsVerdict::Admitted, seat.Judge(first, second));
     Assert::AreEqual(static_cast<int>(RecordVerdict::Taken), static_cast<int>(seat.Offer(house.Suspension(LAPTOP, CENTER, cut))));
-    AreEqual(VersionsVerdict::NotAdmitted, seat.Judge(first, second), L"a version that is held for review was said to be admitted");
+    const Encoding::VersionsJudged held = seat.Judge(first, second);
+    AreEqual(VersionsVerdict::NotAdmitted, held, L"a version that is held for review was said to be admitted");
+    // The value is the first now, and the second is what nothing follows: no value is named rather than the wrong one.
+    Assert::IsFalse(held.value.has_value(), L"a version above the cut was named as the value");
   }
 
   TEST_METHOD(WhereAnHeirDecidesTheValueIsWhereItsOrderEnds)
