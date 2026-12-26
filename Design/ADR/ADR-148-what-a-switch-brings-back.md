@@ -42,15 +42,18 @@ ever counted here, or nothing rests on them.
 
 - **The shelf is no part of the log.** The rules are not given it, sync does not list it, and nothing is allowed or
   refused by it. A name on the shelf is a name that is not held (rule 3).
-- **It is a kept value of the broker**, number 18, written in the same commit that has the store drop the events. A
-  power cut leaves an event in the log or on the shelf, and never in neither.
-- **Each root key has room of its own.** The room is counted by the key that signed the event: 128 events for each
-  key, and the events of at most 64 keys. Only whoever holds a key can use its room up. A forger who makes events
-  count and voids them again fills the room of the keys they hold and of none of yours. When a key's room is full, the
-  event that was kept first goes. When 64 keys have events, a 65th gets none: the forger can make keys, and the keys
-  that were there first are the ones that were yours.
-- **One record is held to the ceiling of a key event**, so the shelf has a ceiling in bytes that follows from the
-  numbers above (AGENTS.md R16). The figure is measured when it is built and written here.
+- **It is kept values of the broker**, number 18: one for each root key that signed something on the shelf, named by
+  18 and that key's name. A store has an entry that drops key events alone in its commit
+  (`Encoding/StoreRecord.h`), so the shelf is written first and the events are dropped after. A power cut leaves an
+  event in the log, on the shelf or in both, and never in neither. One that is in both is the log's.
+- **Each root key has room of its own**, which is one kept value: 1 MiB (`KEPT_BYTES_MAX`). Only whoever holds a key
+  can use its room up. A forger who makes events count and voids them again fills the room of the keys they hold and
+  of none of yours. When a key's room is full, the event that was kept first goes. An addition of a device is about 200
+  bytes and the names of what its signer had seen, 32 bytes each, so a household's additions fit many times over.
+- **The shelves together have a ceiling that follows from the log's** (AGENTS.md R16). A key gets a shelf only while an
+  event that is held names it as a root key, and the log holds 32 switches and 512 replacements. With the two of the inception and two for each switch that is 578 keys at most,
+  and so 578 MiB, for whoever holds a root key and signs five hundred events to get there. The log itself lets the
+  same person store 400 MiB. Each shelf is read when the broker starts.
 - **An event leaves the shelf** when it is taken into the log again, and when a switch that counts on this device does
   not name it: from then on no later switch can name it either, since a switch rests on the one before.
 
