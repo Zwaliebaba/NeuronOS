@@ -202,7 +202,10 @@ std::optional<Encoding::CreateObject> ObjectFor(const Encoding::AppManifest& _ma
                                 .objectType = hasValue ? Encoding::VALUE_OBJECT_TYPE : Encoding::COUNTER_OBJECT_TYPE,
                                 .owningTask = _task,
                                 .binding =
-                                  Encoding::ActiveBinding{.app = _app, .component = build->component, .exportedInterface = _interfaceHash}};
+                                  Encoding::ActiveBinding{.app = _app, .component = build->component, .exportedInterface = _interfaceHash},
+                                // A value and a large content are written whole each time, so what a version replaced
+                                // may go after a time (ADR-130). Nothing else the runtime makes says so.
+                                .isEachVersionWhole = hasValue};
 }
 
 } // namespace Neuron::RuntimeServiceCore

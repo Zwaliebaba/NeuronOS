@@ -54,6 +54,7 @@ private:
     BrokerValues,
     RuntimeValues,
     Forgotten,
+    DayCount,
     Done
   };
 
@@ -72,6 +73,7 @@ private:
   [[nodiscard]] bool FillIntents() noexcept;
   [[nodiscard]] bool FillValues(Encoding::KeepingService _service) noexcept;
   [[nodiscard]] bool FillForgotten() noexcept;
+  [[nodiscard]] bool FillDayCount() noexcept;
 
   const StoreIndex& m_index;
   Section m_section = Section::Links;

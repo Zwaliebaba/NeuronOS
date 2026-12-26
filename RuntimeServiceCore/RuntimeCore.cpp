@@ -1214,6 +1214,9 @@ std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindImport(const
   {
     return CounterBinding{};
   }
+  // What is served on an object that one device decides, here and below, writes the whole value as each version. The
+  // rule for whose old versions may be dropped rests on that (Encoding/Change.h, MayEachVersionBeWhole; ADR-130): whoever
+  // adds an interface that writes such an object in another way changes that rule first.
   if (link == nullptr && _import.hash == m_settings.interfaces.value &&
       std::holds_alternative<Encoding::DecidedByOneDevice>(_serving.creation.mode))
   {
