@@ -30,6 +30,7 @@ public:
     std::function<std::vector<Crypto::Hash256>()> keysHere; // the root keys that can be asked to sign here
     std::function<void()> onChanged;
     std::function<void(const Encoding::OwnerAnswer&)> sayRefused;
+    std::function<void()> onTaken = {}; // the switch counts here from now on
   };
 
   /// The root keys that the rules judge after a switch.
@@ -63,6 +64,10 @@ public:
   /// Has the broker make the switch and say what it would do. Nothing is changed by it.
   void Prepare(const Encoding::KeyGroup& _fallbackKey, const Crypto::Hash256& _nextFallbackCommitment) noexcept;
 
+  /// What the identity committed to for a fallback key, as the broker told it. Whoever takes the key holds it against
+  /// these before the person writes anything down for it.
+  [[nodiscard]] const std::vector<Crypto::Hash256>& FallbackCommitments() const noexcept;
+
   /// The switch as it is to be signed, while it is prepared. Else empty.
   [[nodiscard]] const std::vector<std::uint8_t>& Event() const noexcept;
   /// The root key that signs it beside the fallback key: one of yours in the past the switch names.
@@ -82,6 +87,7 @@ private:
   Host m_host;
   std::optional<Views::ShownSwitch> m_shown;
   std::map<Crypto::Hash256, Encoding::KeyGroup> m_groups; // of every key that is shown
+  std::vector<Crypto::Hash256> m_fallbackCommitments;
   Encoding::KeyGroup m_fallbackKey;
   Crypto::Hash256 m_nextFallbackCommitment{};
   Crypto::Hash256 m_signer{};

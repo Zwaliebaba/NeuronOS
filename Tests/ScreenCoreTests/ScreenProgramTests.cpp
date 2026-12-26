@@ -490,7 +490,7 @@ public:
     }
 
     // The runtime asks, and the page is the screen's own.
-    auto answer = fixture.Ask(Encoding::AskFallbackKey{.commitment = commitment});
+    auto answer = fixture.Ask(Encoding::AskFallbackKey{.commitments = {commitment}});
     Assert::IsTrue(answer.results && std::holds_alternative<Encoding::SittingHeard>(*answer.results));
     fixture.Run();
     Assert::IsTrue(fixture.program->OnScreen() != nullptr && fixture.program->OnScreen()->IsSitting());
@@ -513,7 +513,10 @@ public:
     }
     const auto opened = fixture.Next<Encoding::FallbackKeyOpened>();
     Assert::IsTrue(opened.publicKey == publicKey);
-    Assert::IsTrue(fixture.Words().contains("held in this window"));
+    // While the key is only held, the window is the runtime's again, with its newest picture.
+    fixture.Run();
+    Assert::IsFalse(fixture.program->OnScreen()->IsSitting());
+    Assert::AreEqual(std::uint64_t{2}, fixture.program->OnScreen()->Number());
 
     // The next key is shown, written down, and typed back.
     static_cast<void>(fixture.Ask(Encoding::AskNextFallbackKey{}));
@@ -556,11 +559,10 @@ public:
     Assert::IsTrue(fixture.Heard<Encoding::TextTyped>().empty());
     Assert::IsTrue(fixture.Heard<Encoding::KeyPressed>().empty());
 
-    // When it is over, the runtime's last picture is back, and typing is the runtime's again.
+    // When it is over, the runtime's last picture is there, and typing is the runtime's.
     static_cast<void>(fixture.Ask(Encoding::ForgetFallbackKey{}));
     fixture.Run();
     Assert::IsFalse(fixture.program->OnScreen()->IsSitting());
-    Assert::AreEqual(std::uint64_t{2}, fixture.program->OnScreen()->Number());
     Assert::AreEqual(WORKSPACE_COLOR.value, fixture.PixelAt(300, 300));
     fixture.Type("x");
     Assert::AreEqual(std::size_t{1}, fixture.Heard<Encoding::TextTyped>().size());
@@ -572,7 +574,7 @@ public:
     static_cast<void>(fixture.Show(Picture(1)));
     fixture.Do([](InputQueue& _queue) { _queue.Focus(true); });
     fixture.Run();
-    static_cast<void>(fixture.Ask(Encoding::AskFallbackKey{.commitment = {}}));
+    static_cast<void>(fixture.Ask(Encoding::AskFallbackKey{.commitments = {Crypto::Hash256{}}}));
     fixture.Run();
     fixture.heard.clear();
     fixture.Type("0000 0000 0000");

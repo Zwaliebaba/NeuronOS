@@ -52,6 +52,12 @@ KeySitting::~KeySitting()
 
 bool KeySitting::IsUp() const noexcept
 {
+  return m_stage == SittingStage::TypingKey || m_stage == SittingStage::WritingNext || m_stage == SittingStage::TypingNext ||
+         m_work != Task::None;
+}
+
+bool KeySitting::HoldsAnything() const noexcept
+{
   return m_stage != SittingStage::None;
 }
 
@@ -91,7 +97,7 @@ void KeySitting::Forget() noexcept
   m_work = Task::None;
   m_said = SittingSaid::Nothing;
   m_otherLine = 0;
-  m_commitment = {};
+  m_commitments.clear();
   m_toSign = {};
 }
 
@@ -101,10 +107,14 @@ void KeySitting::GiveUp() noexcept
   m_events.emplace_back(SittingGivenUp{});
 }
 
-void KeySitting::Open(const Crypto::Hash256& _commitment) noexcept
+void KeySitting::Open(std::span<const Crypto::Hash256> _commitments) noexcept
 {
-  Forget();
-  m_commitment = _commitment;
+  ClearTyped();
+  m_key.reset();
+  m_next.reset();
+  m_work = Task::None;
+  m_said = SittingSaid::Nothing;
+  m_commitments.assign(_commitments.begin(), _commitments.end());
   m_stage = SittingStage::TypingKey;
 }
 
@@ -290,7 +300,7 @@ void KeySitting::CheckKey() noexcept
   const Crypto::HashBasedSigningKey key(m_typed.View());
   const Encoding::KeyGroup group = GroupOf(key);
   const auto name = Encoding::NameOf(group);
-  if (!name || *name != m_commitment)
+  if (!name || !std::ranges::contains(m_commitments, *name))
   {
     ClearTyped();
     m_said = SittingSaid::NotThisKey;

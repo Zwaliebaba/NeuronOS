@@ -125,7 +125,10 @@ public:
     const Crypto::Hash256 commitment = CommitmentTo(key);
     Assert::IsFalse(sitting.IsUp());
 
-    sitting.Open(commitment);
+    Crypto::Hash256 other{};
+    other.fill(0x12);
+    const std::array commitments{other, commitment};
+    sitting.Open(commitments);
     Assert::IsTrue(sitting.IsUp());
     Assert::IsTrue(sitting.Shown().stage == SittingStage::TypingKey);
     const Lines lines = LinesOf(key);
@@ -147,6 +150,9 @@ public:
     Assert::IsNotNull(opened);
     Assert::IsTrue(Encoding::NameOf(opened->group) == commitment);
     Assert::IsTrue(sitting.Shown().stage == SittingStage::Holding);
+    // While the key is only held there is no page, and the window is the runtime's.
+    Assert::IsFalse(sitting.IsUp());
+    Assert::IsTrue(sitting.HoldsAnything());
 
     // The next key: shown, said to be written down, typed back.
     sitting.MakeNext();
@@ -233,8 +239,21 @@ public:
     Assert::IsNotNull(signedBy);
     Assert::IsTrue(signedBy->record.empty());
 
+    // The key is typed again for another switch in the same sitting, and the next key is still the one on paper.
+    sitting.Open(commitments);
+    Type(sitting, lines);
+    sitting.Work();
+    event = sitting.NextEvent();
+    Assert::IsTrue(event && std::holds_alternative<ScreenCore::SittingOpened>(*event));
+    sitting.MakeNext();
+    event = sitting.NextEvent();
+    made = event ? std::get_if<ScreenCore::SittingNextMade>(&*event) : nullptr;
+    Assert::IsNotNull(made);
+    Assert::IsTrue(made->commitment == nextCommitment);
+
     sitting.Forget();
     Assert::IsFalse(sitting.IsUp());
+    Assert::IsFalse(sitting.HoldsAnything());
     Assert::IsFalse(sitting.NextEvent().has_value());
   }
 
@@ -244,7 +263,7 @@ public:
     KeySitting sitting(*desk.port);
     Crypto::Hash256 commitment{};
     commitment.fill(0x11);
-    sitting.Open(commitment);
+    sitting.Open({&commitment, 1});
     Type(sitting, LinesOf(KeyOf(3)));
     Assert::IsTrue(sitting.HasWork());
     sitting.Work();
@@ -265,14 +284,15 @@ public:
     sitting.MakeNext();
     event = sitting.NextEvent();
     Assert::IsTrue(event && std::holds_alternative<ScreenCore::SittingGivenUp>(*event));
-    Assert::IsFalse(sitting.IsUp());
+    Assert::IsFalse(sitting.HoldsAnything());
   }
 
   TEST_METHOD(ALineThatIsWrongIsSaidWithWhatIsWrongAndCanBeTypedAgain)
   {
     Desk desk;
     KeySitting sitting(*desk.port);
-    sitting.Open({});
+    const Crypto::Hash256 none{};
+    sitting.Open({&none, 1});
     const Lines lines = LinesOf(KeyOf(4));
     // One wrong sign.
     std::string wrong = lines[0];

@@ -125,7 +125,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskFallbackKey>& _ask) noexcept
 {
-  _archive.Hash(_ask.commitment);
+  _archive.List(_ask.commitments, 1, ASKED_COMMITMENTS_MAX, [&_archive](auto& _commitment) { _archive.Hash(_commitment); });
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskFallbackSignature>& _ask) noexcept

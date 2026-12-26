@@ -250,7 +250,7 @@ def runtime_and_screen():
       "ShowWorkspace": request(1, u64(1) + sized(b"\x51") + NO + NO),
       "ShowEverything": request(1, u64(2) + sized(b"\x51") + optional(sized(b"\x52") + u32(6) + sized(b"Notes"))
                                 + optional(sized(b"\x53\x54") + u64(4))),
-      "AskFallbackKey": request(2, name(0x61)),
+      "AskFallbackKey": request(2, listed([name(0x61), name(0x68)])),
       "AskNextFallbackKey": request(3),
       "AskFallbackSignature": request(4, name(0x62)),
       "ForgetFallbackKey": request(5),

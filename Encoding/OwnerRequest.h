@@ -306,6 +306,8 @@ struct KnownEvent
 inline constexpr std::size_t KNOWN_ROOT_KEYS_MAX = 64;
 /// How many root keys a question about the events names as being at hand.
 inline constexpr std::size_t KEYS_HERE_MAX = 16;
+/// One for the inception and one for each switch. More than these are not told, the one that counts first.
+inline constexpr std::size_t FALLBACK_COMMITMENTS_MAX = 16;
 
 /// A root key that this device has heard of, whether it counts or not: for saying which were not yours, and for naming
 /// in a switch the ones that stay.
@@ -329,6 +331,10 @@ struct EventsKnown
   /// the inception or a switch that counts named, and those that the question said are at hand, before the others.
   std::vector<KnownRootKey> rootKeys{};
   std::uint32_t rootKeysLeftOut = 0; // how many more this device has heard of
+  /// What the inception and every switch that this device holds committed to for a fallback key, in ascending order.
+  /// Only who holds a fallback key adds one. The screen holds a key that is typed against these, so that a wrong paper
+  /// is told before anything is written down for it (ADR-158). Whether a switch by that key counts, the rules say.
+  std::vector<Crypto::Hash256> fallbackCommitments{};
 
   bool operator==(const EventsKnown&) const = default;
 };

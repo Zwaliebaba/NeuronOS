@@ -67,10 +67,14 @@ struct ShowPicture
 // what is done with it and never for the key. Each of these is taken at once, with SittingHeard, and what came of it is
 // said later, by the screen, when the person has typed.
 
-/// Asks the person for the fallback key that the identity committed to. A sitting that was up is given up first.
+/// One for the inception and one for each switch, as Encoding::FALLBACK_COMMITMENTS_MAX.
+inline constexpr std::size_t ASKED_COMMITMENTS_MAX = 16;
+
+/// Asks the person for a fallback key that the identity committed to: one that one of these commits to. A sitting that
+/// was up is given up first.
 struct AskFallbackKey
 {
-  Crypto::Hash256 commitment{};
+  std::vector<Crypto::Hash256> commitments;
 
   bool operator==(const AskFallbackKey&) const = default;
 };

@@ -474,7 +474,7 @@ bool ScreenProgram::Take(Ipc::ChannelLink& _runtime, const Ipc::CallArrived& _ar
     // About the fallback key. It is heard at once, and what comes of it is said when the person has typed.
     if (const auto* open = std::get_if<Encoding::AskFallbackKey>(&*request))
     {
-      m_sitting.Open(open->commitment);
+      m_sitting.Open(open->commitments);
     }
     else if (std::holds_alternative<Encoding::AskNextFallbackKey>(*request))
     {
@@ -592,7 +592,7 @@ Platform::NextTurn ScreenProgram::Turn() noexcept
   {
     m_runtime.reset();
   }
-  if (!m_runtime && m_sitting.IsUp())
+  if (!m_runtime && m_sitting.HoldsAnything())
   {
     m_sitting.Forget(); // nobody is left to say it to
     AfterSitting();

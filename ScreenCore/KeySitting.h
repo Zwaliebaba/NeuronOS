@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <deque>
 #include <optional>
+#include <span>
 #include <variant>
 #include <vector>
 
@@ -125,8 +126,9 @@ public:
 
   // ── What the runtime asks ──
 
-  /// Asks the person for the key that `_commitment` commits to. A sitting that was up is given up first.
-  void Open(const Crypto::Hash256& _commitment) noexcept;
+  /// Asks the person for a key that one of `_commitments` commits to. A key that was held is forgotten first. The next
+  /// key of this sitting, once it was typed back, and the signature that was made stay as they are.
+  void Open(std::span<const Crypto::Hash256> _commitments) noexcept;
   /// Has the next key made, written down and typed back. Asked again in the same sitting, it is the same key and the
   /// answer comes at once. Without an opened key it is given up.
   void MakeNext() noexcept;
@@ -138,7 +140,11 @@ public:
 
   // ── What the person does ──
 
+  /// Whether the sitting has a page to show: the person types or writes, or the screen is at work. While a key is only
+  /// held, the window is the runtime's again.
   [[nodiscard]] bool IsUp() const noexcept;
+  /// Whether anything of a sitting is here at all.
+  [[nodiscard]] bool HoldsAnything() const noexcept;
   void OnText(char32_t _character) noexcept;
   void OnKey(SittingKey _key) noexcept;
 
@@ -174,7 +180,7 @@ private:
   Task m_work = Task::None;
   SittingSaid m_said = SittingSaid::Nothing;
   std::size_t m_otherLine = 0;
-  Crypto::Hash256 m_commitment{};
+  std::vector<Crypto::Hash256> m_commitments;
 
   Secret m_typed; // the lines that were taken so far
   std::size_t m_linesTaken = 0;
