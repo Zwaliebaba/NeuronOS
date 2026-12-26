@@ -128,7 +128,13 @@ std::uint64_t ChainBook::Take(const Crypto::Hash256& _device, const Encoding::Ch
   {
     highest = std::max(highest, link.number);
   }
-  if (highest == 0 || (highest > held.number && highest - held.number > CHAIN_LINKS_MAX - m_linkCount))
+  if (highest == 0)
+  {
+    // None of these signatures holds for this device. That its items are known to be signed says nothing for the
+    // signatures, and whoever asks may keep those as they are shown.
+    return std::min(signedNumber(), startNumber);
+  }
+  if (highest > held.number && highest - held.number > CHAIN_LINKS_MAX - m_linkCount)
   {
     return std::min(signedNumber(), last.number);
   }

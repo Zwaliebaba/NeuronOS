@@ -164,9 +164,20 @@ RecordVerdict CredentialBook::Admit(const Encoding::SigningDevice& _signer, cons
 
 RecordVerdict CredentialBook::TakeOne(const Crypto::Hash256& _name, const Encoding::Credential& _item) noexcept
 {
-  if (m_items.contains(_name) || m_withdrawalNames.contains(_name))
+  // Whoever is told that it was taken may keep it as it is shown. So what is held is taken again only under signatures
+  // that hold: a certificate and a withdrawal are checked anew, and anything else has to bear the ones it was taken with.
+  if (const auto held = m_items.find(_name); held != m_items.end())
   {
-    return RecordVerdict::Taken;
+    if (held->second.signatures == _item.signatures)
+    {
+      return RecordVerdict::Taken;
+    }
+    return _item.kind == CredentialKind::WorkingKeyCertificate ? m_log.TakeCertificate(_item.item, _item.signatures)
+                                                               : RecordVerdict::Refused;
+  }
+  if (m_withdrawalNames.contains(_name))
+  {
+    return CheckHeldWithdrawal(_name, _item);
   }
   if (_item.kind == CredentialKind::Withdrawal)
   {
@@ -180,6 +191,23 @@ RecordVerdict CredentialBook::TakeOne(const Crypto::Hash256& _name, const Encodi
     m_items[_name] = _item;
   }
   return verdict;
+}
+
+RecordVerdict CredentialBook::CheckHeldWithdrawal(const Crypto::Hash256& _name, const Encoding::Credential& _item) const noexcept
+{
+  const auto signatures = Encoding::ReadSignatureRecord(_item.signatures);
+  const auto withdrawal = Encoding::ReadApprovalWithdrawal(_item.item);
+  if (_item.kind != CredentialKind::Withdrawal || !signatures || !withdrawal || signatures->subject != _name ||
+      signatures->groups.size() != 1)
+  {
+    return RecordVerdict::Refused;
+  }
+  const Encoding::KeyGroup* workingKeys = m_log.FindWorkingKeys(signatures->groups[0].keyGroup);
+  if (workingKeys == nullptr || JudgeSigner(withdrawal->signer, *workingKeys) != RecordVerdict::Taken)
+  {
+    return RecordVerdict::Refused;
+  }
+  return ToRecord(CheckGroup(*workingKeys, _name, signatures->groups[0]));
 }
 
 RecordVerdict CredentialBook::TakeSigned(const Crypto::Hash256& _name, const Encoding::Credential& _item) noexcept
