@@ -24,10 +24,11 @@ You can't yet set up an installation of your own, with keys of your own. The scr
 | You want to | How | What has been run |
 |---|---|---|
 | See two installations work on one PC, with the network cut and back | [On one PC](#on-one-pc) | In CI, without a keyboard |
-| Let an empty second PC join the first, by numbers you type, and see both write | [On two PCs](#on-two-pcs) | In CI both windows start, and nobody types into them. The typing has run on simulated machines only |
+| Let an empty second PC join the first, by numbers you type, and see both write | [On two PCs](#on-two-pcs) | By the owner on 2026-12-26, between an x64 and an ARM64 PC, who reported that it works |
+| Suspend the second PC, lift that, and remove it | [On two PCs](#on-two-pcs) | In CI, both halves on one machine. Never between two |
 | See two PCs work with the network cut and back, x64 or ARM64 | [On two PCs](#on-two-pcs) | In CI, both halves on one machine. Never between two |
-| Back up, lose every device, and come back | [Backup and recovery](#backup-and-recovery) | The same |
-| Look at the workspace in a window | [The screen](#the-screen) | In CI on a simulated display. Nobody has sat at a real one |
+| Back up, lose every device, and come back | [Backup and recovery](#backup-and-recovery) | In CI, all on one machine. Never between two |
+| Look at the workspace in a window | [The screen](#the-screen) | The pages for adding a device were used on two real PCs on 2026-12-26. The rest has run on a simulated display only |
 
 ## Words you will meet
 
@@ -57,38 +58,39 @@ This is the one to start with: it needs no second machine, and it shows whether 
 
 ## On two PCs
 
-There are two runs. **Start with the first.** It is the one that shows the product as you would use it.
+There are two ways to begin. **Start with the first.** It is the one that shows the product as you would use it.
 
 1. [Two machines that share only the programs](Demonstrator.md#two-machines-that-share-only-the-programs). Each PC builds
    the software itself. The second starts empty and becomes a device of yours by an address and short numbers that you
-   type at both windows, within five minutes. A test program signs in place of the security key.
+   type at both windows, within five minutes. A test program signs in place of the security key. Then you
+   [suspend it, lift that, and remove it](Demonstrator.md#suspend-lift-and-remove).
 2. [With copied installations](Demonstrator.md#with-copied-installations). You make a package on the first PC, copy it to
-   the second, and start one half on each. It shows the network cut and back, and
-   [backup and recovery](#backup-and-recovery) starts from it.
+   the second, and start one half on each. It shows the network cut and back.
+
+[Backup and recovery](#backup-and-recovery) goes on from either.
 
 For both:
 
 - **The first PC is x64. The second may be x64 or ARM64**, such as a Snapdragon laptop. An ARM64 PC needs ARM64
   programs: the x64 ones do not start there. In the first run it builds them itself, with Visual Studio. In the second
   it gets the package that `--arm64` makes, and needs Python and nothing else.
-- **`--address` is always the machine you are typing on, and `--peer` the other one.** The commands on the two PCs are
-  each other's mirror. The addresses in the steps are examples: `ipconfig` prints yours.
-- **`--peer` is where to look first, and no more.** Each device keeps where it last saw your other devices and tells
+- **The two scripts find each other**, and refuse to go on if the two PCs have different commits. If they don't find each
+  other, [say where they are](Demonstrator.md#when-the-machines-dont-find-each-other).
+- **The programs themselves are told one address, where to look first.** Each device keeps where it last saw your other devices and tells
   them where it saw the rest, so a device that has met the others once finds them again without it, and three devices
-  find each other when only one of them was given an address. Nothing finds a machine on your network by itself.
-- **Start the first PC first** (the center, in the second run), and the other once it says so.
+  find each other when only one of them was given an address. No program of the product finds a
+  machine on your network by itself: that is the scripts' work, and in the window you still type the address.
 - **A long silence is normal.** Windows can take a minute or more over the firewall rules, and longer on ARM64. The
   script says afterwards how long it took.
 
 ## Backup and recovery
 
-Do the second run for two PCs first, [with copied installations](Demonstrator.md#with-copied-installations), to the end.
-Then follow [Backup and recovery](Demonstrator.md#backup-and-recovery). The second PC plays two storage nodes, and the
-first backs up to them. The step `recover` then **deletes the center and the edge in the package on the first PC**. That
+Do one of the runs for [two PCs](#on-two-pcs) first, and type `stop` on both. Then follow [Backup and recovery](Demonstrator.md#backup-and-recovery). The second PC plays two storage nodes, and the
+first backs up to them. The step `recover` then **deletes the installation in the package on the first PC**. That
 is the loss it simulates, and it touches nothing else of yours.
 
-It shows that your changes come back. It does not show that you can open everything:
-[What recovery does not do](Demonstrator.md#what-recovery-does-not-do).
+It shows that your changes come back and open again, that the lost devices are removed, and that the new one writes on.
+A test program does what the screen can't do yet, and the limits are in [What recovery does not do](Demonstrator.md#what-recovery-does-not-do).
 
 ## The screen
 
@@ -123,7 +125,7 @@ The center runs alone here, so whatever waits for the edge stays *not yet synced
 
 An installation whose folder is empty is no device of yours yet, and its window shows a page of its own. There it can
 become a storage node or one of your devices. To try the second, follow [the first run on two PCs](#on-two-pcs). There
-are no written steps for a storage node. The typing has run on simulated machines only. This is what the two screens
+are no written steps for a storage node, and its typing has run on simulated machines only. This is what the two screens
 ask:
 
 | | At the new machine | At your device |
@@ -151,9 +153,11 @@ The scripts say in words what is missing and what to do about it. Read the last 
 |---|---|
 | `python` or `msbuild` is not found | [What you need](Demonstrator.md#what-you-need) and [Build](Demonstrator.md#build) |
 | `these are not built yet in ...` | Build the whole solution again, in Debug |
-| `this needs an administrator once`, or `this changes the Windows firewall, which takes an administrator` | Start PowerShell with *Run as administrator* |
+| `this needs an administrator once`, or `this changes the Windows firewall, which takes an administrator` | Start the command prompt or PowerShell with *Run as administrator* |
 | `these programs are built for x64, and this PC is ARM64` | Unpack `TwoMachines-arm64.zip` there instead |
 | `Windows calls this network public` | If it is your own network, set it to private in Windows' settings, as the message says |
+| The two PCs don't find each other | [Say where they are](Demonstrator.md#when-the-machines-dont-find-each-other) |
+| `the other machine's package was made from another commit` | Run `git pull` on both, build, and make the package again |
 | `... is not an address of this machine, or another program uses the port` | Check that `--address` is the address of the PC you are typing on |
 | `caller: gave up waiting for a change` | You typed `restore` after more than two minutes. Start both again |
 | The edge stays at `writes owed: 1` after `restore` | [When nothing arrives](Demonstrator.md#when-nothing-arrives) |
