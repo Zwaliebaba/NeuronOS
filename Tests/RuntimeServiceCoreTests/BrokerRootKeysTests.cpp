@@ -460,11 +460,12 @@ public:
   TEST_METHOD(AGoingOnThatGotLostIsAskedForAgain)
   {
     Bench bench;
-    RuntimeServiceCore::RootKeyDesk desk({.onChanged = [] {}, .say = [](std::string, bool) {}}, &bench.keys);
+    RuntimeServiceCore::RootKeyDesk desk({.onChanged = [] {}, .say = [](const std::string&, bool) {}}, &bench.keys);
     desk.Make(false, [](const Encoding::KeyGroup&) {});
     const Encoding::RootKeyProgress swap{.stage = DeskStage::SwapKeys, .step = 2, .stepCount = 7};
     bench.Answer(swap);
-    Assert::IsTrue(desk.Shown()->stage == RootKeyStage::SwapKeys);
+    const std::optional<Views::ShownKeyStep> first = desk.Shown();
+    Assert::IsTrue(first.has_value() && first->stage == RootKeyStage::SwapKeys);
     desk.GoOn();
     (void)bench.Last<Encoding::AskGoOnWithRootKey>();
     bench.Refuse(PCode::Outcome::TimedOut); // the desk never heard of it
@@ -474,7 +475,9 @@ public:
       (void)bench.Last<Encoding::AskRootKeyProgress>();
       bench.Answer(swap);
     }
-    Assert::IsTrue(desk.Shown()->stage == RootKeyStage::SwapKeys, L"the page asks for a touch, and the broker waits for the swap");
+    const std::optional<Views::ShownKeyStep> last = desk.Shown();
+    Assert::IsTrue(last.has_value() && last->stage == RootKeyStage::SwapKeys,
+                   L"the page asks for a touch, and the broker waits for the swap");
   }
 
   TEST_METHOD(AnswersInAnyOrderNeverSayAnythingAfterTheEnd)
