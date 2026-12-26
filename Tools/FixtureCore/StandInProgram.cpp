@@ -2,9 +2,9 @@
 #include "pch.h"
 #include "Tools/FixtureCore/StandInProgram.h"
 #include "Crypto/HashKind.h"
-#include "Encoding/OwnerRequest.h"
 #include "Encoding/RuntimeStoreCalls.h"
 #include "Encoding/BackupMessages.h"
+#include "Tools/FixtureCore/FixtureKeys.h"
 #include "Tools/FixtureCore/OwnerBox.h"
 
 #include <utility>
@@ -27,6 +27,8 @@ constexpr std::uint64_t AGAIN_NANOSECONDS = 250 * MILLISECOND;
 constexpr std::uint64_t POLL_NANOSECONDS = 500 * MILLISECOND;
 constexpr std::uint64_t BACK_UP_AGAIN_NANOSECONDS = 15 * SECOND;
 constexpr std::uint64_t CALL_NANOSECONDS = 30 * SECOND;
+/// The first count after a restore can come before all of it is in the store.
+constexpr std::uint64_t COUNT_NANOSECONDS = 60 * SECOND;
 constexpr Ipc::Window WINDOW{.callCountMax = 16, .callBytesMax = std::uint64_t{1} << 20u, .answerBytesMax = std::uint64_t{1} << 20u};
 constexpr std::uint32_t ANSWER_BYTES_MAX = std::uint32_t{1} << 20u;
 
@@ -193,9 +195,11 @@ void StandInProgram::Send() noexcept
   {
     return;
   }
-  const auto body = Encoding::WriteBackupRequest(*m_next);
-  const auto request =
-    body ? Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Backup, .body = *body}) : std::unexpected(body.error());
+  const auto* identityRequest = std::get_if<Encoding::IdentityRequest>(&*m_next);
+  const auto body = identityRequest != nullptr ? Encoding::WriteIdentityRequest(*identityRequest)
+                                               : Encoding::WriteBackupRequest(std::get<Encoding::BackupRequest>(*m_next));
+  const auto desk = identityRequest != nullptr ? Encoding::OwnerDesk::Identity : Encoding::OwnerDesk::Backup;
+  const auto request = body ? Encoding::WriteOwnerRequest({.desk = desk, .body = *body}) : std::unexpected(body.error());
   auto record =
     request ? Encoding::WriteRuntimeToBroker(Encoding::OwnerAsks{*request}) : std::unexpected(Encoding::EncodingFault::Truncated);
   if (!record)
@@ -212,9 +216,9 @@ void StandInProgram::Send() noexcept
   }
 }
 
-void StandInProgram::Ask(std::optional<Encoding::BackupRequest> _request, std::uint64_t _afterNanoseconds) noexcept
+void StandInProgram::Ask(std::optional<Question> _question, std::uint64_t _afterNanoseconds) noexcept
 {
-  m_next = std::move(_request);
+  m_next = std::move(_question);
   m_notBefore = m_port.MonotonicNanoseconds() + _afterNanoseconds;
 }
 
@@ -287,27 +291,34 @@ void StandInProgram::OnBrokerAnswer(const Encoding::RuntimeToBrokerAnswer& _answ
     }
     m_notBefore = m_port.MonotonicNanoseconds() + (isSoon ? AGAIN_NANOSECONDS : SECOND);
     // A step of a recovery that was refused is looked at again from where the broker says it stands.
-    if (!isSoon && m_script.role == StandInRole::Recover)
+    if (!isSoon && m_script.role == StandInRole::Recover && !m_isBack)
     {
       Ask(Encoding::AskRecoveryState{}, SECOND);
     }
     return;
   }
-  const auto result = Encoding::ReadBackupResult(body);
-  if (!result)
+  if (std::holds_alternative<Encoding::IdentityRequest>(*m_next))
   {
-    SayOnce("the broker's answer does not read");
-    m_notBefore = m_port.MonotonicNanoseconds() + SECOND;
+    if (const auto done = Encoding::ReadIdentityResult(body))
+    {
+      OnIdentityResult(*done);
+      return;
+    }
+  }
+  else if (const auto result = Encoding::ReadBackupResult(body))
+  {
+    OnResult(*result);
     return;
   }
-  OnResult(*result);
+  SayOnce("the broker's answer does not read");
+  m_notBefore = m_port.MonotonicNanoseconds() + SECOND;
 }
 
 void StandInProgram::OnResult(const Encoding::BackupResult& _result) noexcept
 {
   if (std::holds_alternative<Encoding::ServingChanged>(_result))
   {
-    Say("this node serves the center's device now");
+    Say("this node serves the device now");
     Ask(std::nullopt, 0);
   }
   else if (std::holds_alternative<Encoding::NodesChanged>(_result))
@@ -354,6 +365,10 @@ void StandInProgram::OnResult(const Encoding::BackupResult& _result) noexcept
   {
     OnRecoveryState(*recovery);
   }
+  else if (const auto* key = std::get_if<Encoding::RecoveryKeyState>(&_result))
+  {
+    OnRecoveryKeyState(*key);
+  }
 }
 
 void StandInProgram::OnBackupState(const Encoding::BackupState& _state) noexcept
@@ -384,7 +399,15 @@ void StandInProgram::OnRecoveryState(const Encoding::RecoveryState& _state) noex
     Say("recovered. The backup is " + std::string(VerdictOf(_state.verdict)) +
         (_state.isReadOnly ? ", and this device only reads" : ", and this device may write") +
         ". Lost devices to remove: " + std::to_string(_state.toRemove.size()));
-    Ask(std::nullopt, 0);
+    if (_state.isReadOnly)
+    {
+      Ask(std::nullopt, 0);
+      return;
+    }
+    m_isBack = true;
+    m_lost = _state.toRemove;
+    m_countedUntil = m_port.MonotonicNanoseconds() + COUNT_NANOSECONDS;
+    Ask(Encoding::AskRecoveryKeyState{}, 0);
     return;
   }
   switch (_state.stage)
@@ -428,6 +451,80 @@ void StandInProgram::OnRecoveryState(const Encoding::RecoveryState& _state) noex
     break;
   }
   Ask(Encoding::AskRecoveryState{}, POLL_NANOSECONDS);
+}
+
+void StandInProgram::OnRecoveryKeyState(const Encoding::RecoveryKeyState& _state) noexcept
+{
+  if (_state.isOpen && !m_hasUnlocked)
+  {
+    m_hasUnlocked = true;
+    Say("the recovery key is unlocked");
+  }
+  const bool isCounted = _state.areEpochsCounted && !_state.isLookingAtEpochs;
+  if (m_hasUnlocked && isCounted && _state.epochsLeftCount == 0)
+  {
+    Say("every content key opens here now");
+    RemoveNext();
+    return;
+  }
+  const bool isTold = isCounted && (_state.epochsLeftCount != 0 || m_port.MonotonicNanoseconds() >= m_countedUntil);
+  if (m_hasUnlocked || !isTold)
+  {
+    Ask(Encoding::AskRecoveryKeyState{}, POLL_NANOSECONDS);
+    return;
+  }
+  const auto rootKey = RootKeyName(m_script.seed, FixtureRootKey::One);
+  if (!rootKey)
+  {
+    Say("the root key has no name");
+    Ask(std::nullopt, 0);
+    return;
+  }
+  Say("content keys that do not open here, because the lost devices had them: " + std::to_string(_state.epochsLeftCount) +
+      ". Unlocking the recovery key");
+  const Crypto::Hash256 secret = FixtureSecret(m_script.seed, LOCK_SECRET_OF_ROOT_KEY_ONE);
+  Ask(Encoding::AskUnlockRecoveryKey{.rootKey = *rootKey,
+                                     .kind = Encoding::LockSecretKind::StandIn,
+                                     .secret = {secret.begin(), secret.end()}},
+      0);
+}
+
+void StandInProgram::RemoveNext() noexcept
+{
+  const auto rootKey = RootKeyName(m_script.seed, FixtureRootKey::One);
+  if (m_lost.empty() || !rootKey)
+  {
+    Say(m_lost.empty() ? "no lost device is left to remove. Done" : "the root key has no name");
+    Ask(std::nullopt, 0);
+    return;
+  }
+  Ask(Encoding::IdentityRequest(Encoding::AskPrepare{
+        .rootKey = *rootKey, .wish = Encoding::RemoveWish{.device = m_lost.front(), .isInherited = true, .keeps = {}}}),
+      0);
+}
+
+void StandInProgram::OnIdentityResult(const Encoding::IdentityResult& _result) noexcept
+{
+  if (const auto* prepared = std::get_if<Encoding::EventPrepared>(&_result))
+  {
+    auto event = SignWithRootKey(m_script.seed, FixtureRootKey::One, prepared->event);
+    if (event)
+    {
+      Ask(Encoding::IdentityRequest(Encoding::AskSubmit{std::move(*event)}), 0);
+      return;
+    }
+  }
+  const auto* submitted = std::get_if<Encoding::EventSubmitted>(&_result);
+  if (submitted != nullptr && submitted->verdict == Encoding::RecordVerdict::Taken && submitted->counts && !m_lost.empty())
+  {
+    m_lost.erase(m_lost.begin());
+    Say("a lost device is removed, and this one is its heir. Left to remove: " + std::to_string(m_lost.size()));
+    RemoveNext();
+    return;
+  }
+  SayOnce("the removal of a lost device does not count yet");
+  RemoveNext();
+  m_notBefore = m_port.MonotonicNanoseconds() + SECOND;
 }
 
 } // namespace Neuron::FixtureCore

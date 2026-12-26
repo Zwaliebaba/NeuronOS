@@ -467,6 +467,80 @@ public:
     Assert::IsTrue(!homes.LinesOf(At::Center, "ledger: posted 1, total 2").empty(), L"the center did not post the new device's entry");
   }
 
+  TEST_METHOD(AJoinedMachineIsSuspendedLiftedAndRemovedByTheTwoMachineTestsSteps)
+  {
+    // The order of the second two-machine run (Design/Demonstrator.md), with the tool's steps alone. The ledger at the
+    // center says what of the joined machine's work counts there.
+    using Step = FixtureCore::IdentityStep;
+    Joining joining;
+    joining.StartAfterTheDemonstrator();
+    Homes& homes = joining.homes;
+    static_cast<void>(joining.Join());
+    homes.Stop(At::Center);
+    Assert::IsTrue(homes.JoinedStepAt(At::Center, FixtureCore::JoinedStep::Grant), L"the center could not grant");
+    homes.RemoveScreen(At::Center);
+    homes.Launch(At::Center);
+    homes.Wait(60 * SECOND);
+    homes.RemoveScreen(At::Newcomer);
+    const auto write = [&homes]
+    {
+      homes.Stop(At::Newcomer);
+      Assert::IsTrue(homes.JoinedStepAt(At::Newcomer, FixtureCore::JoinedStep::StartCaller), L"the caller could not be started");
+      homes.Launch(At::Newcomer);
+    };
+    const auto take = [&homes](Step _step)
+    {
+      homes.Stop(At::Center);
+      Assert::IsTrue(homes.IdentityStepAt(At::Center, _step), L"the step could not be left");
+      homes.Launch(At::Center);
+      homes.Wait(10 * SECOND);
+      homes.Stop(At::Center);
+      Assert::IsTrue(homes.IdentityStepAt(At::Center, Step::Check), L"the broker did not do what the tool left");
+      homes.Launch(At::Center);
+    };
+    const auto hasPosted = [&homes](std::string_view _line) { return !homes.LinesOf(At::Center, _line).empty(); };
+    // The person waits for the program's end, which comes when the center has the write for good.
+    const auto writeToTheEnd = [&homes, &write](std::string_view _posted)
+    {
+      const std::size_t endedBefore = homes.LinesOf(At::Newcomer, "ended with status 0").size();
+      write();
+      Assert::IsTrue(homes.RunUntil([&] { return homes.LinesOf(At::Newcomer, "ended with status 0").size() > endedBefore; }, 200 * SECOND),
+                     L"the joined machine's write did not arrive");
+      homes.RequireSaid(At::Center, _posted, 30 * SECOND);
+    };
+    writeToTheEnd("ledger: posted 1, total 2");
+
+    take(Step::Suspend);
+    write();
+    homes.RequireSaid(At::Newcomer, "caller: record: done, the tally is 3, the post is owed", 200 * SECOND);
+    homes.Wait(60 * SECOND);
+    Assert::IsFalse(hasPosted("total 3"), L"the center served a suspended device");
+
+    take(Step::PrepareLift);
+    take(Step::Submit);
+    homes.RequireSaid(At::Newcomer, "starts again under a new working key", 200 * SECOND);
+    homes.RequireSaid(At::Center, "ledger: posted 1, total 3", 200 * SECOND); // the post it still owed
+    // The lift accepts nothing that was signed meanwhile, so the write itself is gone from the tally: 2 again, then 3.
+    homes.RequireSaid(At::Newcomer, "caller: the object is synced, writes owed: 0", 200 * SECOND);
+    writeToTheEnd("ledger: posted 1, total 4");
+
+    take(Step::PrepareRemove);
+    take(Step::Submit);
+    write();
+    homes.RequireSaid(At::Newcomer, "caller: record: done, the tally is 4, the post is owed", 200 * SECOND);
+    homes.Wait(60 * SECOND);
+    for (const At at : {At::Center, At::Newcomer})
+    {
+      homes.Stop(at);
+    }
+    for (const At at : {At::Center, At::Newcomer})
+    {
+      homes.Launch(at);
+    }
+    homes.Wait(120 * SECOND);
+    Assert::IsFalse(hasPosted("total 5"), L"the center served a removed device");
+  }
+
   TEST_METHOD(AnEmptyInstallationJoinsTheCenterByACodeAndSyncsBothWays)
   {
     Joining joining;

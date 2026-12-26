@@ -9,15 +9,20 @@
 #include "Platform/OpenPort.h"
 #include "Tools/FixtureCore/FixtureOptions.h"
 #include "Tools/FixtureCore/FixtureState.h"
+#include "Tools/FixtureCore/HeldInstallation.h"
+#include "Tools/FixtureCore/IdentitySteps.h"
 #include "Tools/FixtureCore/InstallationWriter.h"
+#include "Tools/FixtureCore/JoinedSteps.h"
 #include "Tools/FixtureCore/StandInScript.h"
 
 #include <cstddef>
 #include <cstdio>
+#include <expected>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace
@@ -101,36 +106,117 @@ void Say(std::string_view _what, std::string_view _subject = {})
   return true;
 }
 
-/// Leaves the stand-in's script in a stopped installation, lists the changes its store holds, or does one of the
-/// identity steps (Design/Demonstrator.md).
-[[nodiscard]] int RunForStandIn(const Neuron::FixtureCore::StandInOptions& _options)
+[[nodiscard]] std::span<const std::uint8_t> BytesOf(const std::string& _path) noexcept
+{
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): a path's characters read as the bytes they are
+  return {reinterpret_cast<const std::uint8_t*>(_path.data()), _path.size()};
+}
+
+void PrintName(const Neuron::Crypto::Hash256& _name)
+{
+  for (const std::uint8_t byte : _name)
+  {
+    std::printf("%02x", byte);
+  }
+  std::printf("\n");
+}
+
+/// How a step ended that says whether the installation held what it reads.
+[[nodiscard]] int EndOfStep(const std::expected<bool, FixtureFault>& _isDone, std::string_view _folder, std::string_view _notYet)
+{
+  if (!_isDone)
+  {
+    Say("can't use the object store of", _folder);
+    return EXIT_NOT_RUN;
+  }
+  if (!*_isDone)
+  {
+    std::printf("Fixture: %.*s.\n", static_cast<int>(_notYet.size()), _notYet.data());
+    return EXIT_REFUSED;
+  }
+  std::printf("Fixture: done. THE KEYS ARE PUBLIC: for tests only.\n");
+  return EXIT_DONE;
+}
+
+/// What the installation in a folder holds, read on a port of its own.
+[[nodiscard]] std::optional<Neuron::FixtureCore::HeldInstallation> ReadHeld(const std::string& _folder)
 {
   const auto port = Neuron::Platform::OpenPort();
-  const std::span<const std::uint8_t> installation{
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): a path's characters read as the bytes they are
-    reinterpret_cast<const std::uint8_t*>(_options.installationFolder.data()), _options.installationFolder.size()};
-  if (!port || !(*port)->OpenInstallation(installation))
+  if (!port || !(*port)->OpenInstallation(BytesOf(_folder)))
+  {
+    Say("can't open the installation, whose folder has to exist:", _folder);
+    return std::nullopt;
+  }
+  auto held = Neuron::FixtureCore::ReadHeldInstallation(**port, STORE_TIMEOUT_NANOSECONDS);
+  if (!held || !held->keys)
+  {
+    Say("there is no device in", _folder);
+    return std::nullopt;
+  }
+  return std::move(*held);
+}
+
+[[nodiscard]] int LeaveScript(Neuron::Platform::Port& _port, const Neuron::FixtureCore::StandInOptions& _options)
+{
+  Neuron::FixtureCore::StandInInput input{.role = *_options.role,
+                                          .seed = _options.seed,
+                                          .identity = _options.identity.value_or(Neuron::Crypto::Hash256{}),
+                                          .served = {},
+                                          .backupAddress = _options.backupAddress,
+                                          .checkpointAddress = _options.checkpointAddress};
+  if (!_options.servedFolder.empty())
+  {
+    const auto held = ReadHeld(_options.servedFolder);
+    if (!held)
+    {
+      return EXIT_NOT_RUN;
+    }
+    const auto* served = Neuron::FixtureCore::NewestOther(*held, true);
+    if (served == nullptr)
+    {
+      Say("no other device is known in", _options.servedFolder);
+      return EXIT_REFUSED;
+    }
+    input.identity = held->keys->identity;
+    input.served = served->second.signingKeys;
+  }
+  const auto script = Neuron::FixtureCore::MakeStandInScript(input);
+  if (!script || !Neuron::FixtureCore::LeaveStandInScript(_port, *script, STORE_TIMEOUT_NANOSECONDS))
+  {
+    Say("can't leave the script in", _options.installationFolder);
+    return EXIT_NOT_RUN;
+  }
+  std::printf("Fixture: left the stand-in its questions. THE KEYS ARE PUBLIC: for tests only.\n");
+  return EXIT_DONE;
+}
+
+/// What the two-machine test asks of a stopped installation (FixtureOptions.h, StandInOptions; Design/Demonstrator.md).
+[[nodiscard]] int RunForStandIn(const Neuron::FixtureCore::StandInOptions& _options)
+{
+  if (_options.isNameAsked)
+  {
+    const auto held = ReadHeld(_options.installationFolder);
+    if (!held)
+    {
+      return EXIT_NOT_RUN;
+    }
+    PrintName(held->keys->identity);
+    return EXIT_DONE;
+  }
+  const auto port = Neuron::Platform::OpenPort();
+  if (!port || !(*port)->OpenInstallation(BytesOf(_options.installationFolder)))
   {
     Say("can't open the installation, whose folder has to exist:", _options.installationFolder);
     return EXIT_NOT_RUN;
   }
-  if (!_options.role && !_options.step && !_options.joined)
+  if (_options.role)
   {
-    const auto names = Neuron::FixtureCore::ReadChangeNames(**port, STORE_TIMEOUT_NANOSECONDS);
-    if (!names)
-    {
-      Say("can't read the object store of", _options.installationFolder);
-      return EXIT_NOT_RUN;
-    }
-    for (const Neuron::Crypto::Hash256& name : *names)
-    {
-      for (const std::uint8_t byte : name)
-      {
-        std::printf("%02x", byte);
-      }
-      std::printf("\n");
-    }
-    return EXIT_DONE;
+    return LeaveScript(**port, _options);
+  }
+  if (_options.step)
+  {
+    return EndOfStep(Neuron::FixtureCore::RunIdentityStep(**port, *_options.step, _options.seed, STORE_TIMEOUT_NANOSECONDS),
+                     _options.installationFolder, "the identity broker has not done what was asked of it");
   }
   if (_options.joined)
   {
@@ -140,68 +226,19 @@ void Say(std::string_view _what, std::string_view _subject = {})
     {
       return EXIT_NOT_RUN;
     }
-    const auto isDone = Neuron::FixtureCore::RunJoinedStep(**port, *_options.joined, *merge, *caller, STORE_TIMEOUT_NANOSECONDS);
-    if (!isDone)
-    {
-      Say("can't use the object store of", _options.installationFolder);
-      return EXIT_NOT_RUN;
-    }
-    if (!*isDone)
-    {
-      std::printf("Fixture: the installation does not hold yet what this step reads.\n");
-      return EXIT_REFUSED;
-    }
-    std::printf("Fixture: done. THE KEYS ARE PUBLIC: for tests only.\n");
-    return EXIT_DONE;
+    return EndOfStep(Neuron::FixtureCore::RunJoinedStep(**port, *_options.joined, *merge, *caller, STORE_TIMEOUT_NANOSECONDS),
+                     _options.installationFolder, "the installation does not hold yet what this step reads");
   }
-  const auto mergeComponent = ReadFile(_options.mergeComponent);
-  const auto centralComponent = ReadFile(_options.centralComponent);
-  const auto callerComponent =
-    _options.callerComponent.empty() ? std::optional(std::vector<std::uint8_t>{}) : ReadFile(_options.callerComponent);
-  if (!mergeComponent || !centralComponent || !callerComponent)
+  const auto names = Neuron::FixtureCore::ReadChangeNames(**port, STORE_TIMEOUT_NANOSECONDS);
+  if (!names)
   {
+    Say("can't read the object store of", _options.installationFolder);
     return EXIT_NOT_RUN;
   }
-  // The identity's name comes from the same starting state that the installations were made with.
-  const auto state = Neuron::FixtureCore::BuildFixture({.seed = _options.seed,
-                                                        .issuedAtSeconds = _options.issuedAtSeconds,
-                                                        .mergeComponent = *mergeComponent,
-                                                        .centralComponent = *centralComponent,
-                                                        .callerComponent = *callerComponent,
-                                                        .helperComponents = {}});
-  if (!state)
+  for (const Neuron::Crypto::Hash256& name : *names)
   {
-    Say("the starting state could not be made again");
-    return EXIT_REFUSED;
+    PrintName(name);
   }
-  if (_options.step)
-  {
-    const auto isDone =
-      Neuron::FixtureCore::RunIdentityStep(**port, *_options.step, _options.seed, state->names.edgeDevice, STORE_TIMEOUT_NANOSECONDS);
-    if (!isDone)
-    {
-      Say("can't use the owner's boxes of", _options.installationFolder);
-      return EXIT_NOT_RUN;
-    }
-    if (!*isDone)
-    {
-      std::printf("Fixture: the identity broker has not done what was asked of it.\n");
-      return EXIT_REFUSED;
-    }
-    std::printf("Fixture: done. THE KEYS ARE PUBLIC: for tests only.\n");
-    return EXIT_DONE;
-  }
-  const auto script = Neuron::FixtureCore::MakeStandInScript({.role = *_options.role,
-                                                              .seed = _options.seed,
-                                                              .identity = state->names.identity,
-                                                              .backupAddress = _options.backupAddress,
-                                                              .checkpointAddress = _options.checkpointAddress});
-  if (!script || !Neuron::FixtureCore::LeaveStandInScript(**port, *script, STORE_TIMEOUT_NANOSECONDS))
-  {
-    Say("can't leave the script in", _options.installationFolder);
-    return EXIT_NOT_RUN;
-  }
-  std::printf("Fixture: left the stand-in its questions. THE KEYS ARE PUBLIC: for tests only.\n");
   return EXIT_DONE;
 }
 

@@ -3,7 +3,8 @@
 
 It runs on a machine that has built the solution. The package holds the programs, the C runtime they load, the
 installations as Fixture.exe writes them, the tool itself and the test program that asks the recovery questions, and the
-script that runs a machine's part. It is copied whole to the other machine, which needs Python and nothing else.
+script that runs a machine's part. Each machine makes its own from the same commit, or it is copied whole to the other
+machine, which then needs Python and nothing else.
 
   python Build\\PrepareInstallations.py               makes TwoMachines\\ and TwoMachines.zip in the repository's folder
   python Build\\PrepareInstallations.py --rehearse    the same, then every part of the test on this machine without a
@@ -141,6 +142,19 @@ def pack_programs(output, built, components, runtime_folders):
   note(f"the programs load {len(libraries)} libraries from the package: {', '.join(sorted(libraries)) or 'none'}")
 
 
+def source_commit():
+  """The commit that the source folder is at, with a + where a file git knows was changed since."""
+  def git(*arguments):
+    try:
+      return subprocess.run(["git", "-C", str(ROOT), *arguments], capture_output=True, text=True, check=False)
+    except OSError:
+      return None  # no git on the path
+  head, status = git("rev-parse", "HEAD"), git("status", "--porcelain", "--untracked-files=no")
+  if head is None or head.returncode != 0:
+    return "unknown"
+  return head.stdout.strip() + ("+" if status is None or status.returncode != 0 or status.stdout.strip() else "")
+
+
 def prepare(configuration, output, is_arm64_too):
   platform = demonstrator.native_platform()
   built, components = demonstrator.build_folders(platform, configuration)
@@ -168,18 +182,21 @@ def prepare(configuration, output, is_arm64_too):
   for folder in folders.values():
     folder.mkdir(parents=True)
     (folder / "empty.txt").write_text("A zip keeps no empty folder.\n", encoding="ascii")
-  made = int(time.time())
-  (output / "Time.txt").write_text(f"{made}\n", encoding="ascii")
   center, edge = (demonstrator.Side(role, folders[role], 0, 0) for role in ("center", "edge"))
-  fixture = [str(built / "Fixture.exe"), *demonstrator.fixture_arguments(center, edge, components), "--both-ways",
-             "--time", str(made)]
+  fixture = [str(built / "Fixture.exe"), *demonstrator.fixture_arguments(center, edge, components), "--both-ways"]
   if subprocess.run(fixture, check=False).returncode != 0:
     raise Failure("the two installations could not be written. The line above that begins with Fixture says why")
+  commit = source_commit()
+  (output / "Commit.txt").write_text(f"{commit}\n", encoding="ascii")
   for script in SCRIPTS:
     shutil.copy2(ROOT / script, output / pathlib.Path(script).name)
 
   archive = pathlib.Path(shutil.make_archive(str(output), "zip", output.parent, output.name))
   note(f"the package is {output}, and {archive} to carry to the other machine")
+  built_at = [(built / name).stat().st_mtime for name in programs_needed]
+  oldest, newest = (time.strftime("%Y-%m-%d %H:%M", time.localtime(at)) for at in (min(built_at), max(built_at)))
+  note(f"it is commit {commit}" + (", WITH CHANGES that are not committed" if commit.endswith("+") else ""))
+  note(f"its programs were built between {oldest} and {newest}. If that is before you got this commit, build again")
   if is_arm64_too:
     with tempfile.TemporaryDirectory(prefix="NeuronCoreArm64") as temporary:
       copy = pathlib.Path(temporary) / PACKAGE_NAME
@@ -197,6 +214,8 @@ def prepare(configuration, output, is_arm64_too):
 # A part sets firewall rules before it starts anything and removes them after, each through a PowerShell of its own. On
 # some PCs each takes half a minute, so every wait for a part allows this much on top of what its programs may take.
 FIREWALL_SECONDS_MAX = 300
+WORD_SECONDS_MAX = 300  # a word stops and starts an installation up to a few times
+REFUSED_SECONDS = 20  # long enough for a write to arrive, where it is taken
 SCREEN_SECONDS = 20  # long enough for a window that can't be made to have ended its process
 
 
@@ -224,17 +243,24 @@ class Child:
 
   def wait_for(self, part, seconds, count=1):
     """Waits for this many lines with this in them. False when they do not come, or the part has ended."""
-    def found():
-      return sum(line is not None and part in line for line in self.lines)
-
     with self.changed:
-      self.changed.wait_for(lambda: found() >= count or None in self.lines, seconds)
-      return found() >= count
+      self.changed.wait_for(lambda: self._found(part) >= count or None in self.lines, seconds)
+      return self._found(part) >= count
+
+  def _found(self, part):
+    return sum(line is not None and part in line for line in self.lines)
+
+  def count(self, part):
+    with self.changed:
+      return self._found(part)
+
+  def say(self, word):
+    self.process.stdin.write(f"{word}\n".encode("ascii"))
+    self.process.stdin.flush()
 
   def finish(self, word=None, seconds=demonstrator.STEP_SECONDS_MAX + FIREWALL_SECONDS_MAX):
     if word is not None and self.process.poll() is None:
-      self.process.stdin.write(f"{word}\n".encode("ascii"))
-      self.process.stdin.flush()
+      self.say(word)
     try:
       status = self.process.wait(seconds)
     except subprocess.TimeoutExpired:
@@ -242,6 +268,44 @@ class Child:
       status = self.process.wait()
     self.reader.join(demonstrator.STOP_SECONDS_MAX)
     return status
+
+
+def rehearse_words(center, edge):
+  """What a person types once both machines write: what the center's ledger counts says what of the edge's work it took."""
+  def need_line(child, part, count=1):
+    if not child.wait_for(part, WORD_SECONDS_MAX, count):
+      raise Failure(f"this line did not come {count} time(s): {part}")
+
+  def write(is_taken, total):
+    owed, ended = edge.count("the post is owed"), edge.count(installation.CALLER_ENDED)
+    edge.say("write")
+    if is_taken:
+      need_line(center, f"ledger: posted 1, total {total}")
+      need_line(edge, installation.CALLER_ENDED, ended + 1)
+      return
+    need_line(edge, "the post is owed", owed + 1)
+    time.sleep(REFUSED_SECONDS)
+    if center.count(f"ledger: posted 1, total {total}") != 0:
+      raise Failure("the center took what a device wrote that it may not listen to")
+
+  write(True, 3)
+  center.say("suspend")
+  need_line(center, "suspended: this machine takes nothing")
+  write(False, 4)
+  center.say("lift")
+  need_line(center, "lifted, signed by the root key")
+  need_line(edge, "starts again under a new working key")
+  need_line(center, "ledger: posted 1, total 4")  # what the edge owed
+  write(True, 5)
+  center.say("remove")
+  need_line(center, "removed, signed by the root key")
+  write(False, 6)
+  for child in (center, edge):
+    child.say("restart")
+    need_line(child, "started again")
+  time.sleep(REFUSED_SECONDS)
+  if center.count("ledger: posted 1, total 6") != 0:
+    raise Failure("the center took what a removed device wrote, after both started again")
 
 
 def rehearse(archive):
@@ -265,23 +329,6 @@ def rehearse(archive):
         children.append(Child(side.folder, arguments))
         return children[-1]
 
-      center = start(center_side, [])
-      if not center.wait_for("Now start the edge", demonstrator.START_SECONDS_MAX + FIREWALL_SECONDS_MAX):
-        raise Failure("the center did not start")
-      edge = start(edge_side, ["--unattended"])
-      if not edge.wait_for("the link is whole", demonstrator.START_SECONDS_MAX + demonstrator.STEP_SECONDS_MAX + FIREWALL_SECONDS_MAX):
-        raise Failure("the edge did not come to restoring the link")
-      # The center's own caller posts at once. The edge's post is the second, and only the whole link lets it through.
-      if link.dropped_count == 0 or any(line is not None and "ledger: posted 1, total 2" in line for line in center.lines):
-        raise Failure("the link was not what kept the two apart")
-      link.is_cut = False
-      if edge.finish() != 0:
-        raise Failure("the edge's part failed")
-      if center.finish("stop") != 0:
-        raise Failure("the center's part failed")
-      if not any(line is not None and "the ledger was posted to 2 time(s)" in line for line in center.lines):
-        raise Failure("the ledger was not posted to once for each machine's write")
-
       # Two machines that joined nothing yet: each starts with its screen, the second as nobody's machine. Nothing can
       # be typed into a window from here, so the joining itself is not rehearsed.
       pairing = []
@@ -298,6 +345,26 @@ def rehearse(archive):
         if child.finish("stop") != 0:
           raise Failure("a part with a screen did not stop as asked")
 
+      center = start(center_side, [])
+      if not center.wait_for("Now start the edge", demonstrator.START_SECONDS_MAX + FIREWALL_SECONDS_MAX):
+        raise Failure("the center did not start")
+      edge = start(edge_side, ["--unattended"])
+      if not edge.wait_for("the link is whole", demonstrator.START_SECONDS_MAX + demonstrator.STEP_SECONDS_MAX + FIREWALL_SECONDS_MAX):
+        raise Failure("the edge did not come to restoring the link")
+      # The center's own caller posts at once. The edge's post is the second, and only the whole link lets it through.
+      if link.dropped_count == 0 or any(line is not None and "ledger: posted 1, total 2" in line for line in center.lines):
+        raise Failure("the link was not what kept the two apart")
+      link.is_cut = False
+      if not edge.wait_for("both machines' writes arrived", demonstrator.STEP_SECONDS_MAX + FIREWALL_SECONDS_MAX):
+        raise Failure("the edge's part failed")
+      rehearse_words(center, edge)
+      if edge.finish("stop") != 0:
+        raise Failure("the edge's part failed")
+      if center.finish("stop") != 0:
+        raise Failure("the center's part failed")
+      if center.count("the ledger says 5") != 1:
+        raise Failure("the ledger was not posted to once for each write that counts")
+
       # Backup and recovery. The first machine's gates go straight to the second's: nothing is cut here.
       first = f"127.0.0.1:{center_side.own_port}"
       second = f"127.0.0.1:{edge_side.own_port}"
@@ -307,10 +374,10 @@ def rehearse(archive):
         return children[-1]
 
       nodes = part(folders[1], "nodes", second, first)
-      if not nodes.wait_for("serve the center's device", 2 * demonstrator.START_SECONDS_MAX + FIREWALL_SECONDS_MAX):
+      if not nodes.wait_for("serve the first machine's device", 2 * demonstrator.START_SECONDS_MAX + FIREWALL_SECONDS_MAX):
         raise Failure("the two storage nodes did not start")
-      if not nodes.wait_for("serves the center's device now", demonstrator.STEP_SECONDS_MAX, 2):
-        raise Failure("the two nodes were not both told to serve the center")
+      if not nodes.wait_for("serves the device now", demonstrator.STEP_SECONDS_MAX, 2):
+        raise Failure("the two nodes were not both told whom to serve")
       if part(folders[0], "backup", first, second).finish(seconds=installation.BACKUP_SECONDS_MAX + FIREWALL_SECONDS_MAX) != 0:
         raise Failure("the backup failed")
       if part(folders[0], "recover", first, second).finish(seconds=installation.RECOVERY_SECONDS_MAX + FIREWALL_SECONDS_MAX) != 0:

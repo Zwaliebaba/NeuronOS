@@ -3,31 +3,34 @@
 
 It runs from the package that Build/PrepareInstallations.py makes, on each of the two machines, as an administrator. It
 starts from a fresh copy of that machine's installation, opens the Windows firewall for the network gate alone and only
-to the other machine, starts Launcher.exe, and takes what it opened back when it ends. The edge's half also cuts the
-link, with two firewall rules that block its gate, and the link starts cut.
+to the other machine, starts Launcher.exe, and takes what it opened back when it ends. Every part first prints the commit
+that the package was made from.
 
 Two machines that share nothing but the programs, the second joining the first by short numbers typed on their screens:
 
-  python RunInstallation.py first --address <this machine> --peer <the other machine>   makes its own installation
-  python RunInstallation.py join  --address <this machine> --peer <the first machine>   starts with no identity
+  python RunInstallation.py first     makes its own installation
+  python RunInstallation.py join      on the second machine: starts with no identity
 
-Once the second is a device of yours, type grant on the first, wait a moment, and type start on the second.
+Once the second is a device of yours, type grant on the first, wait a moment, and type write on the second. Then the
+first machine takes the words suspend, lift and remove, which are about the second one, and the second takes write.
 
-The other parts start from the installations that PrepareInstallations.py wrote, and the machines copy them:
+Then the backup, the loss of every device and the way back. They go on with what first and join left:
 
-  python RunInstallation.py center --address <this machine> --peer <the edge's machine>
-  python RunInstallation.py edge   --address <this machine> --peer <the center's machine>   then type restore
-  python RunInstallation.py nodes   --address <this machine> --peer <the center's machine>   the two storage nodes
-  python RunInstallation.py backup  --address <this machine> --peer <the nodes' machine>     the center backs up
-  python RunInstallation.py recover --address <this machine> --peer <the nodes' machine>     all devices are lost
-  python RunInstallation.py clean                                                            what a closed window left
+  python RunInstallation.py nodes     on the second machine: the two storage nodes
+  python RunInstallation.py backup    the first machine backs up
+  python RunInstallation.py recover   all devices are lost, and a new one comes back
+  python RunInstallation.py clean     what a closed window left
 
-The last three put a test program, the stand-in, in the runtime's place (Programs-stand-in): it asks the identity broker
-what a person would ask at a screen, and signs with the fixture's software root key. Nothing else is changed.
+These put a test program, the stand-in, in the runtime's place (Programs-stand-in): it asks the identity broker what a
+person would ask at a screen, and signs with the fixture's software root key. Nothing else is changed.
 
-An address is 192.168.1.10 or [2001:db8::10], with :port after it if not 4100. --unattended, on the edge, restores the
-link by itself and fails if a step does not come. A peer on this machine (127.0.0.1) is a rehearsal: its gate is also
-exempted from loopback isolation, and the firewall rules then filter nothing.
+The parts center and edge do what first and join do, from two installations that PrepareInstallations.py wrote and the
+machines copy. The edge starts with the link cut, by two firewall rules that block its gate, and takes cut and restore.
+
+The two scripts find each other on the network by themselves, and the later parts remember where. Or say it, on both:
+--address <this machine> --peer <the other one>, as 192.168.1.10 or [2001:db8::10], with :port after it if not 4100.
+--unattended, on the edge, restores the link by itself and fails if a step does not come. A peer on this machine
+(127.0.0.1) is a rehearsal: its gate is also exempted from loopback isolation, and the firewall rules filter nothing.
 
 EVERY KEY IN THE PACKAGE IS PUBLIC. Run it on a private network only, between machines you own.
 
@@ -38,6 +41,7 @@ import argparse
 import ctypes
 import ipaddress
 import pathlib
+import re
 import shutil
 import socket
 import subprocess
@@ -53,8 +57,14 @@ PROGRAMS = PACKAGE / "Programs"
 STAND_IN_PROGRAMS = PACKAGE / "Programs-stand-in"  # the same, with the stand-in under the runtime's name
 SIGNING_PROGRAMS = PACKAGE / "Programs-signing"  # the same, with a runtime that signs with the fixture's root keys
 TOOL = PACKAGE / "Tool"  # Fixture.exe and the components, which leaves the stand-in its questions
+RUN = PACKAGE / "Run"
+ADDRESSES = RUN / "addresses.txt"  # of both machines, as they were last
+HELD = RUN / "held.txt"  # what was backed up: the ledger's total, and the names of the changes
+PAPER = RUN / "identity.txt"  # what the person has on paper: the name of the identity, which no lost device tells
 ROLES = ("first", "join", "center", "edge", "nodes", "backup", "recover")
 PAIRING = ("first", "join")  # the parts with a screen, where one machine joins the other
+FIRST_MACHINE = ("first", "center")  # what either leaves is the installation that the later parts back up
+SECOND_MACHINE = ("join", "edge")
 # Which installation each part runs, and how far from the given port number its gate listens.
 INSTALLATIONS = {"first": (("first", 0),), "join": (("join", 0),), "center": (("center", 0),), "edge": (("edge", 0),), "nodes": (("backup-node", 200), ("checkpoint-node", 300)),
                  "backup": (("center", 0),), "recover": (("newcomer", 400),)}
@@ -62,9 +72,16 @@ NODE_PORTS = (200, 300)
 SEED = 1
 PORT_DEFAULT = 4100
 BOTH_WRITES = "caller: read: done, the tally is 2"  # one write of each machine, as the edge reads them
+BROKER_IS_READY = "The identity broker is ready."
+CARRY_OUT_SECONDS = 5  # an identity broker carries out what was left for it soon after its start, and prints nothing
+CARRY_OUT_TRIES = 4
+CALLER_ENDED = "ended with status 0"
+LEDGER = re.compile(r"ledger: posted 1, total (\d+)")
 SLOW_POWERSHELL_SECONDS = 5
 BACKUP_SECONDS_MAX = 600
 RECOVERY_SECONDS_MAX = 900
+FINDING_PORT = 4099  # where the two scripts find each other
+FINDING_WORD = "NeuronCoreTwoMachines"
 RULE_GROUP = "NeuronCore two-machine test"
 # ALL RESTRICTED APPLICATION PACKAGES: every less privileged AppContainer, which every process of an installation is.
 RESTRICTED_PACKAGES_SID = "*S-1-15-2-2"
@@ -139,7 +156,7 @@ def add_rule(role, what, arguments, programs=PROGRAMS):
     raise Failure(f"Windows did not add the firewall rule for {what}. A company's policy may forbid it. It says:\n{result.stderr.strip()}")
 
 
-def remove_rules(role, whats=("in", "in backup-node", "in checkpoint-node", "cut out", "cut in")):
+def remove_rules(role, whats=("in", "in backup-node", "in checkpoint-node", "cut out", "cut in", "finding")):
   names = ",".join(quote(rule_name(role, what)) for what in whats)
   powershell(f"Get-NetFirewallRule -DisplayName {names} -ErrorAction SilentlyContinue | Remove-NetFirewallRule")
 
@@ -198,7 +215,7 @@ class Half:
   def __init__(self, name, own, peer, has_screen=False):
     self.name = name
     self._has_screen = has_screen
-    self.folder = PACKAGE / "Run" / name
+    self.folder = RUN / name
     self._own = own
     self._peer = peer
 
@@ -245,11 +262,13 @@ def hexadecimal(address, port):
   return f"{packed.hex()}:{port}"
 
 
-def leave_questions(half, stand_in_role, nodes):
-  made = (PACKAGE / "Time.txt").read_text(encoding="ascii").strip()
-  arguments = ["--stand-in", stand_in_role, "--installation", str(half.folder), "--seed", str(SEED), "--time", made,
-               "--merge", str(TOOL / "Tally.component"), "--central", str(TOOL / "Ledger.component"),
-               "--caller", str(TOOL / "Caller.component")]
+def left_by(roles):
+  """The installation that one of these parts left on this machine, or None. A machine keeps one of them at a time."""
+  return next((RUN / role for role in roles if (RUN / role).is_dir()), None)
+
+
+def leave_questions(half, stand_in_role, nodes, more=()):
+  arguments = ["--stand-in", stand_in_role, "--installation", str(half.folder), "--seed", str(SEED), *more]
   if nodes is not None:
     address, port = nodes
     arguments += ["--backup", hexadecimal(address, port + NODE_PORTS[0]), "--checkpoint", hexadecimal(address, port + NODE_PORTS[1])]
@@ -271,8 +290,8 @@ def attend(role, peer, actions):
       set_cut(peer, word == "cut")
       note(f"the link is {'cut' if word == 'cut' else 'whole'}")
     elif word:
-      words = ["cut", "restore"] if role == "edge" else list(actions)
-      note(f"type {', '.join([*words, 'stop'])}" if words else "type stop. The link is cut and restored on the edge's machine")
+      words = [*(["cut", "restore"] if role == "edge" else []), *actions, "stop"]
+      note(f"type {', '.join(words)}")
 
 
 def watch_edge(edge, peer):
@@ -287,14 +306,18 @@ def watch_edge(edge, peer):
     raise Failure("the edge did not say that it is synced and owes nothing")
   if edge.count(BOTH_WRITES) == 0:
     raise Failure("the center's write did not reach the edge")
+  note("both machines' writes arrived")
 
 
 def joined_step(half, step):
-  """Fixture.exe --joined at a stopped installation. False when the installation does not hold yet what the step reads."""
-  arguments = ["--joined", step, "--installation", str(half.folder), "--merge", str(TOOL / "Tally.component"),
-               "--caller", str(TOOL / "Caller.component")]
+  return fixture_step(["--joined", step, "--installation", str(half.folder), "--merge", str(TOOL / "Tally.component"),
+                       "--caller", str(TOOL / "Caller.component")])
+
+
+def fixture_step(arguments):
+  """One step of Fixture.exe at a stopped installation. False when that does not hold yet what the step reads."""
   result = subprocess.run([str(TOOL / "Fixture.exe"), *arguments], capture_output=True, text=True, errors="replace", check=False)
-  if result.returncode == 1:
+  if result.returncode == 2:
     return False
   if result.returncode != 0:
     raise Failure(f"Fixture.exe did not do what was asked: {result.stderr.strip() or result.stdout.strip()}")
@@ -303,8 +326,10 @@ def joined_step(half, step):
 
 def prepare_role(role, halves, nodes):
   """Puts in place what a part starts from."""
+  if role in (*FIRST_MACHINE, *SECOND_MACHINE):
+    for left in FIRST_MACHINE if role in FIRST_MACHINE else SECOND_MACHINE:
+      remove_folder(RUN / left)
   if role in PAIRING:
-    remove_folder(halves[0].folder)
     halves[0].folder.mkdir(parents=True)
     if role == "first":  # keys drawn here and now, on this machine alone (the root keys stay the fixture's)
       fixture(["--seed", str(SEED), "--alone", "--both-ways", "--center", str(halves[0].folder),
@@ -314,25 +339,29 @@ def prepare_role(role, halves, nodes):
     for half in halves:
       fresh_copy(half)
     if role == "nodes":
+      own_device = left_by(SECOND_MACHINE)
+      if own_device is None:
+        raise Failure("this machine has run neither join nor edge yet, so it knows no device whose backup to take")
       for half in halves:
-        leave_questions(half, half.name, None)
+        leave_questions(half, half.name, None, ("--serves", str(own_device)))
   elif role == "backup":
-    if not halves[0].folder.is_dir():
-      raise Failure("this machine has not run the center yet: there is nothing to back up")
     held = changes(halves[0].folder)
-    if not held:
-      raise Failure("the center's store holds no change. Run the center and the edge first")
-    (PACKAGE / "Run" / "held.txt").write_text("\n".join(sorted(held)) + "\n", encoding="ascii")
-    note(f"the center holds {len(held)} change(s)")
+    total = RUN / "total.txt"
+    if not held or not total.is_file():
+      raise Failure(f"the installation {halves[0].name} has done no work yet. Run it first, to the end")
+    HELD.write_text("\n".join([total.read_text(encoding="ascii").strip(), *sorted(held)]) + "\n", encoding="ascii")
+    PAPER.write_text(fixture(["--name-of", str(halves[0].folder)]), encoding="ascii")
+    note(f"this machine holds {len(held)} change(s), and its ledger says {total.read_text(encoding='ascii').strip()}")
     leave_questions(halves[0], "center", nodes)
   else:
-    if not (PACKAGE / "Run" / "held.txt").is_file():
+    if not HELD.is_file():
       raise Failure("no backup was made from this machine: run backup first")
-    for name in ("center", "edge"):
-      remove_folder(PACKAGE / "Run" / name)  # the devices are lost, and every key they had with them
-    note("the center and the edge of this machine are deleted. A new, empty installation comes back from the two nodes")
+    for name in (*FIRST_MACHINE, *SECOND_MACHINE):
+      remove_folder(RUN / name)  # the devices are lost, and every key they had with them
+    note("this machine's device is deleted, with every key it had, and the other machine's is not asked. A new, empty")
+    note("installation comes back from the two nodes")
     fresh_copy(halves[0])
-    leave_questions(halves[0], "recover", nodes)
+    leave_questions(halves[0], "recover", nodes, ("--identity-name", PAPER.read_text(encoding="ascii").strip()))
 
 
 def open_network(role, own, peer, nodes, programs):
@@ -357,31 +386,225 @@ def finish_recovery(installation):
     raise Failure("the recovery did not finish. The lines above say what the stand-in saw")
   if installation.count("recovered. The backup is verified, and this device may write") != 1:
     raise Failure("the backup was not found whole")
+  if not installation.wait_for("no lost device is left to remove", RECOVERY_SECONDS_MAX):
+    raise Failure("the recovery key was not unlocked, or a lost device was not removed. The lines above say how far it came")
+
+
+def write_on(half):
+  """The new device takes over what the lost ones decided, with the product's own runtime, and its ledger counts on."""
+  if not joined_step(half, "takeover") or not joined_step(half, "start"):
+    raise Failure("the new device does not hold what it needs to take the objects over")
+  note("the stand-in has done its part. The product's own runtime starts, and writes on where the lost device stopped")
+  before = int(HELD.read_text(encoding="ascii").split()[0])
+  installation = demonstrator.start(half, PROGRAMS)
+  try:
+    if not installation.wait_for(f"ledger: posted 1, total {before + 1}", demonstrator.STEP_SECONDS_MAX):
+      raise Failure(f"the new device did not write on. Its ledger had to come to {before + 1}")
+    time.sleep(CARRY_OUT_SECONDS)
+  finally:
+    status = installation.stop()
+  if status != 0:
+    raise Failure(f"the {half.name} did not stop as asked")
+  note(f"the ledger was at {before} when every device was lost, and the new device brought it to {before + 1}")
+  note("the test passed. Here both nodes are one machine, so this does not show that they are independent")
 
 
 def compare_changes(half):
-  held = set((PACKAGE / "Run" / "held.txt").read_text(encoding="ascii").split())
+  held = set(HELD.read_text(encoding="ascii").split()[1:])
   missing = held - changes(half.folder)
   if missing:
-    raise Failure(f"{len(missing)} of the {len(held)} changes the center held did not come back")
-  note(f"all {len(held)} change(s) that the center held are at the new device")
-  note("what this did not show: content that was encrypted for the lost devices alone does not open again, because no build")
-  note("can make the recovery key's private half yet. Here both nodes are one machine, so they are not independent")
+    raise Failure(f"{len(missing)} of the {len(held)} changes that were backed up did not come back")
+  note(f"all {len(held)} change(s) that were backed up are at the new device")
 
 
-def do_joined_step(role, half, installations, programs):
-  """Stops this machine's installation, has the tool add what the joined machine needs, and starts it again."""
-  if installations[0].stop() != 0:
-    raise Failure(f"the {half.name} did not stop as asked")
-  done = joined_step(half, "grant" if role == "first" else "start")
-  installations[0] = demonstrator.start(half, programs)
-  if not done:
-    note("nothing to do yet: on the first machine the other has to be a device of yours, and on the second the first's "
-         "grant has to have arrived. Wait a little and type it again")
-  elif role == "first":
-    note("granted. Wait ten seconds, then type start on the other machine")
-  else:
-    note("the program is started")
+class Words:
+  """What the person can type at a machine while its installation runs. Each word stops the installation, has the tool
+  leave something in its store, and starts it again. No screen of the product can do these for a program yet."""
+
+  def __init__(self, half, installations, programs):
+    self._half = half
+    self._installations = installations
+    self._programs = programs
+    self.total = 0  # the ledger's, as this machine printed it last
+
+  def actions(self, role):
+    if role in SECOND_MACHINE:
+      return {"write": self.write, "restart": self.restart}
+    return ({"grant": self.grant} if role == "first" else {}) | {"suspend": self.suspend, "lift": self.lift, "remove": self.remove,
+                                                                 "restart": self.restart}
+
+  def stopped(self, step):
+    """Does `step` while the installation is stopped, starts it again, and says what the step gave."""
+    if self._installations[0].stop() != 0:
+      raise Failure(f"the {self._half.name} did not stop as asked")
+    self.look()
+    done = step()
+    self._installations[0] = demonstrator.start(self._half, self._programs)
+    return done
+
+  def look(self):
+    self.total = max([self.total, *self._installations[0].numbers(LEDGER)])
+
+  def grant(self):
+    if self.stopped(lambda: joined_step(self._half, "grant")):
+      note("granted. Wait ten seconds, then type write on the other machine")
+    else:
+      note("nothing to grant yet: the other machine has to be a device of yours. Add it on the screen, and type grant again")
+
+  def restart(self):
+    self.stopped(lambda: True)
+    note("started again")
+
+  def write(self):
+    if self.stopped(lambda: joined_step(self._half, "start")):
+      note(f'the program writes once more. "{CALLER_ENDED}" below means that the other machine took it. If "writes owed: 1"')
+      note("stays the last line, the other machine takes nothing from this one now. The program gives up after two minutes")
+    else:
+      note("nothing to write with yet: what the first machine granted has not arrived. Wait a little and type write again")
+
+  def identity(self, *steps):
+    """What a person does to the other device, carried out by this machine's identity broker. The broker prints nothing
+    when it has, so the installation is stopped again to ask the tool. A broker that can't do it yet refuses, and then
+    it is asked anew: a root key signs only what the broker prepared last."""
+    for _ in range(CARRY_OUT_TRIES):
+      for step in steps:
+        note(f"{step}: starting again to have it done, and once more to see that it is")
+        if not self.stopped(lambda step=step: fixture_step(self.arguments(step))):
+          return False
+        if not self._installations[0].wait_for(BROKER_IS_READY, demonstrator.START_SECONDS_MAX):
+          raise Failure("the identity broker did not start")
+        time.sleep(CARRY_OUT_SECONDS)
+        if not self.stopped(lambda: fixture_step(self.arguments("check"))):
+          note(f"the broker has not done {step} yet")
+          break
+      else:
+        return True
+    return False
+
+  def arguments(self, step):
+    return ["--identity", step, "--installation", str(self._half.folder), "--seed", str(SEED)]
+
+  def suspend(self):
+    if self.identity("suspend"):
+      note("suspended: this machine takes nothing from the other one now. Type write there: no new line from the ledger comes here")
+    else:
+      note("nothing was suspended. Is the other machine a device of yours, and not removed?")
+
+  def lift(self):
+    if self.identity("lift", "submit"):
+      note("lifted, signed by the root key. The other machine hears of it by itself, and starts again under a new working key.")
+      note("What it still owed then arrives: the ledger here counts on")
+    else:
+      note("nothing was lifted")
+
+  def remove(self):
+    if self.identity("remove", "submit"):
+      note("removed, signed by the root key, with this machine as the heir. Type write on the other one: it is refused from now on,")
+      note("also after both have started again")
+    else:
+      note("nothing was removed")
+
+
+# ── Finding the other machine ──
+
+
+def package_commit():
+  """The commit the package was made from, or unknown. A + at the end: with changes that were not committed."""
+  try:
+    text = (PACKAGE / "Commit.txt").read_text(encoding="ascii").strip()
+  except OSError:
+    return "unknown"
+  return text if re.fullmatch(r"[0-9a-f]{40}\+?", text) else "unknown"
+
+
+def own_addresses():
+  found = {ipaddress.ip_address(info[4][0]) for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)}
+  return sorted(address for address in found if not (address.is_loopback or address.is_link_local))
+
+
+def find_other(is_first, commit, addresses, seconds_max=None):
+  """The address of this machine and of the other one, both on one network, once both scripts look for each other. The
+  second calls to everyone on every network it is on, the first answers with where it heard it, and the second agrees.
+  Whoever answers learns nothing and proves nothing: the numbers on the two screens are what tells one machine from
+  another. None when it takes longer than `seconds_max`."""
+  started = time.monotonic()
+  has_told = False
+  with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as hearing:
+    hearing.bind(("", FINDING_PORT))
+    hearing.settimeout(1)
+
+    def send(source, target, *words):
+      with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sending:
+        try:
+          sending.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+          sending.bind((str(source), 0))
+          sending.sendto(" ".join((FINDING_WORD, commit, *map(str, words))).encode("ascii"), (str(target), FINDING_PORT))
+        except OSError:
+          pass  # a network that is gone, or takes no broadcast: there are others, and it is tried again
+
+    while seconds_max is None or time.monotonic() - started < seconds_max:
+      if not is_first:
+        for address in addresses:
+          send(address, "255.255.255.255", "hello")
+      if not has_told and time.monotonic() - started > 30:
+        has_told = True
+        note("the other machine is not found yet. Does its script run too? If Windows calls either network public, it hears")
+        note("nothing. You can also stop here with Ctrl+C and give --address and --peer on both")
+      try:
+        data, (source, _) = hearing.recvfrom(512)
+        word, other_commit, what, *more = data.decode("ascii").split(" ")
+        source = ipaddress.ip_address(source)
+      except (TimeoutError, OSError, ValueError):
+        continue
+      if word != FINDING_WORD or not source.is_private or what not in (("hello", "agreed") if is_first else ("here",)):
+        continue
+      if is_first:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+          probe.connect((str(source), FINDING_PORT))  # sends nothing: Windows picks the address that reaches it
+          own = ipaddress.ip_address(probe.getsockname()[0])
+        send(own, source, "here", source)
+      else:
+        own = next((address for address in addresses if [str(address)] == more), None)
+        if own is None:
+          continue
+        for _ in range(5):
+          send(own, source, "agreed")
+          time.sleep(0.1)
+      if other_commit != commit:
+        raise Failure(f"the other machine's package was made from another commit.\n  this machine:  {commit}\n"
+                      f"  the other one: {other_commit}\n"
+                      "Run git pull, build and prepare on both, so that both say the same")
+      if what != "hello":
+        return own, source
+  return None
+
+
+def where(role, own, peer):
+  """This machine's address and the other's: as given, as remembered, or found."""
+  if own is not None:
+    return own, peer
+  if role not in (*PAIRING, "center", "edge"):
+    if not ADDRESSES.is_file():
+      raise Failure("where the other machine is was not found out here yet: give --address and --peer")
+    return tuple(read_endpoint(line) for line in ADDRESSES.read_text(encoding="ascii").split())
+  note(f"looking for the other machine. Start its part there now: python RunInstallation.py "
+       f"{ {'first': 'join', 'join': 'first', 'center': 'edge', 'edge': 'center'}[role] }")
+  result = powershell(f"New-NetFirewallRule -DisplayName {quote(rule_name(role, 'finding'))} -Group {quote(RULE_GROUP)} -Protocol UDP "
+                      f"-Direction Inbound -Action Allow -Profile Private,Domain -LocalPort {FINDING_PORT} "
+                      "-RemoteAddress LocalSubnet | Out-Null")
+  if result.returncode != 0:
+    raise Failure(f"Windows did not add a firewall rule. Give --address and --peer on both. It says:\n{result.stderr.strip()}")
+  try:
+    own, peer = find_other(role in FIRST_MACHINE, package_commit(), own_addresses())
+  finally:
+    remove_rules(role, ("finding",))
+  note(f"found: this machine is {own}, the other one is {peer}")
+  return (own, PORT_DEFAULT), (peer, PORT_DEFAULT)
+
+
+def remember(own, peer):
+  RUN.mkdir(exist_ok=True)
+  ADDRESSES.write_text(f"{written(own)}\n{written(peer)}\n", encoding="ascii")
 
 
 def run(role, own, peer, nodes, is_unattended):
@@ -393,20 +616,30 @@ def run(role, own, peer, nodes, is_unattended):
     raise Failure(f"not in {programs}: {', '.join(missing)}. Copy the whole package")
   check_processor(programs)
   halves = []
-  for name, offset in INSTALLATIONS[role]:
+  names = INSTALLATIONS[role]
+  if role == "backup":
+    left = left_by(FIRST_MACHINE)
+    if left is None:
+      raise Failure("this machine has run neither first nor center yet: there is nothing to back up")
+    names = ((left.name, 0),)
+  for name, offset in names:
     address = (own[0], own[1] + offset)
     has_peer = role in ("center", "edge", "backup", *PAIRING)
     halves.append(Half(name, address, peer if has_peer else None, role in PAIRING))
   remove_rules(role)  # what an earlier run left, if its window was closed
   for name, offset in INSTALLATIONS[role]:
     check_network((own[0], own[1] + offset), peer)
+  remember(own, peer)
   installations = []
+  words = Words(halves[0], installations, programs)
   added = []
   is_stopped = True
   is_done = False
   try:
     prepare_role(role, halves, nodes)
     grant_libraries(programs)
+    if role == "recover":
+      grant_libraries(PROGRAMS)  # it ends with the product's own runtime
     if peer[0].is_loopback:
       added = demonstrator.exempt_gates(tuple(halves))
     open_network(role, own, peer, nodes, programs)
@@ -416,27 +649,32 @@ def run(role, own, peer, nodes, is_unattended):
     for half in halves:
       installations.append(demonstrator.start(half, programs))
     if role == "center":
-      note(f"the center listens on {written(own)} for {written(peer)}. Now start the edge. Type stop when the edge is done")
+      note(f"the center listens on {written(own)} for {written(peer)}. Now start the edge")
+      note("When the edge has synced, type suspend, lift or remove here, or stop")
     elif role == "edge":
       note(f'the link is cut. When the edge says "{demonstrator.OWED}", type restore, within two minutes')
     elif role == "first":
-      note(f"this machine listens on {written(own)}. Now run join on the other, and add it on the screen. Then type grant")
+      note(f"this machine listens on {written(own)}: that is the address to type on the other one's screen. Add it as a device of")
+      note("yours on the two screens. Then type grant")
     elif role == "join":
-      note("add this machine to your devices on the screen. When it says it is one, wait for grant on the first, then type start")
+      note(f"on the screen, make this one of your devices. The address it asks for is {written(peer)}")
+      note("When it says that it is one, type grant on the first machine, wait ten seconds, and type write here")
     elif role == "nodes":
-      note("the two storage nodes serve the center's device. Leave them running, and type stop when the recovery is done")
+      note("the two storage nodes serve the first machine's device. Leave them running, and type stop when the recovery is done")
     if role == "backup":
       finish_backup(installations[0])
     elif role == "recover":
       finish_recovery(installations[0])
     elif is_unattended:
       watch_edge(installations[0], peer)
-    elif role in PAIRING:
-      attend(role, peer, {"grant" if role == "first" else "start": lambda: do_joined_step(role, halves[0], installations, programs)})
-    else:
+    if role in (*FIRST_MACHINE, *SECOND_MACHINE):
+      attend(role, peer, words.actions(role))
+    elif role == "nodes":
       attend(role, peer, {})
-    if role == "center":
-      note(f"the ledger was posted to {installations[0].count('ledger: posted')} time(s)")
+    if role in FIRST_MACHINE:
+      words.look()
+      (RUN / "total.txt").write_text(f"{words.total}\n", encoding="ascii")
+      note(f"the ledger says {words.total}")
     is_done = True
   except KeyboardInterrupt:
     pass
@@ -449,6 +687,7 @@ def run(role, own, peer, nodes, is_unattended):
     demonstrator.remove_exemptions(added)
   if is_done and role == "recover":
     compare_changes(halves[0])
+    write_on(halves[0])
   return 0 if is_done and is_stopped else 1
 
 
@@ -456,7 +695,7 @@ def clean():
   for role in ROLES:
     remove_rules(role)
     for name, _ in INSTALLATIONS[role]:
-      if (PACKAGE / "Run" / name).exists():
+      if (RUN / name).exists():
         sid = demonstrator.gate_sid(Half(name, None, None))
         if demonstrator.is_exempt(sid):
           demonstrator.remove_exemptions([sid])
@@ -473,27 +712,34 @@ def main():
   parser.add_argument("--unattended", action="store_true", help="on the edge: restore the link without a keyboard and check each step")
   arguments = parser.parse_args()
   if arguments.role != "clean":
-    if arguments.address is None or arguments.peer is None:
-      parser.error("--address and --peer are needed")
+    if (arguments.address is None) != (arguments.peer is None):
+      parser.error("--address and --peer go together")
+  if arguments.role != "clean" and arguments.address is not None:
     if arguments.nodes is not None and arguments.nodes[0].version != arguments.address[0].version:
       parser.error("--address and --nodes are both IPv4 or both IPv6")
     if arguments.address[1] > 65535 - 400:
       parser.error("the port number leaves no room for the other installations: take one below 65135")
     if arguments.address[0].version != arguments.peer[0].version:
       parser.error("--address and --peer are both IPv4 or both IPv6")
+  elif arguments.nodes is not None:
+    parser.error("--nodes needs --address and --peer")
   if arguments.unattended and arguments.role != "edge":
     parser.error("--unattended is for the edge")
   try:
     if sys.platform != "win32":
       raise Failure("NeuronCore runs on Windows only")
     if not ctypes.WinDLL("shell32").IsUserAnAdmin():
-      raise Failure("this changes the Windows firewall, which takes an administrator. Right-click PowerShell in the Start menu,\n"
-                    "choose 'Run as administrator', go to this folder and run this again")
+      raise Failure("this changes the Windows firewall, which takes an administrator. Right-click your command prompt in the\n"
+                    "Start menu, choose 'Run as administrator', go to this folder and run this again")
     if arguments.role == "clean":
       return clean()
-    return run(arguments.role, arguments.address, arguments.peer, arguments.nodes, arguments.unattended)
+    note(f"this package was made from commit {package_commit()}")
+    own, peer = where(arguments.role, arguments.address, arguments.peer)
+    return run(arguments.role, own, peer, arguments.nodes, arguments.unattended)
   except Failure as failure:
     print(f"RunInstallation: {failure}", file=sys.stderr)
+    return 1
+  except KeyboardInterrupt:
     return 1
 
 

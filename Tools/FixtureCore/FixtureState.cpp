@@ -687,20 +687,24 @@ std::expected<std::vector<std::vector<std::uint8_t>>, FixtureFault> GrantJoinedD
   Builder builder;
   Records records;
   const SignerKey working(_input.workingSecret);
-  const Encoding::LogPosition position;
   const auto add = [&](Encoding::CredentialKind _kind, Crypto::HashKind _hashKind, const std::vector<std::uint8_t>& _bytes) noexcept
   {
     const Crypto::Hash256 name = Crypto::HashOf(_hashKind, _bytes);
     builder.Commit({&records}, {Encoding::CredentialEntry{.kind = _kind, .credential = _bytes},
                                 Encoding::SignatureEntry{.signatures = builder.Sign(working, name)}});
   };
-  for (const Crypto::Hash256& object : {_input.app, _input.mergeObject})
+  std::vector<Crypto::Hash256> hosted{_input.app, _input.mergeObject};
+  if (_input.centralObject)
+  {
+    hosted.push_back(*_input.centralObject);
+  }
+  for (const Crypto::Hash256& object : hosted)
   {
     const Encoding::HostingDecision decision{.object = object,
                                              .host = _input.device,
                                              .task = _input.task,
                                              .signer = _input.signer,
-                                             .position = position,
+                                             .position = _input.position,
                                              .issuedAtNanoseconds = _input.issuedAtNanoseconds,
                                              .expiresAtNanoseconds = expiresAt,
                                              .after = {},
@@ -709,16 +713,24 @@ std::expected<std::vector<std::vector<std::uint8_t>>, FixtureFault> GrantJoinedD
     add(Encoding::CredentialKind::HostingDecision, Crypto::HashKind::HostingDecision,
         builder.Take(Encoding::WriteHostingDecision(decision)));
   }
-  const Encoding::Token token{.issuer = {.kind = Encoding::PrincipalKind::Device, .name = _input.signer.device},
-                              .signer = _input.signer,
-                              .authority = std::nullopt,
-                              .holder = {.kind = Encoding::PrincipalKind::Device, .name = _input.device},
-                              .target = {.kind = Encoding::TargetKind::Object, .name = _input.mergeObject},
-                              .rights = Encoding::RIGHT_INVOKE,
-                              .caveats = {},
-                              .issuedAtNanoseconds = _input.issuedAtNanoseconds,
-                              .expiresAtNanoseconds = expiresAt};
-  add(Encoding::CredentialKind::Token, Crypto::HashKind::Token, builder.Take(Encoding::WriteToken(token)));
+  const auto give = [&](const Encoding::Principal& _holder, const Crypto::Hash256& _object) noexcept
+  {
+    const Encoding::Token token{.issuer = {.kind = Encoding::PrincipalKind::Device, .name = _input.signer.device},
+                                .signer = _input.signer,
+                                .authority = std::nullopt,
+                                .holder = _holder,
+                                .target = {.kind = Encoding::TargetKind::Object, .name = _object},
+                                .rights = Encoding::RIGHT_INVOKE,
+                                .caveats = {},
+                                .issuedAtNanoseconds = _input.issuedAtNanoseconds,
+                                .expiresAtNanoseconds = expiresAt};
+    add(Encoding::CredentialKind::Token, Crypto::HashKind::Token, builder.Take(Encoding::WriteToken(token)));
+  };
+  give({.kind = Encoding::PrincipalKind::Device, .name = _input.device}, _input.mergeObject);
+  if (_input.centralObject)
+  {
+    give({.kind = Encoding::PrincipalKind::ActiveObject, .name = _input.mergeObject}, *_input.centralObject);
+  }
   if (builder.HasFailed())
   {
     return std::unexpected(FixtureFault::NotEncoded);
@@ -729,7 +741,7 @@ std::expected<std::vector<std::vector<std::uint8_t>>, FixtureFault> GrantJoinedD
 std::expected<std::vector<std::uint8_t>, FixtureFault>
 StartCallerAtJoinedDevice(std::span<const std::uint8_t> _mergeComponent, std::span<const std::uint8_t> _callerComponent,
                           const Crypto::Hash256& _app, const Crypto::Hash256& _mergeObject, const Crypto::Hash256& _device,
-                          const Crypto::Hash256& _token) noexcept
+                          const Crypto::Hash256& _token, std::uint64_t _run) noexcept
 {
   const auto mergeInterface = ExportedInterfaceOf(_mergeComponent);
   if (!mergeInterface || _callerComponent.empty())
@@ -743,12 +755,16 @@ StartCallerAtJoinedDevice(std::span<const std::uint8_t> _mergeComponent, std::sp
   {
     return std::unexpected(imports.error());
   }
+  // One argument, ended by a zero byte. The caller knows no word like it, and takes it for none.
+  const std::string run = "run " + std::to_string(_run);
+  std::vector<std::uint8_t> arguments(run.begin(), run.end());
+  arguments.push_back(0);
   Builder builder;
   Records records;
   const Encoding::StartedPrograms programs{.programs = {{.component = Encoding::NameOfItem(Encoding::ItemKind::Component, _callerComponent),
                                                          .app = _app,
                                                          .holder = {.kind = Encoding::PrincipalKind::Device, .name = _device},
-                                                         .arguments = {},
+                                                         .arguments = std::move(arguments),
                                                          .imports = std::move(*imports)}}};
   builder.Commit({&records}, {Encoding::KeptValueEntry{.service = Encoding::KeepingService::Runtime,
                                                        .name = Encoding::STARTED_PROGRAMS_NAME,

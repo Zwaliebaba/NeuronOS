@@ -234,6 +234,11 @@ class Installation:
     with self._changed:
       return sum(line is not None and part in line for line in self._lines)
 
+  def numbers(self, pattern):
+    """The number that `pattern` finds in each line that has one."""
+    with self._changed:
+      return [int(found.group(1)) for found in map(pattern.search, filter(None, self._lines)) if found]
+
   def stop(self):
     """Asks it to stop, as Ctrl+Break in its console does, and returns the status it ends with, or None if it had to be ended."""
     if self._process.poll() is None:
