@@ -7,12 +7,16 @@
 #include "AppPackage/IntakeReport.h"
 #include "AppPackage/PackageFile.h"
 #include "AppPackage/PackageTransfer.h"
+#include "RuntimeServiceCore/AppShelf.h"
 #include "RuntimeServiceCore/AppLinks.h"
 #include "RuntimeServiceCore/PackageDesk.h"
+#include "RuntimeServiceCore/PackageFacts.h"
+#include "Views/SigningText.h"
 #include "Tests/AppPackageTests/Publisher.h"
 #include "Tests/RuntimeServiceCoreTests/World.h"
 
 #include <algorithm>
+#include <expected>
 #include <functional>
 #include <map>
 #include <optional>
@@ -63,6 +67,11 @@ template <class Value> [[nodiscard]] Value Held(std::optional<Value> _value)
     Assert::Fail(L"there is nothing here");
   }
   return *std::move(_value);
+}
+
+template <class Value, class Fault> [[nodiscard]] Value Held(std::expected<Value, Fault> _value)
+{
+  return Held(_value ? std::optional<Value>(*std::move(_value)) : std::nullopt);
 }
 
 struct Wanted
@@ -368,6 +377,84 @@ private:
 TEST_CLASS(PackageDeskTests)
 {
 public:
+  /// An app that is there, whose only version is this package.
+  static RuntimeServiceCore::SurveyedApp Surveyed(const Hash256& _app, const AppPackage::Package& _package)
+  {
+    RuntimeServiceCore::SurveyedApp app{.app = _app, .follows = {NameOf(71, 1)}, .versions = {}, .origin = {}};
+    app.versions.push_back(
+      {.change = NameOf(71, 1), .number = _package.number, .manifest = _package.checked.manifest, .chunks = {}, .isFollowed = true});
+    app.origin = RuntimeServiceCore::OriginOf(_package.checked.manifest);
+    return app;
+  }
+
+  TEST_METHOD(AnAppWithTheSameNameIsSaidWhateverThePageShows)
+  {
+    const auto mine = Held(AppPackage::ReadPackage(MakePackage({})));
+    const auto theirs = Held(AppPackage::ReadPackage(MakePackage({.mark = NameOf(61, 2), .publisher = &Stranger()})));
+    const auto known = RuntimeServiceCore::KnownInterfaces(RuntimeServiceCore::StandardInterfaces());
+    const RuntimeServiceCore::SurveyedApps apps{.apps = {Surveyed(NameOf(70, 1), mine)}, .unreadCount = 0};
+    const auto facts = Held(RuntimeServiceCore::FactsOf(theirs, {.task = TASK, .picked = {}, .storedIn = {}}, apps, known,
+                                                        [](const Hash256&) { return std::vector<Views::PackageObject>{}; }));
+    Views::ShownWorkspace workspace; // where nothing of the apps was read yet
+    workspace.interfaces = {{.hash = known.front().hash, .use = Views::InterfaceUse::Console}};
+    const Views::QuestionText text = Held(Views::TextOfPackage(facts, workspace));
+    Assert::IsTrue(
+      std::ranges::any_of(text.lines, [](const Views::QuestionLine& _line) { return _line.text.contains("calls itself the same"); }));
+  }
+
+  TEST_METHOD(APublisherIsNotKnownByAVersionThatIsNotByTheAppsMaker)
+  {
+    const auto mine = Held(AppPackage::ReadPackage(MakePackage({})));
+    const auto forged = Held(AppPackage::ReadPackage(MakePackage({.version = 2, .publisher = &Stranger()})));
+    const auto next = Held(AppPackage::ReadPackage(MakePackage({.mark = NameOf(61, 2), .publisher = &Stranger()})));
+    const auto known = RuntimeServiceCore::KnownInterfaces(RuntimeServiceCore::StandardInterfaces());
+    RuntimeServiceCore::SurveyedApp app = Surveyed(NameOf(70, 1), mine);
+    app.versions.push_back({.change = NameOf(71, 2),
+                            .number = forged.number,
+                            .manifest = forged.checked.manifest,
+                            .chunks = {},
+                            .isFollowed = true}); // the page says of this one that its device may be in other hands
+    const auto facts =
+      Held(RuntimeServiceCore::FactsOf(next, {.task = TASK, .picked = {}, .storedIn = {}}, {.apps = {app}, .unreadCount = 0}, known,
+                                       [](const Hash256&) { return std::vector<Views::PackageObject>{}; }));
+    Assert::IsTrue(!facts.isPublisherKnown && facts.knownPublishers.size() == 1);
+
+    // Nor by one of an app whose maker nobody can tell.
+    app.origin.reset();
+    const auto none =
+      Held(RuntimeServiceCore::FactsOf(next, {.task = TASK, .picked = {}, .storedIn = {}}, {.apps = {app}, .unreadCount = 0}, known,
+                                       [](const Hash256&) { return std::vector<Views::PackageObject>{}; }));
+    Assert::IsTrue(!none.isPublisherKnown && none.knownPublishers.empty());
+  }
+
+  /// What the view of an app is opened from.
+  TEST_METHOD(AVersionThatIsNotByTheAppsMakerIsNeverTheOneThatCounts)
+  {
+    const auto mine = Held(AppPackage::ReadPackage(MakePackage({})));
+    RuntimeServiceCore::SurveyedApp app = Surveyed(NameOf(70, 1), mine);
+    Assert::IsTrue(Held(RuntimeServiceCore::RunningVersionOf(app)).change == NameOf(71, 1));
+    const auto add = [&app](std::uint8_t _number, const Publisher* _publisher)
+    {
+      const auto other = Held(AppPackage::ReadPackage(MakePackage({.version = _number, .publisher = _publisher})));
+      app.versions.push_back(
+        {.change = NameOf(71, _number), .number = other.number, .manifest = other.checked.manifest, .chunks = {}, .isFollowed = true});
+    };
+    // Published apart from the maker's own: the last that both follow counts.
+    add(2, &Maker());
+    add(3, &Stranger());
+    app.versions.front().isFollowed = false;
+    Assert::IsTrue(Held(RuntimeServiceCore::RunningVersionOf(app)).change == NameOf(71, 1));
+    // The stranger's alone is the newest.
+    app.versions[1].isFollowed = false;
+    Assert::IsFalse(RuntimeServiceCore::RunningVersionOf(app).has_value());
+    // The maker's own follows it.
+    app.versions[2].isFollowed = false;
+    add(4, &Maker());
+    Assert::IsTrue(Held(RuntimeServiceCore::RunningVersionOf(app)).change == NameOf(71, 4));
+    app.origin.reset(); // nobody can tell who made it
+    Assert::IsFalse(RuntimeServiceCore::RunningVersionOf(app).has_value());
+  }
+
   TEST_METHOD(ANewAppIsAskedAboutAndPublishedAfterTheYes)
   {
     Bench bench;

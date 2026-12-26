@@ -6,6 +6,7 @@
 #include "BrokerCore/CheckRunner.h"
 #include "BrokerCore/ServingParts.h"
 #include "Encoding/AnswerRecord.h"
+#include "Encoding/AppManifest.h"
 #include "Encoding/CallRecord.h"
 #include "Encoding/Manifest.h"
 #include "Encoding/PeerMessages.h"
@@ -568,6 +569,32 @@ public:
                      refused({.mode = Encoding::MergeMode{}, .objectType = 6, .owningTask = Filled(9), .binding = {}}));
     Assert::AreEqual(BrokerCore::DetailOf(PCode::Detail::BadValue),
                      refused({.mode = Encoding::MergeMode{}, .objectType = 6, .owningTask = scene.house.counter, .binding = {}}));
+
+    // An active object is bound to an app that is known here, is a task's, and is nothing that NeuronCore reads itself.
+    const auto app = scene.machine.Ask(
+      0,
+      Encoding::CommitCreation{
+        .creation = {.mode = Encoding::MergeMode{}, .objectType = Encoding::APP_OBJECT_TYPE, .owningTask = scene.house.task, .binding = {}},
+        .kept = {}});
+    const Encoding::ActiveBinding binding{
+      .app = Held(ResultOf<Encoding::ObjectCreated>(app).change).hash, .component = Filled(2), .exportedInterface = Filled(3)};
+    Encoding::CreateObject active{
+      .mode = Encoding::MergeMode{}, .objectType = Encoding::COUNTER_OBJECT_TYPE, .owningTask = scene.house.task, .binding = binding};
+    Assert::IsTrue(scene.machine.Ask(0, Encoding::CommitCreation{.creation = active, .kept = {}}).outcome == Outcome::Done);
+    active.objectType = 6;
+    Assert::AreEqual(BrokerCore::DetailOf(PCode::Detail::BadValue), refused(active));
+    active.objectType = Encoding::VALUE_OBJECT_TYPE;
+    active.mode = byEdge;
+    Assert::AreEqual(BrokerCore::DetailOf(ServiceDetail::NotDecidedHere), refused(active));
+    active.mode = byThis;
+    active.binding->app = scene.house.counter;
+    Assert::AreEqual(BrokerCore::DetailOf(PCode::Detail::BadValue), refused(active));
+    active.binding->app = Filled(9);
+    Assert::AreEqual(BrokerCore::DetailOf(ServiceDetail::NotHere), refused(active));
+    // What an app runs on belongs to a task, and to no other object that one device decides.
+    active = {
+      .mode = Encoding::MergeMode{}, .objectType = Encoding::COUNTER_OBJECT_TYPE, .owningTask = scene.house.otherTask, .binding = binding};
+    Assert::AreEqual(BrokerCore::DetailOf(PCode::Detail::BadValue), refused(active));
 
     Scene node(EDGE);
     node.Start();

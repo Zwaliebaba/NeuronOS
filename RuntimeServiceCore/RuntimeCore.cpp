@@ -252,6 +252,10 @@ void RuntimeCore::Handle(std::uint64_t _tag, std::span<const std::uint8_t> _reco
     }
     return;
   }
+  if (TakeForForgetting(waiting, _record, _end))
+  {
+    return;
+  }
   // What the start reads is the start's, also where the record's intent was taken meanwhile.
   if (const auto kept = m_kept.find(waiting.kept); kept != m_kept.end() && waiting.what != What::ReadKept)
   {
@@ -283,17 +287,14 @@ void RuntimeCore::HandleStartup(What _what, const Crypto::Hash256& _name, std::s
     }
     m_keeping.emplace(found->key);
     Crypto::SecureWipeObject(found->key);
+    TakeBrokersTime(found->timeNanoseconds);
+    // Before anything else is asked of the store: it answers one caller in the order asked, so the mark is here before
+    // a record is, and no call is served without it.
+    AskMark();
     Ask(Neighbor::Store, 0, Encoding::WriteRuntimeToStore(Encoding::ListKeptValues{}), Ipc::NO_DEADLINE,
         {.what = What::ListKept, .serving = 0, .kept = {}});
     Ask(Neighbor::Store, 0, Encoding::WriteRuntimeToStore(Encoding::ReadKeptValue{.name = Encoding::STARTED_PROGRAMS_NAME}),
         Ipc::NO_DEADLINE, {.what = What::ReadPrograms, .serving = 0, .kept = {}});
-    for (const std::uint64_t early : std::exchange(m_early, {}))
-    {
-      if (Serving* const serving = ServingOf(early))
-      {
-        Admit(*serving);
-      }
-    }
     return;
   }
   const auto answer = Encoding::ReadRuntimeToStoreAnswer(_record);
@@ -333,12 +334,6 @@ void RuntimeCore::HandleStartup(What _what, const Crypto::Hash256& _name, std::s
     for (Encoding::StartedProgram& program : programs->programs)
     {
       ++number;
-      if (std::ranges::any_of(program.imports,
-                              [](const Encoding::ProgramImport& _import) { return std::holds_alternative<Encoding::ViewImport>(_import); }))
-      {
-        m_views.push_back({.number = number, .program = std::move(program)});
-        continue;
-      }
       const Crypto::Hash256 intent = ProgramIntent(program, number);
       StartProgram(number, intent, std::move(program));
     }
@@ -439,19 +434,6 @@ std::vector<Crypto::Hash256> RuntimeCore::TakeWrittenObjects() noexcept
   return std::exchange(m_writtenObjects, {});
 }
 
-std::vector<Crypto::Hash256> RuntimeCore::AppsWithViews() const noexcept
-{
-  std::vector<Crypto::Hash256> apps;
-  for (const ViewProgram& view : m_views)
-  {
-    if (!std::ranges::contains(apps, view.program.app))
-    {
-      apps.push_back(view.program.app);
-    }
-  }
-  return apps;
-}
-
 bool RuntimeCore::IsStopping() const noexcept
 {
   return m_isStopping;
@@ -481,7 +463,7 @@ RuntimeCore::Serving* RuntimeCore::ServingOfInstance(std::uint64_t _instance) no
 
 std::uint64_t RuntimeCore::NextDeadlineNanoseconds() const noexcept
 {
-  std::uint64_t next = m_keyAskAtNanoseconds;
+  std::uint64_t next = std::min({m_keyAskAtNanoseconds, m_markAskAtNanoseconds, m_forgetAtNanoseconds});
   for (const auto& [id, serving] : m_servings)
   {
     if (serving.stage != Stage::Committing)
@@ -509,6 +491,14 @@ void RuntimeCore::OnTime(const Moment& _now) noexcept
   if (m_keyAskAtNanoseconds <= m_now.monotonicNanoseconds)
   {
     AskKeepingKey();
+  }
+  if (m_markAskAtNanoseconds <= m_now.monotonicNanoseconds)
+  {
+    AskMark();
+  }
+  if (m_forgetAtNanoseconds <= m_now.monotonicNanoseconds)
+  {
+    StartForgetting();
   }
   std::vector<std::uint64_t> late;
   for (const auto& [id, serving] : m_servings)
@@ -711,6 +701,7 @@ void RuntimeCore::OnServeCall(std::uint64_t _call, std::uint64_t _deadlineNanose
     serving.intent = lookUp->intent;
     serving.endsAtNanoseconds = lookUp->endsAtNanoseconds;
   }
+  TakeBrokersTime(_request.timeNanoseconds);
   serving.call = std::move(_request);
   Enqueue(std::move(serving));
 }
@@ -723,6 +714,8 @@ void RuntimeCore::Enqueue(Serving _serving) noexcept
   {
     _serving.record.intent = *_serving.intent;
     _serving.record.fingerprint = _serving.call.fingerprint;
+    // A program the installation starts runs under the same intent at every start, and its record has no end.
+    _serving.record.endsAtNanoseconds = _serving.program ? 0 : _serving.endsAtNanoseconds;
   }
   Serving& serving = m_servings.emplace(id, std::move(_serving)).first->second;
   // A call across a splittable link states its deadline, or it is not entered (ADR-046, AGENTS.md R20).
@@ -736,10 +729,11 @@ void RuntimeCore::Enqueue(Serving _serving) noexcept
     FinishNone(serving, PCode::Outcome::Busy);
     return;
   }
-  if (!m_keeping)
+  if (!m_keeping || !m_isMarkRead)
   {
-    // The runtime has just started and does not have its keeping key yet, so it can read nothing it kept. The call
-    // waits for the key as it would wait for the object, and its deadline counts meanwhile.
+    // The runtime has just started and does not have its keeping key yet, so it can read nothing it kept, or it has
+    // not read from the store which intents it may have forgotten (ADR-115). The call waits for both as it would wait
+    // for the object, and its deadline counts meanwhile.
     if (m_early.size() >= EARLY_CALLS_MAX)
     {
       FinishNone(serving, PCode::Outcome::Busy);
@@ -813,7 +807,7 @@ void RuntimeCore::JudgeRecords(Serving& _serving) noexcept
   const Rules::IntentRequest request{.fingerprint = _serving.call.fingerprint,
                                      .endSeconds = _serving.endsAtNanoseconds / NANOSECONDS_PER_SECOND,
                                      .isMarkedRetry = std::holds_alternative<Encoding::Retry>(_serving.call.purpose)};
-  const Rules::ReceiverTime time{.nowSeconds = WallNanoseconds() / NANOSECONDS_PER_SECOND,
+  const Rules::ReceiverTime time{.nowSeconds = TimeNanoseconds() / NANOSECONDS_PER_SECOND,
                                  .longestEndSeconds = m_settings.longestEndSeconds,
                                  .forgottenThroughSeconds = m_settings.forgottenThroughSeconds};
   // The broker checked the caller's authority afresh before it handed the call over (ADR-111), and it says whether
@@ -899,7 +893,7 @@ void RuntimeCore::JudgeLookUp(Serving& _serving) noexcept
   trace.isOpen = HasSentOn(_serving.record) || m_hasLostTrack || m_unsettled.contains(intent) ||
                  std::ranges::any_of(m_servings, [&_serving, &intent](const auto& _entry)
                                      { return _entry.first != _serving.id && _entry.second.intent == intent; });
-  const Rules::ReceiverTime time{.nowSeconds = WallNanoseconds() / NANOSECONDS_PER_SECOND,
+  const Rules::ReceiverTime time{.nowSeconds = TimeNanoseconds() / NANOSECONDS_PER_SECOND,
                                  .longestEndSeconds = m_settings.longestEndSeconds,
                                  .forgottenThroughSeconds = m_settings.forgottenThroughSeconds};
   // The broker checked the caller's authority afresh, as for a retry (ADR-111).
@@ -1001,7 +995,16 @@ void RuntimeCore::ReadObject(Serving& _serving) noexcept
 void RuntimeCore::Prepare(Serving& _serving) noexcept
 {
   _serving.stage = Stage::Preparing;
-  _serving.app.emplace(_serving.binding.app, _serving.binding.component, KnownInterfaces(m_settings.interfaces), m_epochKeys);
+  if (_serving.view)
+  {
+    _serving.app.emplace(
+      _serving.binding.app, _serving.view->version, [interfaces = m_settings.interfaces](const Encoding::AppManifest& _manifest)
+      { return ViewOf(_manifest, interfaces); }, KnownInterfaces(m_settings.interfaces), m_epochKeys);
+  }
+  else
+  {
+    _serving.app.emplace(_serving.binding.app, _serving.binding.component, KnownInterfaces(m_settings.interfaces), m_epochKeys);
+  }
   // Before the app is asked about, which may end the serving.
   Launch(_serving);
   ContinueApp(_serving);
@@ -1041,6 +1044,19 @@ void RuntimeCore::ContinueApp(Serving& _serving) noexcept
   }
   if (const LoadedApp* const app = _serving.app->Loaded())
   {
+    if (_serving.view && !_serving.view->isNode)
+    {
+      HandToView(_serving);
+      return;
+    }
+    if (_serving.view)
+    {
+      // A node has no right to an object by itself, and needs what it was given. Any other device would only lose by it: a
+      // token can allow less than the device may.
+      AskFor(_serving, Neighbor::Broker, Encoding::WriteRuntimeToBroker(Encoding::FindCapabilities{.holder = _serving.call.caller}),
+             What::Capabilities);
+      return;
+    }
     ListTargets(_serving, *app);
     ReadNextTarget(_serving);
   }
@@ -1134,11 +1150,6 @@ std::expected<RuntimeCore::Binding, PCode::Detail> RuntimeCore::BindProgramImpor
       watch != nullptr && _import.hash == m_settings.interfaces.watch && _import.linkKind == PCode::LinkKind::Splittable)
   {
     return WatchBinding{.object = watch->object, .version = 0, .changeCount = 0, .isNotYetSynced = false, .pendingCount = 0};
-  }
-  if (std::holds_alternative<Encoding::ViewImport>(_handed) && _import.hash == m_settings.interfaces.view &&
-      _import.linkKind == PCode::LinkKind::Splittable)
-  {
-    return ViewBinding{.events = _serving.eventsBefore};
   }
   const auto* object = std::get_if<Encoding::ActiveObjectImport>(&_handed);
   if (object == nullptr || _import.hash != object->interfaceHash || _import.linkKind != PCode::LinkKind::Splittable)
@@ -1260,6 +1271,10 @@ PCode::Detail RuntimeCore::BindInstance(Serving& _serving, const LoadedApp& _app
       {
         binding = BindImport(_serving, _app, component, entry, nextGranted[entry.hash]);
       }
+      else if (_serving.view && link == nullptr && entry.hash == m_settings.interfaces.view)
+      {
+        binding = ViewBinding{.events = _serving.eventsBefore};
+      }
       else if (nextHanded < _serving.program->imports.size())
       {
         binding = BindProgramImport(_serving, _app, component, entry, _serving.program->imports[nextHanded++]);
@@ -1290,7 +1305,7 @@ void RuntimeCore::StartInstanceIfReady(Serving& _serving) noexcept
 {
   const LoadedApp* const app = _serving.app ? _serving.app->Loaded() : nullptr;
   if (_serving.stage != Stage::Preparing || !_serving.isLaunched || !_serving.hasChannel || app == nullptr ||
-      _serving.nextTarget < _serving.targets.size())
+      (_serving.view && !_serving.isHanded) || _serving.nextTarget < _serving.targets.size())
   {
     return;
   }
@@ -1608,7 +1623,7 @@ void RuntimeCore::Finish(Serving& _serving, StoredAnswer _answer) noexcept
   if (isProgram)
   {
     // Nobody called it, so the console is told how it ended (Design/ActiveObjects.md, "What the first stage is made of").
-    const std::string name = "program " + std::to_string(_serving.programNumber);
+    const std::string name = _serving.view ? "the view of an app" : "program " + std::to_string(_serving.programNumber);
     if (isDone && _answer.values.size() >= 4)
     {
       m_outputs.emplace_back(
@@ -1624,7 +1639,7 @@ void RuntimeCore::Finish(Serving& _serving, StoredAnswer _answer) noexcept
   if (id == m_openView)
   {
     m_openView = 0;
-    m_outputs.emplace_back(ViewEnded{_serving.binding.app});
+    m_outputs.emplace_back(ViewEnded{.app = _serving.binding.app, .outcome = _answer.outcome, .detail = _answer.detail});
   }
   const bool isPlain = !isProgram && _serving.programNumber == 0;
   LeaveUnsettledWhatIsOut(_serving);
@@ -1752,6 +1767,11 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
       return;
     }
     _serving.granted = found->capabilities;
+    if (_serving.view)
+    {
+      HandToView(_serving);
+      return;
+    }
     break;
   }
   case What::App:
@@ -2074,6 +2094,11 @@ void RuntimeCore::HandleServing(Serving& _serving, What _what, std::span<const s
   case What::KeptAwait:
   case What::KeptResolve:
   case What::ReadPrograms:
+  case What::ReadMark:
+  case What::ForgetListServed:
+  case What::ForgetListKept:
+  case What::ForgetReadKept:
+  case What::Forget:
     return;
   case What::WatchObject:
   case What::WatchHosts:
@@ -2497,7 +2522,8 @@ void RuntimeCore::SendRemote(Serving& _serving) noexcept
   Encoding::SendCall send;
   send.caller = _serving.program ? _serving.program->holder
                                  : Encoding::Principal{.kind = Encoding::PrincipalKind::ActiveObject, .name = _serving.object};
-  send.task = _serving.programTask; // of an active object the broker reads it from the creation
+  send.task =
+    _serving.view ? std::optional(_serving.view->task) : std::nullopt; // of an active object the broker reads it from the creation
   send.receiver = receiver;
   send.capability = remote.capability;
   send.interfaceHash = remote.interfaceHash;
@@ -2525,7 +2551,7 @@ void RuntimeCore::SendRemote(Serving& _serving) noexcept
           std::ranges::upper_bound(_serving.record.sent, callOut.request.callNumber, {}, &SentNote::callNumber), SentNote{});
       }
       // Nobody waits for a program with a deadline, and it may run for longer than its writes may stay open.
-      const std::uint64_t end = _serving.program ? After(WallNanoseconds(), m_settings.programEndNanoseconds) : _serving.endsAtNanoseconds;
+      const std::uint64_t end = _serving.program ? After(TimeNanoseconds(), m_settings.programEndNanoseconds) : _serving.endsAtNanoseconds;
       *found = {.callNumber = callOut.request.callNumber,
                 .fingerprint = callOut.fingerprint,
                 .receiver = receiver,
@@ -2714,7 +2740,7 @@ void RuntimeCore::Pump(Kept& _kept) noexcept
   if (_kept.record.wasSent)
   {
     // It was sent, or a run that ended can't be sure: it stays with its receiver, and is marked (Rules/Intent.h).
-    const Rules::CallerStep step = Rules::NextStep({.wasSent = true}, WallNanoseconds() / NANOSECONDS_PER_SECOND,
+    const Rules::CallerStep step = Rules::NextStep({.wasSent = true}, TimeNanoseconds() / NANOSECONDS_PER_SECOND,
                                                    _kept.record.endsAtNanoseconds / NANOSECONDS_PER_SECOND);
     if (step == Rules::CallerStep::NeedsChecking)
     {
@@ -2759,7 +2785,7 @@ void RuntimeCore::SendKept(Kept& _kept) noexcept
   {
     _kept.sending.receiver = send.receiver;
     _kept.sending.wasSent = true;
-    _kept.sending.endsAtNanoseconds = After(WallNanoseconds(), m_settings.keptEndNanoseconds);
+    _kept.sending.endsAtNanoseconds = After(TimeNanoseconds(), m_settings.keptEndNanoseconds);
     send.purpose = Encoding::FirstSend{.intent = _kept.record.intent, .endsAtNanoseconds = _kept.sending.endsAtNanoseconds};
     send.kept.push_back({.name = name, .bytes = SealedRecord(name, _kept.sending)});
   }
@@ -2790,7 +2816,7 @@ void RuntimeCore::Deliver(Kept& _kept) noexcept
   serving.deadlineNanoseconds = After(m_now.monotonicNanoseconds, m_settings.deliveryNanoseconds);
   serving.object = _kept.record.object;
   serving.intent = DeliveryIntent(_kept.record.intent);
-  serving.endsAtNanoseconds = After(WallNanoseconds(), m_settings.keptEndNanoseconds);
+  serving.endsAtNanoseconds = After(TimeNanoseconds(), m_settings.keptEndNanoseconds);
   serving.call.caller = {.kind = Encoding::PrincipalKind::ActiveObject, .name = _kept.record.object};
   serving.call.capability.capability.object = _kept.record.object;
   serving.call.operation = KEPT_RESOLVED;

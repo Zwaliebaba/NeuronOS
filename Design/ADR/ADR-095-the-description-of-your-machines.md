@@ -70,7 +70,8 @@ not recorded is each placement that followed from it.
 ## What this forecloses
 
 - **A node ranks without a description**, a choice or your weights, because it holds neither object.
-- **Measuring energy and cost is deferred** by Execution.md. They are typed in, and no screen takes them yet.
+- **Measuring energy and cost is deferred** by Execution.md. You type them in on the page of a machine, and nothing notices when
+  its plug is pulled ([ADR-107](ADR-107-how-neuroncore-asks-you.md)).
 - **Entries of a removed device stay.** They name nothing that is ever offered again.
 
 ## What was checked

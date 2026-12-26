@@ -69,6 +69,11 @@ public:
     RequireRequest(SAMPLE_LIST_MORE_OBJECTS, Encoding::ListObjects{.objectType = 5, .after = Name(0x68)});
     RequireRequest(SAMPLE_STATE_PINNED, SamplePinned());
     RequireRequest(SAMPLE_READ_OFFLINE_STATE, Encoding::ReadOfflineState{.task = Name(0x71)});
+    RequireRequest(SAMPLE_READ_FORGOTTEN_THROUGH, Encoding::ListServedIntents{});
+    RequireRequest(SAMPLE_LIST_SERVED_INTENTS, Encoding::ListServedIntents{.endedBySeconds = 1'700'000'900, .after = Name(0x72)});
+    RequireRequest(
+      SAMPLE_FORGET_INTENTS,
+      Encoding::ForgetIntents{.forgottenThroughSeconds = 1'700'000'900, .intents = {Name(0x72), Name(0x73)}, .values = {Name(0x03)}});
   }
 
   TEST_METHOD(TheAnswersAreTheKnownBytes)
@@ -93,6 +98,12 @@ public:
     missing.state = Encoding::OfflineState::KeyMissing;
     missing.missingKeys = {{.object = Name(0x68), .epoch = Name(0xA2)}};
     RequireAnswer(SAMPLE_KEY_MISSING_OFFLINE_READ, Done<Answer>(missing));
+    RequireAnswer(SAMPLE_SERVED_INTENTS_LISTED,
+                  Done<Answer>(Encoding::ServedIntentsListed{
+                    .forgottenThroughSeconds = 1'700'000'000,
+                    .intents = {{.intent = Name(0x72), .endsAtNanoseconds = std::uint64_t{1'700'000'900} * 1'000'000'000}},
+                    .isLast = true}));
+    RequireAnswer(SAMPLE_INTENTS_FORGOTTEN, Done<Answer>(Encoding::IntentsForgotten{.forgottenThroughSeconds = 1'700'000'900}));
   }
 
   TEST_METHOD(WhatTheStoreAsksIsTheKnownBytes)

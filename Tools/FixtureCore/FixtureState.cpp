@@ -29,6 +29,7 @@
 #include "RuntimeServiceCore/RuntimeCore.h"
 #include "Runtime/ComponentShape.h"
 #include "Tools/FixtureCore/ComponentInterface.h"
+#include "Tools/FixtureCore/OwnerBox.h"
 
 #include <algorithm>
 #include <array>
@@ -50,7 +51,6 @@ using Records = std::vector<std::vector<std::uint8_t>>;
 constexpr std::uint64_t NANOSECONDS_PER_SECOND = 1'000'000'000;
 constexpr std::uint32_t ED25519 = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519);
 constexpr std::uint32_t SECURITY_KEY_P256 = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::SecurityKeyP256); // for root keys
-constexpr std::size_t STUB_KEY_BYTES = 32;
 
 /// One Ed25519 key, with the group of one it is and the secret it is made from.
 struct SignerKey
@@ -152,13 +152,6 @@ private:
   bool m_hasFailed = false;
 };
 
-[[nodiscard]] Encoding::KeyGroup StubGroup(FixtureSeed _seed, std::uint32_t _algorithm, std::string_view _purpose) noexcept
-{
-  const Crypto::Hash256 bytes = FixtureSecret(_seed, _purpose);
-  static_assert(sizeof(bytes) == STUB_KEY_BYTES);
-  return {.keys = {{.algorithm = _algorithm, .bytes = {bytes.begin(), bytes.end()}}}};
-}
-
 /// A key that object keys are wrapped for (ADR-039), made from the seed like every key of a fixture. Whoever has the
 /// seed has it, so a fixture's installation holds nothing that is secret.
 struct UnwrappingKey
@@ -209,10 +202,6 @@ CallerImports(std::span<const std::uint8_t> _caller, const FixtureNames& _names,
     if (imported.name == "NcConsole")
     {
       handed.emplace_back(Encoding::ConsoleImport{});
-    }
-    else if (imported.name == "NcView")
-    {
-      handed.emplace_back(Encoding::ViewImport{});
     }
     else if (imported.name == "NcWatch")
     {
@@ -331,7 +320,9 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
 
   Encoding::Inception inception;
   inception.rootKeys = {root.group, otherRoot.group};
-  inception.fallbackCommitment = builder.GroupName(StubGroup(_input.seed, FALLBACK_ALGORITHM_STUB, "fallback key"));
+  // The fallback key is committed to by the name of its group. It is one key for every fixture (FixtureKeys.h), and
+  // what plays its holder is in OwnerBox.h.
+  inception.fallbackCommitment = builder.GroupName(FallbackKeyGroup());
   inception.recoveryKey = recovery.group;
   inception.algorithms = {.signing = {ED25519, SECURITY_KEY_P256}, .wrapping = {Crypto::WRAP_ALGORITHM_XWING}};
 
@@ -614,7 +605,10 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
                                                           .value = builder.Take(Encoding::WriteStartedPrograms(programs))}});
       return {};
     };
-    if (hasEdge)
+    const auto asked = ImportsOf(_input.callerComponent);
+    // A view is no program that starts by itself. It is found in what the app published, once a person opens it (ADR-128).
+    const bool isView = asked && std::ranges::contains(*asked, "NcView", &ImportedInterface::name);
+    if (hasEdge && !isView)
     {
       if (auto started = startCaller(edge, names.edgeDevice, names.callerToken, _input.isBothWays ? "second" : ""); !started)
       {
@@ -624,7 +618,9 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
     if (_input.isBothWays || _input.isEdgeHome)
     {
       const Crypto::Hash256 centerToken = token({.kind = Encoding::PrincipalKind::Device, .name = names.centerDevice}, names.mergeObject);
-      if (auto started = startCaller(center, names.centerDevice, centerToken, _input.isBothWays ? "first" : ""); !started)
+      if (auto started = isView ? std::expected<void, FixtureFault>{}
+                                : startCaller(center, names.centerDevice, centerToken, _input.isBothWays ? "first" : "");
+          !started)
       {
         return std::unexpected(started.error());
       }

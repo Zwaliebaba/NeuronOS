@@ -28,9 +28,8 @@ cd NeuronOS
 msbuild NeuronCore.slnx /p:Configuration=Debug /p:Platform=x64 /m /v:minimal /nologo
 ```
 
-Build the whole solution. The programs (`Launcher.exe`, `Fixture.exe` and the six the launcher
-starts) and the components (`Tally.component`, `Ledger.component`, `Caller.component`) all end up in
-`x64\Debug`.
+Build the whole solution. The programs (`Launcher.exe`, `Fixture.exe` and those the launcher starts) and the components
+(`Tally.component`, `Ledger.component`, `Caller.component`) all end up in `x64\Debug`.
 
 ## Run
 
@@ -56,8 +55,8 @@ line begins with the installation that wrote it. The link starts cut.
 - After two minutes without a change the caller gives up watching: `caller: gave up waiting for a
   change`, and `program 1 ended with status 1`. Start the script again.
 - `cut` cuts the link again. The caller has only one write to make, so nothing new happens after step 4.
-- What you see reconcile is the edge's write reaching the center. The code for the other direction is there, but no test
-  has yet shown it between two whole installations.
+- What you see reconcile is the edge's write reaching the center. The system tests show the other direction too, on the
+  simulated platform, and [on two machines](#on-two-machines) you see both.
 
 When something is missing, the script says what to do. Each run starts from nothing. If something does not come, `python Build\RunDemonstrator.py --unattended`
 does the same with a check on every step and says which one failed.
@@ -113,11 +112,12 @@ CheckNetIsolation.exe LoopbackExempt -d -p=<S-1-15-2-...>
 
 ## On two machines
 
-One machine runs the center, the other the edge. A package is made on the first and copied to the second. After the
-demonstrator comes [backup and recovery](#backup-and-recovery), on the same two machines.
+There are two runs. In the first, [the machines share only the programs](#two-machines-that-share-only-the-programs),
+and the second one joins the first as a person would do it. In the older one, [with copied
+installations](#with-copied-installations), one machine runs the center and the other the edge, from a package that is
+made on the first and copied to the second. [Backup and recovery](#backup-and-recovery) starts from that one.
 
-Here **both machines write**, unlike the demonstrator on one machine: each records one amount while they are cut
-apart, and each then receives the other's.
+In both, **both machines write**, unlike the demonstrator on one machine, and each receives what the other wrote.
 
 **What has been run.** CI prepares the package and runs every part from two copies of it, on one machine, in Debug: on
 x64 with Windows Server 2025, and on ARM64 with Windows 11. **Nobody has run it on two machines.** In that rehearsal the network is a relay, because Windows'
@@ -128,6 +128,11 @@ whether they let the two gates reach each other, and whether the block rules cut
 gate can act as the other installation.
 
 ### Two machines that share only the programs
+
+**Where this stands (2026-12-25).** The work on the two-machine test is paused. These steps are ready for a first run, and
+nobody has reported one. They were given out with commit `aa431d084c1d6bd4cf4c55cf7bd68c3efc7886e4`, which all of CI's
+Windows jobs passed on. Suspending, lifting and removing a device and unlocking the recovery key are not part of them
+yet. A second set of steps will add those.
 
 Nothing is copied between the machines. Each builds the software from the same commit, or gets the programs alone from
 the other. Each draws its own device keys. The second machine starts with no identity and joins the first by its address
@@ -247,11 +252,12 @@ The center backs up to two storage nodes, every device is then lost, and a new, 
 nodes with one root key. Both nodes run on the second machine. **That shows that recovery works. It does not show that
 the two nodes are independent of each other**, as the design has them.
 
-**This part uses a test program.** Nothing in NeuronCore asks the identity broker these questions for a person yet, and
-a screen that would is not built. So the package has a second folder of programs, `Programs-stand-in`, in which the
-runtime is replaced by a **stand-in**. It asks what a person would ask, and where a root key has to sign, it signs with
-the fixture's software root key, which is public. The product's programs are unchanged, and nothing is opened in them:
-whoever can put a program in the runtime's place already holds the installation. Its lines begin with `stand-in:`.
+**This part uses a test program.** The screen can add a storage node and begin a backup, and can't begin to come back
+yet ([ADR-107](ADR/ADR-107-how-neuroncore-asks-you.md)). So the package has a second folder of programs,
+`Programs-stand-in`, in which the runtime is replaced by a **stand-in**. It asks what a person would ask, and where a
+root key has to sign, it signs with the fixture's software root key, which is public. The product's programs are
+unchanged, and nothing is opened in them: whoever can put a program in the runtime's place already holds the
+installation. Its lines begin with `stand-in:`.
 
 It is a separate step because the real runtime cannot be asked, and it means what you see is not the product being
 used by a person. It is the brokers, the stores and the sessions doing the work.

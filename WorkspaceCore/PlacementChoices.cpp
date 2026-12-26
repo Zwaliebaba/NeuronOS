@@ -4,6 +4,7 @@
 
 #include "WorkspaceCore/Entries.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -103,6 +104,24 @@ bool SetRankingWeights(Edit& _edit, std::optional<Encoding::EnergyState> _energy
   }
   _edit.Put(KeyOfWeights(_energyHere), std::move(value));
   return true;
+}
+
+void LeaveWeightsToTheDefault(Edit& _edit) noexcept
+{
+  _edit.Remove(KeyOfWeights(std::nullopt));
+}
+
+std::vector<Encoding::RankingWeights> WeightsWritten(const MergeDocument& _workspace) noexcept
+{
+  std::vector<Encoding::RankingWeights> written;
+  for (const Merge::ValueView value : _workspace.ValuesAt(KeyOfWeights(std::nullopt)))
+  {
+    if (const auto weights = WeightsIn(value); weights && !std::ranges::contains(written, *weights))
+    {
+      written.push_back(*weights);
+    }
+  }
+  return written;
 }
 
 std::optional<Encoding::RankingWeights> RankingWeightsFor(const MergeDocument& _workspace,
