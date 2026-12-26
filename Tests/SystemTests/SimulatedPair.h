@@ -295,7 +295,7 @@ public:
     Platform::Port& port = m_simulation.PortOf(process);
     const std::vector<std::uint8_t> installation(INSTALLATION.begin(), INSTALLATION.end());
     Assert::IsTrue(port.OpenInstallation(installation).has_value());
-    const auto done = FixtureCore::RunIdentityStep(port, _step, 1, Fixture().names.edgeDevice, 30 * SECOND);
+    const auto done = FixtureCore::RunIdentityStep(port, _step, 1, 30 * SECOND);
     m_simulation.Crash(process);
     return done;
   }

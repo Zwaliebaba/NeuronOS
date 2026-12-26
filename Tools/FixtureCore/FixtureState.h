@@ -8,6 +8,7 @@
 
 #include "Crypto/Hash256.h"
 #include "Encoding/Change.h"
+#include "Encoding/SigningChain.h"
 #include "Encoding/StoreRecord.h"
 #include "Tools/FixtureCore/FixtureFault.h"
 #include "Tools/FixtureCore/FixtureKeys.h"
@@ -99,19 +100,23 @@ struct JoinedGrantInput
   Crypto::Hash256 task{};
   Crypto::Hash256 app{};
   Crypto::Hash256 mergeObject{};
-  Crypto::Hash256 device{}; // the one that joined
+  std::optional<Crypto::Hash256> centralObject; // for a device that takes both objects over, and is `device` itself
+  Crypto::Hash256 device{};                     // the one that joined
+  Encoding::LogPosition position;               // what made the signer an heir
   std::uint64_t issuedAtNanoseconds = 0;
 };
 
 /// The decisions that the joined device may host the app and the merge object, and the token its caller invokes that
-/// object with, as records of the object store.
+/// object with, as records of the object store. With a central object also that it may host that one, and the merge
+/// object's token to invoke it.
 [[nodiscard]] std::expected<std::vector<std::vector<std::uint8_t>>, FixtureFault>
 GrantJoinedDevice(const JoinedGrantInput& _input) noexcept;
 
-/// The record that has the joined device's runtime start the caller.
+/// The record that has the joined device's runtime start the caller. A runtime starts a program once, and tells one from
+/// another by its entry, so `_run` is a number that was not used at that device before.
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, FixtureFault>
 StartCallerAtJoinedDevice(std::span<const std::uint8_t> _mergeComponent, std::span<const std::uint8_t> _callerComponent,
                           const Crypto::Hash256& _app, const Crypto::Hash256& _mergeObject, const Crypto::Hash256& _device,
-                          const Crypto::Hash256& _token) noexcept;
+                          const Crypto::Hash256& _token, std::uint64_t _run) noexcept;
 
 } // namespace Neuron::FixtureCore

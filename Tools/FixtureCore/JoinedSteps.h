@@ -22,12 +22,17 @@ enum class JoinedStep : std::uint8_t
   /// At the machine that admitted the other: its device decides that the newest other home device may host the app and the
   /// merge object, and gives it a token to invoke the merge object with. The store syncs all three to that device.
   Grant = 1,
-  /// At the joined machine, once the three have reached it: its runtime starts the caller.
-  StartCaller
+  /// At the joined machine, once the three have reached it: its runtime starts the caller, which writes once. Every time
+  /// this is done it is another program to the runtime, and so another write.
+  StartCaller,
+  /// At a machine that came back from a backup, once the lost devices are removed with it as their heir: it decides that
+  /// it may itself host the app and both objects, and gives itself the tokens that the lost device gave.
+  TakeOver
 };
 
 /// It is false while the installation does not hold yet what the step reads: no other device for `Grant`, and no token
-/// held by this device for `StartCaller`. `_callerComponent` is read by `StartCaller` alone.
+/// held by this device for `StartCaller`, and nothing
+/// inherited for `TakeOver`. `_callerComponent` is read by `StartCaller` alone.
 [[nodiscard]] std::expected<bool, FixtureFault> RunJoinedStep(Platform::Port& _port, JoinedStep _step,
                                                               std::span<const std::uint8_t> _mergeComponent,
                                                               std::span<const std::uint8_t> _callerComponent,

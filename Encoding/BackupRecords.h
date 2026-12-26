@@ -47,6 +47,14 @@ inline constexpr std::size_t BACKUP_CREDENTIAL_LISTS_MAX = 1024;
 /// One record of locks for each recovery key the device holds locks of: the one the log names, and after a rotation
 /// those before it, as long as something is still wrapped for them alone (ADR-137).
 inline constexpr std::size_t BACKUP_LOCK_RECORDS_MAX = 4;
+/// How many suspensions one record holds, how many of those records a manifest names, and how many bytes they have
+/// together. A log has room for 512 suspensions. With their signatures they have at most about 10 KB each, so a full log
+/// fits. An algorithm with larger signatures needs a larger bound here, or the backup of a full log is too large.
+inline constexpr std::size_t BACKUP_LISTED_SUSPENSIONS_MAX = 64;
+inline constexpr std::size_t BACKUP_SUSPENSION_LISTS_MAX = 32;
+inline constexpr std::size_t BACKUP_SUSPENSION_BYTES_MAX = std::size_t{8} * 1024 * 1024;
+/// A record of suspensions is closed before the next one takes it over this size.
+inline constexpr std::size_t BACKUP_SUSPENSION_LIST_BYTES = std::size_t{1} * 1024 * 1024;
 
 // Everything else a backup holds is on the node under the name it has everywhere: a change, a chunk, a manifest of
 // chunks, a component, an epoch record, a key grant (Encoding/BackupMessages.h, NodeItemKind). The records here are
@@ -112,6 +120,16 @@ struct BackedObject
   bool operator==(const BackedObject&) const = default;
 };
 
+/// Suspensions, each with its signer's signature over the link it takes in that signer's chain. A node leaves them out
+/// of the log it keeps, because they are signed with working keys, whose certificates it does not hold (ADR-082), and a
+/// chain holds only their names. So the backup carries them itself, and a restore hands them on as key events.
+struct BackedSuspensions
+{
+  std::vector<SignedRecord> events; // at least one
+
+  bool operator==(const BackedSuspensions&) const = default;
+};
+
 /// One device's chain as the backup holds it: from its first item to `end` without a gap.
 struct BackedChainEnd
 {
@@ -140,12 +158,13 @@ struct BackupManifest
   /// order. Nobody signs a lock; this names them under the device's signature, so that a machine that comes back takes
   /// the locks this device backed up and no others in their place. None where the device held no lock.
   std::vector<Crypto::Hash256> lockRecords;
+  std::vector<Crypto::Hash256> suspensionLists; // the names of the BackedSuspensions records, in ascending order
 
   bool operator==(const BackupManifest&) const = default;
 };
 
 /// A record's kind is its place in this list, counted from 1.
-using BackupRecord = std::variant<BackedCredential, BackedCredentialList, BackedChain, BackupManifest>;
+using BackupRecord = std::variant<BackedCredential, BackedCredentialList, BackedChain, BackupManifest, BackedSuspensions>;
 
 /// The head of a device's chain of backup manifests: where a restore begins, and all that a checkpoint node keeps.
 /// `entry.item` is the manifest's record name; the signatures are over the link the entry makes on the device's chain.

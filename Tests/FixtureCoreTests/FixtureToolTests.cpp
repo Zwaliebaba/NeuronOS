@@ -159,6 +159,34 @@ public:
     const auto both = FixtureCore::ReadFixtureOptions("--seed 1 --center a --edge b --merge m --central c --caller d --both-ways");
     Assert::IsTrue(both.has_value() && both->isBothWays && !options->isBothWays);
   }
+
+  TEST_METHOD(TheTwoMachineTestsCommandLinesAreReadOrRefused)
+  {
+    constexpr std::string_view NODES = " --backup 00000000000000000000ffffc0a80114:4300 --checkpoint 00000000000000000000ffffc0a80114:4400";
+    const std::string recover = "--stand-in recover --installation a --seed 1" + std::string(NODES);
+    const std::string named = recover + " --identity-name " + std::string(62, '0') + "2a";
+    const auto options = FixtureCore::ReadStandInOptions(named);
+    Assert::IsTrue(options.has_value() && options->role == FixtureCore::StandInRole::Recover && options->identity &&
+                   options->identity->back() == 0x2A && options->backupAddress && options->backupAddress->portNumber == 4300);
+    Assert::IsTrue(FixtureCore::ReadStandInOptions("--stand-in backup-node --installation a --seed 1 --serves b").has_value());
+    Assert::IsTrue(FixtureCore::ReadStandInOptions("--stand-in center --installation a --seed 1" + std::string(NODES)).has_value());
+    Assert::IsTrue(FixtureCore::ReadStandInOptions("--identity lift --installation a --seed 1").has_value());
+    Assert::IsTrue(FixtureCore::ReadStandInOptions("--joined takeover --installation a --merge m --caller c").has_value());
+    const auto asked = FixtureCore::ReadStandInOptions("--name-of a");
+    Assert::IsTrue(asked.has_value() && asked->isNameAsked && asked->installationFolder == "a");
+    for (const std::string& line : {recover,                                                             // whose identity
+                                    named + "0",                                                         // a digit too many
+                                    std::string("--stand-in checkpoint-node --installation a --seed 1"), // whom it serves
+                                    std::string("--stand-in backup-node --installation a --serves b"),   // no seed
+                                    std::string("--identity lift --installation a"),                     // no seed
+                                    std::string("--joined takeover --installation a --merge m"),         // no caller
+                                    std::string("--name-of a --changes b"),                              // two folders
+                                    std::string("--identity check --joined grant --installation a --seed 1 --merge m --caller c")})
+    {
+      Assert::IsFalse(FixtureCore::ReadStandInOptions(line).has_value());
+      Assert::IsTrue(FixtureCore::IsStandInCommandLine(line));
+    }
+  }
 };
 
 } // namespace Neuron::FixtureCoreTests

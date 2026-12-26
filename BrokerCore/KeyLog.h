@@ -294,6 +294,10 @@ public:
   /// All of those, by their names.
   [[nodiscard]] const std::map<Crypto::Hash256, Encoding::KeyGroup>& KnownRootKeys() const noexcept;
 
+  /// Whether a removal in force ended the suspension of that name, which `_signer` signed: the rules void every one that
+  /// the removal does not keep. The suspension itself need not be held, and no longer is once this is so.
+  [[nodiscard]] bool IsSuspensionEndedByRemoval(const Crypto::Hash256& _suspension, const Crypto::Hash256& _signer) const noexcept;
+
   /// The signing keys of a device that was ever added, by the name of their group.
   [[nodiscard]] const Encoding::KeyGroup* FindDeviceKeys(const Crypto::Hash256& _group) const noexcept;
 

@@ -27,10 +27,10 @@ namespace Neuron::FixtureCore
 
 enum class StandInRole : std::uint8_t
 {
-  BackupNode = 1, // serves the center's device as the node that is sent everything
+  BackupNode = 1, // serves one device as the node that is sent everything
   CheckpointNode, // serves it as the node that is sent the heads
   Center,         // names the two nodes and backs up to them
-  Recover         // comes back from the two nodes, as a machine that is no device yet
+  Recover         // comes back from the two nodes, as a machine that is no device yet, unlocks and removes the lost ones
 };
 
 /// Where the runtime's value store has the script. No value of the runtime's own has this name.
@@ -54,7 +54,8 @@ struct StandInInput
 {
   StandInRole role = StandInRole::BackupNode;
   FixtureSeed seed = 0;
-  Crypto::Hash256 identity{};
+  Crypto::Hash256 identity{};                             // for the nodes and Recover
+  Encoding::KeyGroup served;                              // for the nodes: the signing keys of the device they serve
   std::optional<Encoding::PeerAddress> backupAddress;     // for Center and Recover
   std::optional<Encoding::PeerAddress> checkpointAddress; // for Center and Recover
 };

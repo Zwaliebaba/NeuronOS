@@ -759,7 +759,8 @@ public:
                                                             .credentialLists = {},
                                                             .chains = {{.device = laptop.name, .end = end, .stretches = {stretchName}}},
                                                             .objects = {},
-                                                            .lockRecords = {}}));
+                                                            .lockRecords = {},
+                                                            .suspensionLists = {}}));
     const Bytes signedLink = laptop.workingKey.Sign(Encoding::LinkOf(laptop.name, place, Encoding::LinkKind::BackupManifest, manifest));
     const Bytes head = *Encoding::WriteBackupHead(
       {.device = laptop.name,
@@ -900,7 +901,8 @@ private:
                                     .credentialLists = {},
                                     .chains = chains,
                                     .objects = {},
-                                    .lockRecords = {}}));
+                                    .lockRecords = {},
+                                    .suspensionLists = {}}));
     const Bytes headSigned = laptop.workingKey.Sign(Encoding::LinkOf(laptop.name, place, Encoding::LinkKind::BackupManifest, manifest));
     const Bytes head = *Encoding::WriteBackupHead(
       {.device = laptop.name,
@@ -928,7 +930,8 @@ private:
                                   .credentialLists = {},
                                   .chains = {{.device = center.name, .end = forgedEnd, .stretches = {forgedStretch}}},
                                   .objects = {},
-                                  .lockRecords = {}}));
+                                  .lockRecords = {},
+                                  .suspensionLists = {}}));
     for (std::uint64_t index = 0; index != _forgedCount; ++index)
     {
       const Bytes other = *Encoding::WriteBackupHead({.device = center.name,

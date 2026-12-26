@@ -112,79 +112,108 @@ CheckNetIsolation.exe LoopbackExempt -d -p=<S-1-15-2-...>
 
 ## On two machines
 
-There are two runs. In the first, [the machines share only the programs](#two-machines-that-share-only-the-programs),
+There are two ways to begin. In the first, [the machines share only the programs](#two-machines-that-share-only-the-programs),
 and the second one joins the first as a person would do it. In the older one, [with copied
 installations](#with-copied-installations), one machine runs the center and the other the edge, from a package that is
-made on the first and copied to the second. [Backup and recovery](#backup-and-recovery) starts from that one.
+made on the first and copied to the second. That one also shows the cut link. After either of them come
+[suspend, lift and remove](#suspend-lift-and-remove) and [backup and recovery](#backup-and-recovery).
 
 In both, **both machines write**, unlike the demonstrator on one machine, and each receives what the other wrote.
 
-**What has been run.** CI prepares the package and runs every part from two copies of it, on one machine, in Debug: on
-x64 with Windows Server 2025, and on ARM64 with Windows 11. **Nobody has run it on two machines.** In that rehearsal the network is a relay, because Windows'
-firewall does not filter a machine's traffic to itself. So the firewall rules below are added and removed there, and
-whether they let the two gates reach each other, and whether the block rules cut them, is not yet shown.
+**What has been run.** On 2026-12-26 the owner ran the joining of two machines that share only the programs, between an
+x64 and an ARM64 PC, with the steps of commit `aa431d08`, and reported that it works. Nobody has read what the programs
+printed there. The rest has not been run between two PCs: suspending, lifting and removing a device, the cut link,
+backup and recovery.
+
+CI prepares the package and runs every part from two copies of it, on one machine, in Debug: on x64 with Windows Server
+2025, and on ARM64 with Windows 11. It can't type into the windows, so it starts `first` and `join` and stops them, and
+the words after that run on the copied installations. In that rehearsal the network is a relay, because Windows'
+firewall does not filter a machine's traffic to itself, and the search for the other machine does not run. System tests
+show the whole order from a machine that joined, on the simulated platform.
 
 **Only on a private network, between machines of your own.** Every key in the package is public: whoever can reach a
 gate can act as the other installation.
 
 ### Two machines that share only the programs
 
-**Where this stands (2026-12-25).** The work on the two-machine test is paused. These steps are ready for a first run, and
-nobody has reported one. They were given out with commit `aa431d084c1d6bd4cf4c55cf7bd68c3efc7886e4`, which all of CI's
-Windows jobs passed on. Suspending, lifting and removing a device and unlocking the recovery key are not part of them
-yet. A second set of steps will add those.
-
 Nothing is copied between the machines. Each builds the software from the same commit, or gets the programs alone from
 the other. Each draws its own device keys. The second machine starts with no identity and joins the first by short numbers
 that you type at both screens. On one network it finds the first by those numbers, with no address typed
-([ADR-153](ADR/ADR-153-adding-a-device-without-an-address.md)). **That part has never run on real machines.** The root keys are still the fixture's public ones: they stand for the
-security key a person carries.
+([ADR-153](ADR/ADR-153-adding-a-device-without-an-address.md)). **That part has never run on real machines.** The root
+keys are still the fixture's public ones: they stand for the security key a person carries.
 
-**What is not shown anywhere.** The pairing screens have never run in a real window: the system tests press and type at
-them on the simulated platform. CI starts both parts with their screens and can't type into them.
+Use **one window on each machine** for everything: *Developer Command Prompt for VS 2026*, started with *Run as
+administrator*, in the repository's folder. The first `msbuild` line has the machine's own platform, `x64` or `ARM64`. The
+second builds the apps, which are built for x64 on both ([ADR-027](ADR/ADR-027-building-an-app.md)).
 
-On **each machine**, in the repository's folder, in Developer PowerShell. In the first line use the machine's own
-platform, `x64` or `ARM64`. The second builds the apps, which are built for x64 on both
-([ADR-027](ADR/ADR-027-building-an-app.md)).
-
-```powershell
-msbuild NeuronCore.slnx "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Screen;SecurityKey;Tools\Fixture;Tools\StandIn;Tools\SigningRuntime" /p:Configuration=Debug /p:Platform=x64 /m
-msbuild NeuronCore.slnx "/t:Apps\Tally;Apps\Ledger;Apps\Caller" /p:Configuration=Debug /p:Platform=x64 /m
+```bat
+git switch main
+git pull
+msbuild NeuronCore.slnx "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Screen;SecurityKey;Tools\Fixture;Tools\StandIn;Tools\SigningRuntime" /p:Configuration=Debug /p:Platform=x64 /m /v:minimal /nologo
+msbuild NeuronCore.slnx "/t:Apps\Tally;Apps\Ledger;Apps\Caller" /p:Configuration=Debug /p:Platform=x64 /m /v:minimal /nologo
 python Build\PrepareInstallations.py
+cd TwoMachines
 ```
 
-Then in the folder `TwoMachines`, in a PowerShell started as administrator:
+`PrepareInstallations.py` ends by saying which commit the package is and when its programs were built. It empties
+`TwoMachines` first, with everything that earlier runs left there. If Windows can't delete the folder, leave it with
+`cd ..` in every window.
 
-1. **First machine:** `python RunInstallation.py first --address 192.168.1.10 --peer 192.168.1.20`. It opens a window
-   and prints `> this machine listens on ...`, and its own program records an amount: `ledger: posted 1, total 1`.
-2. **Second machine:** `python RunInstallation.py join --address 192.168.1.20 --peer 192.168.1.10`. Its window says
-   *This machine is no device of yours yet*.
+1. **First machine:** `python RunInstallation.py first`. **Second machine:** `python RunInstallation.py join`. In either
+   order. Each prints `> this package was made from commit ...`, looks for the other, and prints
+   `> found: this machine is ..., the other one is ...`. They refuse to go on if their packages are from different
+   commits. If they don't find each other, see [below](#when-the-machines-dont-find-each-other).
+2. Each opens a window. The first machine's own program records an amount: `ledger: posted 1, total 1`. The second's
+   window says *This machine is no device of yours yet*.
 3. On the first machine's window: **Your devices**, **Add a device**, **Begin**. It shows eight digits.
 4. On the second: **Make it one of my devices**, type the eight digits, **Ask it**. Leave the address empty: the
    second machine asks its network for the machine that shows that number. It shows a six-digit code within a few
-   seconds. If none comes, the question did not get through: type the first machine's address
-   (`192.168.1.10:4100`) as well and **Ask it** again. If it says that two machines answered, do the same.
+   seconds. If none comes in twenty seconds, the question did not get through: type the first machine's address, as the
+   second's console names it (`192.168.1.10:4100`), as well and **Ask it** again. If it says that two machines answered,
+   do the same. Write down whether the code came with the address empty, and whether Windows asked anything.
 5. Type the code on the first machine, **Compare**. It shows a second number: type that on the second machine,
    **Go on**.
-6. On the first machine choose **A device with all my work**, **Add it …**, and then **Add it** on the question that shows what gets signed. All of steps 3
-   to 6 has to fit in five minutes. The second window closes and opens again, and it prints
-   `This machine is a device of yours now.`
-7. Type `grant` in the first machine's console. It prints `> granted.` Wait ten seconds, then type `start` in the
-   second machine's console. It prints `> the program is started`.
+6. On the first machine choose **A device with all my work**, **Add it …**, and then **Add it** on the question that
+   shows what gets signed. All of steps 3 to 6 has to fit in five minutes. The second window closes and opens again, and
+   its console prints `This machine is a device of yours now.`
+7. Type `grant` in the first machine's console. It prints `> granted.` Wait ten seconds, then type `write` in the
+   second machine's console.
 
 The second machine prints `caller: read: done, the tally is 1` (the first machine's write arrived),
 `caller: record: done, the tally is 2` and `program 1 ended with status 0`. The first prints
-`ledger: posted 1, total 2`: the second machine's write arrived. Type `stop` on the second, then on the first.
+`ledger: posted 1, total 2`: the second machine's write arrived.
 
-The test tool does two things that no screen can do yet: it gives the joined machine the demonstrator's program and the
-capability to run it (`grant` and `start`). The first machine's identity also comes from the tool, since nothing on the
-screen makes a first identity.
+Every word stops the installation, has the test tool leave something in its store, and starts it again, so the window
+closes and opens each time. If you want to stop here, type `stop` on the second, then on the first.
+
+### Suspend, lift and remove
+
+Go on in the same two consoles. The ledger's total on the first machine is what to look at: it counts what that machine
+took from the other one. **Before each step, wait until the last one's lines have come.**
+
+| Type | At | What must be printed |
+|---|---|---|
+| `suspend` | the first machine | `> suspended: this machine takes nothing from the other one now` |
+| `write` | the second | `caller: record: done, the tally is 3, the post is owed`, and then `writes owed: 1`. **No new `ledger` line** on the first |
+| `lift` | the first | `> lifted, signed by the root key`. Nothing is typed at the second machine: it prints that `a suspension of this device was lifted, and it starts again under a new working key`, and then the first prints `ledger: posted 1, total 3` |
+| `write` | the second | `program 1 ended with status 0`, and on the first `ledger: posted 1, total 4` |
+| `remove` | the first | `> removed, signed by the root key, with this machine as the heir` |
+| `write` | the second | `the post is owed` and `writes owed: 1`. **No new `ledger` line** on the first |
+| `restart` | both | `> started again`, and in the minute after it still no new `ledger` line on the first |
+
+Then type `stop` on the second machine and on the first. The first prints `> the ledger says 4`.
+
+**After the lift the second machine's own tally is one lower than you may expect.** The lift accepts nothing that was
+signed while the device was suspended, which is the safe answer
+([Identity.md](Identity.md#held-for-review)). So the write that the device made meanwhile is held and no longer
+counts in the tally. The post that this write still owed to the ledger is sent all the same, under the new key, and the
+ledger counts it.
 
 ### With copied installations
 
-The older run, which also shows the cut link, and which backup and recovery below start from. It needs what follows.
+The older way, which also shows the cut link.
 
-### What you need
+#### What you need
 
 - Two machines with Windows. The first is an x64 PC. The second is x64 or ARM64, and an ARM64 one needs the ARM64
   package (step 1): under emulation the launcher runs x64 programs, but the confined services do not start (status
@@ -194,25 +223,18 @@ The older run, which also shows the cut link, and which backup and recovery belo
 - Python 3 on both. The second needs nothing else: the package carries the C runtime that the programs load. A Debug
   build and its libraries may be copied only to your own machines, to test it
   ([Microsoft's terms](https://learn.microsoft.com/cpp/windows/preparing-a-test-machine-to-run-a-debug-executable)).
-- Each machine's address on that network: `ipconfig` prints it. An `fe80::` address does not work.
 - Both clocks set automatically.
 
-### Steps
+#### Steps
 
-1. **First machine**, in the repository's folder:
-
-   ```powershell
-   python Build\PrepareInstallations.py
-   ```
-
-   It prints how many programs and libraries it packed, and `the package is ...\TwoMachines, and ...\TwoMachines.zip
-   to carry to the other machine`.
+1. **First machine**, in the repository's folder: `python Build\PrepareInstallations.py`. It prints how many programs
+   and libraries it packed, and `the package is ...\TwoMachines, and ...\TwoMachines.zip to carry to the other machine`.
 
    **If the second machine is ARM64**, add the MSVC ARM64 build tools in the Visual Studio Installer, and run these
-   two instead, in Developer PowerShell:
+   two instead, in a Developer Command Prompt:
 
-   ```powershell
-   msbuild NeuronCore.slnx "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Tools\Fixture;Tools\StandIn" /p:Configuration=Debug /p:Platform=ARM64
+   ```bat
+   msbuild NeuronCore.slnx "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Screen;SecurityKey;Tools\Fixture;Tools\StandIn;Tools\SigningRuntime" /p:Configuration=Debug /p:Platform=ARM64
    python Build\PrepareInstallations.py --arm64
    ```
 
@@ -221,103 +243,98 @@ The older run, which also shows the cut link, and which backup and recovery belo
 2. Copy `TwoMachines.zip`, or `TwoMachines-arm64.zip` for an ARM64 machine, to the second machine and unpack it in a
    folder of your own, not in a shared one. Either one holds a folder called `TwoMachines`.
 
-3. **First machine**, in a PowerShell started as administrator, in `TwoMachines`, with the two addresses filled in:
+3. In a command prompt started as administrator, in `TwoMachines`: `python RunInstallation.py center` on the **first
+   machine**, and `python RunInstallation.py edge` on the **second**. The first prints
+   `center | Launcher: the installation is running.` and its own caller records one amount:
+   `caller: record: done, the tally is 1` and `ledger: posted 1, total 1`.
 
-   ```powershell
-   python RunInstallation.py center --address 192.168.1.10 --peer 192.168.1.20
-   ```
-
-   It prints `center | Launcher: the installation is running.` and `> the center listens on ... Now start the edge.`
-   Its own caller records one amount: `caller: record: done, the tally is 1` and `ledger: posted 1, total 1`.
-
-4. **Second machine**, the same way:
-
-   ```powershell
-   python RunInstallation.py edge --address 192.168.1.20 --peer 192.168.1.10
-   ```
-
-   It prints `edge | Launcher: the installation is running.`, `> the link is cut.`, and after a few seconds the
+   The second prints `edge | Launcher: the installation is running.`, `> the link is cut.`, and after a few seconds the
    caller's lines, ending in `caller: the object is not yet synced, writes owed: 1`. Its tally is 1, its own write:
    the center's has not reached it, and the first machine prints no second line from `ledger`.
 
-5. On the second machine type `restore`, within two minutes. The first prints `ledger: posted 1, total 2`: the
+4. On the second machine type `restore`, within two minutes. The first prints `ledger: posted 1, total 2`: the
    edge's write arrived. The second prints `caller: the object is synced, writes owed: 0`,
    `caller: read: done, the tally is 2`, which is the center's write arriving, and `program 1 ended with status 0`.
 
-6. Type `stop` on the second machine, then on the first. Each prints `stopped with status 0`, and the first also
-   `the ledger was posted to 2 time(s)`.
+5. Go on with [suspend, lift and remove](#suspend-lift-and-remove), or type `stop` on the second machine, then on the
+   first. Each prints `stopped with status 0`.
 
-Every run starts from the package's installations again, so start both afresh each time.
+`first`, `join`, `center` and `edge` always begin anew, so start both machines afresh each time.
 
 ## Backup and recovery
 
-The center backs up to two storage nodes, every device is then lost, and a new, empty installation comes back from the
-nodes with one root key. Both nodes run on the second machine. **That shows that recovery works. It does not show that
-the two nodes are independent of each other**, as the design has them.
+The first machine backs up to two storage nodes, every device is then lost, and a new, empty installation comes back
+from the nodes with one root key. It unlocks the recovery key, removes the lost devices and writes on. Both nodes run on
+the second machine. **That shows that recovery works. It does not show that the two nodes are independent of each
+other**, as the design has them.
 
-**This part uses a test program.** The screen can add a storage node and begin a backup, and can't begin to come back
-yet ([ADR-107](ADR/ADR-107-how-neuroncore-asks-you.md)). So the package has a second folder of programs,
+**This part uses a test program.** The screen has pages for coming back, which have run on the simulated platform only,
+and the package's `newcomer` has no window: this part is one that CI runs too, where nobody presses anything
+([ADR-107](ADR/ADR-107-how-neuroncore-asks-you.md)). So the package has a second folder of programs,
 `Programs-stand-in`, in which the runtime is replaced by a **stand-in**. It asks what a person would ask, and where a
 root key has to sign, it signs with the fixture's software root key, which is public. The product's programs are
 unchanged, and nothing is opened in them: whoever can put a program in the runtime's place already holds the
 installation. Its lines begin with `stand-in:`.
 
-It is a separate step because the real runtime cannot be asked, and it means what you see is not the product being
+It means that what you see is not the product being
 used by a person. It is the brokers, the stores and the sessions doing the work.
 
 ### Steps
 
-Do the [demonstrator's steps](#steps) first, to the end, so that the center holds changes, and leave both of its halves
-stopped. The same two PowerShell windows, started as administrator, in `TwoMachines`.
+Do either of the runs above first, and leave both machines stopped. In the same two consoles, in `TwoMachines`. Nothing
+is copied and no address is typed: the scripts remember where the other machine was.
 
-1. **Second machine**: start the two nodes, with this machine's address first:
+1. **Second machine**: `python RunInstallation.py nodes` starts the two nodes. Twice, it prints
+   `stand-in: this node serves the device now`, and then stays. A node serves only a device that whoever runs it has
+   named. Here the tool reads the first machine's key in what the second one kept when it joined.
 
-   ```powershell
-   python RunInstallation.py nodes --address 192.168.1.20 --peer 192.168.1.10
-   ```
-
-   Twice, it prints `stand-in: this node serves the center's device now`, and then stays. A node serves only a device
-   that whoever runs it has named.
-
-2. **First machine**: the center backs up.
-
-   ```powershell
-   python RunInstallation.py backup --address 192.168.1.10 --peer 192.168.1.20
-   ```
-
-   It prints how many changes the center holds, `stand-in: the two nodes are named. Backing up` and
+2. **First machine**: `python RunInstallation.py backup`. It prints how many changes the machine holds and what its
+   ledger says, `stand-in: the two nodes are named. Backing up` and
    `stand-in: the backup is whole on the nodes, generation 1`, and stops by itself.
 
-3. **First machine**: the devices are lost, and a new installation comes back.
+3. **First machine**: `python RunInstallation.py recover`. This deletes the installation of this machine in the package,
+   with every key it had, which is the loss. The second machine's device is lost too: nothing asks it. A new
+   installation then prints, in this order:
 
-   ```powershell
-   python RunInstallation.py recover --address 192.168.1.10 --peer 192.168.1.20
-   ```
+   | Line | What it shows |
+   |---|---|
+   | `recovered. The backup is verified, and this device may write` | It came back, by one root key and what is on the paper |
+   | `content keys that do not open here, because the lost devices had them:` and a number that is not 0 | What was encrypted for the lost devices alone is still shut |
+   | `the recovery key is unlocked` and `every content key opens here now` | It opens |
+   | `a lost device is removed, and this one is its heir`, for each lost device, and `no lost device is left to remove` | The root key signed for each. A device you removed before is not among them |
+   | `all ... change(s) that were backed up are at the new device` | Nothing is missing |
+   | `newcomer \| ledger: posted 1, total ...`, one more than the backup had | The product's own runtime writes on in the ledger that the lost device decided |
 
-   This deletes the center and the edge in this package on this machine, which is the loss. It prints that the root key
-   signed, that the backup's key log was read, `The backup is verified, and this device may write. Lost devices to
-   remove: 2`, and at the end `all ... change(s) that the center held are at the new device`.
+   The last line is `> the test passed`, with what it doesn't show.
 
 4. **Second machine**: type `stop`.
 
+### What the test tool does that a person can't do yet
+
+- It makes the first machine's identity: nothing on the screen makes a first identity.
+- It gives the joined machine the demonstrator's program and the capability to run it (`grant` and `write`).
+- It asks for `suspend`, `lift` and `remove` in the console. The page *Your devices* has them too, and on this package's
+  first machine a test runtime signs there. The product has no root key to sign with before P36.
+- It begins the recovery, unlocks the recovery key and removes the lost devices. It takes the root key's part in all of
+  it. The secret that unlocks the recovery key stands in for what a security key would give.
+- It makes the new device the host of the lost one's objects.
+- It tells the nodes whom to serve. With the ordinary screens, a person introduces the two by numbers.
+
 ### What recovery does not do
 
-- **Content that was encrypted for the lost devices alone does not open again.** A device can unlock the recovery key
-  for that ([ADR-136](ADR/ADR-136-the-locked-recovery-key.md)), and the stand-in doesn't ask it to; a system test does.
-  The run above checks that the changes arrived, not that they open.
-- The new device can't go on in an object that a lost device decided until that device is removed with the new one as
-  its heir. These steps don't do that; the system tests do ([ADR-129](ADR/ADR-129-a-link-says-what-kind-of-item-it-is.md)).
 - Coming back while the identity is contested is not built.
 - It is shown with a software root key, not with a security key.
 - A permit to read the nodes lasts 72 hours.
 - After a recovery the new device backs up nowhere until whoever runs a node names its key.
-- The lost devices are not removed by these steps. The stand-in counts them.
+- A lost device that comes to light again is not told that it was removed. The others refuse it.
 
 ### What it changes on a machine
 
-- **Firewall.** One inbound rule for each gate that runs: UDP, for `Gate.exe` in the programs folder that is used, on a private network, from the
-  other machine's address and ports to this one's (4100 unless you say otherwise; the nodes are at 200 and 300 above
-  it, the recovering installation at 400 above it). Outbound is left to Windows' default, which allows
+- **Firewall.** One inbound rule for each gate that runs: UDP, for `Gate.exe` in the programs folder that is used, on a
+  private network, from the other machine's address and ports to this one's (4100 unless you say otherwise; the nodes
+  are at 200 and 300 above it, the recovering installation at 400 above it). While the two scripts look for each other,
+  one more: UDP port 4099, from the same network only. While they pair, the rule names no address of this machine, since
+  the second machine's question goes to the whole network. Outbound is left to Windows' default, which allows
   it; where a machine blocks outbound by default, the test does not work. On the edge, the cut is two rules that block
   the gate to and from the center. All are in the group `NeuronCore two-machine test` and are removed at the end.
 - **The confined programs' rights.** Those of the demonstrator above: each may read and run its own executable, the
@@ -328,6 +345,19 @@ stopped. The same two PowerShell windows, started as administrator, in `TwoMachi
 If a window was closed instead of stopped, `python RunInstallation.py clean`, as administrator, removes the rules.
 The package's folder can then be deleted. Windows keeps the confined programs' profiles, as above.
 
+### When the machines don't find each other
+
+It is the two scripts that look for each other, not the product. They call out on every network the machine is on, which a
+guest network, a company's network or a firewall of another maker may not pass on. Then name the addresses yourself, on
+both, each the mirror of the other. `ipconfig` prints them, and an `fe80::` address does not work:
+
+```bat
+python RunInstallation.py first --address 192.168.1.10 --peer 192.168.1.20
+python RunInstallation.py join --address 192.168.1.20 --peer 192.168.1.10
+```
+
+`nodes`, `backup` and `recover` take the same two if an address changed since.
+
 ### When nothing arrives
 
 The center says nothing and the edge stays at `writes owed: 1` after `restore`. Check that both addresses are right and
@@ -336,9 +366,5 @@ also does this.
 
 ### A rehearsal on one machine
 
-```powershell
-python Build\PrepareInstallations.py --rehearse
-```
-
-As administrator. It makes the package, unpacks it twice, runs every part without a keyboard and ends with
-`the rehearsal passed`.
+`python Build\PrepareInstallations.py --rehearse`, as administrator. It makes the package, unpacks it twice, runs every
+part without a keyboard and ends with `the rehearsal passed`.
