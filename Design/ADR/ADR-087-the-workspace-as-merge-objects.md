@@ -77,7 +77,8 @@ three rules. They are in `Encoding/TaskRequests.h` and are answered by `BrokerCo
 | 4 Stop hosting | nothing | withdraws the decision and every approval to host it there |
 | 5 Mark sensitive | nothing | withdraws every approval that marked the task not sensitive |
 | 6 Ask about tasks | nothing | answers what counts for them; `Encoding/TaskRequests.h` |
-| 7 Ask what rests on a root key | nothing | answers which approvals and hostings count by that key alone |
+| 7 to 9 | | about agents and the audit trail: [ADR-090](ADR-090-agents-and-what-stops-them.md), [ADR-091](ADR-091-the-audit-trail.md) |
+| 10 Ask what rests on a root key | nothing | answers which approvals and hostings count by that key alone |
 
 **A hosting decision goes by the approval that lasts longest, and of two that last as long by the one given last**
 *(the second half added by package P37, not yet reviewed by the owner)*. So a task that a second root key marks not
