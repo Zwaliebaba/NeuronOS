@@ -33,7 +33,7 @@ name, as one store asks another. A backup record (`Encoding/BackupRecords.h`, ha
   ([ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md); at first: a change, a key event, or neither). It is what one store hands
   another in a sync, kept as a record. The same line and the same signatures give the same records at every backup,
   so only the last stretch is new;
-- a list of at most 64 suspensions, each with its signer's signature. A node leaves suspensions out of its log
+- a list of at most 64 suspensions, each with its signer's signature; all of them together have at most 8 MiB. A node leaves suspensions out of its log
   ([ADR-082](ADR-082-the-storage-node-and-who-may-use-it.md)), and a stretch holds only their names;
 - a **backup manifest**: which device made it, its number in that device's line of manifests, the manifest before, the
   time, the lists of credentials and of suspensions, for every chain its end and the names of its stretches, the heads
@@ -147,11 +147,17 @@ device wrote between the store's listing and the manifest (`BackupTrouble::Chang
   alone is never passed over silently: while a device that is suspended and not removed has a head above its cut, on
   either node, the verdict is unknown, and the recovery's state names that device (`RecoveryState::suspended`). A
   stolen laptop that suspends the others below their backups does not get its own backup called verified. The
-  person lifts the suspension, removes the device, or goes on.
+  person lifts the suspension, removes the device, or goes on. After a lift while the device still reads, the heads that
+  were passed over are tried again, from the newest.
 - *Whole.* The store is asked whether it holds every change with what it leads to, every key event and every
   credential that the manifests name (`AskBackupHeld`). A chain's links alone do not say so: a store holds links
   whose items it lacks.
-- *New.* Every head on the checkpoint node is looked at. One that is a link of a chain that came back is covered.
+  A suspension that a removal ended is not asked for, though an older backup names it: a removal in force ends every
+  suspension its device signed but those it keeps, and no store holds them after that. One that this device's log has no
+  room or no certificate for stays missing.
+- *New.* Every head on the checkpoint node is looked at. One that is a link of a chain that came back is covered, if
+  that device's own backup, this one or a later one, is whole. The chain alone may have come from a stolen device's
+  backup, which says of what it likes that it was not held. Without the device's own backup the verdict is unknown.
   One beyond the chain, signed by a working key of its device: a later backup that is not here.
 
 | What was found | Verdict | The device |
@@ -191,7 +197,9 @@ new device as heir. The recovery's state lists them. A lost device that turns up
 - The person who goes on from an incomplete backup may lack suspensions that only the missing part held.
 - Until the rehearsal of the second run on two machines, no backup carried a suspension. So once a device had been
   suspended, also when that was lifted or the device was removed since, every recovery ended "incomplete". A backup from
-  before this was repaired does not read any more, because its manifest names no lists of suspensions. A new one does.
+  before this was repaired does not read any more, because its manifest names no lists of suspensions: a recovery that
+  meets one is incomplete, also for an old backup of a device that is long gone. **So a node that holds one has to be
+  emptied** and backed up to anew. No node with such a backup is known outside tests.
 - The heads of one node are read to at most 16,384, each fetched by itself, and of each device the 64 with the highest
   chain numbers are kept; the stretches of all chains to 65,536. Head names are hashes, so a list that is cut short
   lacks heads at random and on both nodes alike: it is never taken as whole (unknown). With one home device and a

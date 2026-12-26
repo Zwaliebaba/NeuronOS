@@ -148,10 +148,12 @@ template <class Record> [[nodiscard]] std::optional<Record> RecordOf(std::span<c
   return found == _asked.chains.end() ? nullptr : &*found;
 }
 
-[[nodiscard]] bool IsSuspension(const Encoding::SignedRecord& _event) noexcept
+/// The device that a suspension says signed it. Nothing for any other key event.
+[[nodiscard]] std::optional<Crypto::Hash256> SignerOf(const Encoding::SignedRecord& _event) noexcept
 {
   const auto event = Encoding::ReadKeyEvent(_event.record);
-  return event && std::holds_alternative<Encoding::SuspendDevice>(event->body);
+  const auto* suspension = event ? std::get_if<Encoding::SuspendDevice>(&event->body) : nullptr;
+  return suspension != nullptr ? std::optional(suspension->signer.device) : std::nullopt;
 }
 
 [[nodiscard]] bool IsFetched(const Sync::RecordsFetched& _fetched, const Crypto::Hash256& _event) noexcept
@@ -537,11 +539,13 @@ void Restoring::LoadCandidate(const Crypto::Hash256& _device) noexcept
   source.lists.clear();
   source.chains.clear();
   source.eventNames = m_eventNames;
-  source.suspensionRecords.clear();
+  source.suspensions.clear();
+  source.suspensionBytes = 0;
   source.lockRecords.clear();
   source.retryAtNanoseconds = 0;
   // What its device signed above a cut is passed over: a head is the signature over the manifest's own link.
   const std::uint64_t cut = CutOf(_device);
+  source.cut = cut;
   while (source.candidate < source.heads.size() && source.heads[source.candidate].entry.number > cut)
   {
     ++source.candidate;
@@ -717,6 +721,12 @@ void Restoring::LoadSuspensions(const Crypto::Hash256& _device, std::uint64_t _l
   // that another device hands over. A record that does not come is a hole, and the backup is called incomplete. The
   // manifest stays in use, as with the locks: older manifests name the same record.
   const Crypto::Hash256 name = source->manifest.suspensionLists[_list];
+  if (source->suspensionBytes > Encoding::BACKUP_SUSPENSION_BYTES_MAX)
+  {
+    m_hadMissing = true; // no device backs up so much: the rest is not read, and the backup is not called whole
+    LoadLocks(_device, _loadNumber, 0);
+    return;
+  }
   Backup().ReadItem({.kind = NodeItemKind::Record, .name = name},
                     [this, _device, _loadNumber, _list, name](Read _read, std::vector<std::uint8_t>&& _bytes)
                     {
@@ -730,8 +740,10 @@ void Restoring::LoadSuspensions(const Crypto::Hash256& _device, std::uint64_t _l
                         LoadAgainLater(*found);
                         return;
                       }
+                      found->suspensionBytes += _bytes.size();
                       const auto suspensions = _read == Read::Whole ? RecordOf<Encoding::BackedSuspensions>(_bytes) : std::nullopt;
-                      if (!suspensions || !std::ranges::all_of(suspensions->events, IsSuspension))
+                      if (!suspensions ||
+                          !std::ranges::all_of(suspensions->events, [](const auto& _event) { return SignerOf(_event).has_value(); }))
                       {
                         m_hadMissing = true;
                       }
@@ -740,7 +752,8 @@ void Restoring::LoadSuspensions(const Crypto::Hash256& _device, std::uint64_t _l
                         for (const Encoding::SignedRecord& event : suspensions->events)
                         {
                           const Crypto::Hash256 suspension = Crypto::HashOf(Crypto::HashKind::KeyEvent, event.record);
-                          if (!std::ranges::contains(m_eventNames, suspension) && found->suspensionRecords.emplace(suspension, name).second)
+                          const BackedSuspension backed{.record = name, .signer = SignerOf(event).value_or(Crypto::Hash256{})};
+                          if (!std::ranges::contains(m_eventNames, suspension) && found->suspensions.emplace(suspension, backed).second)
                           {
                             found->eventNames.push_back(suspension);
                           }
@@ -982,7 +995,7 @@ void Restoring::FetchSuspensions(const std::shared_ptr<Sync::FetchRecords>& _ask
     return;
   }
   while (_next < _asked->names.size() &&
-         (!source->suspensionRecords.contains(_asked->names[_next]) || IsFetched(*_fetched, _asked->names[_next])))
+         (!source->suspensions.contains(_asked->names[_next]) || IsFetched(*_fetched, _asked->names[_next])))
   {
     ++_next;
   }
@@ -992,7 +1005,7 @@ void Restoring::FetchSuspensions(const std::shared_ptr<Sync::FetchRecords>& _ask
     return;
   }
   // One record holds many of them: all it has of what was asked for goes with this read.
-  Backup().ReadItem({.kind = NodeItemKind::Record, .name = source->suspensionRecords.at(_asked->names[_next])},
+  Backup().ReadItem({.kind = NodeItemKind::Record, .name = source->suspensions.at(_asked->names[_next]).record},
                     [this, _asked, _device, _loadNumber, _next, _bytes, _fetched, _onCarried](Read _read, std::vector<std::uint8_t>&& _item)
                     {
                       if (_read == Read::NoAnswer)
@@ -1325,6 +1338,19 @@ void Restoring::AskHeld(const Crypto::Hash256& _device, std::uint64_t _loadNumbe
       JudgeSource(_device);
     }
   };
+  if (const Source* source = FindLoad(_device, _loadNumber))
+  {
+    // A removal ends the suspensions its device signed, but for those it keeps, and no store holds them from then on.
+    // A backup from before still names them. That is settled by the removal alone: a suspension that this device's log
+    // has no room or no certificate for is missing (ADR-083).
+    std::erase_if(_asked.records,
+                  [this, source](const Crypto::Hash256& _name)
+                  {
+                    const auto backed = source->suspensions.find(_name);
+                    return backed != source->suspensions.end() &&
+                           m_parts.identity.log.IsSuspensionEndedByRemoval(_name, backed->second.signer);
+                  });
+  }
   if (_asked.changes.empty() && _asked.records.empty())
   {
     held(true);
@@ -1363,6 +1389,16 @@ void Restoring::AskHeld(const Crypto::Hash256& _device, std::uint64_t _loadNumbe
 void Restoring::JudgeSource(const Crypto::Hash256& _device) noexcept
 {
   Source& source = m_sources.at(_device);
+  // A suspension may be lifted while this device only reads. What was passed over for it is tried again from the newest.
+  const std::uint64_t cutNow = CutOf(_device);
+  if (std::ranges::any_of(source.heads, [&source, cutNow](const Encoding::BackupHead& _head)
+                          { return _head.entry.number > source.cut && _head.entry.number <= cutNow; }))
+  {
+    source.candidate = 0;
+    source.isGone = false;
+    LoadCandidate(_device);
+    return;
+  }
   // A backup that is whole is given up all the same when a removal's cut comes below it: its device signed it after it
   // was lost, and the one from before must be read in this run too (finding 40). Removals only, so that a suspension,
   // which a device in other hands can sign, takes back no source that is whole.
@@ -1513,7 +1549,14 @@ Encoding::BackupVerdict Restoring::AgainstCheckpoint() const noexcept
     const std::optional<Crypto::Hash256> held = identity.chains.LinkAt(head.device, head.entry.number);
     if (held == std::optional(link))
     {
-      ++coveredCount;
+      // A link that came back says that the backup was made, and not what it named. A stolen device that made a backup
+      // of its own has this chain too, and says of what it likes that it was not held. So the device's own backup, this
+      // one or a later one, has to be whole.
+      const auto source = m_sources.find(head.device);
+      const bool isRead =
+        source != m_sources.end() && source->second.isComplete && source->second.manifest.place.number >= head.entry.number;
+      coveredCount += isRead ? 1 : 0;
+      isUnknown = isUnknown || !isRead;
       continue;
     }
     const bool isSigned = IsSignedBy(head.device, link, head.signatures);

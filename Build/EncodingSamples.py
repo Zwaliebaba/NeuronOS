@@ -730,7 +730,7 @@ def backup_records(certificate):
   frontier = listed([name(0x21)])
   manifest = device + generation + optional(name(0x6D)) + link_place(8, 0x61) + u64(START) + frontier \
     + listed([name(0x76)]) + listed([chain_end]) + listed([backed_object]) + listed([name(0x7B)]) \
-    + listed([name(0x7D), name(0x7C)])
+    + listed([name(0x7C), name(0x7D)])
   # A stretch that does not begin its chain: a change and a key event that the device held, and a call, which no store
   # keeps. Each says the kind that is in its link, and whether it was held.
   stretch = listed([name(0xB1) + u8(LINK_KIND_CHANGE) + u8(1), name(0xB2) + u8(LINK_KIND_KEY_EVENT) + u8(1),

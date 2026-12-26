@@ -121,6 +121,11 @@ private:
     std::size_t count = 0;
     bool isHeld = false;
   };
+  struct BackedSuspension
+  {
+    Crypto::Hash256 record{}; // the BackedSuspensions record that holds it
+    Crypto::Hash256 signer{};
+  };
   /// One lost device's backup.
   struct Source
   {
@@ -139,9 +144,11 @@ private:
     std::map<Crypto::Hash256, Crypto::Hash256> credentialRecords;
     std::vector<CredentialList> lists;
     std::vector<ChainTable> chains;
-    std::vector<Crypto::Hash256> eventNames;                      // the log's, and the suspensions this backup carries
-    std::map<Crypto::Hash256, Crypto::Hash256> suspensionRecords; // by suspension, the record that holds it
-    std::vector<std::vector<std::uint8_t>> lockRecords;           // the records of locks the manifest names, in its order
+    std::vector<Crypto::Hash256> eventNames;                 // the log's, and the suspensions this backup carries
+    std::map<Crypto::Hash256, BackedSuspension> suspensions; // those this backup carries, by their names
+    std::vector<std::vector<std::uint8_t>> lockRecords;      // the records of locks the manifest names, in its order
+    std::size_t suspensionBytes = 0;                         // of the records of suspensions that were read
+    std::uint64_t cut = 0;                                   // the cut that the candidates were last passed over by
     bool isFrontierHeld = false;
     bool isProven = false;
     bool isComplete = false;

@@ -117,7 +117,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeChainEnds(_archive, _manifest.chains);
   DescribeObjects(_archive, _manifest.objects);
   DescribeNames(_archive, _manifest.lockRecords, 0, BACKUP_LOCK_RECORDS_MAX);
-  _archive.List(_manifest.suspensionLists, 0, BACKUP_SUSPENSION_LISTS_MAX, [&_archive](auto& _list) { DescribeName(_archive, _list); });
+  DescribeNames(_archive, _manifest.suspensionLists, 0, BACKUP_SUSPENSION_LISTS_MAX);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackedSuspensions>& _suspensions) noexcept

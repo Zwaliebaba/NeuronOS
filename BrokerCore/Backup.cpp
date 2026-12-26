@@ -557,17 +557,21 @@ bool Backup::ListSuspensions() noexcept
   // A node leaves suspensions out of its log, and a chain holds their names alone. So they go as records of the
   // backup, or a machine that comes back could not know who was suspended (ADR-083).
   Encoding::BackedSuspensions suspensions;
-  const auto close = [&run, &suspensions]
+  std::size_t listBytes = 0;
+  std::size_t wholeBytes = 0;
+  const auto close = [&]
   {
     auto record = Encoding::WriteBackupRecord(suspensions);
-    if (!record || run.suspensionLists.size() == Encoding::BACKUP_SUSPENSION_LISTS_MAX)
+    if (!record)
     {
       return false;
     }
+    wholeBytes += record->size();
     run.suspensionLists.push_back(Encoding::NameOfNodeItem(NodeItemKind::Record, *record));
     run.suspensionRecords.push_back(std::move(*record));
     suspensions.events.clear();
-    return true;
+    listBytes = 0;
+    return wholeBytes <= Encoding::BACKUP_SUSPENSION_BYTES_MAX && run.suspensionLists.size() <= Encoding::BACKUP_SUSPENSION_LISTS_MAX;
   };
   for (const Encoding::SignedRecord& event : run.events)
   {
@@ -576,13 +580,22 @@ bool Backup::ListSuspensions() noexcept
     {
       continue;
     }
-    suspensions.events.push_back(event);
-    if (suspensions.events.size() == Encoding::BACKUP_LISTED_SUSPENSIONS_MAX && !close())
+    const std::size_t eventBytes = event.record.size() + event.signatures.size();
+    const bool isFull = suspensions.events.size() == Encoding::BACKUP_LISTED_SUSPENSIONS_MAX ||
+                        listBytes + eventBytes > Encoding::BACKUP_SUSPENSION_LIST_BYTES;
+    if (!suspensions.events.empty() && isFull && !close())
     {
       return false;
     }
+    suspensions.events.push_back(event);
+    listBytes += eventBytes;
   }
-  return suspensions.events.empty() || close();
+  if (!suspensions.events.empty() && !close())
+  {
+    return false;
+  }
+  std::ranges::sort(run.suspensionLists);
+  return true;
 }
 
 void Backup::ReadPart() noexcept
