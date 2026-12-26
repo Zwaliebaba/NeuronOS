@@ -721,9 +721,11 @@ struct Desk
     Press(Side::Center, "Add a device");
     Await(Side::Center, "It is good for five minutes");
     Press(Side::Newcomer, "Make it one of my devices");
-    Type(Side::Newcomer, "10.0.0.1:4100");
-    Press(Side::Newcomer, "The number it shows");
+    // The number comes first, and the address is for a device that is not on this network. The machines here have
+    // port numbers of their own, as Tests/SystemTests/Homes.h gives them, so the new machine is told the address.
     Type(Side::Newcomer, NumberAt(Side::Center, 8));
+    Press(Side::Newcomer, "Its address, if it is not on this network");
+    Type(Side::Newcomer, "10.0.0.1:4100");
     Press(Side::Newcomer, "Ask it");
     Await(Side::Newcomer, "Type this code at your device");
     Press(Side::Center, "The code, six digits");
