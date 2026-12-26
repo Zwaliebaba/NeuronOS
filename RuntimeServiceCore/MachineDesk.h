@@ -51,7 +51,8 @@ public:
   void End() noexcept;
   void StopServing(const Crypto::Hash256& _machine) noexcept;
 
-  void Join(const Encoding::AskJoin& _asked) noexcept;
+  /// AskJoin, with the device's address, or AskJoinNear, which looks for it on the local network.
+  void Join(const Encoding::PairingRequest& _asked) noexcept;
   void BringSecondNumber(std::uint32_t _number) noexcept;
   /// Stops showing it. The broker goes on until its five minutes are over, and joins nothing without the second number.
   void StopJoining() noexcept;

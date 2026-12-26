@@ -29,6 +29,9 @@ using GateCore::Verdict;
 constexpr Encoding::ConnectionId STARTER_ID = 11;
 constexpr Encoding::ConnectionId ANSWERER_ID = 22;
 
+constexpr Encoding::PlaceName PLACE{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+constexpr Encoding::PlaceName OTHER_PLACE{16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1};
+
 template <class Kind> Kind Expect(const Verdict& _verdict)
 {
   const auto* held = std::get_if<Kind>(&_verdict);
@@ -214,6 +217,134 @@ public:
     static_cast<void>(Expect<Kept>(filter.Judge(AddressOf(1), Reply(STARTER_ID, ANSWERER_ID + 1, 1, 2), 0)));
     static_cast<void>(Expect<Kept>(filter.Judge(AddressOf(1), Reply(STARTER_ID, ANSWERER_ID, 1, 3), 0)));
     static_cast<void>(Expect<PassOn>(filter.Judge(AddressOf(1), Reply(STARTER_ID, ANSWERER_ID, 1, 2), 0)));
+  }
+
+  TEST_METHOD(AQuestionForAPlaceIsAnsweredOnlyWhereTheBrokerWaits)
+  {
+    DatagramFilter filter(SecretOf(1));
+    const Bytes question = Written(Encoding::SeekDatagram{.askingId = 5, .place = PLACE});
+    Expect<Dropped>(filter.Judge(AddressOf(2), question, 0));
+    filter.LocalPlaces().Wait(PLACE, 0);
+    const Bytes answer = Expect<AnswerWith>(filter.Judge(AddressOf(2), question, 0)).datagram;
+    Assert::IsTrue(answer == Written(Encoding::HereDatagram{.askingId = 5, .place = PLACE}));
+    Assert::IsTrue(answer.size() == question.size(), L"an answer is no longer than what it answers");
+    Expect<Dropped>(filter.Judge(AddressOf(2), Written(Encoding::SeekDatagram{.askingId = 5, .place = OTHER_PLACE}), 0));
+    // Waiting at one place is not asking for it.
+    Expect<Dropped>(filter.Judge(AddressOf(2), answer, 0));
+    Assert::IsTrue(filter.HelloBytes() == 0 && filter.AwaitedBytes() == 0);
+
+    filter.LocalPlaces().Wait(OTHER_PLACE, 0);
+    Expect<Dropped>(filter.Judge(AddressOf(2), question, 0));
+    filter.LocalPlaces().Leave();
+    Expect<Dropped>(filter.Judge(AddressOf(2), Written(Encoding::SeekDatagram{.askingId = 5, .place = OTHER_PLACE}), 0));
+  }
+
+  TEST_METHOD(NoMoreQuestionsAreAnsweredInASecondThanTheBoundAndWaitingEnds)
+  {
+    DatagramFilter filter(SecretOf(1));
+    filter.LocalPlaces().Wait(PLACE, 0);
+    const Bytes question = Written(Encoding::SeekDatagram{.askingId = 5, .place = PLACE});
+    std::uint32_t answered = 0;
+    for (std::uint8_t machine = 0; machine < 100; ++machine)
+    {
+      answered += std::holds_alternative<AnswerWith>(filter.Judge(AddressOf(machine), question, SECOND_NANOSECONDS / 2)) ? 1 : 0;
+    }
+    Assert::IsTrue(answered == GateCore::PLACE_ANSWERS_A_SECOND_MAX);
+    Expect<AnswerWith>(filter.Judge(AddressOf(2), question, 2 * SECOND_NANOSECONDS));
+
+    const std::uint64_t end = Encoding::GATE_PLACE_SECONDS_MAX * SECOND_NANOSECONDS;
+    Assert::IsTrue(filter.NextDeadlineNanoseconds() == end);
+    Expect<AnswerWith>(filter.Judge(AddressOf(2), question, end - 1));
+    Expect<Dropped>(filter.Judge(AddressOf(2), question, end));
+    Assert::IsFalse(filter.LocalPlaces().IsWaiting());
+  }
+
+  TEST_METHOD(WhoeverAsksForManyPlacesIsToldOfNoneForTheRestOfThatSecond)
+  {
+    DatagramFilter filter(SecretOf(1));
+    filter.LocalPlaces().Wait(PLACE, 0);
+    const Bytes right = Written(Encoding::SeekDatagram{.askingId = 5, .place = PLACE});
+    const auto other = [](std::uint32_t _number)
+    {
+      Encoding::PlaceName place = OTHER_PLACE;
+      place[0] = static_cast<std::uint8_t>(_number);
+      place[1] = static_cast<std::uint8_t>(_number >> 8U);
+      return Written(Encoding::SeekDatagram{.askingId = 5, .place = place});
+    };
+    // The right name inside a flood of others, from as many addresses as the flood likes: in each second the first few
+    // questions are looked at, and whatever comes after them is not answered, whatever it names.
+    std::uint32_t answered = 0;
+    std::uint32_t asked = 0;
+    for (std::uint64_t second = 0; second < 10; ++second)
+    {
+      for (std::uint32_t number = 0; number < 1000; ++number)
+      {
+        const std::uint64_t now = second * SECOND_NANOSECONDS + std::uint64_t{number} * 1000;
+        const auto from = AddressOf(static_cast<std::uint8_t>(number));
+        Expect<Dropped>(filter.Judge(from, other(number), now));
+        ++asked;
+        // The right one comes late in each second, as it does for somebody who has to try them all.
+        if (number == 500)
+        {
+          answered += std::holds_alternative<AnswerWith>(filter.Judge(from, right, now)) ? 1 : 0;
+        }
+      }
+    }
+    Assert::AreEqual(std::uint32_t{0}, answered, L"the right name was answered inside a flood of others");
+    Assert::IsTrue(asked == 10'000);
+
+    // Among the first few of a second it is answered, and a few wrong names beside it change nothing.
+    std::uint64_t now = 20 * SECOND_NANOSECONDS;
+    for (std::uint32_t number = 0; number + 1 < GateCore::PLACE_OTHER_NAMES_A_SECOND_MAX; ++number)
+    {
+      Expect<Dropped>(filter.Judge(AddressOf(2), other(number), now));
+    }
+    Expect<AnswerWith>(filter.Judge(AddressOf(2), right, now));
+    Expect<Dropped>(filter.Judge(AddressOf(2), other(99), now));
+    Expect<Dropped>(filter.Judge(AddressOf(2), right, now));
+    // The next second begins anew, and somebody who asks once a second for the right name is always answered then.
+    now += SECOND_NANOSECONDS;
+    Expect<AnswerWith>(filter.Judge(AddressOf(2), right, now));
+  }
+
+  TEST_METHOD(AnAddressThatAnswersWhatIsAskedIsToldOnceAndFewOfThem)
+  {
+    DatagramFilter filter(SecretOf(1));
+    GateCore::Places& places = filter.LocalPlaces();
+    const Bytes answer = Written(Encoding::HereDatagram{.askingId = 9, .place = PLACE});
+    Expect<Dropped>(filter.Judge(AddressOf(2), answer, 0));
+
+    places.Ask(PLACE, 4000, 9, 0);
+    const GateCore::Places::Question question = places.NextQuestion(0).value_or(GateCore::Places::Question{});
+    Assert::IsTrue(question.portNumber == 4000);
+    Assert::IsTrue(question.datagram == Written(Encoding::SeekDatagram{.askingId = 9, .place = PLACE}));
+    Assert::IsFalse(places.NextQuestion(GateCore::PLACE_QUESTION_NANOSECONDS - 1).has_value());
+    Assert::IsTrue(filter.NextDeadlineNanoseconds() == GateCore::PLACE_QUESTION_NANOSECONDS);
+    Assert::IsTrue(places.NextQuestion(GateCore::PLACE_QUESTION_NANOSECONDS).has_value());
+
+    // Asking for a place is not waiting at it: this machine's own question, come back, is not answered.
+    Expect<Dropped>(filter.Judge(AddressOf(2), question.datagram, 0));
+    Expect<Dropped>(filter.Judge(AddressOf(2), Written(Encoding::HereDatagram{.askingId = 8, .place = PLACE}), 0));
+    Expect<Dropped>(filter.Judge(AddressOf(2), Written(Encoding::HereDatagram{.askingId = 9, .place = OTHER_PLACE}), 0));
+    Expect<Dropped>(filter.Judge(AddressOf(2, 0), answer, 0));
+
+    Assert::IsTrue(Expect<GateCore::PlaceFound>(filter.Judge(AddressOf(2), answer, 0)).place == PLACE);
+    Expect<Dropped>(filter.Judge(AddressOf(2), answer, 0));
+    // The same machine from another port number is another address.
+    Expect<GateCore::PlaceFound>(filter.Judge(AddressOf(2, 4001), answer, 0));
+    Expect<GateCore::PlaceFound>(filter.Judge(AddressOf(3), answer, 0));
+    Expect<GateCore::PlaceFound>(filter.Judge(AddressOf(4), answer, 0));
+    Expect<Dropped>(filter.Judge(AddressOf(5), answer, 0));
+
+    // A new asking forgets who answered the last, and takes no answer to it.
+    places.Ask(PLACE, 4000, 10, 0);
+    Expect<Dropped>(filter.Judge(AddressOf(2), answer, 0));
+    Expect<GateCore::PlaceFound>(filter.Judge(AddressOf(2), Written(Encoding::HereDatagram{.askingId = 10, .place = PLACE}), 0));
+
+    places.Ask(PLACE, 4000, 0, 0);
+    Assert::IsFalse(places.IsAsking(), L"an asking without a number asks nothing");
+    places.Ask(PLACE, 0, 11, 0);
+    Assert::IsFalse(places.IsAsking(), L"an asking without a port number asks nothing");
   }
 };
 

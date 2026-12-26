@@ -98,6 +98,8 @@ public:
   [[nodiscard]] std::expected<Platform::SocketId, Platform::PortFault> OpenUdp(const Platform::UdpAddress& _bind) noexcept override;
   [[nodiscard]] std::expected<void, Platform::PortFault> SendDatagram(Platform::SocketId _socket, const Platform::UdpAddress& _to,
                                                                       std::span<const std::uint8_t> _bytes) noexcept override;
+  [[nodiscard]] std::expected<void, Platform::PortFault> SendToLocalNetwork(Platform::SocketId _socket, std::uint16_t _portNumber,
+                                                                            std::span<const std::uint8_t> _bytes) noexcept override;
   void CloseSocket(Platform::SocketId _socket) noexcept override;
 
   [[nodiscard]] std::expected<Platform::StoreId, Platform::PortFault> OpenStore(std::string_view _name) noexcept override;

@@ -96,6 +96,18 @@ struct Joining
     homes.Launch(At::Newcomer);
     homes.RequireSaid(At::Newcomer, NO_DEVICE_YET, 60 * SECOND);
   }
+  /// Nobody is given an address, and the center and the new machine have the same port number, as two installations
+  /// have that nobody set up otherwise. The edge does not run.
+  void StartWithNoAddress(std::uint16_t _newcomersPort)
+  {
+    homes.PutScreen(At::Center);
+    homes.ClearPeer(At::Center);
+    homes.ClearPeer(At::Newcomer);
+    homes.SetPort(At::Newcomer, _newcomersPort);
+    homes.Launch(At::Center);
+    homes.Launch(At::Newcomer);
+    homes.RequireSaid(At::Newcomer, NO_DEVICE_YET, 60 * SECOND);
+  }
   /// The new machine becomes a home device, by a code and a root key's signature. Its name.
   Hash256 Join()
   {
@@ -194,11 +206,14 @@ struct Joining
     return code;
   }
   /// Everything the person types at both machines, up to the moment a root key is to sign. What the center admits.
-  [[nodiscard]] Encoding::AdmittedKeys TypeEverything()
+  /// With no address typed, the new machine has the number alone and looks for the center on its local network.
+  [[nodiscard]] Encoding::AdmittedKeys TypeEverything(bool _isAddressTyped = true)
   {
     const std::size_t shownBefore = homes.LinesOf(At::Newcomer, CODE_LINE).size();
     const std::uint32_t number = Pairing<Encoding::PairingIsOpen>(At::Center, Encoding::AskOpenPairing{}).number;
-    static_cast<void>(Pairing<Encoding::JoinBegun>(At::Newcomer, Encoding::AskJoin{.address = AddressOf(At::Center), .number = number}));
+    static_cast<void>(Pairing<Encoding::JoinBegun>(
+      At::Newcomer, _isAddressTyped ? Encoding::PairingRequest(Encoding::AskJoin{.address = AddressOf(At::Center), .number = number})
+                                    : Encoding::PairingRequest(Encoding::AskJoinNear{.number = number})));
     const std::uint32_t code = Code(shownBefore);
     // The machine shows its code before what it opened has arrived at the device, so a code typed at once may wait.
     Encoding::CodeTyped typed = Pairing<Encoding::CodeTyped>(At::Center, Encoding::AskTypeCode{code});
@@ -520,6 +535,49 @@ public:
     const Hash256 atTheCenter = joining.AddANodeThatNeverRuns(At::Center);
     joining.RequireEvent(At::Newcomer, atTheCenter, "what was signed at the center after its restart did not reach the new device");
     Assert::IsTrue(homes.KeyEventsAt(At::Center) == homes.KeyEventsAt(At::Newcomer), L"the two devices hold different logs");
+  }
+
+  TEST_METHOD(AnEmptyInstallationOnTheSameNetworkJoinsWithNoAddressTyped)
+  {
+    // Every gate is the real one here: the new machine's asks the local network for the place the number names, the
+    // center's answers, and the rest is the pairing as it was (ADR-153).
+    Joining joining;
+    joining.StartWithNoAddress(AddressOf(At::Center).portNumber);
+    Homes& homes = joining.homes;
+    const Encoding::AdmittedKeys admitted = joining.TypeEverything(false);
+    Assert::IsTrue(admitted.signingKeys == homes.MachineKeysOf(At::Newcomer), L"the center admits other keys than the machine's");
+    const Hash256 device = joining.Add(admitted);
+    joining.RequireJoined(device);
+    joining.RequireBothSync();
+  }
+
+  TEST_METHOD(AMachineOnAnotherNetworkOrAtAnotherPortNumberIsNotFoundAndJoinsByTheAddress)
+  {
+    Joining joining;
+    Homes& homes = joining.homes;
+    // The question goes to the port number the asking gate has itself, and no further than its own local network.
+    for (const bool isOnAnotherNetwork : {false, true})
+    {
+      const std::uint16_t port = isOnAnotherNetwork ? AddressOf(At::Center).portNumber : AddressOf(At::Newcomer).portNumber;
+      if (isOnAnotherNetwork)
+      {
+        homes.Stop(At::Center);
+        homes.Stop(At::Newcomer);
+        homes.SetLocalNetwork(At::Newcomer, 1);
+      }
+      joining.StartWithNoAddress(port);
+      const std::size_t shownBefore = homes.LinesOf(At::Newcomer, CODE_LINE).size();
+      const std::uint32_t number = joining.Pairing<Encoding::PairingIsOpen>(At::Center, Encoding::AskOpenPairing{}).number;
+      static_cast<void>(joining.Pairing<Encoding::JoinBegun>(At::Newcomer, Encoding::AskJoinNear{.number = number}));
+      homes.Wait(20 * SECOND);
+      Assert::IsTrue(homes.LinesOf(At::Newcomer, CODE_LINE).size() == shownBefore, L"it found a device it could not hear");
+      Assert::IsTrue(joining.Pairing<Encoding::JoinState>(At::Newcomer, Encoding::AskJoinState{}).stage == Encoding::JoinStage::Asking);
+    }
+    // The address still works, as before.
+    homes.Stop(At::Center);
+    homes.Stop(At::Newcomer);
+    joining.Start();
+    joining.RequireJoined(joining.Add(joining.TypeEverything()));
   }
 
   TEST_METHOD(TheHomeDevicesTellEachOtherTheLocksOfTheRecoveryKey)

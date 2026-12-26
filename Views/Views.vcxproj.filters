@@ -13,6 +13,7 @@
     <ClCompile Include="QuestionView.cpp" />
     <ClCompile Include="RecoveryKeyPage.cpp" />
     <ClCompile Include="RootKeyPage.cpp" />
+    <ClCompile Include="SwitchPage.cpp" />
     <ClCompile Include="ShownWorkspace.cpp" />
     <ClCompile Include="SigningText.cpp" />
     <ClCompile Include="WhatStops.cpp" />

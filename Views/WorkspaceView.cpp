@@ -406,7 +406,7 @@ void WorkspaceView::DrawSide(ListMaker& _maker, const ShownWorkspace& _workspace
   _maker.Button({.control = Control::OpenNames}, "Names", 16, footTop, m_page == Page::Names ? ButtonLook::Main : ButtonLook::Plain);
   _maker.Button({.control = Control::OpenDevices}, "Your devices", 16, footTop + BUTTON_UNITS + 8,
                 m_page == Page::Devices || m_page == Page::Description || m_page == Page::Backup || m_page == Page::AddNode ||
-                    m_page == Page::AddDevice || m_page == Page::RecoveryKey || m_page == Page::RootKey
+                    m_page == Page::AddDevice || m_page == Page::RecoveryKey || m_page == Page::RootKey || m_page == Page::Switch
                   ? ButtonLook::Main
                   : ButtonLook::Plain);
   if (isReadOnly)
@@ -478,6 +478,10 @@ void WorkspaceView::DrawMain(ListMaker& _maker, const ShownWorkspace& _workspace
     break;
   case Page::RootKey:
     content = m_rootKey ? DrawRootKey(_maker, _workspace, *m_rootKey, width) : DrawDevices(_maker, _workspace, width);
+    break;
+  case Page::Switch:
+    content = _workspace.rootKeySwitch ? DrawSwitch(_maker, _workspace, *_workspace.rootKeySwitch, m_switchEventsAt, width)
+                                       : DrawDevices(_maker, _workspace, width);
     break;
   case Page::Task:
     if (const ShownTask* task = m_task ? FindTask(_workspace, *m_task) : nullptr)
@@ -892,6 +896,12 @@ std::int32_t WorkspaceView::DrawDevices(ListMaker& _maker, const ShownWorkspace&
       row.Add({.control = Control::OpenRootKey, .first = key}, "Replace it …");
       y = row.Below() + 4;
     }
+    y += _maker.Paragraph("If a root key was stolen, or something was signed with one that you did not sign, replacing it is not enough.",
+                          MARGIN, y, _width, TEXT) +
+         8;
+    ButtonRow away(_maker, MARGIN, y, _width);
+    away.Add({.control = Control::OpenSwitch}, _workspace.rootKeySwitch ? "Go on with the switch …" : "Switch to new root keys …");
+    y = away.Below() + 4;
     if (_workspace.recoveryKey)
     {
       if (const std::size_t count = RootKeysWithoutLock(_workspace); count != 0)
@@ -1416,7 +1426,7 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
   };
   m_words.clear();
   if (ActOnLock(_target) || ActOnJoining(_target.control, _workspace) || ActOnComingBack(_target.control, _workspace) ||
-      ActOnPackage(_target) || ActOnPlacement(_target, _workspace) || ActOnRootKey(_target))
+      ActOnPackage(_target) || ActOnPlacement(_target, _workspace) || ActOnRootKey(_target) || ActOnSwitch(_target))
   {
     return;
   }
@@ -1699,6 +1709,18 @@ void WorkspaceView::Act(const Target& _target, const ShownWorkspace& _workspace)
   case Control::GoOnWithKey:
   case Control::GiveUpKey:
   case Control::UseOtherKey:
+  case Control::OpenSwitch:
+  case Control::StopSwitch:
+  case Control::SwitchKeyNotYours:
+  case Control::SwitchEventNotYours:
+  case Control::SwitchRestNotYours:
+  case Control::SwitchEventsNext:
+  case Control::SwitchEventsPrevious:
+  case Control::SwitchKeep:
+  case Control::SwitchNewKey:
+  case Control::SwitchBringBack:
+  case Control::PrepareSwitch:
+  case Control::SignSwitch:
   case Control::BringInApp:
   case Control::DropPackage:
   case Control::LookAtPackage:

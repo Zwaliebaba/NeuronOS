@@ -94,6 +94,11 @@ struct Installation
   std::optional<std::uint64_t> strayLabel; // a channel is to be handed over under this label
   bool isStrayClosed = false;
   bool isUnplugged = false; // its gate passes nothing on, either way
+  /// What the broker last told its gate about places (ADR-152), and which addresses its gate told it of since it asked.
+  std::optional<Encoding::PlaceName> waitsAt;
+  std::optional<Encoding::PlaceName> asksFor;
+  std::vector<Encoding::PeerAddress> placeAnswers;
+  std::uint32_t localNetwork = 0; // a question for a place is heard only on the network it was asked on
   /// What the security key that is plugged in says to an ask. Without one the launcher answers that there is no screen.
   std::function<Bytes(std::span<const std::uint8_t>)> securityKey;
   bool isNobodyTouching = false; // nobody touches it, and Windows's window stays
@@ -147,6 +152,8 @@ struct Surroundings
   std::vector<std::unique_ptr<Installation>> installations;
   std::optional<Stranger> stranger;
   bool isBroken = false; // something was sent that does not read
+  /// Addresses on every local network that say they wait at whatever place is asked for.
+  std::vector<Encoding::PeerAddress> alsoAtEveryPlace;
   /// The test asks nothing for now and only lets time pass (Machine::Wait). What stands around the brokers then looks
   /// for something asked a hundred times less often: at five thousand looks a second, a simulated minute in which
   /// nothing happens costs 300,000 steps. What a broker sends is an event and is taken at once all the same.
@@ -301,6 +308,7 @@ private:
     {
       Deliver(datagram);
     }
+    AnswerPlaces();
     std::uint64_t next = m_port.MonotonicNanoseconds() + (m_state.isQuiet ? QUIET_POLL_NANOSECONDS : POLL_NANOSECONDS);
     for (Ends& ends : m_ends)
     {
@@ -409,6 +417,24 @@ private:
       if (!request)
       {
         return std::unexpected(request.error());
+      }
+      if (!std::holds_alternative<Encoding::SendDatagrams>(*request))
+      {
+        if (const auto* wait = std::get_if<Encoding::WaitAtPlace>(&*request))
+        {
+          installation.waitsAt = wait->place;
+        }
+        else if (const auto* ask = std::get_if<Encoding::AskForPlace>(&*request))
+        {
+          installation.asksFor = ask->place;
+          installation.placeAnswers.clear();
+        }
+        else
+        {
+          installation.waitsAt.reset();
+          installation.asksFor.reset();
+        }
+        return Encoding::WriteBrokerToGateAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::PlacesNoted{}});
       }
       const auto& send = *std::get_if<Encoding::SendDatagrams>(&*request);
       m_state.onSent(send.address, send.datagrams.size());
@@ -630,6 +656,41 @@ private:
     for (Session::OutgoingDatagram& datagram : m_endpoint->TakeDatagrams())
     {
       m_onTheWay.push_back({.from = m_ends.size(), .to = std::size_t{datagram.address.ipv6[15]} - 1, .bytes = std::move(datagram.bytes)});
+    }
+  }
+
+  /// What the gates do about places (GateCore/Places.h): a gate that asks tells its broker once of each address on its
+  /// local network that waits at that place, of a few at most. The real gate asks again every second, so who began does
+  /// not matter here either.
+  void AnswerPlaces() noexcept
+  {
+    for (std::size_t place = 0; place < m_ends.size(); ++place)
+    {
+      Installation& asking = *m_state.installations[place];
+      if (!asking.asksFor || asking.isUnplugged)
+      {
+        continue;
+      }
+      std::vector<Encoding::PeerAddress> answering;
+      for (std::size_t other = 0; other < m_ends.size(); ++other)
+      {
+        const Installation& waiting = *m_state.installations[other];
+        if (other != place && waiting.waitsAt == asking.asksFor && !waiting.isUnplugged && waiting.localNetwork == asking.localNetwork)
+        {
+          answering.push_back(AddressOf(other));
+        }
+      }
+      answering.insert(answering.end(), m_state.alsoAtEveryPlace.begin(), m_state.alsoAtEveryPlace.end());
+      for (const Encoding::PeerAddress& address : answering)
+      {
+        if (asking.placeAnswers.size() < Encoding::GATE_PLACE_ANSWERS_MAX &&
+            std::ranges::find(asking.placeAnswers, address) == asking.placeAnswers.end())
+        {
+          asking.placeAnswers.push_back(address);
+          const Encoding::PlaceAnswered answered{.place = *asking.asksFor, .address = address};
+          static_cast<void>(CallBroker(place, GATE, *Encoding::WriteGateToBroker(answered), 0, [](const Ipc::CallEvent&) {}));
+        }
+      }
     }
   }
 

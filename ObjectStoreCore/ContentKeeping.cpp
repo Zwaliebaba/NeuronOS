@@ -73,6 +73,18 @@ void ContentKeeping::NoteShown() noexcept
   m_isDirty = true;
 }
 
+void ContentKeeping::NoteHeard() noexcept
+{
+  // Each device is asked once for each round with it that came to its end (ADR-130), as it is for any single item.
+  m_isDirty = m_isDirty || !m_contentTried.empty();
+  m_contentTried.clear();
+}
+
+void ContentKeeping::NoteFetchAnswered() noexcept
+{
+  m_isDirty = m_isDirty || m_hasMoreContent;
+}
+
 bool ContentKeeping::IsStale() const noexcept
 {
   return m_isStated && (m_isDirty || m_lookedReceipt != m_storage.Receipt() || m_lookedGrantCount != m_storage.OpenedGrantCount() ||
@@ -322,6 +334,7 @@ void ContentKeeping::Look() noexcept
     const HeldItem* held = item.first == ItemKind::Chunk ? index.FindItem(item.first, item.second) : nullptr;
     m_pinnedHeldBytes += held == nullptr ? 0 : held->itemBytes;
   }
+  LookForContent(behind, toFetch);
   m_fetching.KeepOnly(behind);
   for (std::size_t place = 0; place != std::min(toFetch.size(), KEEPING_FETCH_MAX); ++place)
   {
@@ -350,6 +363,68 @@ std::set<Crypto::Hash256> ContentKeeping::TakeChangedTasks() noexcept
 std::optional<ContentKeeping::StoredItem> ContentKeeping::NextToReadBack() const noexcept
 {
   return m_toReadBack.empty() ? std::nullopt : std::optional(*m_toReadBack.begin());
+}
+
+void ContentKeeping::LookForContent(std::set<ItemFetching::ItemKey>& _behind, std::vector<NeededItem>& _toFetch) noexcept
+{
+  const StoreIndex& index = m_storage.Index();
+  if (index.IsCacheStore())
+  {
+    return; // it keeps the chunks of no old version, and takes them when somebody reads
+  }
+  m_hasMoreContent = false;
+  Encoding::VersionNotesEntry here{.notes = {}, .chunks = {}, .identityTurn = {}};
+  for (const auto& [version, noted] : index.VersionNotes())
+  {
+    const HeldChange* change = noted.content == VersionContent::WithoutContent ? index.FindChange(version) : nullptr;
+    const HeldManifest* manifest = change == nullptr || !change->manifest ? nullptr : index.FindManifest(*change->manifest);
+    if (manifest == nullptr)
+    {
+      continue;
+    }
+    bool isWhole = true;
+    for (const Crypto::Hash256& chunk : manifest->chunks)
+    {
+      if (index.FindItem(ItemKind::Chunk, chunk) != nullptr)
+      {
+        continue;
+      }
+      isWhole = false;
+      // As many as are fetched at once, in the order of the versions' names, which is the same at every look. One that
+      // a device could not give makes way, so that the rest has its turn as these come or turn out to be nowhere.
+      const ItemFetching::ItemKey key{Sync::NeededKind::Chunk, chunk};
+      const bool isTried =
+        m_contentTried.contains(chunk) ||
+        (m_fetching.HasComeToNothing(key) && m_contentTried.size() < CONTENT_TRIED_MAX && m_contentTried.insert(chunk).second);
+      if (isTried || _behind.contains(key))
+      {
+        continue;
+      }
+      if (_toFetch.size() >= KEEPING_FETCH_MAX)
+      {
+        m_hasMoreContent = true;
+        continue;
+      }
+      if (_behind.insert(key).second)
+      {
+        _toFetch.push_back({.kind = Sync::NeededKind::Chunk, .name = chunk, .change = version, .object = change->object});
+      }
+    }
+    if (isWhole && here.notes.size() != Encoding::VERSION_NOTES_MAX)
+    {
+      here.notes.push_back({.version = version, .kind = Encoding::VersionNoteKind::ContentIsHere, .day = 0, .device = {}});
+    }
+  }
+  if (here.notes.empty())
+  {
+    return;
+  }
+  Encoding::StoreCommit commit;
+  commit.entries.emplace_back(std::move(here));
+  // Without room now, it is said at a later look. Until then the state is worked out from the chunks, as it is for good
+  // if the store refuses the note.
+  const auto committed = m_storage.Commit(commit, {}, CommitOrigin::Settled);
+  m_isDirty = m_isDirty || (!committed && committed.error().fault == StoreFault::TooMuchWaiting);
 }
 
 void ContentKeeping::NoteReadBack(const StoredItem& _item, std::span<const std::uint8_t> _bytes) noexcept

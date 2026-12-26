@@ -87,6 +87,15 @@ public:
   [[nodiscard]] std::expected<void, Platform::PortFault>
   Send(const std::shared_ptr<SimulatedSocket>& _socket, const Platform::UdpAddress& _to, std::span<const std::uint8_t> _bytes) noexcept;
 
+  /// One datagram to every other machine of the sender's local network, at that port number, each over its own link.
+  /// All machines are on one local network unless SetLocalNetwork says otherwise. Over IPv4 only, as on Windows.
+  [[nodiscard]] std::expected<void, Platform::PortFault> SendToLocalNetwork(const std::shared_ptr<SimulatedSocket>& _socket,
+                                                                            std::uint16_t _portNumber,
+                                                                            std::span<const std::uint8_t> _bytes) noexcept;
+
+  /// Which local network a machine is on. Machines on different ones still reach each other by address.
+  void SetLocalNetwork(MachineNumber _machine, std::uint32_t _network) noexcept;
+
   /// Closes a socket. Some of what it had accepted and not handed on is lost: none, or all after some datagram.
   void Close(SimulatedSocket& _socket) noexcept;
 
@@ -101,6 +110,7 @@ private:
     std::vector<Address> addresses;
     std::map<std::uint16_t, std::vector<std::shared_ptr<SimulatedSocket>>> sockets; // by port number
     std::uint16_t lastPortNumber = 0;
+    std::uint32_t localNetwork = 0;
   };
 
   struct Datagram

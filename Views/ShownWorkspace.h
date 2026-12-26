@@ -9,6 +9,7 @@
 #include "Encoding/BackupDesk.h"
 #include "Encoding/DeviceLock.h"
 #include "Encoding/KeyEvent.h"
+#include "Encoding/OwnerRequest.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerAddress.h"
 #include "Encoding/RuntimePlacementCalls.h"
@@ -270,6 +271,65 @@ struct ShownLock
   bool operator==(const ShownLock&) const = default;
 };
 
+// The switch to new root keys (ADR-078), and what it brings back (ADR-148).
+
+enum class SwitchStage : std::uint8_t
+{
+  Choosing = 1, // which root keys and events were not yours, and which keys stay
+  Prepared,     // the broker said what the switch would do
+  Taken         // it counts here
+};
+
+/// A root key that this device has heard of.
+struct ShownSwitchKey
+{
+  Crypto::Hash256 rootKey{};
+  bool counts = false;           // a root key as the log stands
+  Crypto::Hash256 namedBy{};     // the replacement that brought it in, or all zeros
+  Crypto::Hash256 broughtInBy{}; // and the root key that signed that
+  bool isHere = false;           // it can be asked to sign here
+  bool isNew = false;            // made for this switch, and nothing knows it yet
+  bool isNotYours = false;       // the person said so
+  bool isOfNotYours = false;     // nothing that was yours brought it in, so it is none of yours either
+  bool stays = false;            // one of the root keys after the switch
+
+  bool operator==(const ShownSwitchKey&) const = default;
+};
+
+/// An event that a root key signed and that the switch can leave unnamed. The kind is as in Encoding::KnownEvent.
+struct ShownSwitchEvent
+{
+  Crypto::Hash256 event{};
+  std::uint8_t kind = 0;
+  Crypto::Hash256 signer{};
+  Crypto::Hash256 subject{};
+  Crypto::Hash256 added{}; // the root key that a replacement brings in
+  bool counts = false;
+  bool isKept = false;
+  bool isNotYours = false;   // the person said so
+  bool isOfNotYours = false; // a key signed it that nothing of yours brought in
+  /// A key the person named signed it, and they have not said whose it was. The switch waits for that: the key was
+  /// theirs before it was stolen, and a forged event that is taken for theirs stays.
+  bool isToBeSaid = false;
+  bool isSaid = false; // the person said whose it was, either way
+
+  bool operator==(const ShownSwitchEvent&) const = default;
+};
+
+struct ShownSwitch
+{
+  SwitchStage stage = SwitchStage::Choosing;
+  bool isAsking = false; // the broker has not answered yet
+  bool isContested = false;
+  std::uint32_t keysLeftOut = 0;                      // root keys that the broker has heard of and had no room to tell of
+  std::vector<ShownSwitchKey> keys{};                 // in ascending order of their names, and the new ones behind them
+  std::vector<ShownSwitchEvent> events{};             // in ascending order of their names
+  std::vector<Crypto::Hash256> broughtBack{};         // devices that are to come back although something held them
+  std::optional<Encoding::SwitchPrepared> prepared{}; // from Prepared on
+
+  bool operator==(const ShownSwitch&) const = default;
+};
+
 /// An object that a node may run by an approval.
 struct StoppingRun
 {
@@ -322,6 +382,7 @@ struct ShownWorkspace
   std::optional<ShownKeyStep> keyStep;       // while something waits for a security key
   bool isNewKeyUnsure = false;               // it wasn't made, since it could be on the security key of another one
   std::optional<ShownResting> resting;       // on the key that was looked at last
+  std::optional<ShownSwitch> rootKeySwitch;  // while a person is at it here
   WhatStops waiting;                         // for another approval, because its root key counts no more
   std::vector<ShownState> identityStates;
   std::vector<ShownState> states;                      // of the workspace itself

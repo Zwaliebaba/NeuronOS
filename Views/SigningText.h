@@ -54,6 +54,12 @@ struct QuestionText
 [[nodiscard]] std::optional<QuestionText> TextOfAddingThisMachine(std::span<const std::uint8_t> _event, const Crypto::Hash256& _identity,
                                                                   const Crypto::Hash256& _rootKey) noexcept;
 
+/// The switch to new root keys, as the fallback key and a root key are to sign it (ADR-078). The keys are from the bytes
+/// that get signed. What it does to your devices is the word of this device's broker, which worked it out, and the
+/// question says so. Nothing when the bytes are no switch.
+[[nodiscard]] std::optional<QuestionText> TextOfSwitch(const Encoding::SwitchPrepared& _prepared, const Crypto::Hash256& _rootKey,
+                                                       const ShownWorkspace& _workspace) noexcept;
+
 /// An approval that a root key is to sign.
 [[nodiscard]] std::optional<QuestionText> TextOfApproval(std::span<const std::uint8_t> _approval,
                                                          const ShownWorkspace& _workspace) noexcept;

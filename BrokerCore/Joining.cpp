@@ -28,7 +28,7 @@ Joining::Joining(Platform::Port& _port, Neighbor& _gate, Neighbor& _store, std::
     clock(_port, std::nullopt),
     sessions(_port, _gate, SessionSelf{.identity = nullptr, .machine = signer.get(), .clock = &clock}, std::nullopt,
              [this](Session::RequestArrived&& _request) { OnRequest(std::move(_request)); }),
-    joiner(_port, _store, sessions, clock, *signer, lock),
+    joiner(_port, _gate, _store, sessions, clock, *signer, lock),
     node(_port, _store, sessions, clock, *signer, _machines),
     recovering(_port, _store, sessions, node, clock, *signer, lock),
     introduction(_port, sessions, node, *signer)

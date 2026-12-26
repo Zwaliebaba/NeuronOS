@@ -147,6 +147,8 @@ public:
 
   void SetLink(MachineNumber _from, MachineNumber _to, const LinkSettings& _link) noexcept;
   [[nodiscard]] LinkSettings Link(MachineNumber _from, MachineNumber _to) const noexcept;
+  /// Which local network a machine is on, for Port::SendToLocalNetwork. All are on network 0 until told otherwise.
+  void SetLocalNetwork(MachineNumber _machine, std::uint32_t _network) noexcept;
 
   /// Cuts or restores the link between two machines both ways, and leaves its other settings.
   void CutLink(MachineNumber _one, MachineNumber _other) noexcept;

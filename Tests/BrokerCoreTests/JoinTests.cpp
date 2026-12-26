@@ -120,6 +120,16 @@ struct Scene
     const Encoding::AskJoin join{.address = AddressAt(_at), .number = _number};
     static_cast<void>(machine.RunUntil([this, &join] { return Ask(joiner, join).outcome != Outcome::Busy; }));
   }
+  /// At the joining machine, with the number alone: the device is on its local network.
+  void JoinNearby(std::uint32_t _number)
+  {
+    const Encoding::AskJoinNear join{.number = _number};
+    static_cast<void>(machine.RunUntil([this, &join] { return Ask(joiner, join).outcome != Outcome::Busy; }));
+  }
+  [[nodiscard]] Encoding::JoinState JoinState()
+  {
+    return Done<Encoding::JoinState>(joiner, Encoding::AskJoinState{});
+  }
   /// Reads the code off the joining machine's console.
   [[nodiscard]] std::uint32_t Code()
   {
@@ -340,6 +350,113 @@ public:
     Assert::IsTrue(carried.outcome == Outcome::Done, L"the new device's store reached nobody");
     const std::vector<Encoding::ServeSync>& served = scene.machine.At(scene.approver).store.syncsServed;
     Assert::IsTrue(!served.empty() && served.back().device == device && served.back().message == Bytes{5, 6});
+  }
+
+  TEST_METHOD(AMachineOnTheSameNetworkJoinsWithTheNumberAlone)
+  {
+    Scene scene;
+    scene.Start();
+    const Installation& device = scene.machine.At(scene.approver);
+    const Installation& joining = scene.machine.At(scene.joiner);
+    Assert::IsFalse(device.waitsAt.has_value(), L"a device waits at a place while it shows no number");
+    const std::uint32_t number = scene.Open();
+    // The number names the place, and nothing else about the device does.
+    Assert::IsTrue(scene.machine.RunUntil([&device] { return device.waitsAt.has_value(); }), L"the device waits nowhere");
+    Assert::IsTrue(device.waitsAt == BrokerCore::PairingPlaceOf(number) && !device.asksFor);
+    Assert::IsTrue(BrokerCore::PairingPlaceOf(number) != BrokerCore::PairingPlaceOf((number + 1) % Encoding::PAIRING_NUMBER_END));
+
+    scene.JoinNearby(number);
+    const Encoding::CodeTyped typed = scene.Type(scene.Code());
+    Assert::IsTrue(typed.verdict == Encoding::CodeVerdict::Matches);
+    Assert::IsTrue(Held(typed.admitted).signingKeys == scene.own.Group());
+    Assert::IsTrue(joining.placeAnswers == std::vector<Encoding::PeerAddress>{AddressAt(scene.approver)});
+    Assert::IsFalse(joining.asksFor.has_value(), L"the machine asks on after it found its device");
+
+    Assert::IsTrue(scene.Confirm(Held(typed.admitted).confirmation));
+    const Hash256 added = scene.Add(Held(typed.admitted));
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(scene.joiner).exitStatus.has_value(); }),
+                   L"the machine did not become a device");
+    Assert::AreEqual(BrokerCore::EXIT_RENEWED, Held(joining.exitStatus));
+    const auto keys = Encoding::ReadDeviceKeys(scene.JoinerStore().brokerValues.at(Encoding::KEPT_DEVICE_KEYS));
+    Assert::IsTrue(keys && keys->identity == scene.house.identity && keys->device == added);
+
+    // The pairing is over at the device, and it waits nowhere any more.
+    static_cast<void>(scene.machine.RunUntil([] { return false; }, BrokerCore::PAIRING_NANOSECONDS + SECOND));
+    Assert::IsFalse(device.waitsAt.has_value(), L"the device waits on at the place after its pairing is over");
+  }
+
+  TEST_METHOD(WhenTwoMachinesAnswerForTheNumberTheJoiningMachineAsksNeither)
+  {
+    Scene scene({CENTER, LAPTOP}, 0, 1, true);
+    scene.Start();
+    const Stranger& stranger = Held(scene.machine.around.stranger);
+    // The machine that the test plays says it showed the number too.
+    scene.machine.around.alsoAtEveryPlace = {AddressAt(2)};
+    const std::uint32_t number = scene.Open();
+    scene.JoinNearby(number);
+    Assert::IsTrue(
+      scene.machine.RunUntil([&scene] { return scene.JoinState().stage == Encoding::JoinStage::EndedTwoAnswered; }, 20 * SECOND),
+      L"the machine did not stop when two answered");
+    Assert::IsTrue(scene.machine.HasSaid("two machines on this network"));
+    static_cast<void>(scene.machine.RunUntil([] { return false; }, 20 * SECOND));
+    Assert::IsTrue(stranger.arrived.empty(), L"the machine that the test plays was asked");
+    Assert::AreEqual(std::size_t{0}, scene.SaidCount(CODE_LINE));
+    Assert::IsFalse(scene.machine.At(scene.joiner).asksFor.has_value(), L"the machine asks on after it stopped");
+    // The device heard nothing of it and still waits, and no attempt was used.
+    Assert::IsTrue(scene.TypeOnce(0).verdict == Encoding::CodeVerdict::Waiting);
+    Assert::IsTrue(scene.JoinState().stage == Encoding::JoinStage::EndedTwoAnswered, L"it says so until it is asked again");
+
+    // With the address typed, nobody else is asked for it, and the machine joins.
+    scene.Join(scene.approver, number);
+    Assert::IsTrue(scene.JoinState().stage != Encoding::JoinStage::EndedTwoAnswered);
+    Assert::IsTrue(scene.Type(scene.Code()).verdict == Encoding::CodeVerdict::Matches);
+    scene.RequireStillNoDevice();
+  }
+
+  TEST_METHOD(OnAnotherNetworkNobodyAnswersAndTheAskingEndsAfterFiveMinutes)
+  {
+    Scene scene;
+    scene.Start();
+    scene.machine.At(scene.joiner).localNetwork = 1;
+    const std::uint32_t number = scene.Open();
+    scene.JoinNearby(number);
+    static_cast<void>(scene.machine.RunUntil([] { return false; }, 30 * SECOND));
+    Assert::IsTrue(scene.JoinState() == Encoding::JoinState{.stage = Encoding::JoinStage::Asking, .code = 0});
+    Assert::IsTrue(scene.machine.At(scene.joiner).asksFor == BrokerCore::PairingPlaceOf(number));
+    // Nothing was committed to at the device, and no attempt was used.
+    Assert::IsTrue(scene.TypeOnce(0).verdict == Encoding::CodeVerdict::Waiting);
+
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.HasSaid("five minutes have passed"); }, 6 * Machine::MINUTE));
+    Assert::IsTrue(scene.JoinState().stage == Encoding::JoinStage::Ended);
+    Assert::IsFalse(scene.machine.At(scene.joiner).asksFor.has_value(), L"the machine asks on after its five minutes");
+    scene.RequireStillNoDevice();
+  }
+
+  TEST_METHOD(AnAnswerForAPlaceThatIsNotAskedForDialsNobody)
+  {
+    // Whoever is on the network makes its gate say what it likes: an answer counts only for the asking under way.
+    Scene scene({CENTER, LAPTOP}, 0, 1, true);
+    scene.Start();
+    const Stranger& stranger = Held(scene.machine.around.stranger);
+    const std::uint32_t number = scene.Open();
+    Installation& joining = scene.machine.At(scene.joiner);
+    // The gate of a machine that asked nothing tells of a place, and so does the gate of a device.
+    joining.asksFor = BrokerCore::PairingPlaceOf(number);
+    scene.machine.At(scene.approver).asksFor = BrokerCore::PairingPlaceOf(number);
+    scene.machine.around.alsoAtEveryPlace = {AddressAt(2)};
+    static_cast<void>(scene.machine.RunUntil([] { return false; }, 10 * SECOND));
+    Assert::IsTrue(joining.placeAnswers.size() == 2 && stranger.arrived.empty());
+    Assert::IsTrue(scene.JoinState().stage == Encoding::JoinStage::NotAsked);
+    Assert::IsFalse(scene.machine.At(scene.approver).exitStatus.has_value() || joining.exitStatus.has_value());
+
+    // And one for another number than the one that was typed is not the device.
+    scene.machine.around.alsoAtEveryPlace.clear();
+    joining.asksFor.reset();
+    scene.JoinNearby((number + 1) % Encoding::PAIRING_NUMBER_END);
+    static_cast<void>(scene.machine.RunUntil([] { return false; }, 10 * SECOND));
+    Assert::IsTrue(joining.placeAnswers.empty());
+    Assert::AreEqual(std::size_t{0}, scene.SaidCount(CODE_LINE));
+    Assert::IsTrue(scene.TypeOnce(0).verdict == Encoding::CodeVerdict::Waiting);
   }
 
   TEST_METHOD(TheJoiningMachineSaysHowItsAskingStands)

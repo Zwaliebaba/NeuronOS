@@ -1395,9 +1395,93 @@ std::vector<KeyLog::KeptEvent> KeyLog::KeptEvents(std::span<const Crypto::Hash25
   kept.reserve(shelved.size());
   for (const HeldEvent& held : shelved)
   {
-    kept.push_back({.id = held.rules.id, .kind = held.rules.kind, .signer = held.rules.signer, .subject = held.rules.subject});
+    kept.push_back({.id = held.rules.id,
+                    .kind = held.rules.kind,
+                    .signer = held.rules.signer,
+                    .subject = held.rules.subject,
+                    .added = held.rules.kind == Rules::KeyEventKind::ReplaceRootKey ? held.rules.addedKey : Crypto::Hash256{}});
   }
   return kept;
+}
+
+std::vector<KeyLog::ShownRootKey> KeyLog::ShownRootKeys() const noexcept
+{
+  std::vector<HeldEvent> shelved;
+  std::vector<Crypto::Hash256> heldDevices;
+  DescribeOffered(shelved, heldDevices, {});
+  // By the key that a replacement named: the replacement with the lowest name, and who signed it.
+  std::map<Crypto::Hash256, std::pair<Crypto::Hash256, Crypto::Hash256>> broughtIn;
+  const auto note = [&broughtIn](const Rules::KeyEvent& _event)
+  {
+    if (_event.kind != Rules::KeyEventKind::ReplaceRootKey)
+    {
+      return;
+    }
+    const auto [found, isNew] = broughtIn.try_emplace(_event.addedKey, _event.id, _event.signer);
+    if (!isNew && _event.id < found->second.first)
+    {
+      found->second = {_event.id, _event.signer};
+    }
+  };
+  for (const auto& [name, held] : m_events)
+  {
+    note(held.rules);
+  }
+  for (const HeldEvent& held : shelved)
+  {
+    note(held.rules);
+  }
+  // The keys of the inception and of every switch that counts.
+  std::set<Crypto::Hash256> fromTheStart;
+  const auto noteAll = [&fromTheStart](const std::vector<Encoding::KeyGroup>& _groups)
+  {
+    for (const Encoding::KeyGroup& group : _groups)
+    {
+      if (const auto name = Encoding::NameOf(group))
+      {
+        fromTheStart.insert(*name);
+      }
+    }
+  };
+  for (const auto& [name, held] : m_events)
+  {
+    if (const auto* inception = std::get_if<Encoding::Inception>(&held.event.body))
+    {
+      noteAll(inception->rootKeys);
+    }
+    else if (const auto* change = std::get_if<Encoding::SwitchRootKeys>(&held.event.body))
+    {
+      const std::size_t index = Rules::FindEvent(m_judged, name);
+      if (index != Rules::NO_EVENT && m_judged.standings[index] == Rules::EventStanding::Counts)
+      {
+        noteAll(change->rootKeys);
+      }
+    }
+  }
+  std::vector<ShownRootKey> shown;
+  shown.reserve(m_rootKeys.size() + m_keptKeys.size());
+  const auto add = [&shown, &broughtIn, &fromTheStart](const Crypto::Hash256& _name, const Encoding::KeyGroup& _group)
+  {
+    const auto by = broughtIn.find(_name);
+    shown.push_back({.name = _name,
+                     .group = &_group,
+                     .namedBy = by == broughtIn.end() ? Crypto::Hash256{} : by->second.first,
+                     .broughtInBy = by == broughtIn.end() ? Crypto::Hash256{} : by->second.second,
+                     .isByTheFallbackKey = fromTheStart.contains(_name)});
+  };
+  for (const auto& [name, group] : m_rootKeys)
+  {
+    add(name, group);
+  }
+  for (const auto& [name, group] : m_keptKeys)
+  {
+    if (!m_rootKeys.contains(name))
+    {
+      add(name, group);
+    }
+  }
+  std::ranges::sort(shown, {}, &ShownRootKey::name);
+  return shown;
 }
 
 std::vector<Crypto::Hash256> KeyLog::HeldDevices(std::span<const Crypto::Hash256> _notYours, std::span<const Crypto::Hash256> _notYourKeys,
@@ -1795,27 +1879,64 @@ Rules::JudgedLog KeyLog::JudgedWithout(std::span<const Crypto::Hash256> _notYour
   return Rules::JudgeLog(events, m_identity);
 }
 
-bool KeyLog::IsRootKeyNamedIn(const Rules::JudgedLog& _judged, const Crypto::Hash256& _rootKey) const noexcept
+KeyLog::PastRootKeys KeyLog::RootKeysOfPast(std::span<const Crypto::Hash256> _notYours, std::span<const Crypto::Hash256> _notYourKeys,
+                                            std::span<const Crypto::Hash256> _broughtBack) const noexcept
 {
-  const auto is = [&_rootKey](const Encoding::KeyGroup& _group) { return Encoding::NameOf(_group) == _rootKey; };
-  for (std::size_t index = 0; index < _judged.events.size(); ++index)
+  std::vector<HeldEvent> shelved;
+  std::vector<Crypto::Hash256> heldDevices;
+  const Rules::JudgedLog past = PastWith(_notYours, _notYourKeys, _broughtBack, shelved, heldDevices);
+  PastRootKeys keys;
+  for (const Crypto::Hash256& key : past.rootKeys)
   {
-    const auto held = m_events.find(_judged.events[index].id);
-    if (_judged.standings[index] != Rules::EventStanding::Counts || held == m_events.end())
+    if (past.hasInception && key != Crypto::Hash256{})
+    {
+      keys.stood.push_back(key);
+    }
+  }
+  const auto name = [&keys](const Encoding::KeyGroup& _group)
+  {
+    if (const auto named = Encoding::NameOf(_group))
+    {
+      keys.named.push_back(*named);
+    }
+  };
+  for (std::size_t index = 0; index < past.events.size(); ++index)
+  {
+    if (past.standings[index] != Rules::EventStanding::Counts)
     {
       continue;
     }
-    const Encoding::KeyEventBody& body = held->second.event.body;
-    const auto* inception = std::get_if<Encoding::Inception>(&body);
-    const auto* replaced = std::get_if<Encoding::ReplaceRootKey>(&body);
-    const auto* change = std::get_if<Encoding::SwitchRootKeys>(&body);
-    if ((inception != nullptr && std::ranges::any_of(inception->rootKeys, is)) || (replaced != nullptr && is(replaced->addedKey)) ||
-        (change != nullptr && std::ranges::any_of(change->rootKeys, is)))
+    const Crypto::Hash256& id = past.events[index].id;
+    const Encoding::KeyEvent* event = nullptr;
+    if (const auto held = m_events.find(id); held != m_events.end())
     {
-      return true;
+      event = &held->second.event;
+    }
+    else if (const auto kept = std::ranges::find(shelved, id, [](const HeldEvent& _held) { return _held.rules.id; }); kept != shelved.end())
+    {
+      event = &kept->event;
+    }
+    if (event == nullptr)
+    {
+      continue;
+    }
+    if (const auto* inception = std::get_if<Encoding::Inception>(&event->body))
+    {
+      std::ranges::for_each(inception->rootKeys, name);
+    }
+    else if (const auto* replaced = std::get_if<Encoding::ReplaceRootKey>(&event->body))
+    {
+      name(replaced->addedKey);
+    }
+    else if (const auto* change = std::get_if<Encoding::SwitchRootKeys>(&event->body))
+    {
+      std::ranges::for_each(change->rootKeys, name);
     }
   }
-  return false;
+  std::ranges::sort(keys.stood);
+  std::ranges::sort(keys.named);
+  keys.named.erase(std::ranges::unique(keys.named).begin(), keys.named.end());
+  return keys;
 }
 
 const Encoding::KeyGroup* KeyLog::FindRootKey(const Crypto::Hash256& _group) const noexcept

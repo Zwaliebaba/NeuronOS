@@ -210,17 +210,24 @@ bool RuntimeCore::TakeStep(Serving& _serving, LargeContent::Step _step) noexcept
   return true;
 }
 
-void RuntimeCore::FailContent(Serving& _serving, PCode::Outcome _outcome) noexcept
+std::uint32_t RuntimeCore::NotKeptDetailOf(std::span<const std::uint8_t> _record) noexcept
+{
+  const auto answer = Encoding::ReadRuntimeToStoreAnswer(_record);
+  const auto notKept = static_cast<std::uint32_t>(Encoding::ServiceDetail::NotKept);
+  return answer && answer->outcome == PCode::Outcome::NotAvailableOffline && answer->detail == notKept ? notKept : 0;
+}
+
+void RuntimeCore::FailContent(Serving& _serving, PCode::Outcome _outcome, std::uint32_t _detail) noexcept
 {
   _serving.wantedPiece.reset();
   if (_serving.callOut)
   {
-    AnswerCallOut(_serving, _outcome, 0);
+    AnswerCallOut(_serving, _outcome, _detail);
     return;
   }
   if (_outcome == PCode::Outcome::NotAvailableOffline && !_serving.hasSentWrite)
   {
-    FinishNone(_serving, _outcome);
+    FinishNone(_serving, _outcome, _detail);
     return;
   }
   FailToSeal(_serving);
@@ -249,7 +256,7 @@ void RuntimeCore::HandleContent(Serving& _serving, What _what, std::span<const s
   {
     if (!DoneResultsOf<Encoding::ItemRead>(Encoding::ReadRuntimeToStoreAnswer(_record)))
     {
-      FailContent(_serving, PCode::Outcome::NotAvailableOffline);
+      FailContent(_serving, PCode::Outcome::NotAvailableOffline, NotKeptDetailOf(_record));
       return;
     }
     _serving.toFetch.pop_back();
@@ -293,7 +300,7 @@ void RuntimeCore::HandleContent(Serving& _serving, What _what, std::span<const s
   if (!item || Crypto::HashOf(Crypto::HashKind::Chunk, item->bytes) != named.address ||
       !_serving.content->TakePiece(named, *key, item->bytes))
   {
-    FailContent(_serving, PCode::Outcome::NotAvailableOffline);
+    FailContent(_serving, PCode::Outcome::NotAvailableOffline, item ? 0 : NotKeptDetailOf(_record));
     return;
   }
   _serving.wantedPiece.reset();

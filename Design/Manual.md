@@ -60,8 +60,8 @@ This is the one to start with: it needs no second machine, and it shows whether 
 There are two runs. **Start with the first.** It is the one that shows the product as you would use it.
 
 1. [Two machines that share only the programs](Demonstrator.md#two-machines-that-share-only-the-programs). Each PC builds
-   the software itself. The second starts empty and becomes a device of yours by an address and short numbers that you
-   type at both windows, within five minutes. A test program signs in place of the security key.
+   the software itself. The second starts empty and becomes a device of yours by short numbers that you type at both
+   windows, within five minutes. On one network it finds the first by itself. Otherwise you type its address too. A test program signs in place of the security key.
 2. [With copied installations](Demonstrator.md#with-copied-installations). You make a package on the first PC, copy it to
    the second, and start one half on each. It shows the network cut and back, and
    [backup and recovery](#backup-and-recovery) starts from it.
@@ -75,7 +75,9 @@ For both:
   each other's mirror. The addresses in the steps are examples: `ipconfig` prints yours.
 - **`--peer` is where to look first, and no more.** Each device keeps where it last saw your other devices and tells
   them where it saw the rest, so a device that has met the others once finds them again without it, and three devices
-  find each other when only one of them was given an address. Nothing finds a machine on your network by itself.
+  find each other when only one of them was given an address. A machine on your network is found by itself only
+  while you add it as a device: it then looks for the device that shows the number. That has not run on real
+  machines yet.
 - **Start the first PC first** (the center, in the second run), and the other once it says so.
 - **A long silence is normal.** Windows can take a minute or more over the firewall rules, and longer on ARM64. The
   script says afterwards how long it took.
@@ -129,7 +131,7 @@ ask:
 | | At the new machine | At your device |
 |---|---|---|
 | **A storage node** | *Serve a device*. It shows a number | *Its backup*, then *Add a storage node*. Type the new machine's address and that number |
-| **One of your devices** | *Make it one of my devices*. Type your device's address and the number it shows | *Your devices*, then *Add a device*. It shows a number |
+| **One of your devices** | *Make it one of my devices*. Type the number your device shows. Type its address as well only if the two are not on one network, or if no code comes | *Your devices*, then *Add a device*. It shows a number |
 
 - **Then each side shows a number that you type at the other**, within five minutes. If the code doesn't match, stop:
   something else answered.
@@ -173,6 +175,8 @@ profile for each confined program, and nothing removes those yet.
 - Set up an installation with keys of your own, add or remove a device, or come back after losing every device, without
   the test tools.
 - Use a security key, or the chip in your PC, for your keys.
+- Switch to new root keys after one was stolen. The page is there, under *Your devices*, and nothing takes your fallback
+  key yet ([ADR-157](ADR/ADR-157-the-page-of-the-switch.md)).
 - Bring in an app, or open one other than those the test tools put in. The programs for it are there, and the button is
   not.
 - Lock NeuronCore with a PIN. Whoever sits at a device that runs can read what is on it.

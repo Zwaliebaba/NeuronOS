@@ -8,6 +8,7 @@
 // true but that these bytes arrived. The address is a claim until the session has shown who is there.
 #pragma once
 
+#include "Encoding/Datagram.h"
 #include "Encoding/EncodingFault.h"
 #include "Encoding/PeerAddress.h"
 #include "Encoding/ServiceAnswer.h"
@@ -42,14 +43,52 @@ struct SendDatagrams
   bool operator==(const SendDatagrams&) const = default;
 };
 
-using BrokerToGate = std::variant<SendDatagrams>;
+/// Wait at this place: whoever asks for it on the local network is answered, so that it learns this machine's address
+/// and nothing else (ADR-152, "The local network"). It takes the place of an earlier one. The gate leaves a place by
+/// itself after GATE_PLACE_SECONDS_MAX, so that a broker that is gone leaves nobody waiting.
+struct WaitAtPlace
+{
+  PlaceName place{};
+
+  bool operator==(const WaitAtPlace&) const = default;
+};
+
+/// Ask every machine on the local network for this place, again and again until LeavePlaces or
+/// GATE_PLACE_SECONDS_MAX. The question goes to the port number that this gate has itself, so two machines find each
+/// other when theirs are the same, which they are unless somebody chose another. Each address that answers is told
+/// once, by PlaceAnswered. It takes the place of an earlier asking.
+struct AskForPlace
+{
+  PlaceName place{};
+
+  bool operator==(const AskForPlace&) const = default;
+};
+
+/// Neither wait nor ask any more.
+struct LeavePlaces
+{
+  bool operator==(const LeavePlaces&) const = default;
+};
+
+using BrokerToGate = std::variant<SendDatagrams, WaitAtPlace, AskForPlace, LeavePlaces>;
+
+/// How long the gate waits at a place or asks for one at most: a pairing's five minutes, and one more.
+inline constexpr std::uint32_t GATE_PLACE_SECONDS_MAX = 360;
+/// How many addresses that answered one asking are told to the broker. Two are already one too many for it.
+inline constexpr std::size_t GATE_PLACE_ANSWERS_MAX = 4;
 
 struct DatagramsSent
 {
   bool operator==(const DatagramsSent&) const = default;
 };
 
-using BrokerToGateAnswer = ServiceAnswer<std::variant<DatagramsSent>>;
+/// The gate took what was said about places. It promises nothing about who hears a question.
+struct PlacesNoted
+{
+  bool operator==(const PlacesNoted&) const = default;
+};
+
+using BrokerToGateAnswer = ServiceAnswer<std::variant<DatagramsSent, PlacesNoted>>;
 
 /// One datagram, or the pieces of one handshake message, which show without a key that they belong together, in their
 /// order. Each is as it arrived. A sealed datagram shows no such thing, so it always comes alone.
@@ -61,7 +100,17 @@ struct MessageArrived
   bool operator==(const MessageArrived&) const = default;
 };
 
-using GateToBroker = std::variant<MessageArrived>;
+/// A machine at this address says that it waits at the place the broker asks for. The address is a claim, as
+/// MessageArrived's is, and whoever is on the local network can make it: the session shows who is there.
+struct PlaceAnswered
+{
+  PlaceName place{};
+  PeerAddress address;
+
+  bool operator==(const PlaceAnswered&) const = default;
+};
+
+using GateToBroker = std::variant<MessageArrived, PlaceAnswered>;
 
 /// Says only that there is room for another, and nothing about what the broker made of it.
 struct MessageTaken

@@ -80,7 +80,10 @@ enum class HashKind : std::uint32_t
   LockedSessionCertificate = 63, // what a standing key signs for a session key
   // The salt a root security key is asked with for the secret that opens a device's lock (ADR-144). It is no hash that
   // anything signs, and the security key gives its secret for the recovery key under another name and another salt.
-  DeviceLockSecretSalt = 64
+  DeviceLockSecretSalt = 64,
+  // The name of the place at which a new machine and the device that adds it meet on one network, over the pairing's
+  // first number (ADR-153).
+  PairingPlace = 65
 };
 
 /// The hash of `_bytes` as a thing of kind `_kind`: BLAKE2b with a 32-byte result (ADR-003) over the kind's four

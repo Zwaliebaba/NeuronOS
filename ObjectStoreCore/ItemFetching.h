@@ -61,6 +61,8 @@ public:
   [[nodiscard]] bool Want(const NeededItem& _item, FetchUrgency _urgency) noexcept;
   /// Whether some of these devices has yet to say that it does not have the item, or that it can't be reached.
   [[nodiscard]] bool MayStillCome(const ItemKey& _key, std::span<const Crypto::Hash256> _devices) const noexcept;
+  /// Whether some device has said that it can't give the item, nothing of it is here and nobody is asked for it now.
+  [[nodiscard]] bool HasComeToNothing(const ItemKey& _key) const noexcept;
   /// Forgets what nobody waits for and is not among these any more.
   void KeepOnly(const std::set<ItemKey>& _behind) noexcept;
   /// How large an item is, once a device has said it.

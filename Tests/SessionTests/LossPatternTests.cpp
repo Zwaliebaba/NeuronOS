@@ -87,7 +87,7 @@ using OutcomeCounts = std::array<std::size_t, 3>;
   return datagram && std::visit(
                        []<class Kind>(const Kind& _kind)
                        {
-                         if constexpr (requires { _kind.place; })
+                         if constexpr (requires { _kind.place.index; })
                          {
                            return _kind.place.index != 0;
                          }

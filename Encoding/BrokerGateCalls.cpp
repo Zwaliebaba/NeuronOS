@@ -23,6 +23,32 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                 [&_archive](auto& _datagram) { _archive.Bytes(_datagram, 1, GATE_DATAGRAM_BYTES_MAX); });
 }
 
+template <class Archive> void DescribePlaceName(Archive& _archive, typename Archive::template Field<PlaceName>& _place) noexcept
+{
+  for (auto& octet : _place)
+  {
+    _archive.U8(octet);
+  }
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<WaitAtPlace>& _wait) noexcept
+{
+  DescribePlaceName(_archive, _wait.place);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskForPlace>& _ask) noexcept
+{
+  DescribePlaceName(_archive, _ask.place);
+}
+
+template <class Archive> void Describe(Archive&, typename Archive::template Field<LeavePlaces>&) noexcept {}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<PlaceAnswered>& _answered) noexcept
+{
+  DescribePlaceName(_archive, _answered.place);
+  Describe(_archive, _answered.address);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<MessageArrived>& _arrived) noexcept
 {
   Describe(_archive, _arrived.address);

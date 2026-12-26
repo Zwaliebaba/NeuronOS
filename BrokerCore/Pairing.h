@@ -25,6 +25,7 @@
 
 #include "Crypto/Hash256.h"
 #include "Crypto/HashKind.h"
+#include "Encoding/Datagram.h"
 #include "Encoding/Keys.h"
 #include "Platform/Port.h"
 
@@ -197,6 +198,11 @@ inline constexpr std::size_t PAIRING_LOG_BYTES_MAX = std::size_t{64} * 1024 * 10
 [[nodiscard]] std::uint32_t PairingConfirmationOf(const Crypto::Hash256& _commitment, const Crypto::Hash256& _identity,
                                                   const Crypto::Hash256& _approverKeys, const PairingNonce& _approverNonce,
                                                   const PairingNonce& _joinerNonce) noexcept;
+
+/// The name of the place at which a pairing's two machines look for each other on one network: of the number that the
+/// approving device shows, and of nothing else (ADR-153, "By numbers, with no address"). Whoever hears it on that
+/// network can undo it in a second, so it keeps nobody there out. That is the code's and the second number's work.
+[[nodiscard]] Encoding::PlaceName PairingPlaceOf(std::uint32_t _number) noexcept;
 
 /// The joining device's side. It shows a code only once it has been answered, and it opens its commitment once.
 class PairingJoiner

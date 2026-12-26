@@ -19,6 +19,10 @@ namespace Neuron::BrokerCore
 namespace
 {
 
+/// How long the gate has to take what it is told about a place, and more than its answer takes.
+constexpr std::uint64_t GATE_NANOSECONDS = 5'000'000'000;
+constexpr std::uint32_t GATE_ANSWER_BYTES_MAX = 64;
+
 using Encoding::OwnerAnswer;
 using PCode::Outcome;
 
@@ -114,6 +118,8 @@ Encoding::PairingResult PairingDesk::OpenOne() noexcept
                 .log = std::nullopt,
                 .isReadingLog = false};
   m_parts.sessions.OpenPairing(true);
+  // A new machine on this network that was typed the number finds this device by it, with no address (ADR-153).
+  TellGate(Encoding::WaitAtPlace{.place = PairingPlaceOf(number)});
   return Encoding::PairingIsOpen{.number = number};
 }
 
@@ -375,6 +381,22 @@ void PairingDesk::Close() noexcept
   {
     m_open.reset();
     m_parts.sessions.OpenPairing(false);
+    TellGate(Encoding::LeavePlaces{});
+  }
+}
+
+void PairingDesk::TellGate(const Encoding::BrokerToGate& _asked) noexcept
+{
+  if (m_parts.gate == nullptr)
+  {
+    return;
+  }
+  auto record = Encoding::WriteBrokerToGate(_asked);
+  if (record)
+  {
+    // A gate that does not take it answers nobody on the local network. The typed address still finds this device.
+    m_parts.gate->Call(std::move(*record), GATE_ANSWER_BYTES_MAX, m_parts.port.MonotonicNanoseconds() + GATE_NANOSECONDS,
+                       [](CallResult&&) {});
   }
 }
 

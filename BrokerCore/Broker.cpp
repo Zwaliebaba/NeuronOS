@@ -58,6 +58,7 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
     parts{.port = _port,
           .store = _store,
           .runtime = _runtime,
+          .gate = &_gate,
           .identity = *identity,
           .committer = committer,
           .checks = checks,
@@ -1286,6 +1287,11 @@ void Broker::TakeGateCall(const Ipc::CallArrived& _call) noexcept
   else if (arrived != nullptr && m_joining)
   {
     m_joining->sessions.Receive(*arrived);
+  }
+  else if (const auto* answered = message ? std::get_if<Encoding::PlaceAnswered>(&*message) : nullptr; answered != nullptr && m_joining)
+  {
+    // Only a machine without an identity asks for a place. A device waits at one, and is told nothing by its gate.
+    m_joining->joiner.OnPlaceAnswered(*answered);
   }
   auto answer = Encoding::WriteGateToBrokerAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::MessageTaken{}});
   if (!answer || !m_gate->Answer(_call.call, std::move(*answer)))

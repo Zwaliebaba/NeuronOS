@@ -135,6 +135,14 @@ public:
     return *call;
   }
 
+  /// Says something about places to the gate, and returns the ask's number for `sendOutcomes`.
+  Ipc::OutgoingCallId Tell(const Encoding::BrokerToGate& _said)
+  {
+    auto record = Encoding::WriteBrokerToGate(_said);
+    Assert::IsTrue(record.has_value());
+    return SendRecord(std::move(*record));
+  }
+
   /// Sends bytes on the broker's channel that are no frame of the IPC.
   void BreakBrokerChannel()
   {
@@ -216,7 +224,14 @@ private:
       {
         const auto message = Encoding::ReadGateToBroker(arrived->record);
         Assert::IsTrue(message.has_value(), L"the gate made a call that doesn't read");
-        messages.push_back(std::get<Encoding::MessageArrived>(*message));
+        if (const auto* place = std::get_if<Encoding::PlaceAnswered>(&*message))
+        {
+          placesAnswered.push_back(*place);
+        }
+        else
+        {
+          messages.push_back(std::get<Encoding::MessageArrived>(*message));
+        }
         m_unanswered.push_back(arrived->call);
       }
       else if (const auto* answer = std::get_if<Ipc::AnswerArrived>(&*event))
@@ -251,6 +266,7 @@ public:
   std::unique_ptr<Ipc::ChannelLink> broker;
   bool doesBrokerAnswer = true;
   std::vector<Encoding::MessageArrived> messages;             // what the broker was handed
+  std::vector<Encoding::PlaceAnswered> placesAnswered;        // who answered what the broker asks for
   std::map<Ipc::OutgoingCallId, PCode::Outcome> sendOutcomes; // how each ask ended
 };
 
