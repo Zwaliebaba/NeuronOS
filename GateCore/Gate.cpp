@@ -34,6 +34,16 @@ constexpr std::uint32_t MESSAGE_ANSWER_BYTES_MAX = 64;
   return {.ipv6 = _address.ipv6, .portNumber = _address.portNumber};
 }
 
+/// Sends the question for a place that is due. One at most is. A question that the platform does not take is not sent
+/// again: the next goes in a second.
+void SendQuestions(Platform::Port& _port, Platform::SocketId _socket, Places& _places) noexcept
+{
+  while (const auto question = _places.NextQuestion(_port.MonotonicNanoseconds()))
+  {
+    [[maybe_unused]] const auto sent = _port.SendToLocalNetwork(_socket, question->portNumber, question->datagram);
+  }
+}
+
 } // namespace
 
 Gate::Gate(Platform::Port& _port) noexcept
@@ -142,12 +152,16 @@ void Gate::TellPlaceAnswered(const Encoding::PeerAddress& _from, const Encoding:
   auto record = Encoding::WriteGateToBroker(Encoding::PlaceAnswered{.place = _place, .address = _from});
   if (record)
   {
-    static_cast<void>(m_broker->Calls().Call(std::move(*record), MESSAGE_ANSWER_BYTES_MAX, Ipc::NO_DEADLINE));
+    [[maybe_unused]] const auto called = m_broker->Calls().Call(std::move(*record), MESSAGE_ANSWER_BYTES_MAX, Ipc::NO_DEADLINE);
   }
 }
 
 void Gate::TakePlaces(Ipc::IncomingCallId _call, const Encoding::BrokerToGate& _asked) noexcept
 {
+  if (!m_filter)
+  {
+    return;
+  }
   Places& places = m_filter->LocalPlaces();
   const std::uint64_t now = m_port.MonotonicNanoseconds();
   PCode::Outcome outcome = PCode::Outcome::Done;
@@ -179,15 +193,6 @@ void Gate::TakePlaces(Ipc::IncomingCallId _call, const Encoding::BrokerToGate& _
   if (record && !m_broker->Calls().Answer(_call, std::move(*record)))
   {
     [[maybe_unused]] const auto refused = m_broker->Calls().Refuse(_call);
-  }
-}
-
-void Gate::SendQuestions() noexcept
-{
-  // One at most is due. A question that the platform does not take is not sent again: the next goes in a second.
-  while (auto question = m_filter->LocalPlaces().NextQuestion(m_port.MonotonicNanoseconds()))
-  {
-    static_cast<void>(m_port.SendToLocalNetwork(*m_socket, question->portNumber, question->datagram));
   }
 }
 
@@ -323,7 +328,7 @@ Platform::NextTurn Gate::FinishTurn() noexcept
       m_sender->SendWaiting(*m_filter, m_broker->Calls());
       if (m_socket)
       {
-        SendQuestions();
+        SendQuestions(m_port, *m_socket, m_filter->LocalPlaces());
       }
       next.deadlineNanoseconds = m_filter->NextDeadlineNanoseconds();
     }

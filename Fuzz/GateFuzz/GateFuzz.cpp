@@ -195,16 +195,18 @@ private:
   }
 
   /// The question that is due is the one the broker asks, and after it none is due.
-  void AskQuestion() noexcept
+  void AskQuestion()
   {
     const auto question = m_filter.LocalPlaces().NextQuestion(m_nowNanoseconds);
-    Require(question.has_value() == m_asking.has_value() || !question.has_value());
     if (question)
     {
       const auto asked = Encoding::ReadDatagram(question->datagram);
-      Require(asked.has_value() && std::holds_alternative<Encoding::SeekDatagram>(*asked));
-      const auto& seek = std::get<Encoding::SeekDatagram>(*asked);
-      Require(seek.place == m_asking->place && seek.askingId == m_asking->askingId);
+      const auto* const seek = asked ? std::get_if<Encoding::SeekDatagram>(&*asked) : nullptr;
+      if (seek == nullptr || !m_asking)
+      {
+        std::abort();
+      }
+      Require(seek->place == m_asking->place && seek->askingId == m_asking->askingId);
       Require(question->datagram.size() == Encoding::PLACE_DATAGRAM_BYTES);
     }
     Require(!m_filter.LocalPlaces().NextQuestion(m_nowNanoseconds).has_value());
@@ -305,8 +307,12 @@ private:
       Require(written.has_value());
       if (const auto* here = std::get_if<Encoding::HereDatagram>(&*written))
       {
-        const auto* seek = std::get_if<Encoding::SeekDatagram>(&*datagram);
-        Require(seek != nullptr && m_waiting && m_waiting->endsAtNanoseconds > m_nowNanoseconds);
+        const auto* const seek = datagram ? std::get_if<Encoding::SeekDatagram>(&*datagram) : nullptr;
+        if (seek == nullptr || !m_waiting)
+        {
+          std::abort();
+        }
+        Require(m_waiting->endsAtNanoseconds > m_nowNanoseconds);
         Require(seek->place == m_waiting->place && here->place == seek->place && here->askingId == seek->askingId);
       }
       else
@@ -319,7 +325,11 @@ private:
     else if (const auto* found = std::get_if<GateCore::PlaceFound>(&verdict))
     {
       const auto* here = datagram ? std::get_if<Encoding::HereDatagram>(&*datagram) : nullptr;
-      Require(here != nullptr && m_asking && m_asking->endsAtNanoseconds > m_nowNanoseconds && HeldBytes() == heldBefore);
+      if (here == nullptr || !m_asking)
+      {
+        std::abort();
+      }
+      Require(m_asking->endsAtNanoseconds > m_nowNanoseconds && HeldBytes() == heldBefore);
       Require(here->place == m_asking->place && here->askingId == m_asking->askingId && found->place == m_asking->place);
       Require(_from.portNumber != 0 && std::ranges::find(m_answered, _from) == m_answered.end());
       m_answered.push_back(_from);

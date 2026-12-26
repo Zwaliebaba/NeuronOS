@@ -62,7 +62,6 @@ private:
   void PassToBroker(const Encoding::PeerAddress& _from, PassOn _message) noexcept;
   void TellPlaceAnswered(const Encoding::PeerAddress& _from, const Encoding::PlaceName& _place) noexcept;
   void TakePlaces(Ipc::IncomingCallId _call, const Encoding::BrokerToGate& _asked) noexcept;
-  void SendQuestions() noexcept;
 
   void TakeLauncherEvents() noexcept;
   void TakeBrokerEvents() noexcept;

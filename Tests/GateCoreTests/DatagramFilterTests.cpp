@@ -268,7 +268,7 @@ public:
     {
       Encoding::PlaceName place = OTHER_PLACE;
       place[0] = static_cast<std::uint8_t>(_number);
-      place[1] = static_cast<std::uint8_t>(_number >> 8);
+      place[1] = static_cast<std::uint8_t>(_number >> 8U);
       return Written(Encoding::SeekDatagram{.askingId = 5, .place = place});
     };
     // The right name inside a flood of others, from as many addresses as the flood likes: in each second the first few
@@ -279,7 +279,7 @@ public:
     {
       for (std::uint32_t number = 0; number < 1000; ++number)
       {
-        const std::uint64_t now = second * SECOND_NANOSECONDS + number * 1000;
+        const std::uint64_t now = second * SECOND_NANOSECONDS + std::uint64_t{number} * 1000;
         const auto from = AddressOf(static_cast<std::uint8_t>(number));
         Expect<Dropped>(filter.Judge(from, other(number), now));
         ++asked;
@@ -315,15 +315,15 @@ public:
     Expect<Dropped>(filter.Judge(AddressOf(2), answer, 0));
 
     places.Ask(PLACE, 4000, 9, 0);
-    const auto question = places.NextQuestion(0);
-    Assert::IsTrue(question.has_value() && question->portNumber == 4000);
-    Assert::IsTrue(question->datagram == Written(Encoding::SeekDatagram{.askingId = 9, .place = PLACE}));
+    const GateCore::Places::Question question = places.NextQuestion(0).value_or(GateCore::Places::Question{});
+    Assert::IsTrue(question.portNumber == 4000);
+    Assert::IsTrue(question.datagram == Written(Encoding::SeekDatagram{.askingId = 9, .place = PLACE}));
     Assert::IsFalse(places.NextQuestion(GateCore::PLACE_QUESTION_NANOSECONDS - 1).has_value());
     Assert::IsTrue(filter.NextDeadlineNanoseconds() == GateCore::PLACE_QUESTION_NANOSECONDS);
     Assert::IsTrue(places.NextQuestion(GateCore::PLACE_QUESTION_NANOSECONDS).has_value());
 
     // Asking for a place is not waiting at it: this machine's own question, come back, is not answered.
-    Expect<Dropped>(filter.Judge(AddressOf(2), question->datagram, 0));
+    Expect<Dropped>(filter.Judge(AddressOf(2), question.datagram, 0));
     Expect<Dropped>(filter.Judge(AddressOf(2), Written(Encoding::HereDatagram{.askingId = 8, .place = PLACE}), 0));
     Expect<Dropped>(filter.Judge(AddressOf(2), Written(Encoding::HereDatagram{.askingId = 9, .place = OTHER_PLACE}), 0));
     Expect<Dropped>(filter.Judge(AddressOf(2, 0), answer, 0));

@@ -90,13 +90,11 @@ void Joiner::Ask(std::span<const std::uint8_t> _request, OnAnswer&& _onAnswer) n
       ? Encoding::ReadPairingRequest(request->body)
       : std::expected<Encoding::PairingRequest, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Truncated));
   std::optional<Encoding::PairingResult> result;
-  if (const auto* join = asked ? std::get_if<Encoding::AskJoin>(&*asked) : nullptr;
-      join != nullptr && !m_hasEnded && Begin(join->number, join->address))
-  {
-    result = Encoding::JoinBegun{};
-  }
-  else if (const auto* nearby = asked ? std::get_if<Encoding::AskJoinNear>(&*asked) : nullptr;
-           nearby != nullptr && !m_hasEnded && Begin(nearby->number, std::nullopt))
+  // With the device's address, or with the number alone, which looks for the device on the local network.
+  const auto* const join = asked ? std::get_if<Encoding::AskJoin>(&*asked) : nullptr;
+  const auto* const nearby = asked ? std::get_if<Encoding::AskJoinNear>(&*asked) : nullptr;
+  if (!m_hasEnded &&
+      ((join != nullptr && Begin(join->number, join->address)) || (nearby != nullptr && Begin(nearby->number, std::nullopt))))
   {
     result = Encoding::JoinBegun{};
   }
