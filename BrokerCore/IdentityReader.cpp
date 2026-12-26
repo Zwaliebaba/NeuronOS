@@ -353,8 +353,7 @@ void IdentityReader::ReadShelves() noexcept
                                  if (_read.bytes)
                                  {
                                    auto shelf = Encoding::ReadKeyEventShelf(*_read.bytes);
-                                   m_identity->log.TakeShelf(rootKey,
-                                                             shelf ? std::move(shelf->events) : std::vector<Encoding::SignedRecord>{});
+                                   m_identity->log.TakeShelf(rootKey, shelf ? std::move(*shelf) : Encoding::KeyEventShelf{});
                                  }
                                  ReadShelves();
                                });

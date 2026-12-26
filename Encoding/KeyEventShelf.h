@@ -37,9 +37,30 @@ inline constexpr std::uint16_t KEY_EVENT_SHELF_VERSION = 1;
 inline constexpr std::size_t KEY_EVENT_SHELF_EVENTS_MAX = 4096;
 inline constexpr std::size_t KEY_EVENT_SHELF_BYTES_MAX = KEPT_BYTES_MAX;
 
+/// How many root keys a mark names. Whoever makes more than these has the mark say only that there are more.
+inline constexpr std::size_t SHELF_MARK_KEYS_MAX = 4;
+inline constexpr std::size_t KEY_EVENT_SHELF_MARKS_MAX = 4096;
+
+/// That a device was removed or suspended when the log lost the event that said so, in place of that event: of a
+/// fixed size, whatever was signed and however often (ADR-148).
+struct ShelfMark
+{
+  Crypto::Hash256 device{};
+  bool wasRemoved = false;
+  bool wasSuspended = false; // one of the two at least
+  /// The root keys behind it, in ascending order: of a removal its signer, of a suspension the key that added the
+  /// device that suspended.
+  std::vector<Crypto::Hash256> keys;
+  bool hasMoreKeys = false; // and others, which found no place
+
+  bool operator==(const ShelfMark&) const = default;
+};
+
 struct KeyEventShelf
 {
-  std::vector<SignedRecord> events; // in the order in which they were kept, and at least one
+  std::vector<SignedRecord> events; // in the order in which they were kept
+  /// Of devices that this root key added, in ascending order of the devices. With `events`, at least one entry.
+  std::vector<ShelfMark> marks;
 
   bool operator==(const KeyEventShelf&) const = default;
 };

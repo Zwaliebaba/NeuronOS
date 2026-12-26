@@ -993,9 +993,82 @@ public:
     };
     Assert::IsTrue(isSuspended(), L"the laptop is not suspended to begin with: the test is wrong");
     Take(seat, forgery.record);
+    // Since the owner's choice of 2026-12-26 the suspension itself is not kept: a mark is, and the laptop stays away
+    // until the person says that it is to come back. The review's test asked that it come back suspended.
     const Encoding::SwitchPrepared prepared = seat.Switch(WishFor({forgery.name}), 0);
-    Assert::IsTrue(std::ranges::contains(prepared.devicesBack, laptop));
-    Assert::IsTrue(isSuspended(), L"the stolen laptop is a device of yours again, and not suspended");
+    Assert::IsFalse(std::ranges::contains(prepared.devicesBack, laptop), L"the stolen laptop comes back without being asked for");
+    Assert::IsTrue(prepared.devicesHeld == std::vector{laptop});
+    Assert::IsFalse(seat.Knows(laptop));
+    Assert::IsTrue(seat.Knows(seat.house.devices[EDGE].name));
+  }
+
+  TEST_METHOD(ADeviceThatWasHeldComesBackOnlyWhenThePersonNamesIt)
+  {
+    Seat seat(CENTER,
+              [](Household& _house)
+              {
+                _house.events.push_back(_house.Suspension(CENTER, LAPTOP, {}));
+                _house.Show(_house.events.back());
+              });
+    const Forgery forgery = Forge(seat, TestKey(66));
+    seat.Start();
+    const Hash256 laptop = seat.house.devices[LAPTOP].name;
+    Take(seat, forgery.record);
+    // Naming a device that is not held is a mistake in the wish.
+    Encoding::SwitchWish wish = WishFor({forgery.name});
+    wish.broughtBack = {seat.house.devices[EDGE].name};
+    Assert::AreEqual(DetailOf(ServiceDetail::NotHere),
+                     seat.Ask(Encoding::AskPrepare{.rootKey = seat.house.rootKeys[0].Name(), .wish = wish}).detail);
+    wish.broughtBack = {laptop};
+    const Encoding::SwitchPrepared prepared = seat.Switch(wish, 0);
+    Assert::IsTrue(std::ranges::contains(prepared.devicesBack, laptop) && prepared.devicesHeld.empty());
+    Assert::IsTrue(seat.Knows(laptop));
+    // The mark has said what it had to say: the store's shelf of that key names the laptop no more.
+    const auto kept = seat.Store().brokerValues.find(Encoding::KeptShelfName(seat.house.rootKeys[0].Name()));
+    const bool isMarked = kept != seat.Store().brokerValues.end() && Encoding::ReadKeyEventShelf(kept->second) &&
+                          std::ranges::contains(Encoding::ReadKeyEventShelf(kept->second)->marks, laptop, &Encoding::ShelfMark::device);
+    Assert::IsFalse(isMarked);
+  }
+
+  TEST_METHOD(AMarkOutlivesAStartAndHoldsWhoeverSignedWhatHeldTheDevice)
+  {
+    // The owner removed the laptop with the second root key. That key is stolen later, and the person names it as not
+    // theirs. The removal was theirs all the same, and nothing tells it from the thief's: the laptop stays away.
+    Hash256 removal{};
+    Seat seat(
+      CENTER,
+      [&removal](Household& _house)
+      {
+        const Encoding::SignedRecord removed = _house.RootEvent(
+          Encoding::RemoveDevice{.device = _house.devices[LAPTOP].name, .cut = {.number = 1, .hash = Filled(1)}, .heir = {}, .keeps = {}},
+          1);
+        removal = NameOfEvent(removed.record);
+        _house.events.push_back(removed);
+        _house.Show(removed);
+      });
+    const TestKey forgers(66);
+    const Forgery forgery = Forge(seat, forgers);
+    Encoding::KeyEvent next = *Encoding::ReadKeyEvent(forgery.record.record);
+    next.restsOn.push_back(forgery.name);
+    next.restsOn = Sorted(std::move(next.restsOn));
+    next.body = Encoding::ReplaceRootKey{.removedKey = seat.house.rootKeys[1].Name(), .addedKey = TestKey(67).Group()};
+    const Encoding::SignedRecord second = seat.house.RootSigned(next, forgers);
+    const Hash256 laptop = seat.house.devices[LAPTOP].name;
+    seat.Start();
+    Take(seat, forgery.record);
+    Take(seat, second);
+    static_cast<void>(seat.machine.RunUntil([] { return false; }, SECOND));
+    seat.machine.At(0).isStopAsked = true;
+    Assert::IsTrue(seat.machine.RunUntil([&seat] { return seat.machine.At(0).exitStatus.has_value(); }));
+    seat.machine.At(0).isStopAsked = false;
+    seat.machine.At(0).isRestartAsked = true;
+    Assert::IsTrue(seat.machine.RunUntil([&seat] { return !seat.machine.At(0).isRestartAsked; }));
+    static_cast<void>(seat.machine.RunUntil([] { return false; }, 5 * SECOND));
+    Encoding::SwitchWish wish = WishFor({forgery.name, NameOfEvent(second.record), removal});
+    wish.notYourKeys = Sorted({seat.house.rootKeys[1].Name()});
+    const Encoding::SwitchPrepared prepared = seat.Prepare(wish);
+    Assert::IsFalse(std::ranges::contains(prepared.devicesBack, laptop), L"a device that the owner removed comes back");
+    Assert::IsTrue(prepared.devicesHeld == std::vector{laptop});
   }
 
   TEST_METHOD(ReviewASwitchThatRestsOnAKeptEventIsTaken)
@@ -1101,8 +1174,13 @@ public:
                           " in the second's; the laptop's addition is " + (isAdditionKept ? "kept" : "gone") + ", its removal is " +
                           (isRemovalKept ? "kept" : "gone"))
                            .c_str());
-    Assert::IsFalse(isAdditionKept && !isRemovalKept, L"the removal is gone and the addition it removed is kept");
+    // Since the owner's choice of 2026-12-26 a removal is kept in its own key's room alone and may make way there.
+    // What holds the laptop is a mark in the room of its addition, which no other room's overflow reaches.
+    static_cast<void>(isRemovalKept);
     Assert::IsTrue(isAdditionKept, L"the first key's room lost an addition to the overflow of the second key's room");
+    const Encoding::SwitchPrepared prepared = seat.Prepare(WishFor({forgery.name, NameOfEvent(second.record)}));
+    Assert::IsFalse(std::ranges::contains(prepared.devicesBack, laptop), L"the removal is gone and the device it removed comes back");
+    Assert::IsTrue(std::ranges::contains(prepared.devicesHeld, laptop));
   }
 
   TEST_METHOD(AShelfThatCanNotBeReadStopsNoStartAndIsForgotten)

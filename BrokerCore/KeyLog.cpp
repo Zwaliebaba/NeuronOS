@@ -676,11 +676,11 @@ void KeyLog::Judge() noexcept
 {
   // Leaving one event out may leave another without what it stood on, so this goes round until nothing more goes. Every
   // device that does so ends with the same events (ADR-033).
-  m_unkeptDevices.clear();
   for (;;)
   {
     JudgeOnce();
     std::vector<Crypto::Hash256> left;
+    std::map<Crypto::Hash256, Rules::EventStanding> standings;
     for (std::size_t index = 0; index < m_judged.events.size(); ++index)
     {
       if (m_judged.isSpent[index] == 0)
@@ -689,6 +689,7 @@ void KeyLog::Judge() noexcept
       }
       const Crypto::Hash256& name = m_judged.events[index].id;
       left.push_back(name);
+      standings[name] = m_judged.standings[index];
       if (m_judged.standings[index] == Rules::EventStanding::NotAuthorized)
       {
         m_refused.insert(name);
@@ -707,7 +708,7 @@ void KeyLog::Judge() noexcept
       }
       m_takenSince.erase(name);
       const auto held = m_events.find(name);
-      PutOnShelf(name, held->second);
+      PutOnShelf(name, held->second, standings.at(name));
       m_events.erase(held);
     }
     m_revision += m_isTakingFromOutside ? 0u : 1u;
@@ -868,75 +869,26 @@ const Rules::JudgedLog& KeyLog::Judged() const noexcept
 
 // ── What a root key's event took away (ADR-148) ──
 
-void KeyLog::PutOnShelf(const Crypto::Hash256& _name, const HeldEvent& _held) noexcept
+void KeyLog::PutOnShelf(const Crypto::Hash256& _name, const HeldEvent& _held, Rules::EventStanding _standing) noexcept
 {
   const std::size_t sizeBytes = _held.record.record.size() + _held.record.signatures.size() + SHELF_RECORD_OVERHEAD_BYTES;
-  if (!m_hasShelf || !_held.hasCounted || _held.record.record.empty() || sizeBytes > SHELF_BYTES_MAX)
+  if (!m_hasShelf || !_held.hasCounted)
   {
     return;
   }
-  // A root key's event is kept in the room of that key. What holds a device, a suspension or a removal, is kept with
-  // the device: in the room of the key that added it, so that nothing in one room hangs on what another room has
-  // space for. There it is a guest unless that key signed it: one for each signer and device, and small. A removal
-  // that can't be a guest is kept in its own key's room like any other event.
-  Crypto::Hash256 room = _held.rules.signer;
+  // What held a device and was made void leaves a mark with the device. One that was used up, as a suspension is by
+  // the lift that ends it, leaves none: the device was no longer held by it.
   const bool isSuspension = _held.rules.kind == Rules::KeyEventKind::Suspend;
-  if (isSuspension || _held.rules.kind == Rules::KeyEventKind::Remove)
+  if ((isSuspension || _held.rules.kind == Rules::KeyEventKind::Remove) && _standing != Rules::EventStanding::Counts)
   {
-    const auto held = m_events.find(_held.rules.subject);
-    const auto kept = m_shelf.find(_held.rules.subject);
-    std::optional<Crypto::Hash256> devicesRoom;
-    if (held != m_events.end() && held->second.rules.kind == Rules::KeyEventKind::AddDevice)
-    {
-      devicesRoom = held->second.rules.signer;
-    }
-    else if (kept != m_shelf.end() && kept->second.kind == Rules::KeyEventKind::AddDevice)
-    {
-      devicesRoom = kept->second.signer;
-    }
-    const auto isTheSame = [&_held](const auto& _shelved)
-    {
-      return _shelved.second.kind == _held.rules.kind && _shelved.second.subject == _held.rules.subject &&
-             _shelved.second.author == _held.rules.signer;
-    };
-    const bool isGuest = devicesRoom && *devicesRoom != _held.rules.signer;
-    const bool canBeGuest = isGuest && sizeBytes <= SHELF_GUEST_BYTES_MAX && std::ranges::none_of(m_shelf, isTheSame);
-    if (isSuspension && !canBeGuest)
-    {
-      return;
-    }
-    if (canBeGuest)
-    {
-      room = *devicesRoom;
-    }
-    else if (isGuest)
-    {
-      // A removal that is too large to be kept with its device, or a second one of its signer. It is kept as its
-      // key's event, where it can make way alone. So the device's addition is not kept beside it: the device would
-      // come back less held than it was. That is said of this device by an event about it, and of no other.
-      const bool isHeldThere = std::ranges::any_of(m_shelf,
-                                                   [&](const auto& _shelved)
-                                                   {
-                                                     return _shelved.second.kind == Rules::KeyEventKind::Remove &&
-                                                            _shelved.second.subject == _held.rules.subject &&
-                                                            _shelved.second.signer == *devicesRoom;
-                                                   });
-      if (!isHeldThere)
-      {
-        m_unkeptDevices.insert(_held.rules.subject);
-        if (kept != m_shelf.end() && kept->second.kind == Rules::KeyEventKind::AddDevice)
-        {
-          m_changedShelves.insert(kept->second.signer);
-          m_areShelvedDevicesRead = false;
-          m_shelf.erase(kept);
-        }
-      }
-    }
+    LeaveMark(_held);
   }
-  else if (_held.rules.kind == Rules::KeyEventKind::AddDevice && m_unkeptDevices.contains(_name))
+  // A root key's event is kept in the room of that key, and nothing else is: a room is filled by its own key alone.
+  if (isSuspension || _held.record.record.empty() || sizeBytes > SHELF_BYTES_MAX)
   {
     return;
   }
+  const Crypto::Hash256& room = _held.rules.signer;
   m_shelf[_name] = ShelvedEvent{.signer = room,
                                 .author = _held.rules.signer,
                                 .kind = _held.rules.kind,
@@ -945,12 +897,13 @@ void KeyLog::PutOnShelf(const Crypto::Hash256& _name, const HeldEvent& _held) no
                                 .order = ++m_shelfOrder};
   m_areShelvedDevicesRead = false;
   m_changedShelves.insert(room);
-  // Each root key has room of its own, and when that is full the record that was kept first goes. What removes or
-  // suspends a device and is kept with it never goes alone: the addition of that device goes with it, so that no
-  // device comes back less held than it was.
+  // When the room is full the record that was kept first goes. The marks stay: they are small, and all that a room
+  // can hold of them leave room for events.
+  const std::size_t markBytes =
+    static_cast<std::size_t>(std::ranges::count(m_marks, room, [](const auto& _mark) { return _mark.second.room; })) * SHELF_MARK_BYTES;
   for (;;)
   {
-    std::size_t heldBytes = 0;
+    std::size_t heldBytes = markBytes;
     auto first = m_shelf.end();
     for (auto shelved = m_shelf.begin(); shelved != m_shelf.end(); ++shelved)
     {
@@ -968,17 +921,66 @@ void KeyLog::PutOnShelf(const Crypto::Hash256& _name, const HeldEvent& _held) no
     {
       return;
     }
-    m_areShelvedDevicesRead = false;
-    if (first->second.kind == Rules::KeyEventKind::Suspend || first->second.kind == Rules::KeyEventKind::Remove)
-    {
-      // Only in this room: another room is never reached into.
-      const auto added = m_shelf.find(first->second.subject);
-      if (added != m_shelf.end() && added != first && added->second.signer == room && added->second.kind == Rules::KeyEventKind::AddDevice)
-      {
-        m_shelf.erase(added);
-      }
-    }
     m_shelf.erase(first);
+  }
+}
+
+void KeyLog::LeaveMark(const HeldEvent& _held) noexcept
+{
+  // With the device: in the room of the key that added it, whether that addition is held or kept. Whoever signed what
+  // held the device adds one small mark to that room and no more, however large and however many their events are.
+  const auto roomOf = [this](const Crypto::Hash256& _device) -> std::optional<Crypto::Hash256>
+  {
+    if (const auto held = m_events.find(_device); held != m_events.end() && held->second.rules.kind == Rules::KeyEventKind::AddDevice)
+    {
+      return held->second.rules.signer;
+    }
+    if (const auto kept = m_shelf.find(_device); kept != m_shelf.end() && kept->second.kind == Rules::KeyEventKind::AddDevice)
+    {
+      return kept->second.signer;
+    }
+    return std::nullopt;
+  };
+  const Crypto::Hash256& device = _held.rules.subject;
+  const std::optional<Crypto::Hash256> room = roomOf(device);
+  if (!room)
+  {
+    return;
+  }
+  auto found = m_marks.find(device);
+  if (found == m_marks.end())
+  {
+    const auto count = std::ranges::count(m_marks, *room, [](const auto& _mark) { return _mark.second.room; });
+    if (static_cast<std::size_t>(count) >= Encoding::KEY_EVENT_SHELF_MARKS_MAX)
+    {
+      return; // a room that is full of marks holds every device in it (IsHeldByAMark)
+    }
+    found = m_marks.emplace(device, Mark{.room = *room, .mark = {.device = device}}).first;
+  }
+  Encoding::ShelfMark& mark = found->second.mark;
+  const Encoding::ShelfMark before = mark;
+  // The root key behind it: who signed a removal, and for a suspension who added the device that suspended.
+  const bool isSuspension = _held.rules.kind == Rules::KeyEventKind::Suspend;
+  (isSuspension ? mark.wasSuspended : mark.wasRemoved) = true;
+  const std::optional<Crypto::Hash256> key = isSuspension ? roomOf(_held.rules.signer) : std::optional(_held.rules.signer);
+  if (!key)
+  {
+    mark.hasMoreKeys = true;
+  }
+  else if (std::ranges::find(mark.keys, *key) == mark.keys.end())
+  {
+    if (mark.keys.size() < Encoding::SHELF_MARK_KEYS_MAX)
+    {
+      mark.keys.insert(std::ranges::lower_bound(mark.keys, *key), *key);
+    }
+    else
+    {
+      mark.hasMoreKeys = true;
+    }
+  }
+  if (mark != before)
+  {
+    m_changedShelves.insert(*room);
   }
 }
 
@@ -995,18 +997,40 @@ void KeyLog::DropShelvesWithoutKey() noexcept
     m_areShelvedDevicesRead = false;
     shelved = m_shelf.erase(shelved);
   }
+  std::erase_if(m_marks,
+                [this](const auto& _mark)
+                {
+                  const bool isGone = !m_rootKeys.contains(_mark.second.room);
+                  if (isGone)
+                  {
+                    m_changedShelves.insert(_mark.second.room);
+                  }
+                  return isGone;
+                });
 }
 
-void KeyLog::TakeShelf(const Crypto::Hash256& _rootKey, std::vector<Encoding::SignedRecord>&& _records) noexcept
+void KeyLog::TakeShelf(const Crypto::Hash256& _rootKey, Encoding::KeyEventShelf&& _shelf) noexcept
 {
-  if (_records.empty())
+  if (_shelf.events.empty() && _shelf.marks.empty())
   {
-    // The store keeps something under the shelf's name that holds no record: it is told to forget it.
+    // The store keeps something under the shelf's name that holds nothing: it is told to forget it.
     m_changedShelves.insert(_rootKey);
   }
   const auto rootKey = m_rootKeys.find(_rootKey);
-  std::size_t heldBytes = 0;
-  for (Encoding::SignedRecord& record : _records)
+  if (!m_hasShelf || rootKey == m_rootKeys.end())
+  {
+    m_changedShelves.insert(_rootKey);
+    return;
+  }
+  // A mark is not signed. A store that drops one lets a device come back that was held, and one that adds one has the
+  // person asked about a device: the store is this machine's own, and is trusted with the shelf's being there at all.
+  for (Encoding::ShelfMark& mark : _shelf.marks)
+  {
+    const Crypto::Hash256 device = mark.device;
+    m_marks.try_emplace(device, Mark{.room = _rootKey, .mark = std::move(mark)});
+  }
+  std::size_t heldBytes = _shelf.marks.size() * SHELF_MARK_BYTES;
+  for (Encoding::SignedRecord& record : _shelf.events)
   {
     heldBytes += record.record.size() + record.signatures.size() + SHELF_RECORD_OVERHEAD_BYTES;
     // Each record is one that this key signed, so that a room holds its key's events whoever wrote the store.
@@ -1014,34 +1038,18 @@ void KeyLog::TakeShelf(const Crypto::Hash256& _rootKey, std::vector<Encoding::Si
     const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, record.record);
     HeldEvent described;
     auto event = Encoding::ReadKeyEvent(record.record);
-    if (!event || std::holds_alternative<Encoding::Inception>(event->body))
+    if (!event || std::holds_alternative<Encoding::Inception>(event->body) || std::holds_alternative<Encoding::SuspendDevice>(event->body))
     {
       m_changedShelves.insert(_rootKey);
       break;
     }
     Describe(described, name, _rootKey, std::move(*event));
-    const bool isSuspension = described.rules.kind == Rules::KeyEventKind::Suspend;
-    if (const auto* suspension = std::get_if<Encoding::SuspendDevice>(&described.event.body))
-    {
-      described.rules.signer = suspension->signer.device;
-    }
-    // A suspension is a device's, and is checked when it is offered, as every one is. So is a small removal that
-    // another root key signed and that is kept with its device: it is taken back only under the key it names.
-    const bool isGuestRemoval = described.rules.kind == Rules::KeyEventKind::Remove && signatures && signatures->subject == name &&
-                                signatures->groups.size() == 1 && signatures->groups[0].keyGroup != _rootKey &&
-                                record.record.size() + record.signatures.size() + SHELF_RECORD_OVERHEAD_BYTES <= SHELF_GUEST_BYTES_MAX;
-    if (isGuestRemoval)
-    {
-      described.rules.signer = signatures->groups[0].keyGroup;
-    }
     const bool isSigned =
-      isSuspension || isGuestRemoval ||
-      (signatures && rootKey != m_rootKeys.end() && signatures->subject == name &&
-       std::ranges::any_of(
-         signatures->groups, [&](const Encoding::GroupSignature& _signature)
-         { return _signature.keyGroup == _rootKey && CheckGroup(rootKey->second, name, _signature) == SignatureVerdict::Holds; }));
-    if (!m_hasShelf || !isSigned || record.record.empty() || record.record.size() > Encoding::KEY_EVENT_BYTES_MAX ||
-        heldBytes > SHELF_BYTES_MAX)
+      signatures && signatures->subject == name &&
+      std::ranges::any_of(
+        signatures->groups, [&](const Encoding::GroupSignature& _signature)
+        { return _signature.keyGroup == _rootKey && CheckGroup(rootKey->second, name, _signature) == SignatureVerdict::Holds; });
+    if (!isSigned || record.record.empty() || record.record.size() > Encoding::KEY_EVENT_BYTES_MAX || heldBytes > SHELF_BYTES_MAX)
     {
       // Not what this log wrote. The store is told the shelf as it is taken here.
       m_changedShelves.insert(_rootKey);
@@ -1125,6 +1133,11 @@ void KeyLog::OfferShelf() noexcept
       }
       m_changedShelves.insert(shelved->second.signer);
       m_areShelvedDevicesRead = false;
+      // A device that is back was decided about: its mark has said what it had to say.
+      if (shelved->second.kind == Rules::KeyEventKind::AddDevice)
+      {
+        m_marks.erase(name);
+      }
       m_shelf.erase(shelved);
     }
     // Left out again. It stays on the shelf: no event that is held can say that it is gone for good, since a switch
@@ -1188,18 +1201,77 @@ const std::map<Crypto::Hash256, Encoding::AddDevice>& KeyLog::ShelvedDevices() c
   return m_shelvedDevices;
 }
 
-bool KeyLog::IsShelfShown() const noexcept
+std::set<Crypto::Hash256> KeyLog::KeysNotYours(std::span<const Crypto::Hash256> _named, std::span<const HeldEvent> _shelved) const noexcept
 {
-  return m_events.size() + m_shelf.size() <= SHELF_SHOWN_EVENTS_MAX;
+  std::set<Crypto::Hash256> keys(_named.begin(), _named.end());
+  const auto follow = [&keys](const Rules::KeyEvent& _event)
+  { return _event.kind == Rules::KeyEventKind::ReplaceRootKey && keys.contains(_event.signer) && keys.insert(_event.addedKey).second; };
+  for (bool hasGrown = !keys.empty(); hasGrown;)
+  {
+    hasGrown = false;
+    for (const auto& [name, held] : m_events)
+    {
+      hasGrown = follow(held.rules) || hasGrown;
+    }
+    for (const HeldEvent& held : _shelved)
+    {
+      hasGrown = follow(held.rules) || hasGrown;
+    }
+  }
+  return keys;
 }
 
-std::vector<KeyLog::KeptEvent> KeyLog::KeptEvents() const noexcept
+bool KeyLog::IsHeldByAMark(const Crypto::Hash256& _device, const Crypto::Hash256& _room) const noexcept
+{
+  // Whoever signed what held it: a key that was stolen is also the key with which the owner removed a device before
+  // the theft, and nothing tells the two apart. So a mark holds, and only the person lifts it, device by device.
+  if (m_marks.contains(_device))
+  {
+    return true;
+  }
+  // A room that can take no more marks may lack this device's.
+  const auto count = std::ranges::count(m_marks, _room, [](const auto& _mark) { return _mark.second.room; });
+  return static_cast<std::size_t>(count) >= Encoding::KEY_EVENT_SHELF_MARKS_MAX;
+}
+
+void KeyLog::DescribeOffered(std::vector<HeldEvent>& _outHeld, std::vector<Crypto::Hash256>& _outHeldDevices,
+                             std::span<const Crypto::Hash256> _notYourKeys) const noexcept
+{
+  _outHeldDevices.clear();
+  std::vector<HeldEvent> all;
+  DescribeShelf(all);
+  const std::set<Crypto::Hash256> notYourKeys = KeysNotYours(_notYourKeys, all);
+  // HeldEvent's rules point into itself, so the chosen ones are described anew and not moved.
+  _outHeld.clear();
+  _outHeld.reserve(all.size());
+  for (const HeldEvent& held : all)
+  {
+    if (!notYourKeys.contains(held.rules.signer))
+    {
+      Describe(_outHeld.emplace_back(), held.rules.id, held.rules.signer, Encoding::KeyEvent{held.event});
+    }
+  }
+  // All or none: what can't be listed for the person to point at is not offered.
+  if (m_events.size() + _outHeld.size() > SHELF_SHOWN_EVENTS_MAX)
+  {
+    _outHeld.clear();
+    return;
+  }
+  for (const HeldEvent& held : _outHeld)
+  {
+    if (held.rules.kind == Rules::KeyEventKind::AddDevice && IsHeldByAMark(held.rules.id, held.rules.signer))
+    {
+      _outHeldDevices.push_back(held.rules.id);
+    }
+  }
+  std::ranges::sort(_outHeldDevices);
+}
+
+std::vector<KeyLog::KeptEvent> KeyLog::KeptEvents(std::span<const Crypto::Hash256> _notYourKeys) const noexcept
 {
   std::vector<HeldEvent> shelved;
-  if (IsShelfShown())
-  {
-    DescribeShelf(shelved);
-  }
+  std::vector<Crypto::Hash256> heldDevices;
+  DescribeOffered(shelved, heldDevices, _notYourKeys);
   std::vector<KeptEvent> kept;
   kept.reserve(shelved.size());
   for (const HeldEvent& held : shelved)
@@ -1207,6 +1279,14 @@ std::vector<KeyLog::KeptEvent> KeyLog::KeptEvents() const noexcept
     kept.push_back({.id = held.rules.id, .kind = held.rules.kind, .signer = held.rules.signer, .subject = held.rules.subject});
   }
   return kept;
+}
+
+std::vector<Crypto::Hash256> KeyLog::HeldDevices(std::span<const Crypto::Hash256> _notYourKeys) const noexcept
+{
+  std::vector<HeldEvent> shelved;
+  std::vector<Crypto::Hash256> heldDevices;
+  DescribeOffered(shelved, heldDevices, _notYourKeys);
+  return heldDevices;
 }
 
 void KeyLog::KeepShelf() noexcept
@@ -1248,6 +1328,13 @@ std::vector<KeyLog::Shelf> KeyLog::TakeChangedShelves() noexcept
     for (const ShelvedEvent* shelved : kept)
     {
       shelf.records.push_back(shelved->record);
+    }
+    for (const auto& [device, mark] : m_marks)
+    {
+      if (mark.room == rootKey)
+      {
+        shelf.marks.push_back(mark.mark);
+      }
     }
     shelves.push_back(std::move(shelf));
   }
@@ -1370,8 +1457,9 @@ Encoding::LogPosition KeyLog::PositionOf(const Crypto::Hash256& _device) const n
   return position;
 }
 
-Encoding::KeyEvent KeyLog::WithLists(Encoding::KeyEvent _event, const Crypto::Hash256& _rootKey,
-                                     std::span<const Crypto::Hash256> _notYours) const noexcept
+Encoding::KeyEvent KeyLog::WithLists(Encoding::KeyEvent _event, const Crypto::Hash256& _rootKey, std::span<const Crypto::Hash256> _notYours,
+                                     std::span<const Crypto::Hash256> _notYourKeys,
+                                     std::span<const Crypto::Hash256> _broughtBack) const noexcept
 {
   Rules::KeyEvent described;
   described.signer = _rootKey;
@@ -1380,7 +1468,8 @@ Encoding::KeyEvent KeyLog::WithLists(Encoding::KeyEvent _event, const Crypto::Ha
   // not named either.
   Rules::JudgedLog past;
   std::vector<HeldEvent> shelved;
-  if (!_notYours.empty())
+  const bool isOfAPast = !_notYours.empty() || !_notYourKeys.empty() || !_broughtBack.empty();
+  if (isOfAPast)
   {
     std::vector<Rules::KeyEvent> events;
     events.reserve(m_events.size() + m_shelf.size());
@@ -1395,13 +1484,18 @@ Encoding::KeyEvent KeyLog::WithLists(Encoding::KeyEvent _event, const Crypto::Ha
     // then the switch names them and they are back. One that the rules leave out there, or that waits for something
     // that is not in that past, is not named.
     // What the person said is not theirs is no part of that past, kept or held, and so nothing that rests on it is.
-    if (IsShelfShown())
+    // Nor is what a key signed that was not theirs, nor a device that was held when the log lost the hold, unless
+    // they say that it is to come back.
+    std::vector<Crypto::Hash256> heldDevices;
+    DescribeOffered(shelved, heldDevices, _notYourKeys);
+    const auto isLeftOut = [&](const Crypto::Hash256& _name)
     {
-      DescribeShelf(shelved);
-    }
+      return std::ranges::find(_notYours, _name) != _notYours.end() ||
+             (std::ranges::binary_search(heldDevices, _name) && std::ranges::find(_broughtBack, _name) == _broughtBack.end());
+    };
     for (const HeldEvent& held : shelved)
     {
-      if (std::ranges::find(_notYours, held.rules.id) == _notYours.end())
+      if (!isLeftOut(held.rules.id))
       {
         events.push_back(held.rules);
       }
@@ -1423,7 +1517,7 @@ Encoding::KeyEvent KeyLog::WithLists(Encoding::KeyEvent _event, const Crypto::Ha
       }
     }
   }
-  Rules::KeyEventLists lists = Rules::ListsFor(_notYours.empty() ? m_judged : past, described);
+  Rules::KeyEventLists lists = Rules::ListsFor(isOfAPast ? past : m_judged, described);
   // A switch names so many events and no more. Where that is too few, nothing comes from the shelf: a part of it
   // could be an addition without the removal or the suspension that held its device.
   if (lists.hadSeen.size() > Rules::HAD_SEEN_CEILING)

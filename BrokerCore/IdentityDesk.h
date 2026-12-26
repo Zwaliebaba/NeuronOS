@@ -62,7 +62,7 @@ private:
   void SubmitSwitch(Encoding::AskSubmitSwitch&& _asked, OnAnswer&& _onAnswer) noexcept;
   /// Takes an event that was read already into the log, and has the store keep it.
   void Take(Encoding::SignedRecord&& _event, OnAnswer&& _onAnswer) noexcept;
-  void ListEvents(const OnAnswer& _onAnswer) const noexcept;
+  void ListEvents(std::span<const Crypto::Hash256> _notYourKeys, const OnAnswer& _onAnswer) const noexcept;
   void Suspend(const Encoding::AskSuspend& _asked, OnAnswer&& _onAnswer) noexcept;
   void ListDevices(const OnAnswer& _onAnswer) const noexcept;
 

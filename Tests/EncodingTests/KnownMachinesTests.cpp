@@ -77,8 +77,24 @@ public:
 
   TEST_METHOD(WhatIsKeptOfVoidedKeyEventsReadsAsTheSecondWriterWroteIt)
   {
-    Encoding::KeyEventShelf shelf{.events = {{.record = {1, 2, 3}, .signatures = {4, 5}}, {.record = {6}, .signatures = {7}}}};
+    Encoding::KeyEventShelf shelf{
+      .events = {{.record = {1, 2, 3}, .signatures = {4, 5}}, {.record = {6}, .signatures = {7}}},
+      .marks = {{.device = Name(0x42), .wasRemoved = true, .wasSuspended = false, .keys = {Name(0x31)}, .hasMoreKeys = false},
+                {.device = Name(0x43), .wasRemoved = true, .wasSuspended = true, .keys = {Name(0x31), Name(0x32)}, .hasMoreKeys = true}}};
     RequireSample(SAMPLE_EVENTS_ON_THE_SHELF, shelf, Encoding::WriteKeyEventShelf, Encoding::ReadKeyEventShelf);
+    // A mark stands without any event, is of one device once, says what held the device, and names four keys at most.
+    Encoding::KeyEventShelf marks{
+      .events = {}, .marks = {{.device = Name(0x42), .wasRemoved = false, .wasSuspended = true, .keys = {}, .hasMoreKeys = true}}};
+    RequireSample(SAMPLE_MARKS_ON_THE_SHELF, marks, Encoding::WriteKeyEventShelf, Encoding::ReadKeyEventShelf);
+    marks.marks.push_back(marks.marks.front());
+    RequireFault(EncodingFault::NotInOrder, Encoding::WriteKeyEventShelf(marks));
+    marks.marks.pop_back();
+    marks.marks.front().wasSuspended = false;
+    RequireFault(EncodingFault::Contradiction, Encoding::WriteKeyEventShelf(marks));
+    marks.marks.front().wasSuspended = true;
+    marks.marks.front().keys = {Name(1), Name(2), Name(3), Name(4), Name(5)};
+    RequireFault(EncodingFault::CountOutOfRange, Encoding::WriteKeyEventShelf(marks));
+    shelf.marks.clear();
     // Each root key has a kept value of its own, and none of them is one of the broker's numbered ones.
     Assert::IsTrue(Encoding::KeptShelfName(Name(0x21)) != Encoding::KeptShelfName(Name(0x22)));
     Assert::IsTrue(Encoding::KeptShelfName(Name(0x21)) != Name(0x21));

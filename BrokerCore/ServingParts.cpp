@@ -200,7 +200,7 @@ void DropSpentKeyEvents(ServingParts& _parts) noexcept
         log.ReturnChangedShelves(std::span(shelves).subspan(1));
         shelves.resize(1);
         const Crypto::Hash256 name = Encoding::KeptShelfName(shelves.front().rootKey);
-        auto written = Encoding::WriteKeyEventShelf({.events = shelves.front().records});
+        auto written = Encoding::WriteKeyEventShelf({.events = shelves.front().records, .marks = shelves.front().marks});
         if (written)
         {
           plan.entries.emplace_back(
