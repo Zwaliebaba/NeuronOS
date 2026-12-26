@@ -25,6 +25,8 @@
 //   open <name>  try to open a pipe by its name, for reading and for both, and report each answer
 //   storage <key>  try to open its own AppContainer's registry key by the kernel's name for it, to read, to write, to
 //                make a key in it, to change who may, and for whatever it may, and report each answer
+//   keys <key>...  try to change each registry key, by the kernel's name for it, and report "open <right> <key>" for each
+//                right that it gets, and nothing for the others
 //   named <name> [<path>...]  make an object by this name and one by the name with ".shared" after it that everybody may
 //                open, say for each whether it was there already, where its container keeps its names, and whether the
 //                object at each path can be opened
@@ -621,20 +623,58 @@ int Storage(Port& _port, std::string_view _key)
   attributes.Length = sizeof(attributes);
   attributes.ObjectName = &name;
   attributes.Attributes = OBJ_CASE_INSENSITIVE;
+  const auto look = Find<decltype(&NtQueryObject)>(L"ntdll.dll", "NtQueryObject");
   const auto attempt = [&](std::string_view _what, ACCESS_MASK _access)
   {
     HANDLE key = nullptr;
     const LONG status = open(&key, _access, &attributes);
     Report(_port, report,
            std::string(_what) + (status >= 0 ? " allowed" : " refused " + std::to_string(static_cast<std::uint32_t>(status))));
-    if (status >= 0)
-      CloseHandle(key);
+    if (status < 0)
+      return;
+    PUBLIC_OBJECT_BASIC_INFORMATION held{};
+    if (_access == MAXIMUM_ALLOWED && look != nullptr && look(key, ObjectBasicInformation, &held, sizeof(held), nullptr) >= 0)
+      Report(_port, report, "rights " + std::to_string(held.GrantedAccess));
+    CloseHandle(key);
   };
   attempt("reading", KEY_QUERY_VALUE);
   attempt("writing", KEY_SET_VALUE);
   attempt("making", KEY_CREATE_SUB_KEY);
   attempt("changing", WRITE_DAC);
   attempt("anything", MAXIMUM_ALLOWED);
+  Report(_port, report, "done");
+  return AwaitClose(_port, report);
+}
+
+/// Tries keys whose lists the suite can't read, so that only the kernel can say what this process may do there.
+int Keys(Port& _port, std::span<const std::string_view> _keys)
+{
+  using OpenKey = LONG(NTAPI*)(HANDLE*, ACCESS_MASK, OBJECT_ATTRIBUTES*);
+  const ChannelId report = _port.StartupChannels()[0];
+  const auto open = Find<OpenKey>(L"ntdll.dll", "NtOpenKey");
+  if (open == nullptr)
+    return MISUSED_STATUS;
+  for (const std::string_view named : _keys)
+  {
+    std::wstring path = Wide(named);
+    UNICODE_STRING name{};
+    name.Buffer = path.data();
+    name.Length = static_cast<USHORT>(path.size() * sizeof(wchar_t));
+    name.MaximumLength = name.Length;
+    OBJECT_ATTRIBUTES attributes{};
+    attributes.Length = sizeof(attributes);
+    attributes.ObjectName = &name;
+    attributes.Attributes = OBJ_CASE_INSENSITIVE;
+    for (const ACCESS_MASK right : {ACCESS_MASK{KEY_SET_VALUE}, ACCESS_MASK{KEY_CREATE_SUB_KEY}, ACCESS_MASK{DELETE},
+                                    ACCESS_MASK{WRITE_DAC}, ACCESS_MASK{WRITE_OWNER}})
+    {
+      HANDLE key = nullptr;
+      if (open(&key, right, &attributes) < 0)
+        continue;
+      CloseHandle(key);
+      Report(_port, report, "open " + std::to_string(right) + " " + std::string(named));
+    }
+  }
   Report(_port, report, "done");
   return AwaitClose(_port, report);
 }
@@ -715,6 +755,19 @@ int Confinement(Port& _port, const std::vector<std::string_view>& _lines)
   if (_lines.size() < 5)
     return MISUSED_STATUS;
   const ChannelId report = channels[0];
+
+  struct
+  {
+    TOKEN_PRIVILEGES held;
+    std::array<LUID_AND_ATTRIBUTES, 64> more;
+  } privileges{};
+  HANDLE token = nullptr;
+  if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token) != FALSE)
+  {
+    if (Look(token, TokenPrivileges, privileges) == ERROR_SUCCESS)
+      Report(_port, report, "privileges " + std::to_string(privileges.held.PrivilegeCount));
+    CloseHandle(token);
+  }
 
   const HANDLE file = CreateFileW(Wide(_lines[1]).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
   Report(_port, report, "file " + Outcome(file != INVALID_HANDLE_VALUE, GetLastError()));
@@ -875,6 +928,8 @@ int Run()
     return OpenByName(port, lines[1]);
   if (mode == "storage" && hasChannel && lines.size() > 1)
     return Storage(port, lines[1]);
+  if (mode == "keys" && hasChannel)
+    return Keys(port, std::span(lines).subspan(1));
   if (mode == "named" && hasChannel && lines.size() > 1)
     return Named(port, lines);
   if (mode == "confinement" && hasChannel)

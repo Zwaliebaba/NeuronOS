@@ -172,7 +172,7 @@ by keeping each process to what it was handed.
   ([What NeuronCore is on a machine](#what-neuroncore-is-on-a-machine)). **On Windows an AppContainer
   alone leaves a way around this for a process that was broken into**: registry keys that Windows leaves open to every
   confined process, where another program on that PC could find something and send it on. A second fence closes those that
-  were found. A key that a PC's own programs opened to *Everyone* and every AppContainer stays open
+  were found in the registry. A key that a PC's own programs opened to *Everyone* and every AppContainer stays open
   ([ADR-147](ADR/ADR-147-a-second-fence-around-a-confined-process.md)).
 - **Only the screen's process has a window, and so sees what you type.** Every other is kept from windows and
   keys altogether ([ADR-123](ADR/ADR-123-who-holds-the-window.md)).

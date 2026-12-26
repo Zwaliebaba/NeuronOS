@@ -21,6 +21,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -372,6 +373,8 @@ public:
     }
     Assert::AreEqual<std::uint32_t>(0u, heard.ended[process], L"the probe's status");
     Assert::IsTrue(std::filesystem::is_directory(ProbeProfileFolder()), L"the probe's AppContainer has a profile folder");
+    // None but the one to pass through folders, which every account has (ADR-147).
+    Assert::IsTrue(outcomes["privileges"] == "1" || outcomes["privileges"] == "0", L"its privileges");
     // Through the port, a process not granted the network is told Denied.
     Assert::AreEqual(std::string("denied"), outcomes["port"]);
     for (const char* what : {"file", "profile", "folder", "storage", "registry", "parent", "process", "socket"})
@@ -441,7 +444,7 @@ public:
   /// users and every AppContainer, as Windows's own do, and the second fence keeps the process from writing there (ADR-147).
   PROBE_TEST_METHOD(WhereInTheRegistryAConfinedProcessMayWrite)
   {
-    constexpr std::uint64_t WALK_MILLISECONDS_MAX = 60'000;
+    constexpr std::uint64_t WALK_MILLISECONDS_MAX = 600'000; // far more than CI needs, for a PC in daily use
     const std::wstring name = std::format(L"NeuronCorePlatformTests{}", GetCurrentProcessId());
     const std::wstring open = L"Software\\" + name;
     PSECURITY_DESCRIPTOR everybody = nullptr;
@@ -479,18 +482,18 @@ public:
       const std::uint64_t until = GetTickCount64() + WALK_MILLISECONDS_MAX;
       // Both hives of the account are among the users', each under a name of its own.
       reach.Walk(HKEY_USERS, L"\\Registry\\User", L"", until);
-      Assert::IsFalse(reach.IsCutShort(), L"every key of an account was looked at");
-      reach.Walk(HKEY_LOCAL_MACHINE, L"\\Registry\\Machine", L"SOFTWARE", until);
-      reach.Walk(HKEY_LOCAL_MACHINE, L"\\Registry\\Machine", L"SYSTEM", until);
+      reach.Walk(HKEY_LOCAL_MACHINE, L"\\Registry\\Machine", L"", until);
+      Assert::IsFalse(reach.IsCutShort(), L"every key was looked at");
       port->CloseChannel(pair.first);
       WaitUntil(*port, heard, [&] { return heard.ended.contains(process); });
 
-      Logger::WriteMessage(std::format("{} {} keys, {} that the suite can't read{}\n", isGate ? "With the network:" : "With no grant:",
-                                       reach.KeyCount(), reach.UnreadCount(), reach.IsCutShort() ? ", and more it had no time for" : "")
+      Logger::WriteMessage(std::format("{} {} keys, {} that the suite can't read\n",
+                                       isGate ? "With the network:" : "With no grant:", reach.KeyCount(), reach.Unread().size())
                              .c_str());
       bool isOpenOneFound = false;
       bool isOnlyOne = true;
       std::string keyOfUsers;
+      std::wstring openKey;
       for (const ReachedKey& key : reach.Found())
       {
         Logger::WriteMessage(std::format(L"  {} {:#x} {}\n", key.path, key.rights, key.list).c_str());
@@ -499,6 +502,7 @@ public:
         {
           isOpenOneFound = true;
           Assert::IsTrue(std::ranges::contains(tried, "writing allowed"), L"what is said of a key is what the kernel does");
+          openKey = key.path;
           keyOfUsers = Utf8(std::filesystem::path(key.path)) + "Users";
         }
         else
@@ -512,12 +516,154 @@ public:
       Assert::IsTrue(std::ranges::contains(refused, "reading allowed"), L"the key of the PC's users is there");
       for (const std::string_view what : {"writing", "making", "changing"})
         Assert::IsTrue(std::ranges::contains(refused, std::format("{} refused {}", what, 0xC000'0022u)), L"and only for reading");
+      const auto rights = std::ranges::find_if(refused, [](const std::string& _report) { return _report.starts_with("rights "); });
+      Assert::IsTrue(rights != refused.end(), L"what it gets when it asks for all it may have");
+      Assert::AreEqual(0ul, std::stoul(rights->substr(rights->find(' ') + 1)) & CHANGING_RIGHTS, L"nothing that changes the key");
+      ExpectNoneOpen(*port, reach.Unread(), openKey, isGate);
     }
     Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, RegDeleteKeyW(HKEY_CURRENT_USER, ofUsers.c_str()));
     Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, RegDeleteKeyW(HKEY_CURRENT_USER, open.c_str()));
   }
 
+  /// Once, for ADR-147: which folders and files of the system's drive a confined process could write to. It is written down
+  /// and not asserted, but for a folder that is opened here on purpose.
+  PROBE_TEST_METHOD(WhereOnTheDriveAConfinedProcessMayWrite)
+  {
+    constexpr std::uint64_t FOLDERS_MILLISECONDS_MAX = 300'000;
+    constexpr std::uint64_t FILES_MILLISECONDS_MAX = 420'000;
+    const std::filesystem::path open = InstallationFolder() / std::format(L"Open{}", GetCurrentProcessId());
+    PSECURITY_DESCRIPTOR everybody = nullptr;
+    Assert::IsTrue(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;FA;;;WD)(A;;FA;;;AC)(A;;FA;;;S-1-15-2-2)S:(ML;;NW;;;LW)",
+                                                                        SDDL_REVISION_1, &everybody, nullptr) != FALSE);
+    SECURITY_ATTRIBUTES attributes{.nLength = sizeof(attributes), .lpSecurityDescriptor = everybody, .bInheritHandle = FALSE};
+    const BOOL isMade = CreateDirectoryW(open.c_str(), &attributes);
+    LocalFree(everybody);
+    Assert::IsTrue(isMade != FALSE);
+
+    auto port = OpenLauncher();
+    const auto pair = CreatePair(*port);
+    const std::array handed{pair.second};
+    const auto process = StartProbe(*port, "echo\nhello", handed);
+    Heard heard;
+    WaitUntil(*port, heard, [&] { return !heard.messages[pair.first].empty(); });
+    RegistryReach reach(L"PortProbe.exe");
+    std::array<wchar_t, MAX_PATH> windows{};
+    Assert::IsTrue(GetWindowsDirectoryW(windows.data(), static_cast<UINT>(windows.size())) != 0);
+    const std::wstring root = L"\\\\?\\" + std::wstring(windows.data(), 2);
+    bool isOpenOneFound = false;
+    for (const bool ofFiles : {false, true})
+    {
+      const std::uint64_t until = GetTickCount64() + (ofFiles ? FILES_MILLISECONDS_MAX : FOLDERS_MILLISECONDS_MAX);
+      std::size_t count = 0;
+      std::size_t unread = 0;
+      std::size_t found = 0;
+      std::size_t unlisted = 0;
+      std::vector<std::wstring> toVisit{root};
+      while (!toVisit.empty() && GetTickCount64() <= until)
+      {
+        const std::wstring folder = std::move(toVisit.back());
+        toVisit.pop_back();
+        const auto look = [&](const std::wstring& _path)
+        {
+          ++count;
+          const auto rights = RightsOn(reach, _path);
+          unread += rights ? 0u : 1u;
+          if (!rights || (*rights & (FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES | FILE_DELETE_CHILD |
+                                     DELETE | WRITE_DAC | WRITE_OWNER)) == 0)
+            return;
+          isOpenOneFound = isOpenOneFound || _path.ends_with(open.filename().wstring());
+          if (++found <= 200)
+            Logger::WriteMessage(std::format(L"  on the drive: {} {:#x}\n", _path, *rights).c_str());
+        };
+        if (!ofFiles)
+          look(folder == root ? root + L"\\" : folder);
+        WIN32_FIND_DATAW entry{};
+        const HANDLE listing =
+          FindFirstFileExW((folder + L"\\*").c_str(), FindExInfoBasic, &entry, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+        if (listing == INVALID_HANDLE_VALUE)
+        {
+          ++unlisted;
+          continue;
+        }
+        do
+        {
+          const std::wstring_view name = entry.cFileName;
+          const bool isFolder = (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+          if (name == L"." || name == L".." || (isFolder && (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0))
+            continue;
+          if (isFolder)
+            toVisit.push_back(folder + L"\\" + entry.cFileName);
+          else if (ofFiles)
+            look(folder + L"\\" + entry.cFileName);
+        } while (FindNextFileW(listing, &entry) != FALSE);
+        FindClose(listing);
+      }
+      Logger::WriteMessage(std::format("On the drive: {} {}, {} found, {} unread, {} not listed, {}\n", count,
+                                       ofFiles ? "files" : "folders", found, unread, unlisted,
+                                       toVisit.empty() ? "all of them" : "cut short")
+                             .c_str());
+    }
+    port->CloseChannel(pair.first);
+    WaitUntil(*port, heard, [&] { return heard.ended.contains(process); });
+    Assert::IsTrue(RemoveDirectoryW(open.c_str()) != FALSE);
+    Assert::IsTrue(isOpenOneFound, L"the folder that admits it is found");
+  }
+
 private:
+  static std::optional<ACCESS_MASK> RightsOn(RegistryReach& _reach, const std::wstring& _path)
+  {
+    constexpr SECURITY_INFORMATION ALL =
+      OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION;
+    std::vector<std::uint8_t> descriptor(2'048);
+    DWORD size = 0;
+    if (GetFileSecurityW(_path.c_str(), ALL, descriptor.data(), static_cast<DWORD>(descriptor.size()), &size) == FALSE)
+    {
+      if (GetLastError() != ERROR_INSUFFICIENT_BUFFER)
+        return std::nullopt;
+      descriptor.resize(size);
+      if (GetFileSecurityW(_path.c_str(), ALL, descriptor.data(), static_cast<DWORD>(descriptor.size()), &size) == FALSE)
+        return std::nullopt;
+    }
+    descriptor.resize(GetSecurityDescriptorLength(descriptor.data()));
+    return _reach.Granted(std::move(descriptor), {.GenericRead = FILE_GENERIC_READ,
+                                                  .GenericWrite = FILE_GENERIC_WRITE,
+                                                  .GenericExecute = FILE_GENERIC_EXECUTE,
+                                                  .GenericAll = FILE_ALL_ACCESS});
+  }
+
+  /// Has the probe try the keys that the suite can't read, and the open one among them, which it has to report.
+  static void ExpectNoneOpen(Platform::Port& _port, std::vector<std::wstring> _keys, const std::wstring& _openKey, bool _network)
+  {
+    _keys.push_back(_openKey);
+    const std::string open = Utf8(std::filesystem::path(_openKey));
+    bool isOpenOneReported = false;
+    bool isOnlyOne = true;
+    for (std::size_t next = 0; next < _keys.size();)
+    {
+      std::string startup = "keys";
+      for (; next < _keys.size(); ++next)
+      {
+        const std::string key = Utf8(std::filesystem::path(_keys[next]));
+        Assert::IsFalse(key.contains('\n'), L"a key's name in one line");
+        if (startup.size() + 1 + key.size() > Platform::STARTUP_BYTES_MAX)
+          break;
+        startup += "\n" + key;
+        if (!_network) // the same keys both times
+          Logger::WriteMessage(("  unread: " + key + "\n").c_str());
+      }
+      const std::vector<std::string> reports = Tried(_port, startup, _network);
+      Assert::IsTrue(!reports.empty() && reports.back() == "done", L"the probe tried them all");
+      for (const std::string& report : reports)
+      {
+        const bool isOpenOne = report.ends_with(" " + open);
+        isOpenOneReported = isOpenOneReported || isOpenOne;
+        isOnlyOne = isOnlyOne && (isOpenOne || report == "done");
+      }
+    }
+    Assert::IsTrue(isOpenOneReported, L"the probe finds a key that is open");
+    Assert::IsTrue(isOnlyOne, L"none of the keys that the suite can't read lets it leave something");
+  }
+
   /// All that a probe reports until it is done.
   static std::vector<std::string> Tried(Platform::Port& _port, std::string_view _startup, bool _network)
   {

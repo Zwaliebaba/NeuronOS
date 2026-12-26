@@ -212,6 +212,26 @@ void EndProbe(Platform::Port& _port, const Probe& _probe)
   }
 }
 
+/// Takes away the folder's entry for this account, or sets it to one for reading the folder alone.
+void ChangeAccountsEntry(const std::filesystem::path& _folder, ACCESS_MODE _how)
+{
+  std::wstring folder = _folder.wstring();
+  std::wstring account = L"CURRENT_USER";
+  PACL list = nullptr;
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  Assert::AreEqual<DWORD>(ERROR_SUCCESS, GetNamedSecurityInfoW(folder.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr,
+                                                               &list, nullptr, &descriptor));
+  EXPLICIT_ACCESS_W entry{};
+  BuildExplicitAccessWithNameW(&entry, account.data(), FILE_GENERIC_READ, _how, NO_INHERITANCE);
+  PACL changed = nullptr;
+  const DWORD made = SetEntriesInAclW(1, &entry, list, &changed);
+  LocalFree(descriptor);
+  Assert::AreEqual<DWORD>(ERROR_SUCCESS, made);
+  const DWORD set = SetNamedSecurityInfoW(folder.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, changed, nullptr);
+  LocalFree(changed);
+  Assert::AreEqual<DWORD>(ERROR_SUCCESS, set);
+}
+
 /// The machine this runs on, for StoreContract.h.
 class RealWorld
 {
@@ -623,10 +643,17 @@ public:
     Assert::IsTrue(isSet, L"the folder's list");
     auto port = OpenIn(installation);
     port->CloseStore(OpenWhole(*port, "chunks").id);
-    const Probe probe = StartProbe(*port, "reach\n" + Utf8(installation / L"Stores"), true);
-    Assert::AreEqual(std::string("read allowed"), NextReport(*port, probe).value_or("no report"));
-    Assert::AreEqual(std::string("write allowed"), NextReport(*port, probe).value_or("no report"));
-    EndProbe(*port, probe);
+    // Then as an installation from before the account's entry, with the container's alone, and with one for the account that
+    // allows less and reaches no file.
+    for (const ACCESS_MODE before : {NOT_USED_ACCESS, REVOKE_ACCESS, SET_ACCESS})
+    {
+      if (before != NOT_USED_ACCESS)
+        ChangeAccountsEntry(installation / L"Stores", before);
+      const Probe probe = StartProbe(*port, "reach\n" + Utf8(installation / L"Stores"), true);
+      Assert::AreEqual(std::string("read allowed"), NextReport(*port, probe).value_or("no report"));
+      Assert::AreEqual(std::string("write allowed"), NextReport(*port, probe).value_or("no report"));
+      EndProbe(*port, probe);
+    }
   }
 };
 

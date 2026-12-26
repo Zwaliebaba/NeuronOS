@@ -82,9 +82,9 @@ public:
     return m_keyCount;
   }
   /// Those that the suite itself may not look at. What it can't open says nothing of the process.
-  [[nodiscard]] std::size_t UnreadCount() const noexcept
+  [[nodiscard]] const std::vector<std::wstring>& Unread() const noexcept
   {
-    return m_unreadCount;
+    return m_unread;
   }
   [[nodiscard]] bool IsCutShort() const noexcept
   {
@@ -133,16 +133,16 @@ private:
     }
     if (opened != ERROR_SUCCESS)
     {
-      ++m_unreadCount;
+      m_unread.push_back(PathOf(_path));
       return;
     }
     if (const auto granted = GrantedOn(key); !granted)
     {
-      ++m_unreadCount;
+      m_unread.push_back(PathOf(_path));
     }
     else if ((*granted & CHANGING_RIGHTS) != 0)
     {
-      m_found.push_back({.path = m_rootName + L"\\" + _path, .rights = *granted, .list = ListOf(key)});
+      m_found.push_back({.path = PathOf(_path), .rights = *granted, .list = ListOf(key)});
     }
     std::wstring name(256, L'\0');
     for (DWORD index = 0; canList; ++index)
@@ -155,6 +155,11 @@ private:
       _outBelow.push_back((_path.empty() ? std::wstring() : _path + L"\\") + name.substr(0, length));
     }
     RegCloseKey(key);
+  }
+
+  [[nodiscard]] std::wstring PathOf(const std::wstring& _path) const
+  {
+    return _path.empty() ? m_rootName : m_rootName + L"\\" + _path;
   }
 
   static std::wstring ListOf(HKEY _key)
@@ -190,32 +195,40 @@ private:
     {
       return std::nullopt;
     }
-    if (const auto known = m_known.find(descriptor); known != m_known.end())
+    constexpr GENERIC_MAPPING OF_A_KEY{
+      .GenericRead = KEY_READ, .GenericWrite = KEY_WRITE, .GenericExecute = KEY_EXECUTE, .GenericAll = KEY_ALL_ACCESS};
+    return Granted(std::move(descriptor), OF_A_KEY);
+  }
+
+public:
+  /// All that the token gets by this descriptor. One of these is asked about keys or about files, never both.
+  std::optional<ACCESS_MASK> Granted(std::vector<std::uint8_t> _descriptor, GENERIC_MAPPING _mapping)
+  {
+    if (const auto known = m_known.find(_descriptor); known != m_known.end())
     {
       return known->second;
     }
-    GENERIC_MAPPING mapping{
-      .GenericRead = KEY_READ, .GenericWrite = KEY_WRITE, .GenericExecute = KEY_EXECUTE, .GenericAll = KEY_ALL_ACCESS};
     PRIVILEGE_SET privileges{};
     DWORD privilegesSize = sizeof(privileges);
     ACCESS_MASK granted = 0;
     BOOL isGranted = FALSE;
-    if (AccessCheck(descriptor.data(), m_token.get(), MAXIMUM_ALLOWED, &mapping, &privileges, &privilegesSize, &granted, &isGranted) ==
+    if (AccessCheck(_descriptor.data(), m_token.get(), MAXIMUM_ALLOWED, &_mapping, &privileges, &privilegesSize, &granted, &isGranted) ==
         FALSE)
     {
       return std::nullopt;
     }
     const ACCESS_MASK rights = isGranted != FALSE ? granted : 0;
-    m_known.emplace(std::move(descriptor), rights);
+    m_known.emplace(std::move(_descriptor), rights);
     return rights;
   }
 
+private:
   Handle m_token;
   std::map<std::vector<std::uint8_t>, ACCESS_MASK> m_known;
   std::vector<ReachedKey> m_found;
   std::wstring m_rootName;
+  std::vector<std::wstring> m_unread;
   std::size_t m_keyCount = 0;
-  std::size_t m_unreadCount = 0;
   bool m_isCutShort = false;
 };
 

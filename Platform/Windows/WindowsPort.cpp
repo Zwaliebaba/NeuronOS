@@ -507,6 +507,7 @@ bool SetStoreAccess(std::wstring& _directory, PSID _container, bool _isGranted)
   if (GetNamedSecurityInfoW(_directory.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr, &descriptor) !=
       ERROR_SUCCESS)
     return false;
+  bool isAnyPresent = false;
   bool isPresent = false;
   bool isAccountPresent = false;
   for (DWORD index = 0; dacl != nullptr && index < dacl->AceCount; ++index)
@@ -515,12 +516,18 @@ bool SetStoreAccess(std::wstring& _directory, PSID _container, bool _isGranted)
     if (GetAce(dacl, index, &entry) == FALSE || static_cast<const ACE_HEADER*>(entry)->AceType != ACCESS_ALLOWED_ACE_TYPE)
       continue;
     const PSID named = &static_cast<ACCESS_ALLOWED_ACE*>(entry)->SidStart;
-    isPresent = isPresent || EqualSid(named, _container) != FALSE;
-    // Only an entry of the port's own counts: what is inherited from the folder above may allow less.
-    isAccountPresent = isAccountPresent || (account != nullptr && EqualSid(named, account) != FALSE &&
-                                            (static_cast<const ACE_HEADER*>(entry)->AceFlags & INHERITED_ACE) == 0);
+    const bool isContainers = EqualSid(named, _container) != FALSE;
+    isAnyPresent = isAnyPresent || isContainers;
+    // Only an entry like the port's own counts: another may allow less, or not reach the files below.
+    constexpr BYTE FOR_ALL_BELOW = CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE;
+    const BYTE flags = static_cast<const ACE_HEADER*>(entry)->AceFlags;
+    if ((static_cast<const ACCESS_ALLOWED_ACE*>(entry)->Mask & STORE_ACCESS) != STORE_ACCESS || (flags & FOR_ALL_BELOW) != FOR_ALL_BELOW ||
+        (flags & (INHERITED_ACE | INHERIT_ONLY_ACE | NO_PROPAGATE_INHERIT_ACE)) != 0)
+      continue;
+    isPresent = isPresent || isContainers;
+    isAccountPresent = isAccountPresent || (account != nullptr && EqualSid(named, account) != FALSE);
   }
-  bool isDone = _isGranted ? isPresent && isAccountPresent : !isPresent;
+  bool isDone = _isGranted ? isPresent && isAccountPresent : !isAnyPresent;
   if (!isDone)
   {
     std::array<EXPLICIT_ACCESS_W, 2> access{};
@@ -1024,7 +1031,7 @@ public:
   /// For the process that asks a security key, which is in no AppContainer.
   [[nodiscard]] bool Build() noexcept
   {
-    return BuildFrom(DISABLE_MAX_PRIVILEGE | LUA_TOKEN, {});
+    return BuildFrom(0, {});
   }
 
   /// For a process in an AppContainer. What it writes to must also admit this account, this logon or Everyone by name, so
@@ -1048,7 +1055,7 @@ public:
       if ((group.Attributes & SE_GROUP_LOGON_ID) == SE_GROUP_LOGON_ID)
         writers.push_back({group.Sid, 0});
     }
-    return BuildFrom(LUA_TOKEN | WRITE_RESTRICTED, writers);
+    return BuildFrom(WRITE_RESTRICTED, writers) && IsHeldTo(writers);
   }
   [[nodiscard]] HANDLE Get() const noexcept
   {
@@ -1057,6 +1064,22 @@ public:
 
 private:
   static constexpr DWORD OWN_ACCESS = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT;
+
+  /// Whether the made token has each of the names. Windows leaves out those that the launcher's own isn't held to, if that
+  /// is held to any.
+  [[nodiscard]] bool IsHeldTo(std::span<const SID_AND_ATTRIBUTES> _writers) const
+  {
+    const std::vector<std::uint8_t> told = Told(m_token, TokenRestrictedSids);
+    if (told.empty())
+      return false;
+    const auto* const held = reinterpret_cast<const TOKEN_GROUPS*>(told.data());
+    const std::span names(&held->Groups[0], held->GroupCount);
+    return std::ranges::all_of(_writers,
+                               [&names](const SID_AND_ATTRIBUTES& _writer) {
+                                 return std::ranges::any_of(names, [&_writer](const SID_AND_ATTRIBUTES& _name)
+                                                            { return EqualSid(_name.Sid, _writer.Sid) != FALSE; });
+                               });
+  }
 
   [[nodiscard]] bool BuildFrom(DWORD _flags, std::span<SID_AND_ATTRIBUTES> _writers) noexcept
   {
@@ -1071,8 +1094,8 @@ private:
       return false;
     SID_AND_ATTRIBUTES denied{administrators.data(), 0};
     // As a LUA token it loses the other groups of administrators too, and what it makes is the person's and not theirs.
-    const BOOL made =
-      CreateRestrictedToken(own, _flags, 1, &denied, 0, nullptr, static_cast<DWORD>(_writers.size()), _writers.data(), &m_token);
+    const BOOL made = CreateRestrictedToken(own, DISABLE_MAX_PRIVILEGE | LUA_TOKEN | _flags, 1, &denied, 0, nullptr,
+                                            static_cast<DWORD>(_writers.size()), _writers.data(), &m_token);
     CloseHandle(own);
     TOKEN_MANDATORY_LABEL label{{medium.data(), SE_GROUP_INTEGRITY}};
     return made != FALSE && SetTokenInformation(m_token, TokenIntegrityLevel, &label, sizeof(label) + mediumBytes) != FALSE;
