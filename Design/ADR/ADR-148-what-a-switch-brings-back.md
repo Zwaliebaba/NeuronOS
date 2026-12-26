@@ -94,6 +94,10 @@ device signs. At a start the store's events all pass for ones that counted: the 
   after each is, four times at most; after that every device that is still asked about is left out. A hold that is
   lost because the person said that its signer's side was not theirs is their choice, as before, and
   `devicesBack` says so.
+  When the four rounds run out, that leaves out every device that is held in the first past, also one that nothing
+  touched: a chain of five devices, each held by the next, does it. All of them are listed, and each loses its past
+  work unless the person brings it back. A device with a mark that is no device of yours in the past is not left
+  out by name: the switch names its void addition among what it had seen, which brings nothing back.
 - **Only the person lifts a mark.** It goes when a switch that counts names the device, which nobody makes without
   the fallback key and which this log writes only for a device that is held in its past or that it was told to
   bring back. Nothing else in the log takes a mark away.
