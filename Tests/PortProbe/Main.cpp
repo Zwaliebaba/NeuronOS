@@ -642,6 +642,27 @@ int Storage(Port& _port, std::string_view _key)
   attempt("making", KEY_CREATE_SUB_KEY);
   attempt("changing", WRITE_DAC);
   attempt("anything", MAXIMUM_ALLOWED);
+
+  // A key below it that leads to another one. The right to make links is no writing to Windows, so the second fence leaves it.
+  using CreateKey = LONG(NTAPI*)(HANDLE*, ACCESS_MASK, OBJECT_ATTRIBUTES*, ULONG, UNICODE_STRING*, ULONG, ULONG*);
+  using DeleteKey = LONG(NTAPI*)(HANDLE);
+  const auto create = Find<CreateKey>(L"ntdll.dll", "NtCreateKey");
+  const auto remove = Find<DeleteKey>(L"ntdll.dll", "NtDeleteKey");
+  if (create == nullptr || remove == nullptr)
+    return MISUSED_STATUS;
+  path += L"\\Link";
+  name.Buffer = path.data();
+  name.Length = static_cast<USHORT>(path.size() * sizeof(wchar_t));
+  name.MaximumLength = name.Length;
+  HANDLE link = nullptr;
+  const LONG linking =
+    create(&link, KEY_SET_VALUE | DELETE, &attributes, 0, nullptr, REG_OPTION_VOLATILE | REG_OPTION_CREATE_LINK, nullptr);
+  Report(_port, report, linking >= 0 ? "linking allowed" : "linking refused " + std::to_string(static_cast<std::uint32_t>(linking)));
+  if (linking >= 0)
+  {
+    remove(link);
+    CloseHandle(link);
+  }
   Report(_port, report, "done");
   return AwaitClose(_port, report);
 }

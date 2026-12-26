@@ -105,8 +105,15 @@ needed to start a process with a narrowed copy of one's own token
   is one of the three names. The container still has to be admitted for that right. Where it is, a process that was broken
   into first gives itself the right to write and then writes. This is Windows's common rule, so it holds for files as
   well as keys. The stores are not opened further by it, since they admit the account by name anyway. It was seen only on
-  keys that a test made. The walk on the owner's PCs looked for this right too and found no other key; their files were not
-  looked at.
+  keys that a test made. The walk on the owner's PCs looked for this right too and found no other key. Their files were not
+  looked at yet, and CI's walk of `C:` could not show it, because what an administrator makes there mostly belongs to the
+  administrators. `PlatformTests` holds a skipped test that walks the drive, for a build with
+  `/p:DriveWalk=WALK_THE_DRIVE`.
+- **The right to make a link stays.** Windows doesn't count `KEY_CREATE_LINK` as writing, so the process keeps it on a key
+  that admits the PC's users and every AppContainer. A link could carry something in its name and in where it leads. That
+  is closed by Windows and not by the fence: since 2015 it is reported to refuse
+  [every registry link made in an AppContainer](https://projectzero.google/2015/08/windows-10hh-symbolic-link-mitigations.html).
+  `PlatformTests` tries one and expects a refusal.
 - **Reading is as wide as before.** Whatever admits the PC's users and every AppContainer can still be read.
 - **Rights that Windows doesn't count as writing are as before too**, such as asking one of Windows's services something.
   Only the AppContainer holds those. For a registry key, deleting it and changing who may do what count as writing. For

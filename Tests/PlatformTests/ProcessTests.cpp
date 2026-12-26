@@ -21,6 +21,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -45,6 +46,17 @@ namespace
      TEST_METHOD(_name)
 #else
 #   define PROBE_TEST_METHOD(_name) TEST_METHOD(_name)
+#endif
+
+/// A test that takes minutes and looks at the PC and not at the code. It is skipped in the same way unless the build asks for it.
+#if defined(WALK_THE_DRIVE)
+#   define DRIVE_TEST_METHOD(_name) PROBE_TEST_METHOD(_name)
+#else
+#   define DRIVE_TEST_METHOD(_name)     \
+     BEGIN_TEST_METHOD_ATTRIBUTE(_name) \
+     TEST_IGNORE()                      \
+     END_TEST_METHOD_ATTRIBUTE()        \
+     TEST_METHOD(_name)
 #endif
 
 constexpr std::string_view PROBE = "PortProbe";
@@ -442,7 +454,7 @@ public:
   /// opened here on purpose, without which an empty list would say nothing. One names Everyone. One admits the PC's users
   /// and every AppContainer, as Windows's own do, and belongs to the account: Windows lets an owner change who may do what
   /// there, also through the second fence, which is a limit of ADR-147. A third is as the second but for that right, and
-  /// there the second fence keeps the process from every change.
+  /// there the second fence keeps the process from every change. A fourth is the account's, and lets a container only read.
   PROBE_TEST_METHOD(WhereInTheRegistryAConfinedProcessMayWrite)
   {
     constexpr std::uint64_t WALK_MILLISECONDS_MAX = 600'000; // far more than CI needs, for a PC in daily use
@@ -451,12 +463,15 @@ public:
     const std::wstring open = L"Software\\" + name;
     const std::wstring ofUsers = open + L"Users";
     const std::wstring ofOwner = open + L"Owner";
-    // The account owns all three, as what an ordinary account makes. An administrator's would be the administrators', whom
+    // The account owns them all, as what an ordinary account makes. An administrator's would be the administrators', whom
     // the process's token holds for denying only. "OW" is what an owner gets in place of the right to change the list.
     const std::wstring usersAndContainers = L"(A;;KA;;;BA)(A;;KA;;;BU)(A;;KA;;;AC)(A;;KA;;;S-1-15-2-2)";
     MakeKey(open, L"(A;;KA;;;WD)(A;;KA;;;AC)(A;;KA;;;S-1-15-2-2)");
     MakeKey(ofUsers, L"(A;;RC;;;OW)" + usersAndContainers);
     MakeKey(ofOwner, usersAndContainers);
+    // The account's too, but a container may only read it. An owner's right to change the list is then not the process's.
+    const std::wstring ofReader = open + L"Reader";
+    MakeKey(ofReader, L"(A;;KA;;;BA)(A;;KA;;;BU)(A;;KR;;;AC)(A;;KR;;;S-1-15-2-2)");
 
     for (const bool isGate : {false, true})
     {
@@ -519,19 +534,135 @@ public:
       const auto rights = std::ranges::find_if(refused, [](const std::string& _report) { return _report.starts_with("rights "); });
       Assert::IsTrue(rights != refused.end(), L"what it gets when it asks for all it may have");
       Assert::AreEqual(0ul, std::stoul(rights->substr(rights->find(' ') + 1)) & CHANGING_RIGHTS, L"nothing that changes the key");
+      Assert::IsTrue(std::ranges::any_of(refused, [](const std::string& _report) { return _report.starts_with("linking refused "); }),
+                     L"no key that leads elsewhere, though the second fence leaves the right to make one");
+      const std::vector<std::string> read = Tried(*port, "storage\n" + Utf8(std::filesystem::path(openKey)) + "Reader", isGate);
+      Assert::IsTrue(std::ranges::contains(read, "reading allowed"), L"the key that a container may read is there");
+      for (const std::string_view what : {"writing", "making", "changing"})
+        Assert::IsTrue(std::ranges::contains(read, std::format("{} refused {}", what, 0xC000'0022u)),
+                       L"the account's own, only for reading");
       ExpectNoneOpen(*port, reach.Unread(), openKey, isGate);
     }
-    for (const std::wstring& path : {ofOwner, ofUsers, open})
+    for (const std::wstring& path : {ofReader, ofOwner, ofUsers, open})
       Assert::AreEqual<LSTATUS>(ERROR_SUCCESS, RegDeleteKeyW(HKEY_CURRENT_USER, path.c_str()));
   }
 
+  /// The same question about the folders and files of the system's drive. It takes minutes, and what it finds is one PC's, so
+  /// it is skipped unless the build asks for it with /p:DriveWalk=WALK_THE_DRIVE. What it finds is written down and not
+  /// asserted, but for two folders that are opened here on purpose.
+  DRIVE_TEST_METHOD(WhereOnTheDriveAConfinedProcessMayWrite)
+  {
+    constexpr std::uint64_t FOLDERS_MILLISECONDS_MAX = 300'000;
+    constexpr std::uint64_t FILES_MILLISECONDS_MAX = 900'000;
+    constexpr std::size_t SHOWN_MAX = 200;
+    const std::filesystem::path open = InstallationFolder() / std::format(L"Open{}", GetCurrentProcessId());
+    const std::filesystem::path ofOwner = InstallationFolder() / std::format(L"Owner{}", GetCurrentProcessId());
+    MakeFolder(open, L"(A;;FA;;;WD)(A;;FA;;;AC)(A;;FA;;;S-1-15-2-2)");
+    MakeFolder(ofOwner, L"(A;;FA;;;BA)(A;;FA;;;BU)(A;;FA;;;AC)(A;;FA;;;S-1-15-2-2)");
+
+    auto port = OpenLauncher();
+    const auto pair = CreatePair(*port);
+    const std::array handed{pair.second};
+    const auto process = StartProbe(*port, "echo\nhello", handed);
+    Heard heard;
+    WaitUntil(*port, heard, [&] { return !heard.messages[pair.first].empty(); });
+    RegistryReach reach(L"PortProbe.exe");
+    std::array<wchar_t, MAX_PATH> windows{};
+    Assert::IsTrue(GetWindowsDirectoryW(windows.data(), static_cast<UINT>(windows.size())) != 0);
+    const std::wstring root = L"\\\\?\\" + std::wstring(windows.data(), 2);
+    ACCESS_MASK onOpen = 0;
+    ACCESS_MASK onOwners = 0;
+    for (const bool ofFiles : {false, true})
+    {
+      const std::uint64_t until = GetTickCount64() + (ofFiles ? FILES_MILLISECONDS_MAX : FOLDERS_MILLISECONDS_MAX);
+      std::size_t count = 0;
+      std::size_t unread = 0;
+      std::size_t found = 0;
+      std::size_t unlisted = 0;
+      std::vector<std::wstring> toVisit{root};
+      while (!toVisit.empty() && GetTickCount64() <= until)
+      {
+        const std::wstring folder = std::move(toVisit.back());
+        toVisit.pop_back();
+        const auto look = [&](const std::wstring& _path)
+        {
+          ++count;
+          const auto rights = RightsOn(reach, _path);
+          unread += rights ? 0u : 1u;
+          if (!rights || (*rights & (FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES | FILE_DELETE_CHILD |
+                                     DELETE | WRITE_DAC | WRITE_OWNER)) == 0)
+            return;
+          if (_path.ends_with(open.filename().wstring()))
+            onOpen = *rights;
+          if (_path.ends_with(ofOwner.filename().wstring()))
+            onOwners = *rights;
+          if (++found <= SHOWN_MAX)
+            Logger::WriteMessage(std::format(L"  on the drive: {} {:#x}\n", _path, *rights).c_str());
+        };
+        if (!ofFiles)
+          look(folder == root ? root + L"\\" : folder);
+        WIN32_FIND_DATAW entry{};
+        const HANDLE listing =
+          FindFirstFileExW((folder + L"\\*").c_str(), FindExInfoBasic, &entry, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+        if (listing == INVALID_HANDLE_VALUE)
+        {
+          ++unlisted;
+          continue;
+        }
+        do
+        {
+          const std::wstring_view name = entry.cFileName;
+          const bool isFolder = (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+          if (name == L"." || name == L".." || (isFolder && (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0))
+            continue;
+          if (isFolder)
+            toVisit.push_back(folder + L"\\" + entry.cFileName);
+          else if (ofFiles)
+            look(folder + L"\\" + entry.cFileName);
+        } while (FindNextFileW(listing, &entry) != FALSE);
+        FindClose(listing);
+      }
+      Logger::WriteMessage(std::format("On the drive: {} {}, {} found, {} unread, {} not listed, {}\n", count,
+                                       ofFiles ? "files" : "folders", found, unread, unlisted,
+                                       toVisit.empty() ? "all of them" : "cut short")
+                             .c_str());
+    }
+    port->CloseChannel(pair.first);
+    WaitUntil(*port, heard, [&] { return heard.ended.contains(process); });
+    Assert::IsTrue(RemoveDirectoryW(open.c_str()) != FALSE);
+    Assert::IsTrue(RemoveDirectoryW(ofOwner.c_str()) != FALSE);
+    Assert::IsTrue((onOpen & FILE_WRITE_DATA) != 0, L"the folder that admits it is found");
+    Assert::AreEqual<ACCESS_MASK>(WRITE_DAC, onOwners & (WRITE_DAC | FILE_WRITE_DATA | FILE_APPEND_DATA),
+                                  L"what the account owns: the list may be changed, and nothing written before that");
+  }
+
 private:
+  static std::optional<ACCESS_MASK> RightsOn(RegistryReach& _reach, const std::wstring& _path)
+  {
+    constexpr SECURITY_INFORMATION ALL =
+      OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION;
+    std::vector<std::uint8_t> descriptor(2'048);
+    DWORD size = 0;
+    if (GetFileSecurityW(_path.c_str(), ALL, descriptor.data(), static_cast<DWORD>(descriptor.size()), &size) == FALSE)
+    {
+      if (GetLastError() != ERROR_INSUFFICIENT_BUFFER)
+        return std::nullopt;
+      descriptor.resize(size);
+      if (GetFileSecurityW(_path.c_str(), ALL, descriptor.data(), static_cast<DWORD>(descriptor.size()), &size) == FALSE)
+        return std::nullopt;
+    }
+    descriptor.resize(GetSecurityDescriptorLength(descriptor.data()));
+    return _reach.Granted(std::move(descriptor), {.GenericRead = FILE_GENERIC_READ,
+                                                  .GenericWrite = FILE_GENERIC_WRITE,
+                                                  .GenericExecute = FILE_GENERIC_EXECUTE,
+                                                  .GenericAll = FILE_ALL_ACCESS});
+  }
+
   /// How the names of the keys begin that the walk of the registry is given to find.
   static constexpr std::wstring_view OPENED_KEYS = L"NeuronCorePlatformTests";
 
-  /// Makes a key that is gone when the account signs out, owned by the account, with this list and the label that lets a
-  /// confined process write.
-  static void MakeKey(const std::wstring& _path, const std::wstring& _list)
+  /// What the account owns, with this list and the label that lets a confined process write. LocalFree releases it.
+  static PSECURITY_DESCRIPTOR OwnedByTheAccount(const std::wstring& _list)
   {
     HANDLE token = nullptr;
     Assert::IsTrue(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token) != FALSE);
@@ -550,6 +681,22 @@ private:
     LocalFree(account);
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     Assert::IsTrue(ConvertStringSecurityDescriptorToSecurityDescriptorW(text.c_str(), SDDL_REVISION_1, &descriptor, nullptr) != FALSE);
+    return descriptor;
+  }
+
+  static void MakeFolder(const std::filesystem::path& _path, const std::wstring& _list)
+  {
+    const PSECURITY_DESCRIPTOR descriptor = OwnedByTheAccount(_list);
+    SECURITY_ATTRIBUTES attributes{.nLength = sizeof(attributes), .lpSecurityDescriptor = descriptor, .bInheritHandle = FALSE};
+    const BOOL isMade = CreateDirectoryW(_path.c_str(), &attributes);
+    LocalFree(descriptor);
+    Assert::IsTrue(isMade != FALSE);
+  }
+
+  /// Makes a key that is gone when the account signs out.
+  static void MakeKey(const std::wstring& _path, const std::wstring& _list)
+  {
+    const PSECURITY_DESCRIPTOR descriptor = OwnedByTheAccount(_list);
     SECURITY_ATTRIBUTES attributes{.nLength = sizeof(attributes), .lpSecurityDescriptor = descriptor, .bInheritHandle = FALSE};
     HKEY made = nullptr;
     const LSTATUS making =
