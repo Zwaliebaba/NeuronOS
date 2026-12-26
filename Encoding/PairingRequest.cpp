@@ -22,7 +22,7 @@ template <> struct LastNumber<KeysStanding>
 
 template <> struct LastNumber<JoinStage>
 {
-  static constexpr JoinStage VALUE = JoinStage::Ended;
+  static constexpr JoinStage VALUE = JoinStage::EndedTwoAnswered;
 };
 
 template <class Archive> void Describe(Archive& /*_archive*/, typename Archive::template Field<AskJoinState>& /*_asked*/) noexcept {}
@@ -43,6 +43,12 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   _archive.U32(_asked.code);
   _archive.Require(_asked.code < TYPED_CODE_END, EncodingFault::UnknownNumber);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskJoinNear>& _asked) noexcept
+{
+  _archive.U32(_asked.number);
+  _archive.Require(_asked.number < PAIRING_NUMBER_END, EncodingFault::UnknownNumber);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskJoin>& _asked) noexcept

@@ -458,6 +458,8 @@ def owner_records():
     ("AskJoinState", "PairingRequest", VERSION + u8(5)),
     ("JoinStateCodeShown", "PairingResult", VERSION + u8(5) + u8(3) + u32(123_456)),
     ("AskNewKeys", "PairingRequest", VERSION + u8(6)),
+    ("JoinNear", "PairingRequest", VERSION + u8(7) + u32(12_345_678)),
+    ("JoinStateTwoAnswered", "PairingResult", VERSION + u8(5) + u8(6) + u32(0)),
     ("NewKeysMade", "PairingResult", VERSION + u8(6)),
     ("OwnerAnswerDone", "OwnerAnswer", VERSION + u8(1) + u32(0) + sized(b"\x53")),
     ("OwnerAnswerRefused", "OwnerAnswer", VERSION + u8(10) + u32(208) + sized(b"")),
@@ -505,6 +507,8 @@ def datagrams():
     "ReplyPiece": VERSION + u8(4) + starter + answerer + u8(0) + u8(1) + b"\xB4" * 5,
     "FinishPiece": VERSION + u8(5) + answerer + u8(1) + u8(3) + b"\xB5" * 1187,
     "Sealed": VERSION + u8(6) + answerer + u8(9) + u64(0x2122232425262728) + b"\xB6" * 17,
+    "Seek": VERSION + u8(7) + starter + bytes(range(0x70, 0x80)),
+    "Here": VERSION + u8(8) + starter + bytes(range(0x70, 0x80)),
   }
 
 

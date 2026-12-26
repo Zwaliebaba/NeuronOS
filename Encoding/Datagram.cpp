@@ -12,6 +12,7 @@ namespace
 // A gate that answers an address nobody has shown to be real sends a cookie, and never more than it was sent.
 static_assert(COOKIE_DATAGRAM_BYTES <= DATAGRAM_HEAD_BYTES + COOKIE_BYTES + PIECE_PLACE_BYTES + 1);
 static_assert(COOKIE_DATAGRAM_BYTES <= DATAGRAM_BYTES_MAX);
+static_assert(PLACE_DATAGRAM_BYTES <= DATAGRAM_BYTES_MAX);
 
 template <class Archive> void DescribeId(Archive& _archive, typename Archive::template Field<ConnectionId>& _id) noexcept
 {
@@ -78,6 +79,26 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Rest(_sealed.sealed, Crypto::AEAD_TAG_BYTES + 1, Crypto::AEAD_TAG_BYTES + SEALED_CONTENT_BYTES_MAX);
 }
 
+template <class Archive> void DescribePlace(Archive& _archive, typename Archive::template Field<PlaceName>& _place) noexcept
+{
+  for (auto& octet : _place)
+  {
+    _archive.U8(octet);
+  }
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<SeekDatagram>& _seek) noexcept
+{
+  DescribeId(_archive, _seek.askingId);
+  DescribePlace(_archive, _seek.place);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<HereDatagram>& _here) noexcept
+{
+  DescribeId(_archive, _here.askingId);
+  DescribePlace(_archive, _here.place);
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<Datagram>& _datagram) noexcept
 {
   DescribeChoice(_archive, _datagram);
@@ -95,7 +116,7 @@ std::expected<Datagram, EncodingFault> ReadDatagram(std::span<const std::uint8_t
 
 std::array<std::uint8_t, SEALED_HEADER_BYTES> SealedHeader(const SealedDatagram& _datagram) noexcept
 {
-  static constexpr std::uint8_t SEALED_KIND = std::variant_size_v<Datagram>;
+  static constexpr std::uint8_t SEALED_KIND = 6;
   static_assert(std::is_same_v<std::variant_alternative_t<SEALED_KIND - 1, Datagram>, SealedDatagram>);
 
   std::array<std::uint8_t, SEALED_HEADER_BYTES> header{};

@@ -18,6 +18,7 @@
 #include "BrokerCore/Pairing.h"
 #include "BrokerCore/ServingParts.h"
 #include "Crypto/Hash256.h"
+#include "Encoding/BrokerGateCalls.h"
 #include "Encoding/PairingRequest.h"
 #include "Encoding/PeerMessages.h"
 
@@ -99,6 +100,8 @@ private:
   [[nodiscard]] bool MayApprove() const noexcept;
   [[nodiscard]] std::optional<Crypto::Hash256> OwnKeys() const noexcept;
   void Close() noexcept;
+  /// Has the gate wait at the pairing's place on the local network, or leave it. Nobody waits for its answer.
+  void TellGate(const Encoding::BrokerToGate& _asked) noexcept;
 
   ServingParts& m_parts;
   std::optional<Open> m_open;

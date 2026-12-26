@@ -854,7 +854,7 @@ def write_merge_contents(_arguments, seeds):
 
 def gate_scripts(_arguments, seeds):
   """Scripts for GateFuzz, in the steps of Fuzz/GateFuzz/GateFuzz.cpp."""
-  knock, cookie, hello, reply, finish, sealed = range(6)
+  knock, cookie, hello, reply, finish, sealed, seek, here = range(8)
 
   def made(step, address, kind, number, other=0, index=0, count=1):
     return bytes([step, address, kind, number, other, index, count])
@@ -879,6 +879,11 @@ def gate_scripts(_arguments, seeds):
     "NotAsked": arrives(3, cookie, 1) + arrives(3, reply, 1, 9) + arrives(3, finish, 1),
     "ManyBegun": sent(3, knock, 1) + b"".join(arrives(3, reply, 1, other, 0, 32) for other in range(1, 32)),
     "Bytes": bytes([0, 2]) + u16(len(datagram)) + datagram,
+    # A place: step 4, then wait, ask or leave, the place and the asking's number less one.
+    "Waiting": bytes([4, 0, 2, 0]) + arrives(2, seek, 1, 2) + arrives(2, seek, 1, 3) + bytes([3, 200, 3, 200]) + arrives(2, seek, 1, 2),
+    "Asking": bytes([4, 1, 2, 0]) + arrives(2, here, 1, 2) + arrives(2, here, 1, 2) + arrives(4, here, 1, 2) + arrives(6, here, 2, 2)
+    + bytes([3, 1, 4, 2, 0, 0]) + arrives(8, here, 1, 2),
+    "ManyAnswer": bytes([4, 1, 1, 2]) + b"".join(arrives(address, here, 3, 1) for address in range(2, 20, 2)),
   }
   for name, script in scripts.items():
     (seeds / f"{name}.script").write_bytes(script)

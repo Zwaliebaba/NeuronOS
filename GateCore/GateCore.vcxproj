@@ -157,6 +157,7 @@
     <ClCompile Include="HandshakePieces.cpp" />
     <ClCompile Include="MessageRoom.cpp" />
     <ClCompile Include="OwnConnections.cpp" />
+    <ClCompile Include="Places.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
@@ -167,6 +168,7 @@
     <ClInclude Include="HandshakePieces.h" />
     <ClInclude Include="MessageRoom.h" />
     <ClInclude Include="OwnConnections.h" />
+    <ClInclude Include="Places.h" />
     <ClInclude Include="Sender.h" />
   </ItemGroup>
   <ItemGroup>

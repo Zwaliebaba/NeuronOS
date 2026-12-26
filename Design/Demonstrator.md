@@ -135,8 +135,9 @@ Windows jobs passed on. Suspending, lifting and removing a device and unlocking 
 yet. A second set of steps will add those.
 
 Nothing is copied between the machines. Each builds the software from the same commit, or gets the programs alone from
-the other. Each draws its own device keys. The second machine starts with no identity and joins the first by its address
-and short numbers that you type at both screens. The root keys are still the fixture's public ones: they stand for the
+the other. Each draws its own device keys. The second machine starts with no identity and joins the first by short numbers
+that you type at both screens. On one network it finds the first by those numbers, with no address typed
+([ADR-153](ADR/ADR-153-adding-a-device-without-an-address.md)). **That part has never run on real machines.** The root keys are still the fixture's public ones: they stand for the
 security key a person carries.
 
 **What is not shown anywhere.** The pairing screens have never run in a real window: the system tests press and type at
@@ -159,8 +160,10 @@ Then in the folder `TwoMachines`, in a PowerShell started as administrator:
 2. **Second machine:** `python RunInstallation.py join --address 192.168.1.20 --peer 192.168.1.10`. Its window says
    *This machine is no device of yours yet*.
 3. On the first machine's window: **Your devices**, **Add a device**, **Begin**. It shows eight digits.
-4. On the second: **Make it one of my devices**, type the first machine's address (`192.168.1.10:4100`) and the eight
-   digits, **Ask it**. It shows a six-digit code.
+4. On the second: **Make it one of my devices**, type the eight digits, **Ask it**. Leave the address empty: the
+   second machine asks its network for the machine that shows that number. It shows a six-digit code within a few
+   seconds. If none comes, the question did not get through: type the first machine's address
+   (`192.168.1.10:4100`) as well and **Ask it** again. If it says that two machines answered, do the same.
 5. Type the code on the first machine, **Compare**. It shows a second number: type that on the second machine,
    **Go on**.
 6. On the first machine choose **A device with all my work**, **Add it …**, and then **Add it** on the question that shows what gets signed. All of steps 3

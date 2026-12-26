@@ -422,6 +422,15 @@ std::expected<void, Platform::PortFault> SimulatedPort::SendDatagram(Platform::S
   return m_simulation.m_network.Send(*socket, _to, _bytes);
 }
 
+std::expected<void, Platform::PortFault> SimulatedPort::SendToLocalNetwork(Platform::SocketId _socket, std::uint16_t _portNumber,
+                                                                           std::span<const std::uint8_t> _bytes) noexcept
+{
+  const std::shared_ptr<SimulatedSocket>* const socket = Find(m_sockets, static_cast<std::uint32_t>(_socket));
+  if (socket == nullptr)
+    return std::unexpected(Platform::PortFault::Invalid);
+  return m_simulation.m_network.SendToLocalNetwork(*socket, _portNumber, _bytes);
+}
+
 void SimulatedPort::CloseSocket(Platform::SocketId _socket) noexcept
 {
   const auto found = m_sockets.find(static_cast<std::uint32_t>(_socket));

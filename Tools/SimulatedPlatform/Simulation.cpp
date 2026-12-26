@@ -183,6 +183,11 @@ void Simulation::SetLink(MachineNumber _from, MachineNumber _to, const LinkSetti
   m_network.SetLink(_from, _to, _link);
 }
 
+void Simulation::SetLocalNetwork(MachineNumber _machine, std::uint32_t _network) noexcept
+{
+  m_network.SetLocalNetwork(_machine, _network);
+}
+
 LinkSettings Simulation::Link(MachineNumber _from, MachineNumber _to) const noexcept
 {
   return m_network.Link(_from, _to);

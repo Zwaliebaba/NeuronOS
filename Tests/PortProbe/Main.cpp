@@ -9,7 +9,7 @@
 //   close        started by itself, in a console of its own: close that console's window, and once asked to stop take a
 //                second over it, write a line, and end with status 42
 //   handed       wait for a channel to be handed in, and send its label back on it
-//   network      open a UDP socket through the port and send one datagram, and report both
+//   network      open a UDP socket through the port, send one datagram, and one to the local network, and report all three
 //   store <name> open the store, report "opened <count>", then append and flush without end, reporting "durable <count>"
 //                each time, until something stops it; or report "refused <fault>" if the port would not open it
 //   display      open a window and show a frame in it, and report both and what the job forbids; or, if the port refuses,
@@ -434,6 +434,10 @@ int Network(Port& _port)
   Report(_port, report, "open done");
   const auto sent = _port.SendDatagram(*socket, Neuron::Platform::Ipv4Address({192, 0, 2, 1}, 9), Bytes("probe"));
   Report(_port, report, sent ? std::string("send done") : "send " + std::to_string(static_cast<std::uint32_t>(sent.error())));
+  // And to every machine on the local network, at the port number that discards what it gets: the confinement must
+  // let a gate ask for a place (ADR-152).
+  const auto said = _port.SendToLocalNetwork(*socket, 9, Bytes("probe"));
+  Report(_port, report, said ? std::string("local done") : "local " + std::to_string(static_cast<std::uint32_t>(said.error())));
   return AwaitClose(_port, report);
 }
 

@@ -74,7 +74,10 @@ enum class HashKind : std::uint32_t
   // What passes between a device and a machine that is not yours (ADR-092), and a task's limit to regions (ADR-093).
   OutsideQuestion = 59,
   OutsideStatement = 60,
-  TaskRegions = 61
+  TaskRegions = 61,
+  // The name of the place at which a new machine and the device that adds it meet on one network, over the pairing's
+  // first number (ADR-153). 62 to 64 are other packages'.
+  PairingPlace = 65
 };
 
 /// The hash of `_bytes` as a thing of kind `_kind`: BLAKE2b with a 32-byte result (ADR-003) over the kind's four

@@ -78,7 +78,17 @@ struct AskNewKeys
   bool operator==(const AskNewKeys&) const = default;
 };
 
-using PairingRequest = std::variant<AskOpenPairing, AskTypeCode, AskJoin, AskConfirmJoin, AskJoinState, AskNewKeys>;
+/// As AskJoin, with no address: the device that showed the number is looked for on the local network (ADR-153, "By
+/// numbers, with no address"). It is the last of the requests because it came last, and a request's number is its
+/// position.
+struct AskJoinNear
+{
+  std::uint32_t number = 0; // eight digits
+
+  bool operator==(const AskJoinNear&) const = default;
+};
+
+using PairingRequest = std::variant<AskOpenPairing, AskTypeCode, AskJoin, AskConfirmJoin, AskJoinState, AskNewKeys, AskJoinNear>;
 
 /// What the person types at the joining machine, with this device's address.
 struct PairingIsOpen
@@ -153,7 +163,10 @@ enum class JoinStage : std::uint8_t
   Asking = 2,    // the other device has not answered yet
   CodeShown = 3, // there is a code to type at the other device, and this machine waits for that device's number
   Confirmed = 4, // the number was right: it waits for a root key to sign, takes the key events and starts again as a device
-  Ended = 5      // the last asking is over and added nothing: begin again at both devices
+  Ended = 5,     // the last asking is over and added nothing: begin again at both devices
+  // The last asking is over because two machines on the local network said that they showed the number. One of them
+  // is not the device the person sat at, and this machine can't tell which, so it asked neither.
+  EndedTwoAnswered = 6
 };
 
 /// How the asking stands at the joining machine.

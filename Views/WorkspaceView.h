@@ -146,10 +146,12 @@ struct StopServingWish
   bool operator==(const StopServingWish&) const = default;
 };
 
-/// Ask the device at that address to add this machine, with the number its screen shows (ADR-076).
+/// Ask a device to add this machine, with the number its screen shows (ADR-076): the device at that address, or the
+/// one on this network that shows the number, and then the address says nothing (ADR-153).
 struct JoinWish
 {
   Encoding::AskJoin asked;
+  bool isOnThisNetwork = false;
   bool operator==(const JoinWish&) const = default;
 };
 struct ConfirmJoinWish
