@@ -83,15 +83,16 @@ above are a circle for every holder, and one root key contests the identity with
   prepares no replacement of a key that is no root key as this device judges, and answers with detail 226
   `KeyIsNoRootKey` *(owner, 2026-12-27)*. It answers the same when one is handed in that was prepared before the
   other replacement arrived. That keeps a person from undoing their own replacement on a device that has heard of it.
-  It does not hold a device that has not heard of the first, nor whoever signs without the desk:
-  between those the rules decide, by the lower hash.
+  It does not hold a device that has not heard of the first, nor whoever signs without the desk: between those the
+  rules decide, by the lower hash. Nor is it asked of a replacement that another device hands over, by sync or with
+  the lift of a suspension: the one that stands may come to a device that holds another.
 - **Losing replacements stay in the log**, and count toward the 512 of their layer. One root key can fill the layer
   by itself with 512 plain replacements of the other key, after which no replacement is taken until a switch empties
   it. **At that ceiling the order of arrival decides again**: which 512 a device holds is first come, first held, so
   a device that is given the lowest hash after its layer is full never takes it, and stands on another key than a
   device that was given it first. Neither is contested, and only a switch ends it. Before this change a loser was
-  dropped on arrival, and filling the layer took a chain of 512 replacements that all count. Keeping the
-  same 512 on every device, by a fixed order, was tried in the harness and is worse: whoever signs replacements then
+  dropped on arrival, and filling the layer took a chain of 512 replacements that all count. Keeping the same
+  512 on every device, by a fixed order, was tried in the harness and is worse: whoever signs replacements then
   chooses which ones go, also the owner's on a device that holds it. So this stays as it is *(owner, 2026-12-27)*.
 - **Whoever holds one root key can still contest the identity alone.** They sign two replacements of the other key,
   and with the key that the losing one named they replace their own key, without naming the winner. That was so

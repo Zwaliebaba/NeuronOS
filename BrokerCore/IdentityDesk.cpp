@@ -691,10 +691,11 @@ void IdentityDesk::SubmitSwitch(Encoding::AskSubmitSwitch&& _asked, OnAnswer&& _
   Take(std::move(_asked.event), std::move(_onAnswer));
 }
 
-void IdentityDesk::TakeCarriedSwitch(Encoding::SignedRecord&& _event, std::function<void()>&& _onDone) noexcept
+void IdentityDesk::TakeCarried(Encoding::SignedRecord&& _event, std::function<void()>&& _onDone) noexcept
 {
   const auto event = Encoding::ReadKeyEvent(_event.record);
-  if (!event || !std::holds_alternative<Encoding::SwitchRootKeys>(event->body))
+  if (!event ||
+      (!std::holds_alternative<Encoding::SwitchRootKeys>(event->body) && !std::holds_alternative<Encoding::ReplaceRootKey>(event->body)))
   {
     _onDone();
     return;
