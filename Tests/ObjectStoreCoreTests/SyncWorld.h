@@ -109,7 +109,10 @@ struct Node
   std::map<Hash256, Hash256> spentUntil;
   /// Credentials whose device or root key this broker does not know until it knows this event.
   std::map<Hash256, Hash256> credentialsSpentUntil;
-  std::set<Hash256> restedOnByWaiting;         // what an event that waits here rests on: kept, spent or not
+  /// What each key event that this broker took rests on. An event the rules have no use for is kept while one that is
+  /// known rests on it, and only then, as the broker's log does (KeyLog::Judge): it remembers nothing of an event that
+  /// waits.
+  std::map<Hash256, std::vector<Hash256>> restsOfKnown;
   std::map<Hash256, std::uint64_t> shownCount; // how often sync showed each key event
   /// Changes the number it answers TakeChain, for a broker that vouches for less.
   std::function<std::uint64_t(const Encoding::TakeChain&, std::uint64_t)> signedUpTo;
@@ -391,9 +394,11 @@ public:
     // A broker reads what it knows from the store when it starts.
     const auto index = Index(_node);
     node.knownKeyEvents.clear();
+    node.restsOfKnown.clear();
     for (const auto& event : index->KeyEvents())
     {
       node.knownKeyEvents.insert(event.name);
+      node.restsOfKnown[event.name] = event.restsOn;
     }
     const ObjectStoreCore::HeldChain* chain = index->FindChain(node.device);
     m_authors[_node].GoBackTo(chain == nullptr ? Encoding::ItemLink{} : chain->end);
@@ -1325,6 +1330,9 @@ inline Encoding::KeyEventsTaken RestOfInstallation::Judge(const Encoding::TakeKe
 {
   Node& node = Self();
   Encoding::KeyEventsTaken taken;
+  // The events of this question that the rules have no use for as the log stands: held while it is judged, and kept
+  // only if another one that is held by then rests on them.
+  std::vector<std::pair<std::size_t, Hash256>> heldForNow;
   for (const Encoding::SignedRecord& shown : _shown.events)
   {
     const Hash256 name = KeyEventName(shown.record);
@@ -1352,17 +1360,34 @@ inline Encoding::KeyEventsTaken RestOfInstallation::Judge(const Encoding::TakeKe
     else if (const std::vector<Hash256> restsOn = Encoding::WhatItRestsOn(*event);
              !std::ranges::all_of(restsOn, [&node](const Hash256& _rested) { return node.knownKeyEvents.contains(_rested); }))
     {
-      node.restedOnByWaiting.insert(restsOn.begin(), restsOn.end());
       taken.verdicts.push_back(Encoding::RecordVerdict::NotYet);
-    }
-    else if (spent != node.spentUntil.end() && !node.knownKeyEvents.contains(spent->second) && !node.restedOnByWaiting.contains(name))
-    {
-      taken.verdicts.push_back(Encoding::RecordVerdict::Spent);
     }
     else
     {
+      if (spent != node.spentUntil.end() && !node.knownKeyEvents.contains(spent->second))
+      {
+        heldForNow.emplace_back(taken.verdicts.size(), name);
+      }
       node.knownKeyEvents.insert(name);
+      node.restsOfKnown[name] = Encoding::WhatItRestsOn(*event);
       taken.verdicts.push_back(Encoding::RecordVerdict::Taken);
+    }
+  }
+  // Leaving one out may take the hold from another, so this goes round until nothing more goes.
+  for (bool hasLeft = true; hasLeft;)
+  {
+    hasLeft = false;
+    for (const auto& [place, name] : heldForNow)
+    {
+      const bool isRestedOn =
+        std::ranges::any_of(node.restsOfKnown, [&node, &name](const auto& _known)
+                            { return node.knownKeyEvents.contains(_known.first) && std::ranges::contains(_known.second, name); });
+      if (!isRestedOn && node.knownKeyEvents.erase(name) != 0)
+      {
+        node.restsOfKnown.erase(name);
+        taken.verdicts[place] = Encoding::RecordVerdict::Spent;
+        hasLeft = true;
+      }
     }
   }
   return taken;
@@ -1592,6 +1617,10 @@ inline void RestOfInstallation::MakeCalls() noexcept
       if (const auto* event = std::get_if<Encoding::CommitKeyEvent>(&entry))
       {
         node.knownKeyEvents.insert(KeyEventName(event->event));
+        if (const auto read = Encoding::ReadKeyEvent(event->event))
+        {
+          node.restsOfKnown[KeyEventName(event->event)] = Encoding::WhatItRestsOn(*read);
+        }
       }
     }
   }
