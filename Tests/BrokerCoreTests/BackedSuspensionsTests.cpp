@@ -236,6 +236,40 @@ public:
     Assert::IsTrue(VerdictWithoutTheRemovedLaptopsSuspension(false, true) != Encoding::BackupVerdict::Verified);
   }
 
+  TEST_METHOD(ReviewWhatWasPassedOverIsAskedAgainWhenTheLogHasChanged)
+  {
+    // Neither node has the switch that undid the laptop's removal in its log, and the backup node gives the laptop's backup
+    // first. So the suspension is passed over as ended. The center's backup then brings the switch: it counts again.
+    Assert::IsTrue(VerdictWithoutTheRemovedLaptopsSuspension(false, false, true) != Encoding::BackupVerdict::Verified,
+                   L"a suspension that counts is missing from a verified backup");
+  }
+
+  TEST_METHOD(ReviewAStolenRootKeyDoesNotStopEveryBackup)
+  {
+    // Whoever holds one root key signs events that name as much as they may. The node takes them, and the backup went on.
+    Scene scene(true);
+    std::vector<Encoding::SignedRecord>& events = scene.machine.At(CENTER).store.events;
+    for (std::uint64_t count = 0; count != 140; ++count)
+    {
+      Encoding::KeyEvent event = scene.house.author->WithLists(
+        {.restsOn = {}, .hadSeen = {}, .body = Encoding::LowerTimeFloor{WALL_START - count * SECOND}}, scene.house.rootKeys[1].Name());
+      for (std::uint32_t name = 0; event.hadSeen.size() < Encoding::HAD_SEEN_EVENTS_MAX; ++name)
+      {
+        Hash256 made = Filled(0x77);
+        made[0] = static_cast<std::uint8_t>(name >> 8u);
+        made[1] = static_cast<std::uint8_t>(name);
+        event.hadSeen.push_back(made);
+      }
+      std::ranges::sort(event.hadSeen);
+      events.push_back(scene.house.RootSigned(event, scene.house.rootKeys[1]));
+    }
+    scene.Start();
+    scene.NameBoth();
+    const Encoding::BackupState state = scene.StateAfterTheRun();
+    Assert::IsTrue(state.standing == BackupStanding::Done,
+                   std::format(L"standing {}, trouble {}", static_cast<int>(state.standing), static_cast<int>(state.trouble)).c_str());
+  }
+
   TEST_METHOD(ABackupWhoseSuspensionsAreGoneIsIncomplete)
   {
     // Nobody may be told that everything is back while it is not known who was suspended.
@@ -581,14 +615,27 @@ public:
 
 private:
   /// How a recovery ends whose store does not hold a suspension that the removed laptop signed.
-  [[nodiscard]] static Encoding::BackupVerdict VerdictWithoutTheRemovedLaptopsSuspension(bool _isKept, bool _isBroughtBack = false)
+  [[nodiscard]] static Encoding::BackupVerdict VerdictWithoutTheRemovedLaptopsSuspension(bool _isKept, bool _isBroughtBack = false,
+                                                                                         bool _isSwitchLate = false)
   {
     // The laptop suspended the edge and backed up. Later the laptop was removed, and the suspension was not kept. Its own
     // backup from below the cut is still on the node, and names a suspension that no log has a use for any more.
     Scene scene(true);
+    const Encoding::SignedRecord change = SwitchOf(scene.house);
+    const Hash256 changeName = Crypto::HashOf(Crypto::HashKind::KeyEvent, change.record);
+    if (_isSwitchLate)
+    {
+      scene.machine.At(CENTER).store.events.push_back(change); // the center's log and backup have it
+      scene.house.events.push_back(change);
+    }
     scene.Start();
     scene.NameBoth();
     Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+    if (_isSwitchLate)
+    {
+      std::erase(scene.backup.store.logs[scene.house.identity], change); // and neither node gives it with its log
+      std::erase(scene.checkpoint.store.logs[scene.house.identity], change);
+    }
     const Household::Device& laptop = scene.house.devices[LAPTOP];
     const Encoding::SignedRecord suspension = scene.house.Suspension(LAPTOP, EDGE, scene.house.chains[EDGE].end);
     const Hash256 suspensionName = Crypto::HashOf(Crypto::HashKind::KeyEvent, suspension.record);
@@ -643,16 +690,33 @@ private:
       scene.backup.store.logs[scene.house.identity].push_back(SwitchOf(scene.house)); // it does not name the removal
     }
     scene.ComeBack();
+    if (_isSwitchLate)
+    {
+      scene.machine.At(NEWCOMER).store.readForBackup = [](const Encoding::BackupQuestion&) -> Encoding::BackupAnswer
+      { return Encoding::BackupHeld{.missingCount = 1}; };
+    }
     scene.TakeBack();
     const auto took = scene.machine.AskAsStore(NEWCOMER, Encoding::TakeKeyEvents{{suspension}});
     Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(took).verdicts.at(0) ==
-                   (_isKept || _isBroughtBack ? Encoding::RecordVerdict::Taken : Encoding::RecordVerdict::Spent));
+                     (_isKept || _isBroughtBack ? Encoding::RecordVerdict::Taken : Encoding::RecordVerdict::Spent),
+                   L"suspension");
     // The store holds everything but that.
     scene.machine.At(NEWCOMER).store.readForBackup = [suspensionName](const Encoding::BackupQuestion& _question) -> Encoding::BackupAnswer
     {
       const auto* asked = std::get_if<Encoding::AskBackupHeld>(&_question);
       return Encoding::BackupHeld{.missingCount = asked != nullptr && std::ranges::contains(asked->records, suspensionName) ? 1u : 0u};
     };
+    bool isChangeHeld = false;
+    if (_isSwitchLate)
+    {
+      scene.machine.At(NEWCOMER).store.readForBackup =
+        [&, held = scene.machine.At(NEWCOMER).store.readForBackup](const Encoding::BackupQuestion& _question) -> Encoding::BackupAnswer
+      {
+        const auto* asked = std::get_if<Encoding::AskBackupHeld>(&_question);
+        const bool isMissing = asked != nullptr && !isChangeHeld && std::ranges::contains(asked->records, changeName);
+        return isMissing ? Encoding::BackupAnswer{Encoding::BackupHeld{.missingCount = 1}} : held(_question);
+      };
+    }
     Assert::IsTrue(scene.machine
                      .AskAsStore(NEWCOMER, Encoding::TakeChain{.device = laptop.name,
                                                                .stretch = {.start = {}, .items = items},
@@ -665,6 +729,17 @@ private:
                                                               .items = {{.kind = Encoding::LinkKind::BackupManifest, .name = manifest}}},
                                                   .signatures = {signedLink}})
         .outcome == Outcome::Done);
+    if (_isSwitchLate)
+    {
+      // The laptop's backup is read first. Then the center's gives the switch, and the center's is whole with it.
+      scene.Wait(60 * SECOND);
+      Assert::IsTrue(scene.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{}).verdict == Encoding::BackupVerdict::NotYet,
+                     L"early verdict");
+      const auto late = scene.machine.AskAsStore(NEWCOMER, Encoding::TakeKeyEvents{{change}});
+      Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(late).verdicts.at(0) == Encoding::RecordVerdict::Taken,
+                     std::format(L"late {}", static_cast<int>(ResultOf<Encoding::KeyEventsTaken>(late).verdicts.at(0))).c_str());
+      isChangeHeld = true;
+    }
     scene.Wait(600 * SECOND);
     const auto state = scene.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{});
     return state.verdict;

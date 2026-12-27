@@ -552,6 +552,7 @@ void Restoring::LoadCandidate(const Crypto::Hash256& _device) noexcept
   source.suspensionBytes = 0;
   DropCarried(source);
   source.isCarriedCut = false;
+  source.passedOverAt.reset();
   source.lockRecords.clear();
   source.retryAtNanoseconds = 0;
   // What its device signed above a cut is passed over: a head is the signature over the manifest's own link.
@@ -1367,6 +1368,10 @@ void Restoring::AskHeld(const Crypto::Hash256& _device, std::uint64_t _loadNumbe
     if (_isHeld && (!hasLeftOut || revision == m_parts.identity.log.Revision()))
     {
       m_lastProgressNanoseconds = m_parts.port.MonotonicNanoseconds();
+      if (hasLeftOut)
+      {
+        source->passedOverAt = revision;
+      }
       onHeld(*source);
       JudgeSource(_device);
     }
@@ -1453,6 +1458,24 @@ bool Restoring::LeaveOutVoid(Source& _source, std::vector<Crypto::Hash256>& _rec
 void Restoring::JudgeSource(const Crypto::Hash256& _device) noexcept
 {
   Source& source = m_sources.at(_device);
+  // What was passed over as void was void in the log of then. An event that came since may have made it count again, so
+  // the whole backup is asked about anew, also where it was whole.
+  if (source.passedOverAt && *source.passedOverAt != m_parts.identity.log.Revision())
+  {
+    source.passedOverAt.reset();
+    source.isFrontierHeld = source.isComplete = false;
+    for (CredentialList& list : source.lists)
+    {
+      list.isHeld = false;
+    }
+    for (ChainTable& chain : source.chains)
+    {
+      for (StretchPlace& stretch : chain.stretches)
+      {
+        stretch.isHeld = false;
+      }
+    }
+  }
   // A suspension may be lifted while this device only reads. What was passed over for it is tried again from the newest.
   const std::uint64_t cutNow = CutOf(_device);
   if (std::ranges::any_of(source.heads, [&source, cutNow](const Encoding::BackupHead& _head)

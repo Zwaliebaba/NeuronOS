@@ -161,6 +161,7 @@ private:
     /// What the log said of the carried events that are not held, while its events were those of `voidRevision`.
     std::map<Crypto::Hash256, bool> isVoid;
     std::uint64_t voidRevision = 0;
+    std::optional<std::uint64_t> passedOverAt;          // the log's revision when an event was last passed over as void
     std::vector<std::vector<std::uint8_t>> lockRecords; // the records of locks the manifest names, in its order
     std::size_t suspensionBytes = 0;                    // of the records of suspensions that were read
     std::uint64_t cut = 0;                              // the cut that the candidates were last passed over by
