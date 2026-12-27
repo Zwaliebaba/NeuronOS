@@ -345,7 +345,7 @@ public:
     submit(second, true);
     submit(third, true);
     owner.pair.Launch(Side::Edge);
-    owner.pair.Simulation().RunFor(5 * 60 * SECOND);
+    owner.pair.Simulation().RunFor(300 * SECOND);
     requireBothAt(third);
     Assert::IsTrue(owner.HoldsEvent(Side::Edge, second) && owner.HoldsEvent(Side::Edge, third));
 
