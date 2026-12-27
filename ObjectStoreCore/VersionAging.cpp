@@ -208,6 +208,8 @@ void VersionAging::PickQuestions() noexcept
 {
   const auto& objects = m_storage.Index().Objects();
   m_toAsk.clear();
+  // No more days are kept than there are objects.
+  std::erase_if(m_answeredDay, [&objects](const auto& _answered) noexcept { return !objects.contains(_answered.first); });
   // From behind the object whose turn was last, around once.
   auto next = objects.upper_bound(m_askedLast);
   for (std::size_t seen = 0; seen != objects.size() && m_toAsk.size() != AGING_ASKS_MAX; ++seen, ++next)
@@ -219,14 +221,19 @@ void VersionAging::PickQuestions() noexcept
     const HeldObject& object = next->second;
     const std::optional<Encoding::DayCountEntry>& kept = m_storage.Index().DayCountKept();
     const std::uint64_t today = kept ? kept->dayCount : 0;
-    // One that has no count yet, or one whose count has run.
+    // One that has no count yet, or one whose count has run. And one with a count that the broker gave no verdict on
+    // for AGING_ASK_AGAIN_DAYS, or in this life: what the broker judges a version by is not only what gives the log
+    // another name, so a count is not left alone for its whole length.
+    const auto answered = m_answeredDay.find(next->first);
+    const bool isAskedAgain =
+      answered == m_answeredDay.end() || today < answered->second || today - answered->second >= AGING_ASK_AGAIN_DAYS;
     const bool isOneToAskFor = IsSettled(next->first, object) &&
                                std::ranges::any_of(object.writes,
                                                    [&](const Crypto::Hash256& _write)
                                                    {
                                                      const HeldVersionNotes* noted = m_storage.Index().FindVersionNotes(_write);
-                                                     return MayGrowOld(object, _write) &&
-                                                            (noted == nullptr || !noted->countBeganDay || IsDue(object, _write, today));
+                                                     return MayGrowOld(object, _write) && (noted == nullptr || !noted->countBeganDay ||
+                                                                                           isAskedAgain || IsDue(object, _write, today));
                                                    });
     if (isOneToAskFor)
     {
@@ -404,6 +411,7 @@ void VersionAging::TakeAnswer(const Encoding::VersionsJudged* _judged, std::uint
   // A turn that was noted and is named no more: nothing is known of what became of it, so nothing begins.
   const bool isYes = _judged->verdict == Encoding::VersionsVerdict::Admitted && (isTurnKept || _judged->identityTurn.has_value());
   const std::uint64_t today = index.DayCountKept()->dayCount;
+  m_answeredDay[asked->question.object] = today; // a yes or a no, on the store as it is
   bool isFromAsked = false;
   std::vector<Crypto::Hash256> due;
   for (const Crypto::Hash256& write : object->writes)

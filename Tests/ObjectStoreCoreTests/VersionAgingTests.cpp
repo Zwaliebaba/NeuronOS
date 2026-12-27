@@ -343,6 +343,41 @@ public:
     Assert::IsTrue(bench.CountBegan(versions[1]) == 70 && bench.CountBegan(versions[2]) == 70);
   }
 
+  TEST_METHOD(AnObjectWithACountIsAskedAboutAgainAfterSevenDaysAndANoStopsTheCount)
+  {
+    Bench bench;
+    const std::vector<MadeChange> versions = bench.ValueOf(3);
+    bench.GoToDay(2);
+    bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted);
+    bench.GoToDay(8);
+    Assert::IsFalse(bench.aging.NextQuestion().has_value(), L"asked again before seven days passed");
+    bench.GoToDay(9);
+    bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted);
+    Assert::IsTrue(bench.CountBegan(versions[1]) == 2, L"a yes during the count began it anew");
+    bench.GoToDay(15);
+    Assert::IsFalse(bench.aging.NextQuestion().has_value(), L"the seven days do not count from the last answer");
+    // Not yet is no verdict: the question comes again at the next look.
+    bench.GoToDay(16);
+    bench.Answer(versions[1], versions[2], VersionsVerdict::NotYet);
+    Assert::IsTrue(bench.CountBegan(versions[1]) == 2);
+    bench.GoToDay(17);
+    bench.Answer(versions[1], versions[2], VersionsVerdict::NotAdmitted);
+    Assert::IsFalse(bench.CountBegan(versions[1]).has_value(), L"the version is held and its count ran on");
+  }
+
+  TEST_METHOD(AStoreThatStartsAsksAboutEveryObjectWithACount)
+  {
+    Bench bench;
+    const std::vector<MadeChange> versions = bench.ValueOf(3);
+    bench.GoToDay(2);
+    bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted);
+    // Another life of the part that asks, over the same store.
+    VersionAging again(bench.storage, bench.keeping, HistoryRule{.isDroppingOn = true});
+    again.Advance(bench.now);
+    const auto question = again.NextQuestion();
+    Assert::IsTrue(question.has_value() && question->version == versions[1].name, L"the day of the last verdict outlived the life");
+  }
+
   TEST_METHOD(AnAnswerIsThrownAwayIfTheStoreWroteAnythingSinceItAsked)
   {
     Bench bench;
@@ -426,7 +461,9 @@ public:
     bench.GoToDay(2);
     bench.Answer(versions[1], versions[3], VersionsVerdict::Admitted);
     bench.GoToDay(91);
-    Assert::IsFalse(bench.aging.NextQuestion().has_value(), L"eighty-nine days have passed, and the broker is asked");
+    // Asked again during the count, and the yes lets nothing go: eighty-nine days have passed.
+    bench.Answer(versions[1], versions[3], VersionsVerdict::Admitted);
+    Assert::IsTrue(bench.IsWhole(versions[1]) && !bench.IsGivenUp(versions[1]), L"a version went before its count had run");
     bench.GoToDay(92);
     // The head was stored in this life and never read back: nothing goes on the first yes.
     bench.Answer(versions[1], versions[3], VersionsVerdict::Admitted);
@@ -459,7 +496,8 @@ public:
     Assert::IsTrue(bench.IsWhole(versions[1]), L"a contest ended meanwhile, and the version went");
     Assert::IsTrue(bench.CountBegan(versions[1]) == 101, L"the count begins again with the turn");
     bench.GoToDay(150);
-    Assert::IsFalse(bench.aging.NextQuestion().has_value());
+    bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted, Name(0x72));
+    Assert::IsTrue(bench.IsWhole(versions[1]) && bench.CountBegan(versions[1]) == 101, L"a yes during the count changed it");
     bench.GoToDay(191);
     bench.Answer(versions[1], versions[2], VersionsVerdict::NotAdmitted, Name(0x72));
     Assert::IsTrue(bench.IsWhole(versions[1]) && !bench.CountBegan(versions[1]).has_value(), L"a no stops the count and drops nothing");

@@ -38,6 +38,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -51,6 +52,8 @@ inline constexpr std::uint64_t AGING_LOOK_NANOSECONDS = 60'000'000'000;
 /// For how many objects the broker is asked after one look. Each answer reads every write of its object, so this bounds
 /// what a look costs the broker. The objects take turns (AGENTS.md R16).
 inline constexpr std::size_t AGING_ASKS_MAX = 16;
+/// An object with a count is asked about again after as many days without a verdict of the broker.
+inline constexpr std::uint64_t AGING_ASK_AGAIN_DAYS = 7;
 
 class VersionAging
 {
@@ -110,6 +113,8 @@ private:
   std::deque<Crypto::Hash256> m_toAsk; // objects
   Crypto::Hash256 m_askedLast{};       // the object whose turn was last
   std::optional<Asked> m_asked;
+  /// The day the broker last gave a verdict on an object, in this life. At most one for each object the store holds.
+  std::map<Crypto::Hash256, std::uint64_t> m_answeredDay;
 };
 
 } // namespace Neuron::ObjectStoreCore
