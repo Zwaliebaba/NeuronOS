@@ -1,11 +1,12 @@
 # ADR-130 — Old versions go after a time
 
-**Status:** in part in the code, not yet reviewed by the owner. Taken while carrying out package P49 of the build plan,
-2026-12-26. The owner decided the two numbers it starts from: old versions are kept for 90 days (D7), and a version that
-was itself current for 90 days or longer stays (D12). **Nothing is dropped yet.** What is in the code is the counting of
-days, the way an object says that its old versions may go, what a store notes of a version, and what stores say to each
-other about a version whose content one of them gave up. No code gives a version up, so none of the last is said yet. The design was reviewed for security before anything was
-built, and the code that drops is reviewed again before it merges.
+**Status:** in the code and switched off, not yet reviewed by the owner. Taken while carrying out package P49 of the
+build plan, 2026-12-26. The owner decided the two numbers it starts from: old versions are kept for 90 days (D7), and a
+version that was itself current for 90 days or longer stays (D12). **Nothing is dropped yet**: the rule that lets a
+store give a version up, `HistoryRule::isDroppingOn`, is off, and no build turns it on. It waits for the owner on two
+questions, both under *What this leaves open*: a household of two devices, and a version that stood long on a device
+this one never hears from directly. The design was reviewed for security before anything was built, and the code that
+drops before it merged.
 
 ## Context
 
@@ -93,7 +94,7 @@ chunks may have come from a device that kept them (`StoreIndex::LacksContent`).
 
 ### What stores say to each other
 
-Sync has version 2 ([ADR-062](ADR-062-what-object-stores-say-to-each-other.md)), and a build reads it alone.
+Sync has version 3 ([ADR-062](ADR-062-what-object-stores-say-to-each-other.md)), and a build reads it alone.
 
 - **A statement of chains says where no content is vouched for**, in at most sixteen spans of each chain
   (`ChainStatement::withoutContent`). They cover versions *taken without content*. A cache device lets nothing go on the
@@ -141,9 +142,9 @@ A store never hears of a suspension, so it can't know whether what replaced a ve
 - **Yes is said only on a view that is fresh by the word of a device that signed none of those versions**, and is not
   this device. A stolen device signed what replaced the version, and is no witness for its own work. Where the log
   names no other device the view is fresh.
-- **Nothing is admitted while the identity is contested**: nobody can suspend anything then. The answer names the last
-  switch of root keys that counts, which is also what ends a contest, so that a store can start its counts again after
-  one it never saw.
+- **Nothing is admitted while the identity is contested**: nobody can suspend anything then. The answer names the judged
+  log as it stands (below, *When a version goes*), so that a store can start its counts again after a contest or
+  anything else it never saw.
 - **The answer names the version that is the value now**: where an heir decides, the end of the order as the broker
   judges it, and else the head, only together with *admitted*. Under a suspension the write that nothing follows is
   not the value, so none is named then. A removed device's writes above its heir's start are no part
@@ -166,17 +167,64 @@ A backup lists the changes and items a store holds, and never works out chunk na
 holds a change whole (`ObjectStoreCore/BackupReading`), a store counts a version given up or taken without content as
 complete where every head of its object is whole.
 
+### When a version goes
+
+`ObjectStoreCore/VersionAging` looks at the versions at most once a minute, and only when something was stored since
+its last look. The store's own count of days is such a write, so a store that takes nothing else still looks.
+
+**A home device notes the day it took a version as its object's value**, whether its own dropping is on or off, for
+objects that say yes and for one head only: two heads count for neither. A version whose successor was noted 90 days
+or more after it has stood long, and stays for good. So does the head a store finds when it first looks at an object:
+nobody saw there how long it stood before.
+
+**A count begins with the broker's yes.** For each object the store asks about its oldest version that may go, at most
+16 objects after one look, in turn. A yes begins the count of every version from that one up to the head. A no stops
+them, and so does a second head or a head that is not whole. *Not yet* changes nothing. While a count runs the object
+is asked about again every 7 days and once in each life of the store: what the broker judges a version by is more than
+its key log.
+
+**The broker names the judged log as it stands** with every answer: the hash, under `HashKind::IdentityTurn`, of every
+event that cannot be left out with its standing, and of whether the identity is contested. A lift, accepted held work,
+a removal and a switch each give another name. A store that is given another name than it noted starts every count
+again and drops nothing on that answer. So a version that was held and counts again is never dropped on a count from
+before. The name is compared and nothing is looked up by it.
+
+**A version goes when its count has run 90 days and the broker says yes once more.** The store compares its receipt
+with the one it asked at and writes the entry in the same turn, with nothing awaited between: an answer that is older
+than anything the store took is thrown away. Then all of this holds:
+
+- the object has one head, which is whole here, durable, and was read back from the byte store in this life;
+- nothing of the object was read or written in the last minute, and no chunk of the version was stored again in this
+  life;
+- nothing keeps the version for good (`VersionAging::StaysForGood`, the one place for it): it did not stand long here,
+  no device's word that it stood long there stands or waits, and how long it stood is worked out;
+- the store is not being written anew. The copy is checked against the store item by item and holds that a home
+  device's store drops none, so a drop during a copy would end it as *not the same*;
+- a chunk goes only if no manifest of a version that is kept names it, in any object.
+
+The entry names the versions and the chunks, so that reading the store again never works out another set.
+
+**A version given up that is the value again** comes back: where the broker names it as the value, or a version below
+it, it is noted as without content and asked of the other devices as one taken without content is.
+
+### A device says which versions stood long on it
+
+A device that is added, or was away, sees a version as the value for less time than the device that wrote it. So sync
+version 3 has the answering device say it. An answer with changes names the versions those changes came after that
+stood long on it, and an answer with items names those of the changes asked about. It speaks from its own count only,
+and never passes on another device's word.
+
+The asker checks the answer: each version named is one that answer could speak of, or nothing of the answer is taken.
+It checks who speaks: the device the broker carried the question to, which the key events here name as a home device,
+and which no event here suspends or removes. It then notes the word under that device, once the version's change is
+stored. Of one device's words for an object the 16 latest stand, and no word puts out another device's: one device
+keeps at most 16 versions of an object on every other, and an object at most 16 times the home devices of the log. A
+word that stands stays when its device is removed later.
+
 ## What follows, and is not built
 
-A device that comes back from a backup, and the dropping itself. They come in further pull requests, and this record is completed with them. In short, a version of such an object will go only when all of this holds on the
-device that drops it:
-
-- the broker says that every version from it up to the head is admitted, as above;
-- the object has one head, and the head is whole on this device and was read back from its disk;
-- 90 days have passed by this store's own count since the broker first said so;
-- the version was itself current for less than 90 days;
-- no other version that is kept, of any object, names the chunk.
-
+A device that comes back from a backup. Its broker will answer *not in the backup* for a chunk the node lacks, and the
+verdict of a restore will count the versions without content.
 
 ## What was not done
 
@@ -193,12 +241,32 @@ device that drops it:
   signed the versions, it counts as the witness all the same, as it does for a call. With the strict answer nothing
   that the other device decides would ever go in a household of two. This is the owner's to decide, and one line in
   `VersionJudging::IsViewFreshFor`.
+- **A word does not pass through a third device.** Where a device takes the change that ended a version from a
+  storage node, a cache device or another device that did not count the days itself, nobody tells it that the version
+  stood long, and it goes by its own shorter count. The version then stays on the device that counted and on those
+  that took that change from it, and not everywhere, which D12 asks for. The owner was asked. The answers on the
+  table are to drop only after the deciding device itself has said that the version did not stand long, to accept
+  this, or a signed statement that every device passes on. `VersionAging::StaysForGood` is where the first would go.
+- **A busy store may keep no answer.** An answer is thrown away when the store took anything since it asked. A store
+  that takes a write every few seconds for months drops nothing. That errs to keeping.
+- **One old version that is refused for good keeps every later one.** The question starts at the oldest version that
+  may go, and a no stops every count of the object. A device that was once valid and wrote one version that never
+  counts switches the dropping off for that object. No content is lost by it.
+- **Whoever gets a key event taken puts the dropping off.** Every event that stays in the log gives it another name,
+  also one that is not authorized, and each restarts every count: one event in 90 days is enough. That takes a device
+  that can show this device's broker an event with signatures that hold. No content is lost by it.
+- **Nothing goes before the runtime has stated its tasks**, because the store reads nothing back until then, and
+  nothing in the first days of a store's count.
+- **A word can be lost.** Words wait in memory for their version's change, 256 for a device. A store that ends before
+  the change is stored hears the word again with the change, but one that already took the change from elsewhere does
+  not. A peer that speaks sync version 2 says nothing, and is not synced with at all.
+- **The first head a store sees stays for good on it**, and it says to the others that it stood long. That is one
+  version for each object and device, kept although it may have been current for a minute.
+- **A version that was a head beside a second head has no day**, and counts as never having been current.
 - **One object can have a version without content as its value for a while.** Where a device was away for more
   versions of one object in a row than are held back, they are taken as they are, so that it gets to the newest at all.
   Until that one has come the object reads *not available offline*. A store that lies can't make such versions up.
 - **A crash between two records** of more than 512 held-back changes leaves the same, until the next round.
-- **The runtime does not pass *not kept* on to an app yet.** Nothing answers so before something drops.
-
 - **An object made before this, or by the fixture tool, keeps everything.** Nothing changes a creation afterwards.
 - **Nothing lets a person go back to an earlier version.** No interface reads one. The owner's reason for D12 was that
   a theft found late can be undone, and what will be kept for that has nothing to choose it by yet.
@@ -234,8 +302,29 @@ On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer. MSVC runs
 - `Tests/BrokerCoreTests/VersionJudgingTests.cpp`: yes only once a device that signed none of the versions was heard
   from; another head or an unknown version; two heads; a write from outside the line; a version above a suspension's
   cut; a contested identity; an heir that has written nothing and one that has; the view's number; a view that moves while the writes are read. The stand-in store gives two writes a page, so each of these reads several. **Not tested:** a
-  household of two, the switch named in the answer, and an object with more writes than are judged.
+  household of two, and an object with more writes than are judged.
 - `Tests/RuntimeServiceCoreTests/ContentCallTests.cpp`: an app is told *not kept* where the store says so, and not
   where a chunk is only missing.
+- `Tests/ObjectStoreCoreTests/VersionAgingTests.cpp`, the class by itself on a store with days that the test sets:
+  the day of a head, a version that stood for the period, the first head, a second head; the count from the first yes,
+  a no, *not yet*, an answer older than the store, another name of the log; once for an object and 16 after a look;
+  again after 7 days and in a new life; a version that goes on the second yes with the head read back, and nothing
+  that goes on a no, on another name, for an object used lately, or of a chunk that a kept version names; a version
+  given up that is the value again; a word that keeps a version, one that waits for its version, the 16 latest of one
+  device and none of another put out; what a device says with the change that ended a version; nothing asked while
+  dropping is off; nothing given up while the store is written anew, and a drop forced then ends the copy as *not the
+  same*. That test was seen to fail without the guard.
+- `Tests/ObjectStoreCoreTests/VersionDroppingTests.cpp`, whole stores on simulated machines, a period of two days and
+  a day of ten minutes: an old version goes on two devices and the value stays; a store left alone after a start
+  still lets versions go, which was seen to fail while the count of days was kept after the look; a version that
+  stood long on its writer stays on a device that saw it for no time; a home device's word is taken, under its own
+  name, and a cache device's is not; an answer that speaks of a version it could not speak of is not taken; three
+  stores that are written anew whenever they grew by a tenth, with a machine going down in every quarter of a day for
+  six days, end whole, with the value there and old versions gone. **Not tested:** a real day, a real broker beside a
+  store that drops, a suspended device's word, and more than 256 words waiting.
+- `Tests/BrokerCoreTests/VersionJudgingTests.cpp` also: the log has another name after a suspension, a lift and
+  accepted held work, the same after a start and in whatever order its events came, and an event that can be left out
+  is not in it.
+- `Tests/SyncTests/SyncMessageTests.cpp` also: version 3, the two lists, their order and bounds, version 2 refused.
 - `Tests/ObjectStoreCoreTests/ItemFetchingTests.cpp`: a chunk makes way only once no device in reach may still give
   it. **Not tested:** asking for content where more than 65,536 chunks came to nothing.
