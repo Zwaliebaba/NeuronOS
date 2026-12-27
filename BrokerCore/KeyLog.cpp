@@ -478,9 +478,11 @@ RecordVerdict KeyLog::TakeRootSigned(const Crypto::Hash256& _name, const Encodin
   WriteBody(described, event->body, std::make_index_sequence<std::variant_size_v<Encoding::KeyEventBody>>{});
   if (change != nullptr && !m_isOffering && !HoldsAll(event->restsOn) && IsByTheFallbackKey(_event))
   {
-    // A switch may rest on an event that was made void and is kept: the replacement that brought its signing key in
-    // (ADR-149). That is held again with it, and the rules say what it is worth. Only for a switch by the fallback
-    // key that was committed to: whoever holds a root key alone makes no broker do this work.
+    // A switch may rest on an event that was made void and is kept. Since ADR-151 that is a replacement which another
+    // switch left out, so this one is a rival of that switch: it counts for nothing, and it contests the identity. It
+    // has to be taken all the same, or this device would not see a contest that a device which heard of the two in
+    // another order does see. The kept event is held again with it, and the rules say what both are worth. Only for a
+    // switch by a fallback key that was committed to: whoever holds a root key alone makes no broker do this work.
     PullFromShelf(event->restsOn, 0);
   }
   if (!HoldsAll(event->restsOn) || !HasRoomFor(described.kind))

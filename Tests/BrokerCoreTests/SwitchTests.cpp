@@ -1585,8 +1585,36 @@ public:
     Assert::IsTrue(prepared.devicesHeld == std::vector{laptop});
   }
 
-  TEST_METHOD(ReviewASwitchThatRestsOnAKeptEventIsTaken)
+  TEST_METHOD(ReviewARivalSwitchThatRestsOnAKeptReplacementContestsWhateverTheOrder)
   {
+    // A thief holds the second root key and the paper of the fallback key. They forge a replacement that names their
+    // key, and write a switch by their key and the fallback key that rests on it. The owner switches first, leaving
+    // the forgery out, so the forgery is kept and not held. Then the thief's switch arrives, alone.
+    Seat seat(CENTER);
+    const TestKey forgers(66);
+    const Forgery forgery = Forge(seat, forgers);
+    seat.Start();
+    Take(seat, forgery.record);
+    const OwnerAnswer asked = seat.Ask(Encoding::AskPrepare{.rootKey = forgers.Name(), .wish = WishFor({})});
+    Assert::AreEqual(std::uint32_t{0}, asked.detail, L"the thief's switch was not prepared");
+    const Encoding::SwitchPrepared thiefs = std::get<Encoding::SwitchPrepared>(*Encoding::ReadIdentityResult(asked.body));
+    const Hash256 thiefsName = NameOfEvent(thiefs.event);
+    const Encoding::SignedRecord rival{.record = thiefs.event, .signatures = SignedByAll(thiefsName, {TestKey(FALLBACK), forgers})};
+
+    static_cast<void>(seat.Switch(WishFor({forgery.name}), 0));
+    Assert::IsFalse(seat.Devices().isContested);
+    const auto taken = seat.machine.AskAsStore(0, Encoding::TakeKeyEvents{{rival}});
+    const auto verdicts = ResultOf<Encoding::KeyEventsTaken>(taken).verdicts;
+    static_cast<void>(seat.machine.RunUntil([] { return false; }, SECOND));
+    Logger::WriteMessage((L"verdict of the rival switch: " + std::to_wstring(static_cast<int>(verdicts.front()))).c_str());
+    Logger::WriteMessage(seat.Devices().isContested ? L"contested" : L"not contested");
+    Assert::IsTrue(seat.Devices().isContested, L"a device that took the owner's switch first does not see the contest");
+  }
+
+  TEST_METHOD(ReviewASwitchOfAKeyWhoseReplacementLostToARivalIsTaken)
+  {
+    // Before ADR-151 the owner's replacement was kept on the shelf here, and the switch rested on a kept event. It
+    // stays in the log now. A switch that rests on a kept event is the rival switch of the test before this one.
     Usurped usurped;
     Seat seat(CENTER, Usurp(usurped));
     seat.Start();
