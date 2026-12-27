@@ -518,6 +518,23 @@ public:
       const auto submitted = owner.Done<Encoding::EventSubmitted>(owner.Ask(Side::Center, {Encoding::AskSubmit{*signedEvent}}).front());
       Assert::IsTrue(submitted.verdict == Encoding::RecordVerdict::Taken && submitted.counts == _counts);
     };
+    // The desk refuses one whose key was replaced meanwhile, so whoever signs a second gets it to the center without the
+    // desk. Here the store of the stopped center is given it, as a commit of its own.
+    const auto bringWithoutTheDesk = [&](const Bytes& _event)
+    {
+      const auto signedEvent = FixtureCore::SignWithRootKey(FIXTURE_SEED, one, _event);
+      Assert::IsTrue(signedEvent.has_value());
+      owner.StopAt(Side::Center);
+      Assert::AreEqual(static_cast<std::uint32_t>(Encoding::ServiceDetail::KeyIsNoRootKey),
+                       owner.Ask(Side::Center, {Encoding::AskSubmit{*signedEvent}}).front().detail);
+      Assert::IsFalse(owner.HoldsEvent(Side::Center, _event));
+      owner.StopAt(Side::Center);
+      Encoding::StoreCommit commit;
+      commit.entries.emplace_back(Encoding::KeyEventEntry{_event});
+      commit.entries.emplace_back(Encoding::SignatureEntry{signedEvent->signatures});
+      owner.pair.AppendRecord(Side::Center, Encoding::WriteStoreRecord(commit).value_or(Bytes{}));
+      owner.pair.Launch(Side::Center);
+    };
     const auto rootKeysAt = [&](Side _side)
     {
       owner.StopAt(_side);
@@ -553,8 +570,10 @@ public:
       owner.pair.Fail("the first replacement did not reach the other installation");
     }
     owner.StopAt(Side::Edge);
-    submit(second, true);
-    submit(third, true);
+    bringWithoutTheDesk(second);
+    Assert::IsTrue(std::ranges::contains(rootKeysAt(Side::Center), keyOf(second)));
+    bringWithoutTheDesk(third);
+    Assert::IsTrue(std::ranges::contains(rootKeysAt(Side::Center), keyOf(third)));
     owner.pair.Launch(Side::Edge);
     owner.pair.Simulation().RunFor(300 * SECOND);
     requireBothAt(third);

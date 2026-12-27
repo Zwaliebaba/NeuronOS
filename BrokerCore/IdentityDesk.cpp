@@ -400,7 +400,7 @@ void IdentityDesk::Prepare(const Encoding::AskPrepare& _asked, OnAnswer&& _onAns
     // A second replacement of a key takes the first one's place when its hash is lower, and what the first one's key
     // signed goes with it (ADR-151). So this device writes none for a key that is no root key as it judges. Whoever
     // signs without this desk is not held by that, and the rules decide between the two.
-    if (!std::ranges::contains(identity.log.Judged().rootKeys, replaced->removedKey))
+    if (!IsRootKey(identity.log.Judged(), replaced->removedKey))
     {
       _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::KeyIsNoRootKey)));
       return;
@@ -641,6 +641,19 @@ void IdentityDesk::Submit(Encoding::AskSubmit&& _asked, OnAnswer&& _onAnswer) no
     _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::RootKeyNotShown)));
     return;
   }
+  // A replacement that was prepared while its key was a root key and is handed in after another replacement of that
+  // key arrived would stand against that one, as one prepared now would (ADR-151). So it is not taken at this door.
+  // One that the log holds already is the one that replaced the key, handed in again.
+  if (const auto* replaced = std::get_if<Encoding::ReplaceRootKey>(&event->body))
+  {
+    const Rules::JudgedLog& judged = m_parts.identity.log.Judged();
+    const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::KeyEvent, _asked.event.record);
+    if (!IsRootKey(judged, replaced->removedKey) && Rules::FindEvent(judged, name) == Rules::NO_EVENT)
+    {
+      _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::KeyIsNoRootKey)));
+      return;
+    }
+  }
   Take(std::move(_asked.event), std::move(_onAnswer));
 }
 
@@ -678,10 +691,11 @@ void IdentityDesk::SubmitSwitch(Encoding::AskSubmitSwitch&& _asked, OnAnswer&& _
   Take(std::move(_asked.event), std::move(_onAnswer));
 }
 
-void IdentityDesk::TakeCarriedSwitch(Encoding::SignedRecord&& _event, std::function<void()>&& _onDone) noexcept
+void IdentityDesk::TakeCarried(Encoding::SignedRecord&& _event, std::function<void()>&& _onDone) noexcept
 {
   const auto event = Encoding::ReadKeyEvent(_event.record);
-  if (!event || !std::holds_alternative<Encoding::SwitchRootKeys>(event->body))
+  if (!event ||
+      (!std::holds_alternative<Encoding::SwitchRootKeys>(event->body) && !std::holds_alternative<Encoding::ReplaceRootKey>(event->body)))
   {
     _onDone();
     return;
