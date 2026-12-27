@@ -80,6 +80,8 @@ private:
   /// page is still before them, and the other is not.
   [[nodiscard]] bool IsSittingTyped() const noexcept;
   [[nodiscard]] bool IsBetweenPages() const noexcept;
+  /// A page of the screen's own is to be up: a sitting's, or the one that says a sitting was closed.
+  [[nodiscard]] bool IsOwnPageUp() const noexcept;
   /// Passes on what the sitting has to say, and draws its page anew.
   void AfterSitting() noexcept;
   /// Makes the picture anew for the window as it is now.
@@ -100,6 +102,7 @@ private:
   KeySitting m_sitting;
   std::deque<Encoding::ScreenToRuntime> m_said; // what came of a sitting, which goes before any input
   bool m_isWorkSeen = false;                    // the page that says the screen is at work is before the person
+  bool m_isSittingClosed = false;               // the runtime took a sitting away while it was typed into
 
   std::optional<Platform::WindowId> m_window;
   WindowSize m_size;
