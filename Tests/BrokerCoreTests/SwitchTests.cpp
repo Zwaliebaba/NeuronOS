@@ -1526,6 +1526,23 @@ public:
     Assert::IsTrue(added->namedBy == forgery.name);
   }
 
+  TEST_METHOD(WhatTheIdentityCommittedToForAFallbackKeyIsTold)
+  {
+    // The screen holds a key that is typed against these, so that a wrong paper is told before the person writes a
+    // next key down for nothing (ADR-158). A root key adds none: only the inception and a switch commit to one.
+    Seat seat(CENTER);
+    const TestKey forgers(66);
+    const Forgery forgery = Forge(seat, forgers);
+    seat.Start();
+    const auto told = [&seat] { return seat.Done<Encoding::EventsKnown>(Encoding::AskEvents{}).fallbackCommitments; };
+    Assert::IsTrue(told() == std::vector{TestKey(FALLBACK).Name()});
+    Take(seat, forgery.record);
+    Assert::IsTrue(told() == std::vector{TestKey(FALLBACK).Name()});
+    // After a switch the key that signed it is still told, beside the next one: a switch from the past before rests on it.
+    static_cast<void>(seat.Switch(WishFor({forgery.name})));
+    Assert::IsTrue(told() == Sorted({TestKey(FALLBACK).Name(), TestKey(NEXT_FALLBACK).Name()}));
+  }
+
   // ── From the review of the switch's page ──
   [[nodiscard]] static Encoding::SignedRecord ReviewReplace(Seat& _seat, const TestKey& _signer, const Hash256& _removed,
                                                             const TestKey& _added)

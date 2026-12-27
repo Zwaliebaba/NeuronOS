@@ -92,7 +92,7 @@ public:
   explicit FixtureFallbackKeys(FixtureSeed _seed) noexcept;
 
   [[nodiscard]] bool IsStandIn() const noexcept override;
-  void Open(OnOpened _onOpened) noexcept override;
+  void Open(std::span<const Crypto::Hash256> _commitments, OnOpened _onOpened) noexcept override;
   void MakeNext(OnNext _onNext) noexcept override;
   void Sign(const Crypto::Hash256& _name, OnSigned _onSigned) noexcept override;
   void GiveUp() noexcept override;

@@ -123,6 +123,33 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeChoice(_archive, _input.input);
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskFallbackKey>& _ask) noexcept
+{
+  _archive.List(_ask.commitments, 1, ASKED_COMMITMENTS_MAX, [&_archive](auto& _commitment) { _archive.Hash(_commitment); });
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskFallbackSignature>& _ask) noexcept
+{
+  _archive.Hash(_ask.name);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<FallbackKeyOpened>& _opened) noexcept
+{
+  _archive.U32(_opened.algorithm);
+  _archive.Require(_opened.algorithm != 0, EncodingFault::UnknownNumber);
+  _archive.Bytes(_opened.publicKey, 1, FALLBACK_PUBLIC_KEY_BYTES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<NextFallbackKeyMade>& _made) noexcept
+{
+  _archive.Hash(_made.commitment);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<FallbackKeySigned>& _signed) noexcept
+{
+  _archive.Bytes(_signed.record, 0, FALLBACK_SIGNED_BYTES_MAX);
+}
+
 std::expected<std::vector<std::uint8_t>, EncodingFault> WriteRuntimeToScreen(const RuntimeToScreen& _request) noexcept
 {
   return WriteServiceRequest(_request);

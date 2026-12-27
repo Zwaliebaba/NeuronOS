@@ -8,6 +8,9 @@
 //   a shade over both, and a question of NeuronCore's, inside the edge;
 //   the band along the top, and the edge around the window while there is a question.
 //
+// While the person sits with the fallback key (ADR-158) none of that is there: the screen draws a page of its own over
+// the whole window, under the band and the edge of a question, and no list has any part in it.
+//
 // The last two are drawn from here and last of all, and nothing that comes in a list can be over them. That is what
 // tells a question of NeuronCore's from an app that draws one: the band says it in words and in a color it has at no other
 // time, and the edge closes around the window, both where no app reaches.
@@ -19,6 +22,7 @@
 #include "Drawing/Scene.h"
 #include "Drawing/Surface.h"
 #include "Encoding/RuntimeScreenCalls.h"
+#include "ScreenCore/KeySitting.h"
 
 #include <cstdint>
 #include <optional>
@@ -65,17 +69,25 @@ class ShownPicture
 {
 public:
   /// Nothing when a list of NeuronCore's own breaks a rule. An app's that does is left out. The fonts outlive the
-  /// picture, and the window has at least one pixel.
+  /// picture, and the window has at least one pixel. With `_isAppKeptAway` the app's list is not read at all, and the
+  /// picture is as if no app were open: that is for while this process holds a fallback key (ADR-158).
   [[nodiscard]] static std::optional<ShownPicture> Make(const Encoding::ShowPicture& _picture, const Drawing::FontSet& _fonts,
-                                                        const WindowSize& _window) noexcept;
+                                                        const WindowSize& _window, bool _isAppKeptAway = false) noexcept;
   /// What is there to see before the runtime has said anything.
   [[nodiscard]] static std::optional<ShownPicture> MakeWaiting(const Drawing::FontSet& _fonts, const WindowSize& _window) noexcept;
+  /// The page of a sitting with the fallback key, and nothing of what the runtime showed. `_number` is that of the last
+  /// picture the runtime asked for, which the room of the window is still said of.
+  [[nodiscard]] static std::optional<ShownPicture> MakeSitting(const ShownSitting& _sitting, std::uint64_t _number,
+                                                               const Drawing::FontSet& _fonts, const WindowSize& _window) noexcept;
 
   [[nodiscard]] std::uint64_t Number() const noexcept;
   [[nodiscard]] bool IsAppLeftOut() const noexcept;
   /// The question's number, if there is one, and whether every word of it is inside the window and none is cut off.
   [[nodiscard]] std::optional<std::uint64_t> Question() const noexcept;
   [[nodiscard]] bool IsQuestionWhole() const noexcept;
+  /// It is the page of a sitting with the fallback key, and whether that page says that the screen is at work.
+  [[nodiscard]] bool IsSitting() const noexcept;
+  [[nodiscard]] bool IsSittingAtWork() const noexcept;
 
   /// Draws all of it on a surface as large as the window.
   void Paint(Drawing::Surface& _surface) const noexcept;
@@ -99,6 +111,8 @@ private:
   std::optional<Drawing::Scene> m_own; // the band and the edge
   bool m_isAppLeftOut = false;
   bool m_isQuestionWhole = false;
+  bool m_isSitting = false;
+  bool m_isSittingAtWork = false;
 };
 
 } // namespace Neuron::ScreenCore

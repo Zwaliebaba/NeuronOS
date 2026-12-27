@@ -9,6 +9,7 @@
     <ClCompile Include="BackupDesk.cpp" />
     <ClCompile Include="RecoveryKeyLocks.cpp" />
     <ClCompile Include="RecoveryNumbers.cpp" />
+    <ClCompile Include="FallbackKeyText.cpp" />
     <ClCompile Include="BackupReading.cpp" />
     <ClCompile Include="BackupRecords.cpp" />
     <ClCompile Include="BackupMessages.cpp" />
@@ -76,6 +77,7 @@
     <ClInclude Include="RecoveryNote.h" />
     <ClInclude Include="RecoveryKeyLocks.h" />
     <ClInclude Include="RecoveryNumbers.h" />
+    <ClInclude Include="FallbackKeyText.h" />
     <ClInclude Include="BackupDesk.h" />
     <ClInclude Include="BackupReading.h" />
     <ClInclude Include="BackupRecordLayouts.h" />

@@ -179,6 +179,10 @@ public:
   /// Every root key this log has heard of, in ascending order of their names: those that an event it holds names,
   /// whether they count or not, and those that only a kept event names. For a person to say which were not theirs.
   [[nodiscard]] std::vector<ShownRootKey> ShownRootKeys() const noexcept;
+  /// What the inception and every switch that is held here committed to for a fallback key, in ascending order, and at
+  /// most `_countMax` of them, of which the one that the log as it counts commits to is always one. A switch is held
+  /// only with the signature of the fallback key before it, so nobody without one adds to these.
+  [[nodiscard]] std::vector<Crypto::Hash256> FallbackCommitments(std::size_t _countMax) const noexcept;
   /// The devices whose addition is among those kept events and that were removed or suspended when the log lost the
   /// event that said so, whoever signed that: a switch brings none of them back unless the person names it. In
   /// ascending order.

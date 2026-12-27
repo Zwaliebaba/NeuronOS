@@ -896,6 +896,7 @@ void IdentityDesk::ListEvents(const Encoding::AskEvents& _asked, const OnAnswer&
     known.rootKeys.push_back(
       {.group = *key.group, .counts = IsRootKey(judged, key.name), .namedBy = key.namedBy, .broughtInBy = key.broughtInBy});
   }
+  known.fallbackCommitments = m_parts.identity.log.FallbackCommitments(Encoding::FALLBACK_COMMITMENTS_MAX);
   _onAnswer(With(Outcome::Done, 0, known));
 }
 

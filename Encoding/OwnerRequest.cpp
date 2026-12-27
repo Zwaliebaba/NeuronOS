@@ -192,6 +192,14 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                                    EncodingFault::Contradiction);
                 });
   _archive.U32(_known.rootKeysLeftOut);
+  Crypto::Hash256 previousCommitment{};
+  _archive.List(_known.fallbackCommitments, 0, FALLBACK_COMMITMENTS_MAX,
+                [&_archive, &previousCommitment](auto& _commitment)
+                {
+                  DescribeName(_archive, _commitment);
+                  _archive.Require(previousCommitment < _commitment, EncodingFault::NotInOrder);
+                  previousCommitment = _commitment;
+                });
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<IdentityResult>& _result) noexcept

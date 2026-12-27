@@ -328,7 +328,7 @@ bool FixtureFallbackKeys::IsStandIn() const noexcept
   return true;
 }
 
-void FixtureFallbackKeys::Open(OnOpened _onOpened) noexcept
+void FixtureFallbackKeys::Open(std::span<const Crypto::Hash256> /*_commitments*/, OnOpened _onOpened) noexcept
 {
   const Encoding::KeyGroup group = FallbackKeyGroup();
   _onOpened(&group);
