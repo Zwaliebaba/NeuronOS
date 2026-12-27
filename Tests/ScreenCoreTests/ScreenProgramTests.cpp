@@ -588,6 +588,58 @@ public:
     Assert::AreEqual(std::size_t{1}, fixture.Heard<Encoding::TextTyped>().size());
   }
 
+  TEST_METHOD(ASittingThatTheRuntimeTakesAwayWhileItIsTypedLeavesAPageUntilThePersonPresses)
+  {
+    // ADR-159. The person looked at the bar and then at the paper. A runtime that lies takes the sitting away and shows
+    // a page of its own that asks for the lines. What is typed on must not reach it.
+    Fixture fixture;
+    static_cast<void>(fixture.Show(Picture(1)));
+    fixture.Do([](InputQueue& _queue) { _queue.Focus(true); });
+    fixture.Run();
+    static_cast<void>(fixture.Ask(Encoding::AskFallbackKey{.commitments = {Crypto::Hash256{7}}}));
+    fixture.Run();
+    Assert::IsTrue(fixture.program->OnScreen() != nullptr && fixture.program->OnScreen()->IsSitting());
+    fixture.Type("0123");
+    fixture.heard.clear();
+
+    static_cast<void>(fixture.Ask(Encoding::ForgetFallbackKey{}));
+    static_cast<void>(fixture.Show(Picture(2)));
+    fixture.Type("4567 89AB");
+    fixture.Press(Key::Enter);
+    fixture.Run();
+    Assert::IsTrue(fixture.program->OnScreen()->IsSittingClosed(), L"the runtime's page came up while the person typed");
+    Assert::IsTrue(fixture.Words().contains("Stop typing"));
+    fixture.Type("CDEF");
+    Assert::IsTrue(fixture.Heard<Encoding::TextTyped>().empty(), L"a line of the key was typed to the runtime");
+    Assert::IsTrue(fixture.Heard<Encoding::KeyPressed>().empty());
+
+    // A press of the pointer is no typing. After it the window is the runtime's again.
+    fixture.Click(20, 400);
+    fixture.Run();
+    Assert::IsFalse(fixture.program->OnScreen()->IsSitting());
+    Assert::AreEqual(std::uint64_t{2}, fixture.program->OnScreen()->Number());
+    fixture.Type("x");
+    Assert::AreEqual(std::size_t{1}, fixture.Heard<Encoding::TextTyped>().size());
+  }
+
+  TEST_METHOD(ASittingThatIsAskedForAgainAfterItWasTakenAwayKeepsTypingInTheScreen)
+  {
+    Fixture fixture;
+    static_cast<void>(fixture.Show(Picture(1)));
+    fixture.Do([](InputQueue& _queue) { _queue.Focus(true); });
+    fixture.Run();
+    static_cast<void>(fixture.Ask(Encoding::AskFallbackKey{.commitments = {Crypto::Hash256{7}}}));
+    fixture.Run();
+    static_cast<void>(fixture.Ask(Encoding::ForgetFallbackKey{}));
+    static_cast<void>(fixture.Ask(Encoding::AskFallbackKey{.commitments = {Crypto::Hash256{7}}}));
+    fixture.Run();
+    Assert::IsTrue(fixture.program->OnScreen()->IsSitting() && !fixture.program->OnScreen()->IsSittingClosed());
+    fixture.heard.clear();
+    fixture.Type("0123");
+    Assert::IsTrue(fixture.Heard<Encoding::TextTyped>().empty());
+    Assert::IsTrue(fixture.Words().contains("1   0123_"));
+  }
+
   TEST_METHOD(ASittingThatThePersonGivesUpIsSaidAndLeavesNothing)
   {
     Fixture fixture;

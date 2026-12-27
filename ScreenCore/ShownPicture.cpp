@@ -236,13 +236,13 @@ constexpr std::int32_t PAGE_ROW_STEPS = 30 * STEPS_PER_UNIT;
   {
   case SittingStage::TypingKey:
     return "It is the paper with eight numbered lines. Type it line by line. What you type stays in this window: no app and no "
-           "other part of NeuronCore sees it. Type only while the bar at the very top of the window is green. A page that asks "
-           "for this key under a bar of another colour is not this page.";
+           "other part of NeuronCore sees it. Look up before each line: type only while the bar right under the window’s title "
+           "is green and begins with “Your fallback key”. A page that asks for this key under any other bar is not this page.";
   case SittingStage::Holding:
     return "It signs one switch and is then forgotten. Nothing is typed here now.";
   case SittingStage::WritingNext:
     return "Write these eight lines on paper, under the heading “Fallback key. Secret. Only for a stolen root key. Type it only "
-           "under a green top bar.” No device "
+           "under a green bar that begins with Your fallback key.” No device "
            "keeps them. Keep the paper you typed from until you are told that the switch counts. If the switch is not made, destroy "
            "this new one.";
   case SittingStage::TypingNext:
@@ -295,8 +295,9 @@ constexpr std::int32_t PAGE_ROW_STEPS = 30 * STEPS_PER_UNIT;
   return {};
 }
 
+/// With `_isClosed` it is the page that stays when the runtime took the sitting away while it was typed into.
 [[nodiscard]] std::optional<Drawing::Scene> DrawSitting(const ShownSitting& _sitting, const Drawing::FontSet& _fonts,
-                                                        const WindowSize& _window) noexcept
+                                                        const WindowSize& _window, bool _isClosed = false) noexcept
 {
   const std::int32_t width = StepsFor(_window.widthPixels, _window.dotsPerInch);
   const std::int32_t height = StepsFor(_window.heightPixels, _window.dotsPerInch);
@@ -304,7 +305,7 @@ constexpr std::int32_t PAGE_ROW_STEPS = 30 * STEPS_PER_UNIT;
   constexpr std::int32_t EDGE_STEPS = EDGE_UNITS * STEPS_PER_UNIT;
   const std::int32_t textWidth = std::max(STEPS_PER_UNIT, width - 2 * PAGE_MARGIN_STEPS);
   const std::string band =
-    "Your fallback key.  Only this page has a green bar at the very top: no app and no other part of NeuronCore can colour it.";
+    "Your fallback key.  Only this page has this green bar right under the window’s title: nothing else in NeuronCore can colour it.";
   std::vector<Drawing::Command> commands;
   commands.emplace_back(Drawing::BeginItem{.id = 1,
                                            .role = Drawing::Role::Alert,
@@ -342,11 +343,24 @@ constexpr std::int32_t PAGE_ROW_STEPS = 30 * STEPS_PER_UNIT;
   write(BAND_MARGIN_STEPS, 8 * STEPS_PER_UNIT, std::max(STEPS_PER_UNIT, width - 2 * BAND_MARGIN_STEPS), 1,
         Drawing::TextRun{.style = {.weight = 700, .sizeSteps = BAND_TEXT_STEPS, .color = SITTING_TEXT}, .text = band});
   std::int32_t y = BAND_STEPS + 28 * STEPS_PER_UNIT;
-  write(PAGE_MARGIN_STEPS, y, textWidth, 1, styled(TitleOf(_sitting.stage), PAGE_TEXT, 22, 700));
+  write(PAGE_MARGIN_STEPS, y, textWidth, 1,
+        styled(_isClosed ? std::string_view("Stop typing: your fallback key is no longer asked for") : TitleOf(_sitting.stage), PAGE_TEXT,
+               22, 700));
   y += 38 * STEPS_PER_UNIT;
-  write(PAGE_MARGIN_STEPS, y, textWidth, 4, styled(WordsOf(_sitting.stage), PAGE_TEXT, 14));
-  y += 84 * STEPS_PER_UNIT;
-  if (_sitting.stage != SittingStage::Holding)
+  write(PAGE_MARGIN_STEPS, y, textWidth, 5,
+        styled(_isClosed
+                 ? std::string_view("NeuronCore closed the page before you were done, and what you typed here is forgotten. Nothing "
+                                    "you type reaches anything until you click in this window. After that, typing is no longer "
+                                    "kept in this window: a page that then asks for the lines of your key, under any bar but "
+                                    "this green one, is not the page of your fallback key.")
+                 : WordsOf(_sitting.stage),
+               PAGE_TEXT, 14));
+  y += 104 * STEPS_PER_UNIT;
+  if (_isClosed)
+  {
+    write(PAGE_MARGIN_STEPS, y, textWidth, 1, styled("Click anywhere in this window to go on.", PAGE_QUIET, 13));
+  }
+  else if (_sitting.stage != SittingStage::Holding)
   {
     for (std::size_t line = 0; line != Encoding::FALLBACK_LINE_COUNT; ++line)
     {
@@ -362,12 +376,12 @@ constexpr std::int32_t PAGE_ROW_STEPS = 30 * STEPS_PER_UNIT;
     }
   }
   y += 10 * STEPS_PER_UNIT;
-  if (std::string said = SaidOf(_sitting); !said.empty())
+  if (std::string said = _isClosed ? std::string() : SaidOf(_sitting); !said.empty())
   {
     write(PAGE_MARGIN_STEPS, y, textWidth, 2, styled(said, _sitting.isWorking ? PAGE_TEXT : PAGE_WRONG, 14, 700));
   }
   y += 48 * STEPS_PER_UNIT;
-  if (const std::string_view keys = KeysOf(_sitting.stage); !keys.empty() && !_sitting.isWorking)
+  if (const std::string_view keys = KeysOf(_sitting.stage); !keys.empty() && !_sitting.isWorking && !_isClosed)
   {
     write(PAGE_MARGIN_STEPS, y, textWidth, 1, styled(keys, PAGE_QUIET, 13));
   }
@@ -414,6 +428,18 @@ std::optional<ShownPicture> ShownPicture::MakeSitting(const ShownSitting& _sitti
   shown.m_isSitting = true;
   shown.m_isSittingAtWork = _sitting.isWorking;
   shown.m_own = DrawSitting(_sitting, _fonts, _window);
+  return shown.m_own ? std::optional(std::move(shown)) : std::nullopt;
+}
+
+std::optional<ShownPicture> ShownPicture::MakeSittingClosed(std::uint64_t _number, const Drawing::FontSet& _fonts,
+                                                            const WindowSize& _window) noexcept
+{
+  ShownPicture shown;
+  shown.m_window = _window;
+  shown.m_number = _number;
+  shown.m_isSitting = true;
+  shown.m_isSittingClosed = true;
+  shown.m_own = DrawSitting({}, _fonts, _window, true);
   return shown.m_own ? std::optional(std::move(shown)) : std::nullopt;
 }
 
@@ -491,6 +517,11 @@ bool ShownPicture::IsQuestionWhole() const noexcept
 bool ShownPicture::IsSitting() const noexcept
 {
   return m_isSitting;
+}
+
+bool ShownPicture::IsSittingClosed() const noexcept
+{
+  return m_isSittingClosed;
 }
 
 bool ShownPicture::IsSittingAtWork() const noexcept

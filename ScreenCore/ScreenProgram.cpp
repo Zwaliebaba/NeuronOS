@@ -175,6 +175,17 @@ void ScreenProgram::Hear(const Platform::Event& _event) noexcept
       NoteQuestion();
     }
   }
+  else if (m_isSittingClosed && !IsBetweenPages())
+  {
+    // The runtime took the sitting away while the person typed. Their eyes are on the paper, so what they type goes
+    // nowhere until they have done something that is no typing: a press of the pointer in this window.
+    if (const auto* pointer = std::get_if<Platform::PointerChanged>(&_event);
+        pointer != nullptr && pointer->action == Platform::PointerAction::Pressed && m_onScreen && m_onScreen->IsSittingClosed())
+    {
+      m_isSittingClosed = false;
+      Compose();
+    }
+  }
   else if (IsBetweenPages())
   {
     // What is typed or pressed before the page it was meant for is there is nobody's. Above all, a line of the key that
@@ -303,12 +314,19 @@ void ScreenProgram::OnText(char32_t _character) noexcept
 
 bool ScreenProgram::IsSittingTyped() const noexcept
 {
-  return m_sitting.IsUp() && m_onScreen && m_onScreen->IsSitting();
+  return m_sitting.IsUp() && !m_isSittingClosed && m_onScreen && m_onScreen->IsSitting() && !m_onScreen->IsSittingClosed();
+}
+
+bool ScreenProgram::IsOwnPageUp() const noexcept
+{
+  return m_sitting.IsUp() || m_isSittingClosed;
 }
 
 bool ScreenProgram::IsBetweenPages() const noexcept
 {
-  return m_sitting.IsUp() != (m_onScreen && m_onScreen->IsSitting());
+  // The page that says a sitting was closed is another page than the sitting's.
+  return IsOwnPageUp() != (m_onScreen && m_onScreen->IsSitting()) ||
+         (m_onScreen && m_onScreen->IsSitting() && m_isSittingClosed != m_onScreen->IsSittingClosed());
 }
 
 void ScreenProgram::AfterSitting() noexcept
@@ -347,10 +365,12 @@ void ScreenProgram::Compose() noexcept
     return;
   }
   // What strangers made is not read while a key is held here: an app's list waits until nothing is.
-  auto made = m_sitting.IsUp() ? ShownPicture::MakeSitting(m_sitting.Shown(), m_asked ? m_asked->number : 0, m_fonts, m_size)
-                               : (m_asked ? ShownPicture::Make(*m_asked, m_fonts, m_size, m_sitting.HoldsAnything())
-                                          : ShownPicture::MakeWaiting(m_fonts, m_size));
-  if (!made && !m_sitting.IsUp())
+  const std::uint64_t number = m_asked ? m_asked->number : 0;
+  auto made = m_isSittingClosed  ? ShownPicture::MakeSittingClosed(number, m_fonts, m_size)
+              : m_sitting.IsUp() ? ShownPicture::MakeSitting(m_sitting.Shown(), number, m_fonts, m_size)
+                                 : (m_asked ? ShownPicture::Make(*m_asked, m_fonts, m_size, m_sitting.HoldsAnything())
+                                            : ShownPicture::MakeWaiting(m_fonts, m_size));
+  if (!made && !IsOwnPageUp())
   {
     // A picture that was taken unread while the sitting's page was up, and breaks a rule.
     made = ShownPicture::MakeWaiting(m_fonts, m_size);
@@ -482,6 +502,7 @@ bool ScreenProgram::Take(Ipc::ChannelLink& _runtime, const Ipc::CallArrived& _ar
     if (const auto* open = std::get_if<Encoding::AskFallbackKey>(&*request))
     {
       m_sitting.Open(open->commitments);
+      m_isSittingClosed = false; // the sitting's own page is up again, and typing stays here
     }
     else if (std::holds_alternative<Encoding::AskNextFallbackKey>(*request))
     {
@@ -493,6 +514,8 @@ bool ScreenProgram::Take(Ipc::ChannelLink& _runtime, const Ipc::CallArrived& _ar
     }
     else
     {
+      // Taken away while its page took typing: the page that says so stays until the person presses (ADR-159).
+      m_isSittingClosed = m_isSittingClosed || (m_sitting.IsUp() && !m_sitting.HasWork());
       m_sitting.Forget();
     }
     AfterSitting();
@@ -508,7 +531,7 @@ bool ScreenProgram::Take(Ipc::ChannelLink& _runtime, const Ipc::CallArrived& _ar
     return false;
   }
   const bool hasSize = m_size.widthPixels > 0 && m_size.heightPixels > 0;
-  if (m_sitting.IsUp())
+  if (IsOwnPageUp())
   {
     // The sitting's page stays, and while a person types a key here no list is read, the runtime's neither. The record
     // is kept and made into a picture when the page goes.
