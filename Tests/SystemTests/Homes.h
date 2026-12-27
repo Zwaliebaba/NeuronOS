@@ -303,8 +303,9 @@ inline constexpr std::array<std::string_view, MACHINE_COUNT> SPOKEN{"center", "e
 class Homes
 {
 public:
-  explicit Homes(std::uint64_t _seed)
-    : m_choices(_seed),
+  explicit Homes(std::uint64_t _seed, const FixtureCore::FixtureState& _fixture = Fixture())
+    : m_fixture(_fixture),
+      m_choices(_seed),
       m_simulation(m_choices)
   {
     m_simulation.AddProgram("Launcher",
@@ -327,8 +328,11 @@ public:
       m_machines[index] = m_simulation.AddMachine({&address, 1});
       m_simulation.AddInstallation(m_machines[index], HOME);
     }
-    WriteFixture(At::Center, Fixture().centerRecords);
-    WriteFixture(At::Edge, Fixture().edgeRecords);
+    WriteFixture(At::Center, _fixture.centerRecords);
+    if (!_fixture.edgeRecords.empty())
+    {
+      WriteFixture(At::Edge, _fixture.edgeRecords);
+    }
     for (const At at : {At::Newcomer, At::BackupNode, At::CheckpointNode})
     {
       m_hasScreen[Index(at)] = true;
@@ -438,9 +442,11 @@ public:
   /// tool leaves for it now. The installation is stopped, or was never started.
   void PutStandIn(At _at, FixtureCore::StandInRole _role)
   {
+    const bool isNode = _role == FixtureCore::StandInRole::BackupNode || _role == FixtureCore::StandInRole::CheckpointNode;
     const auto script = FixtureCore::MakeStandInScript({.role = _role,
                                                         .seed = FIXTURE_SEED,
-                                                        .identity = Fixture().names.identity,
+                                                        .identity = m_fixture.names.identity,
+                                                        .served = isNode ? DeviceKeysOf(At::Center) : Encoding::KeyGroup{},
                                                         .backupAddress = AddressOf(At::BackupNode),
                                                         .checkpointAddress = AddressOf(At::CheckpointNode)});
     Assert::IsTrue(script.has_value());
@@ -628,6 +634,15 @@ public:
     return done.value_or(false);
   }
 
+  /// What the fixture tool does with --identity, at a machine that is stopped. False also where the tool can't.
+  [[nodiscard]] bool IdentityStepAt(At _at, FixtureCore::IdentityStep _step)
+  {
+    bool isDone = false;
+    OnStoppedStore(_at, [&isDone, _step](Platform::Port& _port)
+                   { isDone = FixtureCore::RunIdentityStep(_port, _step, FIXTURE_SEED, 30 * SECOND).value_or(false); });
+    return isDone;
+  }
+
   [[nodiscard]] std::vector<Bytes> StoreRecordsOf(At _at) const
   {
     return m_simulation.StoreRecords(m_machines[Index(_at)], HOME, Encoding::OBJECT_STORE_NAME);
@@ -788,6 +803,7 @@ private:
     return nullptr;
   }
 
+  const FixtureCore::FixtureState& m_fixture;
   SimulatedPlatform::SeededChoices m_choices;
   SimulatedPlatform::Simulation m_simulation;
   std::array<SimulatedPlatform::MachineNumber, MACHINE_COUNT> m_machines{};

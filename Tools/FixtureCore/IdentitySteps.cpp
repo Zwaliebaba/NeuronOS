@@ -3,6 +3,7 @@
 #include "Tools/FixtureCore/IdentitySteps.h"
 #include "Encoding/KeyEvent.h"
 #include "Encoding/OwnerRequest.h"
+#include "Tools/FixtureCore/HeldInstallation.h"
 #include "Tools/FixtureCore/OwnerBox.h"
 
 #include <optional>
@@ -47,7 +48,7 @@ namespace
 } // namespace
 
 std::expected<bool, FixtureFault> RunIdentityStep(Platform::Port& _port, IdentityStep _step, FixtureSeed _seed,
-                                                  const Crypto::Hash256& _device, std::uint64_t _timeoutNanoseconds) noexcept
+                                                  std::uint64_t _timeoutNanoseconds) noexcept
 {
   const auto held = ExchangeOwnerBoxes(_port, {}, _timeoutNanoseconds);
   if (!held)
@@ -59,18 +60,33 @@ std::expected<bool, FixtureFault> RunIdentityStep(Platform::Port& _port, Identit
   {
     return std::unexpected(rootKey.error());
   }
+  Crypto::Hash256 device{};
+  if (_step == IdentityStep::Suspend || _step == IdentityStep::PrepareLift || _step == IdentityStep::PrepareRemove)
+  {
+    const auto installation = ReadHeldInstallation(_port, _timeoutNanoseconds);
+    if (!installation)
+    {
+      return std::unexpected(installation.error());
+    }
+    const auto* other = NewestOther(*installation, false);
+    if (other == nullptr)
+    {
+      return false;
+    }
+    device = other->first;
+  }
   std::optional<Encoding::IdentityRequest> request;
   switch (_step)
   {
   case IdentityStep::Suspend:
-    request = Encoding::AskSuspend{.device = _device};
+    request = Encoding::AskSuspend{.device = device};
     break;
   case IdentityStep::PrepareLift:
     request =
-      Encoding::AskPrepare{.rootKey = *rootKey, .wish = Encoding::LiftWish{.device = _device, .accepted = Encoding::AcceptNothing{}}};
+      Encoding::AskPrepare{.rootKey = *rootKey, .wish = Encoding::LiftWish{.device = device, .accepted = Encoding::AcceptNothing{}}};
     break;
   case IdentityStep::PrepareRemove:
-    request = Encoding::AskPrepare{.rootKey = *rootKey, .wish = Encoding::RemoveWish{.device = _device, .isInherited = true, .keeps = {}}};
+    request = Encoding::AskPrepare{.rootKey = *rootKey, .wish = Encoding::RemoveWish{.device = device, .isInherited = true, .keeps = {}}};
     break;
   case IdentityStep::Submit:
   {

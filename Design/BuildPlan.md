@@ -29,16 +29,17 @@ The work passes three milestones:
 
 ## Where it stands
 
-**M1 was reached on 2026-12-22.** M2 waits for the owner's run on two machines, in
-this order (D19). First the second machine starts empty and joins the first by an address and short numbers, and both
-sync, with no keys or installations copied between them. Then come steps that suspend a device, lift that, remove one and
-unlock the recovery key. System tests show all of these on simulated machines only. A row in the tables below says what
+**M1 was reached on 2026-12-22.** M2 waits for the owner's second run on two machines
+(D19). In the first, on 2026-12-26, the second machine started empty and joined the first by an address and short
+numbers, and both synced, with no keys or installations copied between them: the owner reported that it works. The
+second suspends a device, lifts that and removes it, and then backs up, loses every device, comes back and unlocks the
+recovery key. Its steps are written, and CI runs them on one machine. A row in the tables below says what
 was so when its package was planned, so *today* there is that day. This table is what counts:
 
 | State on 2026-12-25, 22:00 UTC | Packages |
 |---|---|
 | On `main`, whole | P01 to P25, P27 to P35, P39 to P48, P51, P53, P55 to P59, P62 |
-| On `main` in part | P26: the run in which one machine joins the other by short numbers waits for the owner (D19), and the steps to suspend, lift, remove and unlock are to come. P36, its signature format and the process that asks a security key. P37, without replacing a root key on the screen. P50, whose screen lacks the numbers for a total loss and beginning a recovery |
+| On `main` in part | P26: the owner's second run, whose steps are there (D19). P36, its signature format and the process that asks a security key. P37, without replacing a root key on the screen. P50, whose screen lacks the numbers for a total loss and beginning a recovery |
 | Built, not on `main` | The rest of P37, which replaces a root key, and the rest of P50. P36's broker, which makes a root key on a security key and asks it for a signature |
 | Begun | P61, about two thirds. P36's keys inside a TPM. P49, of which the counting of days and the creation's word are built, and nothing that drops. P63, on 2026-12-26: a new machine joins on one network with the number alone, built and tested on simulated machines; its code waits for a security review and for a run on the owner's two PCs, and its second half, accepted devices that ask on the local network, waits for the rule of the finding secret (ADR-155) |
 | Not begun | P38, P52, P54, P60. P64 to P67 are designed (ADR-152 to 154), and the design was reviewed for security on 2026-12-26: P66 may be built, P64 needs a new form of session first, P65 follows P64 and D27, and P67 did not pass |
@@ -68,14 +69,14 @@ The owner paused the work, and ended the pause the same day. How to take it up a
    [ADR-127](ADR/ADR-127-an-edit-names-what-it-did-not-touch.md)). P62 is in too, with
    [ADR-147](ADR/ADR-147-a-second-fence-around-a-confined-process.md). The walks of the registry and of the
    system's drive passed on the owner's two PCs. P61 goes on in its branch.
-5. **After the owner's first run:** P26's second run, with suspend, lift, remove and unlock, which ends at M2. After M2
+5. **The owner's first run was on 2026-12-26.** P26's second run, with suspend, lift, remove and unlock, ends at M2. After M2
    come P61's merge, P38, P52 and P54. P60 follows P36, P50 and P61.
 6. **Adding a device without an address** (P63 to P67), asked by the owner on 2026-12-26 after the first run. The design
    is three ADRs, 152 to 154. P63 comes first: it takes the address out of the run on two machines. P66 can run beside
    it. P64 begins with ADR-155, the session in which only the meeting point proves itself.
 
-**What waits for the owner,** and can be done during the pause: the first run on two machines, with the steps fixed to commit
-aa431d08 (H1). The output of the small TPM test, which P36 needs before it keeps a key in the chip. Two security keys (H2).
+**What waits for the owner,** and can be done during the pause: the second run on two machines, with the steps in
+[Demonstrator.md](Demonstrator.md#on-two-machines) (H1). The output of the small TPM test, which P36 needs before it keeps a key in the chip. Two security keys (H2).
 The timing test of the content cipher, which fails on some AMD processors because of the effect in HKDF, waits no longer:
 the owner chose on 2026-12-25 that it is only reported wherever HKDF is inside. That is PR 190.
 

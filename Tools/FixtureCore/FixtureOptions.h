@@ -44,33 +44,38 @@ struct FixtureOptions
 
 /// The other two things the tool is asked, for the two-machine test (Design/Demonstrator.md):
 ///
-///   Fixture --stand-in backup-node|checkpoint-node|center|recover --installation <folder> --seed <n> --time <seconds>
-///           --merge <component> --central <component> [--caller <component>] [--backup <address> --checkpoint <address>]
+///   Fixture --stand-in backup-node|checkpoint-node --installation <folder> --seed <n> --serves <installation folder>
+///   Fixture --stand-in center --installation <folder> --seed <n> --backup <address> --checkpoint <address>
+///   Fixture --stand-in recover --installation <folder> --seed <n> --backup <address> --checkpoint <address>
+///           --identity-name <64 hexadecimal digits>
 ///   Fixture --changes <folder>
-///   Fixture --joined grant|start --installation <folder> --merge <component> --caller <component>
-///   Fixture --identity suspend|lift|remove|submit|check --installation <folder> --seed <n> --time <seconds>
-///           --merge <component> --central <component> [--caller <component>]
+///   Fixture --name-of <folder>
+///   Fixture --joined grant|start|takeover --installation <folder> --merge <component> --caller <component>
+///   Fixture --identity suspend|lift|remove|submit|check --installation <folder> --seed <n>
 ///
-/// The last acts, as a person at the machine would, on the other machine of the fixture, the edge (IdentitySteps.h).
+/// A node serves the home device that the installation of --serves, which is another device of the same person, knows
+/// last. --name-of prints the name of the identity that an installation is a device of. The last acts, as a person at
+/// the machine would, on the other device of theirs (IdentitySteps.h).
 ///
 /// An address is the 32 hexadecimal digits of an IPv6 address, or of the IPv6 form of an IPv4 one, a colon and a port
 /// number. The script that runs the test writes it so, from what a person typed.
 struct StandInOptions
 {
-  std::optional<StandInRole> role;  // none for --changes and --identity
+  bool isNameAsked = false;         // --name-of
+  std::optional<StandInRole> role;  // --stand-in
   std::optional<IdentityStep> step; // --identity
   std::optional<JoinedStep> joined; // --joined
   FixtureSeed seed = 0;
-  std::uint64_t issuedAtSeconds = 0; // the time the installations were made with, which names the identity
   std::string installationFolder;
-  std::string mergeComponent;
-  std::string centralComponent;
-  std::string callerComponent; // empty where none was given
+  std::string servedFolder;    // --serves
+  std::string mergeComponent;  // --joined
+  std::string callerComponent; // --joined
+  std::optional<Crypto::Hash256> identity;
   std::optional<Encoding::PeerAddress> backupAddress;
   std::optional<Encoding::PeerAddress> checkpointAddress;
 };
 
-/// Whether `_commandLine` asks one of the four.
+/// Whether `_commandLine` asks one of the five.
 [[nodiscard]] bool IsStandInCommandLine(std::string_view _commandLine) noexcept;
 
 [[nodiscard]] std::expected<StandInOptions, std::string_view> ReadStandInOptions(std::string_view _commandLine) noexcept;

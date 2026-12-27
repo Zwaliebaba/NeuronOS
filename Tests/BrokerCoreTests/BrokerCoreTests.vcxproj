@@ -160,6 +160,7 @@
     <ClCompile Include="KeyLogTests.cpp" />
     <ClCompile Include="BackupLocksTests.cpp" />
     <ClCompile Include="ComingBackTests.cpp" />
+    <ClCompile Include="BackedSuspensionsTests.cpp" />
     <ClCompile Include="BackupTests.cpp" />
     <ClCompile Include="NodeHostTests.cpp" />
     <ClCompile Include="NodeServingTests.cpp" />
