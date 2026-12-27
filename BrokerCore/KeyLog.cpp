@@ -1713,6 +1713,11 @@ void KeyLog::ReturnReturnedEvents(std::vector<Encoding::SignedRecord>&& _events)
   m_returned.insert(m_returned.begin(), std::make_move_iterator(_events.begin()), std::make_move_iterator(_events.end()));
 }
 
+bool KeyLog::HasReturnedEvents() const noexcept
+{
+  return !m_returned.empty();
+}
+
 bool KeyLog::HasShelfWork() const noexcept
 {
   return !m_changedShelves.empty() || !m_returned.empty();

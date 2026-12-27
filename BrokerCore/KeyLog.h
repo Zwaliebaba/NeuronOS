@@ -140,6 +140,7 @@ public:
   [[nodiscard]] std::vector<Encoding::SignedRecord> TakeReturnedEvents() noexcept;
   void ReturnReturnedEvents(std::vector<Encoding::SignedRecord>&& _events) noexcept;
   [[nodiscard]] bool HasShelfWork() const noexcept;
+  [[nodiscard]] bool HasReturnedEvents() const noexcept;
   /// How many records the shelf holds.
   [[nodiscard]] std::size_t ShelvedCount() const noexcept;
   /// The addition of a device that the shelf holds, for a broker that starts on a device whose addition was taken away:
