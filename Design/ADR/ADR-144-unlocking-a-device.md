@@ -577,6 +577,12 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   (`Encoding::STATUS_DEVICE_LOCKS`), as it does when it locks for news of a suspension, and the launcher ends
   everything that runs and starts all of it again, which starts locked. Where a lock opens by itself, or there is
   none, the broker never locks and says so in its answer, and the card offers nothing. Decided while building:
+  - **The fallback key typed into the screen's own window counts once, when it is typed**
+    ([ADR-158](ADR-158-the-fallback-key-on-paper-and-at-the-screen.md), `RuntimeServiceCore/ScreenFallbackKeys.h`). The runtime
+    hears none of those keys, so the screen's word that the key that was asked for is opened is taken as somebody
+    being here. An open window alone is not: nobody ends such a sitting for a person who walked away, and it would
+    hold the device open. So whoever takes longer than a quarter of an hour to type the eight lines finds the device
+    locked and starts again.
   - **The gate and the store are started again too**, unlike *Locking is stopping* above has it. The launcher starts
     every service again when one of them ends (ADR-057), because the others hold the ends of its channels. Neither
     holds a key, so nothing is lost by it.

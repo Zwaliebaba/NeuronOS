@@ -216,7 +216,10 @@ WorkspaceHost::WorkspaceHost(RootKeys* _rootKeys, FallbackKeys* _fallbackKeys) n
       {
         m_calls.AskScreen(_request, [onHeard = std::move(_onHeard)](std::optional<Encoding::RuntimeToScreenAnswer>&& _answer)
                           { onHeard(_answer && _answer->outcome == PCode::Outcome::Done); });
-      }),
+      },
+      // Typing the fallback key takes minutes in which the runtime hears nothing. It counts as somebody being here when
+      // the key is typed, and not while the window is open: a sitting that nobody ends would hold the device open.
+      [this] { m_lock.OnInput(); }),
     m_fallbackKeys(_fallbackKeys != nullptr ? _fallbackKeys : &m_screenKeys),
     m_adding(
       {.ask = [this](const Encoding::PairingRequest& _request, DeviceAdding::OnAnswer _then) { AskPairing(_request, std::move(_then)); },
