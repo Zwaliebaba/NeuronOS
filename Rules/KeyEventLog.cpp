@@ -412,14 +412,14 @@ struct RootState
     {
       return true;
     }
-    // Two replacements of one root key. One that names the other was signed knowing the key was gone, and the other
-    // stands. Of two that do not name each other the one with the lower hash stands (ADR-032). Whether they replace
-    // the key as the same event made it is looked at once that is known.
+    // Two replacements of one root key: the one with the lower hash stands (ADR-032), whether or not either names the
+    // other. Then the replacements of one key are in one order, and no three of them can each be void beside the
+    // next. Whether they replace the key as the same event made it is looked at once that is known.
     if (event.kind != KeyEventKind::ReplaceRootKey || event.subject != challenger.subject)
     {
       return false;
     }
-    return TestBit(PastOf(_log, _event), _challenger) || (!hadSeen && challenger.id < event.id);
+    return challenger.id < event.id;
   }
   // Rule 3: when a device is removed, every key event it signed that the removal had not seen is void.
   return challenger.kind == KeyEventKind::Remove && event.kind == KeyEventKind::Suspend && event.signer == challenger.subject && !hadSeen;
@@ -678,6 +678,7 @@ enum class Settled : std::uint8_t
     // the contest is known by, and the rest is what the switch that ends it has to see.
     std::vector<std::uint8_t>& isSpent = *_outIsSpent;
     isSpent.assign(eventCount, 0);
+    std::vector<std::uint8_t> isLost(eventCount, 0);
     for (const std::size_t index : _workings.order)
     {
       if (!TestBit(_within.data(), index))
@@ -687,21 +688,34 @@ enum class Settled : std::uint8_t
       if (standings[index] == EventStanding::NotAuthorized)
       {
         isSpent[index] = 1;
+        isLost[index] = 1;
         continue;
       }
       if (standings[index] != EventStanding::Void || std::find(contesting.begin(), contesting.end(), index) != contesting.end())
       {
         continue;
       }
+      // A replacement of a root key is not left out because another replacement voids it. Which of them stands is
+      // worked out among themselves, and a holder that had dropped one would work it out from fewer. It is lost all
+      // the same: what the key it added has signed rests on it, is of the layer below, and can be left out.
       const std::size_t source = _workings.source[index];
-      const bool isSourceSpent = source != NO_EVENT && isSpent[source] != 0;
-      const bool isVoidedByEvent =
-        std::any_of(_workings.challengers[index].begin(), _workings.challengers[index].end(), [&](std::size_t _challenger)
-                    { return standings[_challenger] == EventStanding::Counts || standings[_challenger] == EventStanding::Kept; });
-      if (_log.events[index].kind == KeyEventKind::Suspend || isSourceSpent || isVoidedByEvent)
+      const bool isReplacement = _log.events[index].kind == KeyEventKind::ReplaceRootKey;
+      bool isVoidedByReplacement = false;
+      bool isVoidedByOther = false;
+      for (const std::size_t challenger : _workings.challengers[index])
       {
-        isSpent[index] = 1;
+        if (standings[challenger] == EventStanding::Counts || standings[challenger] == EventStanding::Kept)
+        {
+          const bool isBetweenReplacements = isReplacement && _log.events[challenger].kind == KeyEventKind::ReplaceRootKey;
+          isVoidedByReplacement = isVoidedByReplacement || isBetweenReplacements;
+          isVoidedByOther = isVoidedByOther || !isBetweenReplacements;
+        }
       }
+      const bool isSourceSpent = source != NO_EVENT && isSpent[source] != 0;
+      const bool isSourceLost = source != NO_EVENT && isLost[source] != 0;
+      const bool isSuspension = _log.events[index].kind == KeyEventKind::Suspend;
+      isLost[index] = isSuspension || isSourceLost || isVoidedByOther || isVoidedByReplacement ? 1 : 0;
+      isSpent[index] = isSuspension || isVoidedByOther || (isReplacement ? isSourceSpent : isSourceLost) ? 1 : 0;
     }
   }
   return standings;
@@ -978,6 +992,15 @@ JudgedLog JudgeLog(std::span<const KeyEvent> _events, const Crypto::Hash256& _id
     std::size_t subjectSource = NO_EVENT;
     workings.isAuthorized[index] =
       IsAuthorized(judged, workings, index, pastStandings, isPastContested, _identity, source, subjectSource) ? 1 : 0;
+    // What nobody had the authority to sign is refused for good, so nothing rests on it: otherwise a holder that was
+    // given both at once would keep both, and one that was given them apart neither.
+    for (const std::size_t rested : workings.restsOn[index])
+    {
+      if (workings.isAuthorized[rested] == 0)
+      {
+        workings.isAuthorized[index] = 0;
+      }
+    }
     workings.source[index] = source;
     workings.subjectSource[index] = subjectSource;
     // A removal that the event's own authority had seen is answered already: a switch that names a key again after
