@@ -491,6 +491,10 @@ Platform::NextTurn ObjectStore::EndTurn() noexcept
     TakeServiceCalls();
     if (!m_stopCall)
     {
+      // The days are counted, and the count kept, before the look at the versions: kept after it, in the turn that
+      // both are due in, the count would be a write between a question to the broker and its answer, which is then
+      // thrown away. In a store that takes nothing else that is every time (ADR-130).
+      m_storage.CountDays(m_port.MonotonicNanoseconds(), m_port.WallClockNanoseconds());
       m_sync.Advance(m_port.MonotonicNanoseconds(), m_broker->Calls(), m_runtime->Calls());
     }
     AdvanceFetching();

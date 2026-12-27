@@ -39,10 +39,10 @@ using ObjectStoreCore::VersionAging;
 /// A home device's store that is open, the days it counts and the values another device writes to it.
 struct Bench
 {
-  explicit Bench(const HistoryRule& _rule = {.isDroppingOn = true})
+  explicit Bench(const HistoryRule& _rule = {.isDroppingOn = true}, const ObjectStoreCore::RewriteRule& _rewrite = {})
     : machine(1),
       port(PortOf(machine)),
-      storage(port),
+      storage(port, ObjectStoreCore::HELD_BYTES_MAX, _rewrite),
       fetching(storage),
       keeping(storage, fetching),
       aging(storage, keeping, _rule)
@@ -130,6 +130,24 @@ struct Bench
     Assert::IsTrue(asked.version == _version.name && asked.head == _head.name, L"it was asked about another stretch");
     const Encoding::VersionsJudged judged{.verdict = _verdict, .view = 1, .value = {}, .identityTurn = _identityTurn};
     aging.TakeAnswer(&judged, now);
+  }
+
+  /// One turn of writing the store anew, as the store's service has it. False once nothing is under way.
+  [[nodiscard]] bool TurnRewrite()
+  {
+    const bool isMore = storage.AdvanceRewrite(port.MonotonicNanoseconds());
+    storage.WriteWaiting();
+    Assert::IsFalse(storage.Failure().has_value());
+    if (isMore)
+    {
+      return true;
+    }
+    if (!storage.IsRewriting() && storage.IsDurable(storage.Receipt()))
+    {
+      return false;
+    }
+    storage.Handle(port.Wait(Platform::WAIT_FOREVER));
+    return true;
   }
 
   /// Everything is durable, and what the keeping wants read back is, as the store's service does it.
@@ -595,6 +613,87 @@ public:
     bench.Put(bench.writer.Write(kept.name, {kept.name}, {ChunkName(chunk)}));
     bench.GoToDay(7);
     Assert::IsTrue(bench.storage.Index().VersionNotes().empty());
+  }
+
+  // ── While the store is written anew ──
+
+  TEST_METHOD(NothingGoesWhileTheStoreIsWrittenAnewAndADropThatIsForcedThenEndsTheCopy)
+  {
+    // The copy is checked against the store item by item, and holds that only a cache device's store drops any
+    // (ObjectStorage::CopyIndex). So a home device gives nothing up while one is made.
+    constexpr ObjectStoreCore::RewriteRule EAGER{.storeBytesMin = 1, .deadPercentMin = 0, .growthPercent = 10, .turnBytesMax = 200};
+    Bench bench({.isDroppingOn = true}, EAGER);
+    const std::vector<MadeChange> versions = bench.ValueOf(5);
+    bench.GoToDay(2);
+    while (bench.TurnRewrite())
+    {
+    }
+    bench.Answer(versions[1], versions[4], VersionsVerdict::Admitted);
+    bench.ReadBack();
+    // Days pass until a copy is under way, and it goes on until it holds the chunk of the version that is due.
+    std::uint64_t day = 93;
+    const std::uint64_t copiesBefore = bench.storage.RewriteCount();
+    for (; !bench.storage.IsRewriting(); ++day)
+    {
+      Assert::IsTrue(day < 400, L"no copy began");
+      bench.GoToDay(day);
+      static_cast<void>(bench.TurnRewrite());
+    }
+    const Bytes chunk = bench.items.at({Encoding::ItemKind::Chunk, bench.FirstChunkOf(versions[1])});
+    const auto storedCount = [&bench, &chunk]
+    {
+      std::size_t count = 0;
+      for (const std::string_view name : {Encoding::OBJECT_STORE_NAME, Encoding::OBJECT_STORE_OTHER_NAME})
+      {
+        for (const auto& record : bench.machine.StoredAs(name))
+        {
+          count += std::ranges::search(record, chunk).empty() ? 0 : 1;
+        }
+      }
+      return count;
+    };
+    while (bench.storage.IsRewriting() && !bench.storage.IsQuiet() && storedCount() < 2)
+    {
+      Assert::IsTrue(bench.TurnRewrite());
+    }
+    Assert::IsTrue(bench.storage.IsRewriting() && !bench.storage.IsQuiet() && storedCount() == 2, L"the copy never held the chunk");
+    bench.GoToDay(day);
+    Assert::AreEqual(copiesBefore, bench.storage.RewriteCount());
+    // The broker says yes, the count has run, the head is read back: and nothing goes.
+    bench.Answer(versions[1], versions[4], VersionsVerdict::Admitted);
+    Assert::IsTrue(bench.storage.IsRewriting(), L"the copy ended before the answer came");
+    Assert::IsTrue(bench.IsWhole(versions[1]) && !bench.IsGivenUp(versions[1]), L"a version went while the store was written anew");
+
+    // Were one given up all the same, the copy would hold an item the store has no more, and is given up for it.
+    Assert::IsTrue(bench.storage
+                     .Commit(
+                       Encoding::StoreCommit{
+                         .entries = {Encoding::VersionNotesEntry{
+                           .notes = {{.version = versions[1].name, .kind = Encoding::VersionNoteKind::GivenUp, .day = 0, .device = {}}},
+                           .chunks = {bench.FirstChunkOf(versions[1])},
+                           .identityTurn = {}}}},
+                       {}, CommitOrigin::Own)
+                     .has_value(),
+                   L"the store itself refuses the entry, and the test shows nothing");
+    while (bench.storage.IsRewriting())
+    {
+      Assert::IsTrue(bench.TurnRewrite());
+    }
+    const auto report = bench.storage.TakeRewriteReport();
+    Assert::IsTrue(report && report->outcome == ObjectStoreCore::RewriteReport::Outcome::NotTheSame,
+                   L"a copy that holds what the store dropped was taken for the store");
+    Assert::AreEqual(copiesBefore, bench.storage.RewriteCount());
+
+    // Once no copy is under way the next yes lets the others go.
+    while (bench.TurnRewrite())
+    {
+    }
+    bench.GoToDay(day + 1);
+    if (!bench.storage.IsRewriting())
+    {
+      bench.Answer(versions[2], versions[4], VersionsVerdict::Admitted);
+      Assert::IsTrue(bench.IsGivenUp(versions[2]) && bench.IsGivenUp(versions[3]));
+    }
   }
 
   // ── What another device says stood long ──

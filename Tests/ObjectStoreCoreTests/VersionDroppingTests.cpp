@@ -8,11 +8,13 @@
 #include "Tests/ObjectStoreCoreTests/SyncWorld.h"
 
 #include <cstddef>
+#include <algorithm>
 #include <cstdint>
 #include <format>
 #include <memory>
 #include <optional>
 #include <set>
+#include <string>
 #include <variant>
 #include <vector>
 
@@ -23,7 +25,6 @@ namespace Neuron::ObjectStoreCoreTests
 namespace
 {
 
-constexpr std::uint64_t DAY = 24 * 3600 * SECOND;
 constexpr ObjectStoreCore::HistoryRule SHORT{.isDroppingOn = true, .periodDays = 2};
 /// A day of ten minutes, kept every minute: playing a real day takes the simulation more than a minute.
 constexpr ObjectStoreCore::DayCountRule SHORT_DAYS{.awayDaysMax = 7, .keepEveryNanoseconds = 60 * SECOND, .dayNanoseconds = 600 * SECOND};
@@ -119,6 +120,31 @@ public:
     }
   }
 
+  TEST_METHOD(AStoreThatTakesNothingForThePeriodStillLetsOldVersionsGo)
+  {
+    // One device alone: after its last write nothing is stored but its own count of the days, which is what has it
+    // look, and which must not come between a question to the broker and the answer.
+    SyncWorld world(5, 1, {}, ObjectStoreCore::HELD_BYTES_MAX, {}, {}, SHORT, SHORT_DAYS);
+    Begin(world);
+    const Hash256 value = world.MustCreateValue(0);
+    for (std::size_t version = 0; version != 3; ++version)
+    {
+      Assert::IsTrue(world.Write(0, value));
+    }
+    // It starts once more, as a device does: from then on the count is kept and the look taken at the same intervals.
+    world.RunFor(MINUTE);
+    world.SwitchOff(0);
+    world.SwitchOn(0);
+    SyncWorld::Require(0, world.Ask(0, Encoding::RuntimeToStore{Encoding::StatePinned{}}));
+    world.RunFor(5 * SHORT_DAYS.dayNanoseconds);
+    const std::vector<Hash256> writes = WritesOf(world, 0, value);
+    Assert::AreEqual(std::size_t{3}, writes.size());
+    Assert::IsTrue(NotesOf(world, 0, writes[1]).content == ObjectStoreCore::VersionContent::GivenUp,
+                   L"nothing went in a store that was left alone for the period");
+    Assert::IsTrue(NotesOf(world, 0, writes[2]).content == ObjectStoreCore::VersionContent::Here);
+    world.RequireWhole(0);
+  }
+
   TEST_METHOD(AVersionThatStoodLongOnTheDeviceThatWroteItStaysOnADeviceThatSawItForNoTime)
   {
     SyncWorld world(2, 2, {}, ObjectStoreCore::HELD_BYTES_MAX, {}, {}, SHORT, SHORT_DAYS);
@@ -200,6 +226,70 @@ public:
     Assert::IsTrue(NotesOf(world, 1, writes[0]).stoodLongBy.empty());
     world.NodeAt(1).rewriteAnswer = nullptr;
     Assert::IsTrue(world.RunUntilHolds(1, value, 3, 30 * MINUTE), L"the store did not take the honest answer later");
+  }
+
+  TEST_METHOD(StoresThatLetOldVersionsGoAreWrittenAnewAndGoDownAndEndWhole)
+  {
+    // Written anew whenever a store has grown by a tenth, a little in each turn: so a version is due while a copy is
+    // made, a copy begins right after a version went, and a machine goes down between the two, in either order.
+    constexpr ObjectStoreCore::RewriteRule OFTEN{.storeBytesMin = 1, .deadPercentMin = 0, .growthPercent = 10, .turnBytesMax = 4000};
+    for (std::uint64_t seed = 1; seed != 4; ++seed)
+    {
+      SyncWorld world(seed, 3, {}, ObjectStoreCore::HELD_BYTES_MAX, {}, OFTEN, SHORT, SHORT_DAYS);
+      Begin(world);
+      world.ComeBackOn(true);
+      const Hash256 value = world.MustCreateValue(0);
+      std::uint64_t chosen = seed * 0x9E3779B97F4A7C15u;
+      const auto choose = [&chosen](std::uint64_t _below)
+      {
+        chosen = chosen * 6364136223846793005u + 1442695040888963407u;
+        return (chosen >> 33u) % _below;
+      };
+      const auto state = [&world]
+      {
+        for (std::size_t node = 0; node != world.NodeCount(); ++node)
+        {
+          if (world.IsOn(node))
+          {
+            static_cast<void>(world.Ask(node, Encoding::RuntimeToStore{Encoding::StatePinned{}})); // as a runtime that starts
+          }
+        }
+      };
+      // Six days, a version every quarter of a day, and a machine down somewhere in each quarter.
+      for (std::size_t quarter = 0; quarter != 24; ++quarter)
+      {
+        if (world.IsOn(0))
+        {
+          static_cast<void>(world.Write(0, value));
+        }
+        world.PlanCrash(static_cast<std::size_t>(choose(world.NodeCount())), 1 + choose(40'000));
+        world.RunFor(SHORT_DAYS.dayNanoseconds / 4);
+        state();
+      }
+      world.RunFor(MINUTE);
+      state();
+      Assert::IsTrue(world.Write(0, value));
+      world.RunFor(4 * SHORT_DAYS.dayNanoseconds);
+      const std::vector<Hash256> writes = WritesOf(world, 0, value);
+      Assert::IsTrue(writes.size() > 8, std::format(L"seed {}: hardly a version was written", seed).c_str());
+      for (std::size_t node = 0; node != world.NodeCount(); ++node)
+      {
+        const std::wstring where = std::format(L"seed {}, machine {}: ", seed, node);
+        Assert::IsTrue(world.IsOn(node) && !world.NodeAt(node).isBroken && !world.NodeAt(node).storeExitStatus,
+                       (where + L"the store is not up, or said what does not read").c_str());
+        world.RequireWhole(node);
+        Assert::IsTrue(WritesOf(world, node, value) == writes, (where + L"it holds other versions than the writer").c_str());
+        Assert::IsTrue(NotesOf(world, node, writes.back()).content == ObjectStoreCore::VersionContent::Here,
+                       (where + L"the value went").c_str());
+        const auto givenUpCount = std::ranges::count_if(
+          writes, [&](const Hash256& _write) { return NotesOf(world, node, _write).content == ObjectStoreCore::VersionContent::GivenUp; });
+        Assert::IsTrue(givenUpCount > 3, (where + L"hardly a version went").c_str());
+        Assert::IsTrue(world.Index(node)->Generation() > 2, (where + L"the store was hardly written anew").c_str());
+        // The value reads.
+        const auto read = world.Ask(node, Encoding::RuntimeToStore{Encoding::ReadObject{value}});
+        Assert::IsTrue(SyncWorld::ResultsOf<Encoding::ObjectRead>(read) != nullptr, (where + L"the value does not read").c_str());
+      }
+    }
   }
 };
 
