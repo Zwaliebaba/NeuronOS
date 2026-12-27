@@ -134,7 +134,7 @@ public:
     Assert::IsFalse(std::ranges::contains(scene.backup.store.logs.at(house.identity), forged), L"the node kept the addition");
     scene.ComeBack();
     scene.machine.At(NEWCOMER).store.readForBackup = [](const Encoding::BackupQuestion&) -> Encoding::BackupAnswer
-    { return Encoding::BackupHeld{.missingCount = 1}; };
+    { return Encoding::BackupHeld{.missingCount = 1, .withoutContent = {}}; };
     scene.TakeBack();
     // The backup answers for both as the center's store would, though the node's log has neither.
     const auto carry = [&scene](const Sync::SyncRequest& _request)
@@ -166,7 +166,7 @@ public:
     {
       const auto* asked = std::get_if<Encoding::AskBackupHeld>(&_question);
       const bool isMissing = !_isSuspensionHeld && asked != nullptr && std::ranges::contains(asked->records, suspensionName);
-      return Encoding::BackupHeld{.missingCount = isMissing ? 1u : 0u};
+      return Encoding::BackupHeld{.missingCount = isMissing ? 1u : 0u, .withoutContent = {}};
     };
     scene.Wait(600 * SECOND);
     return scene.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{}).verdict;
@@ -210,7 +210,8 @@ public:
     scene.machine.At(NEWCOMER).store.readForBackup = [forgedName](const Encoding::BackupQuestion& _question) -> Encoding::BackupAnswer
     {
       const auto* asked = std::get_if<Encoding::AskBackupHeld>(&_question);
-      return Encoding::BackupHeld{.missingCount = asked != nullptr && std::ranges::contains(asked->records, forgedName) ? 1u : 0u};
+      return Encoding::BackupHeld{.missingCount = asked != nullptr && std::ranges::contains(asked->records, forgedName) ? 1u : 0u,
+                                  .withoutContent = {}};
     };
     scene.TakeBack();
     scene.Wait(600 * SECOND);
@@ -498,7 +499,8 @@ public:
     scene.machine.At(NEWCOMER).store.readForBackup = [suspensionName](const Encoding::BackupQuestion& _question) -> Encoding::BackupAnswer
     {
       const auto* asked = std::get_if<Encoding::AskBackupHeld>(&_question);
-      return Encoding::BackupHeld{.missingCount = asked != nullptr && std::ranges::contains(asked->records, suspensionName) ? 1u : 0u};
+      return Encoding::BackupHeld{.missingCount = asked != nullptr && std::ranges::contains(asked->records, suspensionName) ? 1u : 0u,
+                                  .withoutContent = {}};
     };
     Assert::IsTrue(scene.machine
                      .AskAsStore(NEWCOMER, Encoding::TakeCredentials{*Encoding::WriteCredentials(
@@ -600,7 +602,7 @@ public:
     scene.ComeBack();
     // Not all is held until all of them came, so the backup goes on answering.
     scene.machine.At(NEWCOMER).store.readForBackup = [](const Encoding::BackupQuestion&) -> Encoding::BackupAnswer
-    { return Encoding::BackupHeld{.missingCount = 1}; };
+    { return Encoding::BackupHeld{.missingCount = 1, .withoutContent = {}}; };
     scene.TakeBack();
     // Asked for as a store asks: all of them, and again for what one answer had no room for.
     std::set<Hash256> left(suspensions.begin(), suspensions.end());
@@ -748,7 +750,7 @@ private:
     if (_isSwitchLate)
     {
       scene.machine.At(NEWCOMER).store.readForBackup = [](const Encoding::BackupQuestion&) -> Encoding::BackupAnswer
-      { return Encoding::BackupHeld{.missingCount = 1}; };
+      { return Encoding::BackupHeld{.missingCount = 1, .withoutContent = {}}; };
     }
     scene.TakeBack();
     const auto took = scene.machine.AskAsStore(NEWCOMER, Encoding::TakeKeyEvents{{suspension}});
@@ -759,7 +761,8 @@ private:
     scene.machine.At(NEWCOMER).store.readForBackup = [suspensionName](const Encoding::BackupQuestion& _question) -> Encoding::BackupAnswer
     {
       const auto* asked = std::get_if<Encoding::AskBackupHeld>(&_question);
-      return Encoding::BackupHeld{.missingCount = asked != nullptr && std::ranges::contains(asked->records, suspensionName) ? 1u : 0u};
+      return Encoding::BackupHeld{.missingCount = asked != nullptr && std::ranges::contains(asked->records, suspensionName) ? 1u : 0u,
+                                  .withoutContent = {}};
     };
     bool isChangeHeld = false;
     if (_isSwitchLate)
@@ -769,7 +772,7 @@ private:
       {
         const auto* asked = std::get_if<Encoding::AskBackupHeld>(&_question);
         const bool isMissing = asked != nullptr && !isChangeHeld && std::ranges::contains(asked->records, changeName);
-        return isMissing ? Encoding::BackupAnswer{Encoding::BackupHeld{.missingCount = 1}} : held(_question);
+        return isMissing ? Encoding::BackupAnswer{Encoding::BackupHeld{.missingCount = 1, .withoutContent = {}}} : held(_question);
       };
     }
     Assert::IsTrue(scene.machine

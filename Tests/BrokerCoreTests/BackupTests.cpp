@@ -329,7 +329,7 @@ public:
     store.readForBackup = [](const Encoding::BackupQuestion& _question) -> Encoding::BackupAnswer
     {
       Assert::IsTrue(std::holds_alternative<Encoding::AskBackupHeld>(_question));
-      return Encoding::BackupHeld{.missingCount = 0};
+      return Encoding::BackupHeld{.missingCount = 0, .withoutContent = {}};
     };
     const std::size_t readyCount = scene.SaidCount("is ready");
     scene.machine.At(NEWCOMER).isRestartAsked = true;
@@ -435,6 +435,47 @@ public:
     const auto judged = Encoding::ReadRecoveryNote(store.brokerValues.at(Encoding::KEPT_RECOVERY_NOTE));
     Assert::IsTrue(judged && judged->verdict == Encoding::BackupVerdict::Verified && !judged->isReadOnly);
     Assert::IsFalse(scene.machine.around.isBroken);
+  }
+
+  TEST_METHOD(WhatTheBackupLacksIsSaidToTheStoreAndCountedForThePerson)
+  {
+    Scene scene(true);
+    scene.Start();
+    scene.NameBoth();
+    Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+    scene.ComeBack();
+    // The store holds everything a manifest names, two old versions of it without their content. It says so each time
+    // it is asked, and they are two all the same.
+    StoreStandIn& store = scene.machine.At(NEWCOMER).store;
+    store.readForBackup = [](const Encoding::BackupQuestion&) -> Encoding::BackupAnswer
+    { return Encoding::BackupHeld{.missingCount = 0, .withoutContent = {Hash256{5}, Hash256{6}}}; };
+
+    // It asks for a chunk of each of two changes, one of them twice, and for a manifest and a component. The backup has
+    // none of these. Only of the chunks it says so: without a manifest or a component nothing can be taken.
+    const auto wanted = [](std::uint8_t _change, Sync::NeededKind _kind, std::uint8_t _name)
+    { return Sync::WantedPiece{.change = Hash256{_change}, .kind = _kind, .name = Hash256{_name}, .offsetBytes = 0}; };
+    const Sync::FetchItems asked{{wanted(0x52, Sync::NeededKind::Chunk, 0x61), wanted(0x51, Sync::NeededKind::Chunk, 0x62),
+                                  wanted(0x52, Sync::NeededKind::Chunk, 0x63), wanted(0x53, Sync::NeededKind::Manifest, 0x64),
+                                  wanted(0x54, Sync::NeededKind::Component, 0x65)}};
+    Encoding::StoreToBrokerAnswer answer{.outcome = Outcome::Busy, .detail = 0, .results = {}};
+    for (int attempt = 0; attempt < 240 && answer.outcome == Outcome::Busy; ++attempt)
+    {
+      scene.Wait(SECOND / 2);
+      answer = scene.machine.AskAsStore(
+        NEWCOMER, Encoding::CarrySync{scene.house.devices[CENTER].name, {}, Held(Sync::WriteSyncRequest(Sync::SyncRequest{asked}))});
+    }
+    Assert::IsTrue(answer.outcome == Outcome::Done, L"the backup did not answer");
+    const auto fetched = std::get<Sync::ItemsFetched>(Held(Sync::ReadSyncAnswer(ResultOf<Encoding::SyncCarried>(answer).message)));
+    Assert::IsTrue(fetched.pieces.empty() && fetched.givenUp.empty() && fetched.stoodLong.empty());
+    Assert::IsTrue(fetched.notInBackup == std::vector<Hash256>{Hash256{0x51}, Hash256{0x52}});
+
+    // The store took all it can, so the backup is whole and the newest, and the person is told of the two.
+    scene.TakeBack();
+    const Encoding::RecoveryState state = scene.Verdict();
+    Assert::IsTrue(state.verdict == Encoding::BackupVerdict::Verified && !state.isReadOnly);
+    Assert::AreEqual(2U, state.withoutContentCount);
+    const auto note = Encoding::ReadRecoveryNote(store.brokerValues.at(Encoding::KEPT_RECOVERY_NOTE));
+    Assert::IsTrue(note && note->withoutContentCount == 2, L"the count is not kept with the verdict");
   }
 
   TEST_METHOD(NoMachineComesBackWithoutTheRootKeyOrFromAnotherLog)
@@ -954,7 +995,7 @@ private:
       const auto* asked = std::get_if<Encoding::AskBackupHeld>(&_question);
       const bool isLacked = asked != nullptr && std::ranges::contains(asked->records, lacked);
       askedCount += isLacked ? 1 : 0;
-      return Encoding::BackupHeld{.missingCount = isLacked ? 1u : 0u};
+      return Encoding::BackupHeld{.missingCount = isLacked ? 1u : 0u, .withoutContent = {}};
     };
     Assert::IsTrue(scene.machine
                      .AskAsStore(NEWCOMER, Encoding::TakeCredentials{*Encoding::WriteCredentials(

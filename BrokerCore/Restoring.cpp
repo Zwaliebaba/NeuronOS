@@ -1301,6 +1301,7 @@ void Restoring::Answer(Source& _source, const Sync::FetchItems& _asked, OnCarrie
     Sync::ItemsFetched fetched;
     std::size_t next = 0;
     std::size_t bytes = 0;
+    std::set<Crypto::Hash256> notInBackup;
     OnCarried onCarried;
     std::function<void(std::shared_ptr<Fetching>)> goOn;
   };
@@ -1315,6 +1316,7 @@ void Restoring::Answer(Source& _source, const Sync::FetchItems& _asked, OnCarrie
         state.bytes >= Sync::ANSWER_FILL_BYTES)
     {
       state.goOn = nullptr;
+      state.fetched.notInBackup.assign(state.notInBackup.begin(), state.notInBackup.end());
       Say(state.onCarried, state.fetched);
       return;
     }
@@ -1343,6 +1345,12 @@ void Restoring::Answer(Source& _source, const Sync::FetchItems& _asked, OnCarrie
                    }
                    else
                    {
+                     if (got->status == Encoding::NodeStatus::NotThere && wanted.kind == Sync::NeededKind::Chunk)
+                     {
+                       // The store takes the version without its content if it is an old one of a kind that may go
+                       // (ADR-130), and what it took so is counted when the backup is judged.
+                       _fetching->notInBackup.insert(wanted.change);
+                     }
                      m_hadUnanswered = true; // the store may ask for what no manifest names: a component kept elsewhere
                    }
                    ++_fetching->next;
@@ -1397,7 +1405,7 @@ void Restoring::AskHeld(const Crypto::Hash256& _device, std::uint64_t _loadNumbe
     return;
   }
   m_parts.store.Call(std::move(*record), STORE_ANSWER_BYTES_MAX, m_parts.port.MonotonicNanoseconds() + STORE_ANSWER_NANOSECONDS,
-                     [alive = std::weak_ptr<bool>(m_alive), held](CallResult&& _result)
+                     [this, alive = std::weak_ptr<bool>(m_alive), held](CallResult&& _result)
                      {
                        if (alive.expired())
                        {
@@ -1414,8 +1422,25 @@ void Restoring::AskHeld(const Crypto::Hash256& _device, std::uint64_t _loadNumbe
                                                          : std::expected<Encoding::BackupAnswer, Encoding::EncodingFault>(
                                                              std::unexpected(Encoding::EncodingFault::Truncated));
                        const auto* count = said ? std::get_if<Encoding::BackupHeld>(&*said) : nullptr;
+                       if (count != nullptr)
+                       {
+                         CountWithoutContent(count->withoutContent);
+                       }
                        held(count != nullptr && count->missingCount == 0);
                      });
+}
+
+void Restoring::CountWithoutContent(std::span<const Crypto::Hash256> _versions) noexcept
+{
+  // By name, since two lost devices' backups name the same chains.
+  for (const Crypto::Hash256& version : _versions)
+  {
+    if (m_withoutContent.size() == Encoding::RESTORED_WITHOUT_CONTENT_MAX)
+    {
+      return;
+    }
+    m_withoutContent.insert(version);
+  }
 }
 
 bool Restoring::LeaveOutVoid(Source& _source, std::vector<Crypto::Hash256>& _records) noexcept
@@ -1762,6 +1787,7 @@ void Restoring::Conclude(Encoding::BackupVerdict _verdict) noexcept
   const Encoding::RecoveryNote before = *m_note;
   m_note->verdict = _verdict;
   m_note->isReadOnly = _verdict != BackupVerdict::Verified;
+  m_note->withoutContentCount = static_cast<std::uint32_t>(m_withoutContent.size());
   static_cast<void>(AddLocks());
   // The device goes on by what the store keeps, and only once it keeps it: so a power cut never finds it writing under
   // a verdict that was lost.
@@ -1788,6 +1814,7 @@ void Restoring::Close() noexcept
   m_events.clear();
   m_eventNames.clear();
   m_checkpointHeads.reset();
+  m_withoutContent.clear();
   m_isOpen = false;
   m_isOpening = false;
   m_stretchCount = 0;
@@ -1815,6 +1842,7 @@ Encoding::RecoveryState Restoring::State() const noexcept
   state.isReadOnly = m_note->isReadOnly;
   state.lockRecordCount = static_cast<std::uint32_t>(m_note->locks.size());
   state.areLocksCut = m_note->areLocksCut;
+  state.withoutContentCount = m_note->withoutContentCount;
   state.stage = m_note->verdict == BackupVerdict::NotYet ? Encoding::RecoveryStage::Restoring : Encoding::RecoveryStage::Done;
   if (!m_readers.empty() && !m_readers.front()->IsReached() && m_note->verdict == BackupVerdict::NotYet)
   {
@@ -1870,6 +1898,7 @@ void Restoring::Serve(const Encoding::BackupRequest& _request, OnAnswer&& _onAns
   if (m_note->verdict == BackupVerdict::NotYet)
   {
     m_note->verdict = m_hadMissing || m_hadUnanswered ? BackupVerdict::Incomplete : BackupVerdict::Unknown;
+    m_note->withoutContentCount = static_cast<std::uint32_t>(m_withoutContent.size());
   }
   // The reading ends here, so what is proven by now is the last that brings locks.
   ProveSources();

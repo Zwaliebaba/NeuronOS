@@ -571,6 +571,28 @@ public:
     }
   }
 
+  TEST_METHOD(OldVersionsThatWereNotInTheBackupAreSaidWithTheirNumber)
+  {
+    const auto shown = [](std::uint32_t _count)
+    {
+      Seat seat;
+      Encoding::RecoveryState restore;
+      restore.stage = Encoding::RecoveryStage::Done;
+      restore.verdict = Encoding::BackupVerdict::Unknown;
+      restore.isReadOnly = true;
+      restore.withoutContentCount = _count;
+      seat.workspace.restore = restore;
+      const auto lines = Views::TextOfContinuing(restore).lines;
+      Assert::AreEqual(
+        _count != 0, std::ranges::any_of(lines, [](const Views::QuestionLine& _line) { return _line.text.contains("not in the backup"); }));
+      return TextIn(seat.Look());
+    };
+    Assert::IsFalse(shown(0).contains("not in the backup"));
+    Assert::IsTrue(shown(1).contains("The content of 1 old version was not in the backup. It was replaced"));
+    Assert::IsTrue(shown(7).contains("The content of 7 old versions was not in the backup. They were replaced"));
+    Assert::IsTrue(shown(Encoding::RESTORED_WITHOUT_CONTENT_MAX).contains("65536 old versions or more"));
+  }
+
   TEST_METHOD(AMachineAsksToJoinByAnAddressAndTwoNumbers)
   {
     using Encoding::JoinStage;
