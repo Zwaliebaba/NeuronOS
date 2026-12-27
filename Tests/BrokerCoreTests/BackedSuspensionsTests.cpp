@@ -1,8 +1,8 @@
 // Tests/BrokerCoreTests/BackedSuspensionsTests.cpp
 //
-// The suspensions in a home device's backup, as whole brokers (ADR-083): a node keeps none in its log and a chain holds
-// only their names, so the backup carries them and the manifest names them. The rest of a backup has its tests in
-// BackupTests.cpp.
+// The key events in a home device's backup, as whole brokers (ADR-083). A node keeps no suspension in its log and a
+// chain holds only their names, and a node's log drops what a later event makes void: so the backup carries the key
+// events and the manifest names them. The rest of a backup has its tests in BackupTests.cpp.
 #include "pch.h"
 #include "CppUnitTest.h"
 
@@ -72,6 +72,257 @@ public:
     const auto took = scene.machine.AskAsStore(NEWCOMER, Encoding::TakeKeyEvents{{suspension}});
     Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(took).verdicts.at(0) == Encoding::RecordVerdict::Taken);
     Assert::IsTrue(scene.Verdict().verdict == Encoding::BackupVerdict::Verified);
+  }
+
+  /// A switch by the fallback key and the first root key, which that key outlives, from the household's log as it stands.
+  [[nodiscard]] static Encoding::SignedRecord SwitchOf(const Household& _house)
+  {
+    std::vector<Encoding::KeyGroup> keys{_house.rootKeys[0].Group(), TestKey(7).Group()};
+    std::ranges::sort(keys, {}, [](const Encoding::KeyGroup& _group) { return *Encoding::NameOf(_group); });
+    const Encoding::SwitchRootKeys body{.fallbackKey = TestKey(3).Group(), .rootKeys = keys, .nextFallbackCommitment = TestKey(9).Name()};
+    Encoding::SignedRecord made = _house.RootSigned(
+      _house.author->WithLists({.restsOn = {}, .hadSeen = {}, .body = body}, _house.rootKeys[0].Name()), _house.rootKeys[0]);
+    auto both = *Encoding::ReadSignatureRecord(made.signatures);
+    both.groups.push_back(Encoding::ReadSignatureRecord(TestKey(3).Sign(both.subject))->groups.front());
+    std::ranges::sort(both.groups, {}, &Encoding::GroupSignature::keyGroup);
+    made.signatures = *Encoding::WriteSignatureRecord(both);
+    return made;
+  }
+
+  /// How a recovery ends after this: the forger added a device, the center suspended it, and the switch left it out. The
+  /// center's log keeps the void addition, because the suspension counts and rests on it. A node's log has no
+  /// suspensions, so it drops the addition. The center's backup carries both.
+  [[nodiscard]] static Encoding::BackupVerdict VerdictAfterASwitchLeftASuspendedDeviceOut(bool _isSuspensionHeld)
+  {
+    Scene scene(true);
+    Household& house = scene.house;
+    std::vector<Encoding::SignedRecord>& events = scene.machine.At(CENTER).store.events;
+    const Encoding::AddDevice added{.role = Encoding::DeviceRole::Home,
+                                    .nodePlace = {},
+                                    .isInteractive = true,
+                                    .signingKeys = TestKey(70).Group(),
+                                    .unwrappingKeys = Household::Wrapping(70)};
+    const Encoding::SignedRecord signedChange = SwitchOf(house);
+    const Encoding::SignedRecord forged = house.RootEvent(added, 0);
+    const Hash256 forgedName = Crypto::HashOf(Crypto::HashKind::KeyEvent, forged.record);
+    const Household::Device edge = house.devices[EDGE];
+    house.devices[EDGE].name = forgedName;
+    const Encoding::SignedRecord suspension = house.Suspension(CENTER, EDGE, {});
+    house.devices[EDGE] = edge;
+    const Hash256 suspensionName = Crypto::HashOf(Crypto::HashKind::KeyEvent, suspension.record);
+    events.push_back(forged);
+    events.push_back(suspension);
+    events.push_back(signedChange);
+    house.events.push_back(signedChange);
+    StoreStandIn& store = scene.machine.At(CENTER).store;
+    store.readForBackup = [listed = store.readForBackup,
+                           suspensionName](const Encoding::BackupQuestion& _question) -> Encoding::BackupAnswer
+    {
+      Encoding::BackupAnswer answer = listed(_question);
+      auto* part = std::get_if<Encoding::BackupPart>(&answer);
+      if (part != nullptr && part->isLast)
+      {
+        part->logFrontier.push_back(suspensionName);
+        std::ranges::sort(part->logFrontier);
+      }
+      return answer;
+    };
+    scene.Start();
+    scene.NameBoth();
+    Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+    Assert::IsTrue(std::ranges::contains(events, forged), L"the center dropped the addition: the test is wrong");
+    Assert::IsFalse(std::ranges::contains(scene.backup.store.logs.at(house.identity), forged), L"the node kept the addition");
+    scene.ComeBack();
+    scene.machine.At(NEWCOMER).store.readForBackup = [](const Encoding::BackupQuestion&) -> Encoding::BackupAnswer
+    { return Encoding::BackupHeld{.missingCount = 1}; };
+    scene.TakeBack();
+    // The backup answers for both as the center's store would, though the node's log has neither.
+    const auto carry = [&scene](const Sync::SyncRequest& _request)
+    {
+      const auto answer =
+        scene.machine.AskAsStore(NEWCOMER, Encoding::CarrySync{scene.house.devices[CENTER].name, {}, *Sync::WriteSyncRequest(_request)});
+      Assert::IsTrue(answer.outcome == Outcome::Done, L"the backup did not answer");
+      return *Sync::ReadSyncAnswer(ResultOf<Encoding::SyncCarried>(answer).message);
+    };
+    const auto listed =
+      std::get<Sync::RecordsListed>(carry(Sync::ListRecords{.list = Sync::RecordList::KeyEvents, .start = 0, .before = {}}));
+    Assert::AreEqual(std::ptrdiff_t{1}, std::ranges::count(listed.names, forgedName), L"the addition is not among the key events");
+    Assert::AreEqual(std::ptrdiff_t{1}, std::ranges::count(listed.names, suspensionName));
+    const auto fetched =
+      std::get<Sync::RecordsFetched>(carry(Sync::FetchRecords{.list = Sync::RecordList::KeyEvents, .names = {forgedName, suspensionName}}));
+    Assert::AreEqual(std::size_t{2}, fetched.records.size());
+    Assert::IsTrue(fetched.records[0].record == forged.record && fetched.records[0].signatures == forged.signatures);
+    Assert::IsTrue(fetched.records[1].record == suspension.record && fetched.records[1].signatures == suspension.signatures);
+    // Each alone finds no hold, as on any device. Shown together, the log keeps both, as the center's does.
+    const auto alone = scene.machine.AskAsStore(NEWCOMER, Encoding::TakeKeyEvents{{suspension}});
+    Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(alone).verdicts.at(0) == Encoding::RecordVerdict::NotYet);
+    const auto spent = scene.machine.AskAsStore(NEWCOMER, Encoding::TakeKeyEvents{{forged}});
+    Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(spent).verdicts.at(0) == Encoding::RecordVerdict::Spent);
+    const auto took = scene.machine.AskAsStore(NEWCOMER, Encoding::TakeKeyEvents{{forged, suspension}});
+    Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(took).verdicts ==
+                   std::vector{Encoding::RecordVerdict::Taken, Encoding::RecordVerdict::Taken});
+    scene.machine.At(NEWCOMER).store.readForBackup =
+      [suspensionName, _isSuspensionHeld](const Encoding::BackupQuestion& _question) -> Encoding::BackupAnswer
+    {
+      const auto* asked = std::get_if<Encoding::AskBackupHeld>(&_question);
+      const bool isMissing = !_isSuspensionHeld && asked != nullptr && std::ranges::contains(asked->records, suspensionName);
+      return Encoding::BackupHeld{.missingCount = isMissing ? 1u : 0u};
+    };
+    scene.Wait(600 * SECOND);
+    return scene.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{}).verdict;
+  }
+
+  TEST_METHOD(ASuspensionOfADeviceThatASwitchLeftOutComesBackWithItsAddition)
+  {
+    // Finding 6 of the review of main: the backup named a suspension that the machine that came back could never take,
+    // because nothing gave it the addition that the suspension rests on.
+    Assert::IsTrue(VerdictAfterASwitchLeftASuspendedDeviceOut(true) == Encoding::BackupVerdict::Verified);
+  }
+
+  TEST_METHOD(ASuspensionOfADeviceThatASwitchLeftOutIsMissedWhenItIsNotHeld)
+  {
+    // It counts, so it is not passed over: a device that a later switch brings back has to come back suspended.
+    Assert::IsTrue(VerdictAfterASwitchLeftASuspendedDeviceOut(false) == Encoding::BackupVerdict::NotYet);
+  }
+
+  /// How a recovery ends whose store does not hold an event of the second root key that the center's backup names. With
+  /// the switch: it undid the event and reached the node, and everything was lost before the center backed up again.
+  [[nodiscard]] static Encoding::BackupVerdict VerdictWithoutAnEventOfTheSecondRootKey(bool _isSwitched)
+  {
+    Scene scene(true);
+    Household& house = scene.house;
+    const Encoding::SignedRecord change = SwitchOf(house);
+    const Encoding::SignedRecord forged = house.RootEvent(Encoding::LowerTimeFloor{WALL_START}, 1);
+    scene.machine.At(CENTER).store.events.push_back(forged);
+    house.events.push_back(forged); // the frontier of the center's backup
+    scene.Start();
+    scene.NameBoth();
+    Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+    if (_isSwitched)
+    {
+      scene.backup.store.logs[house.identity].push_back(change);
+    }
+    scene.ComeBack();
+    const Hash256 forgedName = Crypto::HashOf(Crypto::HashKind::KeyEvent, forged.record);
+    const auto took = scene.machine.AskAsStore(NEWCOMER, Encoding::TakeKeyEvents{{forged}});
+    Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(took).verdicts.at(0) ==
+                   (_isSwitched ? Encoding::RecordVerdict::Spent : Encoding::RecordVerdict::Taken));
+    scene.machine.At(NEWCOMER).store.readForBackup = [forgedName](const Encoding::BackupQuestion& _question) -> Encoding::BackupAnswer
+    {
+      const auto* asked = std::get_if<Encoding::AskBackupHeld>(&_question);
+      return Encoding::BackupHeld{.missingCount = asked != nullptr && std::ranges::contains(asked->records, forgedName) ? 1u : 0u};
+    };
+    scene.TakeBack();
+    scene.Wait(600 * SECOND);
+    return scene.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{}).verdict;
+  }
+
+  TEST_METHOD(AnEventThatASwitchMadeVoidKeepsNoRecoveryFromAVerdict)
+  {
+    // Finding 7 of the review of main: what the backup names is void, and no log holds it any more. The backup carries
+    // it, and this device's own log says that it is void.
+    Assert::IsTrue(VerdictWithoutAnEventOfTheSecondRootKey(true) == Encoding::BackupVerdict::Verified);
+  }
+
+  TEST_METHOD(AnEventThatCountsIsMissedWhenItIsNotHeld)
+  {
+    // The same event while nothing voids it: only what the log shows to be void is passed over.
+    Assert::IsTrue(VerdictWithoutAnEventOfTheSecondRootKey(false) == Encoding::BackupVerdict::NotYet);
+  }
+
+  TEST_METHOD(ReviewTheSuspensionOfADeviceThatWasRemovedAndBroughtBackIsMissedWhenItIsNotHeld)
+  {
+    // The removal that ended it is void since the switch, so the suspension counts again.
+    Assert::IsTrue(VerdictWithoutTheRemovedLaptopsSuspension(false, true) != Encoding::BackupVerdict::Verified);
+  }
+
+  TEST_METHOD(ReviewWhatWasPassedOverIsAskedAgainWhenTheLogHasChanged)
+  {
+    // Neither node has the switch that undid the laptop's removal in its log, and the backup node gives the laptop's backup
+    // first. So the suspension is passed over as ended. The center's backup then brings the switch: it counts again.
+    Assert::IsTrue(VerdictWithoutTheRemovedLaptopsSuspension(false, false, true) != Encoding::BackupVerdict::Verified,
+                   L"a suspension that counts is missing from a verified backup");
+  }
+
+  TEST_METHOD(ReviewAStolenRootKeyDoesNotStopEveryBackup)
+  {
+    // Whoever holds one root key signs events that name as much as they may. The node takes them, and the backup went on.
+    Scene scene(true);
+    std::vector<Encoding::SignedRecord>& events = scene.machine.At(CENTER).store.events;
+    for (std::uint64_t count = 0; count != 140; ++count)
+    {
+      Encoding::KeyEvent event = scene.house.author->WithLists(
+        {.restsOn = {}, .hadSeen = {}, .body = Encoding::LowerTimeFloor{WALL_START - count * SECOND}}, scene.house.rootKeys[1].Name());
+      for (std::uint32_t name = 0; event.hadSeen.size() < Encoding::HAD_SEEN_EVENTS_MAX; ++name)
+      {
+        Hash256 made = Filled(0x77);
+        made[0] = static_cast<std::uint8_t>(name >> 8u);
+        made[1] = static_cast<std::uint8_t>(name);
+        event.hadSeen.push_back(made);
+      }
+      std::ranges::sort(event.hadSeen);
+      events.push_back(scene.house.RootSigned(event, scene.house.rootKeys[1]));
+    }
+    scene.Start();
+    scene.NameBoth();
+    const Encoding::BackupState state = scene.StateAfterTheRun();
+    Assert::IsTrue(state.standing == BackupStanding::Done,
+                   std::format(L"standing {}, trouble {}", static_cast<int>(state.standing), static_cast<int>(state.trouble)).c_str());
+  }
+
+  TEST_METHOD(ReviewSuspendedDevicesWithLargeAdditionsDoNotStopEveryBackup)
+  {
+    // Whoever holds a root key adds devices with large events, and has them suspended: each suspension rests on one. Two
+    // devices sign them here, 64 each at most. The forger's own devices do as well. The owner's suspension still goes.
+    Scene scene(true);
+    Household& house = scene.house;
+    std::vector<Encoding::SignedRecord>& events = scene.machine.At(CENTER).store.events;
+    const Encoding::SignedRecord owners = house.Suspension(CENTER, LAPTOP, {.number = 100, .hash = Filled(1)});
+    events.push_back(owners);
+    house.Extend(CENTER, Crypto::HashOf(Crypto::HashKind::KeyEvent, owners.record), Encoding::LinkKind::KeyEvent);
+    for (std::size_t count = 0; count != 127; ++count)
+    {
+      Encoding::KeyEvent event = house.author->WithLists({.restsOn = {},
+                                                          .hadSeen = {},
+                                                          .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                                                                      .nodePlace = {},
+                                                                                      .isInteractive = true,
+                                                                                      .signingKeys = TestKey(70).Group(),
+                                                                                      .unwrappingKeys = Household::Wrapping(70)}},
+                                                         house.rootKeys[1].Name());
+      for (std::uint32_t name = 0; event.hadSeen.size() < Encoding::HAD_SEEN_EVENTS_MAX; ++name)
+      {
+        Hash256 made = Filled(static_cast<std::uint8_t>(count + 1));
+        made[0] = static_cast<std::uint8_t>(name >> 8u);
+        made[1] = static_cast<std::uint8_t>(name);
+        event.hadSeen.push_back(made);
+      }
+      std::ranges::sort(event.hadSeen);
+      events.push_back(house.RootSigned(event, house.rootKeys[1]));
+      const std::size_t signer = count < 64 ? LAPTOP : CENTER;
+      const Household::Device edge = house.devices[EDGE];
+      house.devices[EDGE].name = Crypto::HashOf(Crypto::HashKind::KeyEvent, events.back().record);
+      const Encoding::SignedRecord suspension = house.Suspension(signer, EDGE, {});
+      house.devices[EDGE] = edge;
+      events.push_back(suspension);
+      house.Extend(signer, Crypto::HashOf(Crypto::HashKind::KeyEvent, suspension.record), Encoding::LinkKind::KeyEvent);
+    }
+    scene.machine.At(CENTER).store.chains.at(house.devices[CENTER].name) = house.chains[CENTER];
+    scene.Start();
+    scene.NameBoth();
+    const Encoding::BackupState state = scene.StateAfterTheRun();
+    Assert::IsTrue(
+      state.standing == BackupStanding::Done,
+      std::format(L"standing {}, trouble {}, events {}", static_cast<int>(state.standing), static_cast<int>(state.trouble), events.size())
+        .c_str());
+    bool isCarried = false;
+    for (const Bytes& bytes : scene.Kept(scene.backup, NodeItemKind::Record))
+    {
+      const auto record = Encoding::ReadBackupRecord(bytes);
+      const auto* carried = record ? std::get_if<Encoding::BackedSuspensions>(&*record) : nullptr;
+      isCarried = isCarried || (carried != nullptr && std::ranges::contains(carried->events, owners));
+    }
+    Assert::IsTrue(isCarried, L"the owner's suspension was left out");
   }
 
   TEST_METHOD(ABackupWhoseSuspensionsAreGoneIsIncomplete)
@@ -288,7 +539,8 @@ public:
     const Encoding::SignedRecord suspension = SuspendTheEdge(scene);
     Encoding::BackupManifest forged = scene.Manifests(scene.backup).back();
     std::size_t recordBytes = 0;
-    for (std::size_t list = 0; list != Encoding::BACKUP_SUSPENSION_LISTS_MAX; ++list)
+    // The center's own manifest names a record already: its key events.
+    for (std::size_t list = forged.suspensionLists.size(); list != Encoding::BACKUP_SUSPENSION_LISTS_MAX; ++list)
     {
       const Bytes signatures(1'900'000, static_cast<std::uint8_t>(list + 1));
       const Bytes record =
@@ -418,14 +670,27 @@ public:
 
 private:
   /// How a recovery ends whose store does not hold a suspension that the removed laptop signed.
-  [[nodiscard]] static Encoding::BackupVerdict VerdictWithoutTheRemovedLaptopsSuspension(bool _isKept)
+  [[nodiscard]] static Encoding::BackupVerdict VerdictWithoutTheRemovedLaptopsSuspension(bool _isKept, bool _isBroughtBack = false,
+                                                                                         bool _isSwitchLate = false)
   {
     // The laptop suspended the edge and backed up. Later the laptop was removed, and the suspension was not kept. Its own
     // backup from below the cut is still on the node, and names a suspension that no log has a use for any more.
     Scene scene(true);
+    const Encoding::SignedRecord change = SwitchOf(scene.house);
+    const Hash256 changeName = Crypto::HashOf(Crypto::HashKind::KeyEvent, change.record);
+    if (_isSwitchLate)
+    {
+      scene.machine.At(CENTER).store.events.push_back(change); // the center's log and backup have it
+      scene.house.events.push_back(change);
+    }
     scene.Start();
     scene.NameBoth();
     Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+    if (_isSwitchLate)
+    {
+      std::erase(scene.backup.store.logs[scene.house.identity], change); // and neither node gives it with its log
+      std::erase(scene.checkpoint.store.logs[scene.house.identity], change);
+    }
     const Household::Device& laptop = scene.house.devices[LAPTOP];
     const Encoding::SignedRecord suspension = scene.house.Suspension(LAPTOP, EDGE, scene.house.chains[EDGE].end);
     const Hash256 suspensionName = Crypto::HashOf(Crypto::HashKind::KeyEvent, suspension.record);
@@ -475,17 +740,38 @@ private:
                                                    .heir = {},
                                                    .keeps = _isKept ? std::vector{suspensionName} : std::vector<Hash256>{}}));
 
+    if (_isBroughtBack)
+    {
+      scene.backup.store.logs[scene.house.identity].push_back(SwitchOf(scene.house)); // it does not name the removal
+    }
     scene.ComeBack();
+    if (_isSwitchLate)
+    {
+      scene.machine.At(NEWCOMER).store.readForBackup = [](const Encoding::BackupQuestion&) -> Encoding::BackupAnswer
+      { return Encoding::BackupHeld{.missingCount = 1}; };
+    }
     scene.TakeBack();
     const auto took = scene.machine.AskAsStore(NEWCOMER, Encoding::TakeKeyEvents{{suspension}});
     Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(took).verdicts.at(0) ==
-                   (_isKept ? Encoding::RecordVerdict::Taken : Encoding::RecordVerdict::Spent));
+                     (_isKept || _isBroughtBack ? Encoding::RecordVerdict::Taken : Encoding::RecordVerdict::Spent),
+                   L"suspension");
     // The store holds everything but that.
     scene.machine.At(NEWCOMER).store.readForBackup = [suspensionName](const Encoding::BackupQuestion& _question) -> Encoding::BackupAnswer
     {
       const auto* asked = std::get_if<Encoding::AskBackupHeld>(&_question);
       return Encoding::BackupHeld{.missingCount = asked != nullptr && std::ranges::contains(asked->records, suspensionName) ? 1u : 0u};
     };
+    bool isChangeHeld = false;
+    if (_isSwitchLate)
+    {
+      scene.machine.At(NEWCOMER).store.readForBackup =
+        [&, held = scene.machine.At(NEWCOMER).store.readForBackup](const Encoding::BackupQuestion& _question) -> Encoding::BackupAnswer
+      {
+        const auto* asked = std::get_if<Encoding::AskBackupHeld>(&_question);
+        const bool isMissing = asked != nullptr && !isChangeHeld && std::ranges::contains(asked->records, changeName);
+        return isMissing ? Encoding::BackupAnswer{Encoding::BackupHeld{.missingCount = 1}} : held(_question);
+      };
+    }
     Assert::IsTrue(scene.machine
                      .AskAsStore(NEWCOMER, Encoding::TakeChain{.device = laptop.name,
                                                                .stretch = {.start = {}, .items = items},
@@ -498,6 +784,17 @@ private:
                                                               .items = {{.kind = Encoding::LinkKind::BackupManifest, .name = manifest}}},
                                                   .signatures = {signedLink}})
         .outcome == Outcome::Done);
+    if (_isSwitchLate)
+    {
+      // The laptop's backup is read first. Then the center's gives the switch, and the center's is whole with it.
+      scene.Wait(60 * SECOND);
+      Assert::IsTrue(scene.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{}).verdict == Encoding::BackupVerdict::NotYet,
+                     L"early verdict");
+      const auto late = scene.machine.AskAsStore(NEWCOMER, Encoding::TakeKeyEvents{{change}});
+      Assert::IsTrue(ResultOf<Encoding::KeyEventsTaken>(late).verdicts.at(0) == Encoding::RecordVerdict::Taken,
+                     std::format(L"late {}", static_cast<int>(ResultOf<Encoding::KeyEventsTaken>(late).verdicts.at(0))).c_str());
+      isChangeHeld = true;
+    }
     scene.Wait(600 * SECOND);
     const auto state = scene.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{});
     return state.verdict;

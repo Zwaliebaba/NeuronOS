@@ -115,6 +115,8 @@ template <class Results, class Answer> [[nodiscard]] Results* DoneIn(std::option
     return "That does not unlock this device.";
   case ServiceDetail::NoMoreTries:
     return "Too many wrong tries. Wait before you try again.";
+  case ServiceDetail::KeyIsNoRootKey:
+    return "That key was replaced already. Look at your root keys as they are now.";
   default:
     break;
   }

@@ -309,6 +309,7 @@ void SyncRound::TakeListed(Sync::RecordsListed& _listed) noexcept
       m_lacking.push_back(name);
     }
   }
+  m_lackingGroups.assign(m_lacking.size(), 0);
   m_phase = Phase::FetchRecords;
 }
 
@@ -319,7 +320,18 @@ std::optional<RoundAsk> SyncRound::AskRecords() noexcept
     FinishPage();
     return std::nullopt;
   }
-  const std::size_t count = std::min(m_lacking.size() - m_lackingNext, Sync::FETCHED_RECORDS_MAX);
+  std::size_t count = std::min(m_lacking.size() - m_lackingNext, Sync::FETCHED_RECORDS_MAX);
+  // An event that waited and what it rests on go in one question, where they fit one: the question ends before them.
+  if (const std::size_t end = m_lackingNext + count;
+      end != m_lacking.size() && m_lackingGroups[end] != 0 && m_lackingGroups[end - 1] == m_lackingGroups[end])
+  {
+    std::size_t start = end - 1;
+    while (start != m_lackingNext && m_lackingGroups[start - 1] == m_lackingGroups[end])
+    {
+      --start;
+    }
+    count = start != m_lackingNext ? start - m_lackingNext : count;
+  }
   const auto first = m_lacking.begin() + static_cast<std::ptrdiff_t>(m_lackingNext);
   m_asked.assign(first, first + static_cast<std::ptrdiff_t>(count));
   m_phase = Phase::AwaitRecords;
@@ -472,23 +484,74 @@ void SyncRound::AskForWhatItRestsOn(const Sync::FetchedRecord& _waiting) noexcep
   }
   // An event that stays keeps what it rests on, void or not, so the broker may want now what it found spent before.
   // It is asked for by name from the store that offered the waiting event. This starts nothing over.
+  //
+  // The broker keeps such an event only while it holds the one that rests on it: shown alone, it is spent again. So the
+  // waiting event is fetched once more, after what it rests on and in one question with it. What it rests on and is
+  // still to be fetched in this list is moved there, with what that was to be fetched with.
+  const Crypto::Hash256 waiting = NameOfRecord(_waiting);
   const std::vector<Crypto::Hash256> restsOn = Encoding::WhatItRestsOn(*event);
+  std::vector<Crypto::Hash256> together;
+  // Takes a name out of what is still to be fetched, with everything it was to be fetched with, in the order they had.
+  const auto pull = [this, &together](const Crypto::Hash256& _name)
+  {
+    const auto unasked = m_lacking.begin() + static_cast<std::ptrdiff_t>(m_lackingNext);
+    const auto found = std::find(unasked, m_lacking.end(), _name);
+    if (found == m_lacking.end())
+    {
+      return false;
+    }
+    const auto place = static_cast<std::size_t>(found - m_lacking.begin());
+    const std::uint32_t group = m_lackingGroups[place];
+    std::size_t kept = m_lackingNext;
+    for (std::size_t index = m_lackingNext; index != m_lacking.size(); ++index)
+    {
+      if (index == place || (group != 0 && m_lackingGroups[index] == group))
+      {
+        together.push_back(m_lacking[index]);
+      }
+      else
+      {
+        m_lacking[kept] = m_lacking[index];
+        m_lackingGroups[kept] = m_lackingGroups[index];
+        ++kept;
+      }
+    }
+    m_lacking.resize(kept);
+    m_lackingGroups.resize(kept);
+    return true;
+  };
   std::size_t count = 0;
   for (const Crypto::Hash256& name : restsOn)
   {
-    if (count == RESTED_ON_NAMES_MAX || m_restedOnAskedCount == RESTED_ON_ASKS_MAX)
-    {
-      break;
-    }
-    const auto unasked = m_lacking.begin() + static_cast<std::ptrdiff_t>(m_lackingNext);
-    if (Index().HoldsRecord(name) || m_cursors.refused.contains(name) || std::ranges::contains(unasked, m_lacking.end(), name))
+    if (Index().HoldsRecord(name) || m_cursors.refused.contains(name) || std::ranges::contains(together, name) || pull(name) ||
+        count == RESTED_ON_NAMES_MAX || m_restedOnAskedCount == RESTED_ON_ASKS_MAX)
     {
       continue;
     }
     m_cursors.spent.erase(name);
-    m_lacking.push_back(name);
+    together.push_back(name);
     ++count;
     ++m_restedOnAskedCount;
+  }
+  if (together.empty())
+  {
+    return; // nothing it waits for comes from this store now
+  }
+  // The waiting event comes after them. It may be among them already, or still to be fetched: with an event that rests
+  // on it, which waited too. No name is fetched twice in one question.
+  std::size_t& again = m_askedAgain[waiting];
+  if (!std::ranges::contains(together, waiting) && !pull(waiting) && again != RESTED_ON_AGAIN_MAX &&
+      m_restedOnAskedCount != RESTED_ON_ASKS_MAX)
+  {
+    together.push_back(waiting);
+    ++again;
+    ++m_restedOnAskedCount;
+  }
+  const std::uint32_t group = together.size() > 1 ? ++m_groupCount : 0;
+  for (const Crypto::Hash256& name : together)
+  {
+    m_lacking.push_back(name);
+    m_lackingGroups.push_back(group);
   }
 }
 
@@ -562,6 +625,7 @@ void SyncRound::FinishPage() noexcept
   }
   m_page.clear();
   m_lacking.clear();
+  m_lackingGroups.clear();
   m_lackingNext = 0;
 }
 

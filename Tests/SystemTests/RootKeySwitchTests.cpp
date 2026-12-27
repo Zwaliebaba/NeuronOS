@@ -23,6 +23,7 @@
 #include <vector>
 
 using Microsoft::VisualStudio::CppUnitTestFramework::Assert;
+using Microsoft::VisualStudio::CppUnitTestFramework::Logger;
 
 namespace Neuron::SystemTests
 {
@@ -242,6 +243,216 @@ public:
     Assert::AreEqual(std::size_t{2}, atEdge.devices.size());
     Assert::IsTrue(owner.pair.Lines(Side::Edge, "no longer a device of yours").empty());
     Assert::IsTrue(owner.pair.Lines(Side::Center, "no longer a device of yours").empty());
+  }
+
+  TEST_METHOD(ReviewARivalSwitchContestsOnBothMachinesWhicheverHeardOfWhatFirst)
+  {
+    Owner owner(9);
+    owner.pair.LaunchBoth();
+    owner.pair.RequireSaid(Side::Edge, CALLER_IS_DONE, CALLER_NANOSECONDS_MAX);
+    owner.Reconcile("the two did not reconcile before anything was asked");
+
+    // A thief holds the second root key and the paper of the fallback key. While the edge is off they add a node of
+    // their own at the center, and sign a switch there that rests on it.
+    const FixtureCore::FixtureRootKey one = FixtureCore::FixtureRootKey::One;
+    const FixtureCore::FixtureRootKey two = FixtureCore::FixtureRootKey::Two;
+    const Crypto::Hash256 ownersKey = FixtureCore::RootKeyName(FIXTURE_SEED, one).value_or(Crypto::Hash256{});
+    const Crypto::Hash256 thiefsKey = FixtureCore::RootKeyName(FIXTURE_SEED, two).value_or(Crypto::Hash256{});
+    const auto wish = FixtureCore::SwitchWishFor(FIXTURE_SEED, {});
+    Assert::IsTrue(wish.has_value());
+    owner.StopAt(Side::Edge);
+    owner.StopAt(Side::Center);
+    const auto forgedEvent = owner.Done<Encoding::EventPrepared>(
+      owner.Ask(Side::Center, {Encoding::AskPrepare{.rootKey = thiefsKey, .wish = owner.StrangersNode()}}).front());
+    const auto forged = FixtureCore::SignWithRootKey(FIXTURE_SEED, two, forgedEvent.event);
+    Assert::IsTrue(forged.has_value());
+    owner.StopAt(Side::Center);
+    Assert::IsTrue(owner.Done<Encoding::EventSubmitted>(owner.Ask(Side::Center, {Encoding::AskSubmit{*forged}}).front()).counts);
+    owner.StopAt(Side::Center);
+    const auto rival =
+      owner.Done<Encoding::SwitchPrepared>(owner.Ask(Side::Center, {Encoding::AskPrepare{.rootKey = thiefsKey, .wish = *wish}}).front());
+    const auto signedRival = FixtureCore::SignSwitch(FIXTURE_SEED, two, rival.event);
+    Assert::IsTrue(signedRival.has_value());
+    owner.StopAt(Side::Center);
+    Assert::IsTrue(owner.Done<Encoding::EventSubmitted>(owner.Ask(Side::Center, {*signedRival}).front()).verdict ==
+                   Encoding::RecordVerdict::Taken);
+    owner.StopAt(Side::Center);
+
+    // The owner is at the edge, which has heard of neither, and switches there.
+    const auto owners =
+      owner.Done<Encoding::SwitchPrepared>(owner.Ask(Side::Edge, {Encoding::AskPrepare{.rootKey = ownersKey, .wish = *wish}}).front());
+    Assert::IsFalse(owners.event == rival.event, L"the two switches are one event: the test is wrong");
+    const auto signedOwners = FixtureCore::SignSwitch(FIXTURE_SEED, one, owners.event);
+    Assert::IsTrue(signedOwners.has_value());
+    owner.StopAt(Side::Edge);
+    Assert::IsTrue(owner.Done<Encoding::EventSubmitted>(owner.Ask(Side::Edge, {*signedOwners}).front()).counts);
+
+    // Then the two reach each other.
+    owner.pair.Launch(Side::Center);
+    owner.pair.Simulation().RunFor(600 * SECOND);
+    const auto knownAt = [&](Side _side)
+    {
+      owner.StopAt(_side);
+      return owner.Done<Encoding::DevicesKnown>(owner.Ask(_side, {Encoding::AskDevices{}}).front());
+    };
+    const auto atCenter = knownAt(Side::Center);
+    const auto atEdge = knownAt(Side::Edge);
+    Logger::WriteMessage(atCenter.isContested ? L"center: contested" : L"center: not contested");
+    Logger::WriteMessage(atEdge.isContested ? L"edge: contested" : L"edge: not contested");
+    Logger::WriteMessage(owner.HoldsEvent(Side::Edge, rival.event) ? L"edge holds the rival switch"
+                                                                   : L"edge does not hold the rival switch");
+    Logger::WriteMessage(owner.HoldsEvent(Side::Center, owners.event) ? L"center holds the owner's switch"
+                                                                      : L"center does not hold the owner's switch");
+    Assert::IsTrue(atCenter.isContested == atEdge.isContested, L"the two machines disagree about the contest");
+    Assert::IsTrue(atCenter.rootKeys == atEdge.rootKeys, L"the two machines disagree about the root keys");
+  }
+
+  TEST_METHOD(ReviewARivalSwitchThatIsHandedInAfterBothTookTheOwnersSwitchContestsOnBoth)
+  {
+    Owner owner(9);
+    owner.pair.LaunchBoth();
+    owner.pair.RequireSaid(Side::Edge, CALLER_IS_DONE, CALLER_NANOSECONDS_MAX);
+    owner.Reconcile("the two did not reconcile before anything was asked");
+
+    // A thief holds the second root key and the paper of the fallback key. While the edge is off they add a node of
+    // their own at the center, and sign a switch there that rests on it.
+    const FixtureCore::FixtureRootKey one = FixtureCore::FixtureRootKey::One;
+    const FixtureCore::FixtureRootKey two = FixtureCore::FixtureRootKey::Two;
+    const Crypto::Hash256 ownersKey = FixtureCore::RootKeyName(FIXTURE_SEED, one).value_or(Crypto::Hash256{});
+    const Crypto::Hash256 thiefsKey = FixtureCore::RootKeyName(FIXTURE_SEED, two).value_or(Crypto::Hash256{});
+    const auto wish = FixtureCore::SwitchWishFor(FIXTURE_SEED, {});
+    Assert::IsTrue(wish.has_value());
+    owner.StopAt(Side::Edge);
+    owner.StopAt(Side::Center);
+    const auto forgedEvent = owner.Done<Encoding::EventPrepared>(
+      owner.Ask(Side::Center, {Encoding::AskPrepare{.rootKey = thiefsKey, .wish = owner.StrangersNode()}}).front());
+    const auto forged = FixtureCore::SignWithRootKey(FIXTURE_SEED, two, forgedEvent.event);
+    Assert::IsTrue(forged.has_value());
+    owner.StopAt(Side::Center);
+    Assert::IsTrue(owner.Done<Encoding::EventSubmitted>(owner.Ask(Side::Center, {Encoding::AskSubmit{*forged}}).front()).counts);
+    owner.StopAt(Side::Center);
+    const auto rival =
+      owner.Done<Encoding::SwitchPrepared>(owner.Ask(Side::Center, {Encoding::AskPrepare{.rootKey = thiefsKey, .wish = *wish}}).front());
+    const auto signedRival = FixtureCore::SignSwitch(FIXTURE_SEED, two, rival.event);
+    Assert::IsTrue(signedRival.has_value());
+    owner.StopAt(Side::Center);
+
+    // The owner is at the edge, which has heard of neither, and switches there.
+    const auto owners =
+      owner.Done<Encoding::SwitchPrepared>(owner.Ask(Side::Edge, {Encoding::AskPrepare{.rootKey = ownersKey, .wish = *wish}}).front());
+    Assert::IsFalse(owners.event == rival.event, L"the two switches are one event: the test is wrong");
+    const auto signedOwners = FixtureCore::SignSwitch(FIXTURE_SEED, one, owners.event);
+    Assert::IsTrue(signedOwners.has_value());
+    owner.StopAt(Side::Edge);
+    Assert::IsTrue(owner.Done<Encoding::EventSubmitted>(owner.Ask(Side::Edge, {*signedOwners}).front()).counts);
+
+    // Then the two reach each other.
+    owner.pair.Launch(Side::Center);
+    owner.pair.Simulation().RunFor(600 * SECOND);
+    Logger::WriteMessage(owner.HoldsEvent(Side::Center, owners.event) ? L"center took the owner's switch" : L"center did not take it");
+    // Only now the thief hands the rival switch in, at the center.
+    owner.StopAt(Side::Center);
+    const auto handed = owner.Done<Encoding::EventSubmitted>(owner.Ask(Side::Center, {*signedRival}).front());
+    Logger::WriteMessage(std::format(L"the rival switch at the center: verdict {}", static_cast<int>(handed.verdict)).c_str());
+    owner.pair.Simulation().RunFor(600 * SECOND);
+    const auto knownAt = [&](Side _side)
+    {
+      owner.StopAt(_side);
+      return owner.Done<Encoding::DevicesKnown>(owner.Ask(_side, {Encoding::AskDevices{}}).front());
+    };
+    const auto atCenter = knownAt(Side::Center);
+    const auto atEdge = knownAt(Side::Edge);
+    Logger::WriteMessage(atCenter.isContested ? L"center: contested" : L"center: not contested");
+    Logger::WriteMessage(atEdge.isContested ? L"edge: contested" : L"edge: not contested");
+    Logger::WriteMessage(owner.HoldsEvent(Side::Edge, rival.event) ? L"edge holds the rival switch"
+                                                                   : L"edge does not hold the rival switch");
+    Logger::WriteMessage(owner.HoldsEvent(Side::Center, owners.event) ? L"center holds the owner's switch"
+                                                                      : L"center does not hold the owner's switch");
+    Assert::IsTrue(atCenter.isContested == atEdge.isContested, L"the two machines disagree about the contest");
+    Assert::IsTrue(atCenter.rootKeys == atEdge.rootKeys, L"the two machines disagree about the root keys");
+  }
+
+  TEST_METHOD(ReviewARivalSwitchThatRestsOnAForgedReplacementContestsOnBoth)
+  {
+    Owner owner(11);
+    owner.pair.LaunchBoth();
+    owner.pair.RequireSaid(Side::Edge, CALLER_IS_DONE, CALLER_NANOSECONDS_MAX);
+    owner.Reconcile("the two did not reconcile before anything was asked");
+
+    // A thief holds the second root key and the paper of the fallback key. While the edge is off they replace the
+    // first root key at the center by a key of their own, and write a switch by that key and the fallback key. That
+    // switch rests on the forged replacement. They keep it back.
+    const FixtureCore::FixtureRootKey one = FixtureCore::FixtureRootKey::One;
+    const FixtureCore::FixtureRootKey two = FixtureCore::FixtureRootKey::Two;
+    const FixtureCore::FixtureRootKey three = FixtureCore::FixtureRootKey::Three;
+    const Crypto::Hash256 ownersKey = FixtureCore::RootKeyName(FIXTURE_SEED, one).value_or(Crypto::Hash256{});
+    const Crypto::Hash256 stolenKey = FixtureCore::RootKeyName(FIXTURE_SEED, two).value_or(Crypto::Hash256{});
+    const Crypto::Hash256 thiefsKey = FixtureCore::RootKeyName(FIXTURE_SEED, three).value_or(Crypto::Hash256{});
+    const auto wish = FixtureCore::SwitchWishFor(FIXTURE_SEED, {});
+    Assert::IsTrue(wish.has_value());
+    Encoding::KeyGroup thiefsGroup;
+    for (const Encoding::KeyGroup& group : wish->rootKeys)
+    {
+      if (Encoding::NameOf(group).value_or(Crypto::Hash256{}) == thiefsKey)
+      {
+        thiefsGroup = group;
+      }
+    }
+    Assert::IsFalse(thiefsGroup.keys.empty(), L"the fixture's third key is not in its switch: the test is wrong");
+    owner.StopAt(Side::Edge);
+    owner.StopAt(Side::Center);
+    const auto forgedEvent = owner.Done<Encoding::EventPrepared>(
+      owner
+        .Ask(Side::Center, {Encoding::AskPrepare{.rootKey = stolenKey,
+                                                 .wish = Encoding::ReplaceRootKey{.removedKey = ownersKey, .addedKey = thiefsGroup}}})
+        .front());
+    const auto forged = FixtureCore::SignWithRootKey(FIXTURE_SEED, two, forgedEvent.event);
+    Assert::IsTrue(forged.has_value());
+    owner.StopAt(Side::Center);
+    Assert::IsTrue(owner.Done<Encoding::EventSubmitted>(owner.Ask(Side::Center, {Encoding::AskSubmit{*forged}}).front()).counts);
+    owner.StopAt(Side::Center);
+    const auto rival =
+      owner.Done<Encoding::SwitchPrepared>(owner.Ask(Side::Center, {Encoding::AskPrepare{.rootKey = thiefsKey, .wish = *wish}}).front());
+    const auto signedRival = FixtureCore::SignSwitch(FIXTURE_SEED, three, rival.event);
+    Assert::IsTrue(signedRival.has_value());
+    const auto rivalRead = Encoding::ReadKeyEvent(rival.event);
+    Assert::IsTrue(rivalRead.has_value() &&
+                     std::ranges::contains(rivalRead->restsOn, Crypto::HashOf(Crypto::HashKind::KeyEvent, forged->record)),
+                   L"the rival switch does not rest on the forged replacement: the test is wrong");
+    owner.StopAt(Side::Center);
+
+    // The owner is at the edge, which has heard of neither, and switches there with the first root key.
+    const auto owners =
+      owner.Done<Encoding::SwitchPrepared>(owner.Ask(Side::Edge, {Encoding::AskPrepare{.rootKey = ownersKey, .wish = *wish}}).front());
+    const auto signedOwners = FixtureCore::SignSwitch(FIXTURE_SEED, one, owners.event);
+    Assert::IsTrue(signedOwners.has_value());
+    owner.StopAt(Side::Edge);
+    Assert::IsTrue(owner.Done<Encoding::EventSubmitted>(owner.Ask(Side::Edge, {*signedOwners}).front()).counts);
+
+    // The two meet. The edge hears of the forged replacement after its switch, and the center takes the switch.
+    owner.pair.Launch(Side::Center);
+    owner.pair.Simulation().RunFor(600 * SECOND);
+    Logger::WriteMessage(owner.HoldsEvent(Side::Center, owners.event) ? L"center took the owner's switch" : L"center did not take it");
+    // Only now the thief hands the rival switch in, at the center.
+    owner.StopAt(Side::Center);
+    const auto before = owner.Done<Encoding::DevicesKnown>(owner.Ask(Side::Center, {Encoding::AskDevices{}}).front());
+    Logger::WriteMessage(before.isContested ? L"center before the rival: contested" : L"center before the rival: not contested");
+    Logger::WriteMessage(owner.HoldsEvent(Side::Edge, forged->record) ? L"edge holds the forgery" : L"edge does not hold the forgery");
+    owner.StopAt(Side::Center);
+    const auto handed = owner.Done<Encoding::EventSubmitted>(owner.Ask(Side::Center, {*signedRival}).front());
+    Logger::WriteMessage(std::format(L"the rival switch at the center: verdict {}", static_cast<int>(handed.verdict)).c_str());
+    owner.pair.Simulation().RunFor(1200 * SECOND);
+    const auto knownAt = [&](Side _side)
+    {
+      owner.StopAt(_side);
+      return owner.Done<Encoding::DevicesKnown>(owner.Ask(_side, {Encoding::AskDevices{}}).front());
+    };
+    const auto atCenter = knownAt(Side::Center);
+    const auto atEdge = knownAt(Side::Edge);
+    Logger::WriteMessage(atCenter.isContested ? L"center: contested" : L"center: not contested");
+    Logger::WriteMessage(atEdge.isContested ? L"edge: contested" : L"edge: not contested");
+    Assert::IsTrue(atCenter.isContested == atEdge.isContested, L"the two machines disagree about the contest");
+    Assert::IsTrue(atCenter.rootKeys == atEdge.rootKeys, L"the two machines disagree about the root keys");
   }
 
   TEST_METHOD(ThreeReplacementsOfOneRootKeyLeaveBothMachinesOnTheSameRootKeys)

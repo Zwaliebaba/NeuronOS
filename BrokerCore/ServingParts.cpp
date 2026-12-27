@@ -4,6 +4,10 @@
 #include "BrokerCore/KeyRenewal.h"
 #include "Encoding/KeyEventShelf.h"
 
+#include <cstddef>
+#include <functional>
+#include <iterator>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -166,6 +170,75 @@ void OnKeyLogChanged(ServingParts& _parts) noexcept
   RenewWorkingKeyIfLifted(_parts);
 }
 
+namespace
+{
+
+/// A commit that has the store hold events which came back from the shelf: as many as one commit has entries and
+/// room for. The rest is handed back to the log, and follows. Nothing when none came back.
+[[nodiscard]] std::optional<CommitPlan> PlanReturnedEvents(ServingParts& _parts, KeyLog& _log) noexcept
+{
+  std::vector<Encoding::SignedRecord> returned = _log.TakeReturnedEvents();
+  if (returned.empty())
+  {
+    return std::nullopt;
+  }
+  constexpr std::size_t RETURNED_BYTES_MAX = std::size_t{2} * 1024 * 1024;
+  CommitPlan plan;
+  std::size_t count = 0;
+  std::size_t sizeBytes = 0;
+  for (; count < returned.size() && (count + 1) * 2 <= Encoding::COMMIT_ENTRIES_MAX; ++count)
+  {
+    sizeBytes += returned[count].record.size() + returned[count].signatures.size();
+    if (count != 0 && sizeBytes > RETURNED_BYTES_MAX)
+    {
+      break;
+    }
+    plan.entries.emplace_back(Encoding::CommitKeyEvent{returned[count].record});
+    plan.entries.emplace_back(Encoding::CommitSignatures{returned[count].signatures});
+  }
+  _log.ReturnReturnedEvents(
+    {std::make_move_iterator(returned.begin() + static_cast<std::ptrdiff_t>(count)), std::make_move_iterator(returned.end())});
+  returned.resize(count);
+  _parts.returningKeyEvents = std::move(returned);
+  return plan;
+}
+
+} // namespace
+
+void HoldReturnedKeyEvents(ServingParts& _parts, std::function<void(bool)>&& _then) noexcept
+{
+  KeyLog& log = _parts.identity.log;
+  if (!log.HasReturnedEvents())
+  {
+    _then(true);
+    return;
+  }
+  auto then = std::make_shared<std::function<void(bool)>>(std::move(_then));
+  _parts.committer.Commit(
+    [&_parts, &log, then](const Encoding::ChainPlace&)
+    {
+      auto plan = PlanReturnedEvents(_parts, log);
+      if (!plan)
+      {
+        // A commit that waited before this one had the store hold them. The committer calls no end for a plan of
+        // nothing, so it is said here.
+        (*then)(true);
+      }
+      return plan;
+    },
+    [&_parts, &log, then](CommitEnd&& _end)
+    {
+      std::vector<Encoding::SignedRecord> returned = std::exchange(_parts.returningKeyEvents, {});
+      if (PCode::EffectOf(_end.outcome) != PCode::Effect::Done)
+      {
+        log.ReturnReturnedEvents(std::move(returned));
+        (*then)(false);
+        return;
+      }
+      HoldReturnedKeyEvents(_parts, std::move(*then));
+    });
+}
+
 void DropSpentKeyEvents(ServingParts& _parts) noexcept
 {
   constexpr std::size_t DROPPED_NAMES_MAX = 1024;
@@ -181,29 +254,11 @@ void DropSpentKeyEvents(ServingParts& _parts) noexcept
   _parts.committer.Commit(
     [&_parts, &log](const Encoding::ChainPlace&) -> std::optional<CommitPlan>
     {
-      CommitPlan plan;
-      if (std::vector<Encoding::SignedRecord> returned = log.TakeReturnedEvents(); !returned.empty())
+      if (auto held = PlanReturnedEvents(_parts, log))
       {
-        // As many as one commit has entries and room for. The rest is handed back, and follows.
-        constexpr std::size_t RETURNED_BYTES_MAX = std::size_t{2} * 1024 * 1024;
-        std::size_t count = 0;
-        std::size_t sizeBytes = 0;
-        for (; count < returned.size() && (count + 1) * 2 <= Encoding::COMMIT_ENTRIES_MAX; ++count)
-        {
-          sizeBytes += returned[count].record.size() + returned[count].signatures.size();
-          if (count != 0 && sizeBytes > RETURNED_BYTES_MAX)
-          {
-            break;
-          }
-          plan.entries.emplace_back(Encoding::CommitKeyEvent{returned[count].record});
-          plan.entries.emplace_back(Encoding::CommitSignatures{returned[count].signatures});
-        }
-        log.ReturnReturnedEvents(
-          {std::make_move_iterator(returned.begin() + static_cast<std::ptrdiff_t>(count)), std::make_move_iterator(returned.end())});
-        returned.resize(count);
-        _parts.returningKeyEvents = std::move(returned);
-        return plan;
+        return held;
       }
+      CommitPlan plan;
       if (std::vector<KeyLog::Shelf> shelves = log.TakeChangedShelves(); !shelves.empty())
       {
         // One shelf fills a kept value, so each has a commit of its own.

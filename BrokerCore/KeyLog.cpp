@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <deque>
 #include <iterator>
 #include <optional>
 #include <ranges>
@@ -1713,6 +1714,11 @@ void KeyLog::ReturnReturnedEvents(std::vector<Encoding::SignedRecord>&& _events)
   m_returned.insert(m_returned.begin(), std::make_move_iterator(_events.begin()), std::make_move_iterator(_events.end()));
 }
 
+bool KeyLog::HasReturnedEvents() const noexcept
+{
+  return !m_returned.empty();
+}
+
 bool KeyLog::HasShelfWork() const noexcept
 {
   return !m_changedShelves.empty() || !m_returned.empty();
@@ -2012,6 +2018,82 @@ bool KeyLog::IsSuspensionEndedByRemoval(const Crypto::Hash256& _suspension, cons
     }
   }
   return false;
+}
+
+bool KeyLog::IsVoidWith(const Crypto::Hash256& _name, const std::map<Crypto::Hash256, Encoding::SignedRecord>& _offered) const noexcept
+{
+  if (m_events.contains(_name))
+  {
+    return false;
+  }
+  // The event and what it rests on that is not held, each described as the rules read it. A deque, because the rules'
+  // events point into what is described.
+  std::deque<HeldEvent> described;
+  std::vector<Crypto::Hash256> wanted{_name};
+  for (std::size_t next = 0; next != wanted.size(); ++next)
+  {
+    const auto offered = _offered.find(wanted[next]);
+    if (offered == _offered.end() || wanted.size() > Rules::KEY_EVENT_CEILING ||
+        offered->second.record.size() > Encoding::KEY_EVENT_BYTES_MAX)
+    {
+      return false;
+    }
+    auto event = Encoding::ReadKeyEvent(offered->second.record);
+    if (!event || std::holds_alternative<Encoding::Inception>(event->body))
+    {
+      return false;
+    }
+    Crypto::Hash256 signer{};
+    if (const auto* suspension = std::get_if<Encoding::SuspendDevice>(&event->body))
+    {
+      signer = suspension->signer.device;
+    }
+    else
+    {
+      // As TakeRootSigned reads them: one root key signs, and a switch has its fallback key beside it.
+      const auto signatures = Encoding::ReadSignatureRecord(offered->second.signatures);
+      const auto* change = std::get_if<Encoding::SwitchRootKeys>(&event->body);
+      if (!signatures || signatures->subject != wanted[next] || !HasTwoRootKeys(event->body) ||
+          signatures->groups.size() != (change != nullptr ? 2u : 1u))
+      {
+        return false;
+      }
+      signer = signatures->groups[0].keyGroup;
+      if (change != nullptr)
+      {
+        const Crypto::Hash256 fallbackKey = NameOfRead(change->fallbackKey);
+        const bool isFirstTheFallback = signatures->groups[0].keyGroup == fallbackKey;
+        if (!isFirstTheFallback && signatures->groups[1].keyGroup != fallbackKey)
+        {
+          return false;
+        }
+        signer = signatures->groups[isFirstTheFallback ? 1 : 0].keyGroup;
+      }
+    }
+    for (const Crypto::Hash256& rested : Encoding::WhatItRestsOn(*event))
+    {
+      if (!m_events.contains(rested) && !std::ranges::contains(wanted, rested))
+      {
+        wanted.push_back(rested);
+      }
+    }
+    Describe(described.emplace_back(), wanted[next], signer, std::move(*event));
+  }
+  std::vector<Rules::KeyEvent> events;
+  events.reserve(m_events.size() + described.size());
+  for (const auto& [name, held] : m_events)
+  {
+    events.push_back(held.rules);
+  }
+  for (const HeldEvent& held : described)
+  {
+    events.push_back(held.rules);
+  }
+  // One judging says it. Nothing held rests on the event, so if the rules leave it out they do so at once, and if they
+  // do not, the answer is no: what stays is asked for.
+  const Rules::JudgedLog judged = Rules::JudgeLog(events, m_identity);
+  const std::size_t index = Rules::FindEvent(judged, _name);
+  return index != Rules::NO_EVENT && judged.standings[index] == Rules::EventStanding::Void && judged.isSpent[index] != 0;
 }
 
 std::vector<Crypto::Hash256> KeyLog::Members() const noexcept

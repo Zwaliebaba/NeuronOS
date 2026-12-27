@@ -411,6 +411,14 @@ void IdentityDesk::Prepare(const Encoding::AskPrepare& _asked, OnAnswer&& _onAns
       _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::AlgorithmsLockOut)));
       return;
     }
+    // A second replacement of a key takes the first one's place when its hash is lower, and what the first one's key
+    // signed goes with it (ADR-151). So this device writes none for a key that is no root key as it judges. Whoever
+    // signs without this desk is not held by that, and the rules decide between the two.
+    if (!std::ranges::contains(identity.log.Judged().rootKeys, replaced->removedKey))
+    {
+      _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::KeyIsNoRootKey)));
+      return;
+    }
     PrepareWith(_asked.rootKey, Encoding::KeyEventBody{*replaced}, _onAnswer);
   }
   else if (const auto* stated = std::get_if<Encoding::SetAlgorithms>(&_asked.wish))
@@ -726,24 +734,38 @@ void IdentityDesk::Take(Encoding::SignedRecord&& _signed, OnAnswer&& _onAnswer) 
 
   // The log acts on the event from here on, as it does on one that another device sent. So it has to become durable: a
   // store that will not keep it leaves this broker knowing what its next start would not, and it ends instead.
-  m_parts.committer.Commit(
-    [event = std::make_shared<Encoding::SignedRecord>(std::move(_signed))](const Encoding::ChainPlace&)
+  // A switch may have taken what it rests on back from the shelf (ADR-148). The store holds that first, or it would
+  // refuse the switch for resting on what is not there.
+  HoldReturnedKeyEvents(
+    m_parts,
+    [this, counts, event = std::make_shared<Encoding::SignedRecord>(std::move(_signed)),
+     onAnswer = std::make_shared<OnAnswer>(std::move(_onAnswer))](bool _isHeld)
     {
-      CommitPlan plan;
-      plan.entries.emplace_back(Encoding::CommitKeyEvent{std::move(event->record)});
-      plan.entries.emplace_back(Encoding::CommitSignatures{std::move(event->signatures)});
-      return std::optional(std::move(plan));
-    },
-    [this, counts, onAnswer = std::move(_onAnswer)](CommitEnd&& _end)
-    {
-      if (PCode::EffectOf(_end.outcome) != PCode::Effect::Done)
+      if (!_isHeld)
       {
         m_parts.committer.GiveUp();
-        onAnswer(Refused(Outcome::NeedsChecking, _end.detail));
+        (*onAnswer)(Refused(Outcome::NeedsChecking, 0));
         return;
       }
-      onAnswer(With(Outcome::Done, 0, Encoding::EventSubmitted{.verdict = Encoding::RecordVerdict::Taken, .counts = counts}));
-      DropSpentKeyEvents(m_parts);
+      m_parts.committer.Commit(
+        [event](const Encoding::ChainPlace&)
+        {
+          CommitPlan plan;
+          plan.entries.emplace_back(Encoding::CommitKeyEvent{std::move(event->record)});
+          plan.entries.emplace_back(Encoding::CommitSignatures{std::move(event->signatures)});
+          return std::optional(std::move(plan));
+        },
+        [this, counts, onAnswer](CommitEnd&& _end)
+        {
+          if (PCode::EffectOf(_end.outcome) != PCode::Effect::Done)
+          {
+            m_parts.committer.GiveUp();
+            (*onAnswer)(Refused(Outcome::NeedsChecking, _end.detail));
+            return;
+          }
+          (*onAnswer)(With(Outcome::Done, 0, Encoding::EventSubmitted{.verdict = Encoding::RecordVerdict::Taken, .counts = counts}));
+          DropSpentKeyEvents(m_parts);
+        });
     });
 }
 

@@ -22,6 +22,7 @@
 #include "Platform/Port.h"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 
@@ -108,5 +109,9 @@ void StateHeirs(ServingParts& _parts) noexcept;
 /// after the store showed events. Nobody waits for it. If the store does not hold yet what was taken since, it drops
 /// nothing, and the same events are named again the next time.
 void DropSpentKeyEvents(ServingParts& _parts) noexcept;
+/// Has the store hold every event that came back from the shelf, before anything that rests on one is committed: the
+/// store takes no key event whose rests-on it does not hold (ADR-033). Then says whether it holds them all. Where
+/// nothing came back, it says so at once.
+void HoldReturnedKeyEvents(ServingParts& _parts, std::function<void(bool)>&& _then) noexcept;
 
 } // namespace Neuron::BrokerCore

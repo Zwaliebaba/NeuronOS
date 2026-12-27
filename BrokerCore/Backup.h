@@ -84,7 +84,7 @@ private:
     Encoding::NamedNode backup;
     std::optional<Encoding::NamedNode> checkpoint;
     std::vector<Encoding::SignedRecord> events;
-    std::vector<std::vector<std::uint8_t>> suspensionRecords; // the suspensions among them, until they are sent
+    std::vector<std::vector<std::uint8_t>> suspensionRecords; // all of them as records of the backup, until they are sent
     std::vector<Crypto::Hash256> suspensionLists;             // the names of those records
     Encoding::BackupCursor cursor;
     std::vector<Wanted> wanted; // of the part at hand, in ascending order of their names
