@@ -272,8 +272,8 @@ inline constexpr std::size_t VERSION_NOTES_MAX = 1024;
 /// `chunks` are no longer here: those that only the versions given up in this entry named. They are written down, so
 /// that reading the store again never works out another set than the one that was dropped.
 ///
-/// `identityTurn` names the last event that ended a contest of the identity or switched its root keys, as the broker
-/// said it, where that is another one than was noted before. With it every count begins again: no note of CountBegan
+/// `identityTurn` is the broker's name for the judged log of key events as it stood (Crypto::HashKind::IdentityTurn),
+/// where that is another one than was noted before. It is compared and never looked up: it names no event. With it every count begins again: no note of CountBegan
 /// from before it stands.
 ///
 /// It is the only entry of its commit, with one exception: notes that are all WithoutContent, with no chunks and no

@@ -22,6 +22,8 @@ struct DayCountRule
   std::uint64_t awayDaysMax = 7;
   /// How much counted time may be lost when the process ends: the state is kept again once it has moved by this much.
   std::uint64_t keepEveryNanoseconds = std::uint64_t{60} * 60 * 1'000'000'000;
+  /// How long a day is. Shorter only where a test plays many days, and never longer.
+  std::uint64_t dayNanoseconds = DAY_NANOSECONDS;
 };
 
 /// What is kept durably. A store that never kept one starts with none.

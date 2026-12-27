@@ -19,7 +19,7 @@ from EncodingSamples import ROOT, ZEROS, constant, hex_lines, link, listed, name
 
 OUTPUT = ROOT / "Tests" / "SyncTests" / "SyncSamples.h"
 
-VERSION = u16(2)  # of these messages (ADR-130 made the second)
+VERSION = u16(3)  # of these messages (ADR-130 made the second and the third)
 
 NO = u8(0)
 YES = u8(1)
@@ -68,11 +68,14 @@ def answers():
                                          u8(3) + sized(b"\x34") + sized(b"\x24"), u8(4) + sized(b"\x35") + sized(b"\x26")])),
     "ChainsCompared": message(3, listed([stretch, first]) + NO),
     "NothingCompared": message(3, listed([]) + YES),
-    "ChangesFetched": message(4, listed([sized(b"\x41\x42"), sized(b"\x43")])),
+    "ChangesFetched": message(4, listed([sized(b"\x41\x42"), sized(b"\x43")]) + listed([])),
+    "ChangesThatEndedLongVersions": message(4, listed([sized(b"\x41\x42"), sized(b"\x43")]) + listed([name(0x65)])),
     "ItemsFetched": message(5, listed([name(0x61) + MANIFEST + name(0x71) + u32(3) + u32(0) + sized(b"\x51\x52\x53"),
-                                       name(0x61) + CHUNK + name(0x81) + u32(8192) + u32(4096) + sized(b"\x54\x55")]) + listed([])),
-    "ItemsGivenUp": message(5, listed([]) + listed([name(0x63) + name(0x69), name(0x64) + name(0x69)])),
-    "NoItemsFetched": message(5, listed([]) + listed([])),
+                                       name(0x61) + CHUNK + name(0x81) + u32(8192) + u32(4096) + sized(b"\x54\x55")]) + listed([])
+                            + listed([])),
+    "ItemsGivenUp": message(5, listed([]) + listed([name(0x63) + name(0x69), name(0x64) + name(0x69)]) + listed([])),
+    "ItemsOfLongVersions": message(5, listed([]) + listed([]) + listed([name(0x61), name(0x62)])),
+    "NoItemsFetched": message(5, listed([]) + listed([]) + listed([])),
   }
 
 

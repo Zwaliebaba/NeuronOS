@@ -39,7 +39,7 @@ struct Bench
   [[nodiscard]] std::expected<std::size_t, Refusal> Put(const StoreCommit& _commit, const ManifestsByName& _manifests = {},
                                                         CommitOrigin _origin = CommitOrigin::Own)
   {
-    auto judged = ObjectStoreCore::JudgeCommit(index, _commit, _origin, _manifests, inheritedHeads);
+    auto judged = ObjectStoreCore::JudgeCommit(index, _commit, _origin, _manifests, inheritedHeads, periodDays);
     if (!judged)
     {
       return std::unexpected(std::move(judged.error()));
@@ -102,6 +102,7 @@ struct Bench
   std::map<Hash256, Bytes> chunks;                // every chunk that was kept, by its name
   std::uint64_t takenCount = 0;                   // of items, each as one record of a store there is none of
   ObjectStoreCore::InheritedHeads inheritedHeads; // what the broker states with the commits that follow
+  std::uint64_t periodDays = 0;                   // how long a version has to have grown old before it is given up
   bool hasEpochs = true;                          // the record of each written object's epoch is here before its first write
 };
 
@@ -261,6 +262,23 @@ public:
     const auto* kept = bench.index.FindChange(old);
     Assert::IsTrue(kept != nullptr && kept->manifest && bench.index.FindManifest(kept->manifest.value_or(Hash256{})) != nullptr);
     Assert::IsTrue(bench.index.FindObject(value.creation.name)->writes == std::vector{old, value.second.name});
+  }
+
+  TEST_METHOD(AVersionIsNotGivenUpBeforeItsCountHasRunForThePeriod)
+  {
+    Bench bench;
+    bench.periodDays = 10;
+    bench.CountDaysTo(5);
+    const ValueOfTwo value(bench);
+    const Hash256& old = value.first.name;
+    RequireTaken(bench.Note({NoteOf(old, VersionNoteKind::CountBegan, 5)}));
+    RequireRefused(StoreFault::NoteOutOfPlace, bench.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
+    bench.CountDaysTo(14);
+    RequireRefused(StoreFault::NoteOutOfPlace, bench.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
+    Assert::IsTrue(bench.index.FindVersionNotes(old)->content == VersionContent::Here);
+    bench.CountDaysTo(15);
+    RequireTaken(bench.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
+    Assert::IsTrue(bench.index.FindVersionNotes(old)->content == VersionContent::GivenUp);
   }
 
   TEST_METHOD(AVersionThatStoodLongByThisStoresCountIsNotGivenUp)
@@ -495,7 +513,7 @@ public:
       places.CatchUp(bench.index);
       ObjectStoreCore::ItemReading reading;
       const Sync::FetchItems asked{.wanted = {{.change = _change, .kind = Sync::NeededKind::Chunk, .name = _chunk, .offsetBytes = 0}}};
-      return ObjectStoreCore::AnswerSync(bench.index, places, asked, ObjectStoreCore::SharedObjects::Everything(), reading);
+      return ObjectStoreCore::AnswerSync(bench.index, places, asked, ObjectStoreCore::SharedObjects::Everything(), reading, 90);
     };
     const auto givenUpIn = [](const ObjectStoreCore::SyncServed& _served)
     {

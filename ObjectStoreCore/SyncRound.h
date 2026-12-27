@@ -152,6 +152,9 @@ public:
   [[nodiscard]] bool IsStoreFull() const noexcept;
 
   /// The objects that have gained changes since this was last asked.
+  /// The versions the other device said stood long on it, in the answers taken since this was last called. Each was a
+  /// version an answer could speak of; whether the device may speak at all is the caller's to check.
+  [[nodiscard]] std::vector<Crypto::Hash256> TakeHeardStoodLong() noexcept;
   [[nodiscard]] std::set<Crypto::Hash256> TakeChangedObjects() noexcept;
 
 private:
@@ -321,6 +324,9 @@ private:
   std::vector<WholeItem> m_toKeep; // waiting for room
   std::set<Crypto::Hash256> m_triedComponents;
   std::vector<Sync::WantedPiece> m_wanted;
+  /// Versions the other device said stood long on it, in answers taken since they were last asked for. No more than
+  /// one answer holds: whoever runs the round takes them after each.
+  std::vector<Crypto::Hash256> m_heardStoodLong;
   HistoryRule m_history;
 };
 

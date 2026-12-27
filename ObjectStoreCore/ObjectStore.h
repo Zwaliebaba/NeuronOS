@@ -49,7 +49,7 @@ class ObjectStore final : public Platform::Program
 public:
   /// The port outlives this.
   explicit ObjectStore(Platform::Port& _port, std::uint64_t _heldBytesMax = HELD_BYTES_MAX, const RewriteRule& _rule = {},
-                       const HistoryRule& _history = {}) noexcept;
+                       const HistoryRule& _history = {}, const DayCountRule& _days = {}) noexcept;
   ~ObjectStore() override;
 
   ObjectStore(const ObjectStore&) = delete;

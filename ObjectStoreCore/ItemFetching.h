@@ -80,6 +80,8 @@ public:
   /// It was heard from: what it could not give before is asked for once more.
   void NoteHeard(const Crypto::Hash256& _device) noexcept;
   void TakeAnswer(const Crypto::Hash256& _device, const Sync::ItemsFetched& _fetched) noexcept;
+  /// The versions that the answer taken last said stood long on its device, each a change it was asked about.
+  [[nodiscard]] std::vector<Crypto::Hash256> TakeHeardStoodLong() noexcept;
 
   /// Stores what is whole and found no room before.
   void KeepWhole() noexcept;
@@ -112,6 +114,7 @@ private:
   std::map<ItemKey, Wanted> m_wanted;
   /// The questions that are out, by the device each was put to. An item may have come another way since.
   std::map<Crypto::Hash256, std::set<ItemKey>> m_questions;
+  std::vector<Crypto::Hash256> m_heardStoodLong; // of one answer, at most what a question asks about
 };
 
 /// The largest an item of a kind can be.

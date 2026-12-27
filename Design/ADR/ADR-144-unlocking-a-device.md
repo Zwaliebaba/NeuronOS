@@ -221,6 +221,10 @@ there may be a thief. So nothing a `Locked` peer states is acted on:
   ([ADR-117](ADR-117-what-a-cache-device-keeps.md)). A locked home device shows nothing: otherwise a thief with your
   locked PC states that it holds everything, and your phone drops what is nowhere else. Dropping old versions (P49)
   follows the same rule.
+- **That a version stood long on it** ([ADR-130](ADR-130-old-versions-go-after-a-time.md)). Such a word keeps the
+  version's content, so taking it looks harmless. But of one device's words for an object only the latest stand, and a
+  thief who speaks of many versions would put out those that the device said itself. A locked device's own store gives
+  nothing up either: its broker answers no question about versions, and the store asks again after it is unlocked.
 - **That the log was read to its end.** No round with a `Locked` peer makes a device fresh, and none ends the list of
   suspended devices that a new device was told (ADR-125).
 - **Where it is.** Its address serves the session it came on and is not noted as where the device was last seen

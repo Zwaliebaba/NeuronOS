@@ -309,6 +309,19 @@ public:
     RequireLocked(scene);
   }
 
+  TEST_METHOD(ALockedDeviceJudgesNoOldVersionsForItsStore)
+  {
+    // Its store asks as any store does, and gives nothing up without a yes (ADR-130).
+    Scene scene;
+    StartLocked(scene);
+    const auto answer =
+      scene.machine.AskAsStore(0, Encoding::JudgeVersions{.object = scene.house.ledger, .version = Filled(0x51), .head = Filled(0x52)});
+    Assert::IsTrue(answer.outcome == Outcome::Rejected &&
+                   answer.detail == static_cast<std::uint32_t>(Encoding::ServiceDetail::DeviceLocked));
+    Assert::IsFalse(scene.machine.At(0).exitStatus.has_value(), L"a locked broker ended");
+    RequireLocked(scene);
+  }
+
   // What the device is to the others when it is locked next (ADR-144).
   TEST_METHOD(ADeviceThatAPersonUnlockedKeepsANewStandingKeyThatAnotherDeviceTakes)
   {

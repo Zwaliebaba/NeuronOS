@@ -754,8 +754,28 @@ std::optional<RoundAsk> SyncRound::StartBatch() noexcept
   return AskPeer{.objects = {}, .request = std::move(fetch)};
 }
 
+std::vector<Crypto::Hash256> SyncRound::TakeHeardStoodLong() noexcept
+{
+  return std::exchange(m_heardStoodLong, {});
+}
+
 void SyncRound::TakeChanges(Sync::ChangesFetched& _fetched) noexcept
 {
+  // A version it says stood long is one that a change of this answer came after, and no other (ADR-130).
+  std::set<Crypto::Hash256> followed;
+  for (const std::vector<std::uint8_t>& bytes : _fetched.changes)
+  {
+    const auto change = Encoding::ReadChange(bytes);
+    if (const auto* write = change ? std::get_if<Encoding::WriteObject>(&change->body) : nullptr)
+    {
+      followed.insert(write->follows.begin(), write->follows.end());
+    }
+  }
+  if (!std::ranges::all_of(_fetched.stoodLong, [&followed](const Crypto::Hash256& _version) { return followed.contains(_version); }))
+  {
+    BreakOff();
+    return;
+  }
   for (std::vector<std::uint8_t>& bytes : _fetched.changes)
   {
     const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, bytes);
@@ -783,6 +803,7 @@ void SyncRound::TakeChanges(Sync::ChangesFetched& _fetched) noexcept
                         .isGivenUp = false};
     m_changes.emplace(name, std::move(batched));
   }
+  m_heardStoodLong.insert(m_heardStoodLong.end(), _fetched.stoodLong.begin(), _fetched.stoodLong.end());
   for (std::size_t place = m_entryNext; place != m_batchEnd; ++place)
   {
     const Crypto::Hash256& item = m_entries[place].item;
@@ -1006,6 +1027,14 @@ bool SyncRound::IsHeldBack(const Crypto::Hash256& _change) const noexcept
 void SyncRound::TakeItems(Sync::ItemsFetched& _fetched) noexcept
 {
   m_phase = Phase::FetchItems;
+  // It speaks of the changes it was asked about, and of no other.
+  if (!std::ranges::all_of(_fetched.stoodLong, [this](const Crypto::Hash256& _version)
+                           { return std::ranges::contains(m_wanted, _version, &Sync::WantedPiece::change); }))
+  {
+    BreakOff();
+    return;
+  }
+  m_heardStoodLong.insert(m_heardStoodLong.end(), _fetched.stoodLong.begin(), _fetched.stoodLong.end());
   for (const Sync::GivenUpVersion& version : _fetched.givenUp)
   {
     if (!TakeGivenUp(version))

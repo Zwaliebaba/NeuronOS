@@ -811,6 +811,11 @@ BrokerToStoreAnswer AnswerBroker(ObjectStorage& _storage, StoreSync& _sync, Enco
                                                !std::holds_alternative<Encoding::ForgetKeptValue>(_entry);
                                       });
   }
+  if (const auto* stated = std::get_if<Encoding::StateOrderHead>(&_request))
+  {
+    // The broker names the object's value: what was given up of it and above it is asked for again (ADR-130).
+    _sync.Aging().NoteValue(stated->object, stated->head);
+  }
   BrokerToStoreAnswer answer = WithChoice(_request,
                                           [&](auto& _one)
                                           {

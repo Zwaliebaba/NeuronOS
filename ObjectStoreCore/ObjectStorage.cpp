@@ -15,13 +15,14 @@ namespace Neuron::ObjectStoreCore
 
 static_assert(Encoding::STORE_RECORD_SIZE_MAX == Platform::STORE_RECORD_BYTES_MAX);
 
-ObjectStorage::ObjectStorage(Platform::Port& _port, std::uint64_t _heldBytesMax, const RewriteRule& _rule,
-                             const DayCountRule& _days) noexcept
+ObjectStorage::ObjectStorage(Platform::Port& _port, std::uint64_t _heldBytesMax, const RewriteRule& _rule, const DayCountRule& _days,
+                             const HistoryRule& _history) noexcept
   : m_port(_port),
     m_heldBytesMax(_heldBytesMax),
     m_rule(_rule),
     m_index(_heldBytesMax),
-    m_daysRule(_days)
+    m_daysRule(_days),
+    m_periodDays(_history.periodDays)
 {
 }
 
@@ -418,7 +419,7 @@ std::expected<void, Refusal> ObjectStorage::Commit(const Encoding::StoreCommit& 
       manifests.try_emplace(name, std::move(manifest));
     }
   }
-  auto judged = JudgeCommit(m_index, _commit, _origin, manifests, _inheritedHeads);
+  auto judged = JudgeCommit(m_index, _commit, _origin, manifests, _inheritedHeads, m_periodDays);
   if (!judged)
   {
     return std::unexpected(std::move(judged.error()));

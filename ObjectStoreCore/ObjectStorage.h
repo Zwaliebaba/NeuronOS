@@ -48,10 +48,16 @@ inline constexpr std::uint64_t WAITING_BYTES_MAX = std::uint64_t{64} << 20u;
 /// more, and a broker states one again when a write of its own is refused for it.
 inline constexpr std::size_t STATED_HEADS_MAX = 4096;
 
-/// How old versions go, in numbers (ADR-130). So far only what a store that was away is held to when it takes versions
-/// whose content another device gave up.
+/// How old versions go, in numbers (ADR-130).
 struct HistoryRule
 {
+  /// Whether this store notes how versions grow old and gives their content up. While it is off nothing of the kind
+  /// is written, and what a store took from others without content is all there is of it.
+  bool isDroppingOn = false;
+  /// After how many days of the store's own count a version that was replaced goes, and from how many days as the
+  /// current one it stays for good.
+  std::uint64_t periodDays = 90;
+
   /// How many changes of such versions sync holds back for one other store, and how large they may be together, until
   /// a later version of their object comes whole. Beyond either, another object's are forgotten and fetched again
   /// later. One object that passes a bound alone is taken as it is, and has no content here until its later version
@@ -104,7 +110,7 @@ class ObjectStorage
 public:
   /// The port outlives this.
   explicit ObjectStorage(Platform::Port& _port, std::uint64_t _heldBytesMax = HELD_BYTES_MAX, const RewriteRule& _rule = {},
-                         const DayCountRule& _days = {}) noexcept;
+                         const DayCountRule& _days = {}, const HistoryRule& _history = {}) noexcept;
   ~ObjectStorage();
 
   ObjectStorage(const ObjectStorage&) = delete;
@@ -362,6 +368,7 @@ private:
 
   // The days this store counts (ADR-130), from the first turn after it opened.
   DayCountRule m_daysRule;
+  std::uint64_t m_periodDays; // of HistoryRule: the judge holds it against a version that is given up
   std::optional<DayCount> m_days;
   std::optional<RewriteReport> m_report;
   RewriteReport::Outcome m_givenUpFor = RewriteReport::Outcome::Done;

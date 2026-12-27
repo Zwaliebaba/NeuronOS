@@ -59,9 +59,10 @@ template <class Answer, class Write> [[nodiscard]] AnswerRecords RecordsOf(const
 
 } // namespace
 
-ObjectStore::ObjectStore(Platform::Port& _port, std::uint64_t _heldBytesMax, const RewriteRule& _rule, const HistoryRule& _history) noexcept
+ObjectStore::ObjectStore(Platform::Port& _port, std::uint64_t _heldBytesMax, const RewriteRule& _rule, const HistoryRule& _history,
+                         const DayCountRule& _days) noexcept
   : m_port(_port),
-    m_storage(_port, _heldBytesMax, _rule),
+    m_storage(_port, _heldBytesMax, _rule, _days, _history),
     m_sync(m_storage, _history),
     m_node(_port)
 {
@@ -490,6 +491,10 @@ Platform::NextTurn ObjectStore::EndTurn() noexcept
     TakeServiceCalls();
     if (!m_stopCall)
     {
+      // The days are counted, and the count kept, before the look at the versions: kept after it, in the turn that
+      // both are due in, the count would be a write between a question to the broker and its answer, which is then
+      // thrown away. In a store that takes nothing else that is every time (ADR-130).
+      m_storage.CountDays(m_port.MonotonicNanoseconds(), m_port.WallClockNanoseconds());
       m_sync.Advance(m_port.MonotonicNanoseconds(), m_broker->Calls(), m_runtime->Calls());
     }
     AdvanceFetching();

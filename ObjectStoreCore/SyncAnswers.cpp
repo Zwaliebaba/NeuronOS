@@ -224,11 +224,43 @@ struct Carried
   const SharedObjects& shared;
   std::set<Crypto::Hash256> objects;   // changes or items
   std::set<Crypto::Hash256> described; // the creation and nothing else
+  /// The period after which old versions go here, by which this device says that a version stood long (ADR-130).
+  std::uint64_t periodDays = 0;
+};
+
+/// Which versions stood long here, worked out once for each object that an answer speaks of (ADR-130).
+class StoodLongHere
+{
+public:
+  StoodLongHere(const StoreIndex& _index, std::uint64_t _periodDays) noexcept
+    : m_index(_index),
+      m_periodDays(_periodDays)
+  {
+  }
+
+  [[nodiscard]] bool Has(const Crypto::Hash256& _object, const Crypto::Hash256& _version)
+  {
+    auto found = m_byObject.find(_object);
+    if (found == m_byObject.end())
+    {
+      const HeldObject* object = m_index.FindObject(_object);
+      found =
+        m_byObject.emplace(_object, object == nullptr ? std::set<Crypto::Hash256>{} : m_index.StoodLongHere(*object, m_periodDays)).first;
+    }
+    return found->second.contains(_version);
+  }
+
+private:
+  const StoreIndex& m_index;
+  std::uint64_t m_periodDays;
+  std::map<Crypto::Hash256, std::set<Crypto::Hash256>> m_byObject;
 };
 
 [[nodiscard]] Sync::SyncAnswer Answer(const StoreIndex& _index, const Sync::FetchChanges& _request, Carried& _carried) noexcept
 {
   Sync::ChangesFetched fetched;
+  std::set<Crypto::Hash256> stoodLong;
+  StoodLongHere stoodHere(_index, _carried.periodDays);
   Fill fill;
   for (const Crypto::Hash256& name : _request.names)
   {
@@ -244,7 +276,25 @@ struct Carried
     fill.Add(change->bytes.size());
     fetched.changes.push_back(change->bytes);
     (_carried.shared.IsOnlyDescribed(change->object) ? _carried.described : _carried.objects).insert(change->object);
+    // The version this one came after, where it was the value here for the period: the asker may hold its content
+    // already and never ask for it, and would count only the days it saw itself (ADR-130).
+    const auto read = _carried.shared.IsOnlyDescribed(change->object) ? std::unexpected(Encoding::EncodingFault::Truncated)
+                                                                      : Encoding::ReadChange(change->bytes);
+    const auto* write = read ? std::get_if<Encoding::WriteObject>(&read->body) : nullptr;
+    for (std::size_t place = 0; write != nullptr && place != write->follows.size(); ++place)
+    {
+      if (stoodLong.size() < fetched.changes.size() && stoodHere.Has(change->object, write->follows[place]))
+      {
+        stoodLong.insert(write->follows[place]);
+      }
+    }
   }
+  // Never more than there are changes, whatever came off the list at its end.
+  while (stoodLong.size() > fetched.changes.size())
+  {
+    stoodLong.erase(std::prev(stoodLong.end()));
+  }
+  fetched.stoodLong.assign(stoodLong.begin(), stoodLong.end());
   return fetched;
 }
 
@@ -302,6 +352,8 @@ struct Carried
                                       ItemReading& _reading) noexcept
 {
   Sync::ItemsFetched fetched;
+  std::set<Crypto::Hash256> stoodLong;
+  StoodLongHere stoodHere(_index, _carried.periodDays);
   std::map<Crypto::Hash256, Crypto::Hash256> givenUp;
   Fill fill;
   for (const Sync::WantedPiece& wanted : _request.wanted)
@@ -340,7 +392,12 @@ struct Carried
                               .bytes = CopyOrEmpty(bytes)});
     fill.Add(pieceBytes);
     _carried.objects.insert(change->object);
+    if (stoodHere.Has(change->object, wanted.change))
+    {
+      stoodLong.insert(wanted.change);
+    }
   }
+  fetched.stoodLong.assign(stoodLong.begin(), stoodLong.end());
   for (const auto& [change, later] : givenUp)
   {
     fetched.givenUp.push_back({.change = change, .standsFor = later});
@@ -410,9 +467,9 @@ const Sync::RecordDigest& RecordPlaces::CredentialDigest() const noexcept
 }
 
 SyncServed AnswerSync(const StoreIndex& _index, const RecordPlaces& _places, const Sync::SyncRequest& _request,
-                      const SharedObjects& _shared, ItemReading& _reading) noexcept
+                      const SharedObjects& _shared, ItemReading& _reading, std::uint64_t _periodDays) noexcept
 {
-  Carried carried{.shared = _shared, .objects = {}, .described = {}};
+  Carried carried{.shared = _shared, .objects = {}, .described = {}, .periodDays = _periodDays};
   struct Handler
   {
     const StoreIndex& index;

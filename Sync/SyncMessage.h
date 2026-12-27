@@ -34,8 +34,9 @@ namespace Neuron::Sync
 {
 
 /// Version 2 (ADR-130) added what a statement says of content that its device does not vouch for, and the versions an
-/// answer to a fetch of items says are given up. No device ever ran version 1 beside it, so only this one is read.
-inline constexpr std::uint16_t SYNC_VERSION = 2;
+/// answer to a fetch of items says are given up. Version 3 (ADR-130) added the versions an answer says stood long on
+/// the answering device. No device ever ran an earlier version beside it, so only this one is read.
+inline constexpr std::uint16_t SYNC_VERSION = 3;
 
 /// The most one message has, which is what the identity broker carries for a store.
 inline constexpr std::size_t SYNC_MESSAGE_BYTES_MAX = Encoding::SYNC_BYTES_MAX;
@@ -282,6 +283,10 @@ struct ChainsCompared
 struct ChangesFetched
 {
   std::vector<std::vector<std::uint8_t>> changes; // Change records: those the answerer holds, in the order asked for
+  /// Versions that were their object's value on the answering device for the period after which old versions go, by
+  /// its own count (ADR-130): each the version that a change of this answer came after. In ascending order, each
+  /// once, and no more than there are changes. The asker keeps their content as long as that device's word stands.
+  std::vector<Crypto::Hash256> stoodLong;
 
   bool operator==(const ChangesFetched&) const = default;
 };
@@ -313,6 +318,9 @@ struct ItemsFetched
 {
   std::vector<FetchedPiece> pieces;
   std::vector<GivenUpVersion> givenUp; // in ascending order of the changes, each once
+  /// Changes asked about whose versions stood long on the answering device, as in ChangesFetched. In ascending
+  /// order, each once.
+  std::vector<Crypto::Hash256> stoodLong;
 
   bool operator==(const ItemsFetched&) const = default;
 };

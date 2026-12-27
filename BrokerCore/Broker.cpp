@@ -1422,6 +1422,14 @@ void Broker::TakeStoreCall(Ipc::CallArrived&& _call, StoreQuestions& _questions)
   }
   else if (const auto* versions = std::get_if<Encoding::JudgeVersions>(&*request))
   {
+    if (m_service == nullptr)
+    {
+      // A locked device gives nothing up: its store asks again later (ADR-130, ADR-144).
+      Answer(*m_store, _call.call,
+             Encoding::StoreToBrokerAnswer{
+               .outcome = PCode::Outcome::Rejected, .detail = DetailOf(Encoding::ServiceDetail::DeviceLocked), .results = {}});
+      return;
+    }
     m_service->versionJudging.Serve(_call.call, *versions);
   }
 }
