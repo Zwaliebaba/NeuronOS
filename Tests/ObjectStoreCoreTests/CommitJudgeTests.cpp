@@ -39,7 +39,7 @@ struct Bench
   [[nodiscard]] std::expected<std::size_t, Refusal> Put(const StoreCommit& _commit, const ManifestsByName& _manifests = {},
                                                         CommitOrigin _origin = CommitOrigin::Own)
   {
-    auto judged = ObjectStoreCore::JudgeCommit(index, _commit, _origin, _manifests, inheritedHeads, periodDays);
+    auto judged = ObjectStoreCore::JudgeCommit(index, _commit, _origin, _manifests, inheritedHeads, periodDays, self);
     if (!judged)
     {
       return std::unexpected(std::move(judged.error()));
@@ -103,6 +103,7 @@ struct Bench
   std::uint64_t takenCount = 0;                   // of items, each as one record of a store there is none of
   ObjectStoreCore::InheritedHeads inheritedHeads; // what the broker states with the commits that follow
   std::uint64_t periodDays = 0;                   // how long a version has to have grown old before it is given up
+  std::optional<Hash256> self;                    // the device this store is of, where it knows
   bool hasEpochs = true;                          // the record of each written object's epoch is here before its first write
 };
 
@@ -141,6 +142,7 @@ struct ValueOfTwo
     RequireTaken(_bench.Put({creation}));
     RequireTaken(_bench.Put({first}));
     RequireTaken(_bench.Put({second}));
+    _bench.self = device.Device(); // the store of the device that decides the value, until a test says otherwise
   }
 
   DeviceChain device{0x11};
@@ -279,6 +281,60 @@ public:
     bench.CountDaysTo(15);
     RequireTaken(bench.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
     Assert::IsTrue(bench.index.FindVersionNotes(old)->content == VersionContent::GivenUp);
+  }
+
+  TEST_METHOD(OnADeviceThatDoesNotDecideAVersionIsGivenUpOnlyOnTheDecidersWord)
+  {
+    Bench bench;
+    bench.CountDaysTo(5);
+    const ValueOfTwo value(bench);
+    const Hash256& old = value.first.name;
+    const Hash256 decider = value.device.Device();
+    RequireTaken(bench.Note({NoteOf(old, VersionNoteKind::CountBegan, 5)}));
+    // The decider's store needs nobody's word, and takes none of its own.
+    RequireRefused(StoreFault::NoteOutOfPlace, bench.Note({NoteOf(old, VersionNoteKind::NotLongByWord, 0, decider)}));
+
+    // Another device's store, and one that does not know whose it is: nothing goes without the decider's word.
+    for (const std::optional<Hash256>& self : {std::optional(Name(0x55)), std::optional<Hash256>{}})
+    {
+      Bench other = bench;
+      other.self = self;
+      RequireRefused(StoreFault::NoteOutOfPlace, other.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
+      // Not on the word of a device that does not decide the object, and not for the head.
+      RequireRefused(StoreFault::NoteOutOfPlace, other.Note({NoteOf(old, VersionNoteKind::NotLongByWord, 0, Name(0x56))}));
+      RequireRefused(StoreFault::NoteOutOfPlace, other.Note({NoteOf(value.second.name, VersionNoteKind::NotLongByWord, 0, decider)}));
+      RequireTaken(other.Note({NoteOf(old, VersionNoteKind::NotLongByWord, 0, decider)}));
+      Assert::IsTrue(other.index.FindVersionNotes(old)->notLongBy == decider);
+      // Another turn of the identity takes the word away with the count.
+      Bench turned = other;
+      RequireTaken(turned.Note({}, {}, Name(0x92)));
+      Assert::IsFalse(turned.index.FindVersionNotes(old) != nullptr && turned.index.FindVersionNotes(old)->notLongBy.has_value());
+      RequireTaken(turned.Note({NoteOf(old, VersionNoteKind::CountBegan, 5)}));
+      RequireRefused(StoreFault::NoteOutOfPlace, turned.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
+      RequireTaken(other.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
+    }
+  }
+
+  TEST_METHOD(OnlyAWriteOfThisDeviceIsNotedAsWrittenHereAndOnlyWithTodaysDay)
+  {
+    Bench bench;
+    bench.CountDaysTo(5);
+    const ValueOfTwo value(bench);
+    const Hash256& version = value.second.name;
+    RequireRefused(StoreFault::NoteOutOfPlace, bench.Note({NoteOf(version, VersionNoteKind::WrittenHere, 4)}));
+    for (const std::optional<Hash256>& self : {std::optional(Name(0x55)), std::optional<Hash256>{}})
+    {
+      Bench other = bench;
+      other.self = self;
+      RequireRefused(StoreFault::NoteOutOfPlace, other.Note({NoteOf(version, VersionNoteKind::WrittenHere, 5)}));
+    }
+    RequireTaken(bench.Note({NoteOf(version, VersionNoteKind::WrittenHere, 5)}));
+    // It is the day it became the value as well, and the first day stands.
+    Assert::IsTrue(bench.index.FindVersionNotes(version)->writtenDay == std::uint64_t{5});
+    Assert::IsTrue(bench.index.FindVersionNotes(version)->headSinceDay == std::uint64_t{5});
+    bench.CountDaysTo(6);
+    RequireTaken(bench.Note({NoteOf(version, VersionNoteKind::WrittenHere, 6)}));
+    Assert::IsTrue(bench.index.FindVersionNotes(version)->writtenDay == std::uint64_t{5});
   }
 
   TEST_METHOD(AVersionThatStoodLongByThisStoresCountIsNotGivenUp)
@@ -513,7 +569,7 @@ public:
       places.CatchUp(bench.index);
       ObjectStoreCore::ItemReading reading;
       const Sync::FetchItems asked{.wanted = {{.change = _change, .kind = Sync::NeededKind::Chunk, .name = _chunk, .offsetBytes = 0}}};
-      return ObjectStoreCore::AnswerSync(bench.index, places, asked, ObjectStoreCore::SharedObjects::Everything(), reading, 90);
+      return ObjectStoreCore::AnswerSync(bench.index, places, asked, ObjectStoreCore::SharedObjects::Everything(), reading, 90, {});
     };
     const auto givenUpIn = [](const ObjectStoreCore::SyncServed& _served)
     {

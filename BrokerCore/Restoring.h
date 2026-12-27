@@ -204,6 +204,7 @@ private:
   void Answer(Source& _source, const Sync::CompareChains& _asked, OnCarried&& _onCarried) noexcept;
   void Answer(Source& _source, const Sync::FetchChanges& _asked, OnCarried&& _onCarried) noexcept;
   void Answer(Source& _source, const Sync::FetchItems& _asked, OnCarried&& _onCarried) noexcept;
+  void Answer(Source& _source, const Sync::AskStood& _asked, OnCarried&& _onCarried) noexcept;
   struct Comparing;
   void CompareNext(const std::shared_ptr<Comparing>& _comparing) noexcept;
   void FetchNext(const std::shared_ptr<Sync::FetchRecords>& _asked, Crypto::Hash256 _device, std::uint64_t _loadNumber, std::size_t _next,

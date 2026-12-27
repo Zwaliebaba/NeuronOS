@@ -252,15 +252,17 @@ enum class VersionNoteKind : std::uint8_t
   WithoutContent = 6,  // the change is taken, or will be, without its chunks: others gave it up, and it is still asked for
   GivenUp = 7,         // its content is given up here, by this store's own count
   WordPutOut = 8,      // a device's word for it no longer keeps it: the same device's later words took its place
-  ContentIsHere = 9    // its chunks have come after all, from a device that kept them: it is a version like any other again
+  ContentIsHere = 9,   // its chunks have come after all, from a device that kept them: it is a version like any other again
+  NotLongByWord = 10,  // the device that decides its object said that it did not stand long there, so it may go here
+  WrittenHere = 11     // on this day this device wrote it, and the store took it from its own broker as its object's head
 };
 
 struct VersionNote
 {
   Crypto::Hash256 version{}; // the change that made it
   VersionNoteKind kind = VersionNoteKind::BecameHead;
-  std::uint64_t day = 0;                 // of BecameHead and CountBegan; zero for every other kind
-  std::optional<Crypto::Hash256> device; // of StoodLongByWord and WordPutOut, and of no other kind
+  std::uint64_t day = 0;                 // of BecameHead, CountBegan and WrittenHere; zero for every other kind
+  std::optional<Crypto::Hash256> device; // of StoodLongByWord, WordPutOut and NotLongByWord, and of no other kind
 
   bool operator==(const VersionNote&) const = default;
 };

@@ -152,6 +152,11 @@ public:
   [[nodiscard]] bool IsQuiet() const noexcept;
   /// Whether the store is being written anew, from the first look at it until the old one or the copy is gone.
   [[nodiscard]] bool IsRewriting() const noexcept;
+
+  /// Which device this store is of, as the broker says it. Until it is known the store counts as the decider of no
+  /// object (ADR-130).
+  void NoteSelf(const std::optional<Crypto::Hash256>& _self) noexcept;
+  [[nodiscard]] const std::optional<Crypto::Hash256>& Self() const noexcept;
   /// How often the store became a new one while this process had it. Whenever it does, every item is in another place:
   /// a reading that was begun is of no use, and nothing of the new store has been read back.
   /// Counts the time that has passed, by the port's clocks as they are now, and keeps the count when that is due (ADR-130).
@@ -369,6 +374,7 @@ private:
   // The days this store counts (ADR-130), from the first turn after it opened.
   DayCountRule m_daysRule;
   std::uint64_t m_periodDays; // of HistoryRule: the judge holds it against a version that is given up
+  std::optional<Crypto::Hash256> m_self;
   std::optional<DayCount> m_days;
   std::optional<RewriteReport> m_report;
   RewriteReport::Outcome m_givenUpFor = RewriteReport::Outcome::Done;

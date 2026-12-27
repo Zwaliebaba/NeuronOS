@@ -19,12 +19,13 @@ from EncodingSamples import ROOT, ZEROS, constant, hex_lines, link, listed, name
 
 OUTPUT = ROOT / "Tests" / "SyncTests" / "SyncSamples.h"
 
-VERSION = u16(3)  # of these messages (ADR-130 made the second and the third)
+VERSION = u16(4)  # of these messages (ADR-130 made the second, the third and the fourth)
 
 NO = u8(0)
 YES = u8(1)
 KEY_EVENTS, CREDENTIALS = u8(1), u8(2)
 MANIFEST, CHUNK, COMPONENT, EPOCH = u8(1), u8(2), u8(3), u8(4)
+NOT_KNOWN, STOOD_LONG, NOT_LONG = u8(1), u8(2), u8(3)  # what a device says of a version it was asked about
 A_CHANGE, A_KEY_EVENT, A_CALL = u8(1) + YES, u8(2) + YES, u8(5) + NO  # the kind in the link (ADR-129), and whether the item is given
 
 
@@ -54,6 +55,7 @@ def questions():
     "FetchChanges": message(4, listed([name(0x62), name(0x61)])),
     "FetchItems": message(5, listed([name(0x61) + MANIFEST + name(0x71) + u32(0), name(0x61) + CHUNK + name(0x81) + u32(4096),
                                      name(0x63) + COMPONENT + name(0x91) + u32(0), name(0x61) + EPOCH + name(0xA2) + u32(0)])),
+    "AskStood": message(6, name(0x15) + listed([name(0x61), name(0x62), name(0x64)])),
   }
 
 
@@ -76,6 +78,7 @@ def answers():
     "ItemsGivenUp": message(5, listed([]) + listed([name(0x63) + name(0x69), name(0x64) + name(0x69)]) + listed([])),
     "ItemsOfLongVersions": message(5, listed([]) + listed([]) + listed([name(0x61), name(0x62)])),
     "NoItemsFetched": message(5, listed([]) + listed([]) + listed([])),
+    "StoodAnswered": message(6, listed([NOT_LONG, STOOD_LONG, NOT_KNOWN])),
   }
 
 

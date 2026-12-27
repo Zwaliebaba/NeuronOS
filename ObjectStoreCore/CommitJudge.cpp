@@ -71,12 +71,13 @@ class CommitJudge
 {
 public:
   CommitJudge(const StoreIndex& _index, CommitOrigin _origin, const ManifestsByName& _manifests, const InheritedHeads& _inheritedHeads,
-              std::uint64_t _periodDays) noexcept
+              std::uint64_t _periodDays, const std::optional<Crypto::Hash256>& _self) noexcept
     : m_index(_index),
       m_manifests(_manifests),
       m_inheritedHeads(_inheritedHeads),
       m_origin(_origin),
-      m_periodDays(_periodDays)
+      m_periodDays(_periodDays),
+      m_self(_self)
   {
   }
 
@@ -517,10 +518,25 @@ private:
     {
       return Refuse(StoreFault::NoOldVersions);
     }
-    const bool hasDay = _note.kind == Encoding::VersionNoteKind::BecameHead || _note.kind == Encoding::VersionNoteKind::CountBegan;
+    const bool hasDay = _note.kind == Encoding::VersionNoteKind::BecameHead || _note.kind == Encoding::VersionNoteKind::CountBegan ||
+                        _note.kind == Encoding::VersionNoteKind::WrittenHere;
     if (hasDay && (!m_index.DayCountKept() || m_index.DayCountKept()->dayCount != _note.day))
     {
       return Refuse(StoreFault::NoteOutOfPlace);
+    }
+    // Only of a write that this device signed is it said that it was written here.
+    if (_note.kind == Encoding::VersionNoteKind::WrittenHere)
+    {
+      return m_self && change->device == *m_self && !m_index.IsCacheStore() ? Verdict{} : Refuse(StoreFault::NoteOutOfPlace);
+    }
+    // Only the device that the creation names as the decider says that a version did not stand long, of a version
+    // that is no head, and not to itself.
+    if (_note.kind == Encoding::VersionNoteKind::NotLongByWord)
+    {
+      const auto* decided = std::get_if<Encoding::DecidedByOneDevice>(&object->creation.mode);
+      const bool isInPlace = decided != nullptr && _note.device == decided->device && m_self != _note.device &&
+                             !object->heads.contains(_note.version) && !m_index.IsCacheStore();
+      return isInPlace ? Verdict{} : Refuse(StoreFault::NoteOutOfPlace);
     }
     // That the content has come is said of a version that was without it, once every chunk it names is here.
     if (_note.kind == Encoding::VersionNoteKind::ContentIsHere)
@@ -539,8 +555,14 @@ private:
       const std::optional<Encoding::DayCountEntry>& kept = m_index.DayCountKept();
       const bool hasCountRun = noted != nullptr && noted->countBeganDay && kept && kept->dayCount >= *noted->countBeganDay &&
                                kept->dayCount - *noted->countBeganDay >= m_periodDays;
+      // On the device that decides the object its own count is enough. On every other one the decider has said that
+      // the version did not stand long there. A store that does not know whose it is counts as another one.
+      const auto* decided = std::get_if<Encoding::DecidedByOneDevice>(&object->creation.mode);
+      const bool isDecider = decided != nullptr && m_self && decided->device == *m_self;
+      const bool hasDeciderLetGo = decided != nullptr && noted != nullptr && noted->notLongBy && *noted->notLongBy == decided->device;
       const bool mayGo = !m_index.IsCacheStore() && object->heads.size() == 1 && !object->heads.contains(_note.version) &&
-                         IsWholeHere(*object->heads.begin()) && hasCountRun && !noted->hasStoodLong && noted->stoodLongBy.empty();
+                         IsWholeHere(*object->heads.begin()) && hasCountRun && !noted->hasStoodLong && noted->stoodLongBy.empty() &&
+                         (isDecider || hasDeciderLetGo);
       if (!mayGo)
       {
         return Refuse(StoreFault::NoteOutOfPlace);
@@ -824,6 +846,7 @@ private:
   const InheritedHeads& m_inheritedHeads;
   CommitOrigin m_origin;
   std::uint64_t m_periodDays;
+  std::optional<Crypto::Hash256> m_self;
   JudgedCommit m_judged;
   /// Key events and credentials that no signature in the commit was over yet.
   std::vector<Crypto::Hash256> m_toBeSigned;
@@ -842,9 +865,9 @@ bool IsDrop(const Encoding::StoreCommit& _commit) noexcept
 
 std::expected<JudgedCommit, Refusal> JudgeCommit(const StoreIndex& _index, const Encoding::StoreCommit& _commit, CommitOrigin _origin,
                                                  const ManifestsByName& _manifests, const InheritedHeads& _inheritedHeads,
-                                                 std::uint64_t _periodDays) noexcept
+                                                 std::uint64_t _periodDays, const std::optional<Crypto::Hash256>& _self) noexcept
 {
-  CommitJudge judge(_index, _origin, _manifests, _inheritedHeads, _periodDays);
+  CommitJudge judge(_index, _origin, _manifests, _inheritedHeads, _periodDays, _self);
   for (const Encoding::StoreEntry& entry : _commit.entries)
   {
     Verdict verdict = WithChoice(entry, [&judge](const auto& _entry) { return judge.Judge(_entry); });

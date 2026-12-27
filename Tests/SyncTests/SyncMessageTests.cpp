@@ -130,7 +130,8 @@ public:
                                   {.change = Name(0x61), .kind = Sync::NeededKind::Chunk, .name = Name(0x81), .offsetBytes = 4096},
                                   {.change = Name(0x63), .kind = Sync::NeededKind::Component, .name = Name(0x91), .offsetBytes = 0},
                                   {.change = Name(0x61), .kind = Sync::NeededKind::Epoch, .name = Name(0xA2), .offsetBytes = 0}}});
-    Assert::AreEqual(std::size_t{7}, REQUEST_SAMPLES.size(), L"a sample of a question has no test");
+    RequireRequest(SAMPLE_ASK_STOOD, Sync::AskStood{.object = Name(0x15), .versions = {Name(0x61), Name(0x62), Name(0x64)}});
+    Assert::AreEqual(std::size_t{8}, REQUEST_SAMPLES.size(), L"a sample of a question has no test");
   }
 
   TEST_METHOD(AnswersAreTheBytesTheSecondWriterWrites)
@@ -175,7 +176,8 @@ public:
                                                             .stoodLong = {}});
     RequireAnswer(SAMPLE_ITEMS_OF_LONG_VERSIONS, Sync::ItemsFetched{.pieces = {}, .givenUp = {}, .stoodLong = {Name(0x61), Name(0x62)}});
     RequireAnswer(SAMPLE_NO_ITEMS_FETCHED, Sync::ItemsFetched{.pieces = {}, .givenUp = {}, .stoodLong = {}});
-    Assert::AreEqual(std::size_t{11}, ANSWER_SAMPLES.size(), L"a sample of an answer has no test");
+    RequireAnswer(SAMPLE_STOOD_ANSWERED, Sync::StoodAnswered{.answers = {Sync::Stood::NotLong, Sync::Stood::Long, Sync::Stood::NotKnown}});
+    Assert::AreEqual(std::size_t{12}, ANSWER_SAMPLES.size(), L"a sample of an answer has no test");
   }
 
   TEST_METHOD(EveryEndOfASampleCutShortIsRefused)
@@ -209,14 +211,14 @@ public:
   {
     Bytes bytes = FromHex(SAMPLE_LIST_FROM_THE_START);
     // The versions before this one, which no device ran beside it, and one that is yet to come.
-    for (const std::uint8_t version : {std::uint8_t{1}, std::uint8_t{2}, std::uint8_t{4}})
+    for (const std::uint8_t version : {std::uint8_t{1}, std::uint8_t{2}, std::uint8_t{3}, std::uint8_t{5}})
     {
       bytes[0] = version;
       Assert::IsTrue(Sync::ReadSyncRequest(bytes).error() == EncodingFault::UnsupportedVersion);
       Assert::IsTrue(Sync::ReadSyncAnswer(bytes).error() == EncodingFault::UnsupportedVersion);
     }
-    bytes[0] = 3;
-    bytes[2] = 6;
+    bytes[0] = 4;
+    bytes[2] = 7;
     Assert::IsTrue(Sync::ReadSyncRequest(bytes).error() == EncodingFault::UnknownNumber);
     bytes[2] = 0;
     Assert::IsTrue(Sync::ReadSyncRequest(bytes).error() == EncodingFault::UnknownNumber);
@@ -299,6 +301,23 @@ public:
     RequireRefused(withSpans(many), EncodingFault::CountOutOfRange);
     many.pop_back();
     Assert::IsTrue(Sync::WriteSyncRequest(withSpans(many)).has_value());
+
+    // A question to a deciding device names at least one version and at most as many as an entry has notes, in
+    // order, each once.
+    RequireRefused(Sync::AskStood{.object = Name(1), .versions = {}}, EncodingFault::CountOutOfRange);
+    RequireRefused(Sync::AskStood{.object = Name(1), .versions = {Name(4), Name(3)}}, EncodingFault::NotInOrder);
+    RequireRefused(Sync::AskStood{.object = Name(1), .versions = {Name(3), Name(3)}}, EncodingFault::NotInOrder);
+    std::vector<Hash256> versions;
+    for (std::uint32_t number = 1; versions.size() != Sync::ASKED_VERSIONS_MAX + 1; ++number)
+    {
+      Hash256 version{};
+      version[0] = static_cast<std::uint8_t>(number >> 8u);
+      version[1] = static_cast<std::uint8_t>(number);
+      versions.push_back(version);
+    }
+    RequireRefused(Sync::AskStood{.object = Name(1), .versions = versions}, EncodingFault::CountOutOfRange);
+    versions.pop_back();
+    Assert::IsTrue(Sync::WriteSyncRequest(Sync::AskStood{.object = Name(1), .versions = versions}).has_value());
   }
 
   TEST_METHOD(AnAnswerThatBreaksARuleIsNotWritten)
@@ -350,6 +369,12 @@ public:
                    EncodingFault::CountOutOfRange);
     RequireRefused(Sync::ChangesFetched{.changes = {{0x41}, {0x42}}, .stoodLong = {Name(4), Name(3)}}, EncodingFault::NotInOrder);
     RequireRefused(Sync::ChangesFetched{.changes = {{0x41}}, .stoodLong = {Name(3), Name(4)}}, EncodingFault::Contradiction);
+    // What a deciding device says: at least one answer, no more than can be asked, and each one of the three.
+    RequireRefused(Sync::StoodAnswered{.answers = {}}, EncodingFault::CountOutOfRange);
+    RequireRefused(Sync::StoodAnswered{.answers = std::vector(Sync::ASKED_VERSIONS_MAX + 1, Sync::Stood::NotKnown)},
+                   EncodingFault::CountOutOfRange);
+    RequireRefused(Sync::StoodAnswered{.answers = {static_cast<Sync::Stood>(4)}}, EncodingFault::UnknownNumber);
+    RequireRefused(Sync::StoodAnswered{.answers = {static_cast<Sync::Stood>(0)}}, EncodingFault::UnknownNumber);
     const auto givenUp = [](std::vector<Sync::GivenUpVersion> _versions)
     { return Sync::ItemsFetched{.pieces = {}, .givenUp = std::move(_versions), .stoodLong = {}}; };
     RequireRefused(givenUp({{.change = Name(3), .standsFor = Name(3)}}), EncodingFault::Contradiction);

@@ -350,6 +350,8 @@ def store_records():
           name(0x51) + u8(2) + u64(40),
           name(0x52) + u8(5) + u64(0) + name(0x61),
           name(0x53) + u8(7) + u64(0),
+          name(0x53) + u8(10) + u64(0) + name(0x62),
+          name(0x54) + u8(11) + u64(41),
         ]) + listed([name(0x81), name(0x82)]) + optional(name(0x91))]),
   }
 

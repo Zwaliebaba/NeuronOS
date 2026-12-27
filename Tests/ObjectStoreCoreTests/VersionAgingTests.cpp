@@ -45,7 +45,8 @@ using ObjectStoreCore::VersionAging;
 /// A home device's store that is open, the days it counts and the values another device writes to it.
 struct Bench
 {
-  explicit Bench(const HistoryRule& _rule = {.isDroppingOn = true}, const ObjectStoreCore::RewriteRule& _rewrite = {})
+  explicit Bench(const HistoryRule& _rule = {.isDroppingOn = true}, const ObjectStoreCore::RewriteRule& _rewrite = {},
+                 std::optional<std::uint64_t> _firstDay = 0)
     : machine(1),
       port(PortOf(machine)),
       storage(port, ObjectStoreCore::HELD_BYTES_MAX, _rewrite, {}, _rule),
@@ -53,12 +54,16 @@ struct Bench
       keeping(storage, fetching),
       aging(storage, keeping, _rule)
   {
+    storage.NoteSelf(writer.Device()); // the store of the device that decides the values, until a test says otherwise
     storage.Open();
     while (!storage.IsOpen())
     {
       storage.Handle(port.Wait(Platform::WAIT_FOREVER));
     }
-    GoToDay(0);
+    if (_firstDay)
+    {
+      GoToDay(*_firstDay);
+    }
   }
 
   [[nodiscard]] static Platform::Port& PortOf(Machine& _machine)
@@ -861,6 +866,233 @@ public:
     Assert::IsTrue(wordsOf(0x32) == std::vector<std::size_t>{0});
   }
 
+  TEST_METHOD(OnADeviceThatDoesNotDecideAVersionGoesOnlyOnTheDecidersWordThatItDidNotStandLong)
+  {
+    Bench bench;
+    const Hash256 decider = bench.writer.Device();
+    bench.storage.NoteSelf(Name(0x55)); // another device's store than the one that writes the value
+    const std::vector<MadeChange> versions = bench.ValueOf(4);
+    bench.GoToDay(2);
+    Assert::IsFalse(bench.aging.NextDeciderQuestion(decider).has_value(), L"the decider is asked before any count began");
+    bench.Answer(versions[1], versions[3], VersionsVerdict::Admitted);
+    bench.ReadBack();
+    bench.GoToDay(100);
+    // The count has run and the broker says yes. The decider has said nothing, and nothing goes.
+    bench.Answer(versions[1], versions[3], VersionsVerdict::Admitted);
+    Assert::IsTrue(bench.IsWhole(versions[1]) && bench.IsWhole(versions[2]), L"a version went that its decider said nothing of");
+
+    // The decider is asked about the two that may go, and nobody else is asked.
+    Assert::IsFalse(bench.aging.NextDeciderQuestion(Name(0x56)).has_value());
+    const auto question = bench.aging.NextDeciderQuestion(decider);
+    Assert::IsTrue(question.has_value());
+    const ObjectStoreCore::DeciderQuestion asked = question.value_or(ObjectStoreCore::DeciderQuestion{});
+    std::vector<Hash256> expected{versions[1].name, versions[2].name};
+    std::ranges::sort(expected);
+    Assert::IsTrue(asked.device == decider && asked.request.object == bench.object.name && asked.request.versions == expected);
+    const auto answersOf = [&asked](const MadeChange& _version, Sync::Stood _one, Sync::Stood _others)
+    {
+      Sync::StoodAnswered answered{.answers = std::vector(asked.request.versions.size(), _others)};
+      answered
+        .answers[static_cast<std::size_t>(std::ranges::find(asked.request.versions, _version.name) - asked.request.versions.begin())] =
+        _one;
+      return answered;
+    };
+    const auto isLetGo = [&bench](const MadeChange& _version)
+    {
+      const HeldVersionNotes* noted = bench.Noted(_version);
+      return noted != nullptr && noted->notLongBy.has_value();
+    };
+    // An answer that another home device gives, one that is not whole, and one that says the version stood long or
+    // says nothing: none of them lets anything go.
+    ObjectStoreCore::DeciderQuestion toAnother = asked;
+    toAnother.device = Name(0x56);
+    bench.aging.TakeDeciderAnswer(toAnother, answersOf(versions[1], Sync::Stood::NotLong, Sync::Stood::NotLong));
+    bench.aging.TakeDeciderAnswer(asked, Sync::StoodAnswered{.answers = {Sync::Stood::NotLong}});
+    bench.aging.TakeDeciderAnswer(asked, Sync::StoodAnswered{.answers = std::vector(3, Sync::Stood::NotLong)});
+    Assert::IsFalse(isLetGo(versions[1]) || isLetGo(versions[2]), L"an answer was taken that is not the decider's or not whole");
+    bench.aging.TakeDeciderAnswer(asked, answersOf(versions[1], Sync::Stood::Long, Sync::Stood::NotKnown));
+    Assert::IsFalse(isLetGo(versions[1]) || isLetGo(versions[2]));
+
+    // It answered for all of them, so it is asked again after seven days and not before.
+    bench.GoToDay(106);
+    Assert::IsFalse(bench.aging.NextDeciderQuestion(decider).has_value(), L"the decider is asked again at every look");
+    bench.GoToDay(107);
+    bench.Answer(versions[1], versions[3], VersionsVerdict::Admitted);
+    Assert::IsTrue(bench.IsWhole(versions[1]) && bench.IsWhole(versions[2]), L"a version went that its decider said stood long");
+    const auto again = bench.aging.NextDeciderQuestion(decider);
+    Assert::IsTrue(again.has_value() && again.value_or(ObjectStoreCore::DeciderQuestion{}).request.versions == expected);
+    // Of the second one it says that it did not stand long. That one goes, on the broker's next yes, and the other stays.
+    bench.aging.TakeDeciderAnswer(asked, answersOf(versions[1], Sync::Stood::NotLong, Sync::Stood::NotKnown));
+    Assert::IsTrue(isLetGo(versions[1]) && !isLetGo(versions[2]));
+    Assert::IsTrue(bench.IsWhole(versions[1]), L"the decider's word alone dropped a version");
+    bench.GoToDay(108);
+    bench.Answer(versions[1], versions[3], VersionsVerdict::Admitted);
+    Assert::IsTrue(bench.IsGivenUp(versions[1]) && !bench.IsWhole(versions[1]));
+    Assert::IsTrue(bench.IsWhole(versions[2]) && !bench.IsGivenUp(versions[2]), L"a version went that its decider did not let go");
+  }
+
+  TEST_METHOD(AnotherTurnOfTheIdentityTakesTheDecidersWordAway)
+  {
+    Bench bench;
+    const Hash256 decider = bench.writer.Device();
+    bench.storage.NoteSelf(Name(0x55));
+    const std::vector<MadeChange> versions = bench.ValueOf(3);
+    bench.GoToDay(2);
+    bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted, Name(0x71));
+    bench.ReadBack();
+    bench.GoToDay(3);
+    const auto question = bench.aging.NextDeciderQuestion(decider);
+    Assert::IsTrue(question.has_value());
+    bench.aging.TakeDeciderAnswer(question.value_or(ObjectStoreCore::DeciderQuestion{}),
+                                  Sync::StoodAnswered{.answers = {Sync::Stood::NotLong}});
+    Assert::IsTrue(bench.Noted(versions[1])->notLongBy == decider);
+    // The decider may be suspended or removed since: with another turn its word stands no more, and nothing goes.
+    bench.GoToDay(100);
+    bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted, Name(0x72));
+    Assert::IsTrue(bench.IsWhole(versions[1]));
+    Assert::IsFalse(bench.Noted(versions[1])->notLongBy.has_value(), L"the decider's word outlived a turn of the identity");
+    bench.GoToDay(200);
+    bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted, Name(0x72));
+    Assert::IsTrue(bench.IsWhole(versions[1]) && !bench.IsGivenUp(versions[1]), L"a version went on a word from before the turn");
+  }
+
+  TEST_METHOD(TheDecidingDeviceAnswersOnlyByTheDaysItWroteAVersionOnItself)
+  {
+    Bench bench; // the store of the device that writes the value
+    const Hash256 self = bench.writer.Device();
+    const auto own = [&bench](const MadeChange& _version) { bench.aging.NoteWritten({_version.name}); };
+    const MadeChange value = bench.Create();
+    bench.object = value;
+    bench.GoToDay(1);
+    const MadeChange first = bench.Write(value, {value.name});
+    own(first);
+    bench.GoToDay(3);
+    const MadeChange second = bench.Write(value, {first.name});
+    own(second);
+    bench.GoToDay(95);
+    const MadeChange third = bench.Write(value, {second.name});
+    own(third);
+    // One that the process ended on before its day was noted: a look gives it a day, which is not the day it was written.
+    const MadeChange fourth = bench.Write(value, {third.name});
+    bench.GoToDay(96);
+    const MadeChange fifth = bench.Write(value, {fourth.name});
+    own(fifth);
+    bench.GoToDay(300);
+    const MadeChange head = bench.Write(value, {fifth.name});
+    own(head);
+    bench.GoToDay(301);
+    const std::vector<MadeChange> all{first, second, third, fourth, fifth, head};
+    const auto answers = [&bench, &all](const std::optional<Hash256>& _self)
+    {
+      std::vector<Hash256> versions;
+      versions.reserve(all.size());
+      for (const MadeChange& version : all)
+      {
+        versions.push_back(version.name);
+      }
+      std::ranges::sort(versions);
+      ObjectStoreCore::RecordPlaces places;
+      places.CatchUp(bench.storage.Index());
+      ObjectStoreCore::ItemReading reading;
+      const ObjectStoreCore::SyncServed served =
+        ObjectStoreCore::AnswerSync(bench.storage.Index(), places, Sync::AskStood{.object = bench.object.name, .versions = versions},
+                                    ObjectStoreCore::SharedObjects::Everything(), reading, 90, _self);
+      const auto* answered = std::get_if<Sync::StoodAnswered>(&served.answer);
+      Assert::IsTrue(answered != nullptr && answered->answers.size() == versions.size(), L"not one answer for each version asked about");
+      std::vector<Sync::Stood> inOrder;
+      for (const MadeChange& version : all)
+      {
+        const auto place = static_cast<std::size_t>(std::ranges::find(versions, version.name) - versions.begin());
+        inOrder.push_back(answered == nullptr ? Sync::Stood::NotKnown : answered->answers[place]);
+      }
+      return inOrder;
+    };
+    using enum Sync::Stood;
+    // Two days; ninety-two, which it keeps the version for; one day; between two days that lie one apart; 204 days;
+    // and the head.
+    Assert::IsTrue(bench.HasStoodLong(second) && bench.HasStoodLong(fifth));
+    Assert::IsTrue(answers(self) == std::vector{NotLong, Long, NotLong, NotLong, Long, NotKnown});
+    // A store that is not the decider's, or does not know whose it is, knows nothing.
+    Assert::IsTrue(answers(Name(0x55)) == std::vector(6, NotKnown));
+    Assert::IsTrue(answers(std::nullopt) == std::vector(6, NotKnown));
+  }
+
+  TEST_METHOD(ADeciderThatCameBackSaysNothingOfTheVersionsItFoundAndOfThoseThatCameLate)
+  {
+    // The decider's store is new: its own earlier writes come by sync, and none has the day it was written.
+    Bench bench;
+    const Hash256 self = bench.writer.Device();
+    const std::vector<MadeChange> found = bench.ValueOf(2); // its own, and not taken from its own broker
+    bench.GoToDay(10);
+    const MadeChange next = bench.Write(bench.object, {found[1].name});
+    bench.aging.NoteWritten({next.name});
+    bench.GoToDay(12);
+    const MadeChange head = bench.Write(bench.object, {next.name});
+    bench.aging.NoteWritten({head.name});
+    bench.GoToDay(13);
+    std::vector<Hash256> versions{found[0].name, found[1].name, next.name};
+    std::ranges::sort(versions);
+    ObjectStoreCore::RecordPlaces places;
+    places.CatchUp(bench.storage.Index());
+    ObjectStoreCore::ItemReading reading;
+    const ObjectStoreCore::SyncServed served =
+      ObjectStoreCore::AnswerSync(bench.storage.Index(), places, Sync::AskStood{.object = bench.object.name, .versions = versions},
+                                  ObjectStoreCore::SharedObjects::Everything(), reading, 90, self);
+    const auto* answered = std::get_if<Sync::StoodAnswered>(&served.answer);
+    Assert::IsTrue(answered != nullptr && answered->answers.size() == 3);
+    const auto answerFor = [&](const MadeChange& _version)
+    {
+      const auto place = static_cast<std::size_t>(std::ranges::find(versions, _version.name) - versions.begin());
+      return answered == nullptr ? Sync::Stood::NotKnown : answered->answers[place];
+    };
+    // The head it found may have stood for years before the store was made: it is kept, and never "not long". The
+    // one that came after it has a day that a look gave, between no two days of writes: nothing is known of it.
+    Assert::IsTrue(answerFor(found[0]) == Sync::Stood::Long, L"a version the decider found is not said to be kept");
+    Assert::IsTrue(answerFor(found[1]) == Sync::Stood::NotKnown, L"a day that a look gave is taken for the day of the write");
+    Assert::IsTrue(answerFor(next) == Sync::Stood::NotLong);
+  }
+
+  TEST_METHOD(AVersionThisDeviceWritesHasItsDayAtOnceAndOneOfAnotherDeviceHasNone)
+  {
+    Bench bench;
+    const std::vector<MadeChange> versions = bench.ValueOf(2);
+    bench.GoToDay(5);
+    const MadeChange third = bench.Write(bench.object, {versions[1].name});
+    const MadeChange fourth = bench.Write(bench.object, {third.name});
+    // Only the head of the moment: the third was replaced before the store was told of it.
+    bench.aging.NoteWritten({third.name, fourth.name});
+    Assert::IsTrue(bench.Noted(fourth) != nullptr && bench.Noted(fourth)->writtenDay == std::uint64_t{5});
+    Assert::IsTrue(bench.Noted(third) == nullptr || !bench.Noted(third)->writtenDay.has_value());
+    // On another device's store nothing is noted as written here.
+    Bench other;
+    other.storage.NoteSelf(Name(0x55));
+    const std::vector<MadeChange> theirs = other.ValueOf(2);
+    other.aging.NoteWritten({theirs[1].name});
+    Assert::IsTrue(other.Noted(theirs[1]) == nullptr || !other.Noted(theirs[1])->writtenDay.has_value());
+  }
+
+  TEST_METHOD(AWriteFromBeforeTheCountHasTheFirstDayOnlyWhereThatComesAtOnce)
+  {
+    for (const std::uint64_t firstDay : std::initializer_list<std::uint64_t>{0, 1, 2, 40})
+    {
+      Bench bench({.isDroppingOn = true}, {}, std::nullopt);
+      const MadeChange value = bench.Create();
+      const MadeChange version = bench.Write(value, {value.name});
+      bench.aging.NoteWritten({version.name});
+      Assert::IsTrue(bench.Noted(version) == nullptr || !bench.Noted(version)->writtenDay, L"a day without a count");
+      // A store that could not keep its count for weeks does not know when the version was written. A late day would
+      // make it look younger, and the next write would end it too soon.
+      bench.GoToDay(firstDay);
+      const HeldVersionNotes* noted = bench.Noted(version);
+      Assert::IsTrue(noted != nullptr);
+      Assert::IsTrue(noted != nullptr && noted->writtenDay == (firstDay <= 1 ? std::optional(firstDay) : std::nullopt));
+      // Nor does it get one later on.
+      bench.GoToDay(firstDay + 1);
+      bench.aging.NoteWritten({});
+      Assert::IsTrue(bench.Noted(version)->writtenDay == (firstDay <= 1 ? std::optional(firstDay) : std::nullopt));
+    }
+  }
+
   TEST_METHOD(ADeviceSaysWithTheChangeThatEndedAVersionThatItStoodLong)
   {
     Bench bench;
@@ -870,8 +1102,9 @@ public:
       ObjectStoreCore::RecordPlaces places;
       places.CatchUp(bench.storage.Index());
       ObjectStoreCore::ItemReading reading;
-      const ObjectStoreCore::SyncServed served = ObjectStoreCore::AnswerSync(
-        bench.storage.Index(), places, Sync::FetchChanges{.names = {_change}}, ObjectStoreCore::SharedObjects::Everything(), reading, 90);
+      const ObjectStoreCore::SyncServed served =
+        ObjectStoreCore::AnswerSync(bench.storage.Index(), places, Sync::FetchChanges{.names = {_change}},
+                                    ObjectStoreCore::SharedObjects::Everything(), reading, 90, {});
       const auto* fetched = std::get_if<Sync::ChangesFetched>(&served.answer);
       Assert::IsTrue(fetched != nullptr && fetched->changes.size() == 1);
       return fetched == nullptr ? std::vector<Hash256>{} : fetched->stoodLong;

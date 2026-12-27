@@ -26,6 +26,16 @@ ObjectStorage::ObjectStorage(Platform::Port& _port, std::uint64_t _heldBytesMax,
 {
 }
 
+void ObjectStorage::NoteSelf(const std::optional<Crypto::Hash256>& _self) noexcept
+{
+  m_self = _self;
+}
+
+const std::optional<Crypto::Hash256>& ObjectStorage::Self() const noexcept
+{
+  return m_self;
+}
+
 void ObjectStorage::CountDays(std::uint64_t _steadyNanoseconds, std::int64_t _wallNanoseconds) noexcept
 {
   if (m_failure || !m_isOpen)
@@ -419,7 +429,7 @@ std::expected<void, Refusal> ObjectStorage::Commit(const Encoding::StoreCommit& 
       manifests.try_emplace(name, std::move(manifest));
     }
   }
-  auto judged = JudgeCommit(m_index, _commit, _origin, manifests, _inheritedHeads, m_periodDays);
+  auto judged = JudgeCommit(m_index, _commit, _origin, manifests, _inheritedHeads, m_periodDays, m_self);
   if (!judged)
   {
     return std::unexpected(std::move(judged.error()));
