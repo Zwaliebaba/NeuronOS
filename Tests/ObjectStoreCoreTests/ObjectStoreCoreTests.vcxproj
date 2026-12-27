@@ -144,6 +144,7 @@
     <ClCompile Include="DayCountTests.cpp" />
     <ClCompile Include="ItemFetchingTests.cpp" />
     <ClCompile Include="VersionAgingTests.cpp" />
+    <ClCompile Include="VersionDroppingTests.cpp" />
     <ClCompile Include="ItemReadingTests.cpp" />
     <ClCompile Include="LargeStoreTests.cpp" />
     <ClCompile Include="NodeInStoreTests.cpp" />

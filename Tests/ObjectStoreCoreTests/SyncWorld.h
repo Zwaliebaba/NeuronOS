@@ -130,6 +130,11 @@ struct Node
   /// What this machine's broker believes of another machine, where that is not what is so: its hosting decisions
   /// arrive at different times on different devices.
   std::map<std::size_t, std::map<Hash256, Encoding::ScopeReach>> believed;
+  /// What this machine's stand-in broker says when the store asks whether versions are admitted (ADR-130), and the
+  /// name it gives the judged log.
+  Encoding::VersionsVerdict versionsVerdict = Encoding::VersionsVerdict::Admitted;
+  Hash256 identityTurn = Name(0x7a);
+  std::uint64_t versionsAskedCount = 0;
   std::uint64_t egressRefusedCount = 0; // messages of this machine's store that its broker's egress check refused
   std::uint64_t scopesReadCount = 0;
   std::uint64_t logsReadCount = 0;                  // of those, how many said that the other's key events were read to their end
@@ -346,7 +351,8 @@ class SyncWorld
 public:
   SyncWorld(std::uint64_t _seed, std::size_t _nodeCount, const NetworkHabits& _habits = {},
             std::uint64_t _heldBytesMax = ObjectStoreCore::HELD_BYTES_MAX, const std::set<std::size_t>& _caches = {},
-            const ObjectStoreCore::RewriteRule& _rule = {}, const ObjectStoreCore::HistoryRule& _history = {})
+            const ObjectStoreCore::RewriteRule& _rule = {}, const ObjectStoreCore::HistoryRule& _history = {},
+            const ObjectStoreCore::DayCountRule& _days = {})
     : m_choices(_seed),
       m_network(_seed ^ 0x5bd1e995u),
       m_simulation(m_choices),
@@ -355,8 +361,8 @@ public:
       m_nodes(_nodeCount),
       m_isCut(_nodeCount, std::vector<bool>(_nodeCount, false))
   {
-    m_simulation.AddProgram("ObjectStore", [_heldBytesMax, _rule, _history](Platform::Port& _port)
-                            { return std::make_unique<ObjectStoreCore::ObjectStore>(_port, _heldBytesMax, _rule, _history); });
+    m_simulation.AddProgram("ObjectStore", [_heldBytesMax, _rule, _history, _days](Platform::Port& _port)
+                            { return std::make_unique<ObjectStoreCore::ObjectStore>(_port, _heldBytesMax, _rule, _history, _days); });
     for (std::size_t number = 0; number != _nodeCount; ++number)
     {
       Node& node = m_nodes[number];
@@ -1317,6 +1323,12 @@ inline void RestOfInstallation::OnBrokerCall(const Ipc::CallArrived& _arrived) n
   else if (const auto* chain = std::get_if<Encoding::TakeChain>(&*request))
   {
     answer.results = Judge(*chain);
+  }
+  else if (std::holds_alternative<Encoding::JudgeVersions>(*request))
+  {
+    ++Self().versionsAskedCount;
+    answer.results =
+      Encoding::VersionsJudged{.verdict = Self().versionsVerdict, .view = 1, .value = {}, .identityTurn = Self().identityTurn};
   }
   AnswerStore(_arrived.call, answer);
 }
