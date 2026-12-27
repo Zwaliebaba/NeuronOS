@@ -1172,6 +1172,27 @@ public:
     Assert::AreEqual(std::uint32_t{0}, prepares(other, newKey.Name()));
   }
 
+  TEST_METHOD(AReplacementThatWasPreparedBeforeItsKeyWasReplacedIsNotTakenAtTheDesk)
+  {
+    // The desk prepared a replacement of the second root key, and before it is signed and handed in another
+    // replacement of that key arrives. The prepared one would stand against it, so the desk does not take it.
+    Seat seat(CENTER);
+    const Hash256 replaced = seat.house.rootKeys[1].Name();
+    const Hash256 other = seat.house.rootKeys[0].Name();
+    const Encoding::KeyEvent event = seat.house.author->WithLists(
+      {.restsOn = {}, .hadSeen = {}, .body = Encoding::ReplaceRootKey{.removedKey = replaced, .addedKey = TestKey(66).Group()}}, other);
+    const Encoding::SignedRecord first = seat.house.RootSigned(event, seat.house.rootKeys[0]);
+    seat.Start();
+    const auto prepared = seat.Done<Encoding::EventPrepared>(
+      Encoding::AskPrepare{.rootKey = other, .wish = Encoding::ReplaceRootKey{.removedKey = replaced, .addedKey = TestKey(67).Group()}});
+    Take(seat, first);
+    seat.Refuses(Encoding::AskSubmit{{.record = prepared.event, .signatures = seat.house.rootKeys[0].Sign(NameOfEvent(prepared.event))}},
+                 DetailOf(ServiceDetail::KeyIsNoRootKey));
+    Assert::IsFalse(seat.StoreHolds(NameOfEvent(prepared.event)), L"the late replacement is in the log");
+    // The one that replaced the key is taken when it is handed in again.
+    Assert::AreEqual(std::uint32_t{0}, seat.Ask(Encoding::AskSubmit{first}).detail);
+  }
+
   TEST_METHOD(ReviewWhatAKeySignedIsKeptWhenTheEventThatNamedTheKeyIsTakenAway)
   {
     Usurped usurped;

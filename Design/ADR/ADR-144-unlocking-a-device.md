@@ -267,8 +267,9 @@ can't open any of it, sign anything that counts, suspend a device or approve any
   the news is worth most, because the device locks. A thief who holds the device sees it too and learns that you
   noticed. That is the price, as it was for telling a lifted device of its lift (D9). The owner chose to
   tell it *(2026-12-24)*.
-  What the event rests on may include a switch of the root keys (ADR-078). A locked device takes that from a device of
-  yours as an unlocked one does. Handed in at its own screen, a switch is refused while the device is locked.
+  What the event rests on may include a switch of the root keys (ADR-078) or a replacement of one, also where the
+  device holds another replacement of that key (ADR-151). A locked device takes those from a device of yours as an
+  unlocked one does. Handed in at its own screen, a switch is refused while the device is locked.
 - **A device that was lifted while it was locked waits.** Its standing key rests on a working key from before the
   lift, so it gets no session, as ADR-074 has it. The lift reaches it at its own screen, or after you unlock it, when
   it comes as `Lifted` (ADR-124) and is certified anew.

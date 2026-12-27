@@ -243,6 +243,45 @@ public:
     Assert::IsFalse(scene.machine.around.isBroken);
   }
 
+  TEST_METHOD(ReviewALiftReachesADeviceThatHoldsAnotherReplacementOfARootKey)
+  {
+    // The laptop took a replacement of the second root key that the center never heard of. The center took another one,
+    // which stands between the two (ADR-151). Nothing but the lift and what it rests on ever reaches a suspended
+    // device, so the replacement that stands comes with the lift, at a device where its key is no root key any more.
+    Scene scene({CENTER, LAPTOP});
+    const Hash256 replaced = scene.house.rootKeys[1].Name();
+    const auto replacedBy = [&](std::uint8_t _key)
+    { return scene.house.RootEvent(Encoding::ReplaceRootKey{.removedKey = replaced, .addedKey = TestKey(_key).Group()}); };
+    const TestKey standing(70);
+    const SignedRecord stands = replacedBy(70);
+    std::uint8_t number = 71;
+    while (NameOf(replacedBy(number)) < NameOf(stands))
+    {
+      ++number;
+    }
+    const SignedRecord loses = replacedBy(number);
+    scene.Start();
+    scene.Suspend();
+    scene.Hear(1, loses);
+    scene.house.Show(stands);
+    scene.Hear(0, stands);
+    const SignedRecord lift =
+      scene.house.RootSigned(scene.house.author->WithLists({.restsOn = {},
+                                                            .hadSeen = {},
+                                                            .body = Encoding::LiftSuspension{.device = scene.house.devices[LAPTOP].name,
+                                                                                             .accepted = Encoding::AcceptNothing{},
+                                                                                             .reaches = {}}},
+                                                           standing.Name()),
+                             standing);
+    scene.house.Show(lift);
+    scene.Hear(0, lift);
+    Assert::IsTrue(scene.machine.RunUntil([&scene] { return scene.machine.At(1).exitStatus.has_value(); }, 10 * Machine::MINUTE),
+                   L"the lift did not reach the suspended device");
+    Assert::AreEqual(BrokerCore::EXIT_RENEWED, Held(scene.machine.At(1).exitStatus));
+    Assert::IsTrue(std::ranges::count(scene.machine.At(1).store.events, lift) == 1);
+    Assert::IsFalse(scene.machine.At(1).store.isBroken || scene.machine.around.isBroken);
+  }
+
   TEST_METHOD(ASuspendedDeviceGetsNoOtherItemAndHandsOverNone)
   {
     // The test plays the laptop, with the keys it had before: the thief who holds it.
