@@ -35,8 +35,9 @@ name, as one store asks another. A backup record (`Encoding/BackupRecords.h`, ha
   so only the last stretch is new;
 - a list of at most 64 key events, each with the signatures the device held it with; all of them together have at
   most 8 MiB. **Every key event the device holds goes this way** as far as there is room, in the order of their names,
-  so that the same events make the same records. The suspensions and everything they rest on always go. Of the other
-  events the smallest go first, and what finds no room is left out. A node leaves suspensions out of its log
+  so that the same events make the same records. The suspensions always go: their signer cannot choose their size, and all a log has
+  room for fit. Then goes what they rest on, and then the other events, of each the smallest first, and what finds no
+  room is left out. A node leaves suspensions out of its log
   ([ADR-082](ADR-082-the-storage-node-and-who-may-use-it.md)), and a stretch holds only their names. And a node's log
   drops what a later event makes void, with what only a suspension had kept in it. A machine that comes back can say
   that an event is void only if it is shown the event. Until 2026-12-27 these lists held the suspensions alone; the
@@ -227,11 +228,13 @@ new device as heir. The recovery's state lists them. A lost device that turns up
   backup that finds no room none is kept, and nothing it names is passed over.
 - A backup's lists hold at most 2,048 key events and 8 MiB. A log has room for 1,568 events; with 10 KB of signatures
   each they would not all fit, and an event that a root key signs may name 2,048 others and then has about 64 KB. So
-  the suspensions and what they rest on go whatever they take, and of the other events the smallest, up to the bound.
-  An event that is left out is waited for if an older backup names it, as before this change: only the passing over
-  is lost for it. Whoever holds a root key and signs large events therefore stops no backup. Only when the
-  suspensions and what they rest on do not fit by themselves does the device make no backup ("too large"), as it did
-  when the lists held suspensions alone. One changed event changes every list after it, and a node only grows: each
+  the suspensions go whatever they take: a suspension names no list, and the 512 a log has room for have about
+  5.5 MB. Then what they rest on, and then the other events, of each the smallest that fit, up to the bound. An event
+  that is left out is waited for if an older backup names it, as before this change: only the passing over is lost
+  for it. A suspension whose addition found no room is still carried and still asked for, and comes back only where
+  a node gives the addition. Whoever holds a root key and signs large events therefore stops no backup, also when the
+  events are additions of devices that are then suspended. Only when the suspensions do not fit by themselves does
+  the device make no backup ("too large"), as it did when the lists held suspensions alone. One changed event changes every list after it, and a node only grows: each
   change of the log costs the log once more on the node.
 - A backup that was whole because something was passed over is asked about anew when the log changes. That holds
   while the device still reads. Once a recovery has ended "verified" nothing is read any more, so an event that
@@ -367,7 +370,7 @@ a node. The names and the last backup outlive a power cut. `MayLeaveForBackup` i
 suspensions; a suspension of a device that a switch left out, which comes back with the addition under it and is
 missed when the store does not hold it; an event that a switch made void, which is passed over, and the same event
 while nothing voids it, which is not; a backup that goes on while a root key has signed more large events than the
-lists hold; and what was passed over, which is asked again when a later event makes it count. `Tests/BrokerCoreTests/KeyLogTests.cpp` asks the log directly which events it
+lists hold, also where those are additions of devices that were then suspended; and what was passed over, which is asked again when a later event makes it count. `Tests/BrokerCoreTests/KeyLogTests.cpp` asks the log directly which events it
 would leave out as void. Not run with whole installations: a recovery after a switch. The test plays the new
 device's store there, and the store's own part, showing two events in one question, is tested in
 `Tests/ObjectStoreCoreTests/SyncSpentEventTests.cpp` against a stand-in for the broker.

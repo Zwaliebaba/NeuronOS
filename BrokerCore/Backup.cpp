@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -553,58 +554,65 @@ void Backup::SendLog(const Encoding::NamedNode& _node, std::size_t _from, OnDone
 namespace
 {
 
-/// The suspensions and what they rest on stay whatever they take: a machine that comes back needs them. Of the rest, which
-/// it only uses to see that an event is void, the smallest stay, so that whoever holds a root key and signs large events
-/// stops no backup. An event that is left out is waited for if a manifest names it.
+/// The suspensions stay whatever they take: no node has them, and all that a log has room for fit. Then goes what they rest
+/// on, which a node may have dropped, and then the rest, which a machine that comes back only uses to see that an event is
+/// void: of each the smallest first, as far as there is room. So whoever holds a root key and signs large events stops no
+/// backup, also when the events are additions of devices that are then suspended. An event that is left out is waited for
+/// if a manifest names it and no node gives it.
 void LeaveOutWhatFindsNoRoom(std::vector<std::pair<Crypto::Hash256, const Encoding::SignedRecord*>>& _ordered) noexcept
 {
   constexpr std::size_t ROOM_BYTES = Encoding::BACKUP_SUSPENSION_BYTES_MAX - std::size_t{256} * 1024; // the rest is for lengths and counts
-  std::map<Crypto::Hash256, const Encoding::SignedRecord*> held(_ordered.begin(), _ordered.end());
+  const std::map<Crypto::Hash256, const Encoding::SignedRecord*> held(_ordered.begin(), _ordered.end());
+  const auto sizeOf = [](const Encoding::SignedRecord& _event) { return _event.record.size() + _event.signatures.size(); };
   std::set<Crypto::Hash256> kept;
-  std::vector<Crypto::Hash256> next;
+  std::vector<Crypto::Hash256> next; // what the suspensions rest on, all the way down
+  std::size_t bytes = 0;
+  const auto follow = [&next](const Encoding::KeyEvent& _event)
+  {
+    const std::vector<Crypto::Hash256> restsOn = Encoding::WhatItRestsOn(_event);
+    next.insert(next.end(), restsOn.begin(), restsOn.end());
+  };
   for (const auto& [name, event] : held)
   {
     const auto read = Encoding::ReadKeyEvent(event->record);
     if (read && std::holds_alternative<Encoding::SuspendDevice>(read->body))
     {
-      next.push_back(name);
+      kept.insert(name);
+      bytes += sizeOf(*event);
+      follow(*read);
     }
   }
-  const auto sizeOf = [](const Encoding::SignedRecord& _event) { return _event.record.size() + _event.signatures.size(); };
-  std::size_t bytes = 0;
+  std::set<Crypto::Hash256> rested;
   while (!next.empty())
   {
     const Crypto::Hash256 name = next.back();
     next.pop_back();
     const auto event = held.find(name);
-    if (event == held.end() || !kept.insert(name).second)
+    if (event == held.end() || !rested.insert(name).second)
     {
       continue;
     }
-    bytes += sizeOf(*event->second);
     if (const auto read = Encoding::ReadKeyEvent(event->second->record))
     {
-      const std::vector<Crypto::Hash256> restsOn = Encoding::WhatItRestsOn(*read);
-      next.insert(next.end(), restsOn.begin(), restsOn.end());
+      follow(*read);
     }
   }
-  std::vector<std::pair<std::size_t, Crypto::Hash256>> others;
+  std::vector<std::tuple<bool, std::size_t, Crypto::Hash256>> others; // what no suspension rests on comes last
   for (const auto& [name, event] : held)
   {
     if (!kept.contains(name))
     {
-      others.emplace_back(sizeOf(*event), name);
+      others.emplace_back(!rested.contains(name), sizeOf(*event), name);
     }
   }
   std::ranges::sort(others);
-  for (const auto& [size, name] : others)
+  for (const auto& [isUnrested, size, name] : others)
   {
-    if (bytes + size > ROOM_BYTES)
+    if (bytes + size <= ROOM_BYTES)
     {
-      break;
+      bytes += size;
+      kept.insert(name);
     }
-    bytes += size;
-    kept.insert(name);
   }
   std::erase_if(_ordered, [&kept](const auto& _one) { return !kept.contains(_one.first); });
 }

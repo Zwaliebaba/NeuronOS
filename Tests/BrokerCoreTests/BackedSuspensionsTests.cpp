@@ -270,6 +270,61 @@ public:
                    std::format(L"standing {}, trouble {}", static_cast<int>(state.standing), static_cast<int>(state.trouble)).c_str());
   }
 
+  TEST_METHOD(ReviewSuspendedDevicesWithLargeAdditionsDoNotStopEveryBackup)
+  {
+    // Whoever holds a root key adds devices with large events, and has them suspended: each suspension rests on one. Two
+    // devices sign them here, 64 each at most. The forger's own devices do as well. The owner's suspension still goes.
+    Scene scene(true);
+    Household& house = scene.house;
+    std::vector<Encoding::SignedRecord>& events = scene.machine.At(CENTER).store.events;
+    const Encoding::SignedRecord owners = house.Suspension(CENTER, LAPTOP, {.number = 100, .hash = Filled(1)});
+    events.push_back(owners);
+    house.Extend(CENTER, Crypto::HashOf(Crypto::HashKind::KeyEvent, owners.record), Encoding::LinkKind::KeyEvent);
+    for (std::size_t count = 0; count != 127; ++count)
+    {
+      Encoding::KeyEvent event = house.author->WithLists({.restsOn = {},
+                                                          .hadSeen = {},
+                                                          .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                                                                      .nodePlace = {},
+                                                                                      .isInteractive = true,
+                                                                                      .signingKeys = TestKey(70).Group(),
+                                                                                      .unwrappingKeys = Household::Wrapping(70)}},
+                                                         house.rootKeys[1].Name());
+      for (std::uint32_t name = 0; event.hadSeen.size() < Encoding::HAD_SEEN_EVENTS_MAX; ++name)
+      {
+        Hash256 made = Filled(static_cast<std::uint8_t>(count + 1));
+        made[0] = static_cast<std::uint8_t>(name >> 8u);
+        made[1] = static_cast<std::uint8_t>(name);
+        event.hadSeen.push_back(made);
+      }
+      std::ranges::sort(event.hadSeen);
+      events.push_back(house.RootSigned(event, house.rootKeys[1]));
+      const std::size_t signer = count < 64 ? LAPTOP : CENTER;
+      const Household::Device edge = house.devices[EDGE];
+      house.devices[EDGE].name = Crypto::HashOf(Crypto::HashKind::KeyEvent, events.back().record);
+      const Encoding::SignedRecord suspension = house.Suspension(signer, EDGE, {});
+      house.devices[EDGE] = edge;
+      events.push_back(suspension);
+      house.Extend(signer, Crypto::HashOf(Crypto::HashKind::KeyEvent, suspension.record), Encoding::LinkKind::KeyEvent);
+    }
+    scene.machine.At(CENTER).store.chains.at(house.devices[CENTER].name) = house.chains[CENTER];
+    scene.Start();
+    scene.NameBoth();
+    const Encoding::BackupState state = scene.StateAfterTheRun();
+    Assert::IsTrue(
+      state.standing == BackupStanding::Done,
+      std::format(L"standing {}, trouble {}, events {}", static_cast<int>(state.standing), static_cast<int>(state.trouble), events.size())
+        .c_str());
+    bool isCarried = false;
+    for (const Bytes& bytes : scene.Kept(scene.backup, NodeItemKind::Record))
+    {
+      const auto record = Encoding::ReadBackupRecord(bytes);
+      const auto* carried = record ? std::get_if<Encoding::BackedSuspensions>(&*record) : nullptr;
+      isCarried = isCarried || (carried != nullptr && std::ranges::contains(carried->events, owners));
+    }
+    Assert::IsTrue(isCarried, L"the owner's suspension was left out");
+  }
+
   TEST_METHOD(ABackupWhoseSuspensionsAreGoneIsIncomplete)
   {
     // Nobody may be told that everything is back while it is not known who was suspended.

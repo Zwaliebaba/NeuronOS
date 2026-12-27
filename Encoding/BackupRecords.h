@@ -50,8 +50,8 @@ inline constexpr std::size_t BACKUP_LOCK_RECORDS_MAX = 4;
 /// How many key events one record of them holds, how many of those records a manifest names, and how many bytes they
 /// have together. The names are from when the records held suspensions alone. A log has room for 1,568 events, so every
 /// one finds a place. With their signatures they have about 10 KB each today, and up to 64 KB where a root key's event
-/// names all it may: the suspensions and what they rest on always go, of the rest the smallest up to the bound, and what
-/// finds no room is left out (ADR-083). An algorithm with larger signatures needs a larger bound here.
+/// names all it may: the suspensions always go, then what they rest on and then the rest, of each the smallest up to the
+/// bound, and what finds no room is left out (ADR-083). An algorithm with larger signatures needs a larger bound here.
 inline constexpr std::size_t BACKUP_LISTED_SUSPENSIONS_MAX = 64;
 inline constexpr std::size_t BACKUP_SUSPENSION_LISTS_MAX = 32;
 inline constexpr std::size_t BACKUP_SUSPENSION_BYTES_MAX = std::size_t{8} * 1024 * 1024;
