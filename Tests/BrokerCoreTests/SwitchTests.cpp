@@ -982,6 +982,38 @@ public:
     };
   }
 
+  TEST_METHOD(AReplacementOfAKeyThatIsNoRootKeyAnyMoreIsNotPrepared)
+  {
+    // The second root key was replaced. Another replacement of it would take the first one's place whenever its hash
+    // is lower, and what the new key signed would go with it (ADR-151). So this device writes none.
+    Seat seat(CENTER);
+    const TestKey newKey(66);
+    const Hash256 replaced = seat.house.rootKeys[1].Name();
+    const Hash256 other = seat.house.rootKeys[0].Name();
+    const Encoding::KeyEvent event = seat.house.author->WithLists(
+      {.restsOn = {}, .hadSeen = {}, .body = Encoding::ReplaceRootKey{.removedKey = replaced, .addedKey = newKey.Group()}}, other);
+    const Encoding::SignedRecord first = seat.house.RootSigned(event, seat.house.rootKeys[0]);
+    seat.Start();
+    Take(seat, first);
+    seat.Refuses(
+      Encoding::AskPrepare{.rootKey = other, .wish = Encoding::ReplaceRootKey{.removedKey = replaced, .addedKey = TestKey(67).Group()}},
+      DetailOf(ServiceDetail::KeyIsNoRootKey));
+    // Nor one of a key that never was a root key.
+    seat.Refuses(Encoding::AskPrepare{.rootKey = other,
+                                      .wish = Encoding::ReplaceRootKey{.removedKey = TestKey(99).Name(), .addedKey = TestKey(67).Group()}},
+                 DetailOf(ServiceDetail::KeyIsNoRootKey));
+    // The keys that are root keys now are replaced as before: the other one, and the one that the replacement brought in.
+    const auto prepares = [&seat](const Hash256& _signer, const Hash256& _removed)
+    {
+      return seat
+        .Ask(Encoding::AskPrepare{.rootKey = _signer,
+                                  .wish = Encoding::ReplaceRootKey{.removedKey = _removed, .addedKey = TestKey(67).Group()}})
+        .detail;
+    };
+    Assert::AreEqual(std::uint32_t{0}, prepares(newKey.Name(), other));
+    Assert::AreEqual(std::uint32_t{0}, prepares(other, newKey.Name()));
+  }
+
   TEST_METHOD(ReviewWhatAKeySignedIsKeptWhenTheEventThatNamedTheKeyIsTakenAway)
   {
     Usurped usurped;
