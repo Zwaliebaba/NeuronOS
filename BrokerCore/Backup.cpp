@@ -554,8 +554,18 @@ bool Backup::ListSuspensions() noexcept
     return false;
   }
   Run& run = *m_run;
-  // A node leaves suspensions out of its log, and a chain holds their names alone. So they go as records of the
-  // backup, or a machine that comes back could not know who was suspended (ADR-083).
+  // Every key event the store holds goes as records of the backup, in the order of their names, so that the same events
+  // make the same records. A node leaves suspensions out of its log, and a chain holds their names alone: without them
+  // a machine that comes back could not know who was suspended. And a node's log drops what a later event makes void,
+  // with what only a suspension had kept in it: a machine that comes back can say that an event is void only if it is
+  // shown the event (ADR-083).
+  std::vector<std::pair<Crypto::Hash256, const Encoding::SignedRecord*>> ordered;
+  ordered.reserve(run.events.size());
+  for (const Encoding::SignedRecord& event : run.events)
+  {
+    ordered.emplace_back(Crypto::HashOf(Crypto::HashKind::KeyEvent, event.record), &event);
+  }
+  std::ranges::sort(ordered, {}, [](const auto& _one) { return _one.first; });
   Encoding::BackedSuspensions suspensions;
   std::size_t listBytes = 0;
   std::size_t wholeBytes = 0;
@@ -573,13 +583,9 @@ bool Backup::ListSuspensions() noexcept
     listBytes = 0;
     return wholeBytes <= Encoding::BACKUP_SUSPENSION_BYTES_MAX && run.suspensionLists.size() <= Encoding::BACKUP_SUSPENSION_LISTS_MAX;
   };
-  for (const Encoding::SignedRecord& event : run.events)
+  for (const auto& named : ordered)
   {
-    const auto read = Encoding::ReadKeyEvent(event.record);
-    if (!read || !std::holds_alternative<Encoding::SuspendDevice>(read->body))
-    {
-      continue;
-    }
+    const Encoding::SignedRecord& event = *named.second;
     const std::size_t eventBytes = event.record.size() + event.signatures.size();
     const bool isFull = suspensions.events.size() == Encoding::BACKUP_LISTED_SUSPENSIONS_MAX ||
                         listBytes + eventBytes > Encoding::BACKUP_SUSPENSION_LIST_BYTES;

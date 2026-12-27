@@ -431,6 +431,7 @@ void Restoring::OnHeadsRead(std::size_t _reader, std::optional<std::vector<Encod
   {
     m_sources.clear();
     m_stretchCount = 0;
+    m_carriedBytes = 0;
     for (Encoding::BackupHead& head : *_heads)
     {
       // Of a device of this identity, and not of this one, which was no device when any backup was made.
@@ -518,6 +519,14 @@ void Restoring::Drop(Source& _source, bool _isMissing) noexcept
   LoadCandidate(_source.device);
 }
 
+void Restoring::DropCarried(Source& _source) noexcept
+{
+  m_carriedBytes -= _source.carriedBytes;
+  _source.carriedBytes = 0;
+  _source.carried.clear();
+  _source.isVoid.clear();
+}
+
 void Restoring::LoadAgainLater(Source& _source) noexcept
 {
   _source.isLoading = false;
@@ -541,6 +550,8 @@ void Restoring::LoadCandidate(const Crypto::Hash256& _device) noexcept
   source.eventNames = m_eventNames;
   source.suspensions.clear();
   source.suspensionBytes = 0;
+  DropCarried(source);
+  source.isCarriedCut = false;
   source.lockRecords.clear();
   source.retryAtNanoseconds = 0;
   // What its device signed above a cut is passed over: a head is the signature over the manifest's own link.
@@ -717,9 +728,10 @@ void Restoring::LoadSuspensions(const Crypto::Hash256& _device, std::uint64_t _l
     LoadLocks(_device, _loadNumber, 0);
     return;
   }
-  // The node's log has no suspensions, so they come from here, and are judged by this device's own log as any key event
-  // that another device hands over. A record that does not come is a hole, and the backup is called incomplete. The
-  // manifest stays in use, as with the locks: older manifests name the same record.
+  // The key events as the device held them. The node's log has no suspensions, and has dropped what its own log left
+  // out since, so those come from here, and are judged by this device's own log as any key event that another device
+  // hands over. A record that does not come is a hole, and the backup is called incomplete. The manifest stays in use,
+  // as with the locks: older manifests name the same record.
   const Crypto::Hash256 name = source->manifest.suspensionLists[_list];
   if (source->suspensionBytes > Encoding::BACKUP_SUSPENSION_BYTES_MAX)
   {
@@ -742,8 +754,8 @@ void Restoring::LoadSuspensions(const Crypto::Hash256& _device, std::uint64_t _l
                       }
                       found->suspensionBytes += _bytes.size();
                       const auto suspensions = _read == Read::Whole ? RecordOf<Encoding::BackedSuspensions>(_bytes) : std::nullopt;
-                      if (!suspensions ||
-                          !std::ranges::all_of(suspensions->events, [](const auto& _event) { return SignerOf(_event).has_value(); }))
+                      if (!suspensions || !std::ranges::all_of(suspensions->events, [](const auto& _event)
+                                                               { return Encoding::ReadKeyEvent(_event.record).has_value(); }))
                       {
                         m_hadMissing = true;
                       }
@@ -751,12 +763,28 @@ void Restoring::LoadSuspensions(const Crypto::Hash256& _device, std::uint64_t _l
                       {
                         for (const Encoding::SignedRecord& event : suspensions->events)
                         {
-                          const Crypto::Hash256 suspension = Crypto::HashOf(Crypto::HashKind::KeyEvent, event.record);
+                          const Crypto::Hash256 carried = Crypto::HashOf(Crypto::HashKind::KeyEvent, event.record);
                           const BackedSuspension backed{.record = name, .signer = SignerOf(event).value_or(Crypto::Hash256{})};
-                          if (!std::ranges::contains(m_eventNames, suspension) && found->suspensions.emplace(suspension, backed).second)
+                          if (!std::ranges::contains(m_eventNames, carried) && found->suspensions.emplace(carried, backed).second)
                           {
-                            found->eventNames.push_back(suspension);
+                            found->eventNames.push_back(carried);
                           }
+                          // Kept as the manifest names them, also those the node's log has: a node chooses the
+                          // signatures its log hands out, and what is passed over as void is judged by these alone.
+                          const std::size_t eventBytes = event.record.size() + event.signatures.size();
+                          if (found->isCarriedCut || found->carried.contains(carried))
+                          {
+                            continue;
+                          }
+                          if (m_carriedBytes + eventBytes > RESTORE_CARRIED_BYTES_MAX)
+                          {
+                            DropCarried(*found);
+                            found->isCarriedCut = true;
+                            continue;
+                          }
+                          found->carried.emplace(carried, event);
+                          found->carriedBytes += eventBytes;
+                          m_carriedBytes += eventBytes;
                         }
                       }
                       LoadSuspensions(_device, _loadNumber, _list + 1);
@@ -1323,7 +1351,12 @@ void Restoring::Answer(Source& _source, const Sync::FetchItems& _asked, OnCarrie
 void Restoring::AskHeld(const Crypto::Hash256& _device, std::uint64_t _loadNumber, Encoding::AskBackupHeld&& _asked,
                         std::function<void(Source&)>&& _onHeld) noexcept
 {
-  const auto held = [this, _device, _loadNumber, onHeld = std::move(_onHeld)](bool _isHeld)
+  // What was passed over was passed over by the log as it stood. If the log has other events when the store answers, the
+  // answer is for a question that may be the wrong one by then, and it is asked again at the next turn.
+  Source* const asking = FindLoad(_device, _loadNumber);
+  const bool hasLeftOut = asking != nullptr && LeaveOutVoid(*asking, _asked.records);
+  const auto held =
+    [this, _device, _loadNumber, hasLeftOut, revision = m_parts.identity.log.Revision(), onHeld = std::move(_onHeld)](bool _isHeld)
   {
     Source* source = FindLoad(_device, _loadNumber);
     if (source == nullptr)
@@ -1331,26 +1364,13 @@ void Restoring::AskHeld(const Crypto::Hash256& _device, std::uint64_t _loadNumbe
       return;
     }
     source->isJudging = false;
-    if (_isHeld)
+    if (_isHeld && (!hasLeftOut || revision == m_parts.identity.log.Revision()))
     {
       m_lastProgressNanoseconds = m_parts.port.MonotonicNanoseconds();
       onHeld(*source);
       JudgeSource(_device);
     }
   };
-  if (const Source* source = FindLoad(_device, _loadNumber))
-  {
-    // A removal ends the suspensions its device signed, but for those it keeps, and no store holds them from then on.
-    // A backup from before still names them. That is settled by the removal alone: a suspension that this device's log
-    // has no room or no certificate for is missing (ADR-083).
-    std::erase_if(_asked.records,
-                  [this, source](const Crypto::Hash256& _name)
-                  {
-                    const auto backed = source->suspensions.find(_name);
-                    return backed != source->suspensions.end() &&
-                           m_parts.identity.log.IsSuspensionEndedByRemoval(_name, backed->second.signer);
-                  });
-  }
   if (_asked.changes.empty() && _asked.records.empty())
   {
     held(true);
@@ -1384,6 +1404,50 @@ void Restoring::AskHeld(const Crypto::Hash256& _device, std::uint64_t _loadNumbe
                        const auto* count = said ? std::get_if<Encoding::BackupHeld>(&*said) : nullptr;
                        held(count != nullptr && count->missingCount == 0);
                      });
+}
+
+bool Restoring::LeaveOutVoid(Source& _source, std::vector<Crypto::Hash256>& _records) noexcept
+{
+  const KeyLog& log = m_parts.identity.log;
+  if (_source.voidRevision != log.Revision())
+  {
+    _source.isVoid.clear();
+    _source.voidRevision = log.Revision();
+  }
+  std::size_t judgedCount = 0;
+  const std::size_t before = _records.size();
+  std::erase_if(_records,
+                [this, &log, &_source, &judgedCount](const Crypto::Hash256& _name)
+                {
+                  // A removal ends the suspensions its device signed, but for those it keeps, and no store holds them
+                  // from then on. A backup from before still names them. That is settled by the removal alone: a
+                  // suspension that this device's log has no room or no certificate for is missing (ADR-083).
+                  const auto backed = _source.suspensions.find(_name);
+                  if (backed != _source.suspensions.end() && log.IsSuspensionEndedByRemoval(_name, backed->second.signer))
+                  {
+                    return true;
+                  }
+                  // An event that a switch, a removal or the replacement of a root key made void is in no log that holds
+                  // what voided it, and a backup from before still names it. That is settled by this device's own log,
+                  // judged with the event as the backup's device held it, and by nothing less: an event that is not
+                  // carried, or that rests on one that is neither held nor carried, is missing.
+                  if (!_source.carried.contains(_name) || Rules::FindEvent(log.Judged(), _name) != Rules::NO_EVENT)
+                  {
+                    return false;
+                  }
+                  auto judged = _source.isVoid.find(_name);
+                  if (judged == _source.isVoid.end())
+                  {
+                    if (judgedCount == RESTORE_VOID_JUDGINGS_MAX)
+                    {
+                      return false;
+                    }
+                    ++judgedCount;
+                    judged = _source.isVoid.emplace(_name, log.IsVoidWith(_name, _source.carried)).first;
+                  }
+                  return judged->second;
+                });
+  return _records.size() != before;
 }
 
 void Restoring::JudgeSource(const Crypto::Hash256& _device) noexcept
@@ -1697,6 +1761,7 @@ void Restoring::Close() noexcept
   m_isOpen = false;
   m_isOpening = false;
   m_stretchCount = 0;
+  m_carriedBytes = 0;
   m_parts.sessions.SetQuiet(false);
 }
 

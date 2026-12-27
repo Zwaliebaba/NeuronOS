@@ -33,8 +33,13 @@ name, as one store asks another. A backup record (`Encoding/BackupRecords.h`, ha
   ([ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md); at first: a change, a key event, or neither). It is what one store hands
   another in a sync, kept as a record. The same line and the same signatures give the same records at every backup,
   so only the last stretch is new;
-- a list of at most 64 suspensions, each with its signer's signature; all of them together have at most 8 MiB. A node leaves suspensions out of its log
-  ([ADR-082](ADR-082-the-storage-node-and-who-may-use-it.md)), and a stretch holds only their names;
+- a list of at most 64 key events, each with the signatures the device held it with; all of them together have at
+  most 8 MiB. **Every key event the device holds goes this way**, in the order of their names, so that the same events
+  make the same records. A node leaves suspensions out of its log
+  ([ADR-082](ADR-082-the-storage-node-and-who-may-use-it.md)), and a stretch holds only their names. And a node's log
+  drops what a later event makes void, with what only a suspension had kept in it. A machine that comes back can say
+  that an event is void only if it is shown the event. Until 2026-12-27 these lists held the suspensions alone; the
+  record is the same, and is still called `BackedSuspensions` in the code;
 - a **backup manifest**: which device made it, its number in that device's line of manifests, the manifest before, the
   time, the lists of credentials and of suspensions, for every chain its end and the names of its stretches, the heads
   of every object as the device knew them, and the key events it held that no other rests on.
@@ -128,7 +133,8 @@ kept the new note.
 
 **The backup of a lost device answers as that device's store would.** The new device's object store runs its rounds of
 sync as with any device (ADR-062). The broker, asked to carry a message to a lost device, answers it from what the
-node holds: the key events from the node's log, the suspensions and the credentials from the lists the manifest names,
+node holds: the key events from the node's log and, those the node's log lacks, from the lists the manifest names, the
+credentials from their lists,
 the chains from the stretches the manifest names, changes and items under their own names. So recovery takes nothing
 that sync would not take. Every key event, credential and stretch goes through the broker's own checks, and every item
 is held against its hash by the store. This is why the broker now reads sync messages, which it otherwise carries
@@ -155,6 +161,15 @@ device wrote between the store's listing and the manifest (`BackupTrouble::Chang
   A suspension that a removal ended is not asked for, though an older backup names it: a removal in force ends every
   suspension its device signed but those it keeps, and no store holds them after that. One that this device's log has no
   room or no certificate for stays missing.
+  **An event that this device's own log leaves out as void is not asked for either.** A switch, a removal or the
+  replacement of a root key makes void what it had not seen, and from then on no log holds that, while a backup from
+  before still names it. The broker judges its log with the event as the backup carries it, and with what the event
+  rests on that the backup carries and the log does not hold (`KeyLog::IsVoidWith`). Only an event that the rules
+  then call void and leave out is passed over. One that is not carried, one that rests on an event that is neither
+  held nor carried, one that finds no room, and one that the rules keep stay asked for: a suspension of a device that
+  a switch left out counts, and is kept with the addition it rests on, so that a device that a later switch brings
+  back comes back suspended. Nothing is passed over because a node did not give it. If the log has other events when
+  the store answers than when the question was put, the answer is not used and the question is put again.
 - *New.* Every head on the checkpoint node is looked at. One that is a link of a chain that came back is covered, if
   that device's own backup, this one or a later one, is whole. The chain alone may have come from a stolen device's
   backup, which says of what it likes that it was not held. Without the device's own backup the verdict is unknown.
@@ -195,6 +210,23 @@ new device as heir. The recovery's state lists them. A lost device that turns up
 - A suspended device's own backup is not read: the store syncs with no device that is not accepted. What the other
   devices' backups hold of its chain comes back.
 - The person who goes on from an incomplete backup may lack suspensions that only the missing part held.
+- **What is passed over as void is judged by the signatures the backup carries, and they are not checked there.** The
+  lists are named by the manifest, and the manifest is a link of its device's chain, so they are that device's word
+  for how it held each event. A device that lies about them makes its own backup look whole, which it can do anyway
+  by naming less. What a node's log hands out is not used for this: a node chooses the signatures it gives, and an
+  event under another root key's signature is another event to the rules. Every event that is taken into the log is
+  still checked as before.
+- A machine that comes back judges by the log it was given. A node that withholds the event that made a root key's
+  replacement void, or the switch that undid a removal, makes that log pass over what counts. That is the limit
+  above, of a node that withholds the newest key events, and nothing new: the log is wrong in the same way for
+  everything else.
+- The key events that the backups carry are kept in mind while the device reads, to 64 MiB over all backups. Of a
+  backup that finds no room none is kept, and nothing it names is passed over.
+- A backup's lists hold at most 2,048 key events and 8 MiB. A device whose log is larger makes no backup ("too
+  large"). A log has room for 1,568 events; with 10 KB of signatures each it would not fit. One changed event changes
+  every list after it, and a node only grows: each change of the log costs the log once more on the node.
+- A backup from before 2026-12-27 carries its suspensions alone. It still reads. What a switch made void after it
+  stays waited for, until its device backs up again.
 - Until the rehearsal of the second run on two machines, no backup carried a suspension. So once a device had been
   suspended, also when that was lifted or the device was removed since, every recovery ended "incomplete". A backup from
   before this was repaired does not read any more, because its manifest names no lists of suspensions: a recovery that
@@ -270,6 +302,28 @@ reason for unknown, so the person hears that a backup is known to be old. **Open
 whose device is not the sender's. It would be no substitute, since the reader does not trust the node.
 Not yet reviewed by the owner.
 
+### What the review of `main` after bringing devices back changed
+
+The look at `main` at 5b8458e9 (2026-12-27, findings 6 and 7 of the review of the suspensions in the backup) found
+two ways to a recovery that never reaches a verdict. Both fail to the safe side: nothing was called verified.
+
+- A forged device is suspended, and a switch leaves it out. The device's log keeps the void addition, because the
+  suspension counts and rests on it. A node has no suspensions and drops the addition, so every later backup named a
+  suspension that a machine that comes back could never take. The same holds where the root key that added the
+  device is replaced.
+- A backup from before a switch names events that the switch made void, and no log holds them any more.
+
+Three things changed. The backup carries every key event and not the suspensions alone. A machine that comes back
+passes over what its own log shows to be void, and nothing else. And the store's sync shows the broker an event that
+waited together with what it rests on ([ADR-063](ADR-063-how-a-sync-round-runs.md)): without that the suspension and
+the addition under it reached no other device either, by sync or from a backup. No format changed.
+
+Not chosen: passing over a suspension whose device the log does not know. A node that hides an addition would then
+get "verified" for a backup that lacks both. Nor having the rules drop such a suspension: a device that a later
+switch brings back would come back unsuspended.
+
+Not yet reviewed by the owner.
+
 ## How it was tested
 
 `Tests/SystemTests/RecoveryTests.cpp`, on the simulated platform with five whole installations, each store, gate and
@@ -298,6 +352,12 @@ head that is a signed link of the center's chain, and on the checkpoint node the
 the second backup sends three things: the last stretch of the chain, which grew by the first manifest's link, the manifest and its head. A node that gives back other bytes gets no manifest, and one that changes the
 manifest gets no head at either node. A node that does not serve the device is told nothing. Only a home device names
 a node. The names and the last backup outlive a power cut. `MayLeaveForBackup` is tested line by line.
-`Tests/BrokerCoreTests/BackedSuspensionsTests.cpp`: the suspensions that the backup carries, with the same brokers.
+`Tests/BrokerCoreTests/BackedSuspensionsTests.cpp`: the key events that the backup carries, with the same brokers:
+suspensions; a suspension of a device that a switch left out, which comes back with the addition under it and is
+missed when the store does not hold it; an event that a switch made void, which is passed over, and the same event
+while nothing voids it, which is not. `Tests/BrokerCoreTests/KeyLogTests.cpp` asks the log directly which events it
+would leave out as void. Not run with whole installations: a recovery after a switch. The test plays the new
+device's store there, and the store's own part, showing two events in one question, is tested in
+`Tests/ObjectStoreCoreTests/SyncSpentEventTests.cpp` against a stand-in for the broker.
 `Tests/ObjectStoreCoreTests/BackupReadingTests.cpp`: the real store's listing, in parts of every size, with a
 chain of more than one stretch. Not tested there: credentials, which that test's stores hold none of with signatures.
