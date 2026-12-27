@@ -244,6 +244,56 @@ public:
     Assert::AreEqual(std::uint64_t{2}, pair.ShownCount(KeyEventName(spent)));
   }
 
+  TEST_METHOD(AWaitingEventIsShownTogetherWithEverythingItRestsOnThatWasSpent)
+  {
+    // A broker keeps an event that the rules have no use for only while it holds one that rests on it, and remembers
+    // nothing of an event that waits. So the suspension comes only when it is shown in one question with the adding of
+    // its device, and that with the event it rests on: two levels down.
+    Strangers pair(37);
+    const Bytes below = KeyEventAfter({pair.inception}, 8);
+    const Bytes spent = DeviceAddedAfter(KeyEventName(below), 0x72);
+    Assert::IsTrue(CommitEvent(pair.world, 1, below));
+    Assert::IsTrue(CommitEvent(pair.world, 1, spent));
+    pair.world.NodeAt(0).spentUntil[KeyEventName(below)] = KeyEventName(pair.bringsBack);
+    pair.world.NodeAt(0).spentUntil[KeyEventName(spent)] = KeyEventName(pair.bringsBack);
+    pair.Meet();
+    pair.world.RunFor(5 * MINUTE);
+    Assert::IsFalse(pair.world.Index(0)->HoldsRecord(KeyEventName(below)));
+    Assert::IsFalse(pair.world.Index(0)->HoldsRecord(KeyEventName(spent)));
+
+    const Hash256 suspension = MustSuspend(pair.world, 1, KeyEventName(spent));
+    Assert::IsTrue(pair.world.RunUntilSame(10 * MINUTE), pair.world.Difference().c_str());
+    Assert::IsTrue(pair.world.Index(0)->HoldsRecord(KeyEventName(below)));
+    Assert::IsTrue(pair.world.Index(0)->HoldsRecord(KeyEventName(spent)));
+    Assert::IsTrue(pair.world.Index(0)->HoldsRecord(suspension));
+  }
+
+  TEST_METHOD(AWaitingEventAndWhatItRestsOnAreNotCutApartByTheEndOfAQuestion)
+  {
+    // One question fetches 64 records. The adding of the device is found spent in the first, the suspension waits in
+    // the second, and both are then put behind the 63 names that are still to be fetched: without care the third
+    // question would end between them, and the adding would be spent once more.
+    Strangers pair(38);
+    const Bytes spent = DeviceAddedAfter(pair.inception, 0x73);
+    Assert::IsTrue(CommitEvent(pair.world, 1, spent));
+    pair.world.NodeAt(0).spentUntil[KeyEventName(spent)] = KeyEventName(pair.bringsBack);
+    for (std::uint64_t other = 0; other != 64; ++other)
+    {
+      Assert::IsTrue(CommitEvent(pair.world, 1, KeyEventAfter({pair.inception}, 1000 + other)));
+    }
+    const Hash256 suspension = MustSuspend(pair.world, 1, KeyEventName(spent));
+    for (std::uint64_t other = 0; other != 125; ++other)
+    {
+      Assert::IsTrue(CommitEvent(pair.world, 1, KeyEventAfter({pair.inception}, 2000 + other)));
+    }
+    pair.Meet();
+    Assert::IsTrue(pair.world.RunUntilSame(10 * MINUTE), pair.world.Difference().c_str());
+    Assert::IsTrue(pair.world.Index(0)->HoldsRecord(KeyEventName(spent)));
+    Assert::IsTrue(pair.world.Index(0)->HoldsRecord(suspension));
+    Assert::AreEqual(std::uint64_t{2}, pair.ShownCount(KeyEventName(spent)), L"the two were shown apart once more");
+    Assert::AreEqual(std::uint64_t{2}, pair.ShownCount(suspension));
+  }
+
   TEST_METHOD(ReviewACredentialThatWasSetAsideIsShownAgainWhenItsDeviceIsKnown)
   {
     Strangers pair(36);

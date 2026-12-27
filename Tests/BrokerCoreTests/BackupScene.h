@@ -200,7 +200,7 @@ struct Scene
     static_cast<void>(Done<Encoding::ServingChanged>(_place, Encoding::AskServeMachine{{.keys = house.devices[CENTER].deviceKey.Group(),
                                                                                         .holding = house.identity,
                                                                                         .right = _right,
-                                                                                        .roomBytes = std::uint64_t{1} << 20u,
+                                                                                        .roomBytes = std::uint64_t{1} << 28u,
                                                                                         .untilNanoseconds = 0}}));
   }
   [[nodiscard]] Encoding::NamedNode Named(std::size_t _place, NodeRole _role) const

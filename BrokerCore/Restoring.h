@@ -56,6 +56,13 @@ inline constexpr std::size_t RESTORE_STRETCHES_MAX = 65536; // stretches of chai
 inline constexpr std::size_t RESTORE_CREDENTIALS_MAX = std::size_t{1} << 18u;
 /// How many items one answer to the store fetches from the node at most.
 inline constexpr std::size_t RESTORE_GETS_MAX = 16;
+/// The key events that the backups carry are kept in mind while this device reads, to this many bytes over all backups
+/// (AGENTS.md R16). One backup's are at most Encoding::BACKUP_SUSPENSION_BYTES_MAX. Of a backup that finds no room, none
+/// is kept, and nothing its manifest names is then passed over as void.
+inline constexpr std::size_t RESTORE_CARRIED_BYTES_MAX = std::size_t{64} * 1024 * 1024;
+/// How many events one question to the store has judged anew, at most, to find those that this log leaves out as void.
+/// What is not judged is asked for, and judged at the next turn.
+inline constexpr std::size_t RESTORE_VOID_JUDGINGS_MAX = 16;
 inline constexpr std::uint64_t RESTORE_RETRY_NANOSECONDS = std::uint64_t{10} * NANOSECONDS_PER_SECOND;
 inline constexpr std::uint64_t RESTORE_JUDGE_NANOSECONDS = std::uint64_t{2} * NANOSECONDS_PER_SECOND;
 /// After this long without the store holding more, a backup that something is missing from is called incomplete.
@@ -124,7 +131,7 @@ private:
   struct BackedSuspension
   {
     Crypto::Hash256 record{}; // the BackedSuspensions record that holds it
-    Crypto::Hash256 signer{};
+    Crypto::Hash256 signer{}; // of a suspension; all zeros for any other key event
   };
   /// One lost device's backup.
   struct Source
@@ -144,11 +151,20 @@ private:
     std::map<Crypto::Hash256, Crypto::Hash256> credentialRecords;
     std::vector<CredentialList> lists;
     std::vector<ChainTable> chains;
-    std::vector<Crypto::Hash256> eventNames;                 // the log's, and the suspensions this backup carries
-    std::map<Crypto::Hash256, BackedSuspension> suspensions; // those this backup carries, by their names
-    std::vector<std::vector<std::uint8_t>> lockRecords;      // the records of locks the manifest names, in its order
-    std::size_t suspensionBytes = 0;                         // of the records of suspensions that were read
-    std::uint64_t cut = 0;                                   // the cut that the candidates were last passed over by
+    std::vector<Crypto::Hash256> eventNames;                 // the log's, and the key events this backup carries
+    std::map<Crypto::Hash256, BackedSuspension> suspensions; // those it carries that the node's log lacks, by their names
+    /// Every key event this backup carries, by its name, with the signatures its device held it with: what the manifest
+    /// names, and so the device's own word. Kept to ask the log which of them it leaves out as void.
+    std::map<Crypto::Hash256, Encoding::SignedRecord> carried;
+    std::size_t carriedBytes = 0;
+    bool isCarriedCut = false; // they found no room, and none is kept
+    /// What the log said of the carried events that are not held, while its events were those of `voidRevision`.
+    std::map<Crypto::Hash256, bool> isVoid;
+    std::uint64_t voidRevision = 0;
+    std::optional<std::uint64_t> passedOverAt;          // the log's revision when an event was last passed over as void
+    std::vector<std::vector<std::uint8_t>> lockRecords; // the records of locks the manifest names, in its order
+    std::size_t suspensionBytes = 0;                    // of the records of suspensions that were read
+    std::uint64_t cut = 0;                              // the cut that the candidates were last passed over by
     bool isFrontierHeld = false;
     bool isProven = false;
     bool isComplete = false;
@@ -168,6 +184,11 @@ private:
   void LoadList(const Crypto::Hash256& _device, std::uint64_t _loadNumber, std::size_t _list) noexcept;
   void LoadStretch(const Crypto::Hash256& _device, std::uint64_t _loadNumber, std::size_t _chain, std::size_t _stretch) noexcept;
   void LoadSuspensions(const Crypto::Hash256& _device, std::uint64_t _loadNumber, std::size_t _list) noexcept;
+  /// Forgets the key events that a backup carried.
+  void DropCarried(Source& _source) noexcept;
+  /// Takes out of a question to the store the key events that this backup carries and that this device's log leaves out
+  /// as void, or as ended by a removal. True if any was taken out.
+  [[nodiscard]] bool LeaveOutVoid(Source& _source, std::vector<Crypto::Hash256>& _records) noexcept;
   void LoadLocks(const Crypto::Hash256& _device, std::uint64_t _loadNumber, std::size_t _record) noexcept;
   [[nodiscard]] bool AddLocks() noexcept;
   void ProveSources() noexcept;
@@ -223,7 +244,8 @@ private:
   std::set<Crypto::Hash256> m_answeredFor; // devices a backup answered for; kept over the verdict
   bool m_isCheckpointLacking = false;      // the checkpoint node listed a head and could not give it
   std::size_t m_stretchCount = 0;
-  bool m_hadMissing = false; // a node did not hold, or held changed, something a head or a manifest names
+  std::size_t m_carriedBytes = 0; // of the key events that are kept of all backups
+  bool m_hadMissing = false;      // a node did not hold, or held changed, something a head or a manifest names
   /// The store asked the backup for an item it did not give. That alone says nothing, since a store also asks for what
   /// it can do without; it counts once nothing comes back any more and a manifest is still not whole here.
   bool m_hadUnanswered = false;

@@ -162,6 +162,72 @@ public:
     Assert::AreEqual(house.events.size() + 1, log->Judged().events.size());
   }
 
+  TEST_METHOD(AnEventThatIsNotHeldIsSaidToBeVoidOnlyWhenTheLogItselfShowsIt)
+  {
+    // What a backup carried and no log holds any more (ADR-083). The second root key signed two events, and then the
+    // first replaced it without having seen them.
+    Household house;
+    const Encoding::SignedRecord forged = house.RootEvent(Encoding::LowerTimeFloor{WALL_START}, 1);
+    const Hash256 forgedName = Crypto::HashOf(Crypto::HashKind::KeyEvent, forged.record);
+    const Encoding::SignedRecord above = house.RootSigned(
+      Encoding::KeyEvent{.restsOn = {forgedName}, .hadSeen = {}, .body = Encoding::LowerTimeFloor{WALL_START - SECOND}}, house.rootKeys[1]);
+    const Hash256 aboveName = Crypto::HashOf(Crypto::HashKind::KeyEvent, above.record);
+    const Encoding::SignedRecord sound = house.RootEvent(Encoding::LowerTimeFloor{WALL_START - 2 * SECOND});
+    const Hash256 soundName = Crypto::HashOf(Crypto::HashKind::KeyEvent, sound.record);
+    house.AddRootEvent(Encoding::ReplaceRootKey{.removedKey = house.rootKeys[1].Name(), .addedKey = TestKey(5).Group()});
+    const Books books(house);
+    const KeyLog* const log = &books.identity->log;
+    const std::uint64_t before = log->Revision();
+    const std::size_t heldCount = log->Judged().events.size();
+
+    const std::map<Hash256, Encoding::SignedRecord> carried{{forgedName, forged}, {aboveName, above}, {soundName, sound}};
+    Assert::IsTrue(log->IsVoidWith(forgedName, carried), L"the replacement voids what its key signed unseen");
+    Assert::IsTrue(log->IsVoidWith(aboveName, carried), L"and what rests on that");
+    // An event that would count is asked for, and so is one of which nothing can be said.
+    Assert::IsFalse(log->IsVoidWith(soundName, carried));
+    Assert::IsFalse(log->IsVoidWith(forgedName, {}), L"it was not shown");
+    Assert::IsFalse(log->IsVoidWith(aboveName, {{aboveName, above}}), L"what it rests on was not shown");
+    Assert::IsFalse(log->IsVoidWith(house.identity, carried), L"it is held");
+    // Other bytes under a name are not that event.
+    Assert::IsFalse(log->IsVoidWith(forgedName, {{forgedName, {.record = forged.record, .signatures = sound.signatures}}}));
+    Assert::IsFalse(log->IsVoidWith(forgedName, {{forgedName, {.record = forged.record, .signatures = {}}}}));
+    // Asking changed nothing.
+    Assert::AreEqual(before, log->Revision());
+    Assert::AreEqual(heldCount, log->Judged().events.size());
+  }
+
+  TEST_METHOD(ASuspensionThatIsNotHeldIsVoidWhenItsSignerIsRemovedAndNotWhenItsDeviceIsLeftOut)
+  {
+    Household house;
+    const Encoding::SignedRecord ended = house.Suspension(LAPTOP, EDGE, {});
+    const Hash256 endedName = Crypto::HashOf(Crypto::HashKind::KeyEvent, ended.record);
+    // A device that the second root key added, which the center suspends.
+    const Encoding::SignedRecord added = house.RootEvent(Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                                                             .nodePlace = {},
+                                                                             .isInteractive = true,
+                                                                             .signingKeys = TestKey(70).Group(),
+                                                                             .unwrappingKeys = Household::Wrapping(70)},
+                                                         1);
+    const Hash256 addedName = Crypto::HashOf(Crypto::HashKind::KeyEvent, added.record);
+    const Household::Device edge = house.devices[EDGE];
+    house.devices[EDGE].name = addedName;
+    const Encoding::SignedRecord standing = house.Suspension(CENTER, EDGE, {});
+    house.devices[EDGE] = edge;
+    const Hash256 standingName = Crypto::HashOf(Crypto::HashKind::KeyEvent, standing.record);
+    house.AddRootEvent(Encoding::RemoveDevice{.device = house.devices[LAPTOP].name, .cut = {}, .heir = {}, .keeps = {}});
+    house.AddRootEvent(Encoding::ReplaceRootKey{.removedKey = house.rootKeys[1].Name(), .addedKey = TestKey(5).Group()});
+    const Books books(house);
+    KeyLog* const log = &books.identity->log;
+
+    const std::map<Hash256, Encoding::SignedRecord> carried{{endedName, ended}, {addedName, added}, {standingName, standing}};
+    Assert::IsTrue(log->IsVoidWith(endedName, carried), L"the removal ended it");
+    Assert::IsTrue(log->IsSuspensionEndedByRemoval(endedName, house.devices[LAPTOP].name));
+    Assert::IsTrue(log->IsVoidWith(addedName, {{addedName, added}}), L"alone, the addition is void and nothing holds it");
+    // The suspension counts whatever became of its device, and holds the addition: a log that is shown both keeps both.
+    Assert::IsFalse(log->IsVoidWith(standingName, carried));
+    Assert::IsTrue(log->TakeEvents(std::vector{added, standing}) == std::vector{RecordVerdict::Taken, RecordVerdict::Taken});
+  }
+
   TEST_METHOD(AnEventThatALaterOneMakesSpentIsNamedToTheStore)
   {
     Household house;
