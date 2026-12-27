@@ -354,9 +354,10 @@ its own rules, and **every device that holds the same events derives the same re
    contesting your identity brings nothing back. Such a removal names no heir and changes no root
    key while it is only kept. The switch to the fallback key ends the contest and what was only
    kept, and you then remove again what is to stay removed. Two removals of one device are not
-   contradictory ([Device lifecycle](#device-lifecycle)). Of two replacements of one root key, the
-   one that names the other is void, and of two that do not name each other the one with the
-   lower hash stands.
+   contradictory ([Device lifecycle](#device-lifecycle)). Of two replacements of one root key the
+   one with the lower hash stands, whatever either names, and the other stays in the log, so that
+   every device works out which one stands from the same events
+   ([ADR-151](ADR/ADR-151-one-answer-for-the-replacements-of-a-root-key.md)).
 7. **A switch voids what it does not name** *(with [The fallback key](#the-fallback-key))*.
    Every event that rests on root authority, that the switch does not name and that does not rest
    on the switch, is void, as in rule 3, and void spreads as in rule 4. Naming a switch is not

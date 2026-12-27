@@ -2,7 +2,8 @@
 
 **Status:** the owner settled findings 1, 2, 3, 6 and 7 on 2026-12-22, and their answers are in the text below.
 [ADR-033](ADR-033-frontiers-in-layers.md) changes how an event says what it had seen, and where the two differ
-ADR-033 holds. The fifteen choices are not yet reviewed by the owner.
+ADR-033 holds. [ADR-151](ADR-151-one-answer-for-the-replacements-of-a-root-key.md) extends choice 2. The fifteen
+choices are not yet reviewed by the owner.
 
 ## Context
 
@@ -38,7 +39,9 @@ cut. A caller that hands over entries it did not derive that way gets held work 
 1. **Which events are contradictory (rule 6).** Two replacements of a root key that remove each other's signer, in
    any circle, and two switches that had not seen each other. Nothing else contests an identity.
 2. **Two replacements of the same root key that had not seen each other are not contradictory.** Both remove the same
-   key and each adds its own. The one with the lower event hash stands, and the other is void.
+   key and each adds its own. The one with the lower event hash stands, and the other is void. The same holds when
+   one of them says it had seen the other, and the one that is void is not dropped
+   ([ADR-151](ADR-151-one-answer-for-the-replacements-of-a-root-key.md)).
 3. **While the identity is contested, nothing that rests on root authority counts unless every contesting event had
    seen it.** Rule 6 says that both contradictory events are void and stops there. Read literally, that lets a removed
    root key add devices (finding 1 gives the ordering). So everything signed with root authority after the point the
@@ -105,6 +108,9 @@ device events, and 14 root-key events. For every log:
 - since [ADR-149](ADR-149-a-switch-stands-on-the-fallback-key.md): the last event, if it is no switch, changed the
   standing of no switch; after a switch whose root keys are still the root keys, a key that is not one of them changed
   nothing at all; and a switch that counts in the log of what it rests on counts, where the log holds no other switch.
+- since [ADR-151](ADR-151-one-answer-for-the-replacements-of-a-root-key.md): all of it with a later event having the
+  higher hash and again with a later event having the lower hash, and a small menu of replacements in which the
+  holders of [ADR-033](ADR-033-frontiers-in-layers.md) are checked to the last event.
 
 | Added events | Logs judged | Where |
 |---|---|---|

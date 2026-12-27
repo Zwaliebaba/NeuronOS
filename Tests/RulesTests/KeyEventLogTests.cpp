@@ -286,6 +286,95 @@ public:
     Assert::IsTrue(judged.rootKeys[0] == FIRST_KEY && judged.rootKeys[1] == THIRD_KEY);
   }
 
+  TEST_METHOD(OfTwoReplacementsOfOneRootKeyTheLowerHashStandsAlsoWhenItNamesTheOther)
+  {
+    // ADR-151: what a replacement says it had seen of another does not decide between them. If it did, a third could
+    // be void beside the first and stand against the second, which stands against the first.
+    World world = Household();
+    const std::vector<Crypto::Hash256> household{INCEPTION, LAPTOP, PHONE, NODE};
+    world.AddNaming(MakeReplaceRootKey(Id(21), FIRST_KEY, SECOND_KEY, FOURTH_KEY), household);
+    world.AddNaming(MakeReplaceRootKey(Id(20), FIRST_KEY, SECOND_KEY, THIRD_KEY), {INCEPTION, LAPTOP, PHONE, NODE, Id(21)});
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(20), EventStanding::Counts);
+    Expect(judged, Id(21), EventStanding::Void);
+    Assert::IsFalse(judged.isContested);
+    Assert::IsTrue(judged.rootKeys[0] == FIRST_KEY && judged.rootKeys[1] == THIRD_KEY);
+  }
+
+  TEST_METHOD(ThreeReplacementsOfOneRootKeyGiveOneAnswerHoweverTheyArrive)
+  {
+    // ADR-151. The second is lower than the first, and the third is lower than both and names the first. Before, each
+    // was void beside one of the others, and a holder dropped the loser of any two, so that it ended with whichever
+    // came last. Now the lowest that is held stands, and no replacement is left out because of another.
+    World world = Household();
+    const std::vector<Crypto::Hash256> household{INCEPTION, LAPTOP, PHONE, NODE};
+    world.AddNaming(MakeReplaceRootKey(Id(30), FIRST_KEY, SECOND_KEY, THIRD_KEY), household);
+    world.AddNaming(MakeReplaceRootKey(Id(25), FIRST_KEY, SECOND_KEY, FOURTH_KEY), household);
+    world.AddNaming(MakeReplaceRootKey(Id(20), FIRST_KEY, SECOND_KEY, FIFTH_KEY), {INCEPTION, LAPTOP, PHONE, NODE, Id(30)});
+    const std::vector<Rules::KeyEvent> all = world.Events();
+    const std::size_t householdCount = all.size() - 3;
+    for (std::uint32_t held = 1; held < 8; ++held)
+    {
+      std::vector<Rules::KeyEvent> events(all.begin(), all.begin() + static_cast<std::ptrdiff_t>(householdCount));
+      std::size_t lowest = 3;
+      for (std::size_t place = 0; place < 3; ++place)
+      {
+        if ((held >> place & 1u) != 0)
+        {
+          events.push_back(all[householdCount + place]);
+          lowest = place; // they were added from the highest hash down
+        }
+      }
+      const Rules::JudgedLog judged = Rules::JudgeLog(events, INCEPTION);
+      Assert::IsFalse(judged.isContested);
+      Assert::IsTrue(SpentCount(judged) == 0);
+      Assert::IsTrue(Count(judged, EventStanding::Counts, KeyEventKind::ReplaceRootKey) == 1);
+      Expect(judged, all[householdCount + lowest].id, EventStanding::Counts);
+      Assert::IsTrue(judged.rootKeys[0] == FIRST_KEY && judged.rootKeys[1] == all[householdCount + lowest].addedKey);
+    }
+  }
+
+  TEST_METHOD(WhatTheKeyOfALosingReplacementSignedCanBeLeftOutAndTheReplacementCannot)
+  {
+    // ADR-151: the losing replacement stays, so that every holder works out which one stands from the same events. What
+    // its key signed is of the layer below and is left out as before, or that key could fill the layer.
+    World world = Household();
+    const std::vector<Crypto::Hash256> household{INCEPTION, LAPTOP, PHONE, NODE};
+    world.AddNaming(MakeReplaceRootKey(Id(21), FIRST_KEY, SECOND_KEY, FOURTH_KEY), household);
+    world.AddNaming(MakeReplaceRootKey(Id(20), FIRST_KEY, SECOND_KEY, THIRD_KEY), household);
+    world.Add(MakeAddDevice(Id(22), FOURTH_KEY, Rules::DeviceRole::Home, true), {Id(21)});
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(21), EventStanding::Void);
+    Expect(judged, Id(22), EventStanding::Void);
+    Assert::IsTrue(judged.isSpent[Rules::FindEvent(judged, Id(21))] == 0);
+    Assert::IsTrue(judged.isSpent[Rules::FindEvent(judged, Id(22))] == 1);
+    Assert::IsTrue(SpentCount(judged) == 1);
+
+    // Without it the holder judges the same.
+    const Rules::JudgedLog kept = WithoutSpent(world, judged).Judge();
+    Expect(kept, Id(20), EventStanding::Counts);
+    Expect(kept, Id(21), EventStanding::Void);
+    Assert::IsTrue(SpentCount(kept) == 0);
+  }
+
+  TEST_METHOD(AnEventThatRestsOnAnEventNobodyCouldSignHasNoAuthority)
+  {
+    // ADR-151. A root key replaces itself, which nobody may. Then it adds a device and writes that the addition rests on
+    // that event beside the inception. Alone the first is refused for good, so a holder that was given the two apart
+    // would wait for ever, and one that was given both at once would not.
+    World world = Household();
+    world.AddAfterAll(MakeReplaceRootKey(Id(20), FIRST_KEY, FIRST_KEY, THIRD_KEY));
+    world.AddAfterAll(MakeAddDevice(Id(21), FIRST_KEY, Rules::DeviceRole::Home, true));
+    world.drafts.back().restsOn.push_back(Id(20));
+    world.AddAfterAll(MakeAddDevice(Id(22), FIRST_KEY, Rules::DeviceRole::Home, true));
+    const Rules::JudgedLog judged = world.Judge();
+    Expect(judged, Id(20), EventStanding::NotAuthorized);
+    Expect(judged, Id(21), EventStanding::NotAuthorized);
+    Expect(judged, Id(22), EventStanding::Counts);
+    Assert::IsFalse(Rules::StandingOf(judged, Id(21)).isYours);
+    Assert::IsTrue(SpentCount(judged) == 2);
+  }
+
   TEST_METHOD(ARootKeyDoesNotReplaceItselfOrBringAKeyBack)
   {
     World world = Household();

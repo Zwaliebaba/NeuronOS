@@ -159,7 +159,9 @@ before.
    included. Two switches of which neither names the other or rests on it are contradictory, as before. A switch
    that names the contradictory ones and rests on the commitment before them ends the contest, as before.
 4. **Two replacements of one root key**: the one that names the other was signed knowing the key was gone, and is
-   void. Of two that do not name each other the lower hash stands, as before.
+   void. Of two that do not name each other the lower hash stands, as before. *Changed by
+   [ADR-151](ADR-151-one-answer-for-the-replacements-of-a-root-key.md): the lower hash stands whatever either names.
+   With this point as it was, three replacements could each be void beside the next.*
 5. **A replacement stays in force while the identity is contested**, like a removal of a device (ADR-032, finding 1).
    A replacement voids what it does not name, so without this a removed key that contests the identity brought back
    every device that a later replacement had left out. The root keys stay as they are; only the voiding is kept.
@@ -207,7 +209,9 @@ device can still suspend it.
 
 The judgment marks each event that can be dropped: one nobody had the authority to sign, a void or surplus
 suspension, and a root-key event that is void because an event that counts voids it or because what it rests on is
-dropped. Void by contest alone is kept, since the contest is known by it. A holder drops what is marked, keeps an
+dropped. Void by contest alone is kept, since the contest is known by it. A replacement of a root key that another
+replacement voids is kept too ([ADR-151](ADR-151-one-answer-for-the-replacements-of-a-root-key.md)): dropped, it
+left holders that ended with different root keys. A holder drops what is marked, keeps an
 event that waits for what it rests on, and takes a dropped event again when it is offered and would then not be
 marked. The harness checks that such holders, offered the same events in three different orders and all at once,
 end with the same judged events, and that those say the same about the root keys, the contest, every device and
