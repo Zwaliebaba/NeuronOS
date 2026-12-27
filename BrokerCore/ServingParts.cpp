@@ -204,18 +204,29 @@ void HoldReturnedKeyEvents(ServingParts& _parts, std::function<void(bool)>&& _th
     return;
   }
   auto then = std::make_shared<std::function<void(bool)>>(std::move(_then));
-  _parts.committer.Commit([&_parts, &log](const Encoding::ChainPlace&) { return PlanReturnedEvents(_parts, log); },
-                          [&_parts, &log, then](CommitEnd&& _end)
-                          {
-                            std::vector<Encoding::SignedRecord> returned = std::exchange(_parts.returningKeyEvents, {});
-                            if (PCode::EffectOf(_end.outcome) != PCode::Effect::Done)
-                            {
-                              log.ReturnReturnedEvents(std::move(returned));
-                              (*then)(false);
-                              return;
-                            }
-                            HoldReturnedKeyEvents(_parts, std::move(*then));
-                          });
+  _parts.committer.Commit(
+    [&_parts, &log, then](const Encoding::ChainPlace&)
+    {
+      auto plan = PlanReturnedEvents(_parts, log);
+      if (!plan)
+      {
+        // A commit that waited before this one had the store hold them. The committer calls no end for a plan of
+        // nothing, so it is said here.
+        (*then)(true);
+      }
+      return plan;
+    },
+    [&_parts, &log, then](CommitEnd&& _end)
+    {
+      std::vector<Encoding::SignedRecord> returned = std::exchange(_parts.returningKeyEvents, {});
+      if (PCode::EffectOf(_end.outcome) != PCode::Effect::Done)
+      {
+        log.ReturnReturnedEvents(std::move(returned));
+        (*then)(false);
+        return;
+      }
+      HoldReturnedKeyEvents(_parts, std::move(*then));
+    });
 }
 
 void DropSpentKeyEvents(ServingParts& _parts) noexcept
