@@ -36,8 +36,8 @@ reads *Neuron OS* or *NeuronCore asks you*. The real page has neither line. Who 
 by that, if they see the window.
 
 **5. The runtime can't take the page away from under the typing.** A person looks at the bar and then at the paper and
-the keyboard. If the runtime ends a sitting while its page takes typing or shows a key, `Screen` puts up a page of its
-own that says *Stop typing*, under the same green bar, and drops everything that is typed until the person presses
+the keyboard. If a call of the runtime ends a sitting while its page takes typing or shows a key, whichever call it
+is, `Screen` puts up a page of its own that says *Stop typing*, under the same green bar, and drops everything that is typed until the person presses
 the pointer in the window. A press is no line of a key. Only then is the window the runtime's again. A sitting that
 ends because the person finished or gave up needs no such page: they are looking.
 
@@ -58,7 +58,8 @@ On Linux with g++ 13, in `Tests/ScreenCoreTests/ShownPictureTests.cpp`: the band
 colour along the top; and with lists that fill everything with that very colour, handed over as the workspace, as an
 app and as a question, no pixel of the band has it. The test tries filled boxes at one size of window. In
 `ScreenProgramTests.cpp`: when the runtime takes a sitting away and shows a picture, what is typed on reaches nothing
-until the pointer is pressed; and a sitting that is asked for again takes its typing in `Screen`.
+until the pointer is pressed, for the call that forgets the key and for the one that asks for the next key too
+early; and a sitting that is asked for again takes its typing in `Screen`.
 
 ## Limits
 
@@ -73,6 +74,14 @@ until the pointer is pressed; and a sitting that is asked for again takes its ty
   what the bar reads and where it is. Whether the runtime can set the window's title was not looked into.
 - **Who hears the screen read out is not helped.** A screen reader gets the same words from a list of the runtime as
   from `Screen`'s own page.
+- **After the person's own last line there is no page between.** When the eighth line is taken, the window is the
+  runtime's again at once. A runtime that lies can then show a page that says a line was wrong and is to be typed
+  again, to a person who half expects one. The real page says a slip at the line, under the green bar, and never
+  after the eight are taken.
+- **A runtime that goes away leaves no such page.** `Screen` forgets the key and shows what was last shown. It has
+  one link to the runtime, which is handed to it when it starts, and the launcher ends it with the runtime, so
+  nobody is there to take the typing. Whether a second runtime could reach a `Screen` that stays was read in the
+  code and not tried.
 - **After the press, typing is the runtime's.** A person who presses and types on without looking is not helped by
   the page that told them to stop.
 - **It is `Screen`'s word.** A `Screen` that was taken over draws what it likes

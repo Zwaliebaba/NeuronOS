@@ -499,10 +499,12 @@ bool ScreenProgram::Take(Ipc::ChannelLink& _runtime, const Ipc::CallArrived& _ar
   if (picture == nullptr)
   {
     // About the fallback key. It is heard at once, and what comes of it is said when the person has typed.
+    // Whichever call it is: if the sitting's page took typing or showed a key before it, and the sitting is no longer
+    // up after it, the runtime took the page away, and the page that says so stays until the person presses (ADR-159).
+    const bool wasTyped = m_sitting.IsUp() && !m_sitting.HasWork();
     if (const auto* open = std::get_if<Encoding::AskFallbackKey>(&*request))
     {
       m_sitting.Open(open->commitments);
-      m_isSittingClosed = false; // the sitting's own page is up again, and typing stays here
     }
     else if (std::holds_alternative<Encoding::AskNextFallbackKey>(*request))
     {
@@ -514,10 +516,10 @@ bool ScreenProgram::Take(Ipc::ChannelLink& _runtime, const Ipc::CallArrived& _ar
     }
     else
     {
-      // Taken away while its page took typing: the page that says so stays until the person presses (ADR-159).
-      m_isSittingClosed = m_isSittingClosed || (m_sitting.IsUp() && !m_sitting.HasWork());
       m_sitting.Forget();
     }
+    // A sitting that is up again has its own page, and typing stays here.
+    m_isSittingClosed = !m_sitting.IsUp() && (m_isSittingClosed || wasTyped);
     AfterSitting();
     auto heard = Encoding::WriteRuntimeToScreenAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::SittingHeard{}});
     if (!heard || !_runtime.Calls().Answer(_arrived.call, std::move(*heard)))
