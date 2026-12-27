@@ -95,14 +95,13 @@ next key written and typed back, through runtime, broker and screen (`Tests/Syst
 
 ## Limits
 
-- **A runtime that was taken over can read the key as it is typed.** It can have `Screen` ask for the key at any time,
-  and it needs not even that: it raises the same band and edge for its own questions, and all that is typed outside a
-  sitting goes to it. So it can draw a page that looks like the sitting's, word for word. Typing in `Screen` keeps the
-  key from an honest runtime's memory and from apps, not from a runtime that lies, and nothing on the screen lets the
-  person tell the two pages apart. The sentence on the page that no other part of NeuronCore sees the key is true of
-  the real page only. With the key such a runtime still needs a root security key and its PIN, and a stolen root key is
-  the very case that a switch is for. Closing this takes something that only `Screen` can draw and no picture of the
-  runtime can reach, which is not decided.
+- **A runtime that was taken over can ask for the key on a page of its own.** It can have `Screen` ask for the key at
+  any time, and it needs not even that: all that is typed outside a sitting goes to it, and it can draw a page that
+  asks for the key. Typing in `Screen` keeps the key from an honest runtime's memory and from apps, not from a runtime
+  that lies. What tells the two pages apart is the green bar at the very top of the real one, which no list of the
+  runtime reaches ([ADR-159](ADR-159-a-bar-that-only-the-screen-colours.md)), and it helps only a person who looks.
+  With the key such a runtime still needs a root security key and its PIN, and a stolen root key is the very case
+  that a switch is for.
 - **A held key has no end of its own.** After the eight lines it stays in `Screen` until it signs, the runtime gives it
   up, the person stops the switch, or the runtime goes away. Who sits down at a PC that was left so can sign one switch
   with it, and needs a root security key and its PIN for that.

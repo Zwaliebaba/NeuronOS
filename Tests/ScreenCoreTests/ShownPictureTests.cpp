@@ -112,6 +112,44 @@ public:
     }
   }
 
+  TEST_METHOD(TheBandOfTheFallbackKeysPageIsInNoPictureThatTheRuntimeAsksFor)
+  {
+    // ADR-159. The page of a sitting is the screen's own, and its band has a color of its own. Whatever lists the
+    // runtime hands over, as a workspace, as an app or as a question, and in that very color, the band stays another.
+    const auto sitting = ShownPicture::MakeSitting({.stage = ScreenCore::SittingStage::TypingKey}, 1, Fonts(), WINDOW);
+    const Drawing::Surface asked = Painted(Held(sitting));
+    const std::uint32_t mark = PixelAt(asked, 0, 0);
+    for (std::int32_t x = 0; x < WINDOW.widthPixels; ++x)
+    {
+      Assert::AreEqual(mark, PixelAt(asked, x, 0), L"the band of the sitting is not of one color along the top");
+      Assert::AreEqual(mark, PixelAt(asked, x, BAND_UNITS - 1));
+    }
+    const std::vector<std::uint8_t> greedy =
+      ListWriter().Box(APP_ITEM, Units(-2000, -2000, 5000, 5000), Drawing::Color{mark}).End().Bytes();
+    std::vector<Encoding::ShowPicture> imitations;
+    imitations.push_back(Picture(2));
+    imitations.back().workspace = greedy;
+    imitations.push_back(PictureWithApp(3, greedy));
+    imitations.push_back(Picture(4));
+    imitations.back().request = Encoding::RequestPicture{.list = greedy, .question = 1};
+    imitations.push_back(PictureWithQuestion(5, 1));
+    imitations.back().workspace = greedy;
+    for (const Encoding::ShowPicture& imitation : imitations)
+    {
+      const Drawing::Surface imitated = Painted(MakeShown(imitation));
+      for (std::int32_t y = 0; y < BAND_UNITS; ++y)
+      {
+        for (std::int32_t x = 0; x < WINDOW.widthPixels; ++x)
+        {
+          Assert::AreNotEqual(mark, PixelAt(imitated, x, y), L"a list of the runtime reached the band with the color of the sitting");
+        }
+      }
+    }
+    // And it is not the mark of a question.
+    Assert::AreNotEqual(PixelAt(Painted(MakeShown(PictureWithQuestion(6, 1))), 0, 0), mark);
+    Assert::AreNotEqual(PixelAt(Painted(MakeShown(Picture(7))), 0, 0), mark);
+  }
+
   TEST_METHOD(AQuestionCanNotCoverItsOwnMark)
   {
     Encoding::ShowPicture picture = Picture(1);
