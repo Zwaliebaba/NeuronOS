@@ -700,6 +700,59 @@ public:
     Assert::IsTrue(seat->Prepare(WishFor({NameOfEvent(forged.record)})).rootKeysEnded.size() == 2);
   }
 
+  /// The forgery that leaves no device of yours, while this one is locked and hears of it from its store. It may be
+  /// started again before its person comes. They unlock it, and the switch they make there has to bring everything back.
+  static void SwitchAfterAForgeryWhileLocked(bool _isStartedAgain)
+  {
+    const auto seat = UnlockedLaptop();
+    seat->machine.CutPower();
+    seat->Start();
+    Assert::IsTrue(seat->machine.RunUntil([&seat] { return seat->machine.HasSaid("It receives from your other devices meanwhile"); }),
+                   L"it did not start as a locked device that receives");
+    const TestKey forgers(66);
+    const Forgery forgery = Forge(*seat, forgers);
+    Take(*seat, forgery.record);
+    seat->machine.Wait(Machine::MINUTE);
+    Assert::IsFalse(seat->machine.At(0).exitStatus.has_value(), L"a locked device ended on a forgery");
+    if (_isStartedAgain)
+    {
+      seat->machine.CutPower();
+      seat->machine.Start();
+      seat->machine.Wait(Machine::MINUTE);
+      Assert::IsFalse(seat->machine.At(0).exitStatus.has_value(), L"it did not start locked after the forgery");
+    }
+    Unlock(*seat);
+    seat->machine.Wait(Machine::MINUTE);
+    Assert::IsFalse(seat->machine.HasSaid("can't start"), L"the right secret opens it, and it can't start");
+    const Encoding::SwitchPrepared prepared = seat->Switch(WishFor({forgery.name}));
+    Assert::IsTrue(prepared.devicesLost.empty());
+    Assert::IsTrue(prepared.devicesBack == forgery.devices, L"the switch does not bring every device back");
+    for (const Hash256& device : forgery.devices)
+    {
+      Assert::IsTrue(seat->Knows(device));
+    }
+    // It locks as before, and opens again as a device of yours.
+    Assert::IsTrue(seat->machine.RunUntil([&seat] { return seat->machine.At(0).exitStatus.has_value(); }, 16 * Machine::MINUTE),
+                   L"after the switch it locks no more");
+    Assert::IsTrue(seat->machine.At(0).exitStatus == BrokerCore::EXIT_LOCKED);
+    seat->machine.At(0).exitStatus.reset();
+    seat->machine.Start();
+    seat->machine.Wait(Machine::MINUTE);
+    Unlock(*seat);
+    seat->machine.Wait(Machine::MINUTE);
+    Assert::IsFalse(seat->machine.At(0).exitStatus.has_value(), L"it ended after it was unlocked again");
+    Assert::IsTrue(seat->Knows(seat->house.devices[LAPTOP].name), L"it is no device of yours after it was unlocked again");
+    Assert::IsFalse(seat->Store().isBroken, L"the store was asked something that a real one refuses");
+  }
+  TEST_METHOD(ReviewAForgeryThatComesWhileLockedStillLeavesASwitch)
+  {
+    SwitchAfterAForgeryWhileLocked(false);
+  }
+  TEST_METHOD(ReviewAForgeryThatComesWhileLockedStillLeavesASwitchAfterAStart)
+  {
+    SwitchAfterAForgeryWhileLocked(true);
+  }
+
   TEST_METHOD(ReviewALockedDeviceTakesASwitchThatNamesIt)
   {
     LockedTakes(SwitchWithout(CENTER), false);

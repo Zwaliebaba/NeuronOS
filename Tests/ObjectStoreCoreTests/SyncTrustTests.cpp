@@ -982,6 +982,38 @@ public:
     Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
   }
 
+  TEST_METHOD(ReviewALockedDeviceThatSaysAVersionIsGivenUpCostsNoContentThatAnotherDeviceKept)
+  {
+    // Behind a locked device's session there may be a thief (ADR-144), who says that old versions are given up.
+    SyncWorld world(83, 3);
+    world.StartAll();
+    const Hash256 object = world.MustCreateValue(0);
+    Assert::IsTrue(world.Write(0, object));
+    Assert::IsTrue(world.RunUntilHolds(1, object, 1, 5 * MINUTE));
+    world.Cut(0, 1);
+    world.Cut(1, 2);
+    for (std::size_t round = 0; round != 5; ++round)
+    {
+      Assert::IsTrue(world.Write(0, object));
+    }
+    Assert::IsTrue(world.RunUntilHolds(2, object, 6, 10 * MINUTE));
+    const std::vector<Hash256> writes = world.Index(0)->FindObject(object)->writes;
+    SyncWorld::Require(1, world.Ask(1, Encoding::RuntimeToStore{Encoding::StatePinned{}})); // as a runtime does when it starts
+    world.NodeAt(0).isLocked = true;
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp({writes.begin() + 1, writes.begin() + 5}, writes.back());
+    world.Cut(0, 1, false);
+    world.RunFor(5 * MINUTE);
+    // The thief is gone, and the device that kept everything is back.
+    world.SwitchOff(0);
+    world.NodeAt(1).rewriteAnswer = nullptr;
+    world.Cut(1, 2, false);
+    world.RunFor(20 * MINUTE);
+    for (const Hash256& version : writes)
+    {
+      Assert::IsTrue(AwayFromAValue::IsWhole(*world.Index(1), version), L"content that another device kept never came");
+    }
+  }
+
   TEST_METHOD(WhatWasHeldBackAndCameWholeFromAnotherDeviceIsNotNotedAsWithoutContent)
   {
     // The writer says its four old versions are given up and never gives the newest, so they are held back. A third

@@ -481,6 +481,14 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   address nor a sighting. **Nobody is here as a device and as the same device locked**: a locked proof is refused
   while the device has a session as itself, and the locked session ends when the device comes as itself. Each of
   these has a test.
+  **One word of a locked device is taken, in one direction** (the review's finding 51). That it vouches for no
+  content of a version is a statement and is dropped like the others. But when it is asked for a version's content
+  and answers that the version was given up ([ADR-130](ADR-130-old-versions-go-after-a-time.md)), the answer is
+  taken: the store that asked notes the version as one without content, beside the later version that came whole and
+  signed. Whoever has a locked device can say that of versions it still holds. It costs no content: the same is
+  still asked of every other device, and what one of them kept comes. A backup made in between counts such versions
+  as complete, as on any device's word. It is left so on purpose, because refusing the answer would stop sync with
+  an honest locked device at every version that it did give up.
 - **What a locked device answered is not remembered either** (the review's findings 22 to 24). The broker tells the
   store with each carried answer whether it came from the device itself (`SyncCarried.isBelieved`). A round with an
   answer that did not never says that the log was read to its end, and when it ends, how far the device's lists were
