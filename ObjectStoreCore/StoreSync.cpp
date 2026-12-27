@@ -103,7 +103,7 @@ Encoding::BrokerToStoreAnswer StoreSync::Serve(const Encoding::ServeSync& _reque
   FindPeers();
   // The broker says with every message what the two devices share. One it did not fill in shares nothing.
   const SharedObjects shared(_request.scope);
-  SyncServed served = AnswerSync(m_storage.Index(), m_places, *request, shared, _reading);
+  SyncServed served = AnswerSync(m_storage.Index(), m_places, *request, shared, _reading, m_history.periodDays);
   if (_reading.IsLacking())
   {
     return NotDone<Answer>(PCode::Outcome::Busy, 0);
@@ -247,10 +247,15 @@ void StoreSync::FindPeers() noexcept
     else if (const auto* removed = std::get_if<Encoding::RemoveDevice>(&event->body))
     {
       // A round with it that is under way ends when the broker refuses the next question.
-      if (const auto found = m_peers.find(removed->device); found != m_peers.end() && !found->second.round)
+      const auto found = m_peers.find(removed->device);
+      if (found != m_peers.end() && !found->second.round)
       {
         m_fetching.NoteNotReached(found->first); // a question for items that is out is answered to nobody
         m_peers.erase(found);
+      }
+      else if (found != m_peers.end())
+      {
+        found->second.isRemoved = true;
       }
     }
   }
@@ -623,6 +628,7 @@ void StoreSync::TakeItemsAnswer(const Crypto::Hash256& _device, std::span<const 
   }
   m_fetching.TakeAnswer(_device, *fetched);
   m_keeping.NoteFetchAnswered();
+  TakeWords(_device, m_fetching.TakeHeardStoodLong());
 }
 
 void StoreSync::RunRound(const Crypto::Hash256& _device, Peer& _peer, std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept
@@ -870,8 +876,22 @@ void StoreSync::TakeAnswer(Peer& _peer, std::span<const std::uint8_t> _record, s
   TakeChangedObjects(_peer);
 }
 
+void StoreSync::TakeWords(const Crypto::Hash256& _device, const std::vector<Crypto::Hash256>& _versions) noexcept
+{
+  // Who speaks is checked here, and not left to the other store's silence (ADR-130): the device the broker carried
+  // the question to, which the key events here name as a home device, and which no event here suspends or removes.
+  const auto peer = m_peers.find(_device);
+  if (_versions.empty() || peer == m_peers.end() || peer->second.role != Encoding::DeviceRole::Home || peer->second.isSuspended ||
+      peer->second.isRemoved)
+  {
+    return;
+  }
+  m_aging.TakeWords(_device, _versions);
+}
+
 void StoreSync::TakeChangedObjects(Peer& _peer) noexcept
 {
+  TakeWords(_peer.round->Device(), _peer.round->TakeHeardStoodLong());
   std::set<Crypto::Hash256> changed = _peer.round->TakeChangedObjects();
   if (!changed.empty())
   {

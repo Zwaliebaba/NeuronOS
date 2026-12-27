@@ -829,6 +829,33 @@ const HeldItem* StoreIndex::FindItem(Encoding::ItemKind _kind, const Crypto::Has
   return Find(m_items, {_kind, _name});
 }
 
+bool StoreIndex::HasStoodLongHere(const Crypto::Hash256& _version, std::uint64_t _periodDays) const noexcept
+{
+  const HeldVersionNotes* noted = FindVersionNotes(_version);
+  if (noted == nullptr || noted->hasStoodLong || !noted->headSinceDay)
+  {
+    return noted != nullptr && noted->hasStoodLong;
+  }
+  const HeldChange* change = FindChange(_version);
+  const HeldObject* object = change == nullptr ? nullptr : FindObject(change->object);
+  if (object == nullptr || object->heads.contains(_version) || !m_dayCount)
+  {
+    return false; // it is the value still, and what it will have stood is not known
+  }
+  std::uint64_t replacedDay = m_dayCount->dayCount;
+  bool isLater = false;
+  for (const Crypto::Hash256& write : object->writes)
+  {
+    const HeldVersionNotes* later = isLater ? FindVersionNotes(write) : nullptr;
+    if (later != nullptr && later->headSinceDay)
+    {
+      replacedDay = std::min(replacedDay, *later->headSinceDay);
+    }
+    isLater = isLater || write == _version;
+  }
+  return replacedDay >= *noted->headSinceDay && replacedDay - *noted->headSinceDay >= _periodDays;
+}
+
 bool StoreIndex::LacksContent(const Crypto::Hash256& _version) const noexcept
 {
   const HeldVersionNotes* noted = FindVersionNotes(_version);

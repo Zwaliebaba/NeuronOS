@@ -148,6 +148,7 @@ private:
     std::optional<Ipc::OutgoingCallId> fetchCall;
     Encoding::DeviceRole role = Encoding::DeviceRole::Node;
     bool isSuspended = false; // by a key event that is here, lifted since or not
+    bool isRemoved = false;   // by a key event that is here, while its last round ends
     bool isCallToPeer = false;
     /// The question that is out for the peer, as it was written, to be put again if no answer comes: every question
     /// may be asked twice.
@@ -182,6 +183,8 @@ private:
   /// False if the question could not be put yet.
   [[nodiscard]] bool Ask(const Crypto::Hash256& _device, Peer& _peer, std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept;
   /// Puts a question for single items to every device that has none out and may have some of them.
+  /// Versions that a device said stood long on it, from an answer of its own: noted if it may say so (ADR-130).
+  void TakeWords(const Crypto::Hash256& _device, const std::vector<Crypto::Hash256>& _versions) noexcept;
   /// Has the aging look, and puts its next question to the broker (Encoding::JudgeVersions).
   void AskOfVersions(std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept;
   void AskForItems(std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept;

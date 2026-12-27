@@ -58,7 +58,9 @@ struct SyncServed
 /// `_places` has caught up with the index. `_shared` is what this device and the asking one share: a change of
 /// anything else is given as a link, and nothing it leads to is given at all (ADR-118).
 /// While `_reading` lacks something, this is no answer (ObjectStoreCore/StoreAnswers.h).
+/// `_periodDays` is the period after which old versions go on this device: an answer names the versions that were
+/// their object's value here for that long, by this store's notes of its own count (ADR-130).
 [[nodiscard]] SyncServed AnswerSync(const StoreIndex& _index, const RecordPlaces& _places, const Sync::SyncRequest& _request,
-                                    const SharedObjects& _shared, ItemReading& _reading) noexcept;
+                                    const SharedObjects& _shared, ItemReading& _reading, std::uint64_t _periodDays) noexcept;
 
 } // namespace Neuron::ObjectStoreCore

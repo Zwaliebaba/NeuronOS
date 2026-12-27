@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <set>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -26,7 +27,9 @@ VersionAging::VersionAging(ObjectStorage& _storage, ContentKeeping& _keeping, co
 std::uint64_t VersionAging::NextLookNanoseconds() const noexcept
 {
   const StoreIndex& index = m_storage.Index();
-  if (!m_rule.isDroppingOn || index.IsCacheStore() || !index.DayCountKept())
+  // A home device notes its heads' days and takes words whether its own dropping is on or off: its neighbours go by
+  // what it says (ADR-130).
+  if (index.IsCacheStore() || !index.DayCountKept())
   {
     return Ipc::NO_DEADLINE;
   }
@@ -45,8 +48,13 @@ void VersionAging::Advance(std::uint64_t _nowNanoseconds) noexcept
   }
   m_lookedNanoseconds = _nowNanoseconds;
   const bool isNoted = NoteHeads();
-  m_isMoreToNote = !StopCounts() || !isNoted;
-  PickQuestions();
+  const bool isHeard = NoteWords();
+  m_isMoreToNote = !isNoted || !isHeard;
+  if (m_rule.isDroppingOn)
+  {
+    m_isMoreToNote = !StopCounts() || m_isMoreToNote;
+    PickQuestions();
+  }
   m_lookedReceipt = m_storage.Receipt(); // after what the look wrote itself
 }
 
@@ -131,14 +139,147 @@ bool VersionAging::NoteHeads() noexcept
 
 bool VersionAging::Write(Encoding::VersionNotesEntry _entry) noexcept
 {
-  std::ranges::sort(_entry.notes, {}, [](const Encoding::VersionNote& _note) { return std::pair(_note.version, _note.kind); });
+  std::ranges::sort(_entry.notes, {},
+                    [](const Encoding::VersionNote& _note) { return std::tuple(_note.version, _note.kind, _note.device); });
   Encoding::StoreCommit commit;
   commit.entries.emplace_back(std::move(_entry));
   // As this store's own, so that the judge holds each note against the day and the object.
   return m_storage.Commit(commit, {}, CommitOrigin::Own).has_value();
 }
 
+// ── What other devices say stood long ──
+
+void VersionAging::TakeWords(const Crypto::Hash256& _device, const std::vector<Crypto::Hash256>& _versions) noexcept
+{
+  const StoreIndex& index = m_storage.Index();
+  if (_versions.empty() || index.IsCacheStore() || !index.DayCountKept())
+  {
+    return; // a cache device keeps nothing for good
+  }
+  std::deque<Crypto::Hash256>& waiting = m_wordsWaiting[_device];
+  for (const Crypto::Hash256& version : _versions)
+  {
+    if (std::ranges::contains(waiting, version))
+    {
+      continue;
+    }
+    if (waiting.size() == AGING_WORDS_WAITING_MAX)
+    {
+      waiting.pop_front();
+    }
+    waiting.push_back(version);
+  }
+  m_isMoreToNote = !NoteWords() || m_isMoreToNote;
+}
+
+bool VersionAging::NoteWords() noexcept
+{
+  const StoreIndex& index = m_storage.Index();
+  Encoding::VersionNotesEntry entry{.notes = {}, .chunks = {}, .identityTurn = {}};
+  bool isAll = true;
+  // What the entry settles: these leave the wait when it is written.
+  std::vector<std::pair<Crypto::Hash256, Crypto::Hash256>> settled; // device, version
+  for (const auto& [device, waiting] : m_wordsWaiting)
+  {
+    // By object, the versions of it that this device newly speaks of.
+    std::map<Crypto::Hash256, std::set<Crypto::Hash256>> spoken;
+    for (const Crypto::Hash256& version : waiting)
+    {
+      const HeldChange* change = index.FindChange(version);
+      if (change == nullptr)
+      {
+        continue; // its change may still come
+      }
+      const HeldObject* object = index.FindObject(change->object);
+      const HeldVersionNotes* noted = index.FindVersionNotes(version);
+      const bool isOfInterest = object != nullptr && object->creation.isEachVersionWhole &&
+                                std::ranges::contains(object->writes, version) &&
+                                (noted == nullptr || (noted->content != VersionContent::GivenUp && !noted->stoodLongBy.contains(device)));
+      if (isOfInterest)
+      {
+        spoken[change->object].insert(version);
+      }
+      else
+      {
+        settled.emplace_back(device, version);
+      }
+    }
+    for (const auto& [name, versions] : spoken)
+    {
+      const HeldObject* object = index.FindObject(name);
+      if (object == nullptr)
+      {
+        continue;
+      }
+      // Of this device's words for the object, those that stand and the new ones, the latest stand from now on.
+      std::vector<Crypto::Hash256> words;
+      for (const Crypto::Hash256& write : object->writes)
+      {
+        const HeldVersionNotes* noted = index.FindVersionNotes(write);
+        if (versions.contains(write) || (noted != nullptr && noted->stoodLongBy.contains(device)))
+        {
+          words.push_back(write);
+        }
+      }
+      const std::size_t putOutCount = words.size() > AGING_WORDS_MAX ? words.size() - AGING_WORDS_MAX : 0;
+      if (entry.notes.size() + words.size() > Encoding::VERSION_NOTES_MAX)
+      {
+        isAll = false;
+        continue;
+      }
+      for (std::size_t place = 0; place != words.size(); ++place)
+      {
+        const bool isNew = versions.contains(words[place]);
+        if (isNew)
+        {
+          settled.emplace_back(device, words[place]);
+        }
+        if (isNew && place >= putOutCount)
+        {
+          entry.notes.push_back({.version = words[place], .kind = VersionNoteKind::StoodLongByWord, .day = 0, .device = device});
+        }
+        else if (!isNew && place < putOutCount)
+        {
+          entry.notes.push_back({.version = words[place], .kind = VersionNoteKind::WordPutOut, .day = 0, .device = device});
+        }
+      }
+    }
+  }
+  if (!entry.notes.empty() && !Write(std::move(entry)))
+  {
+    return false; // without room now: they wait
+  }
+  for (const auto& [device, version] : settled)
+  {
+    const auto waiting = m_wordsWaiting.find(device);
+    if (waiting != m_wordsWaiting.end())
+    {
+      std::erase(waiting->second, version);
+      if (waiting->second.empty())
+      {
+        m_wordsWaiting.erase(waiting);
+      }
+    }
+  }
+  return isAll;
+}
+
 // ── The count of a version that was replaced ──
+
+bool VersionAging::StaysForGood(const HeldObject& _object, const Crypto::Hash256& _version) const noexcept
+{
+  const StoreIndex& index = m_storage.Index();
+  const bool isWordWaiting =
+    std::ranges::any_of(m_wordsWaiting, [&_version](const auto& _waiting) { return std::ranges::contains(_waiting.second, _version); });
+  const HeldVersionNotes* noted = index.FindVersionNotes(_version);
+  if (isWordWaiting || noted == nullptr)
+  {
+    return isWordWaiting;
+  }
+  // A version that was a head and whose successor has no day yet: how long it stood shows at the next look.
+  const bool isNotWorkedOut = noted->headSinceDay && !ReplacedOnDay(_object, _version);
+  return noted->hasStoodLong || !noted->stoodLongBy.empty() || isNotWorkedOut || index.HasStoodLongHere(_version, m_rule.periodDays);
+}
 
 bool VersionAging::MayGrowOld(const HeldObject& _object, const Crypto::Hash256& _version) const noexcept
 {
@@ -148,7 +289,7 @@ bool VersionAging::MayGrowOld(const HeldObject& _object, const Crypto::Hash256& 
     return false;
   }
   const HeldVersionNotes* noted = index.FindVersionNotes(_version);
-  if (noted != nullptr && (noted->content != VersionContent::Here || noted->hasStoodLong || !noted->stoodLongBy.empty()))
+  if ((noted != nullptr && noted->content != VersionContent::Here) || StaysForGood(_object, _version))
   {
     return false;
   }
@@ -271,12 +412,6 @@ bool VersionAging::IsDue(const HeldObject& _object, const Crypto::Hash256& _vers
   const HeldVersionNotes* noted = index.FindVersionNotes(_version);
   if (noted == nullptr || !noted->countBeganDay || _today < *noted->countBeganDay || _today - *noted->countBeganDay < m_rule.periodDays ||
       !MayGrowOld(_object, _version))
-  {
-    return false;
-  }
-  // Whether it stood for the period, also where the note of that is yet to be written.
-  const std::optional<std::uint64_t> replaced = noted->headSinceDay ? ReplacedOnDay(_object, _version) : std::nullopt;
-  if (noted->headSinceDay && (!replaced || *replaced < *noted->headSinceDay || *replaced - *noted->headSinceDay >= m_rule.periodDays))
   {
     return false;
   }

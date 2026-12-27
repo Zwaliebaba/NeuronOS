@@ -408,6 +408,10 @@ public:
   /// it names is not here. The note alone does not say so: the chunks may have come since, from a device that kept
   /// them, before anything wrote that down.
   [[nodiscard]] bool LacksContent(const Crypto::Hash256& _version) const noexcept;
+  /// Whether a version was its object's value here for `_periodDays` days of this store's own count (ADR-130): it is
+  /// noted so, or it was noted as a head and the earliest head noted after it came that many days later. A later head
+  /// that is not noted yet is noted with today. Never by another device's word.
+  [[nodiscard]] bool HasStoodLongHere(const Crypto::Hash256& _version, std::uint64_t _periodDays) const noexcept;
   /// Whether a chunk that is not here is one that this store gave up: a version given up here names it. It may still
   /// be on another device or on the node, so whoever reads it asks them as for any item that is not here.
   [[nodiscard]] bool IsGivenUpChunk(const Crypto::Hash256& _chunk) const noexcept;

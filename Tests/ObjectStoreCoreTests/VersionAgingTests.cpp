@@ -8,7 +8,9 @@
 #include "ObjectStoreCore/ContentKeeping.h"
 #include "ObjectStoreCore/ItemFetching.h"
 #include "ObjectStoreCore/ObjectStorage.h"
+#include "ObjectStoreCore/SyncAnswers.h"
 #include "ObjectStoreCore/VersionAging.h"
+#include "Sync/SyncMessage.h"
 #include "Tests/ObjectStoreCoreTests/StoreFixtures.h"
 #include "Tests/ObjectStoreCoreTests/StoreMachine.h"
 
@@ -224,6 +226,14 @@ struct Bench
   DeviceChain writer{0x13};
   std::uint64_t now = 1;
   std::uint64_t contentCount = 0;
+  /// The object's head, as the store has it.
+  [[nodiscard]] MadeChange Head() const
+  {
+    MadeChange head;
+    head.name = *storage.Index().FindObject(object.name)->heads.begin();
+    return head;
+  }
+
   MadeChange object;                                             // of ValueOf
   std::map<std::pair<Encoding::ItemKind, Hash256>, Bytes> items; // what was stored, by name
   std::uint64_t day = 0;
@@ -564,13 +574,16 @@ public:
     Assert::IsTrue(bench.storage.Index().LacksContent(versions[2].name));
   }
 
-  TEST_METHOD(NothingIsNotedWhileDroppingIsOffOrForAnObjectThatKeepsEverything)
+  TEST_METHOD(NothingIsAskedWhileDroppingIsOffAndNothingNotedForAnObjectThatKeepsEverything)
   {
+    // With dropping off a home device still notes the days of its heads: the devices beside it go by what it says.
     Bench off(HistoryRule{});
-    const MadeChange value = off.Create();
-    static_cast<void>(off.Write(value, {value.name}));
+    const std::vector<MadeChange> versions = off.ValueOf(3);
     off.GoToDay(7);
-    Assert::IsTrue(off.storage.Index().VersionNotes().empty());
+    const HeldVersionNotes* noted = off.storage.Index().FindVersionNotes(versions[2].name);
+    Assert::IsTrue(noted != nullptr && noted->headSinceDay.has_value(), L"a device that keeps everything notes no day");
+    Assert::IsFalse(off.aging.NextQuestion().has_value(), L"the broker is asked although nothing is to go");
+    Assert::IsFalse(off.CountBegan(versions[1]).has_value());
 
     Bench bench;
     const MadeChange kept = bench.writer.Create(Encoding::DecidedByOneDevice{bench.writer.Device()});
@@ -582,6 +595,121 @@ public:
     bench.Put(bench.writer.Write(kept.name, {kept.name}, {ChunkName(chunk)}));
     bench.GoToDay(7);
     Assert::IsTrue(bench.storage.Index().VersionNotes().empty());
+  }
+
+  // ── What another device says stood long ──
+
+  TEST_METHOD(AVersionThatAnotherDeviceSaysStoodLongStaysAlsoWhereThisStoreCountedLess)
+  {
+    Bench bench;
+    const std::vector<MadeChange> versions = bench.ValueOf(4);
+    bench.GoToDay(2);
+    bench.Answer(versions[1], versions[3], VersionsVerdict::Admitted);
+    Assert::IsTrue(bench.CountBegan(versions[1]) == 2 && bench.CountBegan(versions[2]) == 2);
+    // This store saw the second version as the value for no time at all. On the other device it stood for the period.
+    bench.aging.TakeWords(Name(0x31), {versions[1].name});
+    const HeldVersionNotes* noted = bench.storage.Index().FindVersionNotes(versions[1].name);
+    Assert::IsTrue(noted != nullptr && noted->stoodLongBy == std::set{Name(0x31)}, L"the word was not noted");
+    bench.ReadBack();
+    bench.GoToDay(93);
+    bench.Answer(versions[2], versions[3], VersionsVerdict::Admitted);
+    bench.GoToDay(94);
+    Assert::IsTrue(bench.IsWhole(versions[1]) && !bench.IsGivenUp(versions[1]), L"a version went that stood long on another device");
+    Assert::IsTrue(bench.IsGivenUp(versions[2]), L"the version beside it, of which nobody said so, stayed");
+  }
+
+  TEST_METHOD(AWordWaitsUntilItsVersionIsHereAndKeepsItThen)
+  {
+    Bench bench;
+    const std::vector<MadeChange> versions = bench.ValueOf(2);
+    // The word comes with the change that ended the version, in a round that brings the version itself later.
+    const Bytes chunk = ChunkOf("comes later");
+    Assert::IsTrue(bench.storage.KeepItem(Encoding::ItemKind::Chunk, chunk).has_value());
+    const MadeChange third = bench.writer.WriteValue(bench.object.name, {versions[1].name}, {ChunkName(chunk)});
+    bench.aging.TakeWords(Name(0x31), {third.name});
+    Assert::IsTrue(bench.storage.Index().FindVersionNotes(third.name) == nullptr);
+    bench.Put(third);
+    static_cast<void>(bench.Write(bench.object, {third.name}));
+    bench.GoToDay(3);
+    const HeldVersionNotes* noted = bench.storage.Index().FindVersionNotes(third.name);
+    Assert::IsTrue(noted != nullptr && noted->stoodLongBy == std::set{Name(0x31)},
+                   L"the word was forgotten while its version was on the way");
+    // Only the versions that nothing keeps are asked about.
+    bench.Answer(versions[1], bench.Head(), VersionsVerdict::Admitted);
+    Assert::IsFalse(bench.CountBegan(third).has_value(), L"a version that stays for good began to grow old");
+  }
+
+  TEST_METHOD(OfOneDevicesWordsTheSixteenLatestStandAndNoneOfAnotherDeviceIsPutOut)
+  {
+    Bench bench;
+    const std::vector<MadeChange> versions = bench.ValueOf(20);
+    const auto wordsOf = [&](std::uint8_t _device)
+    {
+      std::vector<std::size_t> places;
+      for (std::size_t place = 0; place != versions.size(); ++place)
+      {
+        const HeldVersionNotes* noted = bench.storage.Index().FindVersionNotes(versions[place].name);
+        if (noted != nullptr && noted->stoodLongBy.contains(Name(_device)))
+        {
+          places.push_back(place);
+        }
+      }
+      return places;
+    };
+    bench.aging.TakeWords(Name(0x32), {versions[0].name});
+    std::vector<Hash256> said;
+    for (std::size_t place = 0; place != 17; ++place)
+    {
+      said.push_back(versions[place].name);
+    }
+    bench.aging.TakeWords(Name(0x31), said);
+    std::vector<std::size_t> latest;
+    for (std::size_t place = 1; place != 17; ++place)
+    {
+      latest.push_back(place);
+    }
+    Assert::IsTrue(wordsOf(0x31) == latest, L"not the sixteen latest of what it said");
+    Assert::IsTrue(wordsOf(0x32) == std::vector<std::size_t>{0}, L"one device's words put out another's");
+    // A later one puts out its own earliest, and an earlier one than all that stand is not taken.
+    bench.aging.TakeWords(Name(0x31), {versions[18].name});
+    latest.erase(latest.begin());
+    latest.push_back(18);
+    Assert::IsTrue(wordsOf(0x31) == latest);
+    bench.aging.TakeWords(Name(0x31), {versions[0].name});
+    Assert::IsTrue(wordsOf(0x31) == latest, L"an earlier version took the place of a later one");
+    Assert::IsTrue(wordsOf(0x32) == std::vector<std::size_t>{0});
+  }
+
+  TEST_METHOD(ADeviceSaysWithTheChangeThatEndedAVersionThatItStoodLong)
+  {
+    Bench bench;
+    const std::vector<MadeChange> versions = bench.ValueOf(2);
+    const auto fetch = [&bench](const Hash256& _change)
+    {
+      ObjectStoreCore::RecordPlaces places;
+      places.CatchUp(bench.storage.Index());
+      ObjectStoreCore::ItemReading reading;
+      const ObjectStoreCore::SyncServed served = ObjectStoreCore::AnswerSync(
+        bench.storage.Index(), places, Sync::FetchChanges{.names = {_change}}, ObjectStoreCore::SharedObjects::Everything(), reading, 90);
+      const auto* fetched = std::get_if<Sync::ChangesFetched>(&served.answer);
+      Assert::IsTrue(fetched != nullptr && fetched->changes.size() == 1);
+      return fetched == nullptr ? std::vector<Hash256>{} : fetched->stoodLong;
+    };
+    // The second version is noted as the value on day 2. The third comes on day 95, and is asked for at once: before any
+    // look has noted its day.
+    bench.GoToDay(2);
+    bench.GoToDay(95);
+    const MadeChange third = bench.Write(bench.object, {versions[1].name});
+    Assert::IsTrue(fetch(third.name) == std::vector{versions[1].name}, L"the version it ended stood long and that is not said");
+    // The first version is the head this store first saw, which it keeps for good and says so.
+    Assert::IsTrue(fetch(versions[1].name) == std::vector{versions[0].name});
+    // And a short one is not spoken of, noted or not.
+    bench.GoToDay(100);
+    const MadeChange fourth = bench.Write(bench.object, {third.name});
+    Assert::IsTrue(fetch(fourth.name).empty(), L"five days are said to be long");
+    bench.GoToDay(101);
+    Assert::IsTrue(fetch(fourth.name).empty());
+    Assert::IsTrue(fetch(third.name) == std::vector{versions[1].name});
   }
 };
 

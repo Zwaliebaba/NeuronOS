@@ -54,6 +54,12 @@ inline constexpr std::uint64_t AGING_LOOK_NANOSECONDS = 60'000'000'000;
 inline constexpr std::size_t AGING_ASKS_MAX = 16;
 /// An object with a count is asked about again after as many days without a verdict of the broker.
 inline constexpr std::uint64_t AGING_ASK_AGAIN_DAYS = 7;
+/// Of how many versions of one object one device's word that they stood long is kept: the latest in the object's order.
+/// So one device keeps no more than that many versions of an object on every other device (ADR-130).
+inline constexpr std::size_t AGING_WORDS_MAX = 16;
+/// How many words of one device wait here for their version's change to be stored. Beyond it the one that waited
+/// longest is forgotten.
+inline constexpr std::size_t AGING_WORDS_WAITING_MAX = 256;
 
 class VersionAging
 {
@@ -72,6 +78,11 @@ public:
   void TakeAnswer(const Encoding::VersionsJudged* _judged, std::uint64_t _nowNanoseconds) noexcept;
   /// The broker named this version as the object's value. What was given up of it and above it is asked for again.
   void NoteValue(const Crypto::Hash256& _object, const Crypto::Hash256& _value) noexcept;
+  /// A device said, in an answer of its own, that these versions were their object's value on it for the period.
+  /// The caller has checked that it is a home device of yours that is neither suspended nor removed. A word is noted
+  /// once the version's change is here, for an object that says yes; of one device's words for an object the
+  /// AGING_WORDS_MAX latest stand, and no word ever puts out another device's.
+  void TakeWords(const Crypto::Hash256& _device, const std::vector<Crypto::Hash256>& _versions) noexcept;
 
 private:
   /// Notes the heads that have no day yet and the versions that stood long, as far as one record holds. False if
@@ -80,6 +91,12 @@ private:
   /// The earliest day on which a later version of the object was noted as its head, if one was.
   [[nodiscard]] std::optional<std::uint64_t> ReplacedOnDay(const HeldObject& _object, const Crypto::Hash256& _version) const noexcept;
 
+  /// Notes the words that wait and whose versions are here. False if there is more to note or the store had no room.
+  [[nodiscard]] bool NoteWords() noexcept;
+  /// Rule 7, in this one place: whether a version stays for good. It was the value here for the period by this
+  /// store's own count, or a device's word that it was so there stands or waits, or how long it stood is not
+  /// worked out yet.
+  [[nodiscard]] bool StaysForGood(const HeldObject& _object, const Crypto::Hash256& _version) const noexcept;
   /// Whether the content of a version of this object may go at all: it is no head, its content is here, and nothing
   /// keeps it for good.
   [[nodiscard]] bool MayGrowOld(const HeldObject& _object, const Crypto::Hash256& _version) const noexcept;
@@ -115,6 +132,9 @@ private:
   std::optional<Asked> m_asked;
   /// The day the broker last gave a verdict on an object, in this life. At most one for each object the store holds.
   std::map<Crypto::Hash256, std::uint64_t> m_answeredDay;
+  /// By device, the versions it said stood long whose change is not here yet, in the order they came. At most
+  /// AGING_WORDS_WAITING_MAX for a device, and as many devices as the caller lets speak.
+  std::map<Crypto::Hash256, std::deque<Crypto::Hash256>> m_wordsWaiting;
 };
 
 } // namespace Neuron::ObjectStoreCore

@@ -495,7 +495,7 @@ public:
       places.CatchUp(bench.index);
       ObjectStoreCore::ItemReading reading;
       const Sync::FetchItems asked{.wanted = {{.change = _change, .kind = Sync::NeededKind::Chunk, .name = _chunk, .offsetBytes = 0}}};
-      return ObjectStoreCore::AnswerSync(bench.index, places, asked, ObjectStoreCore::SharedObjects::Everything(), reading);
+      return ObjectStoreCore::AnswerSync(bench.index, places, asked, ObjectStoreCore::SharedObjects::Everything(), reading, 90);
     };
     const auto givenUpIn = [](const ObjectStoreCore::SyncServed& _served)
     {
