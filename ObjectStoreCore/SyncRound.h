@@ -147,8 +147,6 @@ public:
   [[nodiscard]] bool IsStoreFull() const noexcept;
 
   /// The objects that have gained changes since this was last asked.
-  /// The device the round is with.
-  [[nodiscard]] const Crypto::Hash256& Device() const noexcept;
   /// The versions the other device said stood long on it, in the answers taken since this was last called. Each was a
   /// version an answer could speak of; whether the device may speak at all is the caller's to check.
   [[nodiscard]] std::vector<Crypto::Hash256> TakeHeardStoodLong() noexcept;

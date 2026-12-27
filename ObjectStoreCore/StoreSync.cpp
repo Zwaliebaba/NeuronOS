@@ -891,7 +891,13 @@ void StoreSync::TakeWords(const Crypto::Hash256& _device, const std::vector<Cryp
 
 void StoreSync::TakeChangedObjects(Peer& _peer) noexcept
 {
-  TakeWords(_peer.round->Device(), _peer.round->TakeHeardStoodLong());
+  // The device that answered, which is not the one whose chain the changes are of.
+  const std::vector<Crypto::Hash256> heard = _peer.round->TakeHeardStoodLong();
+  const auto answerer = std::ranges::find_if(m_peers, [&_peer](const auto& _one) noexcept { return &_one.second == &_peer; });
+  if (answerer != m_peers.end())
+  {
+    TakeWords(answerer->first, heard);
+  }
   std::set<Crypto::Hash256> changed = _peer.round->TakeChangedObjects();
   if (!changed.empty())
   {

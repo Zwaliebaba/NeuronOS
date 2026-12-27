@@ -685,11 +685,6 @@ std::optional<RoundAsk> SyncRound::StartBatch() noexcept
   return AskPeer{.objects = {}, .request = std::move(fetch)};
 }
 
-const Crypto::Hash256& SyncRound::Device() const noexcept
-{
-  return m_device;
-}
-
 std::vector<Crypto::Hash256> SyncRound::TakeHeardStoodLong() noexcept
 {
   return std::exchange(m_heardStoodLong, {});

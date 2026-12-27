@@ -152,7 +152,7 @@ bool VersionAging::Write(Encoding::VersionNotesEntry _entry) noexcept
 void VersionAging::TakeWords(const Crypto::Hash256& _device, const std::vector<Crypto::Hash256>& _versions) noexcept
 {
   const StoreIndex& index = m_storage.Index();
-  if (_versions.empty() || index.IsCacheStore() || !index.DayCountKept())
+  if (_versions.empty() || index.IsCacheStore())
   {
     return; // a cache device keeps nothing for good
   }
