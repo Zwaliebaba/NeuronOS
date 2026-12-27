@@ -45,8 +45,10 @@ using InheritedHeads = std::map<Crypto::Hash256, Crypto::Hash256>;
 [[nodiscard]] bool IsDrop(const Encoding::StoreCommit& _commit) noexcept;
 
 /// Judges a commit against what the index holds, and against `_manifests`, which are to be taken before it.
+/// `_periodDays` is for how many days of the store's count a version has to have grown old before a note of this
+/// store's own gives it up (ADR-130).
 [[nodiscard]] std::expected<JudgedCommit, Refusal> JudgeCommit(const StoreIndex& _index, const Encoding::StoreCommit& _commit,
                                                                CommitOrigin _origin, const ManifestsByName& _manifests,
-                                                               const InheritedHeads& _inheritedHeads = {}) noexcept;
+                                                               const InheritedHeads& _inheritedHeads, std::uint64_t _periodDays) noexcept;
 
 } // namespace Neuron::ObjectStoreCore

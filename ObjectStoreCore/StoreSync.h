@@ -28,6 +28,7 @@
 #include "ObjectStoreCore/ObjectStorage.h"
 #include "ObjectStoreCore/SyncAnswers.h"
 #include "ObjectStoreCore/SyncRound.h"
+#include "ObjectStoreCore/VersionAging.h"
 #include "Sync/SyncMessage.h"
 
 #include <cstddef>
@@ -98,6 +99,8 @@ public:
   /// Which device this one is, if the broker said it. A cache device's store may lack chunks from then on (ADR-117).
   void NoteSelf(const std::optional<Crypto::Hash256>& _self) noexcept;
   [[nodiscard]] ContentKeeping& Keeping() noexcept;
+  /// What notes how versions grow old and gives their content up (ADR-130).
+  [[nodiscard]] VersionAging& Aging() noexcept;
 
   /// This device has committed something of its own, which the others are to hear of.
   void NoteOwnCommit(std::uint64_t _nowNanoseconds) noexcept;
@@ -145,6 +148,7 @@ private:
     std::optional<Ipc::OutgoingCallId> fetchCall;
     Encoding::DeviceRole role = Encoding::DeviceRole::Node;
     bool isSuspended = false; // by a key event that is here, lifted since or not
+    bool isRemoved = false;   // by a key event that is here, while its last round ends
     bool isCallToPeer = false;
     /// The question that is out for the peer, as it was written, to be put again if no answer comes: every question
     /// may be asked twice.
@@ -179,6 +183,10 @@ private:
   /// False if the question could not be put yet.
   [[nodiscard]] bool Ask(const Crypto::Hash256& _device, Peer& _peer, std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept;
   /// Puts a question for single items to every device that has none out and may have some of them.
+  /// Versions that a device said stood long on it, from an answer of its own: noted if it may say so (ADR-130).
+  void TakeWords(const Crypto::Hash256& _device, const std::vector<Crypto::Hash256>& _versions) noexcept;
+  /// Has the aging look, and puts its next question to the broker (Encoding::JudgeVersions).
+  void AskOfVersions(std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept;
   void AskForItems(std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept;
   void TakeItemsAnswer(const Crypto::Hash256& _device, std::span<const std::uint8_t> _record) noexcept;
   [[nodiscard]] std::vector<Crypto::Hash256> PeerNames() const noexcept;
@@ -195,6 +203,8 @@ private:
   std::map<Crypto::Hash256, Peer> m_peers;
   ItemFetching m_fetching;
   ContentKeeping m_keeping;
+  VersionAging m_aging;
+  std::optional<Ipc::OutgoingCallId> m_agingCall; // the question about versions that is out to the broker
   std::optional<Crypto::Hash256> m_self;
   bool m_isSelfFound = false;
   std::uint64_t m_keyEventDropCount = 0;
