@@ -98,6 +98,8 @@ template <class Results, class Answer> [[nodiscard]] Results* DoneIn(std::option
     return "That machine is one of your devices already.";
   case ServiceDetail::NoWrap:
     return "One of your devices has no key that this can be encrypted for.";
+  case ServiceDetail::KeyIsNoRootKey:
+    return "That key was replaced already. Look at your root keys as they are now.";
   default:
     break;
   }

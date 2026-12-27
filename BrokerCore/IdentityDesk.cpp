@@ -397,6 +397,14 @@ void IdentityDesk::Prepare(const Encoding::AskPrepare& _asked, OnAnswer&& _onAns
       _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::AlgorithmsLockOut)));
       return;
     }
+    // A second replacement of a key takes the first one's place when its hash is lower, and what the first one's key
+    // signed goes with it (ADR-151). So this device writes none for a key that is no root key as it judges. Whoever
+    // signs without this desk is not held by that, and the rules decide between the two.
+    if (!std::ranges::contains(identity.log.Judged().rootKeys, replaced->removedKey))
+    {
+      _onAnswer(Refused(Outcome::Rejected, DetailOf(ServiceDetail::KeyIsNoRootKey)));
+      return;
+    }
     PrepareWith(_asked.rootKey, Encoding::KeyEventBody{*replaced}, _onAnswer);
   }
   else if (const auto* stated = std::get_if<Encoding::SetAlgorithms>(&_asked.wish))

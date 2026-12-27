@@ -79,9 +79,11 @@ above are a circle for every holder, and one root key contests the identity with
 
 - **A replacement that knows of another can take its place**, when its hash is lower. Before, it was void. That
   protection was thin: a signer who leaves the name out got the same effect before this change. But a person who
-  replaces a key that is already replaced can now undo the first replacement and what its key signed. The broker
-  prepares such an event without asking (`IdentityDesk::PrepareWith`). It should refuse to prepare a replacement of
-  a key that is no root key as this device judges; that is not built here.
+  replaces a key that is already replaced can now undo the first replacement and what its key signed. So the broker
+  prepares no replacement of a key that is no root key as this device judges, and answers with detail 226
+  `KeyIsNoRootKey` *(owner, 2026-12-27)*. That keeps a person from undoing their own replacement on a device that
+  has heard of it. It does not hold a device that has not heard of the first, nor whoever signs without the desk:
+  between those the rules decide, by the lower hash.
 - **Losing replacements stay in the log**, and count toward the 512 of their layer. One root key can fill the layer
   by itself with 512 plain replacements of the other key, after which no replacement is taken until a switch empties
   it. **At that ceiling the order of arrival decides again**: which 512 a device holds is first come, first held, so
@@ -104,7 +106,8 @@ above are a circle for every holder, and one root key contests the identity with
 - **Point 1 alone.** The smallest change. One root key can then contest the identity alone with three events, and a
   person's slip (two replacements while apart, and a third of the same key) costs the fallback key.
 - **Only the broker refuses to prepare the third replacement.** No rule changes. It stops the slip and nothing else:
-  whoever signs with a root key does not go through the desk's preparing.
+  whoever signs with a root key does not go through the desk's preparing. The refusal was built later beside the
+  rule change, for the cost named above.
 - **Leave the rules and write the limit down.** R25 and `KeyEventLog.h` would then say what the code does not do.
 
 ## What the harness checks now
