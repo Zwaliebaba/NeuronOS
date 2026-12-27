@@ -5,9 +5,9 @@ build plan, 2026-12-26. The owner decided the two numbers it starts from: old ve
 version that was itself current for 90 days or longer stays (D12). **Nothing is dropped yet**: the rule that lets a
 store give a version up, `HistoryRule::isDroppingOn`, is off, and no build turns it on. The owner answered two
 questions on 2026-12-27, both under *What this leaves open*: a household of two devices may drop, and a device asks
-the deciding device before it drops. Both are built. The rule stays off until a store that drops was tested beside
-the real broker and a device that comes back from a backup is built. The design was reviewed for security before anything was built, and the code that
-drops before it merged.
+the deciding device before it drops. Both are built, and tested beside the real broker on simulated machines. The rule
+stays off until a device that comes back from a backup is built. The design was reviewed for security before anything
+was built, and the code that drops before it merged.
 
 ## Context
 
@@ -307,8 +307,14 @@ verdict of a restore will count the versions without content.
 - **Whoever gets a key event taken puts the dropping off.** Every event that stays in the log gives it another name,
   also one that is not authorized, and each restarts every count: one event in 90 days is enough. That takes a device
   that can show this device's broker an event with signatures that hold. No content is lost by it.
-- **Nothing goes before the runtime has stated its tasks**, because the store reads nothing back until then, and
-  nothing in the first days of a store's count.
+- **A version stays on a device that wrote it while a chunk it names was stored again there**, until that device's
+  object store starts again. Large content of one length has the same layout chunk in every version, so each version
+  stores it once more: on a device whose store runs for months such versions stay for as long. No content is lost by
+  it. A chunk that the current version names could be left out of that condition, since it stays anyway. That loosens
+  when something may go, so it is not built before it is reviewed.
+- **Nothing goes before the runtime has stated its tasks**, because the store reads nothing back until then. It states
+  none before the household has a workspace, which its first task makes. And nothing goes in the first days of a
+  store's count.
 - **A word can be lost.** Words wait in memory for their version's change, 256 for a device. A store that ends before
   the change is stored hears the word again with the change, but one that already took the change from elsewhere does
   not. A peer that speaks sync version 2 says nothing, and is not synced with at all.
@@ -389,8 +395,11 @@ On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer. MSVC runs
   stores that are written anew whenever they grew by a tenth, with a machine going down in every quarter of a day for
   six days, end whole, with the value there and old versions gone; a device that does not reach the deciding device
   for longer than the period keeps every version, and lets the short ones go once it has its answer. `CommitJudgeTests`
-  hold what the judge asks of the two new notes. **Not tested:** a real day, a real broker beside a
-  store that drops, a suspended device's word, and more than 256 words waiting.
+  hold what the judge asks of the two new notes. **Not tested:** a real day, a
+  suspended device's word, and more than 256 words waiting.
+- `Tests/SystemTests/OldVersionTests.cpp`: two whole installations with the real brokers, and an app that writes the
+  versions. Both devices let go what was replaced and nothing else, the app reads and writes the value afterwards, and
+  both start again. A device apart from the deciding one keeps everything, and a version that stood long stays on both.
 - `Tests/BrokerCoreTests/VersionJudgingTests.cpp` also: the log has another name after a suspension, a lift and
   accepted held work, the same after a start and in whatever order its events came, and an event that can be left out
   is not in it.
