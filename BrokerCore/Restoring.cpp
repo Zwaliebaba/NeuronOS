@@ -1422,7 +1422,7 @@ bool Restoring::LeaveOutVoid(Source& _source, std::vector<Crypto::Hash256>& _rec
   std::size_t judgedCount = 0;
   const std::size_t before = _records.size();
   std::erase_if(_records,
-                [this, &log, &_source, &judgedCount](const Crypto::Hash256& _name)
+                [&log, &_source, &judgedCount](const Crypto::Hash256& _name)
                 {
                   // A removal ends the suspensions its device signed, but for those it keeps, and no store holds them
                   // from then on. A backup from before still names them. That is settled by the removal alone: a
