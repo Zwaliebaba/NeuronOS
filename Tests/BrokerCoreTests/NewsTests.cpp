@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -376,6 +377,60 @@ public:
     const bool isFirstHeld = std::ranges::find(edge.events, first) != edge.events.end();
     Assert::IsTrue(isFirstHeld || !isGapTaken, L"an event was taken that rests on one the store lacks");
     Assert::IsTrue(!isUnsignedTaken, L"an event was taken under a signature that does not hold");
+  }
+
+  // After a switch (ADR-078) only the root keys it names sign, so the removal of a locked device rests on the switch and
+  // comes with it. The locked device takes both, as an unlocked one does, or it would never learn that it was removed.
+  TEST_METHOD(ALockedDeviceTakesARemovalThatRestsOnASwitchItHadNotHeardOf)
+  {
+    Household house;
+    Machine machine(house, {EDGE}, true);
+    StoreStandIn& edge = machine.At(0).store;
+    PutUnderLock(edge, SecretOfTheTest());
+    machine.Start();
+    Assert::IsTrue(machine.RunUntil([&machine] { return machine.HasSaid("this machine is locked"); }));
+    const auto unlocked = machine.Ask(
+      0, Encoding::OwnerAsks{*Encoding::WriteOwnerRequest({.desk = Encoding::OwnerDesk::Lock,
+                                                           .body = *Encoding::WriteLockRequest(Encoding::AskUnlock{
+                                                             .kind = Encoding::DeviceLockKind::StandIn, .typed = TypedOfTheTests()})})});
+    Assert::IsTrue(unlocked.outcome == PCode::Outcome::Done);
+    Assert::IsTrue(machine.RunUntil([&edge] { return edge.brokerValues.contains(Encoding::KEPT_STANDING_KEYS); }));
+    machine.CutPower();
+    machine.Start();
+    Assert::IsTrue(machine.RunUntil([&machine] { return machine.HasSaid("It receives from your other devices"); }));
+
+    const TestKey fallback(3); // the household commits to it (Tests/BrokerCoreTests/Household.h)
+    const TestKey newRoot(61);
+    std::vector<Encoding::KeyGroup> rootKeys{newRoot.Group(), TestKey(62).Group()};
+    std::ranges::sort(rootKeys, {}, [](const Encoding::KeyGroup& _group) { return *Encoding::NameOf(_group); });
+    const Bytes record =
+      *Encoding::WriteKeyEvent(house.author->WithLists({.restsOn = {},
+                                                        .hadSeen = {},
+                                                        .body = Encoding::SwitchRootKeys{.fallbackKey = fallback.Group(),
+                                                                                         .rootKeys = std::move(rootKeys),
+                                                                                         .nextFallbackCommitment = TestKey(63).Name()}},
+                                                       house.rootKeys[0].Name()));
+    const SignedRecord change{.record = record,
+                              .signatures =
+                                Household::SignedByBoth(Crypto::HashOf(Crypto::HashKind::KeyEvent, record), fallback, house.rootKeys[0])};
+    house.Show(change);
+    const SignedRecord removal = house.RootSigned(
+      house.author->WithLists(
+        {.restsOn = {},
+         .hadSeen = {},
+         .body = Encoding::RemoveDevice{.device = house.devices[EDGE].name, .cut = house.chains[EDGE].end, .heir = {}, .keeps = {}}},
+        newRoot.Name()),
+      newRoot);
+    const auto rests = Encoding::ReadKeyEvent(removal.record);
+    Assert::IsTrue(rests && std::ranges::contains(Encoding::WhatItRestsOn(*rests), NameOf(change)), L"the removal rests on no switch");
+
+    Held(machine.around.stranger).alsoPeers = {PeerName{.kind = PeerKind::Locked, .name = house.devices[EDGE].name}};
+    const auto told = machine.AskAsStranger(0, *Encoding::WritePeerRequest(Encoding::PeerKeyEvents{{change, removal}}),
+                                            PeerName{.kind = PeerKind::Locked, .name = house.devices[EDGE].name});
+    Assert::IsTrue(told.outcome == Session::RequestOutcome::Answered, L"the locked device took nothing");
+    Assert::IsTrue(std::ranges::contains(edge.events, change), L"the locked device refused the switch");
+    Assert::IsTrue(std::ranges::contains(edge.events, removal), L"the locked device did not learn that it was removed");
+    Assert::IsFalse(edge.isBroken || machine.around.isBroken);
   }
 
   // A device that was taken over leaves the store's question for an event open, tells the broker the event as it is, and

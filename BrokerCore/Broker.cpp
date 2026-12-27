@@ -215,6 +215,14 @@ Broker::LockedService::LockedService(Platform::Port& _port, Neighbor& _store, Ne
     lifts(parts,
           [this](Encoding::SignedRecord&& _event, LiftCarrier::OnDone&& _onDone)
           {
+            // As the open broker does: a switch that a device of yours hands over was made elsewhere, and what comes
+            // after it may rest on it. At this device's own screen a switch stays refused while it is locked.
+            const auto read = Encoding::ReadKeyEvent(_event.record);
+            if (read && std::holds_alternative<Encoding::SwitchRootKeys>(read->body))
+            {
+              desk.TakeCarriedSwitch(std::move(_event), std::move(_onDone));
+              return;
+            }
             auto body = Encoding::WriteIdentityRequest(Encoding::IdentityRequest{Encoding::AskSubmit{std::move(_event)}});
             if (!body)
             {
