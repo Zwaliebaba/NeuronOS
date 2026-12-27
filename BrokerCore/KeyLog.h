@@ -140,6 +140,7 @@ public:
   [[nodiscard]] std::vector<Encoding::SignedRecord> TakeReturnedEvents() noexcept;
   void ReturnReturnedEvents(std::vector<Encoding::SignedRecord>&& _events) noexcept;
   [[nodiscard]] bool HasShelfWork() const noexcept;
+  [[nodiscard]] bool HasReturnedEvents() const noexcept;
   /// How many records the shelf holds.
   [[nodiscard]] std::size_t ShelvedCount() const noexcept;
   /// The addition of a device that the shelf holds, for a broker that starts on a device whose addition was taken away:
@@ -301,6 +302,17 @@ public:
   /// Whether a removal in force ended the suspension of that name, which `_signer` signed: the rules void every one that
   /// the removal does not keep. The suspension itself need not be held, and no longer is once this is so.
   [[nodiscard]] bool IsSuspensionEndedByRemoval(const Crypto::Hash256& _suspension, const Crypto::Hash256& _signer) const noexcept;
+
+  /// Whether the rules would leave an event out of this log as void, were it offered now: an event that is not held,
+  /// judged with what is held and with those of `_offered` that it rests on, all the way down, and that are not held
+  /// either. `_offered` has events by their names, as another device held them; no signature of theirs is checked
+  /// here, and the key that a signature names is taken as the signer. So the answer is worth what the word of whoever
+  /// offers them is worth, and it is asked only of what a backup's own manifest names (ADR-083). False for an event
+  /// that is held, that is not among those offered, or that rests on one that is neither: nothing is known of it
+  /// then. False as well for one that is left out for another reason than being void: no room, or more suspensions
+  /// than one device has in force. Nothing here changes.
+  [[nodiscard]] bool IsVoidWith(const Crypto::Hash256& _name,
+                                const std::map<Crypto::Hash256, Encoding::SignedRecord>& _offered) const noexcept;
 
   /// The signing keys of a device that was ever added, by the name of their group.
   [[nodiscard]] const Encoding::KeyGroup* FindDeviceKeys(const Crypto::Hash256& _group) const noexcept;

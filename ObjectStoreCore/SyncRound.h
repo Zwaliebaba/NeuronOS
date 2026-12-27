@@ -45,6 +45,8 @@ inline constexpr std::size_t REFUSED_RECORDS_MAX = 4096;
 /// Of an event that waits, so many of the events it rests on are asked for by name (ADR-033), and so many in a round.
 inline constexpr std::size_t RESTED_ON_NAMES_MAX = 16;
 inline constexpr std::size_t RESTED_ON_ASKS_MAX = 256;
+/// How often in a round an event that waits is fetched again together with what it rests on.
+inline constexpr std::size_t RESTED_ON_AGAIN_MAX = 2;
 /// How many items of a chain are fetched and committed together.
 inline constexpr std::size_t ROUND_BATCH_ENTRIES_MAX = 64;
 /// How many changes that were held back for versions without content go into one record, by count and by size
@@ -278,8 +280,13 @@ private:
   std::vector<Crypto::Hash256> m_page;
   std::vector<Crypto::Hash256> m_lacking;
   std::size_t m_lackingNext = 0;
-  std::size_t m_restedOnAskedCount = 0; // in this round
-  std::uint64_t m_startOverCount = 0;   // of the cursors, when this list was begun
+  /// One for each name of m_lacking: not 0 where the name is fetched together with those of the same number, an event
+  /// that waited and what it rests on, so that the broker is shown them in one question.
+  std::vector<std::uint32_t> m_lackingGroups;
+  std::uint32_t m_groupCount = 0;
+  std::map<Crypto::Hash256, std::size_t> m_askedAgain; // how often an event that waited was asked for again, in this round
+  std::size_t m_restedOnAskedCount = 0;                // in this round
+  std::uint64_t m_startOverCount = 0;                  // of the cursors, when this list was begun
   std::vector<Crypto::Hash256> m_asked;
   std::vector<std::pair<Crypto::Hash256, Sync::FetchedRecord>> m_fetched;
   std::vector<std::pair<Crypto::Hash256, Sync::FetchedRecord>> m_shown; // to the broker, in the order of its verdicts

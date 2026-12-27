@@ -79,6 +79,15 @@ to leave that alone, and still bring an event back when it counts again.
   stays keeps what it rests on, void or not, so the broker may take now what it found spent before. This starts
   nothing over. What an event rests on is the list it carries, and for a suspension the events that added its
   signer and the device it suspends (`Encoding::WhatItRestsOn`).
+- **The waiting event is then fetched once more, after what it rests on and in one question with it.** A broker keeps
+  an event that the rules have no use for only while it holds one that rests on it, and it remembers nothing of an
+  event that waits: shown alone, the event below is spent again, and the one above waits for ever. So the two are put
+  at the end of what is still to be fetched, the lower first, and with them whatever one of them was already to be
+  fetched with. A question ends before such a group and not inside it, where the group fits one question. An event is
+  fetched again so at most twice in a round, which is enough where it waited for a certificate, since the credentials
+  are read after the key events. Until 2026-12-27 only what the event rests on was fetched, and a suspension of a
+  device that a switch had left out never reached another device, nor a machine that came back from a backup
+  ([ADR-083](ADR-083-the-backup-and-coming-back-from-total-loss.md)).
 - **A chain goes on over a key event.** A suspension is a link of its signer's chain. The store keeps that link with
   the stretch, whether it holds the event or not, so a spent or dropped suspension never holds up the changes behind
   it. The store that answers says of a dropped event that it does not give it.
@@ -148,7 +157,10 @@ back:
   suspension. A suspension in between changes nothing.
 - A chain with a spent or a dropped suspension in it is taken whole, each store knows that the other holds every
   change, and the event comes back to its link when it counts again.
-- An event that waits has what it rests on fetched, though that was found spent.
+- An event that waits has what it rests on fetched, though that was found spent, and is shown to the broker together
+  with it: also two levels down, and also where the end of a question of 64 would fall between the two. The stand-in
+  keeps a spent event only while an event it holds rests on it, as the broker's log does. Before 2026-12-27 it also
+  kept what a waiting event rested on, which the broker never did, and so this passed while the fault was there.
 - Three devices through loss, cuts and power cuts: one suspends, one finds every suspension spent, one drops those it
   holds. They end with the same changes, and after an event that makes the suspensions count, with the same key
   events as well.

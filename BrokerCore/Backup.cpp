@@ -15,9 +15,13 @@
 #include <algorithm>
 #include <expected>
 #include <iterator>
+#include <map>
 #include <memory>
+#include <set>
+#include <tuple>
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace Neuron::BrokerCore
 {
@@ -547,6 +551,74 @@ void Backup::SendLog(const Encoding::NamedNode& _node, std::size_t _from, OnDone
        });
 }
 
+namespace
+{
+
+/// The suspensions stay whatever they take: no node has them, and all that a log has room for fit. Then goes what they rest
+/// on, which a node may have dropped, and then the rest, which a machine that comes back only uses to see that an event is
+/// void: of each the smallest first, as far as there is room. So whoever holds a root key and signs large events stops no
+/// backup, also when the events are additions of devices that are then suspended. An event that is left out is waited for
+/// if a manifest names it and no node gives it.
+void LeaveOutWhatFindsNoRoom(std::vector<std::pair<Crypto::Hash256, const Encoding::SignedRecord*>>& _ordered) noexcept
+{
+  constexpr std::size_t ROOM_BYTES = Encoding::BACKUP_SUSPENSION_BYTES_MAX - std::size_t{256} * 1024; // the rest is for lengths and counts
+  const std::map<Crypto::Hash256, const Encoding::SignedRecord*> held(_ordered.begin(), _ordered.end());
+  const auto sizeOf = [](const Encoding::SignedRecord& _event) { return _event.record.size() + _event.signatures.size(); };
+  std::set<Crypto::Hash256> kept;
+  std::vector<Crypto::Hash256> next; // what the suspensions rest on, all the way down
+  std::size_t bytes = 0;
+  const auto follow = [&next](const Encoding::KeyEvent& _event)
+  {
+    const std::vector<Crypto::Hash256> restsOn = Encoding::WhatItRestsOn(_event);
+    next.insert(next.end(), restsOn.begin(), restsOn.end());
+  };
+  for (const auto& [name, event] : held)
+  {
+    const auto read = Encoding::ReadKeyEvent(event->record);
+    if (read && std::holds_alternative<Encoding::SuspendDevice>(read->body))
+    {
+      kept.insert(name);
+      bytes += sizeOf(*event);
+      follow(*read);
+    }
+  }
+  std::set<Crypto::Hash256> rested;
+  while (!next.empty())
+  {
+    const Crypto::Hash256 name = next.back();
+    next.pop_back();
+    const auto event = held.find(name);
+    if (event == held.end() || !rested.insert(name).second)
+    {
+      continue;
+    }
+    if (const auto read = Encoding::ReadKeyEvent(event->second->record))
+    {
+      follow(*read);
+    }
+  }
+  std::vector<std::tuple<bool, std::size_t, Crypto::Hash256>> others; // what no suspension rests on comes last
+  for (const auto& [name, event] : held)
+  {
+    if (!kept.contains(name))
+    {
+      others.emplace_back(!rested.contains(name), sizeOf(*event), name);
+    }
+  }
+  std::ranges::sort(others);
+  for (const auto& [isUnrested, size, name] : others)
+  {
+    if (bytes + size <= ROOM_BYTES)
+    {
+      bytes += size;
+      kept.insert(name);
+    }
+  }
+  std::erase_if(_ordered, [&kept](const auto& _one) { return !kept.contains(_one.first); });
+}
+
+} // namespace
+
 bool Backup::ListSuspensions() noexcept
 {
   if (!m_run)
@@ -554,8 +626,19 @@ bool Backup::ListSuspensions() noexcept
     return false;
   }
   Run& run = *m_run;
-  // A node leaves suspensions out of its log, and a chain holds their names alone. So they go as records of the
-  // backup, or a machine that comes back could not know who was suspended (ADR-083).
+  // The key events the store holds go as records of the backup, in the order of their names, so that the same events
+  // make the same records; all of them, unless they find no room. A node leaves suspensions out of its log, and a chain holds their names alone: without them
+  // a machine that comes back could not know who was suspended. And a node's log drops what a later event makes void,
+  // with what only a suspension had kept in it: a machine that comes back can say that an event is void only if it is
+  // shown the event (ADR-083).
+  std::vector<std::pair<Crypto::Hash256, const Encoding::SignedRecord*>> ordered;
+  ordered.reserve(run.events.size());
+  for (const Encoding::SignedRecord& event : run.events)
+  {
+    ordered.emplace_back(Crypto::HashOf(Crypto::HashKind::KeyEvent, event.record), &event);
+  }
+  std::ranges::sort(ordered, {}, [](const auto& _one) { return _one.first; });
+  LeaveOutWhatFindsNoRoom(ordered);
   Encoding::BackedSuspensions suspensions;
   std::size_t listBytes = 0;
   std::size_t wholeBytes = 0;
@@ -573,13 +656,9 @@ bool Backup::ListSuspensions() noexcept
     listBytes = 0;
     return wholeBytes <= Encoding::BACKUP_SUSPENSION_BYTES_MAX && run.suspensionLists.size() <= Encoding::BACKUP_SUSPENSION_LISTS_MAX;
   };
-  for (const Encoding::SignedRecord& event : run.events)
+  for (const auto& named : ordered)
   {
-    const auto read = Encoding::ReadKeyEvent(event.record);
-    if (!read || !std::holds_alternative<Encoding::SuspendDevice>(read->body))
-    {
-      continue;
-    }
+    const Encoding::SignedRecord& event = *named.second;
     const std::size_t eventBytes = event.record.size() + event.signatures.size();
     const bool isFull = suspensions.events.size() == Encoding::BACKUP_LISTED_SUSPENSIONS_MAX ||
                         listBytes + eventBytes > Encoding::BACKUP_SUSPENSION_LIST_BYTES;
