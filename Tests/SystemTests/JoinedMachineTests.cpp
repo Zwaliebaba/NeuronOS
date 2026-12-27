@@ -542,7 +542,11 @@ public:
     take(Step::PrepareRemove);
     take(Step::Submit);
     write();
-    homes.RequireSaid(At::Newcomer, "caller: record: done, the tally is 4, the post is owed", 200 * SECOND);
+    // The center tells a removed device that it was removed (ADR-144), which is here before the caller records. A
+    // removal ends what the device's apps were granted, so the device itself refuses the write: its capability is
+    // revoked (detail 13).
+    homes.RequireSaid(At::Newcomer, "This device was removed from your devices.", 200 * SECOND);
+    homes.RequireSaid(At::Newcomer, "caller: record: needs checking (detail 13)", 200 * SECOND);
     homes.Wait(60 * SECOND);
     for (const At at : {At::Center, At::Newcomer})
     {
