@@ -199,6 +199,181 @@ struct BandWords
   return place;
 }
 
+// ── The page of a sitting with the fallback key ──
+
+constexpr Color PAGE_TEXT{0xFF1B2433};
+constexpr Color PAGE_QUIET{0xFF5A6578};
+constexpr Color PAGE_WRONG{0xFFB3261E};
+constexpr std::int32_t PAGE_MARGIN_STEPS = 40 * STEPS_PER_UNIT;
+constexpr std::int32_t PAGE_ROW_STEPS = 30 * STEPS_PER_UNIT;
+
+[[nodiscard]] std::string_view TitleOf(SittingStage _stage) noexcept
+{
+  switch (_stage)
+  {
+  case SittingStage::TypingKey:
+    return "Type your fallback key";
+  case SittingStage::Holding:
+    return "Your fallback key is held in this window";
+  case SittingStage::WritingNext:
+    return "Write down your next fallback key";
+  case SittingStage::TypingNext:
+    return "Type the new key back from your paper";
+  case SittingStage::None:
+    break;
+  }
+  return "";
+}
+
+[[nodiscard]] std::string_view WordsOf(SittingStage _stage) noexcept
+{
+  switch (_stage)
+  {
+  case SittingStage::TypingKey:
+    return "It is the paper with eight numbered lines. Type it line by line. What you type stays in this window: no app and no "
+           "other part of NeuronCore sees it. A recovery number is another paper, and is not asked for here.";
+  case SittingStage::Holding:
+    return "It signs one switch and is then forgotten. Nothing is typed here now.";
+  case SittingStage::WritingNext:
+    return "Write these eight lines on paper, under the heading “Fallback key. Secret. Only for a stolen root key.” No device "
+           "keeps them. Keep the paper you typed from until you are told that the switch counts. If the switch is not made, destroy "
+           "this new one.";
+  case SittingStage::TypingNext:
+    return "Line by line, so that a slip of the pen is found now and not on the day you need the key.";
+  case SittingStage::None:
+    break;
+  }
+  return "";
+}
+
+[[nodiscard]] std::string_view KeysOf(SittingStage _stage) noexcept
+{
+  switch (_stage)
+  {
+  case SittingStage::TypingKey:
+    return "Backspace takes a sign back.  Esc gives up.";
+  case SittingStage::WritingNext:
+    return "Enter: I wrote it down.  Esc gives up.";
+  case SittingStage::TypingNext:
+    return "Backspace takes a sign back.  Esc shows the key again.";
+  case SittingStage::Holding:
+  case SittingStage::None:
+    break;
+  }
+  return "";
+}
+
+[[nodiscard]] std::string SaidOf(const ShownSitting& _sitting) noexcept
+{
+  if (_sitting.isWorking)
+  {
+    return "Working. This takes a moment.";
+  }
+  switch (_sitting.said)
+  {
+  case SittingSaid::Slip:
+    return "This line has a wrong sign. Compare it with your paper.";
+  case SittingSaid::OtherLine:
+    return "This is line " + std::to_string(_sitting.otherLine + 1) + " of your paper. Line " + std::to_string(_sitting.linesTaken + 1) +
+           " is asked for.";
+  case SittingSaid::RecoveryNumber:
+    return "This is a recovery number, not a line of the fallback key.";
+  case SittingSaid::NotThisKey:
+    return "These eight lines are not the fallback key of this identity. Start again from line 1.";
+  case SittingSaid::NotAsShown:
+    return "This is not the line that was shown. Press Esc to see the key again, and correct your paper.";
+  case SittingSaid::Nothing:
+    break;
+  }
+  return {};
+}
+
+[[nodiscard]] std::optional<Drawing::Scene> DrawSitting(const ShownSitting& _sitting, const Drawing::FontSet& _fonts,
+                                                        const WindowSize& _window) noexcept
+{
+  const std::int32_t width = StepsFor(_window.widthPixels, _window.dotsPerInch);
+  const std::int32_t height = StepsFor(_window.heightPixels, _window.dotsPerInch);
+  constexpr std::int32_t BAND_STEPS = BAND_UNITS * STEPS_PER_UNIT;
+  constexpr std::int32_t EDGE_STEPS = EDGE_UNITS * STEPS_PER_UNIT;
+  const std::int32_t textWidth = std::max(STEPS_PER_UNIT, width - 2 * PAGE_MARGIN_STEPS);
+  const std::string band = "NeuronCore asks you for your fallback key.  This bar and the edge around the window are never an app’s.";
+  std::vector<Drawing::Command> commands;
+  commands.emplace_back(Drawing::BeginItem{.id = 1,
+                                           .role = Drawing::Role::Alert,
+                                           .states = 0,
+                                           .box = {.x = 0, .y = 0, .width = width, .height = height},
+                                           .scroll = {},
+                                           .description = {.name = band, .value = {}, .help = {}, .language = "en", .range = {}}});
+  commands.emplace_back(Drawing::FillRectangle{.box = {.x = 0, .y = 0, .width = width, .height = height}, .color = GROUND});
+  commands.emplace_back(Drawing::FillRectangle{.box = {.x = 0, .y = 0, .width = width, .height = BAND_STEPS}, .color = QUESTION});
+  commands.emplace_back(Drawing::FillRectangle{.box = {.x = 0, .y = 0, .width = EDGE_STEPS, .height = height}, .color = QUESTION});
+  commands.emplace_back(
+    Drawing::FillRectangle{.box = {.x = width - EDGE_STEPS, .y = 0, .width = EDGE_STEPS, .height = height}, .color = QUESTION});
+  commands.emplace_back(
+    Drawing::FillRectangle{.box = {.x = 0, .y = height - EDGE_STEPS, .width = width, .height = EDGE_STEPS}, .color = QUESTION});
+  const auto write = [&commands](std::int32_t _x, std::int32_t _y, std::int32_t _width, std::uint32_t _lines, Drawing::TextRun&& _run)
+  {
+    std::vector<Drawing::TextRun> runs;
+    runs.push_back(std::move(_run));
+    commands.emplace_back(Drawing::TextBlock{.origin = {.x = _x, .y = _y},
+                                             .widthSteps = _width,
+                                             .alignment = Drawing::TextAlignment::Start,
+                                             .wrap = _lines == 1 ? Drawing::TextWrap::None : Drawing::TextWrap::Words,
+                                             .overflow = Drawing::TextOverflow::Ellipsis,
+                                             .lineCountMax = _lines,
+                                             .lineHeightSteps = 0,
+                                             .selection = {},
+                                             .runs = std::move(runs)});
+  };
+  const auto styled = [](std::string_view _text, Color _color, std::uint32_t _units, std::uint32_t _weight = 400,
+                         Drawing::FontFamily _family = Drawing::FontFamily::Standard)
+  {
+    return Drawing::TextRun{.style = {.family = _family, .weight = _weight, .sizeSteps = _units * STEPS_PER_UNIT, .color = _color},
+                            .text = std::string(_text)};
+  };
+  write(BAND_MARGIN_STEPS, 8 * STEPS_PER_UNIT, std::max(STEPS_PER_UNIT, width - 2 * BAND_MARGIN_STEPS), 1,
+        Drawing::TextRun{.style = {.weight = 700, .sizeSteps = BAND_TEXT_STEPS, .color = QUESTION_TEXT}, .text = band});
+  std::int32_t y = BAND_STEPS + 28 * STEPS_PER_UNIT;
+  write(PAGE_MARGIN_STEPS, y, textWidth, 1, styled(TitleOf(_sitting.stage), PAGE_TEXT, 22, 700));
+  y += 38 * STEPS_PER_UNIT;
+  write(PAGE_MARGIN_STEPS, y, textWidth, 4, styled(WordsOf(_sitting.stage), PAGE_TEXT, 14));
+  y += 84 * STEPS_PER_UNIT;
+  if (_sitting.stage != SittingStage::Holding)
+  {
+    for (std::size_t line = 0; line != Encoding::FALLBACK_LINE_COUNT; ++line)
+    {
+      const bool isTaken = line < _sitting.linesTaken && _sitting.lineBytes[line] == 0;
+      std::string row = std::to_string(line + 1) + "   ";
+      row += isTaken ? std::string_view("taken") : std::string_view(_sitting.lines[line].data(), _sitting.lineBytes[line]);
+      if (line == _sitting.linesTaken && _sitting.stage != SittingStage::WritingNext && !_sitting.isWorking)
+      {
+        row += '_';
+      }
+      write(PAGE_MARGIN_STEPS, y, textWidth, 1, styled(row, isTaken ? PAGE_QUIET : PAGE_TEXT, 18, 400, Drawing::FontFamily::Monospaced));
+      y += PAGE_ROW_STEPS;
+    }
+  }
+  y += 10 * STEPS_PER_UNIT;
+  if (std::string said = SaidOf(_sitting); !said.empty())
+  {
+    write(PAGE_MARGIN_STEPS, y, textWidth, 2, styled(said, _sitting.isWorking ? PAGE_TEXT : PAGE_WRONG, 14, 700));
+  }
+  y += 48 * STEPS_PER_UNIT;
+  if (const std::string_view keys = KeysOf(_sitting.stage); !keys.empty() && !_sitting.isWorking)
+  {
+    write(PAGE_MARGIN_STEPS, y, textWidth, 1, styled(keys, PAGE_QUIET, 13));
+  }
+  commands.emplace_back(Drawing::EndItem{});
+  auto list = Drawing::DrawList::Make(std::move(commands));
+  if (!list)
+  {
+    return std::nullopt;
+  }
+  auto scene = Drawing::Scene::Make(*std::move(list), _fonts,
+                                    {.dotsPerInch = _window.dotsPerInch, .origin = {.x = 0, .y = 0}, .clip = WholeOf(_window)});
+  return scene ? std::optional(*std::move(scene)) : std::nullopt;
+}
+
 } // namespace
 
 std::uint32_t DrawableDotsPerInch(std::uint32_t _reported) noexcept
@@ -222,8 +397,20 @@ std::optional<ShownPicture> ShownPicture::MakeWaiting(const Drawing::FontSet& _f
   return shown.m_own ? std::optional(std::move(shown)) : std::nullopt;
 }
 
+std::optional<ShownPicture> ShownPicture::MakeSitting(const ShownSitting& _sitting, std::uint64_t _number, const Drawing::FontSet& _fonts,
+                                                      const WindowSize& _window) noexcept
+{
+  ShownPicture shown;
+  shown.m_window = _window;
+  shown.m_number = _number;
+  shown.m_isSitting = true;
+  shown.m_isSittingAtWork = _sitting.isWorking;
+  shown.m_own = DrawSitting(_sitting, _fonts, _window);
+  return shown.m_own ? std::optional(std::move(shown)) : std::nullopt;
+}
+
 std::optional<ShownPicture> ShownPicture::Make(const Encoding::ShowPicture& _picture, const Drawing::FontSet& _fonts,
-                                               const WindowSize& _window) noexcept
+                                               const WindowSize& _window, bool _isAppKeptAway) noexcept
 {
   ShownPicture shown;
   shown.m_window = _window;
@@ -239,7 +426,7 @@ std::optional<ShownPicture> ShownPicture::Make(const Encoding::ShowPicture& _pic
     return std::nullopt;
   }
   BandWords words{.runs = {Run("Neuron OS", BAND_TEXT, 700), Run("  Your workspace", BAND_QUIET)}};
-  if (_picture.app)
+  if (_picture.app && !_isAppKeptAway)
   {
     const auto items = shown.m_workspace->Items();
     const auto frame = std::ranges::find(items, _picture.app->frameItem,
@@ -293,6 +480,16 @@ bool ShownPicture::IsQuestionWhole() const noexcept
   return m_isQuestionWhole;
 }
 
+bool ShownPicture::IsSitting() const noexcept
+{
+  return m_isSitting;
+}
+
+bool ShownPicture::IsSittingAtWork() const noexcept
+{
+  return m_isSittingAtWork;
+}
+
 std::vector<DescribedItem> ShownPicture::Describe() const noexcept
 {
   std::vector<DescribedItem> described;
@@ -330,6 +527,10 @@ std::vector<DescribedItem> ShownPicture::Describe() const noexcept
   add(m_workspace, Encoding::ScreenLayer::Workspace);
   add(m_app, Encoding::ScreenLayer::App);
   add(m_request, Encoding::ScreenLayer::Request);
+  if (m_isSitting)
+  {
+    add(m_own, Encoding::ScreenLayer::None);
+  }
   return described;
 }
 
@@ -366,7 +567,7 @@ void ShownPicture::Paint(Drawing::Surface& _surface) const noexcept
 Encoding::ScreenPlace ShownPicture::PlaceAt(Drawing::PixelPoint _point) const noexcept
 {
   using Encoding::ScreenLayer;
-  if (!BelowTheBand(m_window).Contains(_point))
+  if (m_isSitting || !BelowTheBand(m_window).Contains(_point))
   {
     return {};
   }

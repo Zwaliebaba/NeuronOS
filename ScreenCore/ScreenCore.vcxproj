@@ -156,12 +156,14 @@
     <ClCompile Include="IBMPlexSansRegular.cpp" />
     <ClCompile Include="ScreenProgram.cpp" />
     <ClCompile Include="ShownPicture.cpp" />
+    <ClCompile Include="KeySitting.cpp" />
     <ClCompile Include="ShippedFonts.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
     <ClInclude Include="ScreenProgram.h" />
     <ClInclude Include="ShownPicture.h" />
+    <ClInclude Include="KeySitting.h" />
     <ClInclude Include="ShippedFonts.h" />
   </ItemGroup>
   <ItemGroup>

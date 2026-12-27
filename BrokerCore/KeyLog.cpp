@@ -1405,6 +1405,42 @@ std::vector<KeyLog::KeptEvent> KeyLog::KeptEvents(std::span<const Crypto::Hash25
   return kept;
 }
 
+std::vector<Crypto::Hash256> KeyLog::FallbackCommitments(std::size_t _countMax) const noexcept
+{
+  std::set<Crypto::Hash256> found;
+  for (const auto& [name, held] : m_events)
+  {
+    const Rules::KeyEvent& rules = held.rules;
+    if ((rules.kind == Rules::KeyEventKind::Inception || rules.kind == Rules::KeyEventKind::Switch) &&
+        rules.fallbackCommitment != Crypto::Hash256{})
+    {
+      found.insert(rules.fallbackCommitment);
+    }
+  }
+  std::vector<Crypto::Hash256> commitments;
+  if (_countMax == 0)
+  {
+    return commitments;
+  }
+  if (found.contains(m_judged.fallbackCommitment))
+  {
+    commitments.push_back(m_judged.fallbackCommitment);
+  }
+  for (const Crypto::Hash256& commitment : found)
+  {
+    if (commitments.size() == _countMax)
+    {
+      break;
+    }
+    if (commitment != m_judged.fallbackCommitment)
+    {
+      commitments.push_back(commitment);
+    }
+  }
+  std::ranges::sort(commitments);
+  return commitments;
+}
+
 std::vector<KeyLog::ShownRootKey> KeyLog::ShownRootKeys() const noexcept
 {
   std::vector<HeldEvent> shelved;

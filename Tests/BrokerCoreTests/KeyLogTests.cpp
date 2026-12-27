@@ -426,6 +426,163 @@ public:
     Assert::IsTrue(log->Judged().isContested);
   }
 
+  TEST_METHOD(ThreeReplacementsOfOneRootKeyLeaveEveryLogWithTheSameRootKeys)
+  {
+    // One root key signs three replacements of the other. The first two know nothing of each other, and the second has
+    // the lower hash. The third names the first and has the lowest hash. As the rules were, each was void beside one of
+    // the others, all the way round, and a log that took them one by one dropped one each time and ended with whichever
+    // came last: four devices, four pairs of root keys. Now the lowest hash stands whatever a replacement names, and no
+    // replacement is forgotten because of another (ADR-151).
+    const Household house;
+    const auto replacement = [&](std::uint8_t _number, std::optional<Hash256> _names)
+    {
+      Bytes key(32, 0x66);
+      key[0] = _number;
+      Encoding::KeyEvent event = house.author->WithLists(
+        {.restsOn = {},
+         .hadSeen = {},
+         .body =
+           Encoding::ReplaceRootKey{.removedKey = house.rootKeys[1].Name(),
+                                    .addedKey = {.keys = {{.algorithm = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519),
+                                                           .bytes = std::move(key)}}}}},
+        house.rootKeys[0].Name());
+      if (_names)
+      {
+        event.hadSeen.push_back(*_names);
+        std::ranges::sort(event.hadSeen);
+      }
+      return house.RootSigned(event, house.rootKeys[0]);
+    };
+    const auto nameOf = [](const Encoding::SignedRecord& _event) { return Crypto::HashOf(Crypto::HashKind::KeyEvent, _event.record); };
+    // The hashes are real, so the three are looked for: a first, a second below it, and a third below both that names
+    // the first. Whoever holds the key does the same in a few tries.
+    const Encoding::SignedRecord first = replacement(0, {});
+    std::optional<Encoding::SignedRecord> secondMade;
+    std::optional<Encoding::SignedRecord> thirdMade;
+    for (std::uint8_t number = 1; number != 0 && !thirdMade; ++number)
+    {
+      Encoding::SignedRecord made = replacement(number, secondMade ? std::optional{nameOf(first)} : std::nullopt);
+      if (!secondMade && nameOf(made) < nameOf(first))
+      {
+        secondMade = std::move(made);
+      }
+      else if (secondMade && nameOf(made) < nameOf(*secondMade))
+      {
+        thirdMade = std::move(made);
+      }
+    }
+    if (!secondMade.has_value() || !thirdMade.has_value())
+    {
+      Assert::Fail(L"no three replacements with falling hashes");
+      return;
+    }
+    const Encoding::SignedRecord& second = *secondMade;
+    const Encoding::SignedRecord& third = *thirdMade;
+
+    const auto keyOf = [](const KeyLog& _log)
+    {
+      return _log.Judged().rootKeys[0] < _log.Judged().rootKeys[1] ? _log.Judged().rootKeys
+                                                                   : std::array{_log.Judged().rootKeys[1], _log.Judged().rootKeys[0]};
+    };
+    const auto heldOf = [&](const KeyLog& _log)
+    {
+      std::vector<bool> held;
+      for (const Encoding::SignedRecord* event : {&first, &second, &third})
+      {
+        held.push_back(Rules::FindEvent(_log.Judged(), nameOf(*event)) != Rules::NO_EVENT);
+      }
+      return held;
+    };
+
+    // Three devices of yours hear of the three in three orders, one event in each call.
+    const auto laptop = LogOf(house);
+    for (const Encoding::SignedRecord* event : {&first, &second, &third})
+    {
+      static_cast<void>(laptop->TakeEvents({event, 1}));
+    }
+    const auto phone = LogOf(house);
+    for (const Encoding::SignedRecord* event : {&second, &third, &first})
+    {
+      static_cast<void>(phone->TakeEvents({event, 1}));
+    }
+    const auto node = LogOf(house);
+    for (const Encoding::SignedRecord* event : {&third, &first, &second})
+    {
+      static_cast<void>(node->TakeEvents({event, 1}));
+    }
+    // And a fourth hears of all three in one call.
+    const auto tablet = LogOf(house);
+    const std::vector all{first, second, third};
+    static_cast<void>(tablet->TakeEvents(all));
+
+    const Hash256 thirdKey =
+      *Encoding::NameOf(std::get<Encoding::ReplaceRootKey>(Held(Encoding::ReadKeyEvent(third.record)).body).addedKey);
+    for (const KeyLog* log : {laptop.get(), phone.get(), node.get(), tablet.get()})
+    {
+      Assert::IsTrue(heldOf(*log) == std::vector{true, true, true});
+      Assert::IsFalse(log->Judged().isContested);
+      Assert::IsTrue(keyOf(*log) == keyOf(*laptop));
+      Assert::IsTrue(std::ranges::contains(log->Judged().rootKeys, thirdKey));
+      Assert::IsFalse(log->HasSpentEvents());
+    }
+
+    // Offering them again changes nothing.
+    const std::uint64_t revision = laptop->Revision();
+    for (const Encoding::SignedRecord* event : {&first, &second, &third})
+    {
+      AreEqual(RecordVerdict::Taken, laptop->TakeEvents({event, 1}).front());
+    }
+    Assert::AreEqual(revision, laptop->Revision());
+    Assert::IsTrue(heldOf(*laptop) == std::vector{true, true, true});
+  }
+
+  TEST_METHOD(AnEventThatRestsOnARefusedEventIsNotTakenHoweverItArrives)
+  {
+    // A root key signs an event that nobody had the authority to sign: it replaces itself. Alone it is refused, for
+    // good. The same key then adds a device and writes that the addition rests on that event, which is made up: no
+    // device writes such a list. As the rules were, a log that was given the two in one call held both and took the
+    // device for yours, and a log that was given them apart never did. Now what rests on a refused event is refused
+    // (ADR-151).
+    const Household house;
+    Bytes key(32, 0x55);
+    const Encoding::SignedRecord baseless = house.RootEvent(Encoding::ReplaceRootKey{
+      .removedKey = house.rootKeys[0].Name(),
+      .addedKey = {.keys = {{.algorithm = static_cast<std::uint32_t>(Crypto::SignatureAlgorithm::Ed25519), .bytes = std::move(key)}}}});
+    const Hash256 baselessName = Crypto::HashOf(Crypto::HashKind::KeyEvent, baseless.record);
+    Encoding::KeyEvent adding = house.author->WithLists(
+      {.restsOn = {},
+       .hadSeen = {},
+       .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Home,
+                                   .nodePlace = {},
+                                   .isInteractive = true,
+                                   .signingKeys = TestKey(40).Group(),
+                                   .unwrappingKeys = house.author->FindDevice(house.devices[LAPTOP].name)->unwrappingKeys}},
+      house.rootKeys[0].Name());
+    adding.restsOn.push_back(baselessName);
+    std::ranges::sort(adding.restsOn);
+    const Encoding::SignedRecord addition = house.RootSigned(adding, house.rootKeys[0]);
+    const Hash256 device = Crypto::HashOf(Crypto::HashKind::KeyEvent, addition.record);
+
+    // In one call, the baseless one first.
+    const auto laptop = LogOf(house);
+    const std::vector together{baseless, addition};
+    Assert::IsTrue(laptop->TakeEvents(together) == std::vector{RecordVerdict::Refused, RecordVerdict::Refused});
+    Assert::IsFalse(laptop->IsAccepted(device));
+    Assert::IsFalse(laptop->HasSpentEvents());
+
+    // One by one, and the other way round in one call: the addition waits for what it rests on, which never comes.
+    const auto phone = LogOf(house);
+    AreEqual(RecordVerdict::Refused, phone->TakeEvents({&baseless, 1}).front());
+    AreEqual(RecordVerdict::NotYet, phone->TakeEvents({&addition, 1}).front());
+    Assert::IsFalse(phone->IsAccepted(device));
+    const auto node = LogOf(house);
+    const std::vector reversed{addition, baseless};
+    Assert::IsTrue(node->TakeEvents(reversed) == std::vector{RecordVerdict::NotYet, RecordVerdict::Refused});
+    Assert::IsFalse(node->IsAccepted(device));
+    Assert::IsTrue(laptop->Judged().events.size() == phone->Judged().events.size() &&
+                   laptop->Judged().events.size() == node->Judged().events.size());
+  }
+
   // ── Credentials ──
 
   TEST_METHOD(ACredentialIsTakenOnceItsSignerIsKnown)

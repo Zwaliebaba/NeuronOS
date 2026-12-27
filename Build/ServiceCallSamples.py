@@ -250,11 +250,16 @@ def runtime_and_screen():
       "ShowWorkspace": request(1, u64(1) + sized(b"\x51") + NO + NO),
       "ShowEverything": request(1, u64(2) + sized(b"\x51") + optional(sized(b"\x52") + u32(6) + sized(b"Notes"))
                                 + optional(sized(b"\x53\x54") + u64(4))),
+      "AskFallbackKey": request(2, listed([name(0x61), name(0x68)])),
+      "AskNextFallbackKey": request(3),
+      "AskFallbackSignature": request(4, name(0x62)),
+      "ForgetFallbackKey": request(5),
     },
     ("RuntimeToScreen", True): {
       "PictureShown": done(1, NO),
       "PictureShownWithoutApp": done(1, YES),
       "PictureRefused": refused(REJECTED, PICTURE_REFUSED),
+      "SittingHeard": done(2),
     },
     ("ScreenToRuntime", False): {
       "SurfaceChanged": took(0, NO, 1, u32(81920) + u32(43520) + YES + NO),
@@ -265,6 +270,11 @@ def runtime_and_screen():
       "PointerMoved": took(1, NO, 6, field),
       "Scrolled": took(1, NO, 7, field + u32(64) + u32(0xFFFFFFC0)),
       "PressesLost": took(1, NO, 8),
+      "FallbackKeyOpened": request(2, u32(3) + sized(bytes([0x63]) * 32)),
+      "NextFallbackKeyMade": request(3, name(0x64)),
+      "FallbackKeySigned": request(4, sized(b"\x65\x66\x67")),
+      "FallbackKeyNotSigned": request(4, sized(b"")),
+      "FallbackKeyGivenUp": request(5),
     },
     ("ScreenToRuntime", True): {"InputTaken": done(1)},
   }

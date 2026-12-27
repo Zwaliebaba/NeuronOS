@@ -64,9 +64,10 @@ not read each other, as with every change to these records before the first rele
 
 ## Limits
 
-- **Nothing takes a real fallback key yet.** The only `FallbackKeys` is the fixture's, in `Tools/FixtureCore`, whose next
-  key nobody has. A runtime without one says that a switch can't be made at this screen. Typing the key in the process
-  that holds the window (ADR-078) needs decisions of the owner: how the key stands on paper, and where it signs.
+- **The fallback key is typed at the screen since
+  [ADR-158](ADR-158-the-fallback-key-on-paper-and-at-the-screen.md).** When this page was built, the only `FallbackKeys`
+  was the fixture's, in `Tools/FixtureCore`, whose next key nobody has. It is still what the test tools hand in, and the
+  question that the person approves then says so.
 - **A switch that is named as not yours gives back the forgery it ended.** After a switch that ended a forgery, the
   forged replacement is kept. A wish that leaves that switch out names a past in which the forger's key stood, and the
   next switch may name it. The log alone refused that. It takes a runtime that lies about the lists, the person's

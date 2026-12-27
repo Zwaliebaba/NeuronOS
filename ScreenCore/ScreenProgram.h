@@ -4,8 +4,12 @@
 // channels, the launcher's and the runtime's. The runtime says what is to be seen, and it draws that; what the person does
 // goes to the runtime with the picture that they had before them.
 //
-// It decides nothing and keeps nothing. It holds no key, reads no object and signs nothing, so that whoever takes it over
-// sees what is shown and can press what a person could, and no more. What takes a security key is out of its reach.
+// It decides nothing and keeps nothing. It holds no key of the device, reads no object and signs nothing of its own
+// accord, so that whoever takes it over sees what is shown and can press what a person could. What takes a security key
+// is out of its reach.
+//
+// One thing it does itself (ADR-158): a sitting with the fallback key. While one is up, what the person types goes to
+// KeySitting and not to the runtime, the page is the screen's own, and the one signature is made here.
 #pragma once
 
 #include "Drawing/FontSet.h"
@@ -17,6 +21,7 @@
 #include "Platform/Event.h"
 #include "Platform/Port.h"
 #include "Platform/Program.h"
+#include "ScreenCore/KeySitting.h"
 #include "ScreenCore/ShownPicture.h"
 
 #include <cstddef>
@@ -71,6 +76,12 @@ private:
   void OnWindow(const Platform::WindowChanged& _window) noexcept;
   void OnPointer(const Platform::PointerChanged& _pointer) noexcept;
   void OnText(char32_t _character) noexcept;
+  /// Whether what the person types and presses is the sitting's, and whether it is nobody's: a sitting is up or its
+  /// page is still before them, and the other is not.
+  [[nodiscard]] bool IsSittingTyped() const noexcept;
+  [[nodiscard]] bool IsBetweenPages() const noexcept;
+  /// Passes on what the sitting has to say, and draws its page anew.
+  void AfterSitting() noexcept;
   /// Makes the picture anew for the window as it is now.
   void Compose() noexcept;
   void Show() noexcept;
@@ -86,6 +97,9 @@ private:
   std::optional<Ipc::ChannelLink> m_launcher;
   std::optional<Ipc::ChannelLink> m_runtime; // gone once the runtime's end is
   std::deque<Encoding::TakeInput> m_waiting;
+  KeySitting m_sitting;
+  std::deque<Encoding::ScreenToRuntime> m_said; // what came of a sitting, which goes before any input
+  bool m_isWorkSeen = false;                    // the page that says the screen is at work is before the person
 
   std::optional<Platform::WindowId> m_window;
   WindowSize m_size;

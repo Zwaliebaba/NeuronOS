@@ -32,6 +32,7 @@
 #include "RuntimeServiceCore/RecoveryKeyDesk.h"
 #include "RuntimeServiceCore/BrokerRootKeys.h"
 #include "RuntimeServiceCore/FallbackKeys.h"
+#include "RuntimeServiceCore/ScreenFallbackKeys.h"
 #include "RuntimeServiceCore/RootKeyDesk.h"
 #include "RuntimeServiceCore/Switching.h"
 #include "RuntimeServiceCore/RootKeys.h"
@@ -282,7 +283,8 @@ private:
   void HostAnew(const Views::ApproveFirstWish& _wish, std::set<std::pair<Crypto::Hash256, Crypto::Hash256>> _done) noexcept;
   void HostHere(const Crypto::Hash256& _task, const Crypto::Hash256& _object, const Crypto::Hash256& _host) noexcept;
   void HostObjects(std::vector<Crypto::Hash256> _objects, const Crypto::Hash256& _host, std::uint64_t _expiresAtNanoseconds) noexcept;
-  void Ask(Views::QuestionText _text, Then _onApproved) noexcept;
+  /// `_isByFallbackKey`: what is approved is also signed by the fallback key, which is said where a stand-in holds it.
+  void Ask(Views::QuestionText _text, Then _onApproved, bool _isByFallbackKey = false) noexcept;
   /// The root key that signs here, or nothing after it was said that there is none. `_last` signs only where there is no
   /// other: it is the one that the signature takes away.
   [[nodiscard]] std::optional<Crypto::Hash256> RootKeyToSignWith(const std::optional<Crypto::Hash256>& _last = {}) noexcept;
@@ -312,6 +314,7 @@ private:
   MachineDesk m_machine;
   ComingBack m_comingBack;
   Switching m_switching;
+  ScreenFallbackKeys m_screenKeys; // the fallback key in the screen's process, where no stand-in is handed in
   FallbackKeys* m_fallbackKeys;
   DeviceAdding m_adding;
   PackageDesk m_packages;

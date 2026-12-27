@@ -92,7 +92,8 @@ void AppendUtf8(std::vector<std::uint8_t>& _outText, char32_t _character) noexce
 
 ScreenProgram::ScreenProgram(Platform::Port& _port) noexcept
   : m_port(_port),
-    m_fonts(MakeShippedFonts())
+    m_fonts(MakeShippedFonts()),
+    m_sitting(_port)
 {
 }
 
@@ -170,7 +171,37 @@ void ScreenProgram::Hear(const Platform::Event& _event) noexcept
     {
       m_onScreen = std::move(m_onItsWay);
       m_onItsWay.reset();
+      m_isWorkSeen = m_onScreen->IsSittingAtWork();
       NoteQuestion();
+    }
+  }
+  else if (IsBetweenPages())
+  {
+    // What is typed or pressed before the page it was meant for is there is nobody's. Above all, a line of the key that
+    // is typed on after the sitting ended does not go to the runtime.
+  }
+  else if (IsSittingTyped())
+  {
+    if (const auto* key = std::get_if<Platform::KeyChanged>(&_event); key != nullptr && key->isDown)
+    {
+      if (key->key == Platform::Key::Backspace)
+      {
+        m_sitting.OnKey(SittingKey::Back);
+      }
+      else if (key->key == Platform::Key::Enter && !key->isRepeated)
+      {
+        m_sitting.OnKey(SittingKey::Enter);
+      }
+      else if (key->key == Platform::Key::Escape && !key->isRepeated)
+      {
+        m_sitting.OnKey(SittingKey::Escape);
+      }
+      AfterSitting();
+    }
+    else if (const auto* text = std::get_if<Platform::TextEntered>(&_event))
+    {
+      m_sitting.OnText(text->character);
+      AfterSitting();
     }
   }
   else if (const auto* key = std::get_if<Platform::KeyChanged>(&_event))
@@ -270,6 +301,44 @@ void ScreenProgram::OnText(char32_t _character) noexcept
   Tell(Encoding::TextTyped{.text = std::move(bytes)});
 }
 
+bool ScreenProgram::IsSittingTyped() const noexcept
+{
+  return m_sitting.IsUp() && m_onScreen && m_onScreen->IsSitting();
+}
+
+bool ScreenProgram::IsBetweenPages() const noexcept
+{
+  return m_sitting.IsUp() != (m_onScreen && m_onScreen->IsSitting());
+}
+
+void ScreenProgram::AfterSitting() noexcept
+{
+  while (auto event = m_sitting.NextEvent())
+  {
+    if (auto* opened = std::get_if<SittingOpened>(&*event))
+    {
+      if (!opened->group.keys.empty())
+      {
+        m_said.emplace_back(Encoding::FallbackKeyOpened{.algorithm = opened->group.keys.front().algorithm,
+                                                        .publicKey = std::move(opened->group.keys.front().bytes)});
+      }
+    }
+    else if (const auto* made = std::get_if<SittingNextMade>(&*event))
+    {
+      m_said.emplace_back(Encoding::NextFallbackKeyMade{.commitment = made->commitment});
+    }
+    else if (auto* signedBy = std::get_if<SittingSigned>(&*event))
+    {
+      m_said.emplace_back(Encoding::FallbackKeySigned{.record = std::move(signedBy->record)});
+    }
+    else
+    {
+      m_said.emplace_back(Encoding::FallbackKeyGivenUp{});
+    }
+  }
+  Compose();
+}
+
 void ScreenProgram::Compose() noexcept
 {
   if (m_size.widthPixels <= 0 || m_size.heightPixels <= 0)
@@ -277,7 +346,15 @@ void ScreenProgram::Compose() noexcept
     m_next.reset();
     return;
   }
-  auto made = m_asked ? ShownPicture::Make(*m_asked, m_fonts, m_size) : ShownPicture::MakeWaiting(m_fonts, m_size);
+  // What strangers made is not read while a key is held here: an app's list waits until nothing is.
+  auto made = m_sitting.IsUp() ? ShownPicture::MakeSitting(m_sitting.Shown(), m_asked ? m_asked->number : 0, m_fonts, m_size)
+                               : (m_asked ? ShownPicture::Make(*m_asked, m_fonts, m_size, m_sitting.HoldsAnything())
+                                          : ShownPicture::MakeWaiting(m_fonts, m_size));
+  if (!made && !m_sitting.IsUp())
+  {
+    // A picture that was taken unread while the sitting's page was up, and breaks a rule.
+    made = ShownPicture::MakeWaiting(m_fonts, m_size);
+  }
   if (made)
   {
     m_next = std::move(made);
@@ -351,9 +428,23 @@ void ScreenProgram::SendInputs() noexcept
   if (!m_runtime)
   {
     m_waiting.clear();
+    m_said.clear();
     return;
   }
   Ipc::ChannelLink& runtime = *m_runtime;
+  while (!m_said.empty())
+  {
+    const auto record = Encoding::WriteScreenToRuntime(m_said.front());
+    if (record)
+    {
+      const auto called = runtime.Calls().Call(*record, INPUT_ANSWER_BYTES, Ipc::NO_DEADLINE);
+      if (!called && called.error() == Ipc::CallFault::Full)
+      {
+        return; // RoomAgain comes
+      }
+    }
+    m_said.pop_front();
+  }
   if (!m_isSurfaceTold && m_size.widthPixels > 0 && m_size.heightPixels > 0)
   {
     Encoding::SurfaceChanged room = RoomIn(m_size);
@@ -380,13 +471,57 @@ void ScreenProgram::SendInputs() noexcept
 bool ScreenProgram::Take(Ipc::ChannelLink& _runtime, const Ipc::CallArrived& _arrived) noexcept
 {
   auto request = Encoding::ReadRuntimeToScreen(_arrived.record);
-  auto* picture = request ? std::get_if<Encoding::ShowPicture>(&*request) : nullptr;
-  if (picture == nullptr || (m_asked && picture->number <= m_asked->number))
+  if (!request)
+  {
+    return false;
+  }
+  auto* picture = std::get_if<Encoding::ShowPicture>(&*request);
+  if (picture == nullptr)
+  {
+    // About the fallback key. It is heard at once, and what comes of it is said when the person has typed.
+    if (const auto* open = std::get_if<Encoding::AskFallbackKey>(&*request))
+    {
+      m_sitting.Open(open->commitments);
+    }
+    else if (std::holds_alternative<Encoding::AskNextFallbackKey>(*request))
+    {
+      m_sitting.MakeNext();
+    }
+    else if (const auto* sign = std::get_if<Encoding::AskFallbackSignature>(&*request))
+    {
+      m_sitting.Sign(sign->name);
+    }
+    else
+    {
+      m_sitting.Forget();
+    }
+    AfterSitting();
+    auto heard = Encoding::WriteRuntimeToScreenAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::SittingHeard{}});
+    if (!heard || !_runtime.Calls().Answer(_arrived.call, std::move(*heard)))
+    {
+      [[maybe_unused]] const auto refused = _runtime.Calls().Refuse(_arrived.call);
+    }
+    return true;
+  }
+  if (m_asked && picture->number <= m_asked->number)
   {
     return false;
   }
   const bool hasSize = m_size.widthPixels > 0 && m_size.heightPixels > 0;
-  auto made = ShownPicture::Make(*picture, m_fonts, hasSize ? m_size : USUAL_WINDOW);
+  if (m_sitting.IsUp())
+  {
+    // The sitting's page stays, and while a person types a key here no list is read, the runtime's neither. The record
+    // is kept and made into a picture when the page goes.
+    m_asked = std::move(*picture);
+    auto taken = Encoding::WriteRuntimeToScreenAnswer({.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::PictureShown{}});
+    if (!taken || !_runtime.Calls().Answer(_arrived.call, std::move(*taken)))
+    {
+      [[maybe_unused]] const auto refused = _runtime.Calls().Refuse(_arrived.call);
+    }
+    return true;
+  }
+  // An app is not told that its list was left out for this: it broke no rule, and it is shown again once nothing is held.
+  auto made = ShownPicture::Make(*picture, m_fonts, hasSize ? m_size : USUAL_WINDOW, m_sitting.HoldsAnything());
   Encoding::RuntimeToScreenAnswer answer{
     .outcome = PCode::Outcome::Rejected, .detail = static_cast<std::uint32_t>(Encoding::ServiceDetail::PictureRefused), .results = {}};
   if (made)
@@ -476,6 +611,18 @@ Platform::NextTurn ScreenProgram::Turn() noexcept
   if (m_runtime && m_runtime->Calls().IsClosed())
   {
     m_runtime.reset();
+  }
+  if (!m_runtime && m_sitting.HoldsAnything())
+  {
+    m_sitting.Forget(); // nobody is left to say it to
+    AfterSitting();
+  }
+  // A key is made or a signature once the person has it before them that the screen is at work, or can't be shown it.
+  if (m_sitting.HasWork() && (m_isWorkSeen || !m_isVisible || !m_window || m_size.widthPixels <= 0 || m_size.heightPixels <= 0))
+  {
+    m_sitting.Work();
+    m_isWorkSeen = false;
+    AfterSitting();
   }
   SendInputs();
   if (m_runtime)
