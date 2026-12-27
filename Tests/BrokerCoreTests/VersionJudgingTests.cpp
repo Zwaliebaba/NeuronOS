@@ -106,7 +106,7 @@ public:
     const Encoding::VersionsJudged judged = seat.Judge(first, third);
     AreEqual(VersionsVerdict::Admitted, judged);
     Assert::IsTrue(judged.value == NameOf(third));
-    Assert::IsFalse(judged.identityTurn.has_value(), L"no switch was ever made");
+    Assert::IsTrue(judged.identityTurn.has_value(), L"the log as it stands has a name");
     AreEqual(VersionsVerdict::Admitted, seat.Judge(second, third));
     AreEqual(VersionsVerdict::Admitted, seat.Judge(third, third));
   }
@@ -283,6 +283,106 @@ public:
     Assert::IsTrue(seat.Offer(own) == RecordVerdict::Taken);
     Assert::IsTrue(seat.Offer(rival) == RecordVerdict::Taken);
     AreEqual(VersionsVerdict::NotYet, seat.Judge(first, second), L"nobody can suspend anything during a contest");
+  }
+
+  // The name of the log as it stands is what a store's counts hold on to (ADR-130): anything after which held work may
+  // count again gives another one, and nothing else does.
+  TEST_METHOD(ASuspensionALiftAndAcceptedHeldWorkEachGiveTheLogAnotherName)
+  {
+    Household house;
+    const Bytes first = WriteLedger(house, CENTER, house.ledger);
+    const Bytes second = WriteLedger(house, CENTER, NameOf(first));
+    // The edge has signed something, so that its chain has a link to cut at and to accept up to.
+    static_cast<void>(WriteLedger(house, EDGE, NameOf(second)));
+    Seat seat(house, {first, second});
+    seat.Hear(EDGE);
+    std::set<Hash256> names;
+    const auto name = [&]
+    {
+      const Encoding::VersionsJudged judged = seat.Judge(first, second);
+      Assert::IsTrue(judged.identityTurn.has_value());
+      return judged.identityTurn.value_or(Hash256{});
+    };
+    names.insert(name());
+    Assert::IsTrue(name() == *names.begin(), L"the same log has two names");
+
+    const Encoding::SignedRecord suspension = house.Suspension(CENTER, EDGE, house.chains[EDGE].end);
+    house.Show(suspension);
+    Assert::AreEqual(static_cast<int>(RecordVerdict::Taken), static_cast<int>(seat.Offer(suspension)));
+    Assert::IsTrue(names.insert(name()).second, L"a suspension left the name as it was");
+
+    const Hash256 lift = house.AddRootEvent(
+      Encoding::LiftSuspension{.device = house.devices[EDGE].name, .accepted = Encoding::AcceptNothing{}, .reaches = {}});
+    Assert::AreEqual(static_cast<int>(RecordVerdict::Taken), static_cast<int>(seat.Offer(house.events.back())));
+    Assert::IsTrue(names.insert(name()).second, L"a lift left the name as it was");
+    static_cast<void>(lift);
+
+    static_cast<void>(
+      house.AddRootEvent(Encoding::AcceptHeldWork{.device = house.devices[EDGE].name, .last = house.chains[EDGE].end, .reaches = {}}));
+    Assert::AreEqual(static_cast<int>(RecordVerdict::Taken), static_cast<int>(seat.Offer(house.events.back())));
+    Assert::IsTrue(names.insert(name()).second, L"held work was accepted and the name is as it was");
+  }
+
+  TEST_METHOD(TheLogHasTheSameNameAfterAStartAndInWhateverOrderItsEventsCame)
+  {
+    Household house;
+    const Bytes first = WriteLedger(house, CENTER, house.ledger);
+    const Bytes second = WriteLedger(house, CENTER, NameOf(first));
+    const Encoding::SignedRecord suspension = house.Suspension(CENTER, EDGE, house.chains[EDGE].end);
+    const Encoding::SignedRecord removal =
+      house.RootEvent(Encoding::RemoveDevice{.device = house.devices[EDGE].name, .cut = {}, .heir = {}, .keeps = {}});
+    const auto nameAfter = [&](const std::vector<Encoding::SignedRecord>& _offered, bool _isFromStart)
+    {
+      Household copy = house;
+      if (_isFromStart)
+      {
+        // What a broker that starts finds in its store.
+        copy.events.insert(copy.events.end(), _offered.begin(), _offered.end());
+      }
+      Seat seat(copy, {first, second});
+      if (!_isFromStart)
+      {
+        for (const Encoding::SignedRecord& event : _offered)
+        {
+          Assert::AreEqual(static_cast<int>(RecordVerdict::Taken), static_cast<int>(seat.Offer(event)));
+        }
+      }
+      return seat.Judge(first, second).identityTurn;
+    };
+    const auto one = nameAfter({suspension, removal}, false);
+    Assert::IsTrue(one.has_value());
+    Assert::IsTrue(one == nameAfter({removal, suspension}, false), L"the order of arrival gave another name");
+    Assert::IsTrue(one == nameAfter({suspension, removal}, true), L"a start gave another name");
+    Assert::IsTrue(one != nameAfter({suspension}, false), L"an event more gave the same name");
+  }
+
+  TEST_METHOD(AnEventThatCanBeLeftOutIsNotInTheLogsName)
+  {
+    const auto event = [](std::uint8_t _fill)
+    {
+      Rules::KeyEvent made;
+      made.id = Filled(_fill);
+      return made;
+    };
+    Rules::JudgedLog with;
+    with.events = {event(1), event(2), event(3)};
+    with.standings = {Rules::EventStanding::Counts, Rules::EventStanding::NotAuthorized, Rules::EventStanding::Counts};
+    with.isSpent = {0, 1, 0};
+    Rules::JudgedLog without;
+    without.events = {event(1), event(3)};
+    without.standings = {Rules::EventStanding::Counts, Rules::EventStanding::Counts};
+    without.isSpent = {0, 0};
+    Assert::IsTrue(BrokerCore::IdentityTurnOf(with) == BrokerCore::IdentityTurnOf(without), L"a spent event moved the name");
+
+    Rules::JudgedLog kept = with;
+    kept.isSpent = {0, 0, 0};
+    Assert::IsTrue(BrokerCore::IdentityTurnOf(kept) != BrokerCore::IdentityTurnOf(without), L"an event that stays is not in the name");
+    Rules::JudgedLog voided = without;
+    voided.standings[1] = Rules::EventStanding::Void;
+    Assert::IsTrue(BrokerCore::IdentityTurnOf(voided) != BrokerCore::IdentityTurnOf(without), L"a standing is not in the name");
+    Rules::JudgedLog contested = without;
+    contested.isContested = true;
+    Assert::IsTrue(BrokerCore::IdentityTurnOf(contested) != BrokerCore::IdentityTurnOf(without), L"a contest is not in the name");
   }
 };
 

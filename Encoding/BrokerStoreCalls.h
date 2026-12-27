@@ -637,8 +637,9 @@ struct VersionsJudged
   /// an object that an heir decides, with any verdict, and else the head, only with *admitted*. Where it is left out,
   /// a store learns that a version it gave up is the value again from the read of its chunk.
   std::optional<Crypto::Hash256> value;
-  /// The last event that ended a contest of the identity or switched its root keys, as the log stands. Another name
-  /// than the store kept starts every count again.
+  /// A name for the judged log of key events as it stands (Crypto::HashKind::IdentityTurn): another one after anything
+  /// the log took that has an effect and after any standing that changed. Another name than the store kept starts
+  /// every count again. It names no event, and nothing is looked up by it.
   std::optional<Crypto::Hash256> identityTurn;
 
   bool operator==(const VersionsJudged&) const = default;
