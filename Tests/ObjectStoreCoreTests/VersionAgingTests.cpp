@@ -36,13 +36,19 @@ using ObjectStoreCore::HeldVersionNotes;
 using ObjectStoreCore::HistoryRule;
 using ObjectStoreCore::VersionAging;
 
+/// The turn of the identity that the broker names with its answers here.
+[[nodiscard]] Hash256 Turn()
+{
+  return Name(0x70);
+}
+
 /// A home device's store that is open, the days it counts and the values another device writes to it.
 struct Bench
 {
   explicit Bench(const HistoryRule& _rule = {.isDroppingOn = true}, const ObjectStoreCore::RewriteRule& _rewrite = {})
     : machine(1),
       port(PortOf(machine)),
-      storage(port, ObjectStoreCore::HELD_BYTES_MAX, _rewrite),
+      storage(port, ObjectStoreCore::HELD_BYTES_MAX, _rewrite, {}, _rule),
       fetching(storage),
       keeping(storage, fetching),
       aging(storage, keeping, _rule)
@@ -105,6 +111,21 @@ struct Bench
     return write;
   }
 
+  /// The next version, of so many chunks that no other version names.
+  [[nodiscard]] MadeChange WriteOf(const MadeChange& _creation, std::vector<Hash256> _follows, std::size_t _chunkCount)
+  {
+    std::vector<Hash256> names;
+    for (std::size_t count = 0; count != _chunkCount; ++count)
+    {
+      const Bytes chunk = ChunkOf(std::format("content {}", ++contentCount));
+      Assert::IsTrue(storage.KeepItem(Encoding::ItemKind::Chunk, chunk).has_value());
+      names.push_back(ChunkName(chunk));
+    }
+    const MadeChange write = writer.WriteValue(_creation.name, std::move(_follows), names);
+    Put(write);
+    return write;
+  }
+
   void Put(const MadeChange& _change)
   {
     std::vector<Bytes> manifests;
@@ -122,7 +143,7 @@ struct Bench
 
   /// The broker's answer to the question that is due, which has to be about this version.
   void Answer(const MadeChange& _version, const MadeChange& _head, Encoding::VersionsVerdict _verdict,
-              std::optional<Hash256> _identityTurn = {})
+              std::optional<Hash256> _identityTurn = Turn())
   {
     const auto question = aging.NextQuestion();
     const Encoding::JudgeVersions asked = question.value_or(Encoding::JudgeVersions{});
@@ -415,7 +436,7 @@ public:
     Assert::IsTrue(question.has_value());
     const Bytes chunk = ChunkOf("anything");
     Assert::IsTrue(bench.storage.KeepItem(Encoding::ItemKind::Chunk, chunk).has_value());
-    const Encoding::VersionsJudged yes{.verdict = VersionsVerdict::Admitted, .view = 1, .value = {}, .identityTurn = {}};
+    const Encoding::VersionsJudged yes{.verdict = VersionsVerdict::Admitted, .view = 1, .value = {}, .identityTurn = Turn()};
     bench.aging.TakeAnswer(&yes, bench.now);
     Assert::IsFalse(bench.CountBegan(versions[1]).has_value());
     // It is asked again at the next look.
@@ -463,7 +484,7 @@ public:
       values.push_back(bench.ValueOf(4));
     }
     bench.GoToDay(2);
-    const Encoding::VersionsJudged yes{.verdict = VersionsVerdict::Admitted, .view = 1, .value = {}, .identityTurn = {}};
+    const Encoding::VersionsJudged yes{.verdict = VersionsVerdict::Admitted, .view = 1, .value = {}, .identityTurn = Turn()};
     std::set<Hash256> asked;
     std::size_t count = 0;
     for (auto question = bench.aging.NextQuestion(); question; question = bench.aging.NextQuestion(), ++count)
@@ -548,7 +569,7 @@ public:
     Assert::IsTrue(bench.aging.NextQuestion().has_value());
     const Bytes chunk = ChunkOf("anything");
     Assert::IsTrue(bench.storage.KeepItem(Encoding::ItemKind::Chunk, chunk).has_value());
-    const Encoding::VersionsJudged yes{.verdict = VersionsVerdict::Admitted, .view = 1, .value = {}, .identityTurn = {}};
+    const Encoding::VersionsJudged yes{.verdict = VersionsVerdict::Admitted, .view = 1, .value = {}, .identityTurn = Turn()};
     bench.aging.TakeAnswer(&yes, bench.now);
     Assert::IsTrue(bench.IsWhole(versions[1]), L"the answer was older than what the store holds");
     bench.ReadBack();
@@ -590,6 +611,67 @@ public:
     Assert::IsTrue(bench.IsGivenUp(versions[1]));
     Assert::IsTrue(bench.Noted(versions[2])->content == ObjectStoreCore::VersionContent::WithoutContent);
     Assert::IsTrue(bench.storage.Index().LacksContent(versions[2].name));
+    // So it is where dropping was on once and is off now: what went is still asked for when it is the value again.
+    VersionAging off(bench.storage, bench.keeping, HistoryRule{});
+    off.NoteValue(bench.object.name, versions[1].name);
+    Assert::IsTrue(bench.Noted(versions[1])->content == ObjectStoreCore::VersionContent::WithoutContent,
+                   L"with dropping off a version that was given up is never asked for again");
+  }
+
+  TEST_METHOD(AYesThatNamesNoTurnOfTheIdentityBeginsNoCount)
+  {
+    Bench bench;
+    const std::vector<MadeChange> versions = bench.ValueOf(3);
+    bench.GoToDay(2);
+    bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted, std::nullopt);
+    Assert::IsFalse(bench.CountBegan(versions[1]).has_value(), L"a count began on a yes that says nothing of the identity");
+    bench.GoToDay(3);
+    bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted);
+    Assert::IsTrue(bench.CountBegan(versions[1]) == 3);
+  }
+
+  TEST_METHOD(ADropIsCutToTheChunksOneRecordHoldsAndTheRestGoesAtTheNextAnswer)
+  {
+    // Two versions are due, and together they name more chunks than a record gives up.
+    const std::size_t chunkCount = Encoding::DROPPED_CHUNKS_MAX / 2 + 100;
+    Bench bench;
+    const MadeChange value = bench.Create();
+    const MadeChange first = bench.Write(value, {value.name});
+    bench.GoToDay(1);
+    const MadeChange second = bench.WriteOf(value, {first.name}, chunkCount);
+    const MadeChange third = bench.WriteOf(value, {second.name}, chunkCount);
+    const MadeChange head = bench.Write(value, {third.name});
+    bench.object = value;
+    bench.GoToDay(2);
+    bench.Answer(second, head, VersionsVerdict::Admitted);
+    bench.ReadBack();
+    bench.GoToDay(100);
+    bench.Answer(second, head, VersionsVerdict::Admitted);
+    Assert::IsTrue(bench.IsGivenUp(second) && !bench.IsWhole(second), L"nothing goes where not all that is due fits one record");
+    Assert::IsTrue(bench.IsWhole(third) && !bench.IsGivenUp(third));
+    bench.GoToDay(101);
+    bench.Answer(third, head, VersionsVerdict::Admitted);
+    Assert::IsTrue(bench.IsGivenUp(third) && !bench.IsWhole(third));
+    Assert::IsTrue(bench.IsWhole(first) && bench.IsWhole(head));
+  }
+
+  TEST_METHOD(AVersionOfMoreChunksThanARecordGivesUpStaysAndIsNotAskedAbout)
+  {
+    Bench bench;
+    const MadeChange value = bench.Create();
+    const MadeChange first = bench.Write(value, {value.name});
+    bench.GoToDay(1);
+    const MadeChange large = bench.WriteOf(value, {first.name}, Encoding::DROPPED_CHUNKS_MAX + 1);
+    const MadeChange head = bench.Write(value, {large.name});
+    bench.object = value;
+    bench.GoToDay(2);
+    Assert::IsFalse(bench.aging.NextQuestion().has_value(), L"the broker is asked about a version that can never go");
+    // A smaller one after it goes as any other.
+    const MadeChange small = bench.Write(value, {head.name});
+    const MadeChange last = bench.Write(value, {small.name});
+    bench.GoToDay(3);
+    bench.Answer(head, last, VersionsVerdict::Admitted);
+    Assert::IsTrue(bench.CountBegan(head) == 3 && bench.CountBegan(small) == 3 && !bench.CountBegan(large).has_value());
   }
 
   TEST_METHOD(NothingIsAskedWhileDroppingIsOffAndNothingNotedForAnObjectThatKeepsEverything)
@@ -800,8 +882,10 @@ public:
     bench.GoToDay(95);
     const MadeChange third = bench.Write(bench.object, {versions[1].name});
     Assert::IsTrue(fetch(third.name) == std::vector{versions[1].name}, L"the version it ended stood long and that is not said");
-    // The first version is the head this store first saw, which it keeps for good and says so.
-    Assert::IsTrue(fetch(versions[1].name) == std::vector{versions[0].name});
+    // The first version is the head this store first saw. It keeps it for good and says nothing of it: nobody counted
+    // its days here, and what is said stays on every device.
+    Assert::IsTrue(bench.HasStoodLong(versions[0]));
+    Assert::IsTrue(fetch(versions[1].name).empty(), L"a version whose days nobody counted is said to have stood long");
     // And a short one is not spoken of, noted or not.
     bench.GoToDay(100);
     const MadeChange fourth = bench.Write(bench.object, {third.name});

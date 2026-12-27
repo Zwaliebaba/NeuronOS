@@ -62,7 +62,7 @@ template <class Answer, class Write> [[nodiscard]] AnswerRecords RecordsOf(const
 ObjectStore::ObjectStore(Platform::Port& _port, std::uint64_t _heldBytesMax, const RewriteRule& _rule, const HistoryRule& _history,
                          const DayCountRule& _days) noexcept
   : m_port(_port),
-    m_storage(_port, _heldBytesMax, _rule, _days),
+    m_storage(_port, _heldBytesMax, _rule, _days, _history),
     m_sync(m_storage, _history),
     m_node(_port)
 {

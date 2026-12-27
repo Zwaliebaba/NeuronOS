@@ -70,12 +70,13 @@ constexpr std::uint64_t NANOSECONDS_IN_A_SECOND = 1'000'000'000;
 class CommitJudge
 {
 public:
-  CommitJudge(const StoreIndex& _index, CommitOrigin _origin, const ManifestsByName& _manifests,
-              const InheritedHeads& _inheritedHeads) noexcept
+  CommitJudge(const StoreIndex& _index, CommitOrigin _origin, const ManifestsByName& _manifests, const InheritedHeads& _inheritedHeads,
+              std::uint64_t _periodDays) noexcept
     : m_index(_index),
       m_manifests(_manifests),
       m_inheritedHeads(_inheritedHeads),
-      m_origin(_origin)
+      m_origin(_origin),
+      m_periodDays(_periodDays)
   {
   }
 
@@ -529,14 +530,17 @@ private:
                                                                                                       : Refuse(StoreFault::NoteOutOfPlace);
     }
     // The head never goes, nor anything beside a second head or below a head that is not whole, nor what was never
-    // counted or is kept for having stood long. Whether enough days have passed is for whoever asks (ADR-130).
+    // counted or is kept for having stood long, nor before its count has run for the period: whoever asks holds the
+    // days too, and what goes can't come back (ADR-130).
     // A version without content may be a head: one that was given up and is the value again, which is asked for anew.
     if (_note.kind == Encoding::VersionNoteKind::GivenUp)
     {
       const HeldVersionNotes* noted = m_index.FindVersionNotes(_note.version);
+      const std::optional<Encoding::DayCountEntry>& kept = m_index.DayCountKept();
+      const bool hasCountRun = noted != nullptr && noted->countBeganDay && kept && kept->dayCount >= *noted->countBeganDay &&
+                               kept->dayCount - *noted->countBeganDay >= m_periodDays;
       const bool mayGo = !m_index.IsCacheStore() && object->heads.size() == 1 && !object->heads.contains(_note.version) &&
-                         IsWholeHere(*object->heads.begin()) && noted != nullptr && noted->countBeganDay && !noted->hasStoodLong &&
-                         noted->stoodLongBy.empty();
+                         IsWholeHere(*object->heads.begin()) && hasCountRun && !noted->hasStoodLong && noted->stoodLongBy.empty();
       if (!mayGo)
       {
         return Refuse(StoreFault::NoteOutOfPlace);
@@ -819,6 +823,7 @@ private:
   const ManifestsByName& m_manifests;
   const InheritedHeads& m_inheritedHeads;
   CommitOrigin m_origin;
+  std::uint64_t m_periodDays;
   JudgedCommit m_judged;
   /// Key events and credentials that no signature in the commit was over yet.
   std::vector<Crypto::Hash256> m_toBeSigned;
@@ -836,9 +841,10 @@ bool IsDrop(const Encoding::StoreCommit& _commit) noexcept
 }
 
 std::expected<JudgedCommit, Refusal> JudgeCommit(const StoreIndex& _index, const Encoding::StoreCommit& _commit, CommitOrigin _origin,
-                                                 const ManifestsByName& _manifests, const InheritedHeads& _inheritedHeads) noexcept
+                                                 const ManifestsByName& _manifests, const InheritedHeads& _inheritedHeads,
+                                                 std::uint64_t _periodDays) noexcept
 {
-  CommitJudge judge(_index, _origin, _manifests, _inheritedHeads);
+  CommitJudge judge(_index, _origin, _manifests, _inheritedHeads, _periodDays);
   for (const Encoding::StoreEntry& entry : _commit.entries)
   {
     Verdict verdict = WithChoice(entry, [&judge](const auto& _entry) { return judge.Judge(_entry); });

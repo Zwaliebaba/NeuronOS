@@ -110,7 +110,7 @@ class ObjectStorage
 public:
   /// The port outlives this.
   explicit ObjectStorage(Platform::Port& _port, std::uint64_t _heldBytesMax = HELD_BYTES_MAX, const RewriteRule& _rule = {},
-                         const DayCountRule& _days = {}) noexcept;
+                         const DayCountRule& _days = {}, const HistoryRule& _history = {}) noexcept;
   ~ObjectStorage();
 
   ObjectStorage(const ObjectStorage&) = delete;
@@ -368,6 +368,7 @@ private:
 
   // The days this store counts (ADR-130), from the first turn after it opened.
   DayCountRule m_daysRule;
+  std::uint64_t m_periodDays; // of HistoryRule: the judge holds it against a version that is given up
   std::optional<DayCount> m_days;
   std::optional<RewriteReport> m_report;
   RewriteReport::Outcome m_givenUpFor = RewriteReport::Outcome::Done;

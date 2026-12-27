@@ -228,10 +228,39 @@ struct Carried
   std::uint64_t periodDays = 0;
 };
 
+/// Which versions stood long here, worked out once for each object that an answer speaks of (ADR-130).
+class StoodLongHere
+{
+public:
+  StoodLongHere(const StoreIndex& _index, std::uint64_t _periodDays) noexcept
+    : m_index(_index),
+      m_periodDays(_periodDays)
+  {
+  }
+
+  [[nodiscard]] bool Has(const Crypto::Hash256& _object, const Crypto::Hash256& _version)
+  {
+    auto found = m_byObject.find(_object);
+    if (found == m_byObject.end())
+    {
+      const HeldObject* object = m_index.FindObject(_object);
+      found =
+        m_byObject.emplace(_object, object == nullptr ? std::set<Crypto::Hash256>{} : m_index.StoodLongHere(*object, m_periodDays)).first;
+    }
+    return found->second.contains(_version);
+  }
+
+private:
+  const StoreIndex& m_index;
+  std::uint64_t m_periodDays;
+  std::map<Crypto::Hash256, std::set<Crypto::Hash256>> m_byObject;
+};
+
 [[nodiscard]] Sync::SyncAnswer Answer(const StoreIndex& _index, const Sync::FetchChanges& _request, Carried& _carried) noexcept
 {
   Sync::ChangesFetched fetched;
   std::set<Crypto::Hash256> stoodLong;
+  StoodLongHere stoodHere(_index, _carried.periodDays);
   Fill fill;
   for (const Crypto::Hash256& name : _request.names)
   {
@@ -254,7 +283,7 @@ struct Carried
     const auto* write = read ? std::get_if<Encoding::WriteObject>(&read->body) : nullptr;
     for (std::size_t place = 0; write != nullptr && place != write->follows.size(); ++place)
     {
-      if (stoodLong.size() < fetched.changes.size() && _index.HasStoodLongHere(write->follows[place], _carried.periodDays))
+      if (stoodLong.size() < fetched.changes.size() && stoodHere.Has(change->object, write->follows[place]))
       {
         stoodLong.insert(write->follows[place]);
       }
@@ -324,6 +353,7 @@ struct Carried
 {
   Sync::ItemsFetched fetched;
   std::set<Crypto::Hash256> stoodLong;
+  StoodLongHere stoodHere(_index, _carried.periodDays);
   std::map<Crypto::Hash256, Crypto::Hash256> givenUp;
   Fill fill;
   for (const Sync::WantedPiece& wanted : _request.wanted)
@@ -362,7 +392,7 @@ struct Carried
                               .bytes = CopyOrEmpty(bytes)});
     fill.Add(pieceBytes);
     _carried.objects.insert(change->object);
-    if (_index.HasStoodLongHere(wanted.change, _carried.periodDays))
+    if (stoodHere.Has(change->object, wanted.change))
     {
       stoodLong.insert(wanted.change);
     }

@@ -5,7 +5,8 @@
 // it stays for good.
 //
 // Only an object whose creation says that each version is the whole value has such notes. A storage node and a cache
-// device note nothing, and nothing is noted while HistoryRule::isDroppingOn is off.
+// device note nothing. While HistoryRule::isDroppingOn is off a home device notes its heads' days and what others say
+// stood long, asks the broker nothing, and gives nothing up.
 //
 // How long a version was current is counted from the day it was noted as the only head to the earliest day on which
 // a later version of the object was. A head beside a second head is not noted: those days count for neither. The
@@ -40,13 +41,15 @@
 #include <deque>
 #include <map>
 #include <optional>
+#include <set>
 #include <vector>
 
 namespace Neuron::ObjectStoreCore
 {
 
 /// How long after one look at the versions the next one is taken, whatever was stored in between: a look goes through
-/// every object. Days are what is counted, so nothing is lost by it. Not measured.
+/// every object and reads each of its writes once. Days are what is counted, so nothing is lost by it. Measured in
+/// ADR-130: 2.4 ms for one object of 10,000 versions and 43 ms for 10,000 objects, on Linux with g++ and -O2.
 inline constexpr std::uint64_t AGING_LOOK_NANOSECONDS = 60'000'000'000;
 
 /// For how many objects the broker is asked after one look. Each answer reads every write of its object, so this bounds
@@ -88,18 +91,18 @@ private:
   /// Notes the heads that have no day yet and the versions that stood long, as far as one record holds. False if
   /// there is more to note or the store had no room.
   [[nodiscard]] bool NoteHeads() noexcept;
-  /// The earliest day on which a later version of the object was noted as its head, if one was.
-  [[nodiscard]] std::optional<std::uint64_t> ReplacedOnDay(const HeldObject& _object, const Crypto::Hash256& _version) const noexcept;
 
   /// Notes the words that wait and whose versions are here. False if there is more to note or the store had no room.
   [[nodiscard]] bool NoteWords() noexcept;
-  /// Rule 7, in this one place: whether a version stays for good. It was the value here for the period by this
-  /// store's own count, or a device's word that it was so there stands or waits, or how long it stood is not
-  /// worked out yet.
-  [[nodiscard]] bool StaysForGood(const HeldObject& _object, const Crypto::Hash256& _version) const noexcept;
-  /// Whether the content of a version of this object may go at all: it is no head, its content is here, and nothing
-  /// keeps it for good.
-  [[nodiscard]] bool MayGrowOld(const HeldObject& _object, const Crypto::Hash256& _version) const noexcept;
+  /// Every version a word waits for, of any device.
+  [[nodiscard]] std::set<Crypto::Hash256> WordsWaiting() const;
+  /// Rule 7, in this one place: for each write of an object, in their order, whether it stays for good. It was the
+  /// value here for the period by this store's own count, or a device's word that it was so there stands or waits, or
+  /// how long it stood is not worked out yet. One pass over the writes.
+  [[nodiscard]] std::vector<bool> StayingForGood(const HeldObject& _object, const std::set<Crypto::Hash256>& _wordsWaiting) const;
+  /// Whether the content of the write at `_place` of this object may go at all: it is no head, its content is here,
+  /// nothing keeps it for good, and one record has room for the chunks it names.
+  [[nodiscard]] bool MayGrowOld(const HeldObject& _object, std::size_t _place, const std::vector<bool>& _staying) const noexcept;
   /// Whether an object is one whose versions may be counted now: one head, which is a version and whole here.
   [[nodiscard]] bool IsSettled(const Crypto::Hash256& _name, const HeldObject& _object) const noexcept;
   /// The oldest version of the object that may go, if it has one.
@@ -109,9 +112,11 @@ private:
   /// Picks the objects to ask the broker about next.
   void PickQuestions() noexcept;
   [[nodiscard]] bool Write(Encoding::VersionNotesEntry _entry) noexcept;
-  /// Whether a version whose count has run may go now, by everything but the broker's word.
-  [[nodiscard]] bool IsDue(const HeldObject& _object, const Crypto::Hash256& _version, std::uint64_t _today) const noexcept;
-  /// Adds the notes that give these versions up and the chunks that go with them. Nothing if nothing may go now.
+  /// Whether the write at `_place` whose count has run may go now, by everything but the broker's word.
+  [[nodiscard]] bool IsDue(const HeldObject& _object, std::size_t _place, const std::vector<bool>& _staying,
+                           std::uint64_t _today) const noexcept;
+  /// Adds the notes that give up as many of these versions, oldest first, as one record has room for, and the chunks
+  /// that go with them. Nothing if nothing may go now.
   void GiveUp(const Crypto::Hash256& _name, const HeldObject& _object, const std::vector<Crypto::Hash256>& _due,
               std::uint64_t _nowNanoseconds, Encoding::VersionNotesEntry& _entry) noexcept;
 

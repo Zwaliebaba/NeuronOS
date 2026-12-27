@@ -759,6 +759,10 @@ void StoreSync::OnBrokerEvent(const Ipc::CallEvent& _event, std::uint64_t _nowNa
   if (std::holds_alternative<Ipc::ConnectionClosed>(_event))
   {
     m_isBrokerGone = true;
+    if (std::exchange(m_agingCall, std::nullopt))
+    {
+      m_aging.TakeAnswer(nullptr, _nowNanoseconds); // the question that was out gets no answer
+    }
     for (auto& [device, peer] : m_peers)
     {
       if (peer.round)

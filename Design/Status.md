@@ -91,7 +91,7 @@ Most of each design document is built by now, on `main` or in the table above. T
 | A device's keys in its TPM. A new recovery key, and recovering a contested identity | [Identity.md](Identity.md) |
 | Making a new identity on your first device: only the fixture tool does | [BuildPlan.md](BuildPlan.md) (P60) |
 | Adding a first device after a forgery that voids every device. The owner left it to P50 on 2026-12-26 | [ADR-078](ADR/ADR-078-the-switch-through-the-owners-door.md) |
-| Dropping old versions: built and switched off until the owner has answered two questions | [ADR-130](ADR/ADR-130-old-versions-go-after-a-time.md) |
+| Dropping old versions: built and switched off until a device asks the deciding device before it drops, which the owner decided and is not built | [ADR-130](ADR/ADR-130-old-versions-go-after-a-time.md) |
 | An app's work on untrusted compute. Secure hardware as evidence. Real outside systems | [Execution.md](Execution.md#deferred) |
 | Saying on the screen why an app that was brought in doesn't start | [ADR-142](ADR/ADR-142-bringing-in-an-app.md) |
 | Finding a machine by itself, relays and passing a NAT. Installing and updating NeuronCore | [BuildPlan.md](BuildPlan.md) (P38) |
