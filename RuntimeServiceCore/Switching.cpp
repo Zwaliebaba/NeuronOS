@@ -141,6 +141,7 @@ void Switching::Take(ShownSwitch& _shown, const Encoding::EventsKnown& _known) n
   shown.events.clear();
   shown.isContested = _known.isContested;
   shown.keysLeftOut = _known.rootKeysLeftOut;
+  m_fallbackCommitments = _known.fallbackCommitments;
   const std::vector<Hash256> here = m_host.keysHere();
   for (const Encoding::KnownRootKey& known : _known.rootKeys)
   {
@@ -449,6 +450,11 @@ void Switching::AskPrepared(ShownSwitch& _shown) noexcept
              });
 }
 
+const std::vector<Crypto::Hash256>& Switching::FallbackCommitments() const noexcept
+{
+  return m_fallbackCommitments;
+}
+
 const std::vector<std::uint8_t>& Switching::Event() const noexcept
 {
   if (!m_shown || m_shown->stage != SwitchStage::Prepared || !m_shown->prepared)
@@ -501,6 +507,10 @@ void Switching::Submit(std::vector<std::uint8_t> _signatures, std::vector<std::u
                if (taken != nullptr && taken->verdict == Encoding::RecordVerdict::Taken)
                {
                  m_shown->stage = SwitchStage::Taken;
+                 if (m_host.onTaken)
+                 {
+                   m_host.onTaken();
+                 }
                }
                else
                {

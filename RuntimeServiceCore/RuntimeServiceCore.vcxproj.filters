@@ -24,6 +24,7 @@
     <ClCompile Include="CallBook.cpp" />
     <ClCompile Include="ComingBack.cpp" />
     <ClCompile Include="Switching.cpp" />
+    <ClCompile Include="ScreenFallbackKeys.cpp" />
     <ClCompile Include="ContentSeal.cpp" />
     <ClCompile Include="LargeContent.cpp" />
     <ClCompile Include="DeviceAdding.cpp" />
@@ -71,6 +72,7 @@
     <ClInclude Include="RootKeys.h" />
     <ClInclude Include="FallbackKeys.h" />
     <ClInclude Include="Switching.h" />
+    <ClInclude Include="ScreenFallbackKeys.h" />
     <ClInclude Include="RuntimeCore.h" />
     <ClInclude Include="RuntimeProgram.h" />
     <ClInclude Include="RuntimeRecords.h" />

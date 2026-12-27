@@ -173,8 +173,22 @@ WorkspaceHost::WorkspaceHost(RootKeys* _rootKeys, FallbackKeys* _fallbackKeys) n
     m_switching({.ask = [this](const Encoding::IdentityRequest& _request, OnIdentity _then) { AskIdentity(_request, std::move(_then)); },
                  .keysHere = [this] { return m_keys.Keys(); },
                  .onChanged = [this] { Gather(); },
-                 .sayRefused = [this](const Encoding::OwnerAnswer& _answer) { SayRefused(_answer.outcome, _answer.detail); }}),
-    m_fallbackKeys(_fallbackKeys),
+                 .sayRefused = [this](const Encoding::OwnerAnswer& _answer) { SayRefused(_answer.outcome, _answer.detail); },
+                 .onTaken =
+                   [this]
+                 {
+                   if (m_fallbackKeys != nullptr)
+                   {
+                     m_fallbackKeys->GiveUp(); // the sitting is over: what signed is spent, and nothing of it is held
+                   }
+                 }}),
+    m_screenKeys(
+      [this](const Encoding::RuntimeToScreen& _request, ScreenFallbackKeys::OnHeard _onHeard)
+      {
+        m_calls.AskScreen(_request, [onHeard = std::move(_onHeard)](std::optional<Encoding::RuntimeToScreenAnswer>&& _answer)
+                          { onHeard(_answer && _answer->outcome == PCode::Outcome::Done); });
+      }),
+    m_fallbackKeys(_fallbackKeys != nullptr ? _fallbackKeys : &m_screenKeys),
     m_adding(
       {.ask = [this](const Encoding::PairingRequest& _request, DeviceAdding::OnAnswer _then) { AskPairing(_request, std::move(_then)); },
        .nowNanoseconds = [this] { return m_calls.Now().monotonicNanoseconds; },
@@ -255,6 +269,7 @@ void WorkspaceHost::OnScreenGone() noexcept
   // Nobody can see it any more, so it is not answered.
   m_question.reset();
   m_keys.GiveUp();
+  m_screenKeys.OnScreenGone(); // the fallback key was in its process, and is gone with it
   m_view.CloseApp();
   m_app.Follow(std::nullopt, {}, {}, m_lastPicture + 1);
   m_packages.Drop(); // nor pressed on, and no door stays open where nobody sees that it is
@@ -266,7 +281,7 @@ void WorkspaceHost::OnScreenCall(std::uint64_t _call, std::span<const std::uint8
   const auto request = Encoding::ReadScreenToRuntime(_record);
   const auto* taken = request ? std::get_if<Encoding::TakeInput>(&*request) : nullptr;
   Encoding::ScreenToRuntimeAnswer answer{.outcome = PCode::Outcome::Rejected, .detail = 0, .results = std::nullopt};
-  if (taken != nullptr)
+  if (request)
   {
     answer = {.outcome = PCode::Outcome::Done, .detail = 0, .results = Encoding::InputTaken{}};
   }
@@ -274,6 +289,10 @@ void WorkspaceHost::OnScreenCall(std::uint64_t _call, std::span<const std::uint8
   if (taken != nullptr)
   {
     TakeInput(*taken);
+  }
+  else if (request)
+  {
+    m_screenKeys.OnSaid(*request); // what came of a sitting with the fallback key
   }
 }
 
@@ -2274,7 +2293,7 @@ void WorkspaceHost::GiveName(const std::string& _name, const std::optional<Crypt
     });
 }
 
-void WorkspaceHost::Ask(Views::QuestionText _text, Then _onApproved) noexcept
+void WorkspaceHost::Ask(Views::QuestionText _text, Then _onApproved, bool _isByFallbackKey) noexcept
 {
   if (m_question)
   {
@@ -2287,6 +2306,11 @@ void WorkspaceHost::Ask(Views::QuestionText _text, Then _onApproved) noexcept
   if (_text.isSigned && m_keys.IsStandIn())
   {
     note = "A key in software stands in for your security key here. Whoever runs this program could sign without you.";
+  }
+  if (_isByFallbackKey && m_fallbackKeys != nullptr && m_fallbackKeys->IsStandIn())
+  {
+    note += note.empty() ? "" : " ";
+    note += "A key in software stands in for your fallback key too.";
   }
   m_question.emplace(OpenQuestion{.view = Views::QuestionView(std::move(_text), std::move(note), ++m_lastQuestion, m_room),
                                   .onApproved = std::move(_onApproved)});
@@ -2563,31 +2587,31 @@ void WorkspaceHost::PrepareSwitch() noexcept
     return;
   }
   // The key that was written down first: where it is no key, nothing new is made to be written down for nothing.
-  m_fallbackKeys->Open(
-    [this](const Encoding::KeyGroup* _fallbackKey)
-    {
-      if (_fallbackKey == nullptr || m_fallbackKeys == nullptr)
-      {
-        m_view.Say("Nothing was done: the fallback key was not taken.", true);
-        m_isDirty = true;
-        return;
-      }
-      m_fallbackKeys->MakeNext(
-        [this, fallbackKey = *_fallbackKey](const Crypto::Hash256* _next)
-        {
-          if (_next == nullptr)
-          {
-            if (m_fallbackKeys != nullptr)
-            {
-              m_fallbackKeys->GiveUp(); // the one that was opened is held no longer
-            }
-            m_view.Say("Nothing was done: the next fallback key was not written down.", true);
-            m_isDirty = true;
-            return;
-          }
-          m_switching.Prepare(fallbackKey, *_next);
-        });
-    });
+  m_fallbackKeys->Open(m_switching.FallbackCommitments(),
+                       [this](const Encoding::KeyGroup* _fallbackKey)
+                       {
+                         if (_fallbackKey == nullptr || m_fallbackKeys == nullptr)
+                         {
+                           m_view.Say("Nothing was done: the fallback key was not taken.", true);
+                           m_isDirty = true;
+                           return;
+                         }
+                         m_fallbackKeys->MakeNext(
+                           [this, fallbackKey = *_fallbackKey](const Crypto::Hash256* _next)
+                           {
+                             if (_next == nullptr)
+                             {
+                               if (m_fallbackKeys != nullptr)
+                               {
+                                 m_fallbackKeys->GiveUp(); // the one that was opened is held no longer
+                               }
+                               m_view.Say("Nothing was done: the next fallback key was not written down.", true);
+                               m_isDirty = true;
+                               return;
+                             }
+                             m_switching.Prepare(fallbackKey, *_next);
+                           });
+                       });
 }
 
 void WorkspaceHost::AskAboutSwitch() noexcept
@@ -2606,7 +2630,7 @@ void WorkspaceHost::AskAboutSwitch() noexcept
   // What is signed is what the question was about, whatever is prepared by the time the person says yes.
   std::vector<Crypto::Hash256> keys{m_switching.Signer()};
   std::ranges::copy(m_switching.ToShow(), std::back_inserter(keys));
-  Ask(*std::move(text), [this, event = m_switching.Event(), keys = std::move(keys)] { SignSwitch(event, keys, {}); });
+  Ask(*std::move(text), [this, event = m_switching.Event(), keys = std::move(keys)] { SignSwitch(event, keys, {}); }, true);
 }
 
 void WorkspaceHost::SignSwitch(std::vector<std::uint8_t> _event, std::vector<Crypto::Hash256> _keys,

@@ -31,8 +31,10 @@ Why no other process has it:
 | **The launcher** | It is not confined, as only the process for a security key is beside it ([ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md), proposed) |
 
 **What that leaves is stated, and is a lot.** A `Screen` that has been taken over sees all that is shown and
-typed, and can press an approval in the person's place. It can't sign, can't send, and can't read an
-object that isn't on the screen. And it reads lists of what to draw that apps have made. So the reader of
+typed, and can press an approval in the person's place. It can't send, and can't read an
+object that isn't on the screen. It signs one thing only: a switch, with a fallback key that a person typed into it,
+which counts only together with a root security key
+([ADR-158](ADR-158-the-fallback-key-on-paper-and-at-the-screen.md)). And it reads lists of what to draw that apps have made. So the reader of
 those lists has to be as sound as any that reads from strangers, and P44 fuzzes it. Whether an approval
 needs something that `Screen` can't do alone, such as a touch of a security key, is in
 [ADR-107](ADR-107-how-neuroncore-asks-you.md), and the key itself is P36.

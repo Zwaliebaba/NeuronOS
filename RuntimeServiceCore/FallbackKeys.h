@@ -2,8 +2,8 @@
 //
 // What holds the fallback key while a switch is made (ADR-078, "Where the fallback key is typed in"): it takes the key
 // that the person wrote down, makes the next one for them to write down, and signs the one switch. In the product that
-// is the process that holds the window, and until that is built nothing: a switch can't be made at the screen then. A
-// test and an installation of fixtures hand in a key in software.
+// is the process that holds the window (ScreenFallbackKeys, ADR-158). A test and an installation of fixtures hand in a
+// key in software.
 //
 // A person types and writes, so every answer comes later, and maybe never. Switching's host is the one caller.
 #pragma once
@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <vector>
 
 namespace Neuron::RuntimeServiceCore
@@ -35,8 +36,9 @@ public:
 
   // One of these runs at a time, and each answers once, maybe before the call returns.
 
-  /// Takes the fallback key that the identity committed to, as the person wrote it down.
-  virtual void Open(OnOpened _onOpened) noexcept = 0;
+  /// Takes the fallback key as the person wrote it down, if it is one that the identity committed to: `_commitments`
+  /// are what the broker told of the inception and of every switch it holds.
+  virtual void Open(std::span<const Crypto::Hash256> _commitments, OnOpened _onOpened) noexcept = 0;
   /// Makes the fallback key after this one and shows it to be written down. Only its commitment leaves.
   virtual void MakeNext(OnNext _onNext) noexcept = 0;
   /// Signs the name of a prepared switch with the key that was opened, and forgets that key: it is spent.

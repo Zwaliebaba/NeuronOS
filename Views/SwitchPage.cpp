@@ -84,7 +84,7 @@ std::int32_t WorkspaceView::DrawSwitch(ListMaker& _maker, const ShownWorkspace& 
     say("The switch counts here. Your other devices hear of it as they sync, and a device that it brought back is told by one that "
         "counts.",
         TEXT);
-    say("The fallback key you used is spent. Keep the one you wrote down where the old one was.", TEXT);
+    say("The fallback key you used is spent: destroy its paper. Keep the one you wrote down where it was.", TEXT);
     say("What the old root keys approved has ended with them. A device that was removed for a reason and is back now is to be removed "
         "again.",
         TEXT);
