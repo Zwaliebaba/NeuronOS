@@ -1033,6 +1033,45 @@ public:
     Assert::IsTrue(has(past.named, usurped.newKey.Name()) && has(past.named, house.rootKeys[0].Name()) && !has(past.named, rivalsKey));
   }
 
+  TEST_METHOD(TheRootKeysOfASwitchAreAskedOfThePastWithAReplacementThatASwitchMadeVoid)
+  {
+    // No broker. Since ADR-151 a replacement is on the shelf only when a switch made it void, so this is that case: a
+    // thief with the second root key and the fallback key switches from a past that knows nothing of the owner's
+    // replacement. The log then holds neither the replacement nor the key it named. The past without the thief's
+    // switch has both, and only because of what was kept. (Whether a switch can still be made from that past is
+    // another matter: one that leaves a switch out contradicts it.)
+    Usurped usurped;
+    Household house;
+    Usurp(usurped)(house);
+    BrokerCore::KeyLog log(house.identity);
+    log.KeepShelf();
+    static_cast<void>(log.TakeEvents(house.events));
+    Encoding::KeyEvent event = *Encoding::ReadKeyEvent(usurped.rival.record); // it rests on what the rival rests on
+    event.body = Encoding::SwitchRootKeys{.fallbackKey = TestKey(FALLBACK).Group(),
+                                          .rootKeys = ByName({TestKey(NEW_ROOT_ONE).Group(), TestKey(NEW_ROOT_TWO).Group()}),
+                                          .nextFallbackCommitment = TestKey(NEXT_FALLBACK).Name()};
+    const Bytes bytes = *Encoding::WriteKeyEvent(event);
+    const Hash256 thiefs = NameOfEvent(bytes);
+    const Encoding::SignedRecord change{.record = bytes, .signatures = SignedByAll(thiefs, {TestKey(FALLBACK), house.rootKeys[1]})};
+    Assert::IsTrue(log.TakeEvents({&change, 1}).front() == RecordVerdict::Taken, L"the thief's switch was not taken: the test is wrong");
+    Assert::IsTrue(log.IsShelved(usurped.replacement), L"the owner's replacement is not kept: the test is wrong");
+    const auto has = [](const std::vector<Hash256>& _keys, const Hash256& _key) { return std::ranges::binary_search(_keys, _key); };
+
+    const BrokerCore::KeyLog::PastRootKeys now = log.RootKeysOfPast({}, {}, {});
+    Assert::IsFalse(has(now.stood, usurped.newKey.Name()));
+
+    const std::vector<Hash256> notYours{thiefs};
+    const Rules::JudgedLog alone = log.JudgedWithout(notYours);
+    Assert::IsFalse(std::ranges::contains(alone.rootKeys, usurped.newKey.Name()),
+                    L"the log alone has the key: this no longer shows that the past needs what was kept");
+    const BrokerCore::KeyLog::PastRootKeys past = log.RootKeysOfPast(notYours, {}, {});
+    Assert::IsTrue(has(past.stood, usurped.newKey.Name()), L"a key that a kept replacement named did not stand in the past");
+    Assert::IsTrue(has(past.stood, house.rootKeys[1].Name()));
+    Assert::IsFalse(has(past.stood, house.rootKeys[0].Name()), L"the key that the kept replacement put out stood");
+    Assert::IsFalse(has(past.stood, TestKey(NEW_ROOT_ONE).Name()), L"a key of the thief's switch stood");
+    Assert::IsTrue(has(past.named, usurped.newKey.Name()));
+  }
+
   TEST_METHOD(ReviewASwitchOfAReplacedInKeyStandsAgainstALaterRivalOfTheKeyThatBroughtItIn)
   {
     // No broker: the log alone, which holds everything. The owner's switch is made before the rival is known, is signed
@@ -1546,8 +1585,36 @@ public:
     Assert::IsTrue(prepared.devicesHeld == std::vector{laptop});
   }
 
-  TEST_METHOD(ReviewASwitchThatRestsOnAKeptEventIsTaken)
+  TEST_METHOD(ReviewARivalSwitchThatRestsOnAKeptReplacementContestsWhateverTheOrder)
   {
+    // A thief holds the second root key and the paper of the fallback key. They forge a replacement that names their
+    // key, and write a switch by their key and the fallback key that rests on it. The owner switches first, leaving
+    // the forgery out, so the forgery is kept and not held. Then the thief's switch arrives, alone.
+    Seat seat(CENTER);
+    const TestKey forgers(66);
+    const Forgery forgery = Forge(seat, forgers);
+    seat.Start();
+    Take(seat, forgery.record);
+    const OwnerAnswer asked = seat.Ask(Encoding::AskPrepare{.rootKey = forgers.Name(), .wish = WishFor({})});
+    Assert::AreEqual(std::uint32_t{0}, asked.detail, L"the thief's switch was not prepared");
+    const Encoding::SwitchPrepared thiefs = std::get<Encoding::SwitchPrepared>(*Encoding::ReadIdentityResult(asked.body));
+    const Hash256 thiefsName = NameOfEvent(thiefs.event);
+    const Encoding::SignedRecord rival{.record = thiefs.event, .signatures = SignedByAll(thiefsName, {TestKey(FALLBACK), forgers})};
+
+    static_cast<void>(seat.Switch(WishFor({forgery.name}), 0));
+    Assert::IsFalse(seat.Devices().isContested);
+    const auto taken = seat.machine.AskAsStore(0, Encoding::TakeKeyEvents{{rival}});
+    const auto verdicts = ResultOf<Encoding::KeyEventsTaken>(taken).verdicts;
+    static_cast<void>(seat.machine.RunUntil([] { return false; }, SECOND));
+    Logger::WriteMessage((L"verdict of the rival switch: " + std::to_wstring(static_cast<int>(verdicts.front()))).c_str());
+    Logger::WriteMessage(seat.Devices().isContested ? L"contested" : L"not contested");
+    Assert::IsTrue(seat.Devices().isContested, L"a device that took the owner's switch first does not see the contest");
+  }
+
+  TEST_METHOD(ReviewASwitchOfAKeyWhoseReplacementLostToARivalIsTaken)
+  {
+    // Before ADR-151 the owner's replacement was kept on the shelf here, and the switch rested on a kept event. It
+    // stays in the log now. A switch that rests on a kept event is the rival switch of the test before this one.
     Usurped usurped;
     Seat seat(CENTER, Usurp(usurped));
     seat.Start();
