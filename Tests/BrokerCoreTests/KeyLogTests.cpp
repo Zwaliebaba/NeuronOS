@@ -405,7 +405,11 @@ public:
         thirdMade = std::move(made);
       }
     }
-    Assert::IsTrue(secondMade.has_value() && thirdMade.has_value());
+    if (!secondMade.has_value() || !thirdMade.has_value())
+    {
+      Assert::Fail(L"no three replacements with falling hashes");
+      return;
+    }
     const Encoding::SignedRecord& second = *secondMade;
     const Encoding::SignedRecord& third = *thirdMade;
 
