@@ -375,8 +375,11 @@ suspensions; a suspension of a device that a switch left out, which comes back w
 missed when the store does not hold it; an event that a switch made void, which is passed over, and the same event
 while nothing voids it, which is not; a backup that goes on while a root key has signed more large events than the
 lists hold, also where those are additions of devices that were then suspended; and what was passed over, which is asked again when a later event makes it count. `Tests/BrokerCoreTests/KeyLogTests.cpp` asks the log directly which events it
-would leave out as void. Not run with whole installations: a recovery after a switch. The test plays the new
-device's store there, and the store's own part, showing two events in one question, is tested in
-`Tests/ObjectStoreCoreTests/SyncSpentEventTests.cpp` against a stand-in for the broker.
+would leave out as void. The test plays the new device's store there, and the store's own part, showing two events in
+one question, is tested in `Tests/ObjectStoreCoreTests/SyncSpentEventTests.cpp` against a stand-in for the broker.
+With whole installations, `Tests/SystemTests/RecoveryTests.cpp` has one recovery after a switch: a forged device
+is suspended, a switch leaves it out, every device is lost, and the machine that comes back under a new root key
+finds the backup whole and holds the suspension with the addition under it. Not run with whole installations: a
+backup of another device from before the switch, which names what the switch made void.
 `Tests/ObjectStoreCoreTests/BackupReadingTests.cpp`: the real store's listing, in parts of every size, with a
 chain of more than one stretch. Not tested there: credentials, which that test's stores hold none of with signatures.
