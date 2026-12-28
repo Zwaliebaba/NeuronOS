@@ -202,7 +202,7 @@ missing, which errs to incomplete.
 
 **The person is told how many.** The broker counts the versions that the store names and the backup says so of, each once
 however many backups name it, keeps the number with the verdict and shows it (`RecoveryState::withoutContentCount`), also
-where the backup is verified. At 65,536 it says *or more*. The words say that the lost device had let them go, and that
+where the backup is verified. At 65,536 it says *or more*. The words say that the lost device had no content of them, and that
 its backup says so.
 
 ### When a version goes
@@ -330,6 +330,9 @@ nothing of the object goes. A store that does not know which device it is counts
 - **A version that goes between the reading of its chain and that of its items is *held* in that backup, and its content
   is not sent.** An earlier backup sent it, unless the node is new: then a restore from this one backup is incomplete, and
   the next, an hour later, has the right word.
+- **A household that let more than 65,536 old versions go always comes back incomplete.** So many names a restore keeps,
+  over all its backups, while the store asks for items. The versions beyond them are missing by the verdict, though they
+  went as they should.
 - **A drop writes stretches of the backup anew**, about 40 KB for each 1,024 links that hold a version that went. A node
   never deletes the earlier ones.
 - **A device that came back with a build from before the number was kept does not start with this one**: the note of its
@@ -450,8 +453,8 @@ On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer. MSVC runs
   stores that are written anew whenever they grew by a tenth, with a machine going down in every quarter of a day for
   six days, end whole, with the value there and old versions gone; a device that does not reach the deciding device
   for longer than the period keeps every version, and lets the short ones go once it has its answer. `CommitJudgeTests`
-  hold what the judge asks of the two new notes. **Not tested:** a real day, a
-  suspended device's word, and more than 256 words waiting.
+  hold what the judge asks of the two new notes. A suspended device's word is not taken
+  either. `VersionAgingTests`: of more than 256 words that wait for a device the oldest goes. **Not tested:** a real day.
 - `Tests/SystemTests/OldVersionTests.cpp`: two whole installations with the real brokers, and an app that writes the
   versions. Both devices let go what was replaced and nothing else, the app reads and writes the value afterwards, and
   both start again. A device apart from the deciding one keeps everything, and a version that stood long stays on both.

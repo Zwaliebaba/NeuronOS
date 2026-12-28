@@ -162,7 +162,8 @@ void VersionAging::NoteWrittenWaiting() noexcept
     return;
   }
   const std::deque<Crypto::Hash256> waited = std::exchange(m_writtenWaiting, {});
-  // Where a store kept its first count later than on its first day, how long they waited is not known, and a day that is noted late makes a version look as if it stood shorter than it did.
+  // Where a store kept its first count later than on its first day, how long they waited is not known, and a day that is
+  // noted late makes a version look as if it stood shorter than it did.
   if (kept->dayCount <= AGING_FIRST_KEPT_DAY_MAX)
   {
     NoteDayWritten(waited);
