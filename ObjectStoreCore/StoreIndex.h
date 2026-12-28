@@ -13,6 +13,7 @@
 #include "Encoding/BrokerStoreCalls.h"
 #include "Encoding/Change.h"
 #include "Encoding/EpochRecord.h"
+#include "Encoding/KeyEvent.h"
 #include "Encoding/Manifest.h"
 #include "Encoding/ServiceParts.h"
 #include "Encoding/SigningChain.h"
@@ -365,6 +366,9 @@ public:
   /// In the order they came, so each after those it rests on. One that is dropped leaves the list, and one that comes again
   /// is at the end.
   [[nodiscard]] const std::vector<HeldKeyEvent>& KeyEvents() const noexcept;
+  /// What a device is by the key event that added it, which a root key signed, or nothing where that event is not here.
+  /// Goes through the key events.
+  [[nodiscard]] std::optional<Encoding::DeviceRole> RoleOf(const Crypto::Hash256& _device) const noexcept;
   /// Rises whenever key events were dropped. While it is the same, the list has only grown at its end.
   [[nodiscard]] std::uint64_t KeyEventDropCount() const noexcept;
   /// In the order they came, which never changes.

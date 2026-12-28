@@ -465,7 +465,7 @@ public:
   {
     // The center let the ledger's old versions go, as it will after 90 days (ADR-130), and then made its backup. Every
     // store here lets old versions go; none is 90 days old, so the test writes the record that says it.
-    Household household(FixtureWithAWholeLedger(), {.history = {.isDroppingOn = true}, .days = {}});
+    Household household(FixtureWithAWholeLedger());
     const Hash256 ledger = FixtureWithAWholeLedger().names.centralObject;
     const LedgerVersions had = BackUpWithoutOldVersions(household);
     const std::set<Hash256>& gone = had.gone;
@@ -503,7 +503,7 @@ public:
   {
     // The nodes lack the same chunks, and the center noted nothing of them: they were lost. So its backup says that it
     // held these versions, and no node's word makes them old ones that went.
-    Household household(FixtureWithAWholeLedger(), {.history = {.isDroppingOn = true}, .days = {}});
+    Household household(FixtureWithAWholeLedger());
     static_cast<void>(BackUpWithoutOldVersions(household, false));
     household.homes.Lose(At::Center);
     household.homes.Lose(At::Edge);
@@ -519,7 +519,7 @@ public:
   {
     // The same backup, where no device lets old versions go: then somebody took them out of it, and the person is told
     // that a part is gone.
-    Household household(FixtureWithAWholeLedger());
+    Household household(FixtureWithAWholeLedger(), {.history = {.isDroppingOn = false}, .days = {}});
     static_cast<void>(BackUpWithoutOldVersions(household));
     household.homes.Lose(At::Center);
     household.homes.Lose(At::Edge);

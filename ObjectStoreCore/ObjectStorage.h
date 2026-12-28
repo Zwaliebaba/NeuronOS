@@ -55,7 +55,9 @@ struct HistoryRule
   /// is written, and what a store took from others without content is all there is of it.
   /// It says of the whole household whether old versions go. So while it is off a store that comes back from a backup
   /// takes a version whose content the backup lacks as missing, and not as gone.
-  bool isDroppingOn = false;
+  /// On in every store since 2026-12-28, by the owner's decision. A store counts from the day it was switched on there,
+  /// so nothing goes before the period has run from then.
+  bool isDroppingOn = true;
   /// After how many days of the store's own count a version that was replaced goes, and from how many days as the
   /// current one it stays for good.
   std::uint64_t periodDays = 90;

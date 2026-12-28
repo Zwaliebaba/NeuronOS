@@ -142,10 +142,17 @@ struct ValueOfTwo
     RequireTaken(_bench.Put({creation}));
     RequireTaken(_bench.Put({first}));
     RequireTaken(_bench.Put({second}));
-    _bench.self = device.Device(); // the store of the device that decides the value, until a test says otherwise
+    RequireTaken(_bench.Put(HomeDevicesAdded(2)));
+    _bench.self = HomeDevice(1); // the store of another device than the one that decides the value, until a test says otherwise
   }
 
-  DeviceChain device{0x11};
+  /// The device that decides the value says that its first version did not stand long there.
+  void LetGo(Bench& _bench) const
+  {
+    RequireTaken(_bench.Note({NoteOf(first.name, VersionNoteKind::NotLongByWord, 0, device.Device())}));
+  }
+
+  DeviceChain device{HomeDevice(0)};
   Hash256 a;
   Hash256 b;
   Hash256 c;
@@ -216,6 +223,7 @@ public:
     Bench bench;
     bench.CountDaysTo(5);
     const ValueOfTwo value(bench);
+    value.LetGo(bench);
     const Hash256& old = value.first.name;
     const auto giveUp = [&bench](const Hash256& _version, std::vector<Hash256> _chunks)
     { return bench.Note({NoteOf(_version, VersionNoteKind::GivenUp)}, std::move(_chunks)); };
@@ -272,6 +280,7 @@ public:
     bench.periodDays = 10;
     bench.CountDaysTo(5);
     const ValueOfTwo value(bench);
+    value.LetGo(bench);
     const Hash256& old = value.first.name;
     RequireTaken(bench.Note({NoteOf(old, VersionNoteKind::CountBegan, 5)}));
     RequireRefused(StoreFault::NoteOutOfPlace, bench.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
@@ -285,34 +294,85 @@ public:
 
   TEST_METHOD(OnADeviceThatDoesNotDecideAVersionIsGivenUpOnlyOnTheDecidersWord)
   {
-    Bench bench;
+    Bench bench; // the store of another home device
     bench.CountDaysTo(5);
     const ValueOfTwo value(bench);
     const Hash256& old = value.first.name;
     const Hash256 decider = value.device.Device();
     RequireTaken(bench.Note({NoteOf(old, VersionNoteKind::CountBegan, 5)}));
-    // The decider's store needs nobody's word, and takes none of its own.
-    RequireRefused(StoreFault::NoteOutOfPlace, bench.Note({NoteOf(old, VersionNoteKind::NotLongByWord, 0, decider)}));
+    RequireRefused(StoreFault::NoteOutOfPlace, bench.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
+    // Not on the word of a device that does not decide the object, and not for the head.
+    RequireRefused(StoreFault::NoteOutOfPlace, bench.Note({NoteOf(old, VersionNoteKind::NotLongByWord, 0, Name(0x56))}));
+    RequireRefused(StoreFault::NoteOutOfPlace, bench.Note({NoteOf(value.second.name, VersionNoteKind::NotLongByWord, 0, decider)}));
+    RequireTaken(bench.Note({NoteOf(old, VersionNoteKind::NotLongByWord, 0, decider)}));
+    Assert::IsTrue(bench.index.FindVersionNotes(old)->notLongBy == decider);
+    // Another turn of the identity takes the word away with the count.
+    Bench turned = bench;
+    RequireTaken(turned.Note({}, {}, Name(0x92)));
+    Assert::IsFalse(turned.index.FindVersionNotes(old) != nullptr && turned.index.FindVersionNotes(old)->notLongBy.has_value());
+    RequireTaken(turned.Note({NoteOf(old, VersionNoteKind::CountBegan, 5)}));
+    RequireRefused(StoreFault::NoteOutOfPlace, turned.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
+    RequireTaken(bench.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
+  }
 
-    // Another device's store, and one that does not know whose it is: nothing goes without the decider's word.
-    for (const std::optional<Hash256>& self : {std::optional(Name(0x55)), std::optional<Hash256>{}})
+  TEST_METHOD(TheDecidingDeviceLetsAVersionGoOnlyWhereItsOwnDaysSayThatItDidNotStandLong)
+  {
+    Bench bench;
+    bench.periodDays = 10;
+    bench.CountDaysTo(5);
+    const ValueOfTwo value(bench);
+    const Hash256& old = value.first.name;
+    const Hash256 decider = value.device.Device();
+    bench.self = decider;
+    const auto itsWord = [&old, &decider](Bench& _bench) { return _bench.Note({NoteOf(old, VersionNoteKind::NotLongByWord, 0, decider)}); };
+    RequireTaken(bench.Note({NoteOf(old, VersionNoteKind::BecameHead, 5), NoteOf(old, VersionNoteKind::CountBegan, 5)}));
+
+    // Its count has run, and the days it became the value and stopped being it are those of a look: as in a store that
+    // came back from a backup, or that began before days were noted.
+    Bench found = bench;
+    found.CountDaysTo(6);
+    RequireTaken(found.Note({NoteOf(value.second.name, VersionNoteKind::BecameHead, 6)}));
+    found.CountDaysTo(50);
+    RequireRefused(StoreFault::NoteOutOfPlace, itsWord(found));
+    RequireRefused(StoreFault::NoteOutOfPlace, found.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
+
+    // Written here on the fifth day, and the next one nine or ten days later.
+    RequireTaken(bench.Note({NoteOf(old, VersionNoteKind::WrittenHere, 5)}));
+    for (const std::uint64_t replacedDay : {14, 15})
+    {
+      Bench wrote = bench;
+      wrote.CountDaysTo(replacedDay);
+      RequireRefused(StoreFault::NoteOutOfPlace, itsWord(wrote));
+      RequireTaken(wrote.Note({NoteOf(value.second.name, VersionNoteKind::WrittenHere, replacedDay)}));
+      wrote.CountDaysTo(50);
+      RequireRefused(StoreFault::NoteOutOfPlace, wrote.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
+      if (replacedDay == 15)
+      {
+        RequireRefused(StoreFault::NoteOutOfPlace, itsWord(wrote));
+        continue;
+      }
+      RequireTaken(itsWord(wrote));
+      RequireTaken(wrote.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
+    }
+  }
+
+  TEST_METHOD(OnlyTheStoreOfAHomeDeviceGivesAVersionUp)
+  {
+    Bench bench;
+    bench.CountDaysTo(5);
+    const ValueOfTwo value(bench);
+    value.LetGo(bench);
+    RequireTaken(bench.Note({NoteOf(value.first.name, VersionNoteKind::CountBegan, 5)}));
+    const Bytes node = StorageNodeAdded();
+    RequireTaken(bench.Put(KeyEventAlone(node)));
+    // A storage node's, one whose key event is not here, and one that does not know whose it is.
+    for (const std::optional<Hash256>& self : {std::optional(KeyEventName(node)), std::optional(Name(0x55)), std::optional<Hash256>{}})
     {
       Bench other = bench;
       other.self = self;
-      RequireRefused(StoreFault::NoteOutOfPlace, other.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
-      // Not on the word of a device that does not decide the object, and not for the head.
-      RequireRefused(StoreFault::NoteOutOfPlace, other.Note({NoteOf(old, VersionNoteKind::NotLongByWord, 0, Name(0x56))}));
-      RequireRefused(StoreFault::NoteOutOfPlace, other.Note({NoteOf(value.second.name, VersionNoteKind::NotLongByWord, 0, decider)}));
-      RequireTaken(other.Note({NoteOf(old, VersionNoteKind::NotLongByWord, 0, decider)}));
-      Assert::IsTrue(other.index.FindVersionNotes(old)->notLongBy == decider);
-      // Another turn of the identity takes the word away with the count.
-      Bench turned = other;
-      RequireTaken(turned.Note({}, {}, Name(0x92)));
-      Assert::IsFalse(turned.index.FindVersionNotes(old) != nullptr && turned.index.FindVersionNotes(old)->notLongBy.has_value());
-      RequireTaken(turned.Note({NoteOf(old, VersionNoteKind::CountBegan, 5)}));
-      RequireRefused(StoreFault::NoteOutOfPlace, turned.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
-      RequireTaken(other.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
+      RequireRefused(StoreFault::NoteOutOfPlace, other.Note({NoteOf(value.first.name, VersionNoteKind::GivenUp)}, {value.a}));
     }
+    RequireTaken(bench.Note({NoteOf(value.first.name, VersionNoteKind::GivenUp)}, {value.a}));
   }
 
   TEST_METHOD(OnlyAWriteOfThisDeviceIsNotedAsWrittenHereAndOnlyWithTodaysDay)
@@ -320,6 +380,7 @@ public:
     Bench bench;
     bench.CountDaysTo(5);
     const ValueOfTwo value(bench);
+    bench.self = value.device.Device();
     const Hash256& version = value.second.name;
     RequireRefused(StoreFault::NoteOutOfPlace, bench.Note({NoteOf(version, VersionNoteKind::WrittenHere, 4)}));
     for (const std::optional<Hash256>& self : {std::optional(Name(0x55)), std::optional<Hash256>{}})
@@ -342,6 +403,7 @@ public:
     Bench bench;
     bench.CountDaysTo(5);
     const ValueOfTwo value(bench);
+    value.LetGo(bench);
     RequireTaken(
       bench.Note({NoteOf(value.first.name, VersionNoteKind::CountBegan, 5), NoteOf(value.first.name, VersionNoteKind::StoodLong)}));
     RequireRefused(StoreFault::NoteOutOfPlace, bench.Note({NoteOf(value.first.name, VersionNoteKind::GivenUp)}, {value.a}));
@@ -352,6 +414,7 @@ public:
     Bench bench;
     bench.CountDaysTo(5);
     const ValueOfTwo value(bench);
+    value.LetGo(bench);
     RequireTaken(bench.Note({NoteOf(value.first.name, VersionNoteKind::CountBegan, 5)}));
 
     // A manifest that is here before its change: the version it is of is on its way.
@@ -373,6 +436,7 @@ public:
     Bench bench;
     bench.CountDaysTo(5);
     const ValueOfTwo value(bench);
+    value.LetGo(bench);
     RequireTaken(bench.Note({NoteOf(value.first.name, VersionNoteKind::CountBegan, 5)}));
     Bench home = bench;
     RequireTaken(home.Note({NoteOf(value.first.name, VersionNoteKind::GivenUp)}, {value.a}));
@@ -390,6 +454,7 @@ public:
     Bench bench;
     bench.CountDaysTo(5);
     const ValueOfTwo value(bench);
+    value.LetGo(bench);
     const Hash256& old = value.first.name;
     RequireTaken(bench.Note({NoteOf(old, VersionNoteKind::BecameHead, 5), NoteOf(old, VersionNoteKind::CountBegan, 5)}, {}, Name(0x91)));
     // The count that comes with the turn stands, and the same turn named again changes nothing.
@@ -447,6 +512,7 @@ public:
     const ValueOfTwo value(bench);
     const Hash256& old = value.first.name;
     RequireTaken(bench.Note({NoteOf(old, VersionNoteKind::BecameHead, 5), NoteOf(old, VersionNoteKind::CountBegan, 5)}, {}, Name(0x91)));
+    value.LetGo(bench); // the turn would have taken it away
     RequireTaken(bench.Note({NoteOf(old, VersionNoteKind::GivenUp)}, {value.a}));
     RequireTaken(
       bench.Note({NoteOf(value.second.name, VersionNoteKind::BecameHead, 5), NoteOf(value.second.name, VersionNoteKind::StoodLong),
@@ -563,6 +629,7 @@ public:
     Bench bench;
     bench.CountDaysTo(5);
     const ValueOfTwo value(bench);
+    value.LetGo(bench);
     const auto fetch = [&bench](const Hash256& _change, const Hash256& _chunk)
     {
       ObjectStoreCore::RecordPlaces places;
