@@ -162,8 +162,7 @@ void VersionAging::NoteWrittenWaiting() noexcept
     return;
   }
   const std::deque<Crypto::Hash256> waited = std::exchange(m_writtenWaiting, {});
-  // A store keeps its count within its first day, or at the end of it. Where it could not, how long they waited is not
-  // known, and a day that is noted late makes a version look as if it stood shorter than it did.
+  // Where a store kept its first count later than on its first day, how long they waited is not known, and a day that is noted late makes a version look as if it stood shorter than it did.
   if (kept->dayCount <= AGING_FIRST_KEPT_DAY_MAX)
   {
     NoteDayWritten(waited);
@@ -643,14 +642,19 @@ bool VersionAging::IsDue(const HeldObject& _object, std::size_t _place, const st
   {
     return false;
   }
-  // None of its chunks was stored again in this life: somebody may be about to name one.
+  // None of its chunks was stored again in this life: somebody may be about to name one. One that the head names does
+  // not matter for that, since it stays whatever becomes of this version (GiveUp, and the judge). Large content of one
+  // length shares the chunk that says how it is laid out, and each new version stores that one again.
+  const HeldChange* head = _object.heads.size() != 1 ? nullptr : index.FindChange(*_object.heads.begin());
+  const HeldManifest* kept = head == nullptr || !head->manifest ? nullptr : index.FindManifest(*head->manifest);
   const HeldChange* change = index.FindChange(version);
   const HeldManifest* manifest = change == nullptr || !change->manifest ? nullptr : index.FindManifest(*change->manifest);
   return manifest != nullptr && std::ranges::none_of(manifest->chunks,
-                                                     [&index](const Crypto::Hash256& _chunk)
+                                                     [&index, kept](const Crypto::Hash256& _chunk)
                                                      {
                                                        const HeldItem* item = index.FindItem(Encoding::ItemKind::Chunk, _chunk);
-                                                       return item != nullptr && item->wantedMark == WANTED_FOR_LIFE;
+                                                       return item != nullptr && item->wantedMark == WANTED_FOR_LIFE &&
+                                                              (kept == nullptr || !std::ranges::contains(kept->chunks, _chunk));
                                                      });
 }
 

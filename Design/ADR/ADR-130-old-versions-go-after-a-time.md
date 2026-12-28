@@ -219,7 +219,7 @@ than anything the store took is thrown away. Then all of this holds:
 
 - the object has one head, which is whole here, durable, and was read back from the byte store in this life;
 - nothing of the object was read or written in the last minute, and no chunk of the version was stored again in this
-  life;
+  life, but for one that the head names as well;
 - on a device that does not decide the object, the deciding device has said that the version did not stand long
   there (below);
 - nothing keeps the version for good (`VersionAging::StayingForGood`, the one place for it): it did not stand long here,
@@ -264,7 +264,7 @@ nothing of the object goes. A store that does not know which device it is counts
   known*, *stood long* and *did not stand long* for each, in their order. An answer of another length is not taken.
 - **The decider answers only by days on which it wrote a version itself.** When a store takes a write from its own
   device's broker it notes that day (`VersionAging::NoteWritten`, note *written here*), in a store's first hour with
-  the first day it keeps, if that is day 0 or 1. It tries once: a day noted late makes a version look as if it stood
+  the first day it keeps, if that is day 0. It tries once: a day noted late makes a version look as if it stood
   shorter, so a write that the store had no room to note stays without a day. *Did not stand long* is said of a version that this device signed, that is no head, that it
   does not keep for having stood long, and that lies between two such days less than the period apart: its own day,
   or that of the nearest write before it, and the earliest day of a write after it, all of them this device's own and
@@ -311,7 +311,10 @@ nothing of the object goes. A store that does not know which device it is counts
   recovery got a field, and there is no release yet.
 - **A day noted late makes a version look shorter than it stood.** Where the process ended between a write and its
   note, the day is that of the nearest write before it. Days on which the machine was off beyond the credit of 7 are
-  not counted at all. For a version that stood long that errs to dropping on the others, against D12.
+  not counted at all. A write that the broker commits again after a crash gets the day of the second commit. For a
+  version that stood long all of that errs to dropping on the others, against D12.
+- **After another turn of the identity some versions wait up to 7 days** before the deciding device is asked about them
+  again: those before the place it was last asked through.
 - **An object that no single device decides never drops.** The broker says yes only for those today.
 - **A busy store may keep no answer.** An answer is thrown away when the store took anything since it asked. A store
   that takes a write every few seconds for months drops nothing. That errs to keeping.
@@ -322,10 +325,9 @@ nothing of the object goes. A store that does not know which device it is counts
   also one that is not authorized, and each restarts every count: one event in 90 days is enough. That takes a device
   that can show this device's broker an event with signatures that hold. No content is lost by it.
 - **A version stays on a device that wrote it while a chunk it names was stored again there**, until that device's
-  object store starts again. Large content of one length has the same layout chunk in every version, so each version
-  stores it once more: on a device whose store runs for months such versions stay for as long. No content is lost by
-  it. A chunk that the current version names could be left out of that condition, since it stays anyway. That loosens
-  when something may go, so it is not built before it is reviewed.
+  object store starts again. A chunk that the current version names as well does not count for that, since it stays
+  whatever goes: so large content of one length, which has the same layout chunk in every version, does go. No content
+  is lost by it.
 - **Nothing goes before the runtime has stated its tasks**, because the store reads nothing back until then. It states
   none before the household has a workspace, which its first task makes. And nothing goes in the first days of a
   store's count.
@@ -347,7 +349,8 @@ nothing of the object goes. A store that does not know which device it is counts
   versions of one object in a row than are held back, they are taken as they are, so that it gets to the newest at all.
   Until that one has come the object reads *not available offline*. A store that lies can't make such versions up.
 - **A crash between two records** of more than 512 held-back changes leaves the same, until the next round.
-- **An object made before this, or by the fixture tool, keeps everything.** Nothing changes a creation afterwards.
+- **An object made before this, or by the fixture tool, keeps everything.** Nothing changes a creation afterwards. The
+  tool's code can make one that says yes (`FixtureInput::isCentralWhole`), and only a test asks it to.
 - **Nothing lets a person go back to an earlier version.** No interface reads one. The owner's reason for D12 was that
   a theft found late can be undone, and what will be kept for that has nothing to choose it by yet.
 - **On a storage node nothing will go.** Whoever lets nodes delete has to say first what they keep.

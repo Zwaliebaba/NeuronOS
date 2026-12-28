@@ -28,9 +28,8 @@ namespace Neuron::SystemTests
 namespace
 {
 
-/// It stands in the ledger's place: each post is a version of its own, with bytes that no other version has. Each is a
-/// little longer than the last. Versions of one length share the chunk that says how they are laid out, which is then
-/// stored again with each of them, and until its store starts again that keeps them all (ADR-130, "Limits").
+/// It stands in the ledger's place: each post is a version of its own, with bytes that no other version has. All are
+/// of one length, so they share the chunk that says how they are laid out, and it is stored again with each of them.
 constexpr std::string_view JOURNAL_SOURCE = R"(
 #include <stdint.h>
 #include <string.h>
@@ -64,7 +63,7 @@ NcResult LedgerPost(Ledger* _ledger, uint64_t _waitNanoseconds, int64_t _amount,
     return result;
   }
   *_outTotal += 1;
-  const uint32_t byteCount = 3000 + ((uint32_t)*_outTotal * 10);
+  const uint32_t byteCount = 3000;
   memset(s_bytes, (int)*_outTotal, byteCount);
   return NcContentReplace(NC_IMPORT(NcContent), 0, size, s_bytes, byteCount);
 }
