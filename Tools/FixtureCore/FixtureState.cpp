@@ -541,7 +541,8 @@ std::expected<FixtureState, FixtureFault> BuildFixture(const FixtureInput& _inpu
             .owningTask = names.task,
             .binding = Encoding::ActiveBinding{.app = names.app,
                                                .component = Encoding::NameOfItem(Encoding::ItemKind::Component, _input.centralComponent),
-                                               .exportedInterface = *centralInterface}});
+                                               .exportedInterface = *centralInterface},
+            .isEachVersionWhole = _input.isCentralWhole});
 
   // ── Who may host the two objects, decided by the task's deciding device ──
 

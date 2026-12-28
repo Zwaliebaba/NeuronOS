@@ -386,26 +386,37 @@ namespace
                              });
 }
 
-/// A change and everything it leads to, as sync says what a change leads to (ObjectStoreCore/SyncAnswers.cpp).
-[[nodiscard]] bool HoldsWhole(const StoreIndex& _index, const Crypto::Hash256& _change) noexcept
+/// How a change is here, with everything it leads to, as sync says what a change leads to (ObjectStoreCore/SyncAnswers.cpp).
+enum class HeldAs : std::uint8_t
+{
+  Missing,
+  Whole,
+  WithoutContent // for good, and it is complete all the same
+};
+
+[[nodiscard]] HeldAs HowHeld(const StoreIndex& _index, const Crypto::Hash256& _change) noexcept
 {
   const HeldChange* change = _index.FindChange(_change);
   if (change == nullptr)
   {
-    return false;
+    return HeldAs::Missing;
   }
   if (!change->manifest)
   {
     // A creation is whole by itself. The component it is bound to is not asked for: a store need not hold it as an item
     // of its own, since an app's version carries its components as content (ADR-096), and that is a write.
-    return true;
+    return HeldAs::Whole;
   }
   const HeldManifest* manifest = _index.FindManifest(*change->manifest);
   if (manifest == nullptr || _index.FindItem(Encoding::ItemKind::Manifest, *change->manifest) == nullptr)
   {
-    return false;
+    return HeldAs::Missing;
   }
-  return HoldsWhatItNames(_index, *manifest) || IsCompleteWithoutContent(_index, _change, *manifest);
+  if (HoldsWhatItNames(_index, *manifest))
+  {
+    return HeldAs::Whole;
+  }
+  return IsCompleteWithoutContent(_index, _change, *manifest) ? HeldAs::WithoutContent : HeldAs::Missing;
 }
 
 [[nodiscard]] Encoding::BackupHeld HeldOf(const StoreIndex& _index, const Encoding::AskBackupHeld& _asked) noexcept
@@ -413,8 +424,16 @@ namespace
   Encoding::BackupHeld held;
   for (const Crypto::Hash256& change : _asked.changes)
   {
-    held.missingCount += HoldsWhole(_index, change) ? 0 : 1;
+    const HeldAs heldAs = HowHeld(_index, change);
+    held.missingCount += heldAs == HeldAs::Missing ? 1 : 0;
+    if (heldAs == HeldAs::WithoutContent)
+    {
+      held.withoutContent.push_back(change);
+    }
   }
+  std::ranges::sort(held.withoutContent); // they are asked for in any order, and perhaps twice
+  const auto repeated = std::ranges::unique(held.withoutContent);
+  held.withoutContent.erase(repeated.begin(), repeated.end());
   for (const Crypto::Hash256& record : _asked.records)
   {
     held.missingCount += _index.HoldsRecord(record) ? 0 : 1;

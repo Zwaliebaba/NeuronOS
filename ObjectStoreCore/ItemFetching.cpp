@@ -216,9 +216,33 @@ void ItemFetching::NoteHeard(const Crypto::Hash256& _device) noexcept
   }
 }
 
+std::vector<Crypto::Hash256> ItemFetching::TakeHeardStoodLong() noexcept
+{
+  return std::exchange(m_heardStoodLong, {});
+}
+
 void ItemFetching::TakeAnswer(const Crypto::Hash256& _device, const Sync::ItemsFetched& _fetched) noexcept
 {
   std::set<ItemKey> asked = EndQuestion(_device);
+  // What it says stood long is among the changes it was asked about (ADR-130).
+  m_heardStoodLong.clear();
+  const bool isOfAsked =
+    std::ranges::all_of(_fetched.stoodLong,
+                        [&](const Crypto::Hash256& _version)
+                        {
+                          return std::ranges::any_of(asked,
+                                                     [&](const ItemKey& _key)
+                                                     {
+                                                       const auto found = m_wanted.find(_key);
+                                                       return found != m_wanted.end() && found->second.item.change == _version;
+                                                     });
+                        });
+  if (!isOfAsked)
+  {
+    NoteNotReached(_device); // a store that keeps the rules answers what it was asked
+    return;
+  }
+  m_heardStoodLong = _fetched.stoodLong;
   if (_fetched.pieces.empty())
   {
     // It has none of these, or not by the changes they were asked for with.

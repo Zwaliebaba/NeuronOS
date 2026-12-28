@@ -25,9 +25,11 @@
 namespace Neuron::BrokerCore
 {
 
-/// The last switch of root keys that counts as the log stands, which is also what ends a contest: the one that no other
-/// such switch has seen, and of several the one with the lowest name. None where there never was one.
-[[nodiscard]] std::optional<Crypto::Hash256> LastTurnOf(const Rules::JudgedLog& _log) noexcept;
+/// A name for the judged log as it stands (ADR-130): the hash, as HashKind::IdentityTurn, of every event that cannot be
+/// left out, by its name and its standing, in the order of the names, and then of whether the identity is contested.
+/// Whatever the log takes that has an effect, and every standing that changes, gives another name; the order in which
+/// the events arrived and a start give the same. A store compares it and never looks anything up by it.
+[[nodiscard]] Crypto::Hash256 IdentityTurnOf(const Rules::JudgedLog& _log) noexcept;
 
 class VersionJudging
 {

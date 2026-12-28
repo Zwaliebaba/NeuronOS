@@ -271,6 +271,8 @@ new device as heir. The recovery's state lists them. A lost device that turns up
   first manifest. A device that came back and was then named heir of the lost ones could read what they decided and
   not go on with it. [ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md) (P48) ended this: it gives a chain link
   a kind, and a manifest one of its own.
+- A version that the store took without its content is not missing where a later version of its object is whole
+  ([ADR-130](ADR-130-old-versions-go-after-a-time.md)). The verdict comes with the number of those.
 - A creation counts as whole once the change is held. The component it is bound to is not asked for, because a store
   need not hold it as an item of its own: an app's version carries its components as content (ADR-096), and that is a
   write, which is checked. A component that a store did keep as an item of its own and a node lost is not noticed.

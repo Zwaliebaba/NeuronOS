@@ -252,15 +252,17 @@ enum class VersionNoteKind : std::uint8_t
   WithoutContent = 6,  // the change is taken, or will be, without its chunks: others gave it up, and it is still asked for
   GivenUp = 7,         // its content is given up here, by this store's own count
   WordPutOut = 8,      // a device's word for it no longer keeps it: the same device's later words took its place
-  ContentIsHere = 9    // its chunks have come after all, from a device that kept them: it is a version like any other again
+  ContentIsHere = 9,   // its chunks have come after all, from a device that kept them: it is a version like any other again
+  NotLongByWord = 10,  // the device that decides its object said that it did not stand long there, so it may go here
+  WrittenHere = 11     // on this day this device wrote it, and the store took it from its own broker as its object's head
 };
 
 struct VersionNote
 {
   Crypto::Hash256 version{}; // the change that made it
   VersionNoteKind kind = VersionNoteKind::BecameHead;
-  std::uint64_t day = 0;                 // of BecameHead and CountBegan; zero for every other kind
-  std::optional<Crypto::Hash256> device; // of StoodLongByWord and WordPutOut, and of no other kind
+  std::uint64_t day = 0;                 // of BecameHead, CountBegan and WrittenHere; zero for every other kind
+  std::optional<Crypto::Hash256> device; // of StoodLongByWord, WordPutOut and NotLongByWord, and of no other kind
 
   bool operator==(const VersionNote&) const = default;
 };
@@ -272,8 +274,8 @@ inline constexpr std::size_t VERSION_NOTES_MAX = 1024;
 /// `chunks` are no longer here: those that only the versions given up in this entry named. They are written down, so
 /// that reading the store again never works out another set than the one that was dropped.
 ///
-/// `identityTurn` names the last event that ended a contest of the identity or switched its root keys, as the broker
-/// said it, where that is another one than was noted before. With it every count begins again: no note of CountBegan
+/// `identityTurn` is the broker's name for the judged log of key events as it stood (Crypto::HashKind::IdentityTurn),
+/// where that is another one than was noted before. It is compared and never looked up: it names no event. With it every count begins again: no note of CountBegan
 /// from before it stands.
 ///
 /// It is the only entry of its commit, with one exception: notes that are all WithoutContent, with no chunks and no

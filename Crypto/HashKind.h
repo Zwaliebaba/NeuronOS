@@ -77,7 +77,9 @@ enum class HashKind : std::uint32_t
   TaskRegions = 61,
   // The name of the place at which a new machine and the device that adds it meet on one network, over the pairing's
   // first number (ADR-153). 62 to 64 are other packages'.
-  PairingPlace = 65
+  PairingPlace = 65,
+  // A name for the judged log of key events as it stands, which a store compares and nothing is looked up by (ADR-130).
+  IdentityTurn = 66
 };
 
 /// The hash of `_bytes` as a thing of kind `_kind`: BLAKE2b with a 32-byte result (ADR-003) over the kind's four

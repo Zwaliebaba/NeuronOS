@@ -749,8 +749,28 @@ std::optional<RoundAsk> SyncRound::StartBatch() noexcept
   return AskPeer{.objects = {}, .request = std::move(fetch)};
 }
 
+std::vector<Crypto::Hash256> SyncRound::TakeHeardStoodLong() noexcept
+{
+  return std::exchange(m_heardStoodLong, {});
+}
+
 void SyncRound::TakeChanges(Sync::ChangesFetched& _fetched) noexcept
 {
+  // A version it says stood long is one that a change of this answer came after, and no other (ADR-130).
+  std::set<Crypto::Hash256> followed;
+  for (const std::vector<std::uint8_t>& bytes : _fetched.changes)
+  {
+    const auto change = Encoding::ReadChange(bytes);
+    if (const auto* write = change ? std::get_if<Encoding::WriteObject>(&change->body) : nullptr)
+    {
+      followed.insert(write->follows.begin(), write->follows.end());
+    }
+  }
+  if (!std::ranges::all_of(_fetched.stoodLong, [&followed](const Crypto::Hash256& _version) { return followed.contains(_version); }))
+  {
+    BreakOff();
+    return;
+  }
   for (std::vector<std::uint8_t>& bytes : _fetched.changes)
   {
     const Crypto::Hash256 name = Crypto::HashOf(Crypto::HashKind::Change, bytes);
@@ -778,6 +798,7 @@ void SyncRound::TakeChanges(Sync::ChangesFetched& _fetched) noexcept
                         .isGivenUp = false};
     m_changes.emplace(name, std::move(batched));
   }
+  m_heardStoodLong.insert(m_heardStoodLong.end(), _fetched.stoodLong.begin(), _fetched.stoodLong.end());
   for (std::size_t place = m_entryNext; place != m_batchEnd; ++place)
   {
     const Crypto::Hash256& item = m_entries[place].item;
@@ -949,19 +970,19 @@ std::optional<RoundAsk> SyncRound::AskItems() noexcept
   return AskPeer{.objects = {objects.begin(), objects.end()}, .request = Sync::FetchItems{m_wanted}};
 }
 
-bool SyncRound::TakeGivenUp(const Sync::GivenUpVersion& _version) noexcept
+SyncRound::BatchChange* SyncRound::FindAskedForContent(const Crypto::Hash256& _change) noexcept
 {
-  const auto found = m_changes.find(_version.change);
-  const bool wasAsked = std::ranges::any_of(m_wanted, [&_version](const Sync::WantedPiece& _wanted)
-                                            { return _wanted.change == _version.change && _wanted.kind == Sync::NeededKind::Chunk; });
-  if (found == m_changes.end() || !wasAsked)
-  {
-    return false;
-  }
-  BatchChange& change = found->second;
+  const auto found = m_changes.find(_change);
+  const bool wasAsked = std::ranges::any_of(m_wanted, [&_change](const Sync::WantedPiece& _wanted)
+                                            { return _wanted.change == _change && _wanted.kind == Sync::NeededKind::Chunk; });
+  return found == m_changes.end() || !wasAsked ? nullptr : &found->second;
+}
+
+bool SyncRound::GiveUp(BatchChange& _change) const noexcept
+{
   // Only of an object whose creation says that each version is its whole value. The creation is here, or in the batch.
-  const HeldObject* object = Index().FindObject(change.object);
-  const auto created = m_changes.find(change.object);
+  const HeldObject* object = Index().FindObject(_change.object);
+  const auto created = m_changes.find(_change.object);
   const Encoding::CreateObject* creation = object != nullptr            ? &object->creation
                                            : created != m_changes.end() ? std::get_if<Encoding::CreateObject>(&created->second.change.body)
                                                                         : nullptr;
@@ -969,8 +990,8 @@ bool SyncRound::TakeGivenUp(const Sync::GivenUpVersion& _version) noexcept
   {
     return false;
   }
-  change.isGivenUp = true;
-  change.lackingChunks.clear(); // none of them is asked of this store again
+  _change.isGivenUp = true;
+  _change.lackingChunks.clear(); // none of them is asked of this store again
   return true;
 }
 
@@ -1001,12 +1022,38 @@ bool SyncRound::IsHeldBack(const Crypto::Hash256& _change) const noexcept
 void SyncRound::TakeItems(Sync::ItemsFetched& _fetched) noexcept
 {
   m_phase = Phase::FetchItems;
+  // It speaks of the changes it was asked about, and of no other.
+  if (!std::ranges::all_of(_fetched.stoodLong, [this](const Crypto::Hash256& _version)
+                           { return std::ranges::contains(m_wanted, _version, &Sync::WantedPiece::change); }))
+  {
+    BreakOff();
+    return;
+  }
+  m_heardStoodLong.insert(m_heardStoodLong.end(), _fetched.stoodLong.begin(), _fetched.stoodLong.end());
   for (const Sync::GivenUpVersion& version : _fetched.givenUp)
   {
-    if (!TakeGivenUp(version))
+    BatchChange* change = FindAskedForContent(version.change);
+    if (change == nullptr || !GiveUp(*change))
     {
       BreakOff();
       return;
+    }
+  }
+  for (const Crypto::Hash256& version : _fetched.notInBackup)
+  {
+    BatchChange* change = FindAskedForContent(version);
+    if (change == nullptr)
+    {
+      BreakOff();
+      return;
+    }
+    // The lost device may have let it go as an old version, or the node lost or withholds it: nobody can say. While no
+    // device lets old versions go, only the second can be, and the chunk is missing as any chunk that does not come.
+    // So it is of an object whose versions are not each the whole value. Of any other the version waits for a later one
+    // as a version that was given up does.
+    if (m_history.isDroppingOn)
+    {
+      static_cast<void>(GiveUp(*change));
     }
   }
   if (_fetched.pieces.empty())

@@ -22,12 +22,13 @@ DayCount::DayCount(const DayCountRule& _rule, const std::optional<DayCountState>
   : m_rule(_rule),
     m_steadyNanoseconds(_steadyNanoseconds)
 {
+  m_rule.dayNanoseconds = std::clamp<std::uint64_t>(m_rule.dayNanoseconds, 1, DAY_NANOSECONDS);
   if (_kept)
   {
     m_state = *_kept;
     m_kept = *_kept;
     // A part that is no part: the record is not this build's, and nothing is made of it.
-    m_state.partNanoseconds = std::min(m_state.partNanoseconds, DAY_NANOSECONDS - 1);
+    m_state.partNanoseconds = std::min(m_state.partNanoseconds, m_rule.dayNanoseconds - 1);
   }
   else
   {
@@ -46,9 +47,9 @@ void DayCount::Advance(std::uint64_t _steadyNanoseconds, std::int64_t _wallNanos
   const bool isWallBehind = wall < m_state.wallHighestNanoseconds;
   m_state.wallHighestNanoseconds = std::max(m_state.wallHighestNanoseconds, wall);
   std::uint64_t counted = 0;
-  while (passed >= DAY_NANOSECONDS - m_state.partNanoseconds)
+  while (passed >= m_rule.dayNanoseconds - m_state.partNanoseconds)
   {
-    passed -= DAY_NANOSECONDS - m_state.partNanoseconds;
+    passed -= m_rule.dayNanoseconds - m_state.partNanoseconds;
     m_state.partNanoseconds = 0;
     ++counted;
   }
@@ -57,14 +58,14 @@ void DayCount::Advance(std::uint64_t _steadyNanoseconds, std::int64_t _wallNanos
     m_state.dayCount += counted;
     // The days that were counted have passed on the wall clock too, whatever it showed meanwhile. Time away is what it
     // shows beyond them, within the bound, and only from a clock that is not behind what it showed before.
-    const std::uint64_t ran = counted > (UINT64_MAX - m_state.wallAtDayNanoseconds) / DAY_NANOSECONDS
+    const std::uint64_t ran = counted > (UINT64_MAX - m_state.wallAtDayNanoseconds) / m_rule.dayNanoseconds
                                 ? UINT64_MAX
-                                : m_state.wallAtDayNanoseconds + (counted * DAY_NANOSECONDS);
+                                : m_state.wallAtDayNanoseconds + (counted * m_rule.dayNanoseconds);
     // Only a start can have time away before it: the steady clock saw all the time since, sleep included. So a wall clock
     // that is pushed ahead while the process runs credits nothing.
     if (m_isAwayOpen && !isWallBehind && wall > ran)
     {
-      m_state.dayCount += std::min((wall - ran) / DAY_NANOSECONDS, m_rule.awayDaysMax);
+      m_state.dayCount += std::min((wall - ran) / m_rule.dayNanoseconds, m_rule.awayDaysMax);
     }
     m_isAwayOpen = false;
     m_state.wallAtDayNanoseconds = std::max(ran, wall);
@@ -80,7 +81,7 @@ std::uint64_t DayCount::Days() const noexcept
 std::uint64_t DayCount::NextDueNanoseconds() const noexcept
 {
   // A kept part that is above the present one is of the day before: then the day was counted, and the state is due.
-  const std::uint64_t dueAtPart = std::min(DAY_NANOSECONDS, m_kept.partNanoseconds + m_rule.keepEveryNanoseconds);
+  const std::uint64_t dueAtPart = std::min(m_rule.dayNanoseconds, m_kept.partNanoseconds + m_rule.keepEveryNanoseconds);
   const std::uint64_t left =
     m_state.dayCount != m_kept.dayCount || m_state.partNanoseconds >= dueAtPart ? 0 : dueAtPart - m_state.partNanoseconds;
   return left > UINT64_MAX - m_steadyNanoseconds ? UINT64_MAX : m_steadyNanoseconds + left;

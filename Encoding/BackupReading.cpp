@@ -78,6 +78,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   _archive.U32(_held.missingCount);
   _archive.Require(_held.missingCount <= 2 * BACKUP_HELD_NAMES_MAX, EncodingFault::SizeOutOfRange);
+  DescribeNames(_archive, _held.withoutContent, 0, BACKUP_HELD_NAMES_MAX);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackupAnswer>& _answer) noexcept

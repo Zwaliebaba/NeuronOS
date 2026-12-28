@@ -83,11 +83,13 @@ Broker::Service::Service(Platform::Port& _port, Neighbor& _store, Neighbor& _run
           [this](Encoding::SignedRecord&& _event, LiftCarrier::OnDone&& _onDone)
           {
             // Through the door, which gives no authority: the event counts only if a root key signed it. A switch has a
-            // request of its own there, for the person who made it. One that is handed over was made elsewhere.
+            // request of its own there, for the person who made it. One that is handed over was made elsewhere. So was a
+            // replacement: the rules decide between it and what is held here, as for one that sync brings (ADR-151).
             const auto read = Encoding::ReadKeyEvent(_event.record);
-            if (read && std::holds_alternative<Encoding::SwitchRootKeys>(read->body))
+            if (read && (std::holds_alternative<Encoding::SwitchRootKeys>(read->body) ||
+                         std::holds_alternative<Encoding::ReplaceRootKey>(read->body)))
             {
-              door.TakeCarriedSwitch(std::move(_event), std::move(_onDone));
+              door.TakeCarried(std::move(_event), std::move(_onDone));
               return;
             }
             auto body = Encoding::WriteIdentityRequest(Encoding::IdentityRequest{Encoding::AskSubmit{std::move(_event)}});

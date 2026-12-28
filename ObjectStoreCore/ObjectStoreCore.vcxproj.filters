@@ -18,6 +18,7 @@
     <ClCompile Include="StoreAnswers.cpp" />
     <ClCompile Include="StoreIndex.cpp" />
     <ClCompile Include="StoreSync.cpp" />
+    <ClCompile Include="VersionAging.cpp" />
     <ClCompile Include="SyncAnswers.cpp" />
     <ClCompile Include="SyncRound.cpp" />
   </ItemGroup>
@@ -39,6 +40,7 @@
     <ClInclude Include="StoreAnswers.h" />
     <ClInclude Include="StoreIndex.h" />
     <ClInclude Include="StoreSync.h" />
+    <ClInclude Include="VersionAging.h" />
     <ClInclude Include="SyncAnswers.h" />
     <ClInclude Include="SyncRound.h" />
   </ItemGroup>

@@ -80,6 +80,11 @@ public:
   [[nodiscard]] static std::optional<ShownPicture> MakeSitting(const ShownSitting& _sitting, std::uint64_t _number,
                                                                const Drawing::FontSet& _fonts, const WindowSize& _window) noexcept;
 
+  /// The page that stays when the runtime took a sitting away while the person typed into it (ADR-159). It is the
+  /// screen's own, as the sitting's.
+  [[nodiscard]] static std::optional<ShownPicture> MakeSittingClosed(std::uint64_t _number, const Drawing::FontSet& _fonts,
+                                                                     const WindowSize& _window) noexcept;
+
   [[nodiscard]] std::uint64_t Number() const noexcept;
   [[nodiscard]] bool IsAppLeftOut() const noexcept;
   /// The question's number, if there is one, and whether every word of it is inside the window and none is cut off.
@@ -88,6 +93,8 @@ public:
   /// It is the page of a sitting with the fallback key, and whether that page says that the screen is at work.
   [[nodiscard]] bool IsSitting() const noexcept;
   [[nodiscard]] bool IsSittingAtWork() const noexcept;
+  /// It is the page that says a sitting was closed. IsSitting is true of it too.
+  [[nodiscard]] bool IsSittingClosed() const noexcept;
 
   /// Draws all of it on a surface as large as the window.
   void Paint(Drawing::Surface& _surface) const noexcept;
@@ -113,6 +120,7 @@ private:
   bool m_isQuestionWhole = false;
   bool m_isSitting = false;
   bool m_isSittingAtWork = false;
+  bool m_isSittingClosed = false;
 };
 
 } // namespace Neuron::ScreenCore

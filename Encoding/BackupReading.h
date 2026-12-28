@@ -119,6 +119,9 @@ struct BackupItemPiece
 struct BackupHeld
 {
   std::uint32_t missingCount = 0;
+  /// Of the changes that are not missing, the versions that are here without their content, for good (ADR-130): a later
+  /// version of the object is here whole. In ascending order, each once.
+  std::vector<Crypto::Hash256> withoutContent;
 
   bool operator==(const BackupHeld&) const = default;
 };

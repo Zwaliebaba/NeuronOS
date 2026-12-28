@@ -25,29 +25,23 @@ constexpr std::uint32_t WRITES_ANSWER_BYTES_MAX =
 
 } // namespace
 
-std::optional<Crypto::Hash256> LastTurnOf(const Rules::JudgedLog& _log) noexcept
+Crypto::Hash256 IdentityTurnOf(const Rules::JudgedLog& _log) noexcept
 {
-  const auto isSwitch = [&_log](std::size_t _index)
-  { return _log.events[_index].kind == Rules::KeyEventKind::Switch && _log.standings[_index] == Rules::EventStanding::Counts; };
-  std::optional<Crypto::Hash256> last;
+  std::vector<std::uint8_t> bytes;
+  bytes.reserve(_log.events.size() * (Crypto::HASH256_BYTES + 1) + 1);
   for (std::size_t index = 0; index != _log.events.size(); ++index)
   {
-    if (!isSwitch(index))
+    // An event that can be left out may be dropped and taken again whenever it is offered (ADR-033): it is no turn.
+    if (index < _log.isSpent.size() && _log.isSpent[index] != 0)
     {
       continue;
     }
-    bool isSeen = false;
-    for (std::size_t other = 0; other != _log.events.size() && !isSeen; ++other)
-    {
-      isSeen = other != index && isSwitch(other) && Rules::HasSeen(_log, other, index);
-    }
-    // The events are ordered by name, so the first that nothing has seen is the one with the lowest.
-    if (!isSeen && !last)
-    {
-      last = _log.events[index].id;
-    }
+    const Crypto::Hash256& id = _log.events[index].id;
+    bytes.insert(bytes.end(), id.begin(), id.end());
+    bytes.push_back(static_cast<std::uint8_t>(_log.standings[index]));
   }
-  return last;
+  bytes.push_back(_log.isContested ? std::uint8_t{1} : std::uint8_t{0});
+  return Crypto::HashOf(Crypto::HashKind::IdentityTurn, bytes);
 }
 
 VersionJudging::VersionJudging(ServingParts& _parts) noexcept
@@ -304,7 +298,7 @@ void VersionJudging::Say(const Asked& _asked, Encoding::VersionsVerdict _verdict
                                        .results = Encoding::VersionsJudged{.verdict = _verdict,
                                                                            .view = m_parts.view.Number(),
                                                                            .value = _value,
-                                                                           .identityTurn = LastTurnOf(m_parts.identity.log.Judged())}});
+                                                                           .identityTurn = IdentityTurnOf(m_parts.identity.log.Judged())}});
 }
 
 } // namespace Neuron::BrokerCore

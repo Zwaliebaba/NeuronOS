@@ -148,6 +148,9 @@ public:
   /// Whether the store has no room for what the round would keep.
   [[nodiscard]] bool IsStoreFull() const noexcept;
 
+  /// The versions the other device said stood long on it, in the answers taken since this was last called. Each was a
+  /// version an answer could speak of; whether the device may speak at all is the caller's to check.
+  [[nodiscard]] std::vector<Crypto::Hash256> TakeHeardStoodLong() noexcept;
   /// The objects that have gained changes since this was last asked.
   [[nodiscard]] std::set<Crypto::Hash256> TakeChangedObjects() noexcept;
 
@@ -225,8 +228,11 @@ private:
   void TakeChanges(Sync::ChangesFetched& _fetched) noexcept;
   [[nodiscard]] std::optional<RoundAsk> AskItems() noexcept;
   void TakeItems(Sync::ItemsFetched& _fetched) noexcept;
-  /// Notes that the other store gave a version's content up. False if no store that keeps the rules would say so.
-  [[nodiscard]] bool TakeGivenUp(const Sync::GivenUpVersion& _version) noexcept;
+  /// The change of the batch, if this round asked for a chunk by it; else null.
+  [[nodiscard]] BatchChange* FindAskedForContent(const Crypto::Hash256& _change) noexcept;
+  /// Notes that a version's content does not come. False, and nothing noted, unless each version of the object is its
+  /// whole value.
+  [[nodiscard]] bool GiveUp(BatchChange& _change) const noexcept;
   /// Whether taking this change leaves the object's value as it is, and that value whole: the change does not count
   /// for the object's order, as that of a removed device above its heir's start, and every head is here with its chunks.
   [[nodiscard]] bool LeavesAWholeValue(const BatchChange& _change) const noexcept;
@@ -317,6 +323,9 @@ private:
   std::vector<WholeItem> m_toKeep; // waiting for room
   std::set<Crypto::Hash256> m_triedComponents;
   std::vector<Sync::WantedPiece> m_wanted;
+  /// Versions the other device said stood long on it, in answers taken since they were last asked for. No more than
+  /// one answer holds: whoever runs the round takes them after each.
+  std::vector<Crypto::Hash256> m_heardStoodLong;
   HistoryRule m_history;
 };
 

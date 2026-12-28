@@ -110,7 +110,8 @@ std::expected<void, StoreFault> StoreIndex::TakeRecord(std::span<const std::uint
   m_unfinished.reset();
   if (commit != nullptr)
   {
-    auto judged = JudgeCommit(*this, *commit, CommitOrigin::Settled, {});
+    // What was written before stands: its notes are not judged again, so no period is held against them.
+    auto judged = JudgeCommit(*this, *commit, CommitOrigin::Settled, {}, {}, 0, {});
     if (!judged)
     {
       return std::unexpected(judged.error().fault);
@@ -412,6 +413,7 @@ void StoreIndex::TakePart(NotedVersions& _part) noexcept
     for (auto& [version, noted] : m_versionNotes)
     {
       noted.countBeganDay.reset();
+      noted.notLongBy.reset(); // whoever said so may be suspended or removed by now
     }
     std::erase_if(m_versionNotes, forget);
   }
@@ -452,6 +454,14 @@ void StoreIndex::TakePart(NotedVersions& _part) noexcept
       break;
     case Encoding::VersionNoteKind::ContentIsHere:
       noted.content = VersionContent::Here;
+      break;
+    case Encoding::VersionNoteKind::NotLongByWord:
+      noted.notLongBy = note.device;
+      break;
+    case Encoding::VersionNoteKind::WrittenHere:
+      // It was the head from that day, too. The first day stands for both.
+      noted.writtenDay = noted.writtenDay.value_or(note.day);
+      noted.headSinceDay = noted.headSinceDay.value_or(note.day);
       break;
     }
     if (forget(*found))
@@ -827,6 +837,40 @@ void StoreIndex::TakeLink(const Crypto::Hash256& _device, const Encoding::ChainE
 const HeldItem* StoreIndex::FindItem(Encoding::ItemKind _kind, const Crypto::Hash256& _name) const noexcept
 {
   return Find(m_items, {_kind, _name});
+}
+
+std::vector<std::optional<std::uint64_t>> StoreIndex::LaterHeadDays(const HeldObject& _object) const
+{
+  std::vector<std::optional<std::uint64_t>> days(_object.writes.size());
+  std::optional<std::uint64_t> earliest;
+  for (std::size_t place = _object.writes.size(); place != 0; --place)
+  {
+    days[place - 1] = earliest;
+    const HeldVersionNotes* noted = FindVersionNotes(_object.writes[place - 1]);
+    if (noted != nullptr && noted->headSinceDay)
+    {
+      earliest = std::min(earliest.value_or(*noted->headSinceDay), *noted->headSinceDay);
+    }
+  }
+  return days;
+}
+
+std::set<Crypto::Hash256> StoreIndex::StoodLongHere(const HeldObject& _object, std::uint64_t _periodDays) const
+{
+  std::set<Crypto::Hash256> stood;
+  const std::vector<std::optional<std::uint64_t>> laterDays = LaterHeadDays(_object);
+  for (std::size_t place = 0; place != _object.writes.size(); ++place)
+  {
+    // A later head that has no day yet gets today's at the next look.
+    const std::optional<std::uint64_t> replaced = laterDays[place] || !m_dayCount ? laterDays[place] : std::optional(m_dayCount->dayCount);
+    const HeldVersionNotes* noted = FindVersionNotes(_object.writes[place]);
+    const std::optional<std::uint64_t> since = noted == nullptr ? std::nullopt : noted->headSinceDay;
+    if (replaced && since && !_object.heads.contains(_object.writes[place]) && *replaced >= *since && *replaced - *since >= _periodDays)
+    {
+      stood.insert(_object.writes[place]);
+    }
+  }
+  return stood;
 }
 
 bool StoreIndex::LacksContent(const Crypto::Hash256& _version) const noexcept

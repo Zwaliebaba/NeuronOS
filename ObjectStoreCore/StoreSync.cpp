@@ -80,7 +80,8 @@ StoreSync::StoreSync(ObjectStorage& _storage, const HistoryRule& _history) noexc
   : m_storage(_storage),
     m_history(_history),
     m_fetching(_storage),
-    m_keeping(_storage, m_fetching)
+    m_keeping(_storage, m_fetching),
+    m_aging(_storage, m_keeping, _history)
 {
 }
 
@@ -102,7 +103,7 @@ Encoding::BrokerToStoreAnswer StoreSync::Serve(const Encoding::ServeSync& _reque
   FindPeers();
   // The broker says with every message what the two devices share. One it did not fill in shares nothing.
   const SharedObjects shared(_request.scope);
-  SyncServed served = AnswerSync(m_storage.Index(), m_places, *request, shared, _reading);
+  SyncServed served = AnswerSync(m_storage.Index(), m_places, *request, shared, _reading, m_history.periodDays, m_self);
   if (_reading.IsLacking())
   {
     return NotDone<Answer>(PCode::Outcome::Busy, 0);
@@ -246,10 +247,15 @@ void StoreSync::FindPeers() noexcept
     else if (const auto* removed = std::get_if<Encoding::RemoveDevice>(&event->body))
     {
       // A round with it that is under way ends when the broker refuses the next question.
-      if (const auto found = m_peers.find(removed->device); found != m_peers.end() && !found->second.round)
+      const auto found = m_peers.find(removed->device);
+      if (found != m_peers.end() && !found->second.round)
       {
         m_fetching.NoteNotReached(found->first); // a question for items that is out is answered to nobody
         m_peers.erase(found);
+      }
+      else if (found != m_peers.end())
+      {
+        found->second.isRemoved = true;
       }
     }
   }
@@ -440,7 +446,37 @@ void StoreSync::Advance(std::uint64_t _nowNanoseconds, Ipc::Connection& _broker,
     m_noticeReceipt = m_storage.Receipt();
   }
   AskForItems(_nowNanoseconds, _broker);
+  AskOfVersions(_nowNanoseconds, _broker);
+  AskDeciders(_nowNanoseconds, _broker);
   GiveNotices(_nowNanoseconds, _runtime);
+}
+
+VersionAging& StoreSync::Aging() noexcept
+{
+  return m_aging;
+}
+
+void StoreSync::AskOfVersions(std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept
+{
+  m_aging.Advance(_nowNanoseconds);
+  if (m_agingCall || m_isBrokerGone)
+  {
+    return;
+  }
+  const auto question = m_aging.NextQuestion();
+  if (!question)
+  {
+    return;
+  }
+  auto record = Encoding::WriteStoreToBroker(Encoding::StoreToBroker{*question});
+  const auto call = record ? _broker.Call(std::move(*record), TAKEN_ANSWER_BYTES_MAX, _nowNanoseconds + SYNC_CALL_NANOSECONDS)
+                           : std::unexpected(Ipc::CallFault::Full);
+  if (!call)
+  {
+    m_aging.TakeAnswer(nullptr, _nowNanoseconds); // asked again after a later look
+    return;
+  }
+  m_agingCall = *call;
 }
 
 // ── What is kept here ──
@@ -449,6 +485,7 @@ void StoreSync::NoteSelf(const std::optional<Crypto::Hash256>& _self) noexcept
 {
   m_isSelfFound = m_isSelfFound && m_self == _self;
   m_self = _self;
+  m_storage.NoteSelf(_self);
 }
 
 ContentKeeping& StoreSync::Keeping() noexcept
@@ -579,6 +616,57 @@ void StoreSync::AskForItems(std::uint64_t _nowNanoseconds, Ipc::Connection& _bro
   }
 }
 
+void StoreSync::AskDeciders(std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept
+{
+  if (m_isBrokerGone || !m_history.isDroppingOn)
+  {
+    return;
+  }
+  for (auto& [device, peer] : m_peers)
+  {
+    // Only one whose answer would be taken is asked.
+    if (peer.deciderCall || peer.role != Encoding::DeviceRole::Home || peer.isSuspended || peer.isRemoved)
+    {
+      continue;
+    }
+    auto question = m_aging.NextDeciderQuestion(device);
+    if (!question)
+    {
+      continue;
+    }
+    auto message = Sync::WriteSyncRequest(question->request);
+    const auto record = message ? Encoding::WriteStoreToBroker(Encoding::StoreToBroker{Encoding::CarrySync{
+                                    .device = device, .objects = {question->request.object}, .message = std::move(*message)}})
+                                : std::unexpected(message.error());
+    const auto call = record ? _broker.Call(*record, CARRIED_ANSWER_BYTES_MAX, _nowNanoseconds + SYNC_CALL_NANOSECONDS)
+                             : std::unexpected(Ipc::CallFault::Full);
+    if (!call)
+    {
+      continue; // asked after a later look
+    }
+    peer.deciderQuestion = std::move(*question);
+    peer.deciderCall = *call;
+  }
+}
+
+void StoreSync::TakeDeciderAnswer(const Crypto::Hash256& _device, Peer& _peer, std::span<const std::uint8_t> _record) noexcept
+{
+  const std::optional<DeciderQuestion> question = std::exchange(_peer.deciderQuestion, std::nullopt);
+  auto answer = Encoding::ReadStoreToBrokerAnswer(_record);
+  const auto* carried =
+    answer && answer->outcome == PCode::Outcome::Done && answer->results ? std::get_if<Encoding::SyncCarried>(&*answer->results) : nullptr;
+  auto message = carried == nullptr ? std::unexpected(Encoding::EncodingFault::Truncated) : Sync::ReadSyncAnswer(carried->message);
+  const auto* answered = message ? std::get_if<Sync::StoodAnswered>(&*message) : nullptr;
+  // Who speaks is checked here, as for a word that a version stood long: a home device by the key events here, which
+  // no event here suspends or removes. That it is the object's decider is for the aging to check.
+  if (answered == nullptr || !question || question->device != _device || _peer.role != Encoding::DeviceRole::Home || _peer.isSuspended ||
+      _peer.isRemoved)
+  {
+    return;
+  }
+  m_aging.TakeDeciderAnswer(*question, *answered);
+}
+
 void StoreSync::TakeItemsAnswer(const Crypto::Hash256& _device, std::span<const std::uint8_t> _record) noexcept
 {
   auto answer = Encoding::ReadStoreToBrokerAnswer(_record);
@@ -593,6 +681,7 @@ void StoreSync::TakeItemsAnswer(const Crypto::Hash256& _device, std::span<const 
   }
   m_fetching.TakeAnswer(_device, *fetched);
   m_keeping.NoteFetchAnswered();
+  TakeWords(_device, m_fetching.TakeHeardStoodLong());
 }
 
 void StoreSync::RunRound(const Crypto::Hash256& _device, Peer& _peer, std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept
@@ -723,6 +812,10 @@ void StoreSync::OnBrokerEvent(const Ipc::CallEvent& _event, std::uint64_t _nowNa
   if (std::holds_alternative<Ipc::ConnectionClosed>(_event))
   {
     m_isBrokerGone = true;
+    if (std::exchange(m_agingCall, std::nullopt))
+    {
+      m_aging.TakeAnswer(nullptr, _nowNanoseconds); // the question that was out gets no answer
+    }
     for (auto& [device, peer] : m_peers)
     {
       if (peer.round)
@@ -739,6 +832,28 @@ void StoreSync::OnBrokerEvent(const Ipc::CallEvent& _event, std::uint64_t _nowNa
     return;
   }
   const Ipc::OutgoingCallId call = arrived != nullptr ? arrived->call : ended->call;
+  if (m_agingCall == call)
+  {
+    m_agingCall.reset();
+    auto answer =
+      arrived != nullptr ? Encoding::ReadStoreToBrokerAnswer(arrived->record) : std::unexpected(Encoding::EncodingFault::Truncated);
+    const auto* judged = answer && answer->outcome == PCode::Outcome::Done && answer->results
+                           ? std::get_if<Encoding::VersionsJudged>(&*answer->results)
+                           : nullptr;
+    m_aging.TakeAnswer(judged, _nowNanoseconds);
+    return;
+  }
+  if (const auto decider = std::ranges::find_if(m_peers, [call](const auto& _peer) noexcept { return _peer.second.deciderCall == call; });
+      decider != m_peers.end())
+  {
+    decider->second.deciderCall.reset();
+    if (arrived != nullptr)
+    {
+      TakeDeciderAnswer(decider->first, decider->second, arrived->record);
+    }
+    decider->second.deciderQuestion.reset(); // without an answer the same is asked after a later look
+    return;
+  }
   if (const auto fetcher = std::ranges::find_if(m_peers, [call](const auto& _peer) noexcept { return _peer.second.fetchCall == call; });
       fetcher != m_peers.end())
   {
@@ -829,8 +944,28 @@ void StoreSync::TakeAnswer(Peer& _peer, std::span<const std::uint8_t> _record, s
   TakeChangedObjects(_peer);
 }
 
+void StoreSync::TakeWords(const Crypto::Hash256& _device, const std::vector<Crypto::Hash256>& _versions) noexcept
+{
+  // Who speaks is checked here, and not left to the other store's silence (ADR-130): the device the broker carried
+  // the question to, which the key events here name as a home device, and which no event here suspends or removes.
+  const auto peer = m_peers.find(_device);
+  if (_versions.empty() || peer == m_peers.end() || peer->second.role != Encoding::DeviceRole::Home || peer->second.isSuspended ||
+      peer->second.isRemoved)
+  {
+    return;
+  }
+  m_aging.TakeWords(_device, _versions);
+}
+
 void StoreSync::TakeChangedObjects(Peer& _peer) noexcept
 {
+  // The device that answered, which is not the one whose chain the changes are of.
+  const std::vector<Crypto::Hash256> heard = _peer.round->TakeHeardStoodLong();
+  const auto answerer = std::ranges::find_if(m_peers, [&_peer](const auto& _one) noexcept { return &_one.second == &_peer; });
+  if (answerer != m_peers.end())
+  {
+    TakeWords(answerer->first, heard);
+  }
   std::set<Crypto::Hash256> changed = _peer.round->TakeChangedObjects();
   if (!changed.empty())
   {
@@ -978,7 +1113,7 @@ void StoreSync::GiveNotices(std::uint64_t _nowNanoseconds, Ipc::Connection& _run
 
 std::uint64_t StoreSync::NextWakeNanoseconds() const noexcept
 {
-  std::uint64_t wake = m_keeping.NextLookNanoseconds();
+  std::uint64_t wake = std::min(m_keeping.NextLookNanoseconds(), m_aging.NextLookNanoseconds());
   if (m_isBrokerGone)
   {
     return wake;

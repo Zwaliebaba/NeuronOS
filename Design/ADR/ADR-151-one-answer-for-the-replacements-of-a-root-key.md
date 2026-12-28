@@ -79,16 +79,21 @@ above are a circle for every holder, and one root key contests the identity with
 
 - **A replacement that knows of another can take its place**, when its hash is lower. Before, it was void. That
   protection was thin: a signer who leaves the name out got the same effect before this change. But a person who
-  replaces a key that is already replaced can now undo the first replacement and what its key signed. The broker
-  prepares such an event without asking (`IdentityDesk::PrepareWith`). It should refuse to prepare a replacement of
-  a key that is no root key as this device judges; that is not built here.
+  replaces a key that is already replaced can now undo the first replacement and what its key signed. So the broker
+  prepares no replacement of a key that is no root key as this device judges, and answers with detail 226
+  `KeyIsNoRootKey` *(owner, 2026-12-27)*. It answers the same when one is handed in that was prepared before the
+  other replacement arrived. That keeps a person from undoing their own replacement on a device that has heard of it.
+  It does not hold a device that has not heard of the first, nor whoever signs without the desk: between those the
+  rules decide, by the lower hash. Nor is it asked of a replacement that another device hands over, by sync or with
+  the lift of a suspension: the one that stands may come to a device that holds another.
 - **Losing replacements stay in the log**, and count toward the 512 of their layer. One root key can fill the layer
   by itself with 512 plain replacements of the other key, after which no replacement is taken until a switch empties
   it. **At that ceiling the order of arrival decides again**: which 512 a device holds is first come, first held, so
   a device that is given the lowest hash after its layer is full never takes it, and stands on another key than a
   device that was given it first. Neither is contested, and only a switch ends it. Before this change a loser was
-  dropped on arrival, and filling the layer took a chain of 512 replacements that all count. The rules could give a
-  full layer one answer, as they do for suspensions; that is not designed here.
+  dropped on arrival, and filling the layer took a chain of 512 replacements that all count. Keeping the same
+  512 on every device, by a fixed order, was tried in the harness and is worse: whoever signs replacements then
+  chooses which ones go, also the owner's on a device that holds it. So this stays as it is *(owner, 2026-12-27)*.
 - **Whoever holds one root key can still contest the identity alone.** They sign two replacements of the other key,
   and with the key that the losing one named they replace their own key, without naming the winner. That was so
   before this change and is not changed by it.
@@ -104,7 +109,8 @@ above are a circle for every holder, and one root key contests the identity with
 - **Point 1 alone.** The smallest change. One root key can then contest the identity alone with three events, and a
   person's slip (two replacements while apart, and a third of the same key) costs the fallback key.
 - **Only the broker refuses to prepare the third replacement.** No rule changes. It stops the slip and nothing else:
-  whoever signs with a root key does not go through the desk's preparing.
+  whoever signs with a root key does not go through the desk's preparing. The refusal was built later beside the
+  rule change, for the cost named above.
 - **Leave the rules and write the limit down.** R25 and `KeyEventLog.h` would then say what the code does not do.
 
 ## What the harness checks now

@@ -217,6 +217,14 @@ bool IndexRecords::FillVersionNotes() noexcept
       const bool isGivenUp = held.content == VersionContent::GivenUp;
       note(isGivenUp ? Encoding::VersionNoteKind::GivenUp : Encoding::VersionNoteKind::WithoutContent, 0, std::nullopt);
     }
+    if (held.notLongBy)
+    {
+      note(Encoding::VersionNoteKind::NotLongByWord, 0, held.notLongBy);
+    }
+    if (held.writtenDay)
+    {
+      note(Encoding::VersionNoteKind::WrittenHere, held.writtenDay.value_or(0), std::nullopt);
+    }
     if (!entry.notes.empty() && entry.notes.size() + notes.size() > Encoding::VERSION_NOTES_MAX)
     {
       break;

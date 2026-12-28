@@ -19,12 +19,13 @@ from EncodingSamples import ROOT, ZEROS, constant, hex_lines, link, listed, name
 
 OUTPUT = ROOT / "Tests" / "SyncTests" / "SyncSamples.h"
 
-VERSION = u16(2)  # of these messages (ADR-130 made the second)
+VERSION = u16(5)  # of these messages (ADR-130 made the second to the fifth)
 
 NO = u8(0)
 YES = u8(1)
 KEY_EVENTS, CREDENTIALS = u8(1), u8(2)
 MANIFEST, CHUNK, COMPONENT, EPOCH = u8(1), u8(2), u8(3), u8(4)
+NOT_KNOWN, STOOD_LONG, NOT_LONG = u8(1), u8(2), u8(3)  # what a device says of a version it was asked about
 A_CHANGE, A_KEY_EVENT, A_CALL = u8(1) + YES, u8(2) + YES, u8(5) + NO  # the kind in the link (ADR-129), and whether the item is given
 
 
@@ -54,6 +55,7 @@ def questions():
     "FetchChanges": message(4, listed([name(0x62), name(0x61)])),
     "FetchItems": message(5, listed([name(0x61) + MANIFEST + name(0x71) + u32(0), name(0x61) + CHUNK + name(0x81) + u32(4096),
                                      name(0x63) + COMPONENT + name(0x91) + u32(0), name(0x61) + EPOCH + name(0xA2) + u32(0)])),
+    "AskStood": message(6, name(0x15) + listed([name(0x61), name(0x62), name(0x64)])),
   }
 
 
@@ -68,11 +70,16 @@ def answers():
                                          u8(3) + sized(b"\x34") + sized(b"\x24"), u8(4) + sized(b"\x35") + sized(b"\x26")])),
     "ChainsCompared": message(3, listed([stretch, first]) + NO),
     "NothingCompared": message(3, listed([]) + YES),
-    "ChangesFetched": message(4, listed([sized(b"\x41\x42"), sized(b"\x43")])),
+    "ChangesFetched": message(4, listed([sized(b"\x41\x42"), sized(b"\x43")]) + listed([])),
+    "ChangesThatEndedLongVersions": message(4, listed([sized(b"\x41\x42"), sized(b"\x43")]) + listed([name(0x65)])),
     "ItemsFetched": message(5, listed([name(0x61) + MANIFEST + name(0x71) + u32(3) + u32(0) + sized(b"\x51\x52\x53"),
-                                       name(0x61) + CHUNK + name(0x81) + u32(8192) + u32(4096) + sized(b"\x54\x55")]) + listed([])),
-    "ItemsGivenUp": message(5, listed([]) + listed([name(0x63) + name(0x69), name(0x64) + name(0x69)])),
-    "NoItemsFetched": message(5, listed([]) + listed([])),
+                                       name(0x61) + CHUNK + name(0x81) + u32(8192) + u32(4096) + sized(b"\x54\x55")]) + listed([])
+                            + listed([]) + listed([])),
+    "ItemsGivenUp": message(5, listed([]) + listed([name(0x63) + name(0x69), name(0x64) + name(0x69)]) + listed([]) + listed([])),
+    "ItemsOfLongVersions": message(5, listed([]) + listed([]) + listed([name(0x61), name(0x62)]) + listed([])),
+    "ItemsNotInTheBackup": message(5, listed([]) + listed([]) + listed([]) + listed([name(0x63), name(0x65)])),
+    "NoItemsFetched": message(5, listed([]) + listed([]) + listed([]) + listed([])),
+    "StoodAnswered": message(6, listed([NOT_LONG, STOOD_LONG, NOT_KNOWN])),
   }
 
 

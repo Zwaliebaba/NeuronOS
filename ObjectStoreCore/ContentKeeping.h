@@ -89,6 +89,17 @@ public:
   /// The tasks that became ready, or are ready no longer, since this was last asked.
   [[nodiscard]] std::set<Crypto::Hash256> TakeChangedTasks() noexcept;
 
+  // ── For what gives old versions up (ADR-130) ──
+
+  /// Whether a version is here with its manifest and every chunk, all of it durable and read back from the byte store
+  /// in this life of the process, or there when it opened.
+  [[nodiscard]] bool IsReadBackWhole(const Crypto::Hash256& _version) const noexcept;
+  /// A version that is to be read back although no task needs it: the head beside which something is about to go.
+  /// It is asked for at each look that wants it.
+  void WantReadBack(const Crypto::Hash256& _version) noexcept;
+  /// Whether something of the object was read or written within KEEPING_USED_NANOSECONDS.
+  [[nodiscard]] bool WasUsedLately(const Crypto::Hash256& _object, std::uint64_t _nowNanoseconds) const noexcept;
+
   // ── Reading back ──
 
   /// An item to be read back and held against its name, or none.
@@ -152,6 +163,7 @@ private:
   bool m_hasMoreContent = false; // more of it is to be asked for than there was room for at the last look
   std::uint64_t m_lookedNanoseconds = 0;
 
+  std::set<Crypto::Hash256> m_headsToReadBack;           // versions, for VersionAging; taken at the next look
   std::set<StoredItem> m_readBack;                       // since this process opened the store, or the store was written anew
   std::uint64_t m_rewriteCount = 0;                      // of the store, when m_readBack was last right
   std::set<Crypto::Hash256> m_epochsForThis;             // whose records wrap the key for this device

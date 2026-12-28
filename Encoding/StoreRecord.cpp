@@ -28,7 +28,7 @@ template <> struct LastNumber<ItemKind>
 
 template <> struct LastNumber<VersionNoteKind>
 {
-  static constexpr VersionNoteKind VALUE = VersionNoteKind::ContentIsHere;
+  static constexpr VersionNoteKind VALUE = VersionNoteKind::WrittenHere;
 };
 
 template <> struct LastNumber<KeepingService>
@@ -147,9 +147,11 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   DescribeName(_archive, _note.version);
   _archive.Enumerated(_note.kind);
   _archive.U64(_note.day);
-  const bool hasDay = _note.kind == VersionNoteKind::BecameHead || _note.kind == VersionNoteKind::CountBegan;
+  const bool hasDay =
+    _note.kind == VersionNoteKind::BecameHead || _note.kind == VersionNoteKind::CountBegan || _note.kind == VersionNoteKind::WrittenHere;
   _archive.Require(hasDay || _note.day == 0, EncodingFault::Contradiction);
-  const bool hasDevice = _note.kind == VersionNoteKind::StoodLongByWord || _note.kind == VersionNoteKind::WordPutOut;
+  const bool hasDevice = _note.kind == VersionNoteKind::StoodLongByWord || _note.kind == VersionNoteKind::WordPutOut ||
+                         _note.kind == VersionNoteKind::NotLongByWord;
   _archive.Implied(_note.device, hasDevice, [&_archive](auto& _device) { DescribeName(_archive, _device); });
 }
 

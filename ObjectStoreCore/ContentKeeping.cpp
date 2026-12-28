@@ -340,6 +340,25 @@ void ContentKeeping::Look() noexcept
     m_pinnedHeldBytes += held == nullptr ? 0 : held->itemBytes;
   }
   LookForContent(behind, toFetch);
+  for (const Crypto::Hash256& version : std::exchange(m_headsToReadBack, {}))
+  {
+    Needs needs;
+    AddVersion(version, needs);
+    for (const auto& [item, needed] : needs.items)
+    {
+      const HeldItem* held = index.FindItem(item.first, item.second);
+      if (held == nullptr || WasReadBack(item, *held))
+      {
+        continue;
+      }
+      const bool isDurable = m_storage.IsRecordDurable(LastRecordOf(*held));
+      m_awaitsDurable = m_awaitsDurable || !isDurable;
+      if (isDurable)
+      {
+        m_toReadBack.insert(item);
+      }
+    }
+  }
   m_fetching.KeepOnly(behind);
   for (std::size_t place = 0; place != std::min(toFetch.size(), KEEPING_FETCH_MAX); ++place)
   {
@@ -368,6 +387,36 @@ std::set<Crypto::Hash256> ContentKeeping::TakeChangedTasks() noexcept
 std::optional<ContentKeeping::StoredItem> ContentKeeping::NextToReadBack() const noexcept
 {
   return m_toReadBack.empty() ? std::nullopt : std::optional(*m_toReadBack.begin());
+}
+
+bool ContentKeeping::IsReadBackWhole(const Crypto::Hash256& _version) const noexcept
+{
+  const StoreIndex& index = m_storage.Index();
+  const HeldChange* change = index.FindChange(_version);
+  const HeldManifest* manifest = change == nullptr || !change->manifest ? nullptr : index.FindManifest(*change->manifest);
+  if (manifest == nullptr || m_rewriteCount != m_storage.RewriteCount())
+  {
+    return false;
+  }
+  const auto isReadBack = [&](ItemKind _kind, const Crypto::Hash256& _name)
+  {
+    const HeldItem* held = index.FindItem(_kind, _name);
+    return held != nullptr && m_storage.IsRecordDurable(LastRecordOf(*held)) && WasReadBack({_kind, _name}, *held);
+  };
+  return isReadBack(ItemKind::Manifest, change->manifest.value_or(Crypto::Hash256{})) &&
+         std::ranges::all_of(manifest->chunks, [&](const Crypto::Hash256& _chunk) { return isReadBack(ItemKind::Chunk, _chunk); });
+}
+
+void ContentKeeping::WantReadBack(const Crypto::Hash256& _version) noexcept
+{
+  m_headsToReadBack.insert(_version);
+  m_isDirty = true;
+}
+
+bool ContentKeeping::WasUsedLately(const Crypto::Hash256& _object, std::uint64_t _nowNanoseconds) const noexcept
+{
+  const auto used = m_usedNanoseconds.find(_object);
+  return used != m_usedNanoseconds.end() && used->second != 0 && _nowNanoseconds - used->second < KEEPING_USED_NANOSECONDS;
 }
 
 void ContentKeeping::LookForContent(std::set<ItemFetching::ItemKey>& _behind, std::vector<NeededItem>& _toFetch) noexcept

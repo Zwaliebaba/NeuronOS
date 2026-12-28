@@ -194,6 +194,12 @@ struct HeldVersionNotes
   std::optional<std::uint64_t> countBeganDay; // the day on which it began to grow old, while nothing stopped that
   bool hasStoodLong = false;                  // by this store's own count
   std::set<Crypto::Hash256> stoodLongBy;      // the devices on whose word it is kept
+  /// The device that decides its object, where that one said that the version did not stand long there. It stands
+  /// until the identity turns.
+  std::optional<Crypto::Hash256> notLongBy;
+  /// The day this device wrote it, noted when the store took the write from its own broker. Only such a day is the
+  /// day it happened: a day a look noted, or one for a write that came by sync, is later.
+  std::optional<std::uint64_t> writtenDay;
   VersionContent content = VersionContent::Here;
 
   bool operator==(const HeldVersionNotes&) const = default;
@@ -408,6 +414,14 @@ public:
   /// it names is not here. The note alone does not say so: the chunks may have come since, from a device that kept
   /// them, before anything wrote that down.
   [[nodiscard]] bool LacksContent(const Crypto::Hash256& _version) const noexcept;
+  /// For each write of an object, in their order: the earliest day on which a write after it was noted as the
+  /// object's head, if one was. One pass over the writes.
+  [[nodiscard]] std::vector<std::optional<std::uint64_t>> LaterHeadDays(const HeldObject& _object) const;
+  /// The versions of an object that were its value here for `_periodDays` days of this store's own count (ADR-130),
+  /// as two days work it out: the day a version was noted as the head, and the earliest day a later one was, or today
+  /// where the one that replaced it is not noted yet. Never by another device's word, and not the head this store
+  /// found when it first looked, of which nobody saw here how long it stood. One pass over the writes.
+  [[nodiscard]] std::set<Crypto::Hash256> StoodLongHere(const HeldObject& _object, std::uint64_t _periodDays) const;
   /// Whether a chunk that is not here is one that this store gave up: a version given up here names it. It may still
   /// be on another device or on the node, so whoever reads it asks them as for any item that is not here.
   [[nodiscard]] bool IsGivenUpChunk(const Crypto::Hash256& _chunk) const noexcept;
