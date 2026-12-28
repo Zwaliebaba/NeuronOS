@@ -14,9 +14,11 @@
 #include "Encoding/Token.h"
 #include "Encoding/WorkingKeyCertificate.h"
 #include "ObjectStoreCore/Choice.h"
+#include "ObjectStoreCore/DeciderDays.h"
 
 #include <algorithm>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <set>
 #include <utility>
@@ -502,8 +504,37 @@ private:
     return {};
   }
 
+  /// Whether this store knows its device, and the key event that added it says that it is a home device.
+  [[nodiscard]] bool IsOfAHomeDevice() noexcept
+  {
+    if (!m_isOfAHomeDevice)
+    {
+      m_isOfAHomeDevice = m_self && m_index.RoleOf(*m_self) == Encoding::DeviceRole::Home;
+    }
+    return *m_isOfAHomeDevice;
+  }
+
+  /// Whether this device, which decides the object, knows that this version of it did not stand for the period. Worked
+  /// out once for each object of a commit.
+  [[nodiscard]] bool DidNotStandLongHere(const Crypto::Hash256& _name, const HeldObject& _object, const Crypto::Hash256& _version) noexcept
+  {
+    const auto [found, isNew] = m_notLongHere.try_emplace(_name);
+    if (isNew && m_self)
+    {
+      const std::vector<Sync::Stood> stood = StoodOnDecider(m_index, _object, *m_self, m_periodDays);
+      for (std::size_t place = 0; place != stood.size(); ++place)
+      {
+        if (stood[place] == Sync::Stood::NotLong)
+        {
+          found->second.insert(_object.writes[place]);
+        }
+      }
+    }
+    return found->second.contains(_version);
+  }
+
   /// A note that this device makes now.
-  [[nodiscard]] Verdict JudgeNote(const Encoding::VersionNote& _note) const noexcept
+  [[nodiscard]] Verdict JudgeNote(const Encoding::VersionNote& _note) noexcept
   {
     const HeldChange* change = m_index.FindChange(_note.version);
     // The one note that may stand before its change: the change is taken without content because the note says so.
@@ -530,12 +561,13 @@ private:
       return m_self && change->device == *m_self && !m_index.IsCacheStore() ? Verdict{} : Refuse(StoreFault::NoteOutOfPlace);
     }
     // Only the device that the creation names as the decider says that a version did not stand long, of a version
-    // that is no head, and not to itself.
+    // that is no head. To itself it says so only of what it would say so of to another device.
     if (_note.kind == Encoding::VersionNoteKind::NotLongByWord)
     {
       const auto* decided = std::get_if<Encoding::DecidedByOneDevice>(&object->creation.mode);
-      const bool isInPlace = decided != nullptr && _note.device == decided->device && m_self != _note.device &&
-                             !object->heads.contains(_note.version) && !m_index.IsCacheStore();
+      const bool isInPlace = decided != nullptr && _note.device == decided->device && !object->heads.contains(_note.version) &&
+                             !m_index.IsCacheStore() &&
+                             (m_self != _note.device || DidNotStandLongHere(change->object, *object, _note.version));
       return isInPlace ? Verdict{} : Refuse(StoreFault::NoteOutOfPlace);
     }
     // That the content has come is said of a version that was without it, once every chunk it names is here.
@@ -555,14 +587,13 @@ private:
       const std::optional<Encoding::DayCountEntry>& kept = m_index.DayCountKept();
       const bool hasCountRun = noted != nullptr && noted->countBeganDay && kept && kept->dayCount >= *noted->countBeganDay &&
                                kept->dayCount - *noted->countBeganDay >= m_periodDays;
-      // On the device that decides the object its own count is enough. On every other one the decider has said that
-      // the version did not stand long there. A store that does not know whose it is counts as another one.
+      // On every device, the one that decides the object too, the decider has said that the version did not stand long
+      // there. And only a home device lets anything go: this store knows its device, and the event that added it says so.
       const auto* decided = std::get_if<Encoding::DecidedByOneDevice>(&object->creation.mode);
-      const bool isDecider = decided != nullptr && m_self && decided->device == *m_self;
       const bool hasDeciderLetGo = decided != nullptr && noted != nullptr && noted->notLongBy && *noted->notLongBy == decided->device;
       const bool mayGo = !m_index.IsCacheStore() && object->heads.size() == 1 && !object->heads.contains(_note.version) &&
                          IsWholeHere(*object->heads.begin()) && hasCountRun && !noted->hasStoodLong && noted->stoodLongBy.empty() &&
-                         (isDecider || hasDeciderLetGo);
+                         hasDeciderLetGo && IsOfAHomeDevice();
       if (!mayGo)
       {
         return Refuse(StoreFault::NoteOutOfPlace);
@@ -847,6 +878,8 @@ private:
   CommitOrigin m_origin;
   std::uint64_t m_periodDays;
   std::optional<Crypto::Hash256> m_self;
+  std::optional<bool> m_isOfAHomeDevice;                              // once it was asked for
+  std::map<Crypto::Hash256, std::set<Crypto::Hash256>> m_notLongHere; // by object, as DidNotStandLongHere worked it out
   JudgedCommit m_judged;
   /// Key events and credentials that no signature in the commit was over yet.
   std::vector<Crypto::Hash256> m_toBeSigned;

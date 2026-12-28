@@ -208,10 +208,41 @@ struct FixtureEpoch
   return Crypto::HashOf(Crypto::HashKind::KeyEvent, _event);
 }
 
+/// The event that adds a storage node.
+[[nodiscard]] inline Bytes StorageNodeAdded()
+{
+  return Written(Encoding::WriteKeyEvent({.restsOn = {KeyEventName(Inception())},
+                                          .hadSeen = {},
+                                          .body = Encoding::AddDevice{.role = Encoding::DeviceRole::Node,
+                                                                      .nodePlace = Encoding::NodePlace::OnPremises,
+                                                                      .isInteractive = false,
+                                                                      .signingKeys = SomeKeys(0x50),
+                                                                      .unwrappingKeys = SomeKeys(0x51)}}));
+}
+
+/// The name of a home device of these tests, one for each number. A store knows it by HomeDevicesAdded.
+[[nodiscard]] inline Hash256 HomeDevice(std::uint8_t _number)
+{
+  return KeyEventName(DeviceAddedAfter(KeyEventName(Inception()), static_cast<std::uint8_t>(0x40 + 2 * _number)));
+}
+
 /// A commit of a key event that has no place on a chain.
 [[nodiscard]] inline Encoding::StoreCommit KeyEventAlone(const Bytes& _event)
 {
   return {.entries = {Encoding::KeyEventEntry{_event}, Encoding::SignatureEntry{SignaturesOver(KeyEventName(_event))}}};
+}
+
+/// The commit that adds the first so many home devices.
+[[nodiscard]] inline Encoding::StoreCommit HomeDevicesAdded(std::uint8_t _count)
+{
+  Encoding::StoreCommit commit = KeyEventAlone(Inception());
+  for (std::uint8_t number = 0; number != _count; ++number)
+  {
+    const Encoding::StoreCommit added =
+      KeyEventAlone(DeviceAddedAfter(KeyEventName(Inception()), static_cast<std::uint8_t>(0x40 + 2 * number)));
+    commit.entries.insert(commit.entries.end(), added.entries.begin(), added.entries.end());
+  }
+  return commit;
 }
 
 [[nodiscard]] inline Encoding::StoreCommit DropOf(std::vector<Hash256> _names)

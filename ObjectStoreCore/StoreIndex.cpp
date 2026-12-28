@@ -933,6 +933,14 @@ const std::vector<std::uint8_t>* StoreIndex::FindKeptValue(Encoding::KeepingServ
   return Find(KeptValues(_service), _name);
 }
 
+std::optional<Encoding::DeviceRole> StoreIndex::RoleOf(const Crypto::Hash256& _device) const noexcept
+{
+  const auto held = std::ranges::find(m_keyEvents, _device, &HeldKeyEvent::name);
+  const auto event = held == m_keyEvents.end() ? std::unexpected(Encoding::EncodingFault::Truncated) : Encoding::ReadKeyEvent(held->bytes);
+  const auto* added = event ? std::get_if<Encoding::AddDevice>(&event->body) : nullptr;
+  return added == nullptr ? std::nullopt : std::optional(added->role);
+}
+
 const std::vector<HeldKeyEvent>& StoreIndex::KeyEvents() const noexcept
 {
   return m_keyEvents;

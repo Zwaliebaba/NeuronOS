@@ -262,9 +262,9 @@ public:
           std::format("{}: every version but the value must be gone, and nothing else", side == Side::Center ? "the center" : "the edge"));
       }
     }
-    // The center decides, so only the edge had to be told, by way of both brokers.
+    // The center decides, and lets go by the same word it gave the edge by way of both brokers.
     Assert::IsTrue(NotedAt(pair, Side::Edge, Encoding::VersionNoteKind::NotLongByWord) == replaced);
-    Assert::IsTrue(NotedAt(pair, Side::Center, Encoding::VersionNoteKind::NotLongByWord).empty());
+    Assert::IsTrue(NotedAt(pair, Side::Center, Encoding::VersionNoteKind::NotLongByWord) == replaced);
     // Each writer posts once more, and a post reads the value before it writes the next.
     static_cast<void>(AwaitVersions(pair, 10));
     // Both start again from what is left.
