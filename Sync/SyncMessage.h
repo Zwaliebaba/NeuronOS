@@ -37,7 +37,7 @@ namespace Neuron::Sync
 /// answer to a fetch of items says are given up. Version 3 (ADR-130) added the versions an answer says stood long on
 /// the answering device. Version 4 (ADR-130) added the question to an object's deciding device of whether versions
 /// stood long on it. No device ever ran an earlier version beside it, so only this one is read.
-inline constexpr std::uint16_t SYNC_VERSION = 4;
+inline constexpr std::uint16_t SYNC_VERSION = 5;
 
 /// The most one message has, which is what the identity broker carries for a store.
 inline constexpr std::size_t SYNC_MESSAGE_BYTES_MAX = Encoding::SYNC_BYTES_MAX;
@@ -335,6 +335,9 @@ struct ItemsFetched
   /// Changes asked about whose versions stood long on the answering device, as in ChangesFetched. In ascending
   /// order, each once.
   std::vector<Crypto::Hash256> stoodLong;
+  /// Changes asked about, of which a chunk that was asked for is not in the backup that answers in a lost device's place
+  /// (ADR-083, ADR-130). A store never says it of itself. In ascending order, each once.
+  std::vector<Crypto::Hash256> notInBackup;
 
   bool operator==(const ItemsFetched&) const = default;
 };

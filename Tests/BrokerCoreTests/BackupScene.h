@@ -294,7 +294,7 @@ struct Scene
                    L"the machine did not become a device");
     // The test is the new device's store from here on, and says that it holds whatever it is asked about.
     machine.At(NEWCOMER).store.readForBackup = [](const Encoding::BackupQuestion&) -> Encoding::BackupAnswer
-    { return Encoding::BackupHeld{.missingCount = 0}; };
+    { return Encoding::BackupHeld{.missingCount = 0, .withoutContent = {}}; };
     const std::size_t readyCount = SaidCount("is ready");
     machine.At(NEWCOMER).isRestartAsked = true;
     Assert::IsTrue(machine.RunUntil([this, readyCount] { return SaidCount("is ready") == readyCount + 1; }),

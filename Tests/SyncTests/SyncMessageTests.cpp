@@ -169,15 +169,20 @@ public:
                                                                        .offsetBytes = 4096,
                                                                        .bytes = {0x54, 0x55}}},
                                                            .givenUp = {},
-                                                           .stoodLong = {}});
+                                                           .stoodLong = {},
+                                                           .notInBackup = {}});
     RequireAnswer(SAMPLE_ITEMS_GIVEN_UP, Sync::ItemsFetched{.pieces = {},
                                                             .givenUp = {{.change = Name(0x63), .standsFor = Name(0x69)},
                                                                         {.change = Name(0x64), .standsFor = Name(0x69)}},
-                                                            .stoodLong = {}});
-    RequireAnswer(SAMPLE_ITEMS_OF_LONG_VERSIONS, Sync::ItemsFetched{.pieces = {}, .givenUp = {}, .stoodLong = {Name(0x61), Name(0x62)}});
-    RequireAnswer(SAMPLE_NO_ITEMS_FETCHED, Sync::ItemsFetched{.pieces = {}, .givenUp = {}, .stoodLong = {}});
+                                                            .stoodLong = {},
+                                                            .notInBackup = {}});
+    RequireAnswer(SAMPLE_ITEMS_OF_LONG_VERSIONS,
+                  Sync::ItemsFetched{.pieces = {}, .givenUp = {}, .stoodLong = {Name(0x61), Name(0x62)}, .notInBackup = {}});
+    RequireAnswer(SAMPLE_ITEMS_NOT_IN_THE_BACKUP,
+                  Sync::ItemsFetched{.pieces = {}, .givenUp = {}, .stoodLong = {}, .notInBackup = {Name(0x63), Name(0x65)}});
+    RequireAnswer(SAMPLE_NO_ITEMS_FETCHED, Sync::ItemsFetched{.pieces = {}, .givenUp = {}, .stoodLong = {}, .notInBackup = {}});
     RequireAnswer(SAMPLE_STOOD_ANSWERED, Sync::StoodAnswered{.answers = {Sync::Stood::NotLong, Sync::Stood::Long, Sync::Stood::NotKnown}});
-    Assert::AreEqual(std::size_t{12}, ANSWER_SAMPLES.size(), L"a sample of an answer has no test");
+    Assert::AreEqual(std::size_t{13}, ANSWER_SAMPLES.size(), L"a sample of an answer has no test");
   }
 
   TEST_METHOD(EveryEndOfASampleCutShortIsRefused)
@@ -211,13 +216,13 @@ public:
   {
     Bytes bytes = FromHex(SAMPLE_LIST_FROM_THE_START);
     // The versions before this one, which no device ran beside it, and one that is yet to come.
-    for (const std::uint8_t version : {std::uint8_t{1}, std::uint8_t{2}, std::uint8_t{3}, std::uint8_t{5}})
+    for (const std::uint8_t version : {std::uint8_t{1}, std::uint8_t{2}, std::uint8_t{3}, std::uint8_t{4}, std::uint8_t{6}})
     {
       bytes[0] = version;
       Assert::IsTrue(Sync::ReadSyncRequest(bytes).error() == EncodingFault::UnsupportedVersion);
       Assert::IsTrue(Sync::ReadSyncAnswer(bytes).error() == EncodingFault::UnsupportedVersion);
     }
-    bytes[0] = 4;
+    bytes[0] = 5;
     bytes[2] = 7;
     Assert::IsTrue(Sync::ReadSyncRequest(bytes).error() == EncodingFault::UnknownNumber);
     bytes[2] = 0;
@@ -351,22 +356,26 @@ public:
     // A piece is inside its item, and is not empty.
     Sync::FetchedPiece piece{
       .change = Name(1), .kind = Sync::NeededKind::Chunk, .name = Name(2), .itemBytes = 4, .offsetBytes = 2, .bytes = {1, 2, 3}};
-    RequireRefused(Sync::ItemsFetched{.pieces = {piece}, .givenUp = {}, .stoodLong = {}}, EncodingFault::SizeOutOfRange);
+    RequireRefused(Sync::ItemsFetched{.pieces = {piece}, .givenUp = {}, .stoodLong = {}, .notInBackup = {}}, EncodingFault::SizeOutOfRange);
     piece.bytes = {};
-    RequireRefused(Sync::ItemsFetched{.pieces = {piece}, .givenUp = {}, .stoodLong = {}}, EncodingFault::SizeOutOfRange);
+    RequireRefused(Sync::ItemsFetched{.pieces = {piece}, .givenUp = {}, .stoodLong = {}, .notInBackup = {}}, EncodingFault::SizeOutOfRange);
     piece.bytes = {1};
     piece.offsetBytes = 4;
-    RequireRefused(Sync::ItemsFetched{.pieces = {piece}, .givenUp = {}, .stoodLong = {}}, EncodingFault::SizeOutOfRange);
+    RequireRefused(Sync::ItemsFetched{.pieces = {piece}, .givenUp = {}, .stoodLong = {}, .notInBackup = {}}, EncodingFault::SizeOutOfRange);
     piece.offsetBytes = 0;
     piece.itemBytes = static_cast<std::uint32_t>(Encoding::ITEM_BYTES_MAX + 1);
-    RequireRefused(Sync::ItemsFetched{.pieces = {piece}, .givenUp = {}, .stoodLong = {}}, EncodingFault::SizeOutOfRange);
+    RequireRefused(Sync::ItemsFetched{.pieces = {piece}, .givenUp = {}, .stoodLong = {}, .notInBackup = {}}, EncodingFault::SizeOutOfRange);
 
     // A version that is given up is named once, in order, with another version that stands for it.
     // The versions that stood long: in order, each once, and with changes no more than those.
-    RequireRefused(Sync::ItemsFetched{.pieces = {}, .givenUp = {}, .stoodLong = {Name(4), Name(3)}}, EncodingFault::NotInOrder);
-    RequireRefused(Sync::ItemsFetched{.pieces = {}, .givenUp = {}, .stoodLong = {Name(3), Name(3)}}, EncodingFault::NotInOrder);
-    RequireRefused(Sync::ItemsFetched{.pieces = {}, .givenUp = {}, .stoodLong = std::vector<Hash256>(Sync::WANTED_PIECES_MAX + 1, Name(3))},
-                   EncodingFault::CountOutOfRange);
+    RequireRefused(Sync::ItemsFetched{.pieces = {}, .givenUp = {}, .stoodLong = {Name(4), Name(3)}, .notInBackup = {}},
+                   EncodingFault::NotInOrder);
+    RequireRefused(Sync::ItemsFetched{.pieces = {}, .givenUp = {}, .stoodLong = {Name(3), Name(3)}, .notInBackup = {}},
+                   EncodingFault::NotInOrder);
+    RequireRefused(
+      Sync::ItemsFetched{
+        .pieces = {}, .givenUp = {}, .stoodLong = std::vector<Hash256>(Sync::WANTED_PIECES_MAX + 1, Name(3)), .notInBackup = {}},
+      EncodingFault::CountOutOfRange);
     RequireRefused(Sync::ChangesFetched{.changes = {{0x41}, {0x42}}, .stoodLong = {Name(4), Name(3)}}, EncodingFault::NotInOrder);
     RequireRefused(Sync::ChangesFetched{.changes = {{0x41}}, .stoodLong = {Name(3), Name(4)}}, EncodingFault::Contradiction);
     // What a deciding device says: at least one answer, no more than can be asked, and each one of the three.
@@ -375,8 +384,13 @@ public:
                    EncodingFault::CountOutOfRange);
     RequireRefused(Sync::StoodAnswered{.answers = {static_cast<Sync::Stood>(4)}}, EncodingFault::UnknownNumber);
     RequireRefused(Sync::StoodAnswered{.answers = {static_cast<Sync::Stood>(0)}}, EncodingFault::UnknownNumber);
+    const auto notInBackup = [](std::vector<Hash256> _versions)
+    { return Sync::ItemsFetched{.pieces = {}, .givenUp = {}, .stoodLong = {}, .notInBackup = std::move(_versions)}; };
+    RequireRefused(notInBackup({Name(4), Name(3)}), EncodingFault::NotInOrder);
+    RequireRefused(notInBackup({Name(3), Name(3)}), EncodingFault::NotInOrder);
+    RequireRefused(notInBackup(std::vector<Hash256>(Sync::WANTED_PIECES_MAX + 1, Name(3))), EncodingFault::CountOutOfRange);
     const auto givenUp = [](std::vector<Sync::GivenUpVersion> _versions)
-    { return Sync::ItemsFetched{.pieces = {}, .givenUp = std::move(_versions), .stoodLong = {}}; };
+    { return Sync::ItemsFetched{.pieces = {}, .givenUp = std::move(_versions), .stoodLong = {}, .notInBackup = {}}; };
     RequireRefused(givenUp({{.change = Name(3), .standsFor = Name(3)}}), EncodingFault::Contradiction);
     RequireRefused(givenUp({{.change = Name(4), .standsFor = Name(9)}, {.change = Name(3), .standsFor = Name(9)}}),
                    EncodingFault::NotInOrder);

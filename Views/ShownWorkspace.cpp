@@ -325,6 +325,15 @@ std::optional<StateKind> RestoreStateOf(Encoding::BackupVerdict _verdict) noexce
   return std::nullopt;
 }
 
+std::string WithoutContentWords(std::uint32_t _count) noexcept
+{
+  const std::string versions = CountOf(_count, "old version", "old versions");
+  return Filled("The content of {}{} was not in the backup. {} replaced later, and what replaced {} is here. A lost device may have let "
+                "{} go, as old versions go after a time, or the node lost {}: that can’t be told.",
+                {versions, _count == Encoding::RESTORED_WITHOUT_CONTENT_MAX ? " or more" : "", _count == 1 ? "It was" : "They were",
+                 _count == 1 ? "it" : "them", _count == 1 ? "it" : "them", _count == 1 ? "it" : "them"});
+}
+
 std::string TimeWords(std::uint64_t _nanoseconds) noexcept
 {
   constexpr std::uint64_t MINUTE_NANOSECONDS = 60'000'000'000;

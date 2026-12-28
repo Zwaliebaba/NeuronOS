@@ -231,8 +231,11 @@ private:
   void TakeChanges(Sync::ChangesFetched& _fetched) noexcept;
   [[nodiscard]] std::optional<RoundAsk> AskItems() noexcept;
   void TakeItems(Sync::ItemsFetched& _fetched) noexcept;
-  /// Notes that the other store gave a version's content up. False if no store that keeps the rules would say so.
-  [[nodiscard]] bool TakeGivenUp(const Sync::GivenUpVersion& _version) noexcept;
+  /// The change of the batch, if this round asked for a chunk by it; else null.
+  [[nodiscard]] BatchChange* FindAskedForContent(const Crypto::Hash256& _change) noexcept;
+  /// Notes that a version's content does not come. False, and nothing noted, unless each version of the object is its
+  /// whole value.
+  [[nodiscard]] bool GiveUp(BatchChange& _change) const noexcept;
   /// Whether taking this change leaves the object's value as it is, and that value whole: the change does not count
   /// for the object's order, as that of a removed device above its heir's start, and every head is here with its chunks.
   [[nodiscard]] bool LeavesAWholeValue(const BatchChange& _change) const noexcept;

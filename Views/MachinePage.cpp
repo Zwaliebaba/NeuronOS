@@ -146,6 +146,10 @@ std::int32_t WorkspaceView::DrawRestore(ListMaker& _maker, const ShownWorkspace&
   {
     say(Filled("{} was suspended. What it backed up after that is left out.", {DeviceWords(_workspace, device)}), TEXT);
   }
+  if (restore.withoutContentCount != 0)
+  {
+    say(WithoutContentWords(restore.withoutContentCount), TEXT);
+  }
   if (restore.areLocksCut)
   {
     say("The node held more locks of the recovery key than this device takes. The one that opens may be missing.", TEXT);

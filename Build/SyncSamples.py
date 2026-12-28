@@ -19,7 +19,7 @@ from EncodingSamples import ROOT, ZEROS, constant, hex_lines, link, listed, name
 
 OUTPUT = ROOT / "Tests" / "SyncTests" / "SyncSamples.h"
 
-VERSION = u16(4)  # of these messages (ADR-130 made the second, the third and the fourth)
+VERSION = u16(5)  # of these messages (ADR-130 made the second to the fifth)
 
 NO = u8(0)
 YES = u8(1)
@@ -74,10 +74,11 @@ def answers():
     "ChangesThatEndedLongVersions": message(4, listed([sized(b"\x41\x42"), sized(b"\x43")]) + listed([name(0x65)])),
     "ItemsFetched": message(5, listed([name(0x61) + MANIFEST + name(0x71) + u32(3) + u32(0) + sized(b"\x51\x52\x53"),
                                        name(0x61) + CHUNK + name(0x81) + u32(8192) + u32(4096) + sized(b"\x54\x55")]) + listed([])
-                            + listed([])),
-    "ItemsGivenUp": message(5, listed([]) + listed([name(0x63) + name(0x69), name(0x64) + name(0x69)]) + listed([])),
-    "ItemsOfLongVersions": message(5, listed([]) + listed([]) + listed([name(0x61), name(0x62)])),
-    "NoItemsFetched": message(5, listed([]) + listed([]) + listed([])),
+                            + listed([]) + listed([])),
+    "ItemsGivenUp": message(5, listed([]) + listed([name(0x63) + name(0x69), name(0x64) + name(0x69)]) + listed([]) + listed([])),
+    "ItemsOfLongVersions": message(5, listed([]) + listed([]) + listed([name(0x61), name(0x62)]) + listed([])),
+    "ItemsNotInTheBackup": message(5, listed([]) + listed([]) + listed([]) + listed([name(0x63), name(0x65)])),
+    "NoItemsFetched": message(5, listed([]) + listed([]) + listed([]) + listed([])),
     "StoodAnswered": message(6, listed([NOT_LONG, STOOD_LONG, NOT_KNOWN])),
   }
 

@@ -809,6 +809,35 @@ namespace
   };
 }
 
+/// Rewrites what a store answers to a fetch of items, as a broker answers it in a lost device's place from a backup that
+/// lacks the chunks of these versions (ADR-083).
+[[nodiscard]] std::function<Bytes(const Bytes&, Bytes)> AnswerNotInBackup(std::set<Hash256> _lacking)
+{
+  return [lacking = std::move(_lacking)](const Bytes& _question, Bytes _answer)
+  {
+    const auto asked = Sync::ReadSyncRequest(_question);
+    auto answer = Sync::ReadSyncAnswer(_answer);
+    const auto* items = asked ? std::get_if<Sync::FetchItems>(&*asked) : nullptr;
+    auto* fetched = answer ? std::get_if<Sync::ItemsFetched>(&*answer) : nullptr;
+    if (items == nullptr || fetched == nullptr)
+    {
+      return _answer;
+    }
+    std::set<Hash256> named;
+    for (const Sync::WantedPiece& wanted : items->wanted)
+    {
+      if (wanted.kind == Sync::NeededKind::Chunk && lacking.contains(wanted.change))
+      {
+        named.insert(wanted.change);
+      }
+    }
+    std::erase_if(fetched->pieces, [&lacking](const Sync::FetchedPiece& _piece)
+                  { return _piece.kind == Sync::NeededKind::Chunk && lacking.contains(_piece.change); });
+    fetched->notInBackup.assign(named.begin(), named.end());
+    return Written(Sync::WriteSyncAnswer(*answer));
+  };
+}
+
 /// Two home devices and an app's value that the first decides. The second holds its first version, and is then away
 /// while the first writes five more.
 struct AwayFromAValue
@@ -918,6 +947,100 @@ public:
     Assert::IsTrue(below.throughWithLater == below.through && below.later.empty());
     // And it is a store that opens again.
     world.SwitchOff(1);
+    Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
+  }
+
+  TEST_METHOD(OldVersionsThatABackupLacksAreTakenWithoutContentAndCountedApart)
+  {
+    AwayFromAValue away(83, {.isDroppingOn = true});
+    SyncWorld& world = away.world;
+    world.NodeAt(1).rewriteAnswer = AnswerNotInBackup(away.old);
+    world.Cut(0, 1, false);
+    Assert::IsTrue(world.RunUntilHolds(1, away.object, away.writes.size(), 10 * MINUTE), L"the versions did not arrive");
+    const auto index = world.Index(1);
+    Assert::IsTrue(index->FindObject(away.object)->heads == std::set{away.writes.back()});
+    Assert::IsTrue(AwayFromAValue::IsWhole(*index, away.writes.back()));
+    // None is missing, and those without content are named, once each, also where one is asked about twice.
+    ObjectStoreCore::ItemReading reading;
+    Encoding::AskBackupHeld every{.changes = away.writes, .records = {}};
+    every.changes.push_back(away.writes[2]);
+    const auto held = std::get<Encoding::BackupHeld>(ObjectStoreCore::AnswerForBackup(*index, every, reading));
+    Assert::AreEqual(0U, held.missingCount);
+    Assert::IsTrue(held.withoutContent == std::vector<Hash256>(away.old.begin(), away.old.end()));
+    Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
+  }
+
+  TEST_METHOD(WhileNothingIsDroppedAnOldVersionThatABackupLacksIsMissing)
+  {
+    // No device lets old versions go, so whoever runs the node withholds them or lost them.
+    AwayFromAValue away(86);
+    SyncWorld& world = away.world;
+    world.NodeAt(1).rewriteAnswer = AnswerNotInBackup(away.old);
+    world.Cut(0, 1, false);
+    world.RunFor(5 * MINUTE);
+    const auto index = world.Index(1);
+    Assert::IsTrue(index->FindObject(away.object)->heads == std::set{away.writes.front()});
+    Assert::IsTrue(index->VersionNotes().empty(), L"a version was taken without content where nothing is dropped");
+    ObjectStoreCore::ItemReading reading;
+    const Encoding::AskBackupHeld every{.changes = away.writes, .records = {}};
+    const auto held = std::get<Encoding::BackupHeld>(ObjectStoreCore::AnswerForBackup(*index, every, reading));
+    Assert::IsTrue(held.missingCount != 0 && held.withoutContent.empty());
+    // Once the content comes, so does everything.
+    world.NodeAt(1).rewriteAnswer = {};
+    Assert::IsTrue(world.RunUntilHolds(1, away.object, away.writes.size(), 10 * MINUTE));
+    Assert::IsTrue(world.Index(1)->VersionNotes().empty());
+  }
+
+  TEST_METHOD(AValueThatABackupLacksIsMissingAndNoOldVersion)
+  {
+    // The newest is not in the backup either, so nothing stands for the old ones: the value stays what it was, and
+    // what a manifest names is not here. The backup is then not whole.
+    AwayFromAValue away(84, {.isDroppingOn = true});
+    SyncWorld& world = away.world;
+    std::set<Hash256> lacking = away.old;
+    lacking.insert(away.writes.back());
+    world.NodeAt(1).rewriteAnswer = AnswerNotInBackup(lacking);
+    world.Cut(0, 1, false);
+    world.RunFor(5 * MINUTE);
+    const auto index = world.Index(1);
+    Assert::IsTrue(index->FindObject(away.object)->heads == std::set{away.writes.front()});
+    Assert::IsTrue(index->VersionNotes().empty());
+    ObjectStoreCore::ItemReading reading;
+    const Encoding::AskBackupHeld every{.changes = away.writes, .records = {}};
+    const auto held = std::get<Encoding::BackupHeld>(ObjectStoreCore::AnswerForBackup(*index, every, reading));
+    Assert::AreEqual(5U, held.missingCount);
+    Assert::IsTrue(held.withoutContent.empty());
+    Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
+  }
+
+  TEST_METHOD(OfAnObjectThatKeepsEverythingWhatABackupLacksIsMissing)
+  {
+    SyncWorld world(85, 2, {}, ObjectStoreCore::HELD_BYTES_MAX, {}, {}, {.isDroppingOn = true});
+    world.StartAll();
+    const Hash256 object = world.MustCreate(0);
+    Assert::IsTrue(world.Write(0, object));
+    Assert::IsTrue(world.RunUntilHolds(1, object, 1, 5 * MINUTE));
+    world.Cut(0, 1);
+    for (std::size_t round = 0; round != 3; ++round)
+    {
+      Assert::IsTrue(world.Write(0, object));
+    }
+    const std::vector<Hash256> writes = world.Index(0)->FindObject(object)->writes;
+    world.NodeAt(1).rewriteAnswer = AnswerNotInBackup({writes[2]});
+    world.Cut(0, 1, false);
+    world.RunFor(5 * MINUTE);
+    // Nothing is taken without its content. What comes before the one that is missing is here.
+    const auto index = world.Index(1);
+    Assert::IsTrue(index->FindChange(writes[1]) != nullptr, L"the round ended before what the backup does hold");
+    Assert::IsNull(index->FindChange(writes[2]));
+    Assert::IsTrue(index->VersionNotes().empty());
+    ObjectStoreCore::ItemReading reading;
+    const Encoding::AskBackupHeld every{.changes = writes, .records = {}};
+    const auto held = std::get<Encoding::BackupHeld>(ObjectStoreCore::AnswerForBackup(*index, every, reading));
+    Assert::IsTrue(held.missingCount != 0 && held.withoutContent.empty());
+    // Once the content comes, so does everything.
+    world.NodeAt(1).rewriteAnswer = {};
+    Assert::IsTrue(world.RunUntilHolds(1, object, writes.size(), 10 * MINUTE));
     Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
   }
 

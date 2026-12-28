@@ -474,6 +474,8 @@ inline constexpr std::uint64_t ROOM_UNIT_BYTES = 1'000'000'000;
 /// What was found of the backup a device came back from. Nothing while it is still being read.
 [[nodiscard]] std::optional<StateKind> RestoreStateOf(Encoding::BackupVerdict _verdict) noexcept;
 
+/// That the content of so many old versions was not in the backup this device came back from (ADR-130); not for none.
+[[nodiscard]] std::string WithoutContentWords(std::uint32_t _count) noexcept;
 [[nodiscard]] std::string TimeWords(std::uint64_t _nanoseconds) noexcept;
 
 } // namespace Neuron::Views

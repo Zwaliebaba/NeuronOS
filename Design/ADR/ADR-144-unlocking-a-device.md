@@ -234,7 +234,7 @@ there may be a thief. So nothing a `Locked` peer states is acted on:
   ([ADR-140](ADR-140-where-your-devices-are.md)).
 
 The kind of the peer therefore goes with every question between the broker and the store about that peer, and each
-of these four has a test.
+of these has a test.
 
 **The lists are closed.**
 
@@ -498,7 +498,8 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   signed. Whoever has a locked device can say that of versions it still holds. It costs no content: the same is
   still asked of every other device, and what one of them kept comes. A backup made in between counts such versions
   as complete, as on any device's word. It is left so on purpose, because refusing the answer would stop sync with
-  an honest locked device at every version that it did give up.
+  an honest locked device at every version that it did give up. *Not in the backup* (ADR-130), which only a backup
+  should answer, does the same and no more from a locked device, and only where old versions are dropped at all.
 - **What a locked device answered is not remembered either** (the review's findings 22 to 24). The broker tells the
   store with each carried answer whether it came from the device itself (`SyncCarried.isBelieved`). A round with an
   answer that did not never says that the log was read to its end, and when it ends, how far the device's lists were

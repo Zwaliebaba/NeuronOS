@@ -49,6 +49,9 @@ struct RecoveryNode
 /// The most records of locks a device that came back keeps of the lost devices' backups (AGENTS.md R16).
 inline constexpr std::size_t RESTORED_LOCK_RECORDS_MAX = 32;
 
+/// The most old versions that are counted as not in the backup (AGENTS.md R16). A count of so many means as many or more.
+inline constexpr std::uint32_t RESTORED_WITHOUT_CONTENT_MAX = 65536;
+
 /// A record of the recovery key's locks (Encoding/RecoveryKeyLocks.h) that the backup of `device` named.
 struct RestoredLocks
 {
@@ -79,6 +82,9 @@ struct RecoveryNote
   std::vector<RestoredLocks> locks;
   /// More records came with proven backups than are kept here (RecoveryState.areLocksCut).
   bool areLocksCut = false;
+  /// Of how many old versions the content was not in the backup (RecoveryState.withoutContentCount). Written with the
+  /// verdict.
+  std::uint32_t withoutContentCount = 0;
 
   bool operator==(const RecoveryNote&) const = default;
 };

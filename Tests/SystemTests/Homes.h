@@ -303,14 +303,19 @@ inline constexpr std::array<std::string_view, MACHINE_COUNT> SPOKEN{"center", "e
 class Homes
 {
 public:
-  explicit Homes(std::uint64_t _seed, const FixtureCore::FixtureState& _fixture = Fixture())
+  explicit Homes(std::uint64_t _seed, const FixtureCore::FixtureState& _fixture = Fixture(), const StoreRules& _stores = {})
     : m_fixture(_fixture),
       m_choices(_seed),
       m_simulation(m_choices)
   {
     m_simulation.AddProgram("Launcher",
                             [](Platform::Port& _port) { return std::make_unique<LauncherCore::Launcher>(_port, _port.StartupBytes()); });
-    Add<ObjectStoreCore::ObjectStore>("ObjectStore");
+    m_simulation.AddProgram("ObjectStore",
+                            [_stores](Platform::Port& _port)
+                            {
+                              return std::make_unique<ObjectStoreCore::ObjectStore>(
+                                _port, ObjectStoreCore::HELD_BYTES_MAX, ObjectStoreCore::RewriteRule{}, _stores.history, _stores.days);
+                            });
     Add<GateCore::Gate>("Gate");
     Add<BrokerCore::Broker>("Broker");
     Add<PlacementCore::PlacementService>("Placement");
@@ -641,6 +646,13 @@ public:
     OnStoppedStore(_at, [&isDone, _step](Platform::Port& _port)
                    { isDone = FixtureCore::RunIdentityStep(_port, _step, FIXTURE_SEED, 30 * SECOND).value_or(false); });
     return isDone;
+  }
+
+  /// Puts a record at the end of the store of a machine that is stopped.
+  void AppendAt(At _at, const Bytes& _record)
+  {
+    OnStoppedStore(_at, [&_record](Platform::Port& _port)
+                   { Assert::IsTrue(FixtureCore::AppendToStore(_port, {&_record, 1}, 30 * SECOND).has_value()); });
   }
 
   [[nodiscard]] std::vector<Bytes> StoreRecordsOf(At _at) const

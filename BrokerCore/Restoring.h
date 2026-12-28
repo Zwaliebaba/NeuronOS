@@ -17,6 +17,8 @@
 //     here and at the checkpoint: so a stolen device with a high number does not make the backup look old.
 //   - Whole: the store holds every change with what it leads to, every key event and every credential that the
 //     manifests name. The store is asked (Encoding/BackupReading.h, AskBackupHeld).
+//     A version that the store took without its content, because the backup has none and a later version is whole, is
+//     not missing (ADR-130). Those are counted, and the person is told how many.
 //   - As new as the checkpoint knows: every head the checkpoint node holds is a link of a chain that came back. A
 //     signed head beyond one is a later backup that is not here: stale. A checkpoint that was not reached, or holds
 //     nothing that counts, says nothing: unknown.
@@ -219,6 +221,7 @@ private:
   void JudgeSource(const Crypto::Hash256& _device) noexcept;
   void AskHeld(const Crypto::Hash256& _device, std::uint64_t _loadNumber, Encoding::AskBackupHeld&& _asked,
                std::function<void(Source&)>&& _onHeld) noexcept;
+  void CountWithoutContent(std::span<const Crypto::Hash256> _versions) noexcept;
   void Conclude(Encoding::BackupVerdict _verdict) noexcept;
   [[nodiscard]] Encoding::BackupVerdict AgainstCheckpoint() const noexcept;
   [[nodiscard]] bool IsSignedBy(const Crypto::Hash256& _device, const Crypto::Hash256& _link,
@@ -250,6 +253,8 @@ private:
   /// The store asked the backup for an item it did not give. That alone says nothing, since a store also asks for what
   /// it can do without; it counts once nothing comes back any more and a manifest is still not whole here.
   bool m_hadUnanswered = false;
+  /// The old versions that the store holds without content though a backup names them, up to RESTORED_WITHOUT_CONTENT_MAX.
+  std::set<Crypto::Hash256> m_withoutContent;
   std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 };
 

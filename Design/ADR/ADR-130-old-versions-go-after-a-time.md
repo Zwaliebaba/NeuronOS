@@ -1,13 +1,13 @@
 # ADR-130 — Old versions go after a time
 
 **Status:** in the code and switched off, not yet reviewed by the owner. Taken while carrying out package P49 of the
-build plan, 2026-12-26. The owner decided the two numbers it starts from: old versions are kept for 90 days (D7), and a
-version that was itself current for 90 days or longer stays (D12). **Nothing is dropped yet**: the rule that lets a
+build plan, 2026-12-26. The owner decided the two numbers it starts from: old versions are kept for 90 days (D7), and
+a version that was itself current for 90 days or longer stays (D12). **Nothing is dropped yet**: the rule that lets a
 store give a version up, `HistoryRule::isDroppingOn`, is off, and no build turns it on. The owner answered two
 questions on 2026-12-27, both under *What this leaves open*: a household of two devices may drop, and a device asks
-the deciding device before it drops. Both are built, and tested beside the real broker on simulated machines. The rule
-stays off until a device that comes back from a backup is built. The design was reviewed for security before anything
-was built, and the code that drops before it merged.
+the deciding device before it drops. Both are built, and tested beside the real broker on simulated machines, and so
+is a device that comes back from a backup. The rule stays off until all of that was reviewed. The design was reviewed
+for security before anything was built, and the code that drops before it merged.
 
 ## Context
 
@@ -168,7 +168,21 @@ admits each of them**, and the first otherwise: the store can't know what is adm
 
 A backup lists the changes and items a store holds, and never works out chunk names from a manifest. Asked whether it
 holds a change whole (`ObjectStoreCore/BackupReading`), a store counts a version given up or taken without content as
-complete where every head of its object is whole.
+complete where every head of its object is whole, and names it as one without content.
+
+**A device that comes back from a backup takes the old versions the backup has no content of.** The broker answers the
+new device's store in the lost device's place (ADR-083). Where the node does not have a chunk it was asked for, the
+answer names the version as *not in the backup* (`ItemsFetched::notInBackup`, since version 5 of the messages). The
+store takes that at its word only where its own rule lets old versions go (`HistoryRule::isDroppingOn`): while no device
+drops anything, a chunk that is not there was lost or is withheld, and the backup is not whole. Where the rule is on,
+the store does what it does with *given up*: of an object whose versions are each its whole value, the version waits
+for a later one that comes whole, and is taken in one record with it. Of any other object, and where no later version
+comes whole, the chunk is missing as before, and the backup is not whole.
+
+**The person is told how many.** Nobody can tell a chunk that the lost device let go from one that the node lost or
+took away, so the verdict does not stay silent on it. The broker counts the versions the store names, each once however
+many backups name it, keeps the number with the verdict and shows it (`RecoveryState::withoutContentCount`), also where
+the backup is verified. At 65,536 it says *or more*.
 
 ### When a version goes
 
@@ -269,11 +283,6 @@ nothing of the object goes. A store that does not know which device it is counts
 - **When.** After a look, for versions whose count has begun, one question at a time for a device, from behind the
   last version it answered for. Once it has answered for all of an object's, they are asked about again after 7 days.
 
-## What follows, and is not built
-
-A device that comes back from a backup. Its broker will answer *not in the backup* for a chunk the node lacks, and the
-verdict of a restore will count the versions without content.
-
 ## What was not done
 
 - **A list of types whose old versions go.** Nothing registers an app's types.
@@ -295,6 +304,11 @@ verdict of a restore will count the versions without content.
   is not the creation's decider.
 - **What a decider wrote before its store began stays everywhere.** A decider that came back from a backup, or whose
   store is new, has no day of its own for its earlier writes, answers *not known*, and they stay on every device.
+- **With dropping on, who runs the backup's node could take old versions away unseen but for the number**, also one that
+  stood long and that no device would have let go. So before dropping is switched on, the backup says under the lost
+  device's signature which versions had no content when it was made, and only those may come without. That is not built.
+- **A device that came back with a build from before the number was kept does not start with this one**: the note of its
+  recovery got a field, and there is no release yet.
 - **A day noted late makes a version look shorter than it stood.** Where the process ended between a write and its
   note, the day is that of the nearest write before it. Days on which the machine was off beyond the credit of 7 are
   not counted at all. For a version that stood long that errs to dropping on the others, against D12.
@@ -363,6 +377,14 @@ On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer. MSVC runs
   held back and came whole from a third device is not noted; content that a third device kept is fetched and noted
   as here, also after a start; content that nobody kept does not stand in the way of content that somebody kept; *given up* for an object that keeps everything is refused; a backup
   counts those versions as complete.
+- The same class, for a backup: old versions it lacks are taken with a later one that is whole, and named once each; a
+  value it lacks is missing, and so is anything of an object that keeps everything, and any old version while nothing is
+  dropped.
+- `Tests/BrokerCoreTests/BackupTests.cpp`: which versions the broker names as not in the backup, and the number in the
+  verdict and in what is kept. `Tests/ViewsTests/WorkspaceViewTests.cpp`: what the person reads.
+- `Tests/SystemTests/RecoveryTests.cpp`: a center that let the ledger's old versions go makes its backup and is lost. The
+  new device has the whole history and the value, the backup is verified, and the number is right. The test writes the
+  record that says the versions went. The same backup is incomplete where dropping is off.
 - `Tests/BrokerCoreTests/HeirTests.cpp`: the heir starts beyond versions without content only where the broker admits
   the later version the store names. `SyncTrustTests.cpp`: the two places a store gives.
 - `Tests/BrokerCoreTests/VersionJudgingTests.cpp`: yes only once a device that signed none of the versions was heard
