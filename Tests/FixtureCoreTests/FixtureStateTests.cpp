@@ -389,7 +389,7 @@ public:
         if (const auto* commit = std::get_if<Encoding::StoreCommit>(&*record))
         {
           auto taken = ObjectStoreCore::JudgeCommit(
-            judged, *commit, isCenter ? ObjectStoreCore::CommitOrigin::Own : ObjectStoreCore::CommitOrigin::Settled, {}, {}, 0);
+            judged, *commit, isCenter ? ObjectStoreCore::CommitOrigin::Own : ObjectStoreCore::CommitOrigin::Settled, {}, {}, 0, {});
           Assert::IsTrue(taken.has_value());
           if (taken)
           {

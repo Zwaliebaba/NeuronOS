@@ -212,7 +212,8 @@ public:
     { return VersionNote{.version = Name(_version), .kind = _kind, .day = _day, .device = _device}; };
     const Encoding::VersionNotesEntry notes{
       .notes = {note(0x51, VersionNoteKind::BecameHead, 12), note(0x51, VersionNoteKind::CountBegan, 40),
-                note(0x52, VersionNoteKind::StoodLongByWord, 0, Name(0x61)), note(0x53, VersionNoteKind::GivenUp)},
+                note(0x52, VersionNoteKind::StoodLongByWord, 0, Name(0x61)), note(0x53, VersionNoteKind::GivenUp),
+                note(0x53, VersionNoteKind::NotLongByWord, 0, Name(0x62)), note(0x54, VersionNoteKind::WrittenHere, 41)},
       .chunks = {Name(0x81), Name(0x82)},
       .identityTurn = Name(0x91)};
     RequireSample(SAMPLE_COMMIT_OF_VERSION_NOTES, Encoding::StoreRecord(Encoding::StoreCommit{.entries = {notes}}),
@@ -242,8 +243,9 @@ public:
       Encoding::WriteStoreRecord(Encoding::StoreRecord(commitOf({entryOf({note(0x51, VersionNoteKind::StoodLongByWord, 0, Name(0x61)),
                                                                           note(0x51, VersionNoteKind::StoodLongByWord, 0, Name(0x62))})})))
         .has_value());
-    // A day belongs to the two notes that have one, and a device to the two that are a device's word.
+    // A day belongs to the three notes that have one, and a device to the three that are a device's word.
     RequireRefused(EncodingFault::Contradiction, commitOf({entryOf({note(0x51, VersionNoteKind::StoodLong, 3)})}));
+    RequireRefused(EncodingFault::Contradiction, commitOf({entryOf({note(0x51, VersionNoteKind::NotLongByWord, 3, Name(0x61))})}));
     // Chunks go only with a version that is given up, and an entry says something.
     RequireRefused(EncodingFault::Contradiction, commitOf({entryOf({note(0x51, VersionNoteKind::StoodLong)}, {Name(0x81)})}));
     RequireRefused(EncodingFault::CountOutOfRange, commitOf({entryOf({})}));

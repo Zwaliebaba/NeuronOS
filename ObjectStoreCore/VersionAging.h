@@ -35,6 +35,7 @@
 #include "Encoding/StoreRecord.h"
 #include "ObjectStoreCore/ContentKeeping.h"
 #include "ObjectStoreCore/ObjectStorage.h"
+#include "Sync/SyncMessage.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -63,6 +64,19 @@ inline constexpr std::size_t AGING_WORDS_MAX = 16;
 /// How many words of one device wait here for their version's change to be stored. Beyond it the one that waited
 /// longest is forgotten.
 inline constexpr std::size_t AGING_WORDS_WAITING_MAX = 256;
+/// After how many days of the store's count the device that decides an object is asked again about the versions of it
+/// that it did not let go. Those it was not asked about yet are asked about at once.
+inline constexpr std::uint64_t AGING_DECIDER_AGAIN_DAYS = 7;
+/// The latest day that a store's first kept count may show for what was written before it to be noted as written on
+/// that day. A store keeps its count within its first day, or with the end of it.
+inline constexpr std::uint64_t AGING_FIRST_KEPT_DAY_MAX = 1;
+
+/// A question for the device that decides an object.
+struct DeciderQuestion
+{
+  Crypto::Hash256 device{};
+  Sync::AskStood request;
+};
 
 class VersionAging
 {
@@ -79,6 +93,11 @@ public:
   [[nodiscard]] std::optional<Encoding::JudgeVersions> NextQuestion() noexcept;
   /// The broker's answer to the question that is out, or nothing where none came.
   void TakeAnswer(const Encoding::VersionsJudged* _judged, std::uint64_t _nowNanoseconds) noexcept;
+  /// The store took these changes from its own device's broker just now. A write among them that this device signed
+  /// and that is its object's only head is noted as the value from today. So the device that writes a version knows
+  /// the day it became the value and the day the next one did, however soon that one came, and that is what it
+  /// answers other devices by.
+  void NoteWritten(const std::vector<Crypto::Hash256>& _changes) noexcept;
   /// The broker named this version as the object's value. What was given up of it and above it is asked for again.
   void NoteValue(const Crypto::Hash256& _object, const Crypto::Hash256& _value) noexcept;
   /// A device said, in an answer of its own, that these versions were their object's value on it for the period.
@@ -86,6 +105,16 @@ public:
   /// once the version's change is here, for an object that says yes; of one device's words for an object the
   /// AGING_WORDS_MAX latest stand, and no word ever puts out another device's.
   void TakeWords(const Crypto::Hash256& _device, const std::vector<Crypto::Hash256>& _versions) noexcept;
+
+  /// The next question for a device that decides objects here, if one is due: whether versions of one of them stood
+  /// long there (ADR-130). Only a store that is not the decider's asks. Whoever takes it brings the answer, if one
+  /// comes; without one the same is asked after a later look.
+  [[nodiscard]] std::optional<DeciderQuestion> NextDeciderQuestion(const Crypto::Hash256& _device) noexcept;
+  /// That device's answer. The caller has checked that it is the device the question went to, a home device of yours
+  /// that is neither suspended nor removed. It is taken only from the device that the object's creation names as its
+  /// decider and with one answer for each version asked about. What it says did not stand long is noted, and may go
+  /// here once its own count has run. Everything else stays.
+  void TakeDeciderAnswer(const DeciderQuestion& _question, const Sync::StoodAnswered& _answered) noexcept;
 
 private:
   /// Notes the heads that have no day yet and the versions that stood long, as far as one record holds. False if
@@ -103,6 +132,17 @@ private:
   /// Whether the content of the write at `_place` of this object may go at all: it is no head, its content is here,
   /// nothing keeps it for good, and one record has room for the chunks it names.
   [[nodiscard]] bool MayGrowOld(const HeldObject& _object, std::size_t _place, const std::vector<bool>& _staying) const noexcept;
+  /// The device that decides an object, where one does and this store is not its own, or does not know whose it is.
+  [[nodiscard]] std::optional<Crypto::Hash256> DeciderToAsk(const HeldObject& _object) const noexcept;
+  /// Whether nothing of the object's decider stands in the way of this version going: this store is the decider's, or
+  /// the decider said that the version did not stand long there. With no decider, never.
+  [[nodiscard]] bool HasDeciderLetGo(const HeldObject& _object, const Crypto::Hash256& _version) const noexcept;
+  /// The versions to ask the object's decider about next, in the object's order, at most Sync::ASKED_VERSIONS_MAX:
+  /// those that may go and that it did not let go, from behind the last one it answered for. Once it was asked about
+  /// all, they wait AGING_DECIDER_AGAIN_DAYS.
+  [[nodiscard]] std::vector<Crypto::Hash256> VersionsForDecider(const Crypto::Hash256& _name, const HeldObject& _object) const;
+  /// Picks the objects whose deciders are asked next.
+  void PickDeciderQuestions() noexcept;
   /// Whether an object is one whose versions may be counted now: one head, which is a version and whole here.
   [[nodiscard]] bool IsSettled(const Crypto::Hash256& _name, const HeldObject& _object) const noexcept;
   /// The oldest version of the object that may go, if it has one.
@@ -112,6 +152,10 @@ private:
   /// Picks the objects to ask the broker about next.
   void PickQuestions() noexcept;
   [[nodiscard]] bool Write(Encoding::VersionNotesEntry _entry) noexcept;
+  /// Notes the day of the versions this device wrote before the store kept a count of days, once it keeps one.
+  void NoteWrittenWaiting() noexcept;
+  /// Notes today as the day on which this device wrote these versions. Tried once, and never on a later day.
+  void NoteDayWritten(const std::deque<Crypto::Hash256>& _written) noexcept;
   /// Whether the write at `_place` whose count has run may go now, by everything but the broker's word.
   [[nodiscard]] bool IsDue(const HeldObject& _object, std::size_t _place, const std::vector<bool>& _staying,
                            std::uint64_t _today) const noexcept;
@@ -140,6 +184,19 @@ private:
   /// By device, the versions it said stood long whose change is not here yet, in the order they came. At most
   /// AGING_WORDS_WAITING_MAX for a device, and as many devices as the caller lets speak.
   std::map<Crypto::Hash256, std::deque<Crypto::Hash256>> m_wordsWaiting;
+
+  /// How far an object's decider was asked, in this life.
+  struct DeciderAsked
+  {
+    Crypto::Hash256 through{};  // the last version of the object's order that it answered for
+    std::uint64_t beganDay = 0; // the day it was first asked in this pass over the object's versions
+  };
+  /// At most one for each object the store holds.
+  std::map<Crypto::Hash256, DeciderAsked> m_deciderAsked;
+  /// Versions this device wrote before the store kept a count of days, at most Encoding::VERSION_NOTES_MAX.
+  std::deque<Crypto::Hash256> m_writtenWaiting;
+  std::deque<Crypto::Hash256> m_deciderToAsk; // objects, at most AGING_ASKS_MAX
+  Crypto::Hash256 m_deciderPickedLast{};      // the object whose turn was last
 };
 
 } // namespace Neuron::ObjectStoreCore

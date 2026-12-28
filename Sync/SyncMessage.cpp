@@ -21,6 +21,11 @@ template <> struct LastNumber<Sync::NeededKind>
   static constexpr Sync::NeededKind VALUE = Sync::NeededKind::Epoch;
 };
 
+template <> struct LastNumber<Sync::Stood>
+{
+  static constexpr Sync::Stood VALUE = Sync::Stood::NotLong;
+};
+
 template <> struct LastNumber<Sync::RecordKind>
 {
   static constexpr Sync::RecordKind VALUE = Sync::RecordKind::AgentDelegation;
@@ -142,6 +147,21 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.List(_fetch.wanted, 1, WANTED_PIECES_MAX, [&_archive](auto& _wanted) { Describe(_archive, _wanted); });
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<AskStood>& _ask) noexcept
+{
+  DescribeName(_archive, _ask.object);
+  Crypto::Hash256 previous{};
+  bool isFirst = true;
+  _archive.List(_ask.versions, 1, ASKED_VERSIONS_MAX,
+                [&_archive, &previous, &isFirst](auto& _name)
+                {
+                  DescribeName(_archive, _name);
+                  _archive.Require(isFirst || previous < _name, EncodingFault::NotInOrder);
+                  previous = _name;
+                  isFirst = false;
+                });
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<RecordsListed>& _listed) noexcept
 {
   _archive.U64(_listed.start);
@@ -235,6 +255,11 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                   isFirst = false;
                 });
   DescribeStoodLong(_archive, _fetched.stoodLong, WANTED_PIECES_MAX);
+}
+
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StoodAnswered>& _answered) noexcept
+{
+  _archive.List(_answered.answers, 1, ASKED_VERSIONS_MAX, [&_archive](auto& _answer) { _archive.Enumerated(_answer); });
 }
 
 namespace

@@ -47,6 +47,7 @@ void VersionAging::Advance(std::uint64_t _nowNanoseconds) noexcept
     return;
   }
   m_lookedNanoseconds = _nowNanoseconds;
+  NoteWrittenWaiting();
   const bool isNoted = NoteHeads();
   const bool isHeard = NoteWords();
   m_isMoreToNote = !isNoted || !isHeard;
@@ -54,6 +55,7 @@ void VersionAging::Advance(std::uint64_t _nowNanoseconds) noexcept
   {
     m_isMoreToNote = !StopCounts() || m_isMoreToNote;
     PickQuestions();
+    PickDeciderQuestions();
   }
   m_lookedReceipt = m_storage.Receipt(); // after what the look wrote itself
 }
@@ -117,6 +119,76 @@ bool VersionAging::NoteHeads() noexcept
     return true;
   }
   return Write(std::move(entry)) && isAllNoted;
+}
+
+void VersionAging::NoteWritten(const std::vector<Crypto::Hash256>& _changes) noexcept
+{
+  const StoreIndex& index = m_storage.Index();
+  if (index.IsCacheStore() || !m_storage.Self())
+  {
+    return;
+  }
+  NoteWrittenWaiting();
+  std::deque<Crypto::Hash256> written;
+  for (const Crypto::Hash256& name : _changes)
+  {
+    const HeldChange* change = index.FindChange(name);
+    const HeldObject* object = change == nullptr || change->device != m_storage.Self() ? nullptr : index.FindObject(change->object);
+    if (object != nullptr && object->creation.isEachVersionWhole && object->heads.size() == 1 && object->heads.contains(name))
+    {
+      written.push_back(name);
+    }
+  }
+  if (index.DayCountKept())
+  {
+    NoteDayWritten(written);
+    return;
+  }
+  for (const Crypto::Hash256& name : written)
+  {
+    if (m_writtenWaiting.size() == Encoding::VERSION_NOTES_MAX)
+    {
+      m_writtenWaiting.pop_front(); // it has no day, and nothing is said of it
+    }
+    m_writtenWaiting.push_back(name);
+  }
+}
+
+void VersionAging::NoteWrittenWaiting() noexcept
+{
+  const std::optional<Encoding::DayCountEntry>& kept = m_storage.Index().DayCountKept();
+  if (!kept)
+  {
+    return;
+  }
+  const std::deque<Crypto::Hash256> waited = std::exchange(m_writtenWaiting, {});
+  // A store keeps its count within its first day, or at the end of it. Where it could not, how long they waited is not
+  // known, and a day that is noted late makes a version look as if it stood shorter than it did.
+  if (kept->dayCount <= AGING_FIRST_KEPT_DAY_MAX)
+  {
+    NoteDayWritten(waited);
+  }
+}
+
+void VersionAging::NoteDayWritten(const std::deque<Crypto::Hash256>& _written) noexcept
+{
+  const StoreIndex& index = m_storage.Index();
+  const std::optional<Encoding::DayCountEntry>& kept = index.DayCountKept();
+  Encoding::VersionNotesEntry entry{.notes = {}, .chunks = {}, .identityTurn = {}};
+  for (const Crypto::Hash256& name : _written)
+  {
+    const HeldVersionNotes* noted = index.FindVersionNotes(name);
+    if (kept && index.FindChange(name) != nullptr && (noted == nullptr || !noted->headSinceDay))
+    {
+      entry.notes.push_back({.version = name, .kind = VersionNoteKind::WrittenHere, .day = kept->dayCount, .device = {}});
+    }
+  }
+  // Tried once. A store that has no room now does not note it on a later day, for the same reason: without a day
+  // nothing is said of the version, and it stays.
+  if (!entry.notes.empty())
+  {
+    static_cast<void>(Write(std::move(entry)));
+  }
 }
 
 bool VersionAging::Write(Encoding::VersionNotesEntry _entry) noexcept
@@ -295,6 +367,154 @@ bool VersionAging::MayGrowOld(const HeldObject& _object, std::size_t _place, con
   return manifest != nullptr && manifest->chunks.size() <= Encoding::DROPPED_CHUNKS_MAX;
 }
 
+// ── What the device that decides an object says ──
+
+std::optional<Crypto::Hash256> VersionAging::DeciderToAsk(const HeldObject& _object) const noexcept
+{
+  const auto* decided = std::get_if<Encoding::DecidedByOneDevice>(&_object.creation.mode);
+  return decided == nullptr || m_storage.Self() == decided->device ? std::nullopt : std::optional(decided->device);
+}
+
+bool VersionAging::HasDeciderLetGo(const HeldObject& _object, const Crypto::Hash256& _version) const noexcept
+{
+  const auto* decided = std::get_if<Encoding::DecidedByOneDevice>(&_object.creation.mode);
+  if (decided == nullptr || m_storage.Self() == decided->device)
+  {
+    return decided != nullptr;
+  }
+  const HeldVersionNotes* noted = m_storage.Index().FindVersionNotes(_version);
+  return noted != nullptr && noted->notLongBy == decided->device;
+}
+
+std::vector<Crypto::Hash256> VersionAging::VersionsForDecider(const Crypto::Hash256& _name, const HeldObject& _object) const
+{
+  std::vector<Crypto::Hash256> versions;
+  if (!DeciderToAsk(_object) || !IsSettled(_name, _object))
+  {
+    return versions;
+  }
+  const std::optional<Encoding::DayCountEntry>& kept = m_storage.Index().DayCountKept();
+  const std::uint64_t today = kept ? kept->dayCount : 0;
+  const auto asked = m_deciderAsked.find(_name);
+  const std::vector<bool> staying = StayingForGood(_object, WordsWaiting());
+  // From behind the last one it answered for. Where none is left there, from the first again once the days passed.
+  const auto through = asked == m_deciderAsked.end() ? _object.writes.end() : std::ranges::find(_object.writes, asked->second.through);
+  const bool isAgain =
+    asked == m_deciderAsked.end() || today < asked->second.beganDay || today - asked->second.beganDay >= AGING_DECIDER_AGAIN_DAYS;
+  for (const bool isBehind : {true, false})
+  {
+    const std::size_t from =
+      isBehind && through != _object.writes.end() ? static_cast<std::size_t>(through - _object.writes.begin()) + 1 : 0;
+    if (!isBehind && (!isAgain || !versions.empty()))
+    {
+      break;
+    }
+    for (std::size_t place = from; place < _object.writes.size() && versions.size() != Sync::ASKED_VERSIONS_MAX; ++place)
+    {
+      // One whose count has begun: before the broker's first yes nothing of it goes, whatever the decider says.
+      const HeldVersionNotes* noted = m_storage.Index().FindVersionNotes(_object.writes[place]);
+      if (noted != nullptr && noted->countBeganDay && MayGrowOld(_object, place, staying) &&
+          !HasDeciderLetGo(_object, _object.writes[place]))
+      {
+        versions.push_back(_object.writes[place]);
+      }
+    }
+    if (through == _object.writes.end())
+    {
+      break; // it was the whole object already
+    }
+  }
+  return versions;
+}
+
+void VersionAging::PickDeciderQuestions() noexcept
+{
+  const auto& objects = m_storage.Index().Objects();
+  m_deciderToAsk.clear();
+  std::erase_if(m_deciderAsked, [&objects](const auto& _asked) noexcept { return !objects.contains(_asked.first); });
+  auto next = objects.upper_bound(m_deciderPickedLast);
+  for (std::size_t seen = 0; seen != objects.size() && m_deciderToAsk.size() != AGING_ASKS_MAX; ++seen, ++next)
+  {
+    if (next == objects.end())
+    {
+      next = objects.begin();
+    }
+    if (next->second.creation.isEachVersionWhole && !VersionsForDecider(next->first, next->second).empty())
+    {
+      m_deciderToAsk.push_back(next->first);
+    }
+  }
+  if (!m_deciderToAsk.empty())
+  {
+    m_deciderPickedLast = m_deciderToAsk.back();
+  }
+}
+
+std::optional<DeciderQuestion> VersionAging::NextDeciderQuestion(const Crypto::Hash256& _device) noexcept
+{
+  const StoreIndex& index = m_storage.Index();
+  for (auto name = m_deciderToAsk.begin(); name != m_deciderToAsk.end(); ++name)
+  {
+    const HeldObject* object = index.FindObject(*name);
+    if (object == nullptr || DeciderToAsk(*object) != _device)
+    {
+      continue;
+    }
+    DeciderQuestion question{.device = _device, .request = {.object = *name, .versions = VersionsForDecider(*name, *object)}};
+    m_deciderToAsk.erase(name);
+    if (question.request.versions.empty())
+    {
+      return std::nullopt;
+    }
+    std::ranges::sort(question.request.versions);
+    return question;
+  }
+  return std::nullopt;
+}
+
+void VersionAging::TakeDeciderAnswer(const DeciderQuestion& _question, const Sync::StoodAnswered& _answered) noexcept
+{
+  const StoreIndex& index = m_storage.Index();
+  const HeldObject* object = index.FindObject(_question.request.object);
+  const std::optional<Encoding::DayCountEntry>& kept = index.DayCountKept();
+  // Only the decider's own answer, whole: one for each version asked about.
+  if (object == nullptr || !kept || index.IsCacheStore() || DeciderToAsk(*object) != _question.device ||
+      _answered.answers.size() != _question.request.versions.size())
+  {
+    return;
+  }
+  Encoding::VersionNotesEntry entry{.notes = {}, .chunks = {}, .identityTurn = {}};
+  std::size_t lastPlace = 0;
+  std::size_t firstPlace = object->writes.size();
+  for (std::size_t place = 0; place != object->writes.size(); ++place)
+  {
+    const Crypto::Hash256& write = object->writes[place];
+    const auto asked = std::ranges::lower_bound(_question.request.versions, write);
+    if (asked == _question.request.versions.end() || *asked != write)
+    {
+      continue;
+    }
+    firstPlace = std::min(firstPlace, place);
+    lastPlace = place;
+    const Sync::Stood answer = _answered.answers[static_cast<std::size_t>(asked - _question.request.versions.begin())];
+    if (answer == Sync::Stood::NotLong && !object->heads.contains(write) && !HasDeciderLetGo(*object, write))
+    {
+      entry.notes.push_back({.version = write, .kind = VersionNoteKind::NotLongByWord, .day = 0, .device = _question.device});
+    }
+  }
+  if (firstPlace == object->writes.size() || (!entry.notes.empty() && !Write(std::move(entry))))
+  {
+    return; // none of them is here any more, or the store had no room: asked again
+  }
+  // How far it has answered. A question that began before the last one's end began a new pass over the versions.
+  const auto asked = m_deciderAsked.find(_question.request.object);
+  const auto through = asked == m_deciderAsked.end() ? object->writes.end() : std::ranges::find(object->writes, asked->second.through);
+  const bool isNewPass = through == object->writes.end() || firstPlace <= static_cast<std::size_t>(through - object->writes.begin());
+  m_deciderAsked[_question.request.object] = {.through = object->writes[lastPlace],
+                                              .beganDay = isNewPass ? kept->dayCount : asked->second.beganDay};
+  m_isMoreToNote = true; // what may go now, and the versions behind these, at the next look
+}
+
 bool VersionAging::IsSettled(const Crypto::Hash256& _name, const HeldObject& _object) const noexcept
 {
   const StoreIndex& index = m_storage.Index();
@@ -419,7 +639,7 @@ bool VersionAging::IsDue(const HeldObject& _object, std::size_t _place, const st
   const Crypto::Hash256& version = _object.writes[_place];
   const HeldVersionNotes* noted = index.FindVersionNotes(version);
   if (noted == nullptr || !noted->countBeganDay || _today < *noted->countBeganDay || _today - *noted->countBeganDay < m_rule.periodDays ||
-      !MayGrowOld(_object, _place, _staying))
+      !MayGrowOld(_object, _place, _staying) || !HasDeciderLetGo(_object, version))
   {
     return false;
   }

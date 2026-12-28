@@ -5,8 +5,9 @@ build plan, 2026-12-26. The owner decided the two numbers it starts from: old ve
 version that was itself current for 90 days or longer stays (D12). **Nothing is dropped yet**: the rule that lets a
 store give a version up, `HistoryRule::isDroppingOn`, is off, and no build turns it on. The owner answered two
 questions on 2026-12-27, both under *What this leaves open*: a household of two devices may drop, and a device asks
-the deciding device before it drops. The second is not built, and the rule stays off until it is. The design was reviewed for security before anything was built, and the code that
-drops before it merged.
+the deciding device before it drops. Both are built, and tested beside the real broker on simulated machines. The rule
+stays off until a device that comes back from a backup is built. The design was reviewed for security before anything
+was built, and the code that drops before it merged.
 
 ## Context
 
@@ -87,7 +88,8 @@ chunks may have come from a device that kept them (`StoreIndex::LacksContent`).
 - **The commit judge refuses what must never go** (`ObjectStoreCore/CommitJudge`), whoever writes the entry: a note on
   an object that does not say that each version is its whole value; a day that is not this store's count; giving up on
   a cache device, a head, below a head that is not whole here, a version that was never counted, whose count has not
-  run for the period, or that stood long; and a chunk that is not here, is wanted for good, or is named by a manifest
+  run for the period, or that stood long, and on any device but the object's decider a version that the decider did
+  not say did not stand long; and a chunk that is not here, is wanted for good, or is named by a manifest
   of any version that is kept. So the 90 days are held in two places, by whoever asks and by the judge.
 - **A version taken without content may lack its chunks** where the commit says so first. That is the only new way for
   a home device to hold a change without its content.
@@ -204,6 +206,8 @@ than anything the store took is thrown away. Then all of this holds:
 - the object has one head, which is whole here, durable, and was read back from the byte store in this life;
 - nothing of the object was read or written in the last minute, and no chunk of the version was stored again in this
   life;
+- on a device that does not decide the object, the deciding device has said that the version did not stand long
+  there (below);
 - nothing keeps the version for good (`VersionAging::StayingForGood`, the one place for it): it did not stand long here,
   no device's word that it stood long there stands or waits, and how long it stood is worked out;
 - the store is not being written anew. The copy is checked against the store item by item and holds that a home
@@ -234,6 +238,37 @@ stored. Of one device's words for an object the 16 latest stand, and no word put
 keeps at most 16 versions of an object on every other, and an object at most 16 times the home devices of the log. A
 word that stands stays when its device is removed later.
 
+### A device asks the deciding device before it drops
+
+A word that a version stood long does not pass through a third device: a device that took the change from a storage
+node or from a device that did not count the days hears nothing, and would go by its own shorter count. The owner
+decided on 2026-12-27 that a device then asks. So on every device but the one that the object's creation names as its
+decider, a version goes only after that device itself answered that it did not stand long, and without contact to it
+nothing of the object goes. A store that does not know which device it is counts as not the decider.
+
+- **The question** is sync version 4's sixth: an object and up to 1,024 of its versions. The answer has one of *not
+  known*, *stood long* and *did not stand long* for each, in their order. An answer of another length is not taken.
+- **The decider answers only by days on which it wrote a version itself.** When a store takes a write from its own
+  device's broker it notes that day (`VersionAging::NoteWritten`, note *written here*), in a store's first hour with
+  the first day it keeps, if that is day 0 or 1. It tries once: a day noted late makes a version look as if it stood
+  shorter, so a write that the store had no room to note stays without a day. *Did not stand long* is said of a version that this device signed, that is no head, that it
+  does not keep for having stood long, and that lies between two such days less than the period apart: its own day,
+  or that of the nearest write before it, and the earliest day of a write after it, all of them this device's own and
+  signed in that order by its chain. A day that a look noted is not such a day, and neither is the day a write came
+  by sync, which is later than the day it was written, also for this device's own writes where it came back from a
+  backup. *Stood long* is said of what it keeps for that. Everything else is *not known*. It answers only for an
+  object it shares with the asker.
+- **Who is asked and whose answer counts.** A home device by the key events here that no event suspends or removes,
+  and only if it is the creation's decider. No heir answers: the store can't know the heir without the broker.
+- **What the asker keeps** is a note *not long by the decider's word* for each such version, which the commit judge
+  takes only for the creation's decider, for a version that is no head, and not on the decider's own store. It never
+  wins over this store's own count, a word that a version stood long, or days that are not worked out. For *stood
+  long* and *not known* nothing is noted: the version stays.
+- **The word stands until the identity turns.** The entry that names another turn clears it with the counts, since
+  the decider may be suspended or removed by then.
+- **When.** After a look, for versions whose count has begun, one question at a time for a device, from behind the
+  last version it answered for. Once it has answered for all of an object's, they are asked about again after 7 days.
+
 ## What follows, and is not built
 
 A device that comes back from a backup. Its broker will answer *not in the backup* for a chunk the node lacks, and the
@@ -255,14 +290,15 @@ verdict of a restore will count the versions without content.
   that the other device decides would ever go in a household of two. The owner decided on 2026-12-27 that a household
   of two may drop: one stolen device can then get old versions dropped by itself. It is one line in
   `VersionJudging::IsViewFreshFor`.
-- **A word does not pass through a third device, and the answer to that is decided and not built.** Where a device
-  takes the change that ended a version from a storage node, a cache device or another device that did not count the
-  days itself, nobody tells it that the version stood long, and it goes by its own shorter count. The version then
-  stays on the device that counted and on those that took that change from it, and not everywhere, which D12 asks
-  for. The owner decided on 2026-12-27: a device that is not the object's deciding device drops a version only after
-  the deciding device itself answered that it did not stand long, and without contact to that device nothing of the
-  object is dropped there. That question is not on the wire yet. **Dropping must stay off until it is built**;
-  `VersionAging::StayingForGood` is where it goes.
+- **Without the deciding device nothing goes on the others.** A decider that is seldom there delays every drop. With
+  a decider that is removed or suspended, or that has an heir, nothing of the object goes any more on any device that
+  is not the creation's decider.
+- **What a decider wrote before its store began stays everywhere.** A decider that came back from a backup, or whose
+  store is new, has no day of its own for its earlier writes, answers *not known*, and they stay on every device.
+- **A day noted late makes a version look shorter than it stood.** Where the process ended between a write and its
+  note, the day is that of the nearest write before it. Days on which the machine was off beyond the credit of 7 are
+  not counted at all. For a version that stood long that errs to dropping on the others, against D12.
+- **An object that no single device decides never drops.** The broker says yes only for those today.
 - **A busy store may keep no answer.** An answer is thrown away when the store took anything since it asked. A store
   that takes a write every few seconds for months drops nothing. That errs to keeping.
 - **One old version that is refused for good keeps every later one.** The question starts at the oldest version that
@@ -271,8 +307,14 @@ verdict of a restore will count the versions without content.
 - **Whoever gets a key event taken puts the dropping off.** Every event that stays in the log gives it another name,
   also one that is not authorized, and each restarts every count: one event in 90 days is enough. That takes a device
   that can show this device's broker an event with signatures that hold. No content is lost by it.
-- **Nothing goes before the runtime has stated its tasks**, because the store reads nothing back until then, and
-  nothing in the first days of a store's count.
+- **A version stays on a device that wrote it while a chunk it names was stored again there**, until that device's
+  object store starts again. Large content of one length has the same layout chunk in every version, so each version
+  stores it once more: on a device whose store runs for months such versions stay for as long. No content is lost by
+  it. A chunk that the current version names could be left out of that condition, since it stays anyway. That loosens
+  when something may go, so it is not built before it is reviewed.
+- **Nothing goes before the runtime has stated its tasks**, because the store reads nothing back until then. It states
+  none before the household has a workspace, which its first task makes. And nothing goes in the first days of a
+  store's count.
 - **A word can be lost.** Words wait in memory for their version's change, 256 for a device. A store that ends before
   the change is stored hears the word again with the change, but one that already took the change from elsewhere does
   not. A peer that speaks sync version 2 says nothing, and is not synced with at all.
@@ -337,7 +379,12 @@ On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer. MSVC runs
   given up that is the value again; a word that keeps a version, one that waits for its version, the 16 latest of one
   device and none of another put out; what a device says with the change that ended a version, and that it says nothing of the
   first head; a yes that names no log; a drop cut to what one entry holds, and a version of more chunks than that,
-  which is not asked about; a version given up that is asked for again with dropping off; nothing asked while
+  which is not asked about; a version given up that is asked for again with dropping off; a device that does not
+  decide, on which a version goes only on the decider's *did not stand long*, and not on an answer that is another
+  device's, not whole, *stood long* or *not known*; the decider asked again after 7 days; a turn that clears its word;
+  what the decider answers by the days it wrote versions on, between two such days, of a version it keeps, of the
+  versions a decider that came back found, and where the store is not the decider's or does not know whose it is;
+  the day noted when this device writes; nothing asked while
   dropping is off; nothing given up while the store is written anew, and a drop forced then ends the copy as *not the
   same*. That test was seen to fail without the guard.
 - `Tests/ObjectStoreCoreTests/VersionDroppingTests.cpp`, whole stores on simulated machines, a period of two days and
@@ -346,8 +393,13 @@ On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer. MSVC runs
   stood long on its writer stays on a device that saw it for no time; a home device's word is taken, under its own
   name, and a cache device's is not; an answer that speaks of a version it could not speak of is not taken; three
   stores that are written anew whenever they grew by a tenth, with a machine going down in every quarter of a day for
-  six days, end whole, with the value there and old versions gone. **Not tested:** a real day, a real broker beside a
-  store that drops, a suspended device's word, and more than 256 words waiting.
+  six days, end whole, with the value there and old versions gone; a device that does not reach the deciding device
+  for longer than the period keeps every version, and lets the short ones go once it has its answer. `CommitJudgeTests`
+  hold what the judge asks of the two new notes. **Not tested:** a real day, a
+  suspended device's word, and more than 256 words waiting.
+- `Tests/SystemTests/OldVersionTests.cpp`: two whole installations with the real brokers, and an app that writes the
+  versions. Both devices let go what was replaced and nothing else, the app reads and writes the value afterwards, and
+  both start again. A device apart from the deciding one keeps everything, and a version that stood long stays on both.
 - `Tests/BrokerCoreTests/VersionJudgingTests.cpp` also: the log has another name after a suspension, a lift and
   accepted held work, the same after a start and in whatever order its events came, and an event that can be left out
   is not in it.
