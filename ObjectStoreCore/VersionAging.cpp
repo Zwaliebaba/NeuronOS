@@ -240,7 +240,6 @@ bool VersionAging::Write(Encoding::VersionNotesEntry _entry) noexcept
 
 void VersionAging::TakeWords(const Crypto::Hash256& _device, const std::vector<Crypto::Hash256>& _versions) noexcept
 {
-  const StoreIndex& index = m_storage.Index();
   if (_versions.empty() || IsOfAnotherRole())
   {
     return; // only a home device keeps versions for good
@@ -455,7 +454,7 @@ bool VersionAging::NoteOwnWord() noexcept
         isAll = false;
         break;
       }
-      entry.notes.push_back({.version = write, .kind = VersionNoteKind::NotLongByWord, .day = 0, .device = *self});
+      entry.notes.push_back({.version = write, .kind = VersionNoteKind::NotLongByWord, .day = 0, .device = self});
     }
   }
   return entry.notes.empty() || (Write(std::move(entry)) && isAll);
