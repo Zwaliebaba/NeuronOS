@@ -4,6 +4,7 @@
 
 #include "Encoding/StoreRecord.h"
 #include "Ipc/Frame.h"
+#include "ObjectStoreCore/DeciderDays.h"
 #include "ObjectStoreCore/StoreIndex.h"
 
 #include <algorithm>
@@ -47,17 +48,51 @@ void VersionAging::Advance(std::uint64_t _nowNanoseconds) noexcept
     return;
   }
   m_lookedNanoseconds = _nowNanoseconds;
+  if (IsOfAnotherRole())
+  {
+    m_isMoreToNote = false;
+    m_lookedReceipt = m_storage.Receipt();
+    return;
+  }
   NoteWrittenWaiting();
   const bool isNoted = NoteHeads();
   const bool isHeard = NoteWords();
   m_isMoreToNote = !isNoted || !isHeard;
-  if (m_rule.isDroppingOn)
+  // A store that does not know its device, or lacks the event that added it, looks again once it has them: both come
+  // before or with something it stores.
+  if (m_rule.isDroppingOn && Role() == Encoding::DeviceRole::Home)
   {
     m_isMoreToNote = !StopCounts() || m_isMoreToNote;
+    m_isMoreToNote = !NoteOwnWord() || m_isMoreToNote;
     PickQuestions();
     PickDeciderQuestions();
   }
   m_lookedReceipt = m_storage.Receipt(); // after what the look wrote itself
+}
+
+std::optional<Encoding::DeviceRole> VersionAging::Role() noexcept
+{
+  const std::optional<Crypto::Hash256>& self = m_storage.Self();
+  if (!self)
+  {
+    return std::nullopt;
+  }
+  if (!m_role || m_role->first != *self)
+  {
+    const std::optional<Encoding::DeviceRole> role = m_storage.Index().RoleOf(*self);
+    if (!role)
+    {
+      return std::nullopt;
+    }
+    m_role.emplace(*self, *role); // the event that added a device never changes
+  }
+  return m_role->second;
+}
+
+bool VersionAging::IsOfAnotherRole() noexcept
+{
+  const std::optional<Encoding::DeviceRole> role = Role();
+  return m_storage.Index().IsCacheStore() || (role && *role != Encoding::DeviceRole::Home);
 }
 
 bool VersionAging::NoteHeads() noexcept
@@ -124,7 +159,7 @@ bool VersionAging::NoteHeads() noexcept
 void VersionAging::NoteWritten(const std::vector<Crypto::Hash256>& _changes) noexcept
 {
   const StoreIndex& index = m_storage.Index();
-  if (index.IsCacheStore() || !m_storage.Self())
+  if (IsOfAnotherRole() || !m_storage.Self())
   {
     return;
   }
@@ -205,10 +240,9 @@ bool VersionAging::Write(Encoding::VersionNotesEntry _entry) noexcept
 
 void VersionAging::TakeWords(const Crypto::Hash256& _device, const std::vector<Crypto::Hash256>& _versions) noexcept
 {
-  const StoreIndex& index = m_storage.Index();
-  if (_versions.empty() || index.IsCacheStore())
+  if (_versions.empty() || IsOfAnotherRole())
   {
-    return; // a cache device keeps nothing for good
+    return; // only a home device keeps versions for good
   }
   std::deque<Crypto::Hash256>& waiting = m_wordsWaiting[_device];
   for (const Crypto::Hash256& version : _versions)
@@ -378,12 +412,52 @@ std::optional<Crypto::Hash256> VersionAging::DeciderToAsk(const HeldObject& _obj
 bool VersionAging::HasDeciderLetGo(const HeldObject& _object, const Crypto::Hash256& _version) const noexcept
 {
   const auto* decided = std::get_if<Encoding::DecidedByOneDevice>(&_object.creation.mode);
-  if (decided == nullptr || m_storage.Self() == decided->device)
-  {
-    return decided != nullptr;
-  }
   const HeldVersionNotes* noted = m_storage.Index().FindVersionNotes(_version);
-  return noted != nullptr && noted->notLongBy == decided->device;
+  return decided != nullptr && noted != nullptr && noted->notLongBy == decided->device;
+}
+
+bool VersionAging::NoteOwnWord() noexcept
+{
+  const StoreIndex& index = m_storage.Index();
+  const std::optional<Crypto::Hash256>& self = m_storage.Self();
+  const std::set<Crypto::Hash256> wordsWaiting = WordsWaiting();
+  Encoding::VersionNotesEntry entry{.notes = {}, .chunks = {}, .identityTurn = {}};
+  bool isAll = true;
+  for (const auto& [name, object] : index.Objects())
+  {
+    const auto* decided = std::get_if<Encoding::DecidedByOneDevice>(&object.creation.mode);
+    if (!self || decided == nullptr || decided->device != *self || !IsSettled(name, object))
+    {
+      continue;
+    }
+    // As of the versions that another device asks its decider about: those whose count has begun.
+    const std::vector<bool> staying = StayingForGood(object, wordsWaiting);
+    std::vector<Sync::Stood> stood; // worked out for the first one that it matters for
+    for (std::size_t place = 0; place != object.writes.size(); ++place)
+    {
+      const Crypto::Hash256& write = object.writes[place];
+      const HeldVersionNotes* noted = index.FindVersionNotes(write);
+      if (noted == nullptr || !noted->countBeganDay || !MayGrowOld(object, place, staying) || HasDeciderLetGo(object, write))
+      {
+        continue;
+      }
+      if (stood.empty())
+      {
+        stood = StoodOnDecider(index, object, *self, m_rule.periodDays);
+      }
+      if (stood[place] != Sync::Stood::NotLong)
+      {
+        continue;
+      }
+      if (entry.notes.size() == Encoding::VERSION_NOTES_MAX)
+      {
+        isAll = false;
+        break;
+      }
+      entry.notes.push_back({.version = write, .kind = VersionNoteKind::NotLongByWord, .day = 0, .device = self});
+    }
+  }
+  return entry.notes.empty() || (Write(std::move(entry)) && isAll);
 }
 
 std::vector<Crypto::Hash256> VersionAging::VersionsForDecider(const Crypto::Hash256& _name, const HeldObject& _object) const

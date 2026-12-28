@@ -293,6 +293,37 @@ public:
     Assert::IsTrue(world.CounterValue(TALLY) == 5 + RESOLVED_MARK, L"and the object is told once");
   }
 
+  TEST_METHOD(AKeptWriteWhoseRetryIsTurnedAwayIsAskedForAgain)
+  {
+    // The first attempt arrived, or did not, and its answer was lost. The retry is refused for a reason that says nothing
+    // of the write, as this machine's own broker does while it makes a new working key after a lift.
+    for (const bool hasArrived : {false, true})
+    {
+      for (const PCode::Detail detail :
+           {PCode::Detail::CapabilityInvalid, PCode::Detail::CapabilityExpired, PCode::Detail::CapabilityRevoked})
+      {
+        World world;
+        world.tallyApp = TallyApp;
+        if (hasArrived)
+        {
+          world.lostReplies = {1};
+        }
+        else
+        {
+          world.sendAnswers[1] = {.outcome = PCode::Outcome::TimedOut, .detail = 0, .values = {}};
+        }
+        world.sendAnswers[2] = {.outcome = PCode::Outcome::Rejected, .detail = static_cast<std::uint32_t>(detail), .values = {}};
+        Rig rig(world);
+        const CallerAnswer answer = Ask(rig, CallFor(TALLY, TALLY_INTERFACE, RECORD, First(rig), Bytes64(5)));
+        Assert::IsTrue(answer.outcome == PCode::Outcome::Done && answer.isWorkOwed, L"done, with work owed");
+        rig.Run(300 * ONE_SECOND);
+        Assert::IsTrue(world.sendCount == 3, L"it was asked for once more after the refusal, and not again after the answer");
+        Assert::IsTrue(world.ledger.total == 5 && world.ledger.posts.size() == 1, L"the ledger is posted to once");
+        Assert::IsTrue(world.CounterValue(TALLY) == 5 + RESOLVED_MARK, L"and the object is told once");
+      }
+    }
+  }
+
   TEST_METHOD(AValueIsWrittenWhereThisDeviceDecides)
   {
     World world;

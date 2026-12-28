@@ -497,12 +497,13 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   taken: the store that asked notes the version as one without content, beside the later version that came whole and
   signed. Whoever has a locked device can say that of versions it still holds. Where another device kept the
   content it costs none: the same is still asked of every other device, and what one of them kept comes. **If only the
-  locked device still held it, it stays away**, as it would if whoever has the device just withheld it. A backup made
-  in between says of such versions that this device held them without content, as on any device's word. The next backup
-  after the content came says *held* again; where it does not come the word stays in the backups, and a restore counts
-  the version among those without content and not as missing. The object's current value is whole in any case. It is left
-  so on purpose, because refusing the answer would stop sync with an honest locked device at every version that it did give up. *Not in the backup* (ADR-130), which only a backup
-  should answer, does the same and no more from a locked device, and only where old versions are dropped at all.
+  locked device still held it, it stays away until that device is unlocked**, and for good where it is not, as it would
+  if whoever has the device just withheld it. A backup made in between says of such versions that this device held them
+  without content, as on any device's word. The next backup after the content came says *held* again; where it does not
+  come the word stays in the backups, and a restore counts the version among those without content and not as missing.
+  The object's current value is whole in any case. It is left so on purpose, because refusing the answer would stop
+  sync with an honest locked device at every version that it did give up. *Not in the backup* (ADR-130), which only a
+  backup should answer, does the same and no more from a locked device. What a backup says after such an answer has tests.
 - **What a locked device answered is not remembered either** (the review's findings 22 to 24). The broker tells the
   store with each carried answer whether it came from the device itself (`SyncCarried.isBelieved`). A round with an
   answer that did not never says that the log was read to its end, and when it ends, how far the device's lists were

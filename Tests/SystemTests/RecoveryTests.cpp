@@ -15,6 +15,7 @@
 #include "Encoding/BackupDesk.h"
 #include "Encoding/BackupMessages.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/KeyEvent.h"
 #include "Encoding/Keys.h"
 #include "Encoding/LauncherRecords.h"
 #include "Encoding/Manifest.h"
@@ -25,6 +26,7 @@
 #include "Encoding/StoreRecord.h"
 #include "Ipc/ChannelLink.h"
 #include "Tools/FixtureCore/FixtureKeys.h"
+#include "Tools/FixtureCore/OwnerBox.h"
 #include "Tools/FixtureCore/StandInProgram.h"
 #include "Tools/FixtureCore/StandInScript.h"
 
@@ -114,6 +116,28 @@ struct Household
     }
   }
 
+  /// The center backs up once more, and the nodes hold what it holds now.
+  void BackUpAgain()
+  {
+    const std::uint64_t before = homes.Done<Encoding::BackupState>(At::Center, Encoding::AskBackupState{}).doneGeneration;
+    static_cast<void>(homes.Ask(At::Center, Encoding::AskBackUpNow{}));
+    Encoding::BackupState state = homes.Done<Encoding::BackupState>(At::Center, Encoding::AskBackupState{});
+    for (int attempt = 0; attempt < 600 && state.doneGeneration == before; ++attempt)
+    {
+      homes.Wait(SECOND / 2);
+      if (state.standing != Encoding::BackupStanding::Running)
+      {
+        static_cast<void>(homes.Ask(At::Center, Encoding::AskBackUpNow{})); // a failed one is tried again, as a person would
+      }
+      state = homes.Done<Encoding::BackupState>(At::Center, Encoding::AskBackupState{});
+    }
+    if (state.doneGeneration == before)
+    {
+      homes.Fail(std::format("the center did not back up again: standing {}, trouble {}", static_cast<unsigned>(state.standing),
+                             static_cast<unsigned>(state.trouble)));
+    }
+  }
+
   /// What the person wrote down: the number of the identity, and each node's address and number (ADR-131).
   [[nodiscard]] Encoding::AskBeginRecovery WrittenDown(bool _hasCheckpoint) const
   {
@@ -153,7 +177,9 @@ struct Household
 
   /// The newcomer finds the nodes by what was written down, reads them with the root key's word and becomes a device.
   /// What it says of the backup, once it has judged it.
-  [[nodiscard]] Encoding::RecoveryState ComeBack(bool _hasCheckpoint = true)
+  /// The root key that signs is the fixture's first, or the one a test names after a switch.
+  [[nodiscard]] Encoding::RecoveryState ComeBack(bool _hasCheckpoint = true,
+                                                 const std::function<Bytes(const Hash256&)>& _sign = RootSignature)
   {
     StartNewcomer();
     const Encoding::AskBeginRecovery request = WrittenDown(_hasCheckpoint);
@@ -167,7 +193,7 @@ struct Household
     Encoding::AskReadBackup read;
     for (const Bytes& permit : begun.permits)
     {
-      read.permits.push_back({.permit = permit, .signatures = RootSignature(Encoding::NameOfBackupPermit(permit))});
+      read.permits.push_back({.permit = permit, .signatures = _sign(Encoding::NameOfBackupPermit(permit))});
     }
     Encoding::RecoveryState state = homes.Done<Encoding::RecoveryState>(At::Newcomer, read);
     for (int attempt = 0; attempt < 600 && state.stage == Encoding::RecoveryStage::Reading; ++attempt)
@@ -181,7 +207,7 @@ struct Household
                              static_cast<unsigned>(state.trouble)));
     }
     const Hash256 device = Crypto::HashOf(Crypto::HashKind::KeyEvent, state.addDevice);
-    static_cast<void>(homes.Ask(At::Newcomer, Encoding::AskRecover{{.record = state.addDevice, .signatures = RootSignature(device)}}));
+    static_cast<void>(homes.Ask(At::Newcomer, Encoding::AskRecover{{.record = state.addDevice, .signatures = _sign(device)}}));
     homes.RequireSaid(At::Newcomer, "Every service is started again", 120 * SECOND);
 
     state = homes.Done<Encoding::RecoveryState>(At::Newcomer, Encoding::AskRecoveryState{});
@@ -439,7 +465,7 @@ public:
   {
     // The center let the ledger's old versions go, as it will after 90 days (ADR-130), and then made its backup. Every
     // store here lets old versions go; none is 90 days old, so the test writes the record that says it.
-    Household household(FixtureWithAWholeLedger(), {.history = {.isDroppingOn = true}, .days = {}});
+    Household household(FixtureWithAWholeLedger());
     const Hash256 ledger = FixtureWithAWholeLedger().names.centralObject;
     const LedgerVersions had = BackUpWithoutOldVersions(household);
     const std::set<Hash256>& gone = had.gone;
@@ -477,7 +503,7 @@ public:
   {
     // The nodes lack the same chunks, and the center noted nothing of them: they were lost. So its backup says that it
     // held these versions, and no node's word makes them old ones that went.
-    Household household(FixtureWithAWholeLedger(), {.history = {.isDroppingOn = true}, .days = {}});
+    Household household(FixtureWithAWholeLedger());
     static_cast<void>(BackUpWithoutOldVersions(household, false));
     household.homes.Lose(At::Center);
     household.homes.Lose(At::Edge);
@@ -493,7 +519,7 @@ public:
   {
     // The same backup, where no device lets old versions go: then somebody took them out of it, and the person is told
     // that a part is gone.
-    Household household(FixtureWithAWholeLedger());
+    Household household(FixtureWithAWholeLedger(), {.history = {.isDroppingOn = false}, .days = {}});
     static_cast<void>(BackUpWithoutOldVersions(household));
     household.homes.Lose(At::Center);
     household.homes.Lose(At::Edge);
@@ -605,7 +631,99 @@ public:
     Assert::IsTrue(state.isReadOnly, L"the device does not only read");
   }
 
+  TEST_METHOD(AfterASwitchThatLeftASuspendedForgeryOutEverythingComesBack)
+  {
+    // Sync and restore each with the real other one (ADR-083, "What the review of main after bringing devices back
+    // changed"): the suspension counts although its device is no device any more, and it reaches the new machine's
+    // log only together with the addition under it.
+    Assert::IsTrue(VerdictAfterASwitch() == Encoding::BackupVerdict::Verified);
+  }
+
 private:
+  /// Somebody with the first root key adds a device. The center suspends it and backs up. Then the person switches
+  /// to new root keys and leaves that device out, the center backs up again, and every device is lost.
+  [[nodiscard]] static Encoding::BackupVerdict VerdictAfterASwitch()
+  {
+    using RootKey = FixtureCore::FixtureRootKey;
+    Household household;
+    household.BackUp();
+    Homes& homes = household.homes;
+    const auto nameOf = [](const Bytes& _event) { return Crypto::HashOf(Crypto::HashKind::KeyEvent, _event); };
+    const Hash256 rootKey = FixtureCore::RootKeyName(FIXTURE_SEED, RootKey::One).value_or(Hash256{});
+
+    // The forged device: the edge's addition with keys that nobody holds.
+    Encoding::AddDevice strangers;
+    for (const Bytes& bytes : homes.KeyEventsAt(At::Center))
+    {
+      const auto event = Encoding::ReadKeyEvent(bytes);
+      if (event && nameOf(bytes) == Fixture().names.edgeDevice && std::holds_alternative<Encoding::AddDevice>(event->body))
+      {
+        strangers = std::get<Encoding::AddDevice>(event->body);
+      }
+    }
+    Assert::IsFalse(strangers.signingKeys.keys.empty(), L"the center does not hold the edge's addition");
+    for (Encoding::PublicKey& key : strangers.signingKeys.keys)
+    {
+      key.bytes.front() ^= 1u;
+    }
+    const auto prepared =
+      homes.DoneAtIdentityDesk<Encoding::EventPrepared>(At::Center, Encoding::AskPrepare{.rootKey = rootKey, .wish = strangers});
+    const auto forged = FixtureCore::SignWithRootKey(FIXTURE_SEED, RootKey::One, prepared.event);
+    Assert::IsTrue(forged.has_value());
+    const Hash256 forgedDevice = nameOf(forged->record);
+    Assert::IsTrue(homes.DoneAtIdentityDesk<Encoding::EventSubmitted>(At::Center, Encoding::AskSubmit{*forged}).counts,
+                   L"the forged device does not count");
+    const Hash256 suspension = homes.DoneAtIdentityDesk<Encoding::DeviceSuspended>(At::Center, Encoding::AskSuspend{forgedDevice}).event;
+    if (!homes.RunUntil([&] { return homes.KeyEventsAt(At::Edge).contains(forged->record); }, 120 * SECOND))
+    {
+      homes.Fail("the forged device did not reach the edge");
+    }
+    household.BackUpAgain();
+
+    // The switch. The edge hears of it, and the nodes get it with the next backup.
+    const auto wish = FixtureCore::SwitchWishFor(FIXTURE_SEED, {forgedDevice});
+    Assert::IsTrue(wish.has_value());
+    const auto change =
+      homes.DoneAtIdentityDesk<Encoding::SwitchPrepared>(At::Center, Encoding::AskPrepare{.rootKey = rootKey, .wish = *wish});
+    Assert::IsTrue(change.devicesLost == std::vector{forgedDevice}, L"the switch does not leave the forged device out");
+    const auto signedSwitch = FixtureCore::SignSwitch(FIXTURE_SEED, RootKey::One, change.event);
+    Assert::IsTrue(signedSwitch.has_value());
+    const auto submitted = homes.DoneAtIdentityDesk<Encoding::EventSubmitted>(At::Center, *signedSwitch);
+    Assert::IsTrue(submitted.verdict == Encoding::RecordVerdict::Taken && submitted.counts, L"the switch was not taken");
+    if (!homes.RunUntil([&] { return homes.KeyEventsAt(At::Edge).contains(change.event); }, 120 * SECOND))
+    {
+      homes.Fail("the switch did not reach the edge");
+    }
+    household.BackUpAgain();
+    const std::set<Hash256> held = homes.ChangesAt(At::Center);
+    homes.Lose(At::Center);
+    homes.Lose(At::Edge);
+
+    // The new root keys sign for the machine that comes back.
+    const Encoding::RecoveryState state = household.ComeBack(
+      true, [](const Hash256& _name) { return FixtureCore::SignNameWithRootKey(FIXTURE_SEED, RootKey::Three, _name).value_or(Bytes{}); });
+    const std::set<Hash256> back = homes.ChangesAt(At::Newcomer);
+    const std::size_t missingCount =
+      static_cast<std::size_t>(std::ranges::count_if(held, [&back](const Hash256& _change) { return !back.contains(_change); }));
+    Logger::WriteMessage(std::format("after the switch: verdict {}, read only {}, {} of {} changes missing\n",
+                                     static_cast<unsigned>(state.verdict), state.isReadOnly, missingCount, held.size())
+                           .c_str());
+    if (state.verdict == Encoding::BackupVerdict::Verified)
+    {
+      Assert::IsFalse(state.isReadOnly, L"the device only reads");
+      Assert::AreEqual(std::size_t{0}, missingCount, L"a change did not come back");
+      const auto known = homes.DoneAtIdentityDesk<Encoding::DevicesKnown>(At::Newcomer, Encoding::AskDevices{});
+      Assert::IsFalse(std::ranges::contains(known.devices, forgedDevice, &Encoding::KnownDevice::device), L"the forged device is back");
+      Assert::IsTrue(known.rootKeys == change.rootKeys, L"the root keys are not those of the switch");
+      // The suspension is held, so a device that a later switch brought back would come back suspended.
+      const std::set<Bytes> events = homes.KeyEventsAt(At::Newcomer);
+      Assert::IsTrue(std::ranges::any_of(events, [&](const Bytes& _event) { return nameOf(_event) == suspension; }),
+                     L"the suspension did not come back");
+      Assert::IsTrue(events.contains(forged->record), L"the addition under the suspension did not come back");
+    }
+    return state.verdict;
+  }
+
   struct LedgerVersions
   {
     std::vector<std::pair<Hash256, std::vector<Hash256>>> versions; // in their order, each with its chunks

@@ -60,6 +60,7 @@ struct Bench
     {
       storage.Handle(port.Wait(Platform::WAIT_FOREVER));
     }
+    Assert::IsTrue(storage.Commit(HomeDevicesAdded(2), {}, CommitOrigin::Settled).has_value());
     if (_firstDay)
     {
       GoToDay(*_firstDay);
@@ -113,6 +114,10 @@ struct Bench
     items[{Encoding::ItemKind::Chunk, ChunkName(chunk)}] = chunk;
     const MadeChange write = writer.WriteValue(_creation.name, std::move(_follows), {ChunkName(chunk)});
     Put(write);
+    if (isFromOwnBroker)
+    {
+      aging.NoteWritten({write.name});
+    }
     return write;
   }
 
@@ -128,6 +133,10 @@ struct Bench
     }
     const MadeChange write = writer.WriteValue(_creation.name, std::move(_follows), names);
     Put(write);
+    if (isFromOwnBroker)
+    {
+      aging.NoteWritten({write.name});
+    }
     return write;
   }
 
@@ -232,8 +241,10 @@ struct Bench
   }
 
   /// A value with so many versions, each after the one before, the first of them seen as a head, on day 1 at the earliest.
-  [[nodiscard]] std::vector<MadeChange> ValueOf(std::size_t _versionCount)
+  /// The later ones, and what is written afterwards, the store takes from its own device's broker, or by sync.
+  [[nodiscard]] std::vector<MadeChange> ValueOf(std::size_t _versionCount, bool _isFromOwnBroker = true)
   {
+    isFromOwnBroker = false; // the first one's day is that of a look
     const MadeChange value = Create();
     std::vector<MadeChange> versions{Write(value, {value.name})};
     if (day == 0)
@@ -242,6 +253,7 @@ struct Bench
     }
     Look();
     Look();
+    isFromOwnBroker = _isFromOwnBroker;
     while (versions.size() != _versionCount)
     {
       versions.push_back(Write(value, {versions.back().name}));
@@ -267,7 +279,8 @@ struct Bench
   ObjectStoreCore::ItemFetching fetching;
   ObjectStoreCore::ContentKeeping keeping;
   VersionAging aging;
-  DeviceChain writer{0x13};
+  DeviceChain writer{HomeDevice(0)};
+  bool isFromOwnBroker = false;
   std::uint64_t now = 1;
   std::uint64_t contentCount = 0;
   /// The object's head, as the store has it.
@@ -626,6 +639,7 @@ public:
         {
           bench.GoToDay(1); // the first head a store sees stays for good, so that one is not what is looked at here
         }
+        bench.aging.NoteWritten({versions.back().name});
       }
       const auto markOf = [&bench](const Bytes& _chunk)
       { return bench.storage.Index().FindItem(Encoding::ItemKind::Chunk, ChunkName(_chunk))->wantedMark; };
@@ -674,7 +688,7 @@ public:
     Assert::IsTrue(bench.Noted(versions[2])->content == ObjectStoreCore::VersionContent::WithoutContent);
     Assert::IsTrue(bench.storage.Index().LacksContent(versions[2].name));
     // So it is where dropping was on once and is off now: what went is still asked for when it is the value again.
-    VersionAging off(bench.storage, bench.keeping, HistoryRule{});
+    VersionAging off(bench.storage, bench.keeping, HistoryRule{.isDroppingOn = false});
     off.NoteValue(bench.object.name, versions[1].name);
     Assert::IsTrue(bench.Noted(versions[1])->content == ObjectStoreCore::VersionContent::WithoutContent,
                    L"with dropping off a version that was given up is never asked for again");
@@ -700,6 +714,7 @@ public:
     const MadeChange value = bench.Create();
     const MadeChange first = bench.Write(value, {value.name});
     bench.GoToDay(1);
+    bench.isFromOwnBroker = true;
     const MadeChange second = bench.WriteOf(value, {first.name}, chunkCount);
     const MadeChange third = bench.WriteOf(value, {second.name}, chunkCount);
     const MadeChange head = bench.Write(value, {third.name});
@@ -739,7 +754,7 @@ public:
   TEST_METHOD(NothingIsAskedWhileDroppingIsOffAndNothingNotedForAnObjectThatKeepsEverything)
   {
     // With dropping off a home device still notes the days of its heads: the devices beside it go by what it says.
-    Bench off(HistoryRule{});
+    Bench off({.isDroppingOn = false});
     const std::vector<MadeChange> versions = off.ValueOf(3);
     off.GoToDay(7);
     const HeldVersionNotes* noted = off.storage.Index().FindVersionNotes(versions[2].name);
@@ -757,6 +772,97 @@ public:
     bench.Put(bench.writer.Write(kept.name, {kept.name}, {ChunkName(chunk)}));
     bench.GoToDay(7);
     Assert::IsTrue(bench.storage.Index().VersionNotes().empty());
+  }
+
+  TEST_METHOD(AStoreThatWasSwitchedOnCountsThePeriodFromThenAndKeepsWhatItHasNoDaysOf)
+  {
+    // The rule as every installation has it, over a store that kept everything for longer than the period before.
+    constexpr HistoryRule AS_IT_IS;
+    Assert::IsTrue(AS_IT_IS.isDroppingOn && AS_IT_IS.periodDays == 90);
+    for (const bool isFromOwnBroker : {true, false}) // or from before the days of its writes were noted
+    {
+      Bench bench({.isDroppingOn = false});
+      const std::vector<MadeChange> versions = bench.ValueOf(3, isFromOwnBroker);
+      bench.GoToDay(100);
+      VersionAging on(bench.storage, bench.keeping, AS_IT_IS);
+      const auto look = [&bench, &on, &versions]
+      {
+        for (int count = 0; count != 3; ++count)
+        {
+          bench.now += 2 * ObjectStoreCore::AGING_LOOK_NANOSECONDS;
+          on.Advance(bench.now);
+        }
+        const auto question = on.NextQuestion();
+        Assert::IsTrue(question.has_value() && question->version == versions[1].name, L"the broker was not asked");
+        const Encoding::VersionsJudged yes{.verdict = VersionsVerdict::Admitted, .view = 1, .value = {}, .identityTurn = Turn()};
+        on.TakeAnswer(&yes, bench.now);
+      };
+      look();
+      Assert::IsTrue(bench.CountBegan(versions[1]) == 100, L"the count began on a day before the switch");
+      bench.ReadBack();
+      bench.GoToDay(189);
+      look();
+      Assert::IsTrue(bench.IsWhole(versions[1]) && !bench.IsGivenUp(versions[1]), L"a version went before the period had run");
+      bench.GoToDay(isFromOwnBroker ? 190 : 1000);
+      look();
+      Assert::IsTrue(bench.IsGivenUp(versions[1]) == isFromOwnBroker, L"the days of its own writes did not settle it");
+      Assert::IsTrue(bench.IsWhole(versions[1]) != isFromOwnBroker && bench.IsWhole(versions[0]) && bench.IsWhole(versions[2]));
+    }
+  }
+
+  TEST_METHOD(TheDecidingDeviceKeepsWhatItWouldNotLetAnotherDeviceDrop)
+  {
+    // The decider came back from a backup: its earlier versions came by sync, and how long they stood nobody saw here.
+    Bench bench;
+    std::vector<MadeChange> versions = bench.ValueOf(3, false);
+    bench.isFromOwnBroker = true;
+    versions.push_back(bench.Write(bench.object, {versions.back().name}));
+    versions.push_back(bench.Write(bench.object, {versions.back().name}));
+    bench.GoToDay(2);
+    bench.Answer(versions[1], versions[4], VersionsVerdict::Admitted);
+    bench.ReadBack();
+    bench.GoToDay(3);
+    Assert::IsTrue(bench.Noted(versions[3])->notLongBy == bench.writer.Device());
+    for (const std::size_t kept : {1, 2})
+    {
+      Assert::IsTrue(bench.CountBegan(versions[kept]) == 2 && !bench.Noted(versions[kept])->notLongBy);
+    }
+    for (const std::uint64_t day : {92, 200, 1000})
+    {
+      bench.GoToDay(day);
+      bench.Answer(versions[1], versions[4], VersionsVerdict::Admitted);
+    }
+    Assert::IsTrue(bench.IsGivenUp(versions[3]) && !bench.IsWhole(versions[3]), L"what it wrote and replaced itself did not go");
+    for (const std::size_t kept : {0, 1, 2, 4})
+    {
+      Assert::IsTrue(bench.IsWhole(versions[kept]) && !bench.IsGivenUp(versions[kept]), L"a version went that may have stood long");
+    }
+  }
+
+  TEST_METHOD(AStorageNodesStoreNotesNothingAndOneThatDoesNotKnowItsDeviceGivesNothingUp)
+  {
+    Bench bench;
+    const Bytes node = StorageNodeAdded();
+    Assert::IsTrue(bench.storage.Commit(KeyEventAlone(node), {}, CommitOrigin::Settled).has_value());
+    bench.storage.NoteSelf(KeyEventName(node));
+    const std::vector<MadeChange> versions = bench.ValueOf(3);
+    bench.GoToDay(2);
+    bench.aging.TakeWords(HomeDevice(1), {versions[1].name});
+    Assert::IsTrue(bench.storage.Index().VersionNotes().empty(), L"a storage node noted something of a version");
+    Assert::IsFalse(bench.aging.NextQuestion().has_value() || bench.aging.NextDeciderQuestion(bench.writer.Device()).has_value());
+
+    // Not known, or without the key event that added it: it notes days and asks nobody.
+    for (const std::optional<Hash256>& self : {std::optional<Hash256>{}, std::optional(Name(0x55))})
+    {
+      bench.storage.NoteSelf(self);
+      bench.GoToDay(bench.day + 1);
+      Assert::IsTrue(bench.Noted(versions[2]) != nullptr && bench.Noted(versions[2])->headSinceDay.has_value());
+      Assert::IsFalse(bench.aging.NextQuestion().has_value() || bench.aging.NextDeciderQuestion(bench.writer.Device()).has_value());
+    }
+    // Once it knows, it asks.
+    bench.storage.NoteSelf(bench.writer.Device());
+    bench.GoToDay(bench.day + 1);
+    Assert::IsTrue(bench.aging.NextQuestion().has_value());
   }
 
   // ── While the store is written anew ──
@@ -961,7 +1067,7 @@ public:
   {
     Bench bench;
     const Hash256 decider = bench.writer.Device();
-    bench.storage.NoteSelf(Name(0x55)); // another device's store than the one that writes the value
+    bench.storage.NoteSelf(HomeDevice(1)); // another device's store than the one that writes the value
     const std::vector<MadeChange> versions = bench.ValueOf(4);
     bench.GoToDay(2);
     Assert::IsFalse(bench.aging.NextDeciderQuestion(decider).has_value(), L"the decider is asked before any count began");
@@ -1026,7 +1132,7 @@ public:
   {
     Bench bench;
     const Hash256 decider = bench.writer.Device();
-    bench.storage.NoteSelf(Name(0x55));
+    bench.storage.NoteSelf(HomeDevice(1));
     const std::vector<MadeChange> versions = bench.ValueOf(3);
     bench.GoToDay(2);
     bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted, Name(0x71));
@@ -1113,7 +1219,7 @@ public:
     // The decider's store is new: its own earlier writes come by sync, and none has the day it was written.
     Bench bench;
     const Hash256 self = bench.writer.Device();
-    const std::vector<MadeChange> found = bench.ValueOf(2); // its own, and not taken from its own broker
+    const std::vector<MadeChange> found = bench.ValueOf(2, false); // its own, and not taken from its own broker
     bench.GoToDay(10);
     const MadeChange next = bench.Write(bench.object, {found[1].name});
     bench.aging.NoteWritten({next.name});
@@ -1146,7 +1252,7 @@ public:
   TEST_METHOD(AVersionThisDeviceWritesHasItsDayAtOnceAndOneOfAnotherDeviceHasNone)
   {
     Bench bench;
-    const std::vector<MadeChange> versions = bench.ValueOf(2);
+    const std::vector<MadeChange> versions = bench.ValueOf(2, false);
     bench.GoToDay(5);
     const MadeChange third = bench.Write(bench.object, {versions[1].name});
     const MadeChange fourth = bench.Write(bench.object, {third.name});
@@ -1156,7 +1262,7 @@ public:
     Assert::IsTrue(bench.Noted(third) == nullptr || !bench.Noted(third)->writtenDay.has_value());
     // On another device's store nothing is noted as written here.
     Bench other;
-    other.storage.NoteSelf(Name(0x55));
+    other.storage.NoteSelf(HomeDevice(1));
     const std::vector<MadeChange> theirs = other.ValueOf(2);
     other.aging.NoteWritten({theirs[1].name});
     Assert::IsTrue(other.Noted(theirs[1]) == nullptr || !other.Noted(theirs[1])->writtenDay.has_value());

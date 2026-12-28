@@ -111,6 +111,11 @@ meet. This ADR does. What an instance is handed is in
   *Unreachable* waits for the device (`AwaitDevice`), *timed out* and *busy* are tried again, any
   other outcome resolves it, and so does its end passing (*needs checking*, by
   `Rules::NextStep`).
+- **A retry that was turned away is tried again too.** An answer that speaks of the attempt and not
+  of the write ([ADR-046](ADR-046-splittable-links-in-the-runtime.md), "The answer to a retry"), such
+  as *rejected* because the capability is revoked, does not resolve it: an earlier attempt may have
+  run. This was missed at first. A device whose suspension is lifted refuses its own calls for the
+  moment in which it makes a new working key, and a kept write that was retried just then was lost.
 - **The object is told once**, by a call to the `NcKept` interface its component exports, under the
   intent `DeriveIntent(kept, 2⁶⁴−3)`. That call is an activation like any other, so what the object
   writes on being told is committed once. The record is forgotten after it.

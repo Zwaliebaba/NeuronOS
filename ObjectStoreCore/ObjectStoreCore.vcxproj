@@ -155,6 +155,7 @@
     <ClCompile Include="CommitJudge.cpp" />
     <ClCompile Include="DayCount.cpp" />
     <ClCompile Include="ContentKeeping.cpp" />
+    <ClCompile Include="DeciderDays.cpp" />
     <ClCompile Include="ItemFetching.cpp" />
     <ClCompile Include="IndexRecords.cpp" />
     <ClCompile Include="ItemReading.cpp" />
@@ -178,6 +179,7 @@
     <ClInclude Include="CommitJudge.h" />
     <ClInclude Include="DayCount.h" />
     <ClInclude Include="ContentKeeping.h" />
+    <ClInclude Include="DeciderDays.h" />
     <ClInclude Include="ItemFetching.h" />
     <ClInclude Include="IndexRecords.h" />
     <ClInclude Include="ItemReading.h" />

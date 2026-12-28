@@ -1023,7 +1023,7 @@ public:
   TEST_METHOD(WhileNothingIsDroppedAnOldVersionThatABackupLacksIsMissing)
   {
     // No device lets old versions go, so whoever runs the node withholds them or lost them.
-    AwayFromAValue away(86);
+    AwayFromAValue away(86, {.isDroppingOn = false});
     SyncWorld& world = away.world;
     world.NodeAt(1).rewriteAnswer = AnswerNotInBackup(away.old);
     world.Cut(0, 1, false);
@@ -1176,6 +1176,9 @@ public:
     world.NodeAt(1).rewriteAnswer = AnswerGivenUp({writes.begin() + 1, writes.begin() + 5}, writes.back());
     world.Cut(0, 1, false);
     world.RunFor(5 * MINUTE);
+    // A backup made now goes by that word: this device held them without content.
+    const std::set<Hash256> old(writes.begin() + 1, writes.begin() + 5);
+    Assert::IsTrue(SaidWithoutContent(*world.Index(1)) == old);
     // The thief is gone, and the device that kept everything is back.
     world.SwitchOff(0);
     world.NodeAt(1).rewriteAnswer = nullptr;
@@ -1185,6 +1188,31 @@ public:
     {
       Assert::IsTrue(AwayFromAValue::IsWhole(*world.Index(1), version), L"content that another device kept never came");
     }
+    // So the next backup takes the word back, and a restore from it misses what is not there.
+    Assert::IsTrue(SaidWithoutContent(*world.Index(1)).empty(), L"the backup still says that the content was let go");
+  }
+
+  TEST_METHOD(WhatOnlyALockedDeviceKeptComesOnceItIsUnlocked)
+  {
+    // As above, and no other device has the content. It is away while whoever has the locked device says that it was
+    // given up, and comes from the device itself when that is its owner's again.
+    AwayFromAValue away(89);
+    SyncWorld& world = away.world;
+    SyncWorld::Require(1, world.Ask(1, Encoding::RuntimeToStore{Encoding::StatePinned{}}));
+    world.NodeAt(0).isLocked = true;
+    world.NodeAt(1).rewriteAnswer = AnswerGivenUp(away.old, away.writes.back());
+    world.Cut(0, 1, false);
+    world.RunFor(20 * MINUTE);
+    Assert::IsTrue(SaidWithoutContent(*world.Index(1)) == away.old);
+    Assert::IsTrue(AwayFromAValue::IsWhole(*world.Index(1), away.writes.back()), L"the value is not whole here");
+    world.NodeAt(0).isLocked = false;
+    world.NodeAt(1).rewriteAnswer = nullptr;
+    world.RunFor(20 * MINUTE);
+    for (const Hash256& version : away.writes)
+    {
+      Assert::IsTrue(AwayFromAValue::IsWhole(*world.Index(1), version), L"content that the unlocked device holds never came");
+    }
+    Assert::IsTrue(SaidWithoutContent(*world.Index(1)).empty());
   }
 
   TEST_METHOD(WhatWasHeldBackAndCameWholeFromAnotherDeviceIsNotNotedAsWithoutContent)

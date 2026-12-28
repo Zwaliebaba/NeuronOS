@@ -5,7 +5,8 @@
 // it stays for good.
 //
 // Only an object whose creation says that each version is the whole value has such notes. A storage node and a cache
-// device note nothing. While HistoryRule::isDroppingOn is off a home device notes its heads' days and what others say
+// device note nothing, by the key event that added them, and a store that does not know its device or lacks that event
+// gives nothing up. While HistoryRule::isDroppingOn is off a home device notes its heads' days and what others say
 // stood long, asks the broker nothing, and gives nothing up.
 //
 // How long a version was current is counted from the day it was noted as the only head to the earliest day on which
@@ -32,6 +33,7 @@
 
 #include "Crypto/Hash256.h"
 #include "Encoding/BrokerStoreCalls.h"
+#include "Encoding/KeyEvent.h"
 #include "Encoding/StoreRecord.h"
 #include "ObjectStoreCore/ContentKeeping.h"
 #include "ObjectStoreCore/ObjectStorage.h"
@@ -43,6 +45,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace Neuron::ObjectStoreCore
@@ -117,6 +120,10 @@ public:
   void TakeDeciderAnswer(const DeciderQuestion& _question, const Sync::StoodAnswered& _answered) noexcept;
 
 private:
+  /// What this store's device is by the key event that added it, once the store knows its device and has that event.
+  [[nodiscard]] std::optional<Encoding::DeviceRole> Role() noexcept;
+  /// Whether this store is known to be no home device's.
+  [[nodiscard]] bool IsOfAnotherRole() noexcept;
   /// Notes the heads that have no day yet and the versions that stood long, as far as one record holds. False if
   /// there is more to note or the store had no room.
   [[nodiscard]] bool NoteHeads() noexcept;
@@ -134,13 +141,17 @@ private:
   [[nodiscard]] bool MayGrowOld(const HeldObject& _object, std::size_t _place, const std::vector<bool>& _staying) const noexcept;
   /// The device that decides an object, where one does and this store is not its own, or does not know whose it is.
   [[nodiscard]] std::optional<Crypto::Hash256> DeciderToAsk(const HeldObject& _object) const noexcept;
-  /// Whether nothing of the object's decider stands in the way of this version going: this store is the decider's, or
-  /// the decider said that the version did not stand long there. With no decider, never.
+  /// Whether the object's decider said that this version did not stand long there. On the decider's own store that is
+  /// what it noted for itself (NoteOwnWord). With no decider, never.
   [[nodiscard]] bool HasDeciderLetGo(const HeldObject& _object, const Crypto::Hash256& _version) const noexcept;
   /// The versions to ask the object's decider about next, in the object's order, at most Sync::ASKED_VERSIONS_MAX:
   /// those that may go and that it did not let go, from behind the last one it answered for. Once it was asked about
   /// all, they wait AGING_DECIDER_AGAIN_DAYS.
   [[nodiscard]] std::vector<Crypto::Hash256> VersionsForDecider(const Crypto::Hash256& _name, const HeldObject& _object) const;
+  /// On the device that decides an object: notes for itself of which versions it knows that they did not stand long,
+  /// by the same function it answers other devices with. So the decider keeps what it would not let another device
+  /// drop. False if there is more to note or the store had no room.
+  [[nodiscard]] bool NoteOwnWord() noexcept;
   /// Picks the objects whose deciders are asked next.
   void PickDeciderQuestions() noexcept;
   /// Whether an object is one whose versions may be counted now: one head, which is a version and whole here.
@@ -176,8 +187,9 @@ private:
   std::optional<std::uint64_t> m_lookedReceipt;
   std::uint64_t m_lookedNanoseconds = 0;
   bool m_isMoreToNote = false;
-  std::deque<Crypto::Hash256> m_toAsk; // objects
-  Crypto::Hash256 m_askedLast{};       // the object whose turn was last
+  std::optional<std::pair<Crypto::Hash256, Encoding::DeviceRole>> m_role; // of the device it was last found for
+  std::deque<Crypto::Hash256> m_toAsk;                                    // objects
+  Crypto::Hash256 m_askedLast{};                                          // the object whose turn was last
   std::optional<Asked> m_asked;
   /// The day the broker last gave a verdict on an object, in this life. At most one for each object the store holds.
   std::map<Crypto::Hash256, std::uint64_t> m_answeredDay;
