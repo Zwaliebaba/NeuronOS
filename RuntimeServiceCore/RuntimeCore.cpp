@@ -3074,8 +3074,17 @@ void RuntimeCore::HandleKept(Kept& _kept, What _what, std::span<const std::uint8
       Later(_kept, _kept.record.attemptNanoseconds);
       return;
     }
+    const std::uint32_t detail = DetailForApp(answer->detail);
+    if (!wasFirst && !IsWordOnTheIntent(outcome, detail))
+    {
+      // This attempt was turned away before the receiver looked for the intent, perhaps by this machine's own broker while
+      // it makes a new working key after a lift. An earlier attempt may have run, so the object is not told that nothing
+      // happened (ADR-046). It is asked again until the intent's end.
+      Later(_kept, _kept.record.attemptNanoseconds);
+      return;
+    }
     // Anything else is the receiver's word on the intent.
-    ResolveKept(_kept, outcome, DetailForApp(answer->detail));
+    ResolveKept(_kept, outcome, detail);
     return;
   }
   case What::KeptAwait:
