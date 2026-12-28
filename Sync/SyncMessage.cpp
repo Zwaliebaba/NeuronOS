@@ -203,8 +203,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.Flag(_compared.isLast);
 }
 
-/// The versions an answer says stood long: names in ascending order, each once.
-template <class Archive, class Names> void DescribeStoodLong(Archive& _archive, Names& _names, std::size_t _countMax) noexcept
+/// The versions an answer says one thing of: names in ascending order, each once.
+template <class Archive, class Names> void DescribeVersions(Archive& _archive, Names& _names, std::size_t _countMax) noexcept
 {
   Crypto::Hash256 previous{};
   bool isFirst = true;
@@ -222,7 +222,7 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
 {
   _archive.List(_fetched.changes, 0, FETCHED_CHANGES_MAX,
                 [&_archive](auto& _change) { _archive.Bytes(_change, 1, Encoding::CHANGE_BYTES_MAX); });
-  DescribeStoodLong(_archive, _fetched.stoodLong, FETCHED_CHANGES_MAX);
+  DescribeVersions(_archive, _fetched.stoodLong, FETCHED_CHANGES_MAX);
   _archive.Require(_fetched.stoodLong.size() <= _fetched.changes.size(), EncodingFault::Contradiction);
 }
 
@@ -254,7 +254,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                   previous = _version.change;
                   isFirst = false;
                 });
-  DescribeStoodLong(_archive, _fetched.stoodLong, WANTED_PIECES_MAX);
+  DescribeVersions(_archive, _fetched.stoodLong, WANTED_PIECES_MAX);
+  DescribeVersions(_archive, _fetched.notInBackup, WANTED_PIECES_MAX);
 }
 
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<StoodAnswered>& _answered) noexcept

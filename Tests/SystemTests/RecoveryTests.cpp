@@ -17,6 +17,7 @@
 #include "Encoding/DeviceKeys.h"
 #include "Encoding/Keys.h"
 #include "Encoding/LauncherRecords.h"
+#include "Encoding/Manifest.h"
 #include "Encoding/OwnerRequest.h"
 #include "Encoding/RecoveryKeyLocks.h"
 #include "Encoding/RecoveryNote.h"
@@ -32,6 +33,7 @@
 #include <cstdint>
 #include <deque>
 #include <format>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -51,7 +53,12 @@ namespace
 /// The household: the demonstrator has run, the center has named both nodes and backed up to them.
 struct Household
 {
-  Homes homes{1};
+  explicit Household(const FixtureCore::FixtureState& _fixture = Fixture(), const StoreRules& _stores = {})
+    : homes(1, _fixture, _stores)
+  {
+  }
+
+  Homes homes;
   bool isNewcomerStarted = false;
 
   [[nodiscard]] Encoding::NamedNode Named(At _node, Encoding::NodeRole _role) const
@@ -59,7 +66,8 @@ struct Household
     return {.keys = homes.MachineKeysOf(_node), .address = AddressOf(_node), .role = _role};
   }
 
-  void BackUp()
+  /// With `_betweenRuns`: what happens to the center while it is stopped, after the demonstrator and before the backup.
+  void BackUp(const std::function<void(Homes&)>& _betweenRuns = {})
   {
     for (const At node : {At::BackupNode, At::CheckpointNode})
     {
@@ -70,6 +78,10 @@ struct Household
     homes.Launch(At::Edge);
     homes.RequireSaid(At::Edge, "program 1 ended with status 0", 200 * SECOND);
     homes.Stop(At::Center);
+    if (_betweenRuns)
+    {
+      _betweenRuns(homes);
+    }
 
     // The people who run the nodes let the center use them, and the person at the center names them.
     const Encoding::KeyGroup center = homes.DeviceKeysOf(At::Center);
@@ -185,6 +197,67 @@ struct Household
     return state;
   }
 };
+
+/// The demonstrator, whose ledger is an object of which each version is the whole value, as an app's own object is.
+[[nodiscard]] const FixtureCore::FixtureState& FixtureWithAWholeLedger()
+{
+  static const FixtureCore::FixtureState STATE = []
+  {
+    const DemonstratorComponents& components = Demonstrator();
+    FixtureCore::FixtureInput input;
+    input.seed = FIXTURE_SEED;
+    input.issuedAtSeconds = 1'800'000'000;
+    input.mergeComponent = components.tally;
+    input.centralComponent = components.ledger;
+    input.callerComponent = components.caller;
+    input.isCentralWhole = true;
+    const auto built = FixtureCore::BuildFixture(input);
+    Assert::IsTrue(built.has_value(), L"the fixture must build");
+    return built ? *built : FixtureCore::FixtureState{};
+  }();
+  return STATE;
+}
+
+/// The versions of an object that a machine holds, in the order of the numbers they were signed under, each with the
+/// chunks it names.
+[[nodiscard]] std::vector<std::pair<Hash256, std::vector<Hash256>>> VersionsAt(const Homes& _homes, At _at, const Hash256& _object)
+{
+  std::map<Hash256, std::vector<Hash256>> chunksOf; // by manifest. One of these is a single piece.
+  std::map<std::uint64_t, std::pair<Hash256, Hash256>> written;
+  for (const Bytes& bytes : _homes.StoreRecordsOf(_at))
+  {
+    const auto record = Encoding::ReadStoreRecord(bytes);
+    const auto* piece = record ? std::get_if<Encoding::ItemPiece>(&*record) : nullptr;
+    const auto manifest = piece != nullptr && piece->kind == Encoding::ItemKind::Manifest ? Encoding::ReadManifest(piece->bytes)
+                                                                                          : std::unexpected(Encoding::EncodingFault{});
+    if (manifest)
+    {
+      std::vector<Hash256>& chunks = chunksOf[Encoding::NameOfItem(Encoding::ItemKind::Manifest, piece->bytes)];
+      chunks.clear();
+      for (const Encoding::ManifestChunk& chunk : manifest->chunks)
+      {
+        chunks.push_back(chunk.address);
+      }
+    }
+  }
+  for (const Encoding::StoreEntry& entry : _homes.EntriesAt(_at))
+  {
+    const auto* held = std::get_if<Encoding::ChangeEntry>(&entry);
+    const auto change = held != nullptr ? Encoding::ReadChange(held->change) : std::unexpected(Encoding::EncodingFault{});
+    const auto* write = change ? std::get_if<Encoding::WriteObject>(&change->body) : nullptr;
+    if (write != nullptr && write->object == _object)
+    {
+      written[change->place.number] = {Crypto::HashOf(Crypto::HashKind::Change, held->change), write->manifest};
+    }
+  }
+  std::vector<std::pair<Hash256, std::vector<Hash256>>> versions;
+  versions.reserve(written.size());
+  for (const auto& [number, version] : written)
+  {
+    versions.emplace_back(version.first, chunksOf[version.second]);
+  }
+  return versions;
+}
 
 } // namespace
 
@@ -362,6 +435,60 @@ public:
   }
 
   // The two-machine test (Design/Demonstrator.md): the same, with the program its package puts in the runtime's place.
+  TEST_METHOD(OldVersionsThatWentBeforeTheBackupAreCountedAndTheBackupIsVerified)
+  {
+    // The center let the ledger's old versions go, as it will after 90 days (ADR-130), and then made its backup. Every
+    // store here lets old versions go; none is 90 days old, so the test writes the record that says it.
+    Household household(FixtureWithAWholeLedger(), {.history = {.isDroppingOn = true}, .days = {}});
+    const Hash256 ledger = FixtureWithAWholeLedger().names.centralObject;
+    const LedgerVersions had = BackUpWithoutOldVersions(household);
+    const std::set<Hash256>& gone = had.gone;
+    Homes& homes = household.homes;
+    homes.Lose(At::Center);
+    homes.Lose(At::Edge);
+
+    const Encoding::RecoveryState state = household.ComeBack();
+    if (state.verdict != Encoding::BackupVerdict::Verified || state.isReadOnly || state.withoutContentCount != gone.size())
+    {
+      homes.Fail(std::format("the backup came back with verdict {} and {} old versions without content, and {} were let go",
+                             static_cast<unsigned>(state.verdict), state.withoutContentCount, gone.size()));
+    }
+    // The new device has the whole history of the ledger, and noted of which versions it has no content.
+    Assert::IsTrue(VersionsAt(homes, At::Newcomer, ledger) == had.versions);
+    std::set<Hash256> noted;
+    for (const Encoding::StoreEntry& entry : homes.EntriesAt(At::Newcomer))
+    {
+      if (const auto* notes = std::get_if<Encoding::VersionNotesEntry>(&entry))
+      {
+        for (const Encoding::VersionNote& note : notes->notes)
+        {
+          Assert::IsTrue(note.kind != Encoding::VersionNoteKind::GivenUp, L"the new device let something go by itself");
+          if (note.kind == Encoding::VersionNoteKind::WithoutContent)
+          {
+            noted.insert(note.version);
+          }
+        }
+      }
+    }
+    Assert::IsTrue(noted == gone);
+  }
+
+  TEST_METHOD(WhileNothingIsDroppedABackupWithoutOldVersionsIsIncomplete)
+  {
+    // The same backup, where no device lets old versions go: then somebody took them out of it, and the person is told
+    // that a part is gone.
+    Household household(FixtureWithAWholeLedger());
+    static_cast<void>(BackUpWithoutOldVersions(household));
+    household.homes.Lose(At::Center);
+    household.homes.Lose(At::Edge);
+    const Encoding::RecoveryState state = household.ComeBack();
+    if (state.verdict != Encoding::BackupVerdict::Incomplete || !state.isReadOnly || state.withoutContentCount != 0)
+    {
+      household.homes.Fail(std::format("the backup came back with verdict {} and {} old versions without content",
+                                       static_cast<unsigned>(state.verdict), state.withoutContentCount));
+    }
+  }
+
   TEST_METHOD(TheTwoMachinePackagesStandInBacksUpAndRecovers)
   {
     Homes homes{1};
@@ -463,6 +590,53 @@ public:
   }
 
 private:
+  struct LedgerVersions
+  {
+    std::vector<std::pair<Hash256, std::vector<Hash256>>> versions; // in their order, each with its chunks
+    std::set<Hash256> gone;                                         // all but the last: the backup has no content of them
+  };
+
+  /// Backs up a center whose ledger has at least three versions, and whose store says that all but the last went.
+  [[nodiscard]] static LedgerVersions BackUpWithoutOldVersions(Household& _household)
+  {
+    const Hash256 ledger = FixtureWithAWholeLedger().names.centralObject;
+    LedgerVersions had;
+    _household.BackUp(
+      [&had, &ledger](Homes& _homes)
+      {
+        for (const std::string_view posted : {"ledger: posted 1, total 2", "ledger: posted 1, total 3"})
+        {
+          _homes.Stop(At::Edge);
+          Assert::IsTrue(_homes.JoinedStepAt(At::Edge, FixtureCore::JoinedStep::StartCaller), L"the caller could not be started");
+          _homes.Launch(At::Center);
+          _homes.Launch(At::Edge);
+          _homes.RequireSaid(At::Center, posted, 200 * SECOND);
+          _homes.Wait(30 * SECOND);
+          _homes.Stop(At::Center);
+        }
+        had.versions = VersionsAt(_homes, At::Center, ledger);
+        Assert::IsTrue(had.versions.size() >= 3, L"the ledger has too few versions");
+        Encoding::VersionNotesEntry given;
+        std::set<Hash256> chunks;
+        for (std::size_t place = 0; place + 1 != had.versions.size(); ++place)
+        {
+          had.gone.insert(had.versions[place].first);
+          chunks.insert(had.versions[place].second.begin(), had.versions[place].second.end());
+        }
+        for (const Hash256& chunk : had.versions.back().second)
+        {
+          Assert::IsFalse(chunks.contains(chunk), L"the value shares a chunk with an old version");
+        }
+        for (const Hash256& version : had.gone)
+        {
+          given.notes.push_back({.version = version, .kind = Encoding::VersionNoteKind::GivenUp, .day = 0, .device = {}});
+        }
+        given.chunks.assign(chunks.begin(), chunks.end());
+        _homes.AppendAt(At::Center, *Encoding::WriteStoreRecord(Encoding::StoreCommit{.entries = {given}}));
+      });
+    return had;
+  }
+
   /// The parts nodes, backup and recover of the two-machine test. Center and edge are stopped. At the end the real
   /// runtime goes on at the new device, and its ledger says how much of the lost one's came back.
   static void LoseEverythingAndRecover(Homes& _homes, std::string_view _posted)

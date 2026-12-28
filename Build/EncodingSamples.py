@@ -788,7 +788,7 @@ def backup_records(certificate):
   answered = [
     ("BackupPartAnswered", u8(1) + part),
     ("BackupItemAnswered", u8(2) + u32(3) + sized(b"\x64\x65\x66")),
-    ("BackupHeld", u8(3) + u32(2)),
+    ("BackupHeld", u8(3) + u32(2) + listed([name(0x69)])),
   ]
 
   # A node for the backup and one for the checkpoint, in the order of their keys' names.
@@ -828,10 +828,10 @@ def recovery_records(address):
   devices = listed([name(0x11) + u64(2) + u64(START) + u8(1) + u32(1), name(0x13) + u64(1) + u64(START) + u8(0) + u32(0)])
   # Awaiting the signature, with no trouble, the backup not yet judged and the device to be read-only.
   state = (u8(4) + u8(1) + u8(1) + u8(1) + sized(event) + devices + listed([name(0x13)]) + listed([name(0x13)])
-           + u32(0) + u8(0) + optional(None))
+           + u32(0) + u8(0) + u32(0) + optional(None))
   # The search for the nodes failed at the checkpoint, which was not reached.
   failed = (u8(8) + u8(2) + u8(1) + u8(0) + sized(b"") + listed([]) + listed([]) + listed([]) + u32(0) + u8(0)
-            + optional(u8(2)))
+            + u32(3) + optional(u8(2)))
   locks = VERSION + recovery_key_records()[0][2]
   return [
     # The identity number, 15 bytes, then each node as it was written down: its address and its number, 12 bytes whose
@@ -848,12 +848,12 @@ def recovery_records(address):
     ("RecoveryStateFailedAtANode", "BackupResult", u8(7) + failed),
     # Each node with its permission, the verdict NotYet, and read-only.
     ("NoteOfARecovery", "RecoveryNote",
-     backup_node + shown + optional(checkpoint_node + shown) + u8(1) + u8(1) + listed([]) + u8(0)),
-    # Verified and no longer read-only, with the locks two lost devices backed up, the first of them two records.
+     backup_node + shown + optional(checkpoint_node + shown) + u8(1) + u8(1) + listed([]) + u8(0) + u32(0)),
+    # Verified and no longer read-only, three old versions without content, with the locks two lost devices backed up, the first of them two records.
     ("NoteWithLocks", "RecoveryNote",
      backup_node + shown + optional(None) + u8(2) + u8(0)
      + listed([name(0x11) + u64(2) + sized(locks), name(0x11) + u64(2) + sized(locks), name(0x13) + u64(7) + sized(locks)])
-     + u8(0)),
+     + u8(0) + u32(3)),
   ] + recovery_key_records()
 
 

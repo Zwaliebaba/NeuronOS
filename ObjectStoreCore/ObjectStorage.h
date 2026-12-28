@@ -53,6 +53,8 @@ struct HistoryRule
 {
   /// Whether this store notes how versions grow old and gives their content up. While it is off nothing of the kind
   /// is written, and what a store took from others without content is all there is of it.
+  /// It says of the whole household whether old versions go. So while it is off a store that comes back from a backup
+  /// takes a version whose content the backup lacks as missing, and not as gone.
   bool isDroppingOn = false;
   /// After how many days of the store's own count a version that was replaced goes, and from how many days as the
   /// current one it stays for good.

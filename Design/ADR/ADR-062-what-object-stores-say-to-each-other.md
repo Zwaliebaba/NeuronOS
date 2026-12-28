@@ -35,7 +35,7 @@ A message is a version, two bytes, then which question or answer it is, one byte
 | 2 | **Fetch records**: which list; 1 to 64 names | those it holds, each with its kind, its bytes and its signatures |
 | 3 | **Compare chains**: a digest of the asker's key events and one of its credentials; a statement for each signing chain it holds, which since version 2 ends with up to 16 spans of numbers inside which the asker vouches for no content ([ADR-130](ADR-130-old-versions-go-after-a-time.md)) | stretches of chains that the asker lacks; whether that was all |
 | 4 | **Fetch changes**: 1 to 128 names | those it holds, as change records; since version 3, then the versions those changes came after that stood long on the answerer (ADR-130), no more of them than changes |
-| 5 | **Fetch items**: 1 to 64 pieces, each the change that leads to it, whether it is a manifest, a chunk, a component or an epoch's record (ADR-072), its name, and an offset | pieces of at most 2 MiB, each with the size of its whole item; since version 2, then the changes among those asked by whose content the answerer gave up, each with the later version that stands for it; since version 3, then the changes asked by whose versions stood long on the answerer |
+| 5 | **Fetch items**: 1 to 64 pieces, each the change that leads to it, whether it is a manifest, a chunk, a component or an epoch's record (ADR-072), its name, and an offset | pieces of at most 2 MiB, each with the size of its whole item; since version 2, then the changes among those asked by whose content the answerer gave up, each with the later version that stands for it; since version 3, then the changes asked by whose versions stood long on the answerer; since version 5, then the changes asked by of which the backup that answers in a lost device's place lacks a chunk (ADR-083, ADR-130) |
 | 6 | **Ask stood** (since version 4, ADR-130): an object and 1 to 1,024 of its versions, in ascending order | for each version asked about, in that order: *not known*, *stood long* or *did not stand long* |
 
 An answerer fills an answer up to 4 MiB and stops. What is left out is asked for again.
@@ -110,5 +110,5 @@ a change. `Build/SyncSamples.py` is a second writer of every message, and `Fuzz/
 - Large content is cut into chunks before it is stored ([ADR-081](ADR-081-how-large-content-is-cut.md)), and the
   messages carry items in pieces.
 - A later version of these messages. A store that is asked in a version it does not know answers *unsupported
-  version*, and the asker then waits a minute and asks again. The messages are at version 4 since ADR-130. No device
-  ran an earlier version beside it, so a build reads version 4 alone.
+  version*, and the asker then waits a minute and asks again. The messages are at version 5 since ADR-130. No device
+  ran an earlier version beside it, so a build reads version 5 alone.

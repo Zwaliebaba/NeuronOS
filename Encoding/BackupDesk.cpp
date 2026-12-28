@@ -138,6 +138,9 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   // Locks come with the verdict, and never before it.
   _archive.Require(_note.verdict != BackupVerdict::NotYet || (_note.locks.empty() && !_note.areLocksCut), EncodingFault::Contradiction);
   _archive.Flag(_note.areLocksCut);
+  _archive.U32(_note.withoutContentCount);
+  _archive.Require(_note.withoutContentCount <= RESTORED_WITHOUT_CONTENT_MAX, EncodingFault::SizeOutOfRange);
+  _archive.Require(_note.verdict != BackupVerdict::NotYet || _note.withoutContentCount == 0, EncodingFault::Contradiction);
 }
 
 std::expected<std::vector<std::uint8_t>, EncodingFault> WriteRecoveryNote(const RecoveryNote& _note) noexcept
@@ -225,6 +228,8 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
   _archive.U32(_state.lockRecordCount);
   _archive.Require(_state.lockRecordCount <= RESTORED_LOCK_RECORDS_MAX, EncodingFault::SizeOutOfRange);
   _archive.Flag(_state.areLocksCut);
+  _archive.U32(_state.withoutContentCount);
+  _archive.Require(_state.withoutContentCount <= RESTORED_WITHOUT_CONTENT_MAX, EncodingFault::SizeOutOfRange);
   _archive.Optional(_state.troubleAt, [&_archive](auto& _role) { _archive.Enumerated(_role); });
   _archive.Require(!_state.troubleAt || _state.stage == RecoveryStage::Failed, EncodingFault::Contradiction);
 }
