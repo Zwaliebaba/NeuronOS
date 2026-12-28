@@ -583,8 +583,8 @@ public:
       restore.withoutContentCount = _count;
       seat.workspace.restore = restore;
       const auto lines = Views::TextOfContinuing(restore).lines;
-      Assert::AreEqual(
-        _count != 0, std::ranges::any_of(lines, [](const Views::QuestionLine& _line) { return _line.text.contains("not in the backup"); }));
+      Assert::AreEqual(_count != 0, std::ranges::any_of(lines, [](const Views::QuestionLine& _line)
+                                                        { return _line.isWarning && _line.text.contains("not in the backup"); }));
       return TextIn(seat.Look());
     };
     Assert::IsFalse(shown(0).contains("not in the backup"));

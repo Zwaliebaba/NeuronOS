@@ -478,6 +478,40 @@ public:
     Assert::IsTrue(note && note->withoutContentCount == 2, L"the count is not kept with the verdict");
   }
 
+  TEST_METHOD(ABrokerThatStartsAgainHalfwayCountsWhatTheBackupLackedAnew)
+  {
+    Scene scene(true);
+    scene.Start();
+    scene.NameBoth();
+    Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+    scene.ComeBack();
+    // The store says of the changes that two are without content, and of the key events and credentials that one is
+    // missing: so the backup is asked about, and can't be judged yet.
+    StoreStandIn& store = scene.machine.At(NEWCOMER).store;
+    bool isLacking = true;
+    std::size_t askedCount = 0;
+    store.readForBackup = [&isLacking, &askedCount](const Encoding::BackupQuestion&) -> Encoding::BackupAnswer
+    {
+      ++askedCount;
+      return Encoding::BackupHeld{.missingCount = isLacking ? 1u : 0u, .withoutContent = {Hash256{5}, Hash256{6}}};
+    };
+    scene.TakeBack();
+    scene.Wait(10 * SECOND);
+    Assert::IsTrue(askedCount != 0, L"the store was not asked before the restart");
+    Assert::IsTrue(scene.Done<Encoding::RecoveryState>(NEWCOMER, Encoding::AskRecoveryState{}).verdict == Encoding::BackupVerdict::NotYet);
+
+    scene.machine.CutPower();
+    scene.Start();
+    // What was counted is gone with the broker, and so is every note of what the store holds: all of it is asked anew.
+    isLacking = false;
+    askedCount = 0;
+    scene.TakeBack();
+    const Encoding::RecoveryState state = scene.Verdict();
+    Assert::IsTrue(askedCount != 0, L"a backup was judged on what a broker before this one was told");
+    Assert::IsTrue(state.verdict == Encoding::BackupVerdict::Verified);
+    Assert::AreEqual(2U, state.withoutContentCount);
+  }
+
   TEST_METHOD(NoMachineComesBackWithoutTheRootKeyOrFromAnotherLog)
   {
     Scene scene(true);

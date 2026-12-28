@@ -803,7 +803,7 @@ QuestionText TextOfContinuing(const Encoding::RecoveryState& _restore) noexcept
   text.lines.push_back({.label = "What was found", .text = std::move(found), .isWarning = _restore.verdict != BackupVerdict::Verified});
   if (_restore.withoutContentCount != 0)
   {
-    text.lines.push_back({.label = "Old versions", .text = WithoutContentWords(_restore.withoutContentCount)});
+    text.lines.push_back({.label = "Old versions", .text = WithoutContentWords(_restore.withoutContentCount), .isWarning = true});
   }
   for (const Crypto::Hash256& device : _restore.suspended)
   {
