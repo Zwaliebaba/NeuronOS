@@ -170,19 +170,40 @@ A backup lists the changes and items a store holds, and never works out chunk na
 holds a change whole (`ObjectStoreCore/BackupReading`), a store counts a version given up or taken without content as
 complete where every head of its object is whole, and names it as one without content.
 
+**The backup says which versions its device had no content of.** A stretch of a chain says of each item how it was held
+(`Encoding::BackedAs`): *not held*, *held*, or *held without content*. The last is said only of a change, and only by
+the store's own notes: given up or taken without content, a chunk of it not here, and every head of the object whole. A
+chunk that is merely not there makes no version *held without content*: the version is *held*, and a restore finds that
+something is missing. The stretch has its name from its bytes, the manifest names it, and the manifest is a link of its
+device's chain. So who runs a node can't change the word. It stands in the place of a flag whose two values read as they
+did, so the records' version stays.
+
+**The word of the newest backup stands.** Every backup names its stretches anew. A version that was *held* in one and
+went after it is *without content* in the next, and one whose content came back is *held* again. A restore reads a
+device's newest manifest, and an earlier one that is given out in its place is *stale* by the checkpoint, as any (ADR-083).
+A node deletes nothing, so what an earlier backup sent is there all the same and comes back whole; the word matters where
+a node was emptied or replaced. A version may go while a backup is being made. Where that changes a stretch that was sent
+already, the broker finds a name in the chain's end that it has no record for, and begins again after five minutes.
+
 **A device that comes back from a backup takes the old versions the backup has no content of.** The broker answers the
-new device's store in the lost device's place (ADR-083). Where the node does not have a chunk it was asked for, the
-answer names the version as *not in the backup* (`ItemsFetched::notInBackup`, since version 5 of the messages). The
+new device's store in the lost device's place (ADR-083). Where the node does not have a chunk it was asked for, and the
+backup says that its device held the version without content, the answer names the version as *not in the backup* (`ItemsFetched::notInBackup`, since version 5 of the messages). The
 store takes that at its word only where its own rule lets old versions go (`HistoryRule::isDroppingOn`): while no device
 drops anything, a chunk that is not there was lost or is withheld, and the backup is not whole. Where the rule is on,
 the store does what it does with *given up*: of an object whose versions are each its whole value, the version waits
 for a later one that comes whole, and is taken in one record with it. Of any other object, and where no later version
 comes whole, the chunk is missing as before, and the backup is not whole.
 
-**The person is told how many.** Nobody can tell a chunk that the lost device let go from one that the node lost or
-took away, so the verdict does not stay silent on it. The broker counts the versions the store names, each once however
-many backups name it, keeps the number with the verdict and shows it (`RecoveryState::withoutContentCount`), also where
-the backup is verified. At 65,536 it says *or more*.
+**For the verdict each stretch is held against its own word.** It counts as held only if every version that the store
+names as without content is one of which that same stretch says so. Where two lost devices' backups differ, the store may
+have taken a version on the word of one: the other, which says *held*, is then not whole, and the restore is incomplete.
+The names are kept up to 65,536 over all backups while the store asks for items. Of what is beyond that the chunks are
+missing, which errs to incomplete.
+
+**The person is told how many.** The broker counts the versions that the store names and the backup says so of, each once
+however many backups name it, keeps the number with the verdict and shows it (`RecoveryState::withoutContentCount`), also
+where the backup is verified. At 65,536 it says *or more*. The words say that the lost device had let them go, and that
+its backup says so.
 
 ### When a version goes
 
@@ -219,7 +240,7 @@ than anything the store took is thrown away. Then all of this holds:
 
 - the object has one head, which is whole here, durable, and was read back from the byte store in this life;
 - nothing of the object was read or written in the last minute, and no chunk of the version was stored again in this
-  life;
+  life, but for one that the head names as well;
 - on a device that does not decide the object, the deciding device has said that the version did not stand long
   there (below);
 - nothing keeps the version for good (`VersionAging::StayingForGood`, the one place for it): it did not stand long here,
@@ -264,7 +285,7 @@ nothing of the object goes. A store that does not know which device it is counts
   known*, *stood long* and *did not stand long* for each, in their order. An answer of another length is not taken.
 - **The decider answers only by days on which it wrote a version itself.** When a store takes a write from its own
   device's broker it notes that day (`VersionAging::NoteWritten`, note *written here*), in a store's first hour with
-  the first day it keeps, if that is day 0 or 1. It tries once: a day noted late makes a version look as if it stood
+  the first day it keeps, if that is day 0. It tries once: a day noted late makes a version look as if it stood
   shorter, so a write that the store had no room to note stays without a day. *Did not stand long* is said of a version that this device signed, that is no head, that it
   does not keep for having stood long, and that lies between two such days less than the period apart: its own day,
   or that of the nearest write before it, and the earliest day of a write after it, all of them this device's own and
@@ -304,14 +325,21 @@ nothing of the object goes. A store that does not know which device it is counts
   is not the creation's decider.
 - **What a decider wrote before its store began stays everywhere.** A decider that came back from a backup, or whose
   store is new, has no day of its own for its earlier writes, answers *not known*, and they stay on every device.
-- **With dropping on, who runs the backup's node could take old versions away unseen but for the number**, also one that
-  stood long and that no device would have let go. So before dropping is switched on, the backup says under the lost
-  device's signature which versions had no content when it was made, and only those may come without. That is not built.
+- **A lost device in other hands can sign a backup that calls versions *without content* that it did hold.** It can leave
+  them out of its backup as well (ADR-083). Where another device's backup says *held*, the verdict shows it.
+- **A version that goes between the reading of its chain and that of its items is *held* in that backup, and its content
+  is not sent.** An earlier backup sent it, unless the node is new: then a restore from this one backup is incomplete, and
+  the next, an hour later, has the right word.
+- **A drop writes stretches of the backup anew**, about 40 KB for each 1,024 links that hold a version that went. A node
+  never deletes the earlier ones.
 - **A device that came back with a build from before the number was kept does not start with this one**: the note of its
   recovery got a field, and there is no release yet.
 - **A day noted late makes a version look shorter than it stood.** Where the process ended between a write and its
   note, the day is that of the nearest write before it. Days on which the machine was off beyond the credit of 7 are
-  not counted at all. For a version that stood long that errs to dropping on the others, against D12.
+  not counted at all. A write that the broker commits again after a crash gets the day of the second commit. For a
+  version that stood long all of that errs to dropping on the others, against D12.
+- **After another turn of the identity some versions wait up to 7 days** before the deciding device is asked about them
+  again: those before the place it was last asked through.
 - **An object that no single device decides never drops.** The broker says yes only for those today.
 - **A busy store may keep no answer.** An answer is thrown away when the store took anything since it asked. A store
   that takes a write every few seconds for months drops nothing. That errs to keeping.
@@ -322,10 +350,9 @@ nothing of the object goes. A store that does not know which device it is counts
   also one that is not authorized, and each restarts every count: one event in 90 days is enough. That takes a device
   that can show this device's broker an event with signatures that hold. No content is lost by it.
 - **A version stays on a device that wrote it while a chunk it names was stored again there**, until that device's
-  object store starts again. Large content of one length has the same layout chunk in every version, so each version
-  stores it once more: on a device whose store runs for months such versions stay for as long. No content is lost by
-  it. A chunk that the current version names could be left out of that condition, since it stays anyway. That loosens
-  when something may go, so it is not built before it is reviewed.
+  object store starts again. A chunk that the current version names as well does not count for that, since it stays
+  whatever goes: so large content of one length, which has the same layout chunk in every version, does go. No content
+  is lost by it.
 - **Nothing goes before the runtime has stated its tasks**, because the store reads nothing back until then. It states
   none before the household has a workspace, which its first task makes. And nothing goes in the first days of a
   store's count.
@@ -347,7 +374,8 @@ nothing of the object goes. A store that does not know which device it is counts
   versions of one object in a row than are held back, they are taken as they are, so that it gets to the newest at all.
   Until that one has come the object reads *not available offline*. A store that lies can't make such versions up.
 - **A crash between two records** of more than 512 held-back changes leaves the same, until the next round.
-- **An object made before this, or by the fixture tool, keeps everything.** Nothing changes a creation afterwards.
+- **An object made before this, or by the fixture tool, keeps everything.** Nothing changes a creation afterwards. The
+  tool's code can make one that says yes (`FixtureInput::isCentralWhole`), and only a test asks it to.
 - **Nothing lets a person go back to an earlier version.** No interface reads one. The owner's reason for D12 was that
   a theft found late can be undone, and what will be kept for that has nothing to choose it by yet.
 - **On a storage node nothing will go.** Whoever lets nodes delete has to say first what they keep.
@@ -381,10 +409,15 @@ On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer. MSVC runs
   value it lacks is missing, and so is anything of an object that keeps everything, and any old version while nothing is
   dropped.
 - `Tests/BrokerCoreTests/BackupTests.cpp`: which versions the broker names as not in the backup, and the number in the
-  verdict and in what is kept. `Tests/ViewsTests/WorkspaceViewTests.cpp`: what the person reads.
+  verdict and in what is kept; a version without content that the backup calls held makes the restore incomplete, also
+  where nothing was asked of the node; of two backups the word of the later one stands, both ways round, and the earlier
+  one given out as the last is stale; a stretch that changed while the store was read is in no manifest.
+  `SyncTrustTests.cpp`: a store that lost a chunk, of an old version or of the value, says *held*.
+  `Tests/EncodingTests/EveryRecordTests.cpp`: bytes from when there was a flag read as they did. `Tests/ViewsTests/WorkspaceViewTests.cpp`: what the person reads.
 - `Tests/SystemTests/RecoveryTests.cpp`: a center that let the ledger's old versions go makes its backup and is lost. The
   new device has the whole history and the value, the backup is verified, and the number is right. The test writes the
-  record that says the versions went. The same backup is incomplete where dropping is off.
+  record that says the versions went. The same backup is incomplete where dropping is off, and one whose center lost the
+  same chunks and noted nothing is incomplete also where it is on.
 - `Tests/BrokerCoreTests/HeirTests.cpp`: the heir starts beyond versions without content only where the broker admits
   the later version the store names. `SyncTrustTests.cpp`: the two places a store gives.
 - `Tests/BrokerCoreTests/VersionJudgingTests.cpp`: yes only once a device that signed none of the versions was heard

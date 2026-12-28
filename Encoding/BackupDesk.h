@@ -385,9 +385,9 @@ struct RecoveryState
   /// lost devices with locks than a household has.
   bool areLocksCut = false;
   /// Once there is a verdict: of how many old versions the content was not in the backup, at most
-  /// RESTORED_WITHOUT_CONTENT_MAX. A later version of each came back whole, so these are not missing, and the lost
-  /// device may have let them go by itself (ADR-130). But whoever runs the node can take such content away as well, and
-  /// nobody can tell the one from the other: so the person is told, also where the backup is verified.
+  /// RESTORED_WITHOUT_CONTENT_MAX. A later version of each came back whole, and the backup says under its device's
+  /// signature that the device had no content of them (ADR-130), so these are not missing. The person is told all the
+  /// same, also where the backup is verified: a lost device in other hands may have signed it.
   std::uint32_t withoutContentCount = 0;
   /// Where the nodes were looked for and that failed: which of the two it was. A page that offers to leave the
   /// checkpoint out says at that moment what that means: nobody then notices when the backup is an old one, and whoever

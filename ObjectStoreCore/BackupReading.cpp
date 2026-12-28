@@ -128,6 +128,85 @@ private:
   return true;
 }
 
+/// Whether every chunk and epoch record that a manifest names is here.
+[[nodiscard]] bool HoldsWhatItNames(const StoreIndex& _index, const HeldManifest& _manifest) noexcept
+{
+  return std::ranges::all_of(_manifest.chunks, [&_index](const Crypto::Hash256& _chunk)
+                             { return _index.FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr; }) &&
+         std::ranges::all_of(_manifest.epochs, [&_index](const Crypto::Hash256& _epoch)
+                             { return _index.FindItem(Encoding::ItemKind::EpochRecord, _epoch) != nullptr; });
+}
+
+/// Whether a version whose chunks are not all here is complete all the same: its content was given up here, or it was
+/// taken without content, and every head of its object is here whole (ADR-130). It is neither missing nor whole, and
+/// nothing more of it will come from this store.
+[[nodiscard]] bool IsCompleteWithoutContent(const StoreIndex& _index, const Crypto::Hash256& _change,
+                                            const HeldManifest& _manifest) noexcept
+{
+  const HeldVersionNotes* noted = _index.FindVersionNotes(_change);
+  const HeldObject* object = noted == nullptr || noted->content == VersionContent::Here ? nullptr : _index.FindObject(_manifest.object);
+  return object != nullptr && !object->heads.contains(_change) &&
+         std::ranges::all_of(object->heads,
+                             [&_index](const Crypto::Hash256& _head)
+                             {
+                               const HeldChange* head = _index.FindChange(_head);
+                               const HeldManifest* manifest =
+                                 head == nullptr || !head->manifest ? nullptr : _index.FindManifest(*head->manifest);
+                               return manifest != nullptr && HoldsWhatItNames(_index, *manifest);
+                             });
+}
+
+/// How a change is here, with everything it leads to, as sync says what a change leads to (ObjectStoreCore/SyncAnswers.cpp).
+enum class HeldAs : std::uint8_t
+{
+  Missing,
+  Whole,
+  WithoutContent // for good, and it is complete all the same
+};
+
+[[nodiscard]] HeldAs HowHeld(const StoreIndex& _index, const Crypto::Hash256& _change) noexcept
+{
+  const HeldChange* change = _index.FindChange(_change);
+  if (change == nullptr)
+  {
+    return HeldAs::Missing;
+  }
+  if (!change->manifest)
+  {
+    // A creation is whole by itself. The component it is bound to is not asked for: a store need not hold it as an item
+    // of its own, since an app's version carries its components as content (ADR-096), and that is a write.
+    return HeldAs::Whole;
+  }
+  const HeldManifest* manifest = _index.FindManifest(*change->manifest);
+  if (manifest == nullptr || _index.FindItem(Encoding::ItemKind::Manifest, *change->manifest) == nullptr)
+  {
+    return HeldAs::Missing;
+  }
+  if (HoldsWhatItNames(_index, *manifest))
+  {
+    return HeldAs::Whole;
+  }
+  return IsCompleteWithoutContent(_index, _change, *manifest) ? HeldAs::WithoutContent : HeldAs::Missing;
+}
+
+/// What a backup says of an item of a chain. That a version has no content is said by the store's own note alone: where
+/// a chunk is merely not here, the change is held, and a restore finds that something is missing.
+[[nodiscard]] Encoding::BackedAs BackedAsOf(const StoreIndex& _index, const Encoding::ChainEntry& _entry) noexcept
+{
+  if (_entry.kind != Encoding::LinkKind::Change)
+  {
+    return _index.HoldsRecord(_entry.item) ? Encoding::BackedAs::Held : Encoding::BackedAs::NotHeld;
+  }
+  if (_index.FindChange(_entry.item) == nullptr)
+  {
+    return Encoding::BackedAs::NotHeld;
+  }
+  const HeldVersionNotes* noted = _index.FindVersionNotes(_entry.item);
+  const bool mayBeWithout = noted != nullptr && noted->content != VersionContent::Here;
+  return mayBeWithout && HowHeld(_index, _entry.item) == HeldAs::WithoutContent ? Encoding::BackedAs::HeldWithoutContent
+                                                                                : Encoding::BackedAs::Held;
+}
+
 /// The stretch of a line that begins after `_first` items: as far as a stretch goes, and back from there to a link
 /// whose signature is here, as one store hands a stretch to another (ObjectStoreCore/SyncAnswers.cpp). None where no
 /// signature is in reach: what stands there is nobody's yet, and waits for the next backup.
@@ -156,9 +235,7 @@ private:
   for (std::size_t place = _first; place != end; ++place)
   {
     const Encoding::ChainEntry& entry = _line[place];
-    const bool isHeld =
-      entry.kind == Encoding::LinkKind::Change ? _index.FindChange(entry.item) != nullptr : _index.HoldsRecord(entry.item);
-    stretch.items.push_back({.name = entry.item, .kind = entry.kind, .isHeld = isHeld});
+    stretch.items.push_back({.name = entry.item, .kind = entry.kind, .held = BackedAsOf(_index, entry)});
   }
   return stretch;
 }
@@ -185,7 +262,8 @@ private:
     return true;
   }
   // The end says which records make the chain, so they are named once more here. They are the same records: a stretch
-  // is a function of the line and of the signatures held.
+  // is a function of the line, of the signatures held and of what is held of its items. Where one of these changed since
+  // an earlier part, the broker finds a name here that it was not given a record for, and begins the backup again.
   const Encoding::ChainEntry& last = line[static_cast<std::size_t>(_cursor.index) - 1];
   Encoding::BackedChainEnd end{.device = _device, .end = {.number = last.number, .hash = LinkOf(_device, last)}, .stretches = {}};
   for (std::size_t first = 0; first < _cursor.index;)
@@ -351,72 +429,6 @@ template <class Held, class Add>
   const std::vector<std::uint8_t>* bytes = _reading.FindPart(kind, _asked.name, *item, _asked.offsetBytes, sizeBytes);
   // While it has not been read the answer is not sent, and the question comes again.
   return {.itemBytes = item->itemBytes, .bytes = bytes == nullptr ? std::vector<std::uint8_t>(1) : *bytes};
-}
-
-} // namespace
-
-namespace
-{
-
-/// Whether every chunk and epoch record that a manifest names is here.
-[[nodiscard]] bool HoldsWhatItNames(const StoreIndex& _index, const HeldManifest& _manifest) noexcept
-{
-  return std::ranges::all_of(_manifest.chunks, [&_index](const Crypto::Hash256& _chunk)
-                             { return _index.FindItem(Encoding::ItemKind::Chunk, _chunk) != nullptr; }) &&
-         std::ranges::all_of(_manifest.epochs, [&_index](const Crypto::Hash256& _epoch)
-                             { return _index.FindItem(Encoding::ItemKind::EpochRecord, _epoch) != nullptr; });
-}
-
-/// Whether a version whose chunks are not all here is complete all the same: its content was given up here, or it was
-/// taken without content, and every head of its object is here whole (ADR-130). It is neither missing nor whole, and
-/// nothing more of it will come from this store.
-[[nodiscard]] bool IsCompleteWithoutContent(const StoreIndex& _index, const Crypto::Hash256& _change,
-                                            const HeldManifest& _manifest) noexcept
-{
-  const HeldVersionNotes* noted = _index.FindVersionNotes(_change);
-  const HeldObject* object = noted == nullptr || noted->content == VersionContent::Here ? nullptr : _index.FindObject(_manifest.object);
-  return object != nullptr && !object->heads.contains(_change) &&
-         std::ranges::all_of(object->heads,
-                             [&_index](const Crypto::Hash256& _head)
-                             {
-                               const HeldChange* head = _index.FindChange(_head);
-                               const HeldManifest* manifest =
-                                 head == nullptr || !head->manifest ? nullptr : _index.FindManifest(*head->manifest);
-                               return manifest != nullptr && HoldsWhatItNames(_index, *manifest);
-                             });
-}
-
-/// How a change is here, with everything it leads to, as sync says what a change leads to (ObjectStoreCore/SyncAnswers.cpp).
-enum class HeldAs : std::uint8_t
-{
-  Missing,
-  Whole,
-  WithoutContent // for good, and it is complete all the same
-};
-
-[[nodiscard]] HeldAs HowHeld(const StoreIndex& _index, const Crypto::Hash256& _change) noexcept
-{
-  const HeldChange* change = _index.FindChange(_change);
-  if (change == nullptr)
-  {
-    return HeldAs::Missing;
-  }
-  if (!change->manifest)
-  {
-    // A creation is whole by itself. The component it is bound to is not asked for: a store need not hold it as an item
-    // of its own, since an app's version carries its components as content (ADR-096), and that is a write.
-    return HeldAs::Whole;
-  }
-  const HeldManifest* manifest = _index.FindManifest(*change->manifest);
-  if (manifest == nullptr || _index.FindItem(Encoding::ItemKind::Manifest, *change->manifest) == nullptr)
-  {
-    return HeldAs::Missing;
-  }
-  if (HoldsWhatItNames(_index, *manifest))
-  {
-    return HeldAs::Whole;
-  }
-  return IsCompleteWithoutContent(_index, _change, *manifest) ? HeldAs::WithoutContent : HeldAs::Missing;
 }
 
 [[nodiscard]] Encoding::BackupHeld HeldOf(const StoreIndex& _index, const Encoding::AskBackupHeld& _asked) noexcept

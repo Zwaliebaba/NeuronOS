@@ -601,6 +601,63 @@ public:
     Assert::IsTrue(bench.storage.Index().FindItem(Encoding::ItemKind::Chunk, shared) != nullptr, L"a chunk went that a kept version names");
   }
 
+  TEST_METHOD(AChunkStoredAgainHoldsAVersionBackUnlessTheValueNamesIt)
+  {
+    for (const bool isNamedByTheValue : {true, false})
+    {
+      // Three versions of two chunks each. The first chunk is one and the same, or the last version has another.
+      Bench bench;
+      bench.object = bench.Create();
+      const Bytes common = ChunkOf("a layout");
+      std::vector<MadeChange> versions;
+      for (std::size_t count = 0; count != 3; ++count)
+      {
+        const Bytes layout = count == 2 && !isNamedByTheValue ? ChunkOf("another layout") : common;
+        const Bytes own = ChunkOf(std::format("version {}", count));
+        for (const Bytes& chunk : {layout, own}) // the layout is stored again with each version
+        {
+          Assert::IsTrue(bench.storage.KeepItem(Encoding::ItemKind::Chunk, chunk).has_value());
+          bench.items[{Encoding::ItemKind::Chunk, ChunkName(chunk)}] = chunk;
+        }
+        const Hash256 before = versions.empty() ? bench.object.name : versions.back().name;
+        versions.push_back(bench.writer.WriteValue(bench.object.name, {before}, {ChunkName(layout), ChunkName(own)}));
+        bench.Put(versions.back());
+        if (count == 0)
+        {
+          bench.GoToDay(1); // the first head a store sees stays for good, so that one is not what is looked at here
+        }
+      }
+      const auto markOf = [&bench](const Bytes& _chunk)
+      { return bench.storage.Index().FindItem(Encoding::ItemKind::Chunk, ChunkName(_chunk))->wantedMark; };
+      Assert::IsTrue(markOf(common) == ObjectStoreCore::WANTED_FOR_LIFE, L"the chunk was stored twice and is not marked");
+      bench.GoToDay(2);
+      bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted);
+      bench.ReadBack();
+      bench.GoToDay(100);
+      if (!isNamedByTheValue)
+      {
+        // The mark holds the version back: it is not due, so nothing is asked of it.
+        if (bench.aging.NextQuestion())
+        {
+          const Encoding::VersionsJudged yes{
+            .verdict = VersionsVerdict::Admitted, .view = 1, .value = versions[2].name, .identityTurn = Turn()};
+          bench.aging.TakeAnswer(&yes, bench.now);
+        }
+        Assert::IsFalse(bench.IsGivenUp(versions[1]), L"a version went while one of its chunks was stored again");
+        Assert::IsTrue(bench.storage.Index().FindItem(Encoding::ItemKind::Chunk, ChunkName(common)) != nullptr);
+        continue;
+      }
+      bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted);
+      Assert::IsTrue(bench.IsGivenUp(versions[1]), L"a chunk that the value names held an old version back");
+      Assert::IsTrue(bench.storage.Index().FindItem(Encoding::ItemKind::Chunk, ChunkName(ChunkOf("version 1"))) == nullptr);
+      // The chunk is still here, still wanted, and the value reads back whole.
+      Assert::IsTrue(markOf(common) == ObjectStoreCore::WANTED_FOR_LIFE);
+      Assert::IsTrue(bench.IsWhole(versions[2]));
+      bench.ReadBack();
+      Assert::IsTrue(bench.keeping.IsReadBackWhole(versions[2].name));
+    }
+  }
+
   TEST_METHOD(AVersionGivenUpThatIsTheValueAgainIsAskedForAgain)
   {
     Bench bench;
@@ -1085,11 +1142,11 @@ public:
       bench.GoToDay(firstDay);
       const HeldVersionNotes* noted = bench.Noted(version);
       Assert::IsTrue(noted != nullptr);
-      Assert::IsTrue(noted != nullptr && noted->writtenDay == (firstDay <= 1 ? std::optional(firstDay) : std::nullopt));
+      Assert::IsTrue(noted != nullptr && noted->writtenDay == (firstDay == 0 ? std::optional(firstDay) : std::nullopt));
       // Nor does it get one later on.
       bench.GoToDay(firstDay + 1);
       bench.aging.NoteWritten({});
-      Assert::IsTrue(bench.Noted(version)->writtenDay == (firstDay <= 1 ? std::optional(firstDay) : std::nullopt));
+      Assert::IsTrue(bench.Noted(version)->writtenDay == (firstDay == 0 ? std::optional(firstDay) : std::nullopt));
     }
   }
 

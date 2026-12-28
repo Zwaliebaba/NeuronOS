@@ -431,6 +431,7 @@ void Restoring::OnHeadsRead(std::size_t _reader, std::optional<std::vector<Encod
   {
     m_sources.clear();
     m_stretchCount = 0;
+    m_saidWithoutContentCount = 0;
     m_carriedBytes = 0;
     for (Encoding::BackupHead& head : *_heads)
     {
@@ -541,6 +542,8 @@ void Restoring::LoadCandidate(const Crypto::Hash256& _device) noexcept
   {
     m_stretchCount -= chain.stretches.size();
   }
+  m_saidWithoutContentCount -= source.saidWithoutContent.size();
+  source.saidWithoutContent.clear();
   source.isLoaded = source.isProven = source.isComplete = source.isJudging = source.isFrontierHeld = false;
   source.manifest = {};
   source.credentials.clear();
@@ -675,46 +678,56 @@ void Restoring::LoadStretch(const Crypto::Hash256& _device, std::uint64_t _loadN
     return;
   }
   const Crypto::Hash256 name = ends[_chain].stretches[_stretch];
-  Backup().ReadItem({.kind = NodeItemKind::Record, .name = name},
-                    [this, _device, _loadNumber, _chain, _stretch, name](Read _read, std::vector<std::uint8_t>&& _bytes)
-                    {
-                      Source* found = FindLoad(_device, _loadNumber);
-                      if (found == nullptr)
-                      {
-                        return;
-                      }
-                      if (_read == Read::NoAnswer)
-                      {
-                        LoadAgainLater(*found);
-                        return;
-                      }
-                      const Encoding::BackedChainEnd& end = found->manifest.chains[_chain];
-                      if (_stretch == 0)
-                      {
-                        found->chains.push_back({.device = end.device, .stretches = {}});
-                      }
-                      ChainTable& table = found->chains.back();
-                      const auto chain = _read == Read::Whole ? RecordOf<Encoding::BackedChain>(_bytes) : std::nullopt;
-                      const Encoding::ItemLink start = table.stretches.empty() ? Encoding::ItemLink{} : table.stretches.back().end;
-                      std::vector<Encoding::LinkedItem> items;
-                      items.reserve(chain ? chain->items.size() : 0);
-                      for (const Encoding::BackedLink& link : chain ? chain->items : std::vector<Encoding::BackedLink>{})
-                      {
-                        items.push_back({.kind = link.kind, .name = link.name});
-                      }
-                      const auto followed = chain && chain->device == end.device && chain->start == start
-                                              ? Encoding::FollowChain(end.device, start, items)
-                                              : std::expected<Encoding::ItemLink, Encoding::EncodingFault>(
-                                                  std::unexpected(Encoding::EncodingFault::Contradiction));
-                      if (!followed)
-                      {
-                        Drop(*found, true);
-                        return;
-                      }
-                      table.stretches.push_back({.name = name, .start = start, .end = *followed, .isHeld = false});
-                      ++m_stretchCount;
-                      LoadStretch(_device, _loadNumber, _chain, _stretch + 1);
-                    });
+  Backup().ReadItem(
+    {.kind = NodeItemKind::Record, .name = name},
+    [this, _device, _loadNumber, _chain, _stretch, name](Read _read, std::vector<std::uint8_t>&& _bytes)
+    {
+      Source* found = FindLoad(_device, _loadNumber);
+      if (found == nullptr)
+      {
+        return;
+      }
+      if (_read == Read::NoAnswer)
+      {
+        LoadAgainLater(*found);
+        return;
+      }
+      const Encoding::BackedChainEnd& end = found->manifest.chains[_chain];
+      if (_stretch == 0)
+      {
+        found->chains.push_back({.device = end.device, .stretches = {}});
+      }
+      ChainTable& table = found->chains.back();
+      const auto chain = _read == Read::Whole ? RecordOf<Encoding::BackedChain>(_bytes) : std::nullopt;
+      const Encoding::ItemLink start = table.stretches.empty() ? Encoding::ItemLink{} : table.stretches.back().end;
+      std::vector<Encoding::LinkedItem> items;
+      items.reserve(chain ? chain->items.size() : 0);
+      for (const Encoding::BackedLink& link : chain ? chain->items : std::vector<Encoding::BackedLink>{})
+      {
+        items.push_back({.kind = link.kind, .name = link.name});
+      }
+      const auto followed =
+        chain && chain->device == end.device && chain->start == start
+          ? Encoding::FollowChain(end.device, start, items)
+          : std::expected<Encoding::ItemLink, Encoding::EncodingFault>(std::unexpected(Encoding::EncodingFault::Contradiction));
+      if (!followed)
+      {
+        Drop(*found, true);
+        return;
+      }
+      table.stretches.push_back({.name = name, .start = start, .end = *followed, .isHeld = false});
+      ++m_stretchCount;
+      for (const Encoding::BackedLink& link : chain->items)
+      {
+        // Without room for more, the chunks of the rest are missing: the backup is then not whole.
+        if (link.held == Encoding::BackedAs::HeldWithoutContent && m_saidWithoutContentCount < Encoding::RESTORED_WITHOUT_CONTENT_MAX &&
+            found->saidWithoutContent.insert(link.name).second)
+        {
+          ++m_saidWithoutContentCount;
+        }
+      }
+      LoadStretch(_device, _loadNumber, _chain, _stretch + 1);
+    });
 }
 
 void Restoring::LoadSuspensions(const Crypto::Hash256& _device, std::uint64_t _loadNumber, std::size_t _list) noexcept
@@ -1193,8 +1206,8 @@ void Restoring::CompareNext(const std::shared_ptr<Comparing>& _comparing) noexce
                           {
                             // The kind is the one in the link, so a backup that says another gives links nobody
                             // signed. Given is what a store gives another: a change or a key event that was held.
-                            const bool isGiven =
-                              link.isHeld && (link.kind == Encoding::LinkKind::Change || link.kind == Encoding::LinkKind::KeyEvent);
+                            const bool isGiven = link.held != Encoding::BackedAs::NotHeld &&
+                                                 (link.kind == Encoding::LinkKind::Change || link.kind == Encoding::LinkKind::KeyEvent);
                             stretch.items.push_back({.name = link.name, .kind = link.kind, .isGiven = isGiven});
                           }
                           stretch.signatures = std::move(chain->signatures);
@@ -1308,8 +1321,7 @@ void Restoring::Answer(Source& _source, const Sync::FetchItems& _asked, OnCarrie
   auto fetching = std::make_shared<Fetching>();
   fetching->asked = _asked;
   fetching->onCarried = std::move(_onCarried);
-  static_cast<void>(_source);
-  fetching->goOn = [this](const std::shared_ptr<Fetching>& _fetching)
+  fetching->goOn = [this, device = _source.device, loadNumber = _source.loadNumber](const std::shared_ptr<Fetching>& _fetching)
   {
     Fetching& state = *_fetching;
     if (state.next == state.asked.wanted.size() || state.next == Sync::WANTED_PIECES_MAX || state.next == RESTORE_GETS_MAX ||
@@ -1324,7 +1336,7 @@ void Restoring::Answer(Source& _source, const Sync::FetchItems& _asked, OnCarrie
     // One piece, as it was asked for. The store puts the pieces together and holds the whole against its name, so
     // nothing is checked here that it does not check.
     Backup().Ask(Encoding::NodeGet{.item = {.kind = KindOf(wanted.kind), .name = wanted.name}, .offsetBytes = wanted.offsetBytes},
-                 [this, _fetching, wanted](std::optional<Encoding::NodeAnswer>&& _answer)
+                 [this, _fetching, wanted, device, loadNumber](std::optional<Encoding::NodeAnswer>&& _answer)
                  {
                    const auto* got = _answer ? std::get_if<Encoding::NodeGetAnswer>(&*_answer) : nullptr;
                    if (got == nullptr || got->status == Encoding::NodeStatus::Busy)
@@ -1345,10 +1357,13 @@ void Restoring::Answer(Source& _source, const Sync::FetchItems& _asked, OnCarrie
                    }
                    else
                    {
-                     if (got->status == Encoding::NodeStatus::NotThere && wanted.kind == Sync::NeededKind::Chunk)
+                     const Source* source = FindLoad(device, loadNumber);
+                     if (got->status == Encoding::NodeStatus::NotThere && wanted.kind == Sync::NeededKind::Chunk && source != nullptr &&
+                         source->saidWithoutContent.contains(wanted.change))
                      {
-                       // The store takes the version without its content if it is an old one of a kind that may go
-                       // (ADR-130), and what it took so is counted when the backup is judged.
+                       // Its device had no content of it either, and says so in the backup. The store takes the version
+                       // without content if it is an old one of a kind that may go (ADR-130), and what it took so is
+                       // counted when the backup is judged. Any other chunk that is not there is missing.
                        _fetching->notInBackup.insert(wanted.change);
                      }
                      m_hadUnanswered = true; // the store may ask for what no manifest names: a component kept elsewhere
@@ -1365,7 +1380,7 @@ void Restoring::Answer(Source& _source, const Sync::FetchItems& _asked, OnCarrie
 // ── Judging ──
 
 void Restoring::AskHeld(const Crypto::Hash256& _device, std::uint64_t _loadNumber, Encoding::AskBackupHeld&& _asked,
-                        std::function<void(Source&)>&& _onHeld) noexcept
+                        std::set<Crypto::Hash256>&& _saidWithoutContent, std::function<void(Source&)>&& _onHeld) noexcept
 {
   // What was passed over was passed over by the log as it stood. If the log has other events when the store answers, the
   // answer is for a question that may be the wrong one by then, and it is asked again at the next turn.
@@ -1405,7 +1420,7 @@ void Restoring::AskHeld(const Crypto::Hash256& _device, std::uint64_t _loadNumbe
     return;
   }
   m_parts.store.Call(std::move(*record), STORE_ANSWER_BYTES_MAX, m_parts.port.MonotonicNanoseconds() + STORE_ANSWER_NANOSECONDS,
-                     [this, alive = std::weak_ptr<bool>(m_alive), held](CallResult&& _result)
+                     [this, alive = std::weak_ptr<bool>(m_alive), held, said = std::move(_saidWithoutContent)](CallResult&& _result)
                      {
                        if (alive.expired())
                        {
@@ -1418,15 +1433,25 @@ void Restoring::AskHeld(const Crypto::Hash256& _device, std::uint64_t _loadNumbe
                        const auto* read = answer && answer->outcome == Outcome::Done && answer->results
                                             ? std::get_if<Encoding::BackupRead>(&*answer->results)
                                             : nullptr;
-                       const auto said = read != nullptr ? Encoding::ReadBackupAnswer(read->answer)
+                       const auto told = read != nullptr ? Encoding::ReadBackupAnswer(read->answer)
                                                          : std::expected<Encoding::BackupAnswer, Encoding::EncodingFault>(
                                                              std::unexpected(Encoding::EncodingFault::Truncated));
-                       const auto* count = said ? std::get_if<Encoding::BackupHeld>(&*said) : nullptr;
-                       if (count != nullptr)
+                       const auto* count = told ? std::get_if<Encoding::BackupHeld>(&*told) : nullptr;
+                       // Whichever backup's word the store took a version on, here it is held against this one's.
+                       std::vector<Crypto::Hash256> counted;
+                       for (const Crypto::Hash256& version : count != nullptr ? count->withoutContent : std::vector<Crypto::Hash256>{})
                        {
-                         CountWithoutContent(count->withoutContent);
+                         if (said.contains(version))
+                         {
+                           counted.push_back(version);
+                         }
                        }
-                       held(count != nullptr && count->missingCount == 0);
+                       CountWithoutContent(counted);
+                       const bool isAllSaid = count == nullptr || counted.size() == count->withoutContent.size();
+                       // The store asks for no content of what it took without. So this is the one place that sees it, also after a start
+                       // of the broker.
+                       m_hadUnanswered = m_hadUnanswered || !isAllSaid;
+                       held(count != nullptr && count->missingCount == 0 && isAllSaid);
                      });
 }
 
@@ -1553,7 +1578,7 @@ void Restoring::JudgeSource(const Crypto::Hash256& _device) noexcept
   if (!source.isFrontierHeld)
   {
     source.isJudging = true;
-    AskHeld(_device, number, {.changes = {}, .records = source.manifest.logFrontier},
+    AskHeld(_device, number, {.changes = {}, .records = source.manifest.logFrontier}, {},
             [](Source& _source) { _source.isFrontierHeld = true; });
     return;
   }
@@ -1571,7 +1596,7 @@ void Restoring::JudgeSource(const Crypto::Hash256& _device) noexcept
       asked.records.push_back(source.credentials[listed].credential);
     }
     source.isJudging = true;
-    AskHeld(_device, number, std::move(asked), [index](Source& _source) { _source.lists[index].isHeld = true; });
+    AskHeld(_device, number, std::move(asked), {}, [index](Source& _source) { _source.lists[index].isHeld = true; });
     return;
   }
   for (std::size_t chain = 0; chain != source.chains.size(); ++chain)
@@ -1605,18 +1630,24 @@ void Restoring::JudgeSource(const Crypto::Hash256& _device) noexcept
                             return;
                           }
                           Encoding::AskBackupHeld asked;
+                          std::set<Crypto::Hash256> said;
                           for (const Encoding::BackedLink& link : backed->items)
                           {
-                            if (link.isHeld && link.kind == Encoding::LinkKind::Change)
+                            const bool isHeld = link.held != Encoding::BackedAs::NotHeld;
+                            if (link.held == Encoding::BackedAs::HeldWithoutContent)
+                            {
+                              said.insert(link.name);
+                            }
+                            if (isHeld && link.kind == Encoding::LinkKind::Change)
                             {
                               asked.changes.push_back(link.name);
                             }
-                            else if (link.isHeld)
+                            else if (isHeld)
                             {
                               asked.records.push_back(link.name);
                             }
                           }
-                          AskHeld(_device, number, std::move(asked),
+                          AskHeld(_device, number, std::move(asked), std::move(said),
                                   [chain, index](Source& _source) { _source.chains[chain].stretches[index].isHeld = true; });
                         });
       return;
@@ -1818,6 +1849,7 @@ void Restoring::Close() noexcept
   m_isOpen = false;
   m_isOpening = false;
   m_stretchCount = 0;
+  m_saidWithoutContentCount = 0;
   m_carriedBytes = 0;
   m_parts.sessions.SetQuiet(false);
 }

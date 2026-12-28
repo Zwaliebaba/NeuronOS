@@ -36,6 +36,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -72,6 +73,9 @@ struct NodeAt
 
 struct Scene
 {
+  /// How the center's store says it holds items of its chain when it backs up. It holds no others.
+  std::map<Hash256, Encoding::BackedAs> backedAs;
+
   explicit Scene(bool _hasNewcomer = false, bool _isLaptopRemoved = false)
     : brokerCount(_hasNewcomer ? 4 : 3),
       isPrepared(Prepare(_isLaptopRemoved)),
@@ -108,7 +112,9 @@ struct Scene
       Encoding::BackedChain stretch{.device = center, .start = {}, .items = {}, .signatures = chain.signatures};
       for (const Encoding::LinkedItem& item : chain.items)
       {
-        stretch.items.push_back({.name = item.name, .kind = item.kind, .isHeld = false});
+        stretch.items.push_back({.name = item.name,
+                                 .kind = item.kind,
+                                 .held = backedAs.contains(item.name) ? backedAs.at(item.name) : Encoding::BackedAs::NotHeld});
       }
       part.records = {*Encoding::WriteBackupRecord(stretch)};
       part.chains = {{.device = center, .end = chain.end, .stretches = {Encoding::NameOfNodeItem(NodeItemKind::Record, part.records[0])}}};
