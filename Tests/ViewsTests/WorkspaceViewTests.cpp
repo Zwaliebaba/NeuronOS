@@ -590,7 +590,7 @@ public:
     Assert::IsFalse(shown(0).contains("not in the backup"));
     Assert::IsTrue(shown(1).contains("The content of 1 old version was not in the backup. It was replaced"));
     Assert::IsTrue(shown(7).contains("The content of 7 old versions was not in the backup. They were replaced"));
-    Assert::IsTrue(shown(7).contains("had let them go before"));
+    Assert::IsTrue(shown(7).contains("had no content of them either"));
     Assert::IsTrue(shown(Encoding::RESTORED_WITHOUT_CONTENT_MAX).contains("65536 old versions or more"));
   }
 

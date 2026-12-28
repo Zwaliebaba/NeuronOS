@@ -882,6 +882,40 @@ public:
     Assert::IsFalse(bench.CountBegan(third).has_value(), L"a version that stays for good began to grow old");
   }
 
+  TEST_METHOD(BeyondTheWordsThatWaitForADeviceTheOneThatWaitedLongestIsForgotten)
+  {
+    Bench bench;
+    const std::vector<MadeChange> versions = bench.ValueOf(2);
+    const auto coming = [&bench](std::string_view _content, const Hash256& _before)
+    {
+      const Bytes chunk = ChunkOf(_content);
+      Assert::IsTrue(bench.storage.KeepItem(Encoding::ItemKind::Chunk, chunk).has_value());
+      return bench.writer.WriteValue(bench.object.name, {_before}, {ChunkName(chunk)});
+    };
+    const MadeChange third = coming("third", versions[1].name);
+    const MadeChange fourth = coming("fourth", third.name);
+    // Two words that count, and then one less than is kept of versions that never come. The other device's word is not
+    // put out by them.
+    bench.aging.TakeWords(Name(0x31), {third.name, fourth.name});
+    bench.aging.TakeWords(Name(0x32), {third.name});
+    std::vector<Hash256> never;
+    for (std::size_t count = 0; count + 1 != ObjectStoreCore::AGING_WORDS_WAITING_MAX; ++count)
+    {
+      Hash256 name = Name(0x77);
+      name[0] = static_cast<std::uint8_t>(count);
+      never.push_back(name);
+    }
+    bench.aging.TakeWords(Name(0x31), never);
+    bench.Put(third);
+    bench.Put(fourth);
+    static_cast<void>(bench.Write(bench.object, {fourth.name}));
+    bench.GoToDay(3);
+    const HeldVersionNotes* ofThird = bench.storage.Index().FindVersionNotes(third.name);
+    const HeldVersionNotes* ofFourth = bench.storage.Index().FindVersionNotes(fourth.name);
+    Assert::IsTrue(ofThird != nullptr && ofThird->stoodLongBy == std::set{Name(0x32)}, L"not the longest waiting word was forgotten");
+    Assert::IsTrue(ofFourth != nullptr && ofFourth->stoodLongBy == std::set{Name(0x31)}, L"a word was forgotten that had room");
+  }
+
   TEST_METHOD(OfOneDevicesWordsTheSixteenLatestStandAndNoneOfAnotherDeviceIsPutOut)
   {
     Bench bench;

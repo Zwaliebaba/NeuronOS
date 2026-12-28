@@ -500,8 +500,8 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   locked device still held it, it stays away**, as it would if whoever has the device just withheld it. A backup made
   in between says of such versions that this device held them without content, as on any device's word. The next backup
   after the content came says *held* again; where it does not come the word stays in the backups, and a restore counts
-  the version among those without content and not as missing. The object's current value is whole in any case. It is left so on purpose, because refusing the answer would stop sync with
-  an honest locked device at every version that it did give up. *Not in the backup* (ADR-130), which only a backup
+  the version among those without content and not as missing. The object's current value is whole in any case. It is left
+  so on purpose, because refusing the answer would stop sync with an honest locked device at every version that it did give up. *Not in the backup* (ADR-130), which only a backup
   should answer, does the same and no more from a locked device, and only where old versions are dropped at all.
 - **What a locked device answered is not remembered either** (the review's findings 22 to 24). The broker tells the
   store with each carried answer whether it came from the device itself (`SyncCarried.isBelieved`). A round with an
