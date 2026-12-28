@@ -526,6 +526,12 @@ public:
     Require(_node, Ask(_node, Encoding::BrokerToStore{Encoding::StateHeirs{.self = m_nodes[_node].device, .heirs = {}}}));
   }
 
+  /// The same for a machine that may be down just now: then nothing is said.
+  void StateSelfIfOn(std::size_t _node)
+  {
+    static_cast<void>(Ask(_node, Encoding::BrokerToStore{Encoding::StateHeirs{.self = m_nodes[_node].device, .heirs = {}}}));
+  }
+
   /// A commit of the first key event and of the first `_deviceCount` devices.
   [[nodiscard]] Encoding::CommitEntries Enrollment(std::size_t _deviceCount) const
   {

@@ -226,6 +226,8 @@ struct Carried
   std::set<Crypto::Hash256> described; // the creation and nothing else
   /// The period after which old versions go here, by which this device says that a version stood long (ADR-130).
   std::uint64_t periodDays = 0;
+  /// Which device this store is of, where it knows.
+  std::optional<Crypto::Hash256> self;
 };
 
 /// Which versions stood long here, worked out once for each object that an answer speaks of (ADR-130).
@@ -466,10 +468,104 @@ const Sync::RecordDigest& RecordPlaces::CredentialDigest() const noexcept
   return m_credentialDigest;
 }
 
-SyncServed AnswerSync(const StoreIndex& _index, const RecordPlaces& _places, const Sync::SyncRequest& _request,
-                      const SharedObjects& _shared, ItemReading& _reading, std::uint64_t _periodDays) noexcept
+/// What the device that decides an object says of versions of it (ADR-130). It answers only by days that were noted
+/// when the store took a write from this device's own broker (HeldVersionNotes::writtenDay). A day that a look noted,
+/// or one for a write that came by sync, is later than the day it happened: also for this device's own writes, where
+/// it came back from a backup or was set up anew. It says nothing of a version that it keeps for having stood long,
+/// which the head it first found is. Everything else is not known, also where this store is not the decider's, or
+/// does not know whose it is.
+///
+/// A version that has no such day was the value no earlier than the day of the nearest write before it, and no later
+/// than the earliest day of a write after it. Where less than the period lies between those two it did not stand
+/// long. That holds only along writes that are all this device's own, and never says that one stood long.
+[[nodiscard]] Sync::SyncAnswer Answer(const StoreIndex& _index, const Sync::AskStood& _request, Carried& _carried) noexcept
 {
-  Carried carried{.shared = _shared, .objects = {}, .described = {}, .periodDays = _periodDays};
+  Sync::StoodAnswered answered;
+  answered.answers.assign(_request.versions.size(), Sync::Stood::NotKnown);
+  const HeldObject* object = _index.FindObject(_request.object);
+  const auto* decided = object == nullptr ? nullptr : std::get_if<Encoding::DecidedByOneDevice>(&object->creation.mode);
+  if (decided == nullptr || !_carried.self || decided->device != *_carried.self || !object->creation.isEachVersionWhole ||
+      _index.IsCacheStore() || _carried.shared.IsOnlyDescribed(_request.object))
+  {
+    return answered;
+  }
+  // A day and the place in this device's chain of the write it was noted for. The chain says which of two writes this
+  // device signed first, whatever order they came here in.
+  struct Written
+  {
+    std::uint64_t day = 0;
+    std::uint64_t number = 0;
+  };
+  struct Days
+  {
+    bool isOwn = false;
+    bool isKept = false;           // noted as having stood long here
+    std::uint64_t number = 0;      // its place in this device's chain
+    std::optional<Written> since;  // the day it was written on
+    std::optional<Written> before; // that of the nearest write before it, along this device's own writes
+  };
+  // Down the writes: what came before each.
+  std::vector<Days> days(object->writes.size());
+  std::optional<Written> before;
+  for (std::size_t place = 0; place != object->writes.size(); ++place)
+  {
+    const HeldChange* change = _index.FindChange(object->writes[place]);
+    const HeldVersionNotes* noted = _index.FindVersionNotes(object->writes[place]);
+    Days& here = days[place];
+    here.isOwn = change != nullptr && change->device == *_carried.self;
+    here.isKept = noted != nullptr && noted->hasStoodLong;
+    here.number = change == nullptr ? 0 : change->number;
+    if (here.isOwn && noted != nullptr && noted->writtenDay)
+    {
+      here.since = Written{.day = *noted->writtenDay, .number = here.number};
+    }
+    here.before = before;
+    before = !here.isOwn ? std::nullopt : here.since ? here.since : before;
+  }
+  // And up from the last one, with the earliest day on which a later write of this device's own was written. A write
+  // of another device ends the stretch: nothing below it is answered by a day from above it.
+  std::optional<Written> later;
+  for (std::size_t place = object->writes.size(); place != 0; --place)
+  {
+    const Crypto::Hash256& write = object->writes[place - 1];
+    const Days& here = days[place - 1];
+    const auto asked = std::ranges::lower_bound(_request.versions, write);
+    const HeldChange* change = _index.FindChange(write);
+    if (asked != _request.versions.end() && *asked == write && here.isOwn && !object->heads.contains(write) && change != nullptr &&
+        _carried.shared.MayBeSent(write, *change))
+    {
+      // It was signed after the write its first day is taken from and before the one that was the value on the later
+      // day, so it was the value between those two days and on no other.
+      const std::optional<Written> from = here.since ? here.since : here.before;
+      const bool isBetween = from && later && from->number <= here.number && here.number < later->number && later->day >= from->day;
+      Sync::Stood& answer = answered.answers[static_cast<std::size_t>(asked - _request.versions.begin())];
+      if (here.isKept)
+      {
+        answer = Sync::Stood::Long;
+      }
+      else if (isBetween && later->day - from->day < _carried.periodDays)
+      {
+        answer = Sync::Stood::NotLong;
+      }
+      _carried.objects.insert(_request.object);
+    }
+    if (!here.isOwn)
+    {
+      later.reset();
+    }
+    else if (here.since && (!later || here.since->day <= later->day))
+    {
+      later = here.since;
+    }
+  }
+  return answered;
+}
+
+SyncServed AnswerSync(const StoreIndex& _index, const RecordPlaces& _places, const Sync::SyncRequest& _request,
+                      const SharedObjects& _shared, ItemReading& _reading, std::uint64_t _periodDays,
+                      const std::optional<Crypto::Hash256>& _self) noexcept
+{
+  Carried carried{.shared = _shared, .objects = {}, .described = {}, .periodDays = _periodDays, .self = _self};
   struct Handler
   {
     const StoreIndex& index;
@@ -496,6 +592,10 @@ SyncServed AnswerSync(const StoreIndex& _index, const RecordPlaces& _places, con
     [[nodiscard]] Sync::SyncAnswer operator()(const Sync::FetchItems& _one) const noexcept
     {
       return Answer(index, _one, carried, reading);
+    }
+    [[nodiscard]] Sync::SyncAnswer operator()(const Sync::AskStood& _one) const noexcept
+    {
+      return Answer(index, _one, carried);
     }
   };
   SyncServed served{.objects = {}, .described = {}, .answer = WithChoice(_request, Handler{_index, _places, carried, _reading})};

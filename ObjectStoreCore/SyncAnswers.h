@@ -59,8 +59,10 @@ struct SyncServed
 /// anything else is given as a link, and nothing it leads to is given at all (ADR-118).
 /// While `_reading` lacks something, this is no answer (ObjectStoreCore/StoreAnswers.h).
 /// `_periodDays` is the period after which old versions go on this device: an answer names the versions that were
-/// their object's value here for that long, by this store's notes of its own count (ADR-130).
+/// their object's value here for that long, by this store's notes of its own count (ADR-130). `_self` is the device
+/// this store is of, where it knows: only as an object's decider does it say that a version did not stand long.
 [[nodiscard]] SyncServed AnswerSync(const StoreIndex& _index, const RecordPlaces& _places, const Sync::SyncRequest& _request,
-                                    const SharedObjects& _shared, ItemReading& _reading, std::uint64_t _periodDays) noexcept;
+                                    const SharedObjects& _shared, ItemReading& _reading, std::uint64_t _periodDays,
+                                    const std::optional<Crypto::Hash256>& _self) noexcept;
 
 } // namespace Neuron::ObjectStoreCore

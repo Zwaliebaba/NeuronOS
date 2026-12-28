@@ -35,8 +35,9 @@ namespace Neuron::Sync
 
 /// Version 2 (ADR-130) added what a statement says of content that its device does not vouch for, and the versions an
 /// answer to a fetch of items says are given up. Version 3 (ADR-130) added the versions an answer says stood long on
-/// the answering device. No device ever ran an earlier version beside it, so only this one is read.
-inline constexpr std::uint16_t SYNC_VERSION = 3;
+/// the answering device. Version 4 (ADR-130) added the question to an object's deciding device of whether versions
+/// stood long on it. No device ever ran an earlier version beside it, so only this one is read.
+inline constexpr std::uint16_t SYNC_VERSION = 4;
 
 /// The most one message has, which is what the identity broker carries for a store.
 inline constexpr std::size_t SYNC_MESSAGE_BYTES_MAX = Encoding::SYNC_BYTES_MAX;
@@ -204,8 +205,21 @@ struct FetchItems
   bool operator==(const FetchItems&) const = default;
 };
 
+/// The most versions one question to a deciding device names: as many as one entry of a store has notes.
+inline constexpr std::size_t ASKED_VERSIONS_MAX = 1024;
+
+/// Asks the device that decides an object whether versions of it were its value there for the period or longer
+/// (ADR-130). A device that is not the decider drops a version only on that device's own answer that it was not.
+struct AskStood
+{
+  Crypto::Hash256 object{};
+  std::vector<Crypto::Hash256> versions; // at least one, in ascending order, each once
+
+  bool operator==(const AskStood&) const = default;
+};
+
 /// A request's kind is its place in this list, counted from 1. A new kind goes at the end, with a new version.
-using SyncRequest = std::variant<ListRecords, FetchRecords, CompareChains, FetchChanges, FetchItems>;
+using SyncRequest = std::variant<ListRecords, FetchRecords, CompareChains, FetchChanges, FetchItems, AskStood>;
 
 // ── What it is answered ──
 
@@ -325,8 +339,23 @@ struct ItemsFetched
   bool operator==(const ItemsFetched&) const = default;
 };
 
+/// What a device says of a version it was asked about (ADR-130).
+enum class Stood : std::uint8_t
+{
+  NotKnown = 1, // it does not decide the object, or has no day of its own for this version: no answer
+  Long = 2,     // it keeps the version for having been the value there for the period or longer
+  NotLong = 3   // it wrote the version and a later one itself, and less than the period lies between the days it did
+};
+
+struct StoodAnswered
+{
+  std::vector<Stood> answers; // one for each version asked about, in their order
+
+  bool operator==(const StoodAnswered&) const = default;
+};
+
 /// In the order of the requests.
-using SyncAnswer = std::variant<RecordsListed, RecordsFetched, ChainsCompared, ChangesFetched, ItemsFetched>;
+using SyncAnswer = std::variant<RecordsListed, RecordsFetched, ChainsCompared, ChangesFetched, ItemsFetched, StoodAnswered>;
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault> WriteSyncRequest(const SyncRequest& _request) noexcept;
 [[nodiscard]] std::expected<SyncRequest, Encoding::EncodingFault> ReadSyncRequest(std::span<const std::uint8_t> _bytes) noexcept;

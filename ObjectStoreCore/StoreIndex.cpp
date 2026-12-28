@@ -111,7 +111,7 @@ std::expected<void, StoreFault> StoreIndex::TakeRecord(std::span<const std::uint
   if (commit != nullptr)
   {
     // What was written before stands: its notes are not judged again, so no period is held against them.
-    auto judged = JudgeCommit(*this, *commit, CommitOrigin::Settled, {}, {}, 0);
+    auto judged = JudgeCommit(*this, *commit, CommitOrigin::Settled, {}, {}, 0, {});
     if (!judged)
     {
       return std::unexpected(judged.error().fault);
@@ -413,6 +413,7 @@ void StoreIndex::TakePart(NotedVersions& _part) noexcept
     for (auto& [version, noted] : m_versionNotes)
     {
       noted.countBeganDay.reset();
+      noted.notLongBy.reset(); // whoever said so may be suspended or removed by now
     }
     std::erase_if(m_versionNotes, forget);
   }
@@ -453,6 +454,14 @@ void StoreIndex::TakePart(NotedVersions& _part) noexcept
       break;
     case Encoding::VersionNoteKind::ContentIsHere:
       noted.content = VersionContent::Here;
+      break;
+    case Encoding::VersionNoteKind::NotLongByWord:
+      noted.notLongBy = note.device;
+      break;
+    case Encoding::VersionNoteKind::WrittenHere:
+      // It was the head from that day, too. The first day stands for both.
+      noted.writtenDay = noted.writtenDay.value_or(note.day);
+      noted.headSinceDay = noted.headSinceDay.value_or(note.day);
       break;
     }
     if (forget(*found))

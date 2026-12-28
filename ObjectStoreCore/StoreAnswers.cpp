@@ -801,8 +801,17 @@ BrokerToStoreAnswer AnswerBroker(ObjectStorage& _storage, StoreSync& _sync, Enco
 {
   // What the other devices are to hear of. A kept value or a served intent is this device's alone.
   bool isForOthers = false;
+  std::vector<Crypto::Hash256> written; // the writes among what the broker commits
   if (const auto* commit = std::get_if<Encoding::CommitEntries>(&_request))
   {
+    for (const Encoding::CommitEntry& entry : commit->entries)
+    {
+      const auto* change = std::get_if<Encoding::CommitChange>(&entry);
+      if (change != nullptr && !change->manifest.empty())
+      {
+        written.push_back(Crypto::HashOf(Crypto::HashKind::Change, change->change));
+      }
+    }
     isForOthers = std::ranges::any_of(commit->entries,
                                       [](const Encoding::CommitEntry& _entry) noexcept
                                       {
@@ -837,6 +846,11 @@ BrokerToStoreAnswer AnswerBroker(ObjectStorage& _storage, StoreSync& _sync, Enco
                                               return ForBroker(_storage, _one);
                                             }
                                           });
+  if (!written.empty() && answer.outcome == PCode::Outcome::Done)
+  {
+    // A version this device wrote is its object's value from today, and no later look has to find that out (ADR-130).
+    _sync.Aging().NoteWritten(written);
+  }
   if (isForOthers && answer.outcome == PCode::Outcome::Done)
   {
     _sync.NoteOwnCommit(_nowNanoseconds);

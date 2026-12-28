@@ -44,13 +44,14 @@ constexpr ObjectStoreCore::DayCountRule SHORT_DAYS{.awayDaysMax = 7, .keepEveryN
   return noted == nullptr ? ObjectStoreCore::HeldVersionNotes{} : *noted;
 }
 
-/// Every machine is on, and its runtime has stated its tasks, as one does when it starts: before that a store reads
-/// nothing back, and nothing goes.
+/// Every machine is on, its broker has said which device it is and its runtime has stated its tasks, as they do when
+/// they start: before that a store reads nothing back and counts as the decider of no object, and nothing goes.
 void Begin(SyncWorld& _world)
 {
   _world.StartAll();
   for (std::size_t node = 0; node != _world.NodeCount(); ++node)
   {
+    _world.StateSelf(node);
     SyncWorld::Require(node, _world.Ask(node, Encoding::RuntimeToStore{Encoding::StatePinned{}}));
   }
 }
@@ -135,6 +136,7 @@ public:
     world.RunFor(MINUTE);
     world.SwitchOff(0);
     world.SwitchOn(0);
+    world.StateSelf(0);
     SyncWorld::Require(0, world.Ask(0, Encoding::RuntimeToStore{Encoding::StatePinned{}}));
     world.RunFor(5 * SHORT_DAYS.dayNanoseconds);
     const std::vector<Hash256> writes = WritesOf(world, 0, value);
@@ -179,6 +181,83 @@ public:
       world.RequireWhole(node);
       Assert::IsFalse(world.NodeAt(node).isBroken);
     }
+  }
+
+  TEST_METHOD(ADeviceThatDoesNotReachTheDecidingDeviceKeepsEveryVersionUntilItDoes)
+  {
+    SyncWorld world(4, 2, {}, ObjectStoreCore::HELD_BYTES_MAX, {}, {}, SHORT, SHORT_DAYS);
+    Begin(world);
+    const Hash256 value = world.MustCreateValue(0);
+    for (std::size_t version = 0; version != 4; ++version)
+    {
+      Assert::IsTrue(world.Write(0, value));
+    }
+    Assert::IsTrue(world.RunUntilHolds(1, value, 4, 60 * SECOND));
+    // The device that wrote them is out of reach for longer than the period.
+    world.Cut(0, 1);
+    world.RunFor(4 * SHORT_DAYS.dayNanoseconds);
+    const std::vector<Hash256> writes = WritesOf(world, 1, value);
+    Assert::AreEqual(std::size_t{4}, writes.size());
+    Assert::IsTrue(NotesOf(world, 0, writes[1]).content == ObjectStoreCore::VersionContent::GivenUp,
+                   L"the deciding device needs nobody's word and dropped nothing");
+    for (std::size_t version = 0; version != 4; ++version)
+    {
+      Assert::IsTrue(NotesOf(world, 1, writes[version]).content == ObjectStoreCore::VersionContent::Here,
+                     L"a version went on a device that never heard from the deciding device");
+    }
+    Assert::IsTrue(NotesOf(world, 1, writes[1]).countBeganDay.has_value(), L"the count never began, and the test shows nothing");
+    // It is back, says that the two in the middle did not stand long, and they go.
+    world.Cut(0, 1, false);
+    world.RunFor(SHORT_DAYS.dayNanoseconds);
+    Assert::IsTrue(NotesOf(world, 1, writes[1]).notLongBy == world.NodeAt(0).device);
+    Assert::IsTrue(NotesOf(world, 1, writes[1]).content == ObjectStoreCore::VersionContent::GivenUp &&
+                     NotesOf(world, 1, writes[2]).content == ObjectStoreCore::VersionContent::GivenUp,
+                   L"nothing went once the deciding device had answered");
+    Assert::IsTrue(NotesOf(world, 1, writes[3]).content == ObjectStoreCore::VersionContent::Here);
+    world.RequireWhole(1);
+    Assert::IsFalse(world.NodeAt(0).isBroken || world.NodeAt(1).isBroken);
+  }
+
+  TEST_METHOD(NothingGoesOnTheAnswerOfADecidingDeviceThatIsLocked)
+  {
+    // Whoever has the locked device could say that no version stood long (ADR-144), and the others would drop them.
+    SyncWorld world(4, 2, {}, ObjectStoreCore::HELD_BYTES_MAX, {}, {}, SHORT, SHORT_DAYS);
+    Begin(world);
+    const Hash256 value = world.MustCreateValue(0);
+    for (std::size_t version = 0; version != 4; ++version)
+    {
+      Assert::IsTrue(world.Write(0, value));
+    }
+    Assert::IsTrue(world.RunUntilHolds(1, value, 4, 60 * SECOND));
+    world.NodeAt(0).isLocked = true;
+    const auto answeredCount = std::make_shared<std::size_t>(0);
+    world.NodeAt(1).rewriteFrom = 0;
+    world.NodeAt(1).rewriteAnswer = [answeredCount](const Bytes&, Bytes _answer)
+    {
+      const auto read = Sync::ReadSyncAnswer(_answer);
+      const auto* stood = read ? std::get_if<Sync::StoodAnswered>(&*read) : nullptr;
+      *answeredCount += stood != nullptr && std::ranges::contains(stood->answers, Sync::Stood::NotLong) ? 1 : 0;
+      return _answer;
+    };
+    world.RunFor(4 * SHORT_DAYS.dayNanoseconds);
+    const std::vector<Hash256> writes = WritesOf(world, 1, value);
+    Assert::AreEqual(std::size_t{4}, writes.size());
+    Assert::IsTrue(*answeredCount != 0, L"the locked device was not asked or let nothing go, and the test shows nothing");
+    for (const Hash256& version : writes)
+    {
+      Assert::IsTrue(NotesOf(world, 1, version).content == ObjectStoreCore::VersionContent::Here,
+                     L"a version went on a locked device's word");
+      Assert::IsFalse(NotesOf(world, 1, version).notLongBy.has_value(), L"a locked device's word was noted");
+    }
+    // Unlocked it says the same, and they go.
+    world.NodeAt(0).isLocked = false;
+    world.RunFor(SHORT_DAYS.dayNanoseconds);
+    Assert::IsTrue(NotesOf(world, 1, writes[1]).content == ObjectStoreCore::VersionContent::GivenUp &&
+                     NotesOf(world, 1, writes[2]).content == ObjectStoreCore::VersionContent::GivenUp,
+                   L"nothing went once the deciding device was unlocked");
+    Assert::IsTrue(NotesOf(world, 1, writes[3]).content == ObjectStoreCore::VersionContent::Here);
+    world.RequireWhole(1);
+    Assert::IsFalse(world.NodeAt(0).isBroken || world.NodeAt(1).isBroken);
   }
 
   TEST_METHOD(AWordIsTakenFromAHomeDeviceAndNotFromACacheDevice)
@@ -281,7 +360,9 @@ public:
         {
           if (world.IsOn(node))
           {
-            static_cast<void>(world.Ask(node, Encoding::RuntimeToStore{Encoding::StatePinned{}})); // as a runtime that starts
+            // As a broker and a runtime that start.
+            world.StateSelfIfOn(node);
+            static_cast<void>(world.Ask(node, Encoding::RuntimeToStore{Encoding::StatePinned{}}));
           }
         }
       };

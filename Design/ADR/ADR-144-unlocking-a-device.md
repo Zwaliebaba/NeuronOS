@@ -225,6 +225,9 @@ there may be a thief. So nothing a `Locked` peer states is acted on:
   version's content, so taking it looks harmless. But of one device's words for an object only the latest stand, and a
   thief who speaks of many versions would put out those that the device said itself. A locked device's own store gives
   nothing up either: its broker answers no question about versions, and the store asks again after it is unlocked.
+- **That a version of an object it decides did not stand long** (ADR-130). On that word the other devices drop the
+  version's content, so a thief could have them drop what is kept. While the deciding device is locked its answer is
+  passed over, the others keep every version, and they ask it again.
 - **That the log was read to its end.** No round with a `Locked` peer makes a device fresh, and none ends the list of
   suspended devices that a new device was told (ADR-125).
 - **Where it is.** Its address serves the session it came on and is not noted as where the device was last seen

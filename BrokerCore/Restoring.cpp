@@ -1286,6 +1286,13 @@ void Restoring::Answer(Source& _source, const Sync::FetchChanges& _asked, OnCarr
   goOn(fetching);
 }
 
+void Restoring::Answer(Source& _source, const Sync::AskStood& _asked, OnCarried&& _onCarried) noexcept
+{
+  // A backup holds no count of days: of how long a version stood on the lost device it knows nothing (ADR-130).
+  static_cast<void>(_source);
+  Say(_onCarried, Sync::StoodAnswered{.answers = std::vector(_asked.versions.size(), Sync::Stood::NotKnown)});
+}
+
 void Restoring::Answer(Source& _source, const Sync::FetchItems& _asked, OnCarried&& _onCarried) noexcept
 {
   struct Fetching

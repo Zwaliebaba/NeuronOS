@@ -79,6 +79,14 @@ inline const FixtureCore::FixtureState& Fixture()
   return STATE;
 }
 
+/// How the object stores of a simulation treat old versions. As it stands they do what those of an installation do.
+/// R8: a public aggregate, so plain fields.
+struct StoreRules
+{
+  ObjectStoreCore::HistoryRule history;
+  ObjectStoreCore::DayCountRule days;
+};
+
 class SimulatedPair
 {
 public:
@@ -86,14 +94,19 @@ public:
 
   explicit SimulatedPair(std::uint64_t _seed, const SimulatedPlatform::SimulationSettings& _settings = {},
                          const FixtureCore::FixtureState& _fixture = Fixture(), RuntimeServiceCore::RootKeys* _signer = nullptr,
-                         RuntimeServiceCore::FallbackKeys* _fallbackKeys = nullptr)
+                         RuntimeServiceCore::FallbackKeys* _fallbackKeys = nullptr, const StoreRules& _stores = {})
     : m_fixture(_fixture),
       m_choices(_seed),
       m_simulation(m_choices, _settings)
   {
     m_simulation.AddProgram("Launcher",
                             [](Platform::Port& _port) { return std::make_unique<LauncherCore::Launcher>(_port, _port.StartupBytes()); });
-    AddService<ObjectStoreCore::ObjectStore>("ObjectStore");
+    m_simulation.AddProgram("ObjectStore",
+                            [_stores](Platform::Port& _port)
+                            {
+                              return std::make_unique<ObjectStoreCore::ObjectStore>(
+                                _port, ObjectStoreCore::HELD_BYTES_MAX, ObjectStoreCore::RewriteRule{}, _stores.history, _stores.days);
+                            });
     AddService<GateCore::Gate>("Gate");
     AddService<BrokerCore::Broker>("Broker");
     AddService<PlacementCore::PlacementService>("Placement");

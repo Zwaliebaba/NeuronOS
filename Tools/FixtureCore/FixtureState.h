@@ -55,6 +55,9 @@ struct FixtureInput
   bool isEdgeCache = false;
   /// The central machine starts the caller too, so that each machine writes and the other receives the write.
   bool isBothWays = false;
+  /// Each version of the central object is its whole value, as of an app's own object, so that old ones may go
+  /// (ADR-130). For a test alone: the demonstrator's ledger keeps everything.
+  bool isCentralWhole = false;
   /// The central machine is the only one: the edge is a machine that joins it later by a code, with keys it draws itself
   /// (Design/Demonstrator.md, "On two machines"). The center's own keys, and the key of the app's epoch, come from this
   /// number instead of from `seed`, so that a tool that draws it gives each installation keys of its own. The root keys

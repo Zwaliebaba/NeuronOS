@@ -150,6 +150,9 @@ private:
     std::optional<Ipc::OutgoingCallId> call;
     /// The question for single items that is out, which goes beside those of a round.
     std::optional<Ipc::OutgoingCallId> fetchCall;
+    /// The question to it as the decider of an object that is out (ADR-130), and its call.
+    std::optional<DeciderQuestion> deciderQuestion;
+    std::optional<Ipc::OutgoingCallId> deciderCall;
     Encoding::DeviceRole role = Encoding::DeviceRole::Node;
     bool isSuspended = false; // by a key event that is here, lifted since or not
     bool isRemoved = false;   // by a key event that is here, while its last round ends
@@ -192,6 +195,10 @@ private:
   /// Has the aging look, and puts its next question to the broker (Encoding::JudgeVersions).
   void AskOfVersions(std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept;
   void AskForItems(std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept;
+  /// Asks the devices that decide objects here whether old versions of them stood long there, one question at a time
+  /// for a device.
+  void AskDeciders(std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept;
+  void TakeDeciderAnswer(const Crypto::Hash256& _device, Peer& _peer, std::span<const std::uint8_t> _record) noexcept;
   void TakeItemsAnswer(const Crypto::Hash256& _device, std::span<const std::uint8_t> _record) noexcept;
   [[nodiscard]] std::vector<Crypto::Hash256> PeerNames() const noexcept;
   void OnNoAnswer(Peer& _peer, std::uint64_t _nowNanoseconds) noexcept;

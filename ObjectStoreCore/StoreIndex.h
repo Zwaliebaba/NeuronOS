@@ -194,6 +194,12 @@ struct HeldVersionNotes
   std::optional<std::uint64_t> countBeganDay; // the day on which it began to grow old, while nothing stopped that
   bool hasStoodLong = false;                  // by this store's own count
   std::set<Crypto::Hash256> stoodLongBy;      // the devices on whose word it is kept
+  /// The device that decides its object, where that one said that the version did not stand long there. It stands
+  /// until the identity turns.
+  std::optional<Crypto::Hash256> notLongBy;
+  /// The day this device wrote it, noted when the store took the write from its own broker. Only such a day is the
+  /// day it happened: a day a look noted, or one for a write that came by sync, is later.
+  std::optional<std::uint64_t> writtenDay;
   VersionContent content = VersionContent::Here;
 
   bool operator==(const HeldVersionNotes&) const = default;
