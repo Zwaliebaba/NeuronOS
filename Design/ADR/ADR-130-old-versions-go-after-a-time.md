@@ -1,13 +1,14 @@
 # ADR-130 — Old versions go after a time
 
-**Status:** in the code and switched off, not yet reviewed by the owner. Taken while carrying out package P49 of the
+**Status:** in the code and **switched on by the owner on 2026-12-28**. Taken while carrying out package P49 of the
 build plan, 2026-12-26. The owner decided the two numbers it starts from: old versions are kept for 90 days (D7), and
-a version that was itself current for 90 days or longer stays (D12). **Nothing is dropped yet**: the rule that lets a
-store give a version up, `HistoryRule::isDroppingOn`, is off, and no build turns it on. The owner answered two
-questions on 2026-12-27, both under *What this leaves open*: a household of two devices may drop, and a device asks
-the deciding device before it drops. Both are built, and tested beside the real broker on simulated machines, and so
-is a device that comes back from a backup. The rule stays off until all of that was reviewed. The design was reviewed
-for security before anything was built, and the code that drops before it merged.
+a version that was itself current for 90 days or longer stays (D12). The owner answered two questions on 2026-12-27,
+both under *What this leaves open*: a household of two devices may drop, and a device asks the deciding device before it
+drops. The design was reviewed for security before anything was built, and the code before the rule that lets a store give
+a version up, `HistoryRule::isDroppingOn`, was turned on. It holds for every home device's store of every installation, and
+no file and no command line turns it off. **A store counts from the day it first runs with the rule on**, so on a store
+from before nothing goes for 90 days of its count. It was tested beside the real broker on simulated machines, with short
+days. It has not run for a real day, nor on real machines.
 
 ## Context
 

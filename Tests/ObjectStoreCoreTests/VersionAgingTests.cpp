@@ -674,7 +674,7 @@ public:
     Assert::IsTrue(bench.Noted(versions[2])->content == ObjectStoreCore::VersionContent::WithoutContent);
     Assert::IsTrue(bench.storage.Index().LacksContent(versions[2].name));
     // So it is where dropping was on once and is off now: what went is still asked for when it is the value again.
-    VersionAging off(bench.storage, bench.keeping, HistoryRule{});
+    VersionAging off(bench.storage, bench.keeping, HistoryRule{.isDroppingOn = false});
     off.NoteValue(bench.object.name, versions[1].name);
     Assert::IsTrue(bench.Noted(versions[1])->content == ObjectStoreCore::VersionContent::WithoutContent,
                    L"with dropping off a version that was given up is never asked for again");
@@ -739,7 +739,7 @@ public:
   TEST_METHOD(NothingIsAskedWhileDroppingIsOffAndNothingNotedForAnObjectThatKeepsEverything)
   {
     // With dropping off a home device still notes the days of its heads: the devices beside it go by what it says.
-    Bench off(HistoryRule{});
+    Bench off({.isDroppingOn = false});
     const std::vector<MadeChange> versions = off.ValueOf(3);
     off.GoToDay(7);
     const HeldVersionNotes* noted = off.storage.Index().FindVersionNotes(versions[2].name);
@@ -757,6 +757,38 @@ public:
     bench.Put(bench.writer.Write(kept.name, {kept.name}, {ChunkName(chunk)}));
     bench.GoToDay(7);
     Assert::IsTrue(bench.storage.Index().VersionNotes().empty());
+  }
+
+  TEST_METHOD(AStoreThatWasSwitchedOnCountsThePeriodFromThen)
+  {
+    // The rule as every installation has it, over a store that kept everything for longer than the period before.
+    constexpr HistoryRule AS_IT_IS;
+    Assert::IsTrue(AS_IT_IS.isDroppingOn && AS_IT_IS.periodDays == 90);
+    Bench bench({.isDroppingOn = false});
+    const std::vector<MadeChange> versions = bench.ValueOf(3);
+    bench.GoToDay(100);
+    VersionAging on(bench.storage, bench.keeping, AS_IT_IS);
+    const auto look = [&bench, &on, &versions]
+    {
+      for (int count = 0; count != 2; ++count)
+      {
+        bench.now += 2 * ObjectStoreCore::AGING_LOOK_NANOSECONDS;
+        on.Advance(bench.now);
+      }
+      const auto question = on.NextQuestion();
+      Assert::IsTrue(question.has_value() && question->version == versions[1].name, L"the broker was not asked");
+      const Encoding::VersionsJudged yes{.verdict = VersionsVerdict::Admitted, .view = 1, .value = {}, .identityTurn = Turn()};
+      on.TakeAnswer(&yes, bench.now);
+    };
+    look();
+    Assert::IsTrue(bench.CountBegan(versions[1]) == 100, L"the count began on a day before the switch");
+    bench.ReadBack();
+    bench.GoToDay(189);
+    look();
+    Assert::IsTrue(bench.IsWhole(versions[1]) && !bench.IsGivenUp(versions[1]), L"a version went before the period had run");
+    bench.GoToDay(190);
+    look();
+    Assert::IsTrue(bench.IsGivenUp(versions[1]) && bench.IsWhole(versions[2]));
   }
 
   // ── While the store is written anew ──

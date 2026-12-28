@@ -935,7 +935,7 @@ public:
   TEST_METHOD(WhileNothingIsDroppedAnOldVersionThatABackupLacksIsMissing)
   {
     // No device lets old versions go, so whoever runs the node withholds them or lost them.
-    AwayFromAValue away(86);
+    AwayFromAValue away(86, {.isDroppingOn = false});
     SyncWorld& world = away.world;
     world.NodeAt(1).rewriteAnswer = AnswerNotInBackup(away.old);
     world.Cut(0, 1, false);
