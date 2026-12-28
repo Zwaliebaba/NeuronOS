@@ -376,6 +376,7 @@ void Backup::Begin() noexcept
                     .nextWanted = 0,
                     .objects = {},
                     .chains = {},
+                    .stretches = {},
                     .credentialLists = {},
                     .frontier = {}});
   ReadStoredKeyEvents(m_parts.port, m_parts.store, BACKUP_EVENTS_MAX, BACKUP_EVENT_BYTES_MAX,
@@ -707,6 +708,10 @@ void Backup::ReadPart() noexcept
                {
                  run.credentialLists.push_back(name.name);
                }
+               if (read && std::holds_alternative<Encoding::BackedChain>(*read))
+               {
+                 run.stretches.insert(name.name);
+               }
                if (!seen.contains(name))
                {
                  run.wanted.push_back({.name = name, .bytes = std::move(record)});
@@ -723,6 +728,19 @@ void Backup::ReadPart() noexcept
              std::ranges::sort(run.wanted, {}, &Wanted::name);
              const auto [first, last] = std::ranges::unique(run.wanted, {}, &Wanted::name);
              run.wanted.erase(first, last);
+             // What a stretch says of its items may change while the store is read, as when an old version goes (ADR-130).
+             // The end of the chain then names a stretch that was in no part, and no manifest may name that.
+             for (const Encoding::BackedChainEnd& end : part->chains)
+             {
+               for (const Crypto::Hash256& stretch : end.stretches)
+               {
+                 if (run.stretches.erase(stretch) == 0)
+                 {
+                   Fail(BackupTrouble::Changing);
+                   return;
+                 }
+               }
+             }
              run.objects.insert(run.objects.end(), part->objects.begin(), part->objects.end());
              run.chains.insert(run.chains.end(), part->chains.begin(), part->chains.end());
              if (part->isLast)
@@ -731,7 +749,7 @@ void Backup::ReadPart() noexcept
              }
              run.cursor = part->next;
              if (run.objects.size() > Encoding::BACKUP_OBJECTS_MAX || run.chains.size() > Encoding::BACKUP_CHAINS_MAX ||
-                 run.credentialLists.size() > Encoding::BACKUP_CREDENTIAL_LISTS_MAX)
+                 run.credentialLists.size() > Encoding::BACKUP_CREDENTIAL_LISTS_MAX || run.stretches.size() > BACKUP_STRETCHES_WAITING_MAX)
              {
                Fail(BackupTrouble::TooLarge);
                return;

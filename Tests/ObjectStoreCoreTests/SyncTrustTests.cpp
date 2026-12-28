@@ -6,6 +6,7 @@
 // what it had, stays up, and takes the same things from a device that keeps the rules.
 #include "pch.h"
 #include "Encoding/BackupReading.h"
+#include "Encoding/BackupRecords.h"
 #include "ObjectStoreCore/BackupReading.h"
 #include "ObjectStoreCore/ChainShape.h"
 #include "Sync/SyncMessage.h"
@@ -838,6 +839,45 @@ namespace
   };
 }
 
+/// The changes of which a backup of this store says that it holds them without content. It names every change that is
+/// here as held in one way or the other.
+[[nodiscard]] std::set<Hash256> SaidWithoutContent(const ObjectStoreCore::StoreIndex& _index)
+{
+  std::set<Hash256> said;
+  ObjectStoreCore::ItemReading reading;
+  Encoding::BackupCursor from;
+  for (bool isLast = false; !isLast;)
+  {
+    const auto part = std::get<Encoding::BackupPart>(ObjectStoreCore::AnswerForBackup(_index, Encoding::AskBackupPart{from}, reading));
+    for (const Bytes& bytes : part.records)
+    {
+      const auto record = Encoding::ReadBackupRecord(bytes);
+      const auto* chain = record ? std::get_if<Encoding::BackedChain>(&*record) : nullptr;
+      for (const Encoding::BackedLink& link : chain != nullptr ? chain->items : std::vector<Encoding::BackedLink>{})
+      {
+        if (link.kind == Encoding::LinkKind::Change)
+        {
+          Assert::IsTrue((link.held != Encoding::BackedAs::NotHeld) == (_index.FindChange(link.name) != nullptr));
+        }
+        if (link.held == Encoding::BackedAs::HeldWithoutContent)
+        {
+          said.insert(link.name);
+        }
+      }
+    }
+    from = part.next;
+    isLast = part.isLast;
+  }
+  return said;
+}
+
+/// Takes a version's chunks out of a store that notes nothing of it, as a disk that lost them.
+void LoseContent(ObjectStoreCore::StoreIndex& _index, const Hash256& _version)
+{
+  const Hash256 name = _index.FindChange(_version)->manifest.value_or(Hash256{});
+  _index.TakeCommit({.parts = {ObjectStoreCore::DroppedChunks{.names = _index.FindManifest(name)->chunks}}});
+}
+
 /// Two home devices and an app's value that the first decides. The second holds its first version, and is then away
 /// while the first writes five more.
 struct AwayFromAValue
@@ -967,6 +1007,16 @@ public:
     const auto held = std::get<Encoding::BackupHeld>(ObjectStoreCore::AnswerForBackup(*index, every, reading));
     Assert::AreEqual(0U, held.missingCount);
     Assert::IsTrue(held.withoutContent == std::vector<Hash256>(away.old.begin(), away.old.end()));
+    // Its own backup says the same of them, and of no other. The value's content is gone in one copy and an old version's
+    // in the other: then they are held, and a restore finds what is missing.
+    Assert::IsTrue(SaidWithoutContent(*index) == away.old);
+    const auto valueLost = world.Index(1);
+    LoseContent(*valueLost, away.writes.back());
+    Assert::IsTrue(SaidWithoutContent(*valueLost).empty(), L"an old version goes for nothing where the value is not whole");
+    const auto firstLost = world.Index(1);
+    LoseContent(*firstLost, away.writes.front());
+    Assert::IsFalse(AwayFromAValue::IsWhole(*firstLost, away.writes.front()));
+    Assert::IsTrue(SaidWithoutContent(*firstLost) == away.old, L"a chunk that was lost is called content that was let go");
     Assert::IsFalse(world.NodeAt(1).storeExitStatus.has_value());
   }
 

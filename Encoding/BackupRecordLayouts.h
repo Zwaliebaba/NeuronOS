@@ -18,6 +18,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace Neuron::Encoding
@@ -45,17 +47,27 @@ template <class Archive> void Describe(Archive& _archive, typename Archive::temp
                 });
 }
 
+template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackedLink>& _link) noexcept
+{
+  _archive.Hash(_link.name);
+  _archive.Enumerated(_link.kind);
+  // Not as the other enumerations, which begin at 1: this one was a flag.
+  std::uint8_t number = std::to_underlying(_link.held);
+  _archive.U8(number);
+  _archive.Require(number <= std::to_underlying(BackedAs::HeldWithoutContent), EncodingFault::UnknownNumber);
+  const auto held = static_cast<BackedAs>(number);
+  _archive.Require(held != BackedAs::HeldWithoutContent || _link.kind == LinkKind::Change, EncodingFault::Contradiction);
+  if constexpr (!std::is_const_v<std::remove_reference_t<decltype(_link)>>)
+  {
+    _link.held = held;
+  }
+}
+
 template <class Archive> void Describe(Archive& _archive, typename Archive::template Field<BackedChain>& _chain) noexcept
 {
   DescribeName(_archive, _chain.device);
   Describe(_archive, _chain.start); // zeros where the stretch begins the chain
-  _archive.List(_chain.items, 1, BACKUP_CHAIN_ITEMS,
-                [&_archive](auto& _link)
-                {
-                  _archive.Hash(_link.name);
-                  _archive.Enumerated(_link.kind);
-                  _archive.Flag(_link.isHeld);
-                });
+  _archive.List(_chain.items, 1, BACKUP_CHAIN_ITEMS, [&_archive](auto& _link) { Describe(_archive, _link); });
   DescribeRecordBytes(_archive, _chain.signatures, SIGNATURE_RECORD_BYTES_MAX);
 }
 

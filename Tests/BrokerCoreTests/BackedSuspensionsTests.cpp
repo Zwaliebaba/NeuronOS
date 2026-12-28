@@ -453,7 +453,7 @@ public:
       Encoding::BackedChain stretch{.device = _device, .start = {}, .items = {}, .signatures = _signatures};
       for (const Encoding::LinkedItem& item : _items)
       {
-        stretch.items.push_back({.name = item.name, .kind = item.kind, .isHeld = false});
+        stretch.items.push_back({.name = item.name, .kind = item.kind, .held = Encoding::BackedAs::NotHeld});
       }
       return *Encoding::WriteBackupRecord(stretch);
     };
@@ -702,7 +702,9 @@ private:
     Encoding::BackedChain stretch{.device = laptop.name, .start = {}, .items = {}, .signatures = suspension.signatures};
     for (const Encoding::LinkedItem& item : items)
     {
-      stretch.items.push_back({.name = item.name, .kind = item.kind, .isHeld = item.name == suspensionName});
+      stretch.items.push_back({.name = item.name,
+                               .kind = item.kind,
+                               .held = item.name == suspensionName ? Encoding::BackedAs::Held : Encoding::BackedAs::NotHeld});
     }
     const auto keep = [&scene](NodeAt& _node, NodeItemKind _kind, const Bytes& _bytes)
     {

@@ -68,8 +68,8 @@ inline constexpr std::size_t AGING_WORDS_WAITING_MAX = 256;
 /// that it did not let go. Those it was not asked about yet are asked about at once.
 inline constexpr std::uint64_t AGING_DECIDER_AGAIN_DAYS = 7;
 /// The latest day that a store's first kept count may show for what was written before it to be noted as written on
-/// that day. A store keeps its count within its first day, or with the end of it.
-inline constexpr std::uint64_t AGING_FIRST_KEPT_DAY_MAX = 1;
+/// that day: the first one. With any later day a write could be noted later than it was made.
+inline constexpr std::uint64_t AGING_FIRST_KEPT_DAY_MAX = 0;
 
 /// A question for the device that decides an object.
 struct DeciderQuestion

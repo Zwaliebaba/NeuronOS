@@ -29,10 +29,10 @@ name, as one store asks another. A backup record (`Encoding/BackupRecords.h`, ha
   ([ADR-086](ADR-086-where-what-you-decide-about-a-task-lives.md)), with its signatures;
 - a list that says, in the order the store holds them, which record each of those is in;
 - a stretch of a device's signing chain, of at most 1,024 items, **ending at a link the device signed**, with that
-  signature and, for each link, with the kind that is in it and whether the device held the item
-  ([ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md); at first: a change, a key event, or neither). It is what one store hands
-  another in a sync, kept as a record. The same line and the same signatures give the same records at every backup,
-  so only the last stretch is new;
+  signature and, for each link, with the kind that is in it and how the device held the item: not, whole or without content
+  ([ADR-129](ADR-129-a-link-says-what-kind-of-item-it-is.md), [ADR-130](ADR-130-old-versions-go-after-a-time.md)). It is what one store hands
+  another in a sync, kept as a record. The same line, the same signatures and the same items held give the same records at
+  every backup, so only the last stretch is new, and one of which an old version went;
 - a list of at most 64 key events, each with the signatures the device held it with; all of them together have at
   most 8 MiB. **Every key event the device holds goes this way** as far as there is room, in the order of their names,
   so that the same events make the same records. The suspensions always go: their signer cannot choose their size, and all a log has
@@ -159,7 +159,8 @@ device wrote between the store's listing and the manifest (`BackupTrouble::Chang
   were passed over are tried again, from the newest.
 - *Whole.* The store is asked whether it holds every change with what it leads to, every key event and every
   credential that the manifests name (`AskBackupHeld`). A chain's links alone do not say so: a store holds links
-  whose items it lacks.
+  whose items it lacks. A version that the store holds without content counts only where the backup says so of it too
+  ([ADR-130](ADR-130-old-versions-go-after-a-time.md)).
   A suspension that a removal ended is not asked for, though an older backup names it: a removal in force ends every
   suspension its device signed but those it keeps, and no store holds them after that. One that this device's log has no
   room or no certificate for stays missing.

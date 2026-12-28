@@ -69,7 +69,7 @@ struct Listed
           linked.push_back({.kind = link.kind, .name = link.name});
           // What it says is behind a link is what the index has there.
           const bool isChange = _index.FindChange(link.name) != nullptr;
-          Assert::IsTrue((link.kind == Encoding::LinkKind::Change && link.isHeld) == isChange);
+          Assert::IsTrue((link.kind == Encoding::LinkKind::Change && link.held != Encoding::BackedAs::NotHeld) == isChange);
         }
         // It ends at a link that the signatures in it are over, which holds only if each kind is the one in its link.
         const auto links = Encoding::FollowChain(chain->device, chain->start, linked);

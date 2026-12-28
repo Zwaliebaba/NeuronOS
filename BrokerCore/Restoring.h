@@ -153,6 +153,8 @@ private:
     std::map<Crypto::Hash256, Crypto::Hash256> credentialRecords;
     std::vector<CredentialList> lists;
     std::vector<ChainTable> chains;
+    /// The versions this backup says its device held without content (ADR-130), as far as there is room for them.
+    std::set<Crypto::Hash256> saidWithoutContent;
     std::vector<Crypto::Hash256> eventNames;                 // the log's, and the key events this backup carries
     std::map<Crypto::Hash256, BackedSuspension> suspensions; // those it carries that the node's log lacks, by their names
     /// Every key event this backup carries, by its name, with the signatures its device held it with: what the manifest
@@ -219,8 +221,10 @@ private:
 
   void Judge() noexcept;
   void JudgeSource(const Crypto::Hash256& _device) noexcept;
+  /// Asks the store whether it holds all of this. A version it names as one without content counts as held only if it is
+  /// in `_saidWithoutContent`: the backup that is judged says so of it, under its device's signature.
   void AskHeld(const Crypto::Hash256& _device, std::uint64_t _loadNumber, Encoding::AskBackupHeld&& _asked,
-               std::function<void(Source&)>&& _onHeld) noexcept;
+               std::set<Crypto::Hash256>&& _saidWithoutContent, std::function<void(Source&)>&& _onHeld) noexcept;
   void CountWithoutContent(std::span<const Crypto::Hash256> _versions) noexcept;
   void Conclude(Encoding::BackupVerdict _verdict) noexcept;
   [[nodiscard]] Encoding::BackupVerdict AgainstCheckpoint() const noexcept;
@@ -248,12 +252,13 @@ private:
   std::set<Crypto::Hash256> m_answeredFor; // devices a backup answered for; kept over the verdict
   bool m_isCheckpointLacking = false;      // the checkpoint node listed a head and could not give it
   std::size_t m_stretchCount = 0;
-  std::size_t m_carriedBytes = 0; // of the key events that are kept of all backups
-  bool m_hadMissing = false;      // a node did not hold, or held changed, something a head or a manifest names
+  std::size_t m_saidWithoutContentCount = 0; // over all backups
+  std::size_t m_carriedBytes = 0;            // of the key events that are kept of all backups
+  bool m_hadMissing = false;                 // a node did not hold, or held changed, something a head or a manifest names
   /// The store asked the backup for an item it did not give. That alone says nothing, since a store also asks for what
   /// it can do without; it counts once nothing comes back any more and a manifest is still not whole here.
   bool m_hadUnanswered = false;
-  /// The old versions that the store holds without content though a backup names them, up to RESTORED_WITHOUT_CONTENT_MAX.
+  /// The old versions that the store holds without content, as a backup says of them, up to RESTORED_WITHOUT_CONTENT_MAX.
   std::set<Crypto::Hash256> m_withoutContent;
   std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 };
