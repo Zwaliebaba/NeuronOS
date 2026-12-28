@@ -495,10 +495,12 @@ On the branch of P61, not on main, built with g++ on Linux alone and not yet rev
   content of a version is a statement and is dropped like the others. But when it is asked for a version's content
   and answers that the version was given up ([ADR-130](ADR-130-old-versions-go-after-a-time.md)), the answer is
   taken: the store that asked notes the version as one without content, beside the later version that came whole and
-  signed. Whoever has a locked device can say that of versions it still holds. It costs no content: the same is
-  still asked of every other device, and what one of them kept comes. A backup made in between says of such
-  versions that this device held them without content, as on any device's word, and a restore from it takes them so;
-  the next backup after the content came says *held* again. It is left so on purpose, because refusing the answer would stop sync with
+  signed. Whoever has a locked device can say that of versions it still holds. Where another device kept the
+  content it costs none: the same is still asked of every other device, and what one of them kept comes. **If only the
+  locked device still held it, it stays away**, as it would if whoever has the device just withheld it. A backup made
+  in between says of such versions that this device held them without content, as on any device's word. The next backup
+  after the content came says *held* again; where it does not come the word stays in the backups, and a restore counts
+  the version among those without content and not as missing. The object's current value is whole in any case. It is left so on purpose, because refusing the answer would stop sync with
   an honest locked device at every version that it did give up. *Not in the backup* (ADR-130), which only a backup
   should answer, does the same and no more from a locked device, and only where old versions are dropped at all.
 - **What a locked device answered is not remembered either** (the review's findings 22 to 24). The broker tells the
