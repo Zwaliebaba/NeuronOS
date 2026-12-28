@@ -56,6 +56,7 @@
 #include <expected>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -324,6 +325,7 @@ constexpr std::array EVERY_SAMPLE{
   Sample{SAMPLE_BACKED_CREDENTIAL, BACKUP_RECORD},
   Sample{SAMPLE_BACKED_CREDENTIAL_LIST, BACKUP_RECORD},
   Sample{SAMPLE_BACKED_CHAIN, BACKUP_RECORD},
+  Sample{SAMPLE_BACKED_CHAIN_WITHOUT_CONTENT, BACKUP_RECORD},
   Sample{SAMPLE_BACKUP_MANIFEST, BACKUP_RECORD},
   Sample{SAMPLE_BACKED_SUSPENSIONS, BACKUP_RECORD},
   Sample{SAMPLE_BACKUP_HEAD_OF_A_DEVICE, BACKUP_HEAD},
@@ -496,6 +498,35 @@ public:
         RequireFault(EncodingFault::UnsupportedVersion, sample.roundTrip(Bytes{version, 0}));
       }
     }
+  }
+
+  TEST_METHOD(HowABackupHeldAnItemIsReadAsTheFlagThatWasThere)
+  {
+    // The first sample is from when there was a flag: its 1 is held and its 0 is not held.
+    using enum Encoding::BackedAs;
+    const auto held = [](const Bytes& _bytes)
+    {
+      const auto record = Encoding::ReadBackupRecord(_bytes);
+      Assert::IsTrue(record.has_value());
+      std::vector<Encoding::BackedAs> read;
+      for (const Encoding::BackedLink& link : std::get<Encoding::BackedChain>(*record).items)
+      {
+        read.push_back(link.held);
+      }
+      return read;
+    };
+    Assert::IsTrue(held(BytesOf(SAMPLE_BACKED_CHAIN)) == std::vector{Held, Held, NotHeld});
+    const Bytes without = BytesOf(SAMPLE_BACKED_CHAIN_WITHOUT_CONTENT);
+    Assert::IsTrue(held(without) == std::vector{HeldWithoutContent});
+    // The one item stands behind the version, the kind, the device, a link and a count: its name, its kind and the word.
+    constexpr std::size_t KIND_AT = 2 + 1 + 32 + 8 + 32 + 4 + 32;
+    Bytes changed = without;
+    changed[KIND_AT + 1] = 3;
+    RequireFault(EncodingFault::UnknownNumber, BACKUP_RECORD(changed));
+    // Only a change has content that can go.
+    changed = without;
+    changed[KIND_AT] = std::to_underlying(Encoding::LinkKind::KeyEvent);
+    RequireFault(EncodingFault::Contradiction, BACKUP_RECORD(changed));
   }
 
   TEST_METHOD(WhatIsAcceptedHasOneSpelling)

@@ -45,6 +45,9 @@ inline constexpr std::uint64_t BACKUP_FIRST_NANOSECONDS = std::uint64_t{60} * NA
 inline constexpr std::uint64_t BACKUP_REQUEST_NANOSECONDS = std::uint64_t{60} * NANOSECONDS_PER_SECOND;
 /// How many names of things a node was seen to have are remembered, so that a later backup does not ask after them.
 inline constexpr std::size_t BACKUP_SEEN_NAMES_MAX = 200'000;
+/// How many stretches a store may hand over before the end of their chain names them: those of one chain, and some more
+/// for chains that are too long for a manifest and so get no end.
+inline constexpr std::size_t BACKUP_STRETCHES_WAITING_MAX = 4 * Encoding::BACKUP_STRETCHES_MAX;
 
 class Backup
 {
@@ -91,6 +94,7 @@ private:
     std::size_t nextWanted = 0;
     std::vector<Encoding::BackedObject> objects;
     std::vector<Encoding::BackedChainEnd> chains;
+    std::set<Crypto::Hash256> stretches;          // the names of the stretches that were handed over and are in no chain's end yet
     std::vector<Crypto::Hash256> credentialLists; // the names of the lists, as the store handed them over
     std::vector<Crypto::Hash256> frontier;
   };

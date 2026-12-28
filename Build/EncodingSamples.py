@@ -767,6 +767,9 @@ def backup_records(certificate):
     ("BackedCredential", u8(1) + credential),
     ("BackedCredentialList", credential_list),
     ("BackedChain", u8(3) + device + link(6, 0x44) + stretch + sized(signature_record(name(0x49)))),
+    # The third way to be held (ADR-130). The sample before this one is as it was when there was a flag in that place.
+    ("BackedChainWithoutContent", u8(3) + device + link(6, 0x44) + listed([name(0xB1) + u8(LINK_KIND_CHANGE) + u8(2)])
+      + sized(signature_record(name(0x49)))),
     ("BackupManifest", u8(4) + manifest),
     # The bytes of a key event and of its signatures are not looked into here.
     ("BackedSuspensions", u8(5) + listed([sized(b"\x54\x55") + sized(b"\x56"), sized(b"\x57") + sized(b"\x58")])),

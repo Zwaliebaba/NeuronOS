@@ -473,6 +473,22 @@ public:
     Assert::IsTrue(noted == gone);
   }
 
+  TEST_METHOD(OldVersionsThatTheCenterDidNotLetGoAreMissedAlsoWhereOldVersionsGo)
+  {
+    // The nodes lack the same chunks, and the center noted nothing of them: they were lost. So its backup says that it
+    // held these versions, and no node's word makes them old ones that went.
+    Household household(FixtureWithAWholeLedger(), {.history = {.isDroppingOn = true}, .days = {}});
+    static_cast<void>(BackUpWithoutOldVersions(household, false));
+    household.homes.Lose(At::Center);
+    household.homes.Lose(At::Edge);
+    const Encoding::RecoveryState state = household.ComeBack();
+    if (state.verdict != Encoding::BackupVerdict::Incomplete || !state.isReadOnly || state.withoutContentCount != 0)
+    {
+      household.homes.Fail(std::format("the backup came back with verdict {} and {} old versions without content",
+                                       static_cast<unsigned>(state.verdict), state.withoutContentCount));
+    }
+  }
+
   TEST_METHOD(WhileNothingIsDroppedABackupWithoutOldVersionsIsIncomplete)
   {
     // The same backup, where no device lets old versions go: then somebody took them out of it, and the person is told
@@ -596,13 +612,14 @@ private:
     std::set<Hash256> gone;                                         // all but the last: the backup has no content of them
   };
 
-  /// Backs up a center whose ledger has at least three versions, and whose store says that all but the last went.
-  [[nodiscard]] static LedgerVersions BackUpWithoutOldVersions(Household& _household)
+  /// Backs up a center whose ledger has at least three versions, and whose store has no content of any but the last. It
+  /// says that it let them go, or says nothing.
+  [[nodiscard]] static LedgerVersions BackUpWithoutOldVersions(Household& _household, bool _isNoted = true)
   {
     const Hash256 ledger = FixtureWithAWholeLedger().names.centralObject;
     LedgerVersions had;
     _household.BackUp(
-      [&had, &ledger](Homes& _homes)
+      [&had, &ledger, _isNoted](Homes& _homes)
       {
         for (const std::string_view posted : {"ledger: posted 1, total 2", "ledger: posted 1, total 3"})
         {
@@ -633,6 +650,16 @@ private:
         }
         given.chunks.assign(chunks.begin(), chunks.end());
         _homes.AppendAt(At::Center, *Encoding::WriteStoreRecord(Encoding::StoreCommit{.entries = {given}}));
+        if (!_isNoted)
+        {
+          // What is noted last stands: a version like any other, and its chunks are not there.
+          given.chunks.clear();
+          for (Encoding::VersionNote& note : given.notes)
+          {
+            note.kind = Encoding::VersionNoteKind::ContentIsHere;
+          }
+          _homes.AppendAt(At::Center, *Encoding::WriteStoreRecord(Encoding::StoreCommit{.entries = {given}}));
+        }
       });
     return had;
   }

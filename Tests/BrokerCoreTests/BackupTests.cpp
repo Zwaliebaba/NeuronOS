@@ -13,7 +13,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -440,23 +442,28 @@ public:
   TEST_METHOD(WhatTheBackupLacksIsSaidToTheStoreAndCountedForThePerson)
   {
     Scene scene(true);
+    // The center backs up two versions that it has no content of, and one that it has.
+    const std::vector<Hash256> versions = ChangesOfTheCenter(scene);
+    scene.backedAs = {{versions[0], Encoding::BackedAs::HeldWithoutContent},
+                      {versions[1], Encoding::BackedAs::HeldWithoutContent},
+                      {versions[2], Encoding::BackedAs::Held}};
     scene.Start();
     scene.NameBoth();
     Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
     scene.ComeBack();
-    // The store holds everything a manifest names, two old versions of it without their content. It says so each time
-    // it is asked, and they are two all the same.
+    // The store holds everything a manifest names, the two without their content. It says so each time it is asked, and
+    // they are two all the same.
     StoreStandIn& store = scene.machine.At(NEWCOMER).store;
-    store.readForBackup = [](const Encoding::BackupQuestion&) -> Encoding::BackupAnswer
-    { return Encoding::BackupHeld{.missingCount = 0, .withoutContent = {Hash256{5}, Hash256{6}}}; };
+    store.readForBackup = HoldsAllBut(0, {versions[0], versions[1]});
 
-    // It asks for a chunk of each of two changes, one of them twice, and for a manifest and a component. The backup has
-    // none of these. Only of the chunks it says so: without a manifest or a component nothing can be taken.
-    const auto wanted = [](std::uint8_t _change, Sync::NeededKind _kind, std::uint8_t _name)
-    { return Sync::WantedPiece{.change = Hash256{_change}, .kind = _kind, .name = Hash256{_name}, .offsetBytes = 0}; };
-    const Sync::FetchItems asked{{wanted(0x52, Sync::NeededKind::Chunk, 0x61), wanted(0x51, Sync::NeededKind::Chunk, 0x62),
-                                  wanted(0x52, Sync::NeededKind::Chunk, 0x63), wanted(0x53, Sync::NeededKind::Manifest, 0x64),
-                                  wanted(0x54, Sync::NeededKind::Component, 0x65)}};
+    // It asks for a chunk of each of the three, one of them twice, and for a manifest and a component. The backup has
+    // none of these. Only of the chunks of the two it says that its device had none either.
+    const auto wanted = [](const Hash256& _change, Sync::NeededKind _kind, std::uint8_t _name)
+    { return Sync::WantedPiece{.change = _change, .kind = _kind, .name = Hash256{_name}, .offsetBytes = 0}; };
+    const Sync::FetchItems asked{{wanted(versions[1], Sync::NeededKind::Chunk, 0x61), wanted(versions[0], Sync::NeededKind::Chunk, 0x62),
+                                  wanted(versions[1], Sync::NeededKind::Chunk, 0x63), wanted(versions[2], Sync::NeededKind::Chunk, 0x66),
+                                  wanted(versions[0], Sync::NeededKind::Manifest, 0x64),
+                                  wanted(versions[0], Sync::NeededKind::Component, 0x65)}};
     Encoding::StoreToBrokerAnswer answer{.outcome = Outcome::Busy, .detail = 0, .results = {}};
     for (int attempt = 0; attempt < 240 && answer.outcome == Outcome::Busy; ++attempt)
     {
@@ -467,7 +474,7 @@ public:
     Assert::IsTrue(answer.outcome == Outcome::Done, L"the backup did not answer");
     const auto fetched = std::get<Sync::ItemsFetched>(Held(Sync::ReadSyncAnswer(ResultOf<Encoding::SyncCarried>(answer).message)));
     Assert::IsTrue(fetched.pieces.empty() && fetched.givenUp.empty() && fetched.stoodLong.empty());
-    Assert::IsTrue(fetched.notInBackup == std::vector<Hash256>{Hash256{0x51}, Hash256{0x52}});
+    Assert::IsTrue(std::ranges::equal(fetched.notInBackup, std::set{versions[0], versions[1]}));
 
     // The store took all it can, so the backup is whole and the newest, and the person is told of the two.
     scene.TakeBack();
@@ -478,9 +485,81 @@ public:
     Assert::IsTrue(note && note->withoutContentCount == 2, L"the count is not kept with the verdict");
   }
 
+  TEST_METHOD(AVersionWithoutContentThatTheBackupSaysItsDeviceHeldKeepsItFromBeingWhole)
+  {
+    // The store took two versions without content, on the word of whichever backup. This one says so of the first alone.
+    // Nothing is asked of the backup here, as after a start of the broker: the verdict comes of the word itself.
+    Scene scene(true);
+    const std::vector<Hash256> versions = ChangesOfTheCenter(scene);
+    scene.backedAs = {{versions[0], Encoding::BackedAs::HeldWithoutContent}, {versions[1], Encoding::BackedAs::Held}};
+    scene.Start();
+    scene.NameBoth();
+    Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+    scene.ComeBack();
+    scene.machine.At(NEWCOMER).store.readForBackup = HoldsAllBut(0, {versions[0], versions[1]});
+    scene.TakeBack();
+    const Encoding::RecoveryState state = scene.Verdict();
+    Assert::IsTrue(state.verdict == Encoding::BackupVerdict::Incomplete && state.isReadOnly);
+    Assert::AreEqual(1U, state.withoutContentCount);
+  }
+
+  TEST_METHOD(AVersionThatWentAfterABackupMayComeWithoutContentByTheNextOne)
+  {
+    Assert::IsTrue(VerdictOfTwoBackups(Encoding::BackedAs::Held, Encoding::BackedAs::HeldWithoutContent, true, false) ==
+                     Encoding::BackupVerdict::Verified,
+                   L"the earlier backup's word stands");
+  }
+
+  TEST_METHOD(AVersionWhoseContentCameBackAfterABackupMayNotComeWithout)
+  {
+    using enum Encoding::BackedAs;
+    Assert::IsTrue(VerdictOfTwoBackups(HeldWithoutContent, Held, true, false) == Encoding::BackupVerdict::Incomplete,
+                   L"the earlier backup's word stands");
+    Assert::IsTrue(VerdictOfTwoBackups(HeldWithoutContent, Held, false, false) == Encoding::BackupVerdict::Verified);
+  }
+
+  TEST_METHOD(AnEarlierBackupThatSaysWithoutContentIsStaleWhereItIsGivenOutAsTheLast)
+  {
+    // It is whole by its own word, and the checkpoint knows of the later one.
+    Assert::IsTrue(VerdictOfTwoBackups(Encoding::BackedAs::HeldWithoutContent, Encoding::BackedAs::Held, true, true) ==
+                   Encoding::BackupVerdict::Stale);
+  }
+
+  TEST_METHOD(AStretchThatChangedWhileTheStoreWasReadIsInNoManifest)
+  {
+    // An old version goes after the stretch that names it was handed over and before the end of its chain is: the end
+    // then names a stretch that nobody was given.
+    Scene scene;
+    const std::vector<Hash256> versions = ChangesOfTheCenter(scene);
+    StoreStandIn& store = scene.machine.At(CENTER).store;
+    bool isGoing = true;
+    store.readForBackup = [&scene, &versions, &isGoing,
+                           read = store.readForBackup](const Encoding::BackupQuestion& _question) -> Encoding::BackupAnswer
+    {
+      scene.backedAs[versions[0]] = Encoding::BackedAs::Held;
+      Encoding::BackupAnswer answer = read(_question);
+      auto* part = std::get_if<Encoding::BackupPart>(&answer);
+      if (part != nullptr && !part->chains.empty() && isGoing)
+      {
+        scene.backedAs[versions[0]] = Encoding::BackedAs::HeldWithoutContent;
+        part->chains = std::get<Encoding::BackupPart>(read(_question)).chains;
+      }
+      return answer;
+    };
+    scene.Start();
+    scene.NameBoth();
+    Assert::IsTrue(scene.StateAfterTheRun().trouble == Encoding::BackupTrouble::Changing);
+    Assert::IsTrue(scene.Heads(scene.backup).empty(), L"a manifest names a stretch that no node was given");
+    isGoing = false;
+    scene.Wait(6 * Machine::MINUTE);
+    Assert::AreEqual(std::uint64_t{1}, scene.State().doneGeneration, L"the backup did not begin again");
+  }
+
   TEST_METHOD(ABrokerThatStartsAgainHalfwayCountsWhatTheBackupLackedAnew)
   {
     Scene scene(true);
+    const std::vector<Hash256> versions = ChangesOfTheCenter(scene);
+    scene.backedAs = {{versions[0], Encoding::BackedAs::HeldWithoutContent}, {versions[1], Encoding::BackedAs::HeldWithoutContent}};
     scene.Start();
     scene.NameBoth();
     Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
@@ -490,10 +569,10 @@ public:
     StoreStandIn& store = scene.machine.At(NEWCOMER).store;
     bool isLacking = true;
     std::size_t askedCount = 0;
-    store.readForBackup = [&isLacking, &askedCount](const Encoding::BackupQuestion&) -> Encoding::BackupAnswer
+    store.readForBackup = [&isLacking, &askedCount, &versions](const Encoding::BackupQuestion& _question) -> Encoding::BackupAnswer
     {
       ++askedCount;
-      return Encoding::BackupHeld{.missingCount = isLacking ? 1u : 0u, .withoutContent = {Hash256{5}, Hash256{6}}};
+      return HoldsAllBut(isLacking ? 1u : 0u, {versions[0], versions[1]})(_question);
     };
     scene.TakeBack();
     scene.Wait(10 * SECOND);
@@ -813,7 +892,7 @@ public:
     Encoding::BackedChain stretch{.device = laptop.name, .start = {}, .items = {}, .signatures = suspension.signatures};
     for (const Encoding::LinkedItem& item : items)
     {
-      stretch.items.push_back({.name = item.name, .kind = item.kind, .isHeld = false});
+      stretch.items.push_back({.name = item.name, .kind = item.kind, .held = Encoding::BackedAs::NotHeld});
     }
     const auto keep = [&scene](NodeAt& _node, NodeItemKind _kind, const Bytes& _bytes)
     {
@@ -917,6 +996,64 @@ public:
   }
 
 private:
+  /// The changes on the center's chain, in its order.
+  [[nodiscard]] static std::vector<Hash256> ChangesOfTheCenter(const Scene& _scene)
+  {
+    std::vector<Hash256> changes;
+    for (const Encoding::LinkedItem& item : _scene.house.chains[CENTER].items)
+    {
+      if (item.kind == Encoding::LinkKind::Change)
+      {
+        changes.push_back(item.name);
+      }
+    }
+    Assert::IsTrue(changes.size() >= 3, L"the center has made too few changes");
+    return changes;
+  }
+  /// A store that holds what it is asked about but for so many, and of these versions, where it is asked about them, no
+  /// content.
+  [[nodiscard]] static std::function<Encoding::BackupAnswer(const Encoding::BackupQuestion&)> HoldsAllBut(std::uint32_t _missingCount,
+                                                                                                          std::set<Hash256> _withoutContent)
+  {
+    return [_missingCount, without = std::move(_withoutContent)](const Encoding::BackupQuestion& _question) -> Encoding::BackupAnswer
+    {
+      Encoding::BackupHeld held{.missingCount = _missingCount, .withoutContent = {}};
+      const auto* asked = std::get_if<Encoding::AskBackupHeld>(&_question);
+      for (const Hash256& version : without)
+      {
+        if (asked != nullptr && std::ranges::contains(asked->changes, version))
+        {
+          held.withoutContent.push_back(version);
+        }
+      }
+      return held;
+    };
+  }
+  /// The center backs up twice and says each time how it holds one version. The new device's store has it whole, or
+  /// without content. The backup node may give out the first backup as the last.
+  [[nodiscard]] static Encoding::BackupVerdict VerdictOfTwoBackups(Encoding::BackedAs _first, Encoding::BackedAs _second,
+                                                                   bool _isWithoutContent, bool _isSecondHidden)
+  {
+    Scene scene(true);
+    const Hash256 version = ChangesOfTheCenter(scene).front();
+    scene.backedAs[version] = _first;
+    scene.Start();
+    scene.NameBoth();
+    Assert::IsTrue(scene.StateAfterTheRun().standing == BackupStanding::Done);
+    scene.backedAs[version] = _second;
+    static_cast<void>(scene.Done<Encoding::BackupBegun>(CENTER, Encoding::AskBackUpNow{}));
+    scene.Wait(5 * SECOND);
+    Assert::AreEqual(std::uint64_t{2}, scene.StateAfterTheRun().doneGeneration);
+    if (_isSecondHidden)
+    {
+      scene.Lose(scene.backup, NodeItemKind::Head, 2);
+    }
+    scene.ComeBack();
+    scene.machine.At(NEWCOMER).store.readForBackup = HoldsAllBut(0, _isWithoutContent ? std::set{version} : std::set<Hash256>{});
+    scene.TakeBack();
+    return scene.Verdict().verdict;
+  }
+
   /// The laptop is stolen, and both nodes are honest and let it in. It backs up what it holds, the center's chain too, and
   /// says of no link that it is a change. Beside that it puts heads under the center's name, with a number of that chain
   /// above the center's own head: a node does not ask whose head it is given.
@@ -940,7 +1077,7 @@ private:
       Encoding::BackedChain stretch{.device = _device, .start = {}, .items = {}, .signatures = _signatures};
       for (const Encoding::LinkedItem& item : _items)
       {
-        stretch.items.push_back({.name = item.name, .kind = item.kind, .isHeld = false});
+        stretch.items.push_back({.name = item.name, .kind = item.kind, .held = Encoding::BackedAs::NotHeld});
       }
       return *Encoding::WriteBackupRecord(stretch);
     };

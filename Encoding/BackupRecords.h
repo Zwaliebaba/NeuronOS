@@ -87,6 +87,18 @@ struct BackedCredentialList
   bool operator==(const BackedCredentialList&) const = default;
 };
 
+/// How a device held an item of a chain when its backup was made. The numbers are in the records: before the third there
+/// was a flag in its place, whose two values read as they did.
+enum class BackedAs : std::uint8_t
+{
+  NotHeld = 0,
+  Held = 1,
+  /// A change whose content the device had let go, or had taken without content, by its store's own notes and with every
+  /// head of the object whole (ADR-130). Nothing else is called this: where a chunk is merely not there, the change is
+  /// held, and the restore says that something is missing.
+  HeldWithoutContent = 2
+};
+
 /// An item of a chain as the device held it: its name, the kind that is in its link (Encoding/SigningChain.h, ADR-129),
 /// and whether it is held: a change the device's store held, or a key event it held, when the backup was made. That is
 /// what a restore asks the node's answers to be whole for, and nothing else. A call or the manifest of a backup is held
@@ -96,7 +108,7 @@ struct BackedLink
 {
   Crypto::Hash256 name{};
   LinkKind kind = LinkKind::None; // a kind that was not set is none, and is not written
-  bool isHeld = false;
+  BackedAs held = BackedAs::NotHeld;
 
   bool operator==(const BackedLink&) const = default;
 };
