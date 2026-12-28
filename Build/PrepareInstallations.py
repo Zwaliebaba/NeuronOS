@@ -279,12 +279,15 @@ def rehearse_words(center, edge):
     if not child.wait_for(part, WORD_SECONDS_MAX, count):
       raise Failure(f"this line did not come {count} time(s): {part}")
 
+  # The part's own note on "write" has the words of CALLER_ENDED in it, so the program is named here.
+  caller_ended = f"program 1 {installation.CALLER_ENDED}"
+
   def write(is_taken, total):
-    owed, ended = edge.count("the post is owed"), edge.count(installation.CALLER_ENDED)
+    owed, ended = edge.count("the post is owed"), edge.count(caller_ended)
     edge.say("write")
     if is_taken:
       need_line(center, f"ledger: posted 1, total {total}")
-      need_line(edge, installation.CALLER_ENDED, ended + 1)
+      need_line(edge, caller_ended, ended + 1)
       return
     need_line(edge, "the post is owed", owed + 1)
     time.sleep(REFUSED_SECONDS)
