@@ -319,8 +319,8 @@ std::optional<StateKind> RestoreStateOf(Encoding::BackupVerdict _verdict) noexce
 std::string WithoutContentWords(std::uint32_t _count) noexcept
 {
   const std::string versions = CountOf(_count, "old version", "old versions");
-  return Filled("The content of {}{} was not in the backup. {} replaced later, and what replaced {} is here. The lost device had let "
-                "{} go before, as old versions go after a time: its backup says so.",
+  return Filled("The content of {}{} was not in the backup. {} replaced later, and what replaced {} is here. The lost device "
+                "had no content of {} either, as old versions go after a time: its backup says so.",
                 {versions, _count == Encoding::RESTORED_WITHOUT_CONTENT_MAX ? " or more" : "", _count == 1 ? "It was" : "They were",
                  _count == 1 ? "it" : "them", _count == 1 ? "it" : "them"});
 }

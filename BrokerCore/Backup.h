@@ -46,7 +46,8 @@ inline constexpr std::uint64_t BACKUP_REQUEST_NANOSECONDS = std::uint64_t{60} * 
 /// How many names of things a node was seen to have are remembered, so that a later backup does not ask after them.
 inline constexpr std::size_t BACKUP_SEEN_NAMES_MAX = 200'000;
 /// How many stretches a store may hand over before the end of their chain names them: those of one chain, and some more
-/// for chains that are too long for a manifest and so get no end.
+/// for chains that are too long for a manifest and so get no end. These count until the run ends, and beyond the bound the
+/// backup fails as too large: that takes several chains of more than 67 million links each.
 inline constexpr std::size_t BACKUP_STRETCHES_WAITING_MAX = 4 * Encoding::BACKUP_STRETCHES_MAX;
 
 class Backup

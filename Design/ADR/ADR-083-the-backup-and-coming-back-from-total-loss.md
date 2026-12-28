@@ -159,7 +159,8 @@ device wrote between the store's listing and the manifest (`BackupTrouble::Chang
   were passed over are tried again, from the newest.
 - *Whole.* The store is asked whether it holds every change with what it leads to, every key event and every
   credential that the manifests name (`AskBackupHeld`). A chain's links alone do not say so: a store holds links
-  whose items it lacks. A version that the store holds without content counts only where the backup says so of it too
+  whose items it lacks. A version that the store holds without content counts only where the backup says so of it too,
+  and of at most 65,536 versions over all backups
   ([ADR-130](ADR-130-old-versions-go-after-a-time.md)).
   A suspension that a removal ended is not asked for, though an older backup names it: a removal in force ends every
   suspension its device signed but those it keeps, and no store holds them after that. One that this device's log has no

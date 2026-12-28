@@ -218,10 +218,17 @@ public:
     Assert::IsFalse(world.NodeAt(0).isBroken || world.NodeAt(1).isBroken);
   }
 
-  TEST_METHOD(AWordIsTakenFromAHomeDeviceAndNotFromACacheDevice)
+  TEST_METHOD(AWordIsTakenFromAHomeDeviceAndNotFromACacheDeviceOrASuspendedOne)
   {
-    for (const bool isCache : {false, true})
+    enum class Speaker : std::uint8_t
     {
+      Home,
+      Cache,
+      Suspended
+    };
+    for (const Speaker speaker : {Speaker::Home, Speaker::Cache, Speaker::Suspended})
+    {
+      const bool isCache = speaker == Speaker::Cache;
       SyncWorld world(3, 3, {}, ObjectStoreCore::HELD_BYTES_MAX, isCache ? std::set<std::size_t>{2} : std::set<std::size_t>{}, {}, SHORT,
                       SHORT_DAYS);
       Begin(world);
@@ -232,6 +239,24 @@ public:
       // The third version reaches the second machine by way of the third, which says that the second stood long.
       world.Cut(0, 1);
       const auto saidCount = SayStoodLong(world, 1, 2);
+      if (speaker == Speaker::Suspended)
+      {
+        // The brokers here carry on all the same, as if this one did not know of it yet: the store's own check is tested.
+        Author& author = world.AuthorOf(1);
+        const Encoding::ChainPlace place{.number = author.Last().number + 1, .previous = author.Last().hash};
+        const auto event =
+          Encoding::WriteKeyEvent({.restsOn = {},
+                                   .hadSeen = {},
+                                   .body = Encoding::SuspendDevice{.signer = {.device = author.Device(), .certificate = Name(0x12)},
+                                                                   .place = place,
+                                                                   .device = world.NodeAt(2).device,
+                                                                   .cut = {}}});
+        Assert::IsTrue(event.has_value());
+        const Bytes bytes = event.value_or(Bytes{});
+        const Hash256 link = Encoding::LinkOf(author.Device(), place, Encoding::LinkKind::KeyEvent, KeyEventName(bytes));
+        SyncWorld::Require(1, world.Ask(1, Encoding::BrokerToStore{Encoding::CommitEntries{
+                                             {Encoding::CommitKeyEvent{bytes}, Encoding::CommitSignatures{SignaturesOver(link)}}}}));
+      }
       Assert::IsTrue(world.Write(0, value));
       // A cache device holds the change and not what it leads to, so the version itself does not get through it.
       Assert::IsTrue(isCache || world.RunUntilHolds(1, value, 3, 5 * MINUTE));
@@ -239,8 +264,8 @@ public:
       Assert::IsTrue(*saidCount != 0, L"the third machine was not asked for the change");
       const std::vector<Hash256> writes = WritesOf(world, 1, value);
       const std::set<Hash256> by = NotesOf(world, 1, writes[1]).stoodLongBy;
-      Assert::IsTrue(isCache ? by.empty() : by == std::set{world.NodeAt(2).device},
-                     isCache ? L"a cache device's word was taken" : L"a home device's word was not taken");
+      Assert::IsTrue(speaker == Speaker::Home ? by == std::set{world.NodeAt(2).device} : by.empty(),
+                     std::format(L"speaker {}: its word was taken, or a home device's was not", static_cast<int>(speaker)).c_str());
       Assert::IsFalse(world.NodeAt(1).isBroken);
     }
   }
