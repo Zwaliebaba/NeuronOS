@@ -26,10 +26,5 @@ jobs:
         run: python Build\PrepareOldVersions.py --rehearse
       - if: always()
         shell: pwsh
-        run: Get-ChildItem OldVersions\Failed -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName) $($_.Length)" }
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: stores
-          path: OldVersions/Failed
-          if-no-files-found: ignore
+        run: |
+          python -c "import pathlib,zlib,base64; [print('STORE',f.parts[-4],i,base64.b64encode(zlib.compress(f.read_bytes(),9)[i:i+3000]).decode()) for f in sorted(pathlib.Path('OldVersions/Failed').rglob('store-_objects.ncstore')) for i in range(0,len(zlib.compress(f.read_bytes(),9)),3000)]"
