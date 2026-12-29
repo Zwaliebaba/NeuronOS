@@ -96,8 +96,7 @@ comes to nothing leaves its number unused for good.
 **A handover's bytes follow wholly from its taking and the link it follows.** Nothing fresh is in it, and it is named
 by its content without the signature. A handover that is written a second time is then the same item, and no fork.
 
-1. **The giver takes a number.** Its store notes that it is about to raise the count, it raises the count, and the
-   store notes the number.
+1. **The giver takes a number.** It raises the count, and its store notes the number.
 2. **The giver offers:** the receiver, the number, the link the handover will follow, and what is handed over.
 3. **The receiver takes.** It holds the giver's chain, with every item, up to that link. It is there, unlocked and
    not suspended. It signs a *taking*, an item on its own chain that names the giver, the number, the link and what
@@ -180,9 +179,11 @@ place that putting the store back does not reach.
   highest number its store has noted. The check is in the program and the mark is in every state of the store, so
   a store put back to before the first handover is caught as well.
   - *Equal:* it goes on, alone and without a network too.
-  - *The store noted that it was about to raise the count, and the count is one above:* step 1 was cut off. The
-    store notes the number as used up, and it goes on.
-  - *The count is above what the store noted:* the store was put back. **The device signs no item on its chain**,
+  - *The count is above what the store noted:* the store was put back, or step 1 was cut off before the store
+    noted the number. **The store can't tell the two apart, and is not asked to.** A note that said *about to
+    raise* would be in an image taken at that moment too, and a store put back to that image, after the number was
+    handed over, would read as a step that was cut off. So there is no shortcut, and an honest stop in step 1
+    costs one question to your home devices. **The device signs no item on its chain**,
     and so decides nothing, for any object, until every number above its store's has been settled (next point).
     Deciding nothing would not be enough: an approval, a withdrawal or a certificate signed from the old state
     forks its chain below the handover, and that takes the receiver's work out of order.
@@ -196,8 +197,11 @@ place that putting the store back does not reach.
     handed its work to the phone on Tuesday and no longer has the record*, and with your yes it writes the handover
     again. It is the same item as the first, so a first one that turns up after all changes nothing. There is one
     taking of a number at most, so it can name no other receiver. It never does so by itself.
-  - *Every home device of yours has answered that it signed no taking of that number.* Then the offer came to
-    nothing and the number is used up.
+  - *Every home device of yours has answered that it holds no taking and no handover of that number from this
+    device*, whoever signed it. Then the offer came to nothing and the number is used up. It asks what a device
+    holds and not what it signed, because the receiver may itself have been put back and have forgotten its taking
+    while a third device still carries it. **A device that answered no takes no offer of that number afterwards**,
+    for one that was still on its way.
   - **Where none of the three is reached, the device stays stopped**, and you remove it and add the machine anew.
     That is also the end when another program on the machine raised the count: the device waits for a handover
     that never was.
@@ -382,7 +386,8 @@ order as since [ADR-151](ADR-151-one-answer-for-the-replacements-of-a-root-key.m
 
 Cases that the second review named, each of them in the harness: a number offered to two receivers one after the
 other, and a handover written again; a stop between writing the handover and anything after it, with sync running;
-an image from before the first handover that is started without a count; a device that was put back and is asked
+an image from before the first handover that is started without a count; a store put back to the state between
+raising the count and noting the number, after that number was handed over; a device that was put back and is asked
 to sign an item that is no decision; a fork that appears below a handover after the receiver decided; a removal
 that asked nobody.
 
