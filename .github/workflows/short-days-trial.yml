@@ -6,7 +6,13 @@ permissions:
   contents: read
 jobs:
   trial:
-    runs-on: windows-11-vs2026-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: windows-11-vs2026-arm, platform: ARM64, architecture: arm64}
+          - {runner: windows-2025-vs2026, platform: x64, architecture: x64}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -15,10 +21,10 @@ jobs:
           python-version: '3.12'
       - uses: microsoft/setup-msbuild@v2
         with:
-          msbuild-architecture: arm64
+          msbuild-architecture: ${{ matrix.architecture }}
       - shell: pwsh
         run: |
-          msbuild NeuronCore.slnx "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Tools\Fixture;Tools\ShortDayStore;Tools\WorkspaceRuntime" /p:Configuration=Debug /p:Platform=ARM64 /m /nologo /v:minimal /warnaserror
+          msbuild NeuronCore.slnx "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Tools\Fixture;Tools\ShortDayStore;Tools\WorkspaceRuntime" /p:Configuration=Debug /p:Platform=${{ matrix.platform }} /m /nologo /v:minimal /warnaserror
           if ($LASTEXITCODE -ne 0) { throw "no build" }
           msbuild NeuronCore.slnx "/t:Apps\Tally;Apps\Ledger;Apps\Caller" /p:Configuration=Debug /p:Platform=x64 /m /nologo /v:minimal /warnaserror
           if ($LASTEXITCODE -ne 0) { throw "no apps" }

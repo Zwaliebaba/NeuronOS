@@ -649,6 +649,7 @@ void VersionAging::PickQuestions() noexcept
   const auto& objects = m_storage.Index().Objects();
   const std::set<Crypto::Hash256> wordsWaiting = WordsWaiting();
   m_toAsk.clear();
+  m_askedAgain.clear();
   // No more days are kept than there are objects.
   std::erase_if(m_answeredDay, [&objects](const auto& _answered) noexcept { return !objects.contains(_answered.first); });
   // From behind the object whose turn was last, around once.
@@ -839,8 +840,18 @@ void VersionAging::TakeAnswer(const Encoding::VersionsJudged* _judged, std::uint
   const std::optional<Asked> asked = std::exchange(m_asked, std::nullopt);
   const StoreIndex& index = m_storage.Index();
   // What the store wrote since it asked may be what the broker would judge by: the answer is of no use (ADR-130).
-  if (!asked || _judged == nullptr || asked->receipt != m_storage.Receipt() || !index.DayCountKept())
+  if (!asked || _judged == nullptr || !index.DayCountKept())
   {
+    return;
+  }
+  if (asked->receipt != m_storage.Receipt())
+  {
+    // Asked again at once, a single time. The question itself has the broker keep its time floor where nothing else woke
+    // it for a minute, and that is a write before the answer: on a quiet device each look would go the same way.
+    if (m_askedAgain.insert(asked->question.object).second)
+    {
+      m_toAsk.push_front(asked->question.object);
+    }
     return;
   }
   const HeldObject* object = index.FindObject(asked->question.object);

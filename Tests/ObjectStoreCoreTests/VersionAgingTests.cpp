@@ -4,6 +4,7 @@
 // the period. The test plays the days by writing the store's count.
 #include "pch.h"
 #include "Encoding/BrokerStoreCalls.h"
+#include "Encoding/DeviceKeys.h"
 #include "Encoding/StoreRecord.h"
 #include "ObjectStoreCore/ContentKeeping.h"
 #include "ObjectStoreCore/ItemFetching.h"
@@ -457,10 +458,41 @@ public:
     const Encoding::VersionsJudged yes{.verdict = VersionsVerdict::Admitted, .view = 1, .value = {}, .identityTurn = Turn()};
     bench.aging.TakeAnswer(&yes, bench.now);
     Assert::IsFalse(bench.CountBegan(versions[1]).has_value());
-    // It is asked again at the next look.
+    // It is asked again at once, a single time: a store that is written to all the time is asked no faster than it looks.
+    Assert::IsTrue(bench.aging.NextQuestion() == question, L"it was not asked again");
+    Assert::IsTrue(bench.storage.KeepItem(Encoding::ItemKind::Chunk, ChunkOf("anything else")).has_value());
+    bench.aging.TakeAnswer(&yes, bench.now);
+    Assert::IsFalse(bench.CountBegan(versions[1]).has_value());
+    Assert::IsFalse(bench.aging.NextQuestion().has_value(), L"it was asked a third time without a look");
     bench.GoToDay(3);
     bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted);
     Assert::IsTrue(bench.CountBegan(versions[1]) == 3);
+  }
+
+  TEST_METHOD(AVersionGoesWhereTheBrokerWritesSomethingAtEachQuestion)
+  {
+    // What a broker does that nothing but the question woke: it keeps its time floor before it answers.
+    Bench bench;
+    const std::vector<MadeChange> versions = bench.ValueOf(3);
+    bench.ReadBack();
+    std::uint8_t floor = 0;
+    const auto look = [&bench, &versions, &floor](std::uint64_t _day)
+    {
+      bench.GoToDay(_day);
+      Assert::IsTrue(bench.aging.NextQuestion().has_value(), L"the broker was not asked");
+      const Encoding::StoreCommit kept{.entries = {Encoding::KeptValueEntry{.service = Encoding::KeepingService::Broker,
+                                                                            .name = Encoding::KEPT_TIME_FLOOR,
+                                                                            .value = Bytes{++floor}}}};
+      Assert::IsTrue(bench.storage.Commit(kept, {}, CommitOrigin::Settled).has_value());
+      const Encoding::VersionsJudged yes{.verdict = VersionsVerdict::Admitted, .view = 1, .value = {}, .identityTurn = Turn()};
+      bench.aging.TakeAnswer(&yes, bench.now);
+      bench.Answer(versions[1], versions[2], VersionsVerdict::Admitted);
+    };
+    look(2);
+    Assert::IsTrue(bench.CountBegan(versions[1]) == 2, L"the count waited for a look that nothing comes between");
+    bench.ReadBack();
+    look(100);
+    Assert::IsTrue(bench.IsGivenUp(versions[1]) && !bench.IsWhole(versions[1]));
   }
 
   TEST_METHOD(AnotherTurnOfTheIdentityStartsEveryCountAgain)

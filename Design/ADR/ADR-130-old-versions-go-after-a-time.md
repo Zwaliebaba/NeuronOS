@@ -240,7 +240,10 @@ before. The name is compared and nothing is looked up by it.
 
 **A version goes when its count has run 90 days and the broker says yes once more.** The store compares its receipt
 with the one it asked at and writes the entry in the same turn, with nothing awaited between: an answer that is older
-than anything the store took is thrown away. Then all of this holds:
+than anything the store took is thrown away. It is then asked again at once, a single time until the next look. The
+question alone makes that needed: it wakes a broker that nothing else woke for a minute, and that broker keeps its time
+floor in the store before it answers. Without the second question a quiet device threw every answer away and dropped
+nothing, which the first run with short days on Windows showed. Then all of this holds:
 
 - the object has one head, which is whole here, durable, and was read back from the byte store in this life;
 - nothing of the object was read or written in the last minute, and no chunk of the version was stored again in this
@@ -353,8 +356,8 @@ on the store it lost, of which it may hold the only copy.
 - **After another turn of the identity some versions wait up to 7 days** before the deciding device is asked about them
   again: those before the place it was last asked through.
 - **An object that no single device decides never drops.** The broker says yes only for those today.
-- **A busy store may keep no answer.** An answer is thrown away when the store took anything since it asked. A store
-  that takes a write every few seconds for months drops nothing. That errs to keeping.
+- **A busy store may keep no answer.** An answer is thrown away when the store took anything since it asked, and so is the
+  answer to the second question. A store that takes writes without a pause for months drops nothing. That errs to keeping.
 - **One old version that is refused for good keeps every later one.** The question starts at the oldest version that
   may go, and a no stops every count of the object. A device that was once valid and wrote one version that never
   counts switches the dropping off for that object. No content is lost by it.
@@ -443,7 +446,8 @@ On Linux with g++ 13, AddressSanitizer and UndefinedBehaviorSanitizer. MSVC runs
   a no, *not yet*, an answer older than the store, another name of the log; once for an object and 16 after a look;
   again after 7 days and in a new life; a version that goes on the second yes with the head read back, and nothing
   that goes on a no, on another name, for an object used lately, or of a chunk that a kept version names; a version
-  given up that is the value again; a word that keeps a version, one that waits for its version, the 16 latest of one
+  given up that is the value again; a version that goes although the broker writes something at each question, which was
+  seen to fail without the second question; a word that keeps a version, one that waits for its version, the 16 latest of one
   device and none of another put out; what a device says with the change that ended a version, and that it says nothing of the
   first head; a yes that names no log; a drop cut to what one entry holds, and a version of more chunks than that,
   which is not asked about; a version given up that is asked for again with dropping off; a device that does not
