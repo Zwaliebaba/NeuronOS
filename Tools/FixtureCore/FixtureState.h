@@ -48,7 +48,8 @@ struct FixtureInput
   std::span<const std::uint8_t> callerComponent;               // empty: the edge gets none
   std::vector<std::span<const std::uint8_t>> helperComponents; // of the same app, which run beside one of the others
   AppFlaw flaw = AppFlaw::None;
-  /// The edge is a second home device that someone sits at. For the test of two screens alone: no demonstrator is so.
+  /// The edge is a second home device that someone sits at. For the test of two screens and the run with short
+  /// days alone: no demonstrator is so.
   /// The caller, if one is given, is then on both.
   bool isEdgeHome = false;
   /// Beside the last one: that second device is a cache device, such as a phone. For tests alone too.
@@ -56,7 +57,7 @@ struct FixtureInput
   /// The central machine starts the caller too, so that each machine writes and the other receives the write.
   bool isBothWays = false;
   /// Each version of the central object is its whole value, as of an app's own object, so that old ones may go
-  /// (ADR-130). For a test alone: the demonstrator's ledger keeps everything.
+  /// (ADR-130). For a test and the run with short days alone: the demonstrator's ledger keeps everything.
   bool isCentralWhole = false;
   /// The central machine is the only one: the edge is a machine that joins it later by a code, with keys it draws itself
   /// (Design/Demonstrator.md, "On two machines"). The center's own keys, and the key of the app's epoch, come from this

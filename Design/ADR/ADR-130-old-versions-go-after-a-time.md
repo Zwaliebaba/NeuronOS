@@ -9,7 +9,9 @@ a version up, `HistoryRule::isDroppingOn`, was turned on. It holds for every hom
 no file and no command line turns it off. **A store counts from the day it first runs with the rule on**, so on a store
 from before nothing goes for 90 days of its count, and a version whose days of writing its decider never noted, as before
 2026-12-27, stays for good. It was tested beside the real broker on simulated machines, with short
-days. It has not run for a real day, nor on real machines.
+days. It has not run for a real day, nor between real machines. For the second there is a
+[run with short days](../Demonstrator.md#old-versions-with-short-days), whose store is a test program of its own with the
+length of a day in its code. The product's store has no setting for it.
 
 ## Context
 

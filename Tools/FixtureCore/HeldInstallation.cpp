@@ -69,25 +69,25 @@ void Look(std::span<const std::uint8_t> _record, HeldInstallation& _held) noexce
 
 } // namespace
 
-std::expected<HeldInstallation, FixtureFault> ReadHeldInstallation(Platform::Port& _port, std::uint64_t _timeoutNanoseconds) noexcept
+std::expected<void, FixtureFault> ReadRecords(Platform::Port& _port, const std::function<void(std::span<const std::uint8_t>)>& _look,
+                                              std::uint64_t _timeoutNanoseconds) noexcept
 {
   const auto store = _port.OpenStore(Encoding::OBJECT_STORE_NAME);
   if (!store)
   {
     return std::unexpected(FixtureFault::StoreNotWritten);
   }
-  HeldInstallation held;
   while (true)
   {
     const Platform::Event event = _port.Wait(_port.MonotonicNanoseconds() + _timeoutNanoseconds);
     if (const auto* read = std::get_if<Platform::RecordRead>(&event))
     {
-      Look(read->bytes, held);
+      _look(read->bytes);
     }
     else if (std::holds_alternative<Platform::StoreOpened>(event))
     {
       _port.CloseStore(*store);
-      return held;
+      return {};
     }
     else if (std::holds_alternative<Platform::StoreFailed>(event))
     {
@@ -99,6 +99,17 @@ std::expected<HeldInstallation, FixtureFault> ReadHeldInstallation(Platform::Por
       return std::unexpected(FixtureFault::StoreNotWritten);
     }
   }
+}
+
+std::expected<HeldInstallation, FixtureFault> ReadHeldInstallation(Platform::Port& _port, std::uint64_t _timeoutNanoseconds) noexcept
+{
+  HeldInstallation held;
+  const auto read = ReadRecords(_port, [&held](std::span<const std::uint8_t> _record) { Look(_record, held); }, _timeoutNanoseconds);
+  if (!read)
+  {
+    return std::unexpected(read.error());
+  }
+  return held;
 }
 
 const std::pair<Crypto::Hash256, Encoding::AddDevice>* NewestOther(const HeldInstallation& _held, bool _isHome) noexcept

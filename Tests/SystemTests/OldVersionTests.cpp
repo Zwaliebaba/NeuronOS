@@ -2,9 +2,11 @@
 //
 // Old versions going after a time, on two whole installations (ADR-130): an app writes the versions, and the brokers that
 // judge them, carry what the stores ask each other and check what leaves are the real ones. The period is two days here,
-// and a day is two minutes of the stores' own count. An installation drops nothing yet: only a test switches it on.
+// and a day is two minutes of the stores' own count. The last test is the run with short
+// days that a person starts on two machines (Design/Demonstrator.md), with the store rule, the runtime and the fixture of it.
 #include "pch.h"
 #include "Tests/SystemTests/SimulatedPair.h"
+#include "Tools/ShortDayStore/ShortDays.h"
 
 #include "Encoding/StoreRecord.h"
 #include "WorkspaceCore/Entries.h"
@@ -127,6 +129,39 @@ constexpr StoreRules SHORT{.history = {.isDroppingOn = true, .periodDays = 2},
     return built ? *built : FixtureCore::FixtureState{};
   }();
   return STATE;
+}
+
+/// What `Fixture --both-home --both-ways` writes, which the run with short days starts from.
+[[nodiscard]] const FixtureCore::FixtureState& HomesOfTheShortDays()
+{
+  static const FixtureCore::FixtureState STATE = []
+  {
+    FixtureCore::FixtureInput input;
+    input.seed = 1;
+    input.issuedAtSeconds = 1'800'000'000;
+    input.mergeComponent = Demonstrator().tally;
+    input.centralComponent = Demonstrator().ledger;
+    input.callerComponent = Demonstrator().caller;
+    input.isBothWays = true;
+    input.isEdgeHome = true;
+    input.isCentralWhole = true;
+    const auto built = FixtureCore::BuildFixture(input);
+    Assert::IsTrue(built.has_value(), L"the fixture must build");
+    return built ? *built : FixtureCore::FixtureState{};
+  }();
+  return STATE;
+}
+
+/// Each installation is stopped, told to write once more, and started again, as the script does it.
+void WriteOnceMoreOnBoth(SimulatedPair& _pair)
+{
+  for (const Side side : BOTH_SIDES)
+  {
+    Assert::IsTrue(_pair.Stop(side) == LauncherCore::EXIT_STOPPED);
+    _pair.StartCallerAgain(side);
+    _pair.Launch(side);
+  }
+  _pair.Simulation().RunFor(30 * SECOND);
 }
 
 /// The versions of the journal in the order they were signed.
@@ -304,6 +339,43 @@ public:
       {
         pair.Fail(std::format("{}: the versions that stood briefly must be gone, and the one that stood long and the value must not",
                               side == Side::Center ? "the center" : "the edge"));
+      }
+    }
+  }
+
+  TEST_METHOD(TheRunWithShortDaysDropsWhatStoodBrieflyAndKeepsTheRest)
+  {
+    // The product's 90 days, on the days of the store that the run is packed with.
+    constexpr StoreRules RUN{.history = {}, .days = ShortDayStore::SHORT_DAYS};
+    constexpr std::uint64_t SETTLING = 510 * SECOND; // as Build/RunOldVersions.py waits
+    SimulatedPair pair(3, {}, HomesOfTheShortDays(), nullptr, nullptr, RUN);
+    pair.HaveWorkspaceMade();
+    pair.LaunchBoth();
+    pair.Simulation().RunFor(30 * SECOND);
+    for (int round = 0; round != 3; ++round)
+    {
+      WriteOnceMoreOnBoth(pair);
+    }
+    pair.Simulation().RunFor(SETTLING);
+    // Eight posts, of which the last is the value and has stood for longer than the 90 days by now.
+    WriteOnceMoreOnBoth(pair);
+    pair.Simulation().RunFor(SETTLING);
+    WriteOnceMoreOnBoth(pair); // each reads the value before it writes the next
+    for (const Side side : BOTH_SIDES)
+    {
+      Assert::IsTrue(pair.Stop(side) == LauncherCore::EXIT_STOPPED);
+      const FixtureCore::VersionList list = pair.VersionListOf(side);
+      std::string found;
+      for (const FixtureCore::ListedVersion& version : list.versions)
+      {
+        found += version.isGivenUp ? 'g' : version.hasStoodLong ? 'L' : 'h';
+      }
+      // What came before the store's first look stays: nobody saw how long it stood. The eighth stood for the first wait and
+      // the tenth for the second, which a store notes at its next look, and the two after it have only just come.
+      if ((found != "hLgggggLghhh" && found != "hLgggggLgLhh") || list.droppedChunkCount < 6)
+      {
+        pair.Fail(
+          std::format("{}: {} with {} chunks gone", side == Side::Center ? "the center" : "the edge", found, list.droppedChunkCount));
       }
     }
   }

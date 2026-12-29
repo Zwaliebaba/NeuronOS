@@ -36,24 +36,27 @@ struct FixtureOptions
   std::string callerComponent; // empty where none was given
   bool isBothWays = false;     // --both-ways, which takes no value: the central machine starts the caller too
   bool isAlone = false;        // --alone, which takes no value: the center alone, with keys drawn now, and no --edge
+  bool isBothHome = false;     // --both-home, which takes no value: for the run with short days (Design/Demonstrator.md)
 };
 
 /// The options of `_commandLine`, which is without the program's name, or why they can't be taken.
 [[nodiscard]] std::expected<FixtureOptions, std::string_view> ReadFixtureOptions(std::string_view _commandLine) noexcept;
 
-/// The other two things the tool is asked, for the two-machine test (Design/Demonstrator.md):
+/// The other things the tool is asked, for the two-machine test (Design/Demonstrator.md):
 ///
 ///   Fixture --stand-in backup-node|checkpoint-node --installation <folder> --seed <n> --serves <installation folder>
 ///   Fixture --stand-in center --installation <folder> --seed <n> --backup <address> --checkpoint <address>
 ///   Fixture --stand-in recover --installation <folder> --seed <n> --backup <address> --checkpoint <address>
 ///           --identity-name <64 hexadecimal digits>
 ///   Fixture --changes <folder>
+///   Fixture --versions <folder>
 ///   Fixture --name-of <folder>
 ///   Fixture --joined grant|start|takeover --installation <folder> --merge <component> --caller <component>
 ///   Fixture --identity suspend|lift|remove|submit|check --installation <folder> --seed <n>
 ///
 /// A node serves the home device that the installation of --serves, which is another device of the same person, knows
-/// last. --name-of prints the name of the identity that an installation is a device of. The last acts, as a person at
+/// last. --versions prints the versions whose content may go after a time, oldest first, and what became of each
+/// (VersionList.h). --name-of prints the name of the identity that an installation is a device of. The last acts, as a person at
 /// the machine would, on the other device of theirs (IdentitySteps.h).
 ///
 /// An address is the 32 hexadecimal digits of an IPv6 address, or of the IPv6 form of an IPv4 one, a colon and a port
@@ -61,6 +64,7 @@ struct FixtureOptions
 struct StandInOptions
 {
   bool isNameAsked = false;         // --name-of
+  bool areVersionsAsked = false;    // --versions
   std::optional<StandInRole> role;  // --stand-in
   std::optional<IdentityStep> step; // --identity
   std::optional<JoinedStep> joined; // --joined
@@ -74,7 +78,7 @@ struct StandInOptions
   std::optional<Encoding::PeerAddress> checkpointAddress;
 };
 
-/// Whether `_commandLine` asks one of the five.
+/// Whether `_commandLine` asks one of those.
 [[nodiscard]] bool IsStandInCommandLine(std::string_view _commandLine) noexcept;
 
 [[nodiscard]] std::expected<StandInOptions, std::string_view> ReadStandInOptions(std::string_view _commandLine) noexcept;

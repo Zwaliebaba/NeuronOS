@@ -201,6 +201,14 @@ jobs:
         shell: pwsh
         run: python Build\PrepareInstallations.py --rehearse
 
+      # The run with short days, in which old versions go on two machines, from two copies on this one (Design/Demonstrator.md,
+      # "Old versions, with short days"; ADR-130). It takes about 25 minutes, nearly all of it waiting, so it is here and not
+      # in build.yml.
+      - name: Rehearse the run with short days
+        if: ${{ !cancelled() && matrix.part == 'rest' && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: python Build\PrepareOldVersions.py --rehearse
+
       - name: Upload the build log
         if: always()
         uses: actions/upload-artifact@v4
@@ -287,6 +295,14 @@ jobs:
         if: ${{ !cancelled() }}
         shell: pwsh
         run: python Build\PrepareInstallations.py --rehearse
+
+      # The run with short days, in which old versions go on two machines, from two copies on this one (Design/Demonstrator.md,
+      # "Old versions, with short days"; ADR-130). It takes about 25 minutes, nearly all of it waiting, so it is here and not
+      # in build.yml.
+      - name: Rehearse the run with short days
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: python Build\PrepareOldVersions.py --rehearse
 
       # The timing tests exist in Release alone (ADR-101), and what they found on x64 says nothing about ARM64.
       - name: Test the cryptography in Release

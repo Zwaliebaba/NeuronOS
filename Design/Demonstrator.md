@@ -368,3 +368,48 @@ also does this.
 
 `python Build\PrepareInstallations.py --rehearse`, as administrator. It makes the package, unpacks it twice, runs every
 part without a keyboard and ends with `the rehearsal passed`.
+
+## Old versions, with short days
+
+The content of a version goes 90 days after the version was replaced, unless it was itself the value for 90 days
+([ADR-130](ADR/ADR-130-old-versions-go-after-a-time.md)). This run shows both on two machines in about 25 minutes, with a
+store whose day lasts three seconds.
+
+**It uses two test programs.** `Tools/ShortDayStore` is the object store as it is, with that day written in its code. The
+product's store has no such setting, and nothing a program is started with changes it. `Tools/WorkspaceRuntime` is the
+runtime as it is, and makes the workspace that a person would make at a screen: before there is one, a store lets nothing go.
+It runs on the first machine alone. The package holds both under the names of the programs they stand for, in a folder of its
+own, `OldVersions`. **Never start its programs on an installation you want to keep.**
+
+**What has been run.** CI runs both parts every night on one machine, on x64 and on ARM64. It has never run between two.
+
+You need what [the runs above](#what-you-need) need, on both machines, each of which builds for itself. Use one *Developer
+Command Prompt for VS 2026* on each, started with *Run as administrator*, in the repository's folder. On an ARM64 machine
+write `/p:Platform=ARM64` in the first `msbuild` line, and leave the second as it is.
+
+```bat
+git switch main
+git pull
+msbuild NeuronCore.slnx "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Tools\Fixture;Tools\ShortDayStore;Tools\WorkspaceRuntime" /p:Configuration=Debug /p:Platform=x64 /m /v:minimal /nologo
+msbuild NeuronCore.slnx "/t:Apps\Tally;Apps\Ledger;Apps\Caller" /p:Configuration=Debug /p:Platform=x64 /m /v:minimal /nologo
+python Build\PrepareOldVersions.py
+cd OldVersions
+```
+
+Then `python RunOldVersions.py first` on the one machine and `python RunOldVersions.py second` on the other, within a
+minute of each other. They find each other, refuse to go on if they were made from different commits, and need nobody
+after that. Keep both machines awake.
+
+1. Each machine writes four times, and starts its installation again for each write. The first machine decides the ledger,
+   which keeps each version as a whole value, so that makes eight versions, seven of them replaced within moments.
+2. They wait eight and a half minutes. Each then prints what its store holds: `gone` for the versions that were replaced
+   quickly. The very first ones may stay: a store gives up nothing of which it did not see how long it stood.
+3. Each writes once more. Version 8 was the value for 90 of the short days before that, so it has to stay. Version 9 was
+   replaced at once, so it has to go.
+4. They wait again, print again, start once more without those versions, read the value and write on it.
+
+Each ends with `> the run passed on this machine`, or with a line that says what was not as it should be. If they don't find
+each other, give `--address` and `--peer` [as above](#when-the-machines-dont-find-each-other). If a window was closed before
+the end, `python RunOldVersions.py clean`, as administrator, removes the firewall rules.
+
+`python Build\PrepareOldVersions.py --rehearse`, as administrator, runs both parts on one machine.

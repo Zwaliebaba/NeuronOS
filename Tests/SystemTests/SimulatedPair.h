@@ -27,7 +27,10 @@
 #include "Tools/FixtureCore/IdentitySteps.h"
 #include "Tools/FixtureCore/FixtureState.h"
 #include "Tools/FixtureCore/InstallationWriter.h"
+#include "Tools/FixtureCore/JoinedSteps.h"
 #include "Tools/FixtureCore/OwnerBox.h"
+#include "Tools/FixtureCore/VersionList.h"
+#include "Tools/FixtureCore/WorkspaceMaker.h"
 #include "Tools/SimulatedPlatform/SimulatedWindow.h"
 #include "Tools/SimulatedPlatform/Simulation.h"
 
@@ -111,8 +114,12 @@ public:
     AddService<BrokerCore::Broker>("Broker");
     AddService<PlacementCore::PlacementService>("Placement");
     m_simulation.AddProgram("RuntimeService",
-                            [this, _signer, _fallbackKeys](Platform::Port& _port)
+                            [this, _signer, _fallbackKeys](Platform::Port& _port) -> std::unique_ptr<Platform::Program>
                             {
+                              if (m_isWorkspaceMade && &_port == PortOfRuntime(Side::Center))
+                              {
+                                return std::make_unique<FixtureCore::WorkspaceMaker>(_port);
+                              }
                               auto runtime = std::make_unique<RuntimeServiceCore::RuntimeProgram>(
                                 _port, RuntimeServiceCore::RuntimeSettings{}, _signer, _fallbackKeys);
                               m_runtimes[&_port] = runtime.get();
@@ -147,6 +154,13 @@ public:
   }
 
   // ── What happens to them ──
+
+  /// From now on the center's runtime is the one that makes the workspace by itself (Tools/WorkspaceRuntime). `RuntimeAt`
+  /// then has nothing for the center.
+  void HaveWorkspaceMade()
+  {
+    m_isWorkspaceMade = true;
+  }
 
   /// Puts records into the empty store of a machine that was never started.
   void WriteRecords(Side _side, const std::vector<std::vector<std::uint8_t>>& _records)
@@ -311,6 +325,32 @@ public:
     const auto done = FixtureCore::RunIdentityStep(port, _step, 1, 30 * SECOND);
     m_simulation.Crash(process);
     return done;
+  }
+
+  /// What the fixture tool does with --joined start, at a machine that is stopped: its runtime starts the caller once more.
+  void StartCallerAgain(Side _side)
+  {
+    OnStoppedStore(_side,
+                   [](Platform::Port& _port)
+                   {
+                     const auto done = FixtureCore::RunJoinedStep(_port, FixtureCore::JoinedStep::StartCaller, Demonstrator().tally,
+                                                                  Demonstrator().caller, 30 * SECOND);
+                     Assert::IsTrue(done.value_or(false), L"the caller must be left to the runtime");
+                   });
+  }
+
+  /// What the fixture tool prints with --versions, at a machine that is stopped.
+  [[nodiscard]] FixtureCore::VersionList VersionListOf(Side _side)
+  {
+    FixtureCore::VersionList list;
+    OnStoppedStore(_side,
+                   [&list](Platform::Port& _port)
+                   {
+                     const auto read = FixtureCore::ReadVersionList(_port, 30 * SECOND);
+                     Assert::IsTrue(read.has_value(), L"the store must be read");
+                     list = read.value_or(FixtureCore::VersionList{});
+                   });
+    return list;
   }
 
   [[nodiscard]] FixtureCore::OwnerBoxes ExchangeOwnerBoxes(Side _side, const std::vector<std::vector<std::uint8_t>>& _requests)
@@ -503,6 +543,23 @@ private:
     m_simulation.AddProgram(_name, [](Platform::Port& _port) { return std::make_unique<Service>(_port); });
   }
 
+  /// Hands `_step` the port of a tool that has the installation of a stopped machine open.
+  template <class Step> void OnStoppedStore(Side _side, const Step& _step)
+  {
+    const auto process = m_simulation.Launch(Of(_side).machine, "Fixture", "");
+    Platform::Port& port = m_simulation.PortOf(process);
+    const std::vector<std::uint8_t> installation(INSTALLATION.begin(), INSTALLATION.end());
+    Assert::IsTrue(port.OpenInstallation(installation).has_value());
+    _step(port);
+    m_simulation.Crash(process);
+  }
+
+  [[nodiscard]] const Platform::Port* PortOfRuntime(Side _side)
+  {
+    const auto running = m_simulation.Running(Of(_side).machine, "RuntimeService");
+    return running.empty() ? nullptr : &m_simulation.PortOf(running.front());
+  }
+
   void WriteFixture(Side _side)
   {
     WriteRecords(_side, _side == Side::Center ? m_fixture.centerRecords : m_fixture.edgeRecords);
@@ -523,6 +580,7 @@ private:
   std::array<Installation, 3> m_installations;
   std::map<const Platform::Port*, const ScreenCore::ScreenProgram*> m_screens; // that run now, or did
   std::map<const Platform::Port*, RuntimeServiceCore::RuntimeProgram*> m_runtimes;
+  bool m_isWorkspaceMade = false;
   std::vector<std::uint8_t> m_packageFile; // the one that HandIn reads, whatever it is asked for
 };
 

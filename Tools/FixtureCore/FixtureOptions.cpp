@@ -87,13 +87,14 @@ std::expected<FixtureOptions, std::string_view> ReadFixtureOptions(std::string_v
       options.isAlone = true;
       continue;
     }
-    if (option == "--both-ways")
+    if (option == "--both-ways" || option == "--both-home")
     {
-      if (options.isBothWays)
+      bool& isGiven = option == "--both-ways" ? options.isBothWays : options.isBothHome;
+      if (isGiven)
       {
         return std::unexpected("there is an option that is unknown, or given twice");
       }
-      options.isBothWays = true;
+      isGiven = true;
       continue;
     }
     SkipSpaces(_commandLine);
@@ -136,6 +137,10 @@ std::expected<FixtureOptions, std::string_view> ReadFixtureOptions(std::string_v
   if (!options.isAlone && options.centerFolder == options.edgeFolder)
   {
     return std::unexpected("--center and --edge are two folders");
+  }
+  if (options.isAlone && options.isBothHome)
+  {
+    return std::unexpected("--both-home is about two machines, and --alone makes one");
   }
   if (options.isBothWays && options.callerComponent.empty())
   {
@@ -246,8 +251,8 @@ template <std::size_t ByteCount>
 bool IsStandInCommandLine(std::string_view _commandLine) noexcept
 {
   SkipSpaces(_commandLine);
-  return _commandLine.starts_with("--stand-in ") || _commandLine.starts_with("--changes ") || _commandLine.starts_with("--name-of ") ||
-         _commandLine.starts_with("--identity ") || _commandLine.starts_with("--joined ");
+  return _commandLine.starts_with("--stand-in ") || _commandLine.starts_with("--changes ") || _commandLine.starts_with("--versions ") ||
+         _commandLine.starts_with("--name-of ") || _commandLine.starts_with("--identity ") || _commandLine.starts_with("--joined ");
 }
 
 std::expected<StandInOptions, std::string_view> ReadStandInOptions(std::string_view _commandLine) noexcept
@@ -327,7 +332,8 @@ std::expected<StandInOptions, std::string_view> ReadStandInOptions(std::string_v
     {
       isListing = isListing || option == "--changes";
       options.isNameAsked = options.isNameAsked || option == "--name-of";
-      const bool isFolder = option == "--installation" || option == "--changes" || option == "--name-of";
+      options.areVersionsAsked = options.areVersionsAsked || option == "--versions";
+      const bool isFolder = option == "--installation" || option == "--changes" || option == "--versions" || option == "--name-of";
       std::string* const path = isFolder               ? &options.installationFolder
                                 : option == "--serves" ? &options.servedFolder
                                 : option == "--merge"  ? &options.mergeComponent
@@ -340,11 +346,11 @@ std::expected<StandInOptions, std::string_view> ReadStandInOptions(std::string_v
       *path = value;
     }
   }
-  const int asked = int{isListing} + int{options.isNameAsked} + int{options.role.has_value()} + int{options.step.has_value()} +
-                    int{options.joined.has_value()};
+  const int asked = int{isListing} + int{options.isNameAsked} + int{options.areVersionsAsked} + int{options.role.has_value()} +
+                    int{options.step.has_value()} + int{options.joined.has_value()};
   if (asked != 1 || options.installationFolder.empty())
   {
-    return std::unexpected("one of --changes, --name-of, --stand-in, --identity and --joined is given, with its folder");
+    return std::unexpected("one of --changes, --versions, --name-of, --stand-in, --identity and --joined is given, with its folder");
   }
   if (options.joined && (options.mergeComponent.empty() || options.callerComponent.empty()))
   {

@@ -222,10 +222,10 @@ SCREEN_SECONDS = 20  # long enough for a window that can't be made to have ended
 class Child:
   """One part, run as a person on that machine would run it, and the lines it writes."""
 
-  def __init__(self, folder, arguments):
+  def __init__(self, folder, arguments, script="RunInstallation.py"):
     self.lines = []
     self.changed = threading.Condition()
-    self.process = subprocess.Popen([sys.executable, "-u", str(folder / "RunInstallation.py"), *arguments], cwd=folder,
+    self.process = subprocess.Popen([sys.executable, "-u", str(folder / script), *arguments], cwd=folder,
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     self.reader = threading.Thread(target=self._read, daemon=True)
     self.reader.start()
