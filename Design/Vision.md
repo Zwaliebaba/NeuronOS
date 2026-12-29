@@ -106,9 +106,10 @@ between NeuronCore and the platform, which is implemented once per platform
   AGENTS.md R15 requires, and a way to install and update NeuronCore that can be checked exists
   ([open topics](#open-topics)). What else that assurance has to include is an open topic of its
   own.
-- **Not every device has a port yet.** A phone in particular may first take part as a
-  narrow client, holding reduced capabilities, before its platform has a full port. The designs
-  speak of "your phone" either way; which it is, is an open topic.
+- **Not every device has a port yet.** The owner decided on 2026-12-29 that a phone is to be a
+  full device with its own port, after milestone 2 ([BuildPlan.md](BuildPlan.md), D25). Until that
+  port exists the designs speak of "your phone" and no phone takes part. Whether Apple's store
+  rules allow it on an iPhone is not sure, and is settled before that port is begun.
 
 ## Settled topics
 
@@ -234,10 +235,12 @@ another notation may be added beside it, and is not required.
   nothing may roll back, an update that leaves a working installation if interrupted, and a way to
   replace a compromised release key. The Update Framework is the pattern to weigh. What each
   platform's own signing rules demand is part of the topic.
-- **Platforms without a port** — what a phone can do as a narrow client that speaks the
-  NeuronCore protocol before its platform has a full port: which capabilities it holds, what it
-  keeps offline, and how its credentials are revoked. A browser can't be one, because a web page
-  can't send a UDP datagram.
+- **Platforms without a port** — for a phone this is decided: a full device with its own port,
+  after milestone 2 (D25, 2026-12-29), and not a narrow client. Still open: whether Apple's store
+  rules allow an app that runs apps which arrive by sync, what a phone's platform lets run in the
+  background, and whether it keeps a count that its own backup does not put back
+  ([ADR-154](ADR/ADR-154-off-unreachable-and-handing-over.md)). A browser can't be a device,
+  because a web page can't send a UDP datagram.
 - **Storing data on one machine** — how the object store lays data out in the stores its port
   gives it. The stores only grow, and one durable step is one appended record
   ([Objects.md](Objects.md#durability)); the durability order and the intent rule in AGENTS.md R22
