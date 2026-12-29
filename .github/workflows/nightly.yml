@@ -324,7 +324,7 @@ jobs:
     if: needs.tested.outputs.tested != 'true'
     runs-on: windows-2025-vs2026
     # Runners have differed by 1.8 times.
-    timeout-minutes: 120
+    timeout-minutes: 150
 
     strategy:
       fail-fast: false
