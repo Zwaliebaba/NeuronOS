@@ -86,23 +86,34 @@ decides from there on.
 of the device that decides it ([Objects.md](../Objects.md#consistency)). So one item at link *L* can say *from here,
 that device decides*, either for the objects it lists or for everything the giver decides, and for each of them it
 stands behind the giver's last entry below *L*. One statement is enough for a shutdown, however many objects there
-are. Each handover of a device has a number, 1 for its first, and the item states it.
+are.
 
-1. **The giver offers:** the receiver, the number, the link the handover will follow, and what is handed over.
-2. **The receiver takes.** It holds the giver's chain, with every item, up to that link. It is there, unlocked and
+**Each offer has a number of its own, and the number is the count's.** The count is kept outside the store (below).
+The giver raises it before it offers, and the value it then reads is the number. So no two offers of a device ever
+carry one number, also across a store that was put back, and at most one taking of a number can exist. An offer that
+comes to nothing leaves its number unused for good.
+
+**A handover's bytes follow wholly from its taking and the link it follows.** Nothing fresh is in it, and it is named
+by its content without the signature. A handover that is written a second time is then the same item, and no fork.
+
+1. **The giver takes a number.** Its store notes that it is about to raise the count, it raises the count, and the
+   store notes the number.
+2. **The giver offers:** the receiver, the number, the link the handover will follow, and what is handed over.
+3. **The receiver takes.** It holds the giver's chain, with every item, up to that link. It is there, unlocked and
    not suspended. It signs a *taking*, an item on its own chain that names the giver, the number, the link and what
    is handed over. Without a taking nothing is handed over, so a giver that was taken over can't hand what it
    decides to a device that never agreed and holds nothing.
-3. **The giver writes the handover**, with the taking inside it, to its store. From that write on it decides nothing
-   for those objects, also after a restart, and also when the item reached nobody.
-4. **The giver raises its count outside the store** to the handover's number (below), and only then sends the item.
+4. **The giver writes the handover**, with the taking inside it, to its store, and sends it. From that write on it
+   decides nothing for those objects, also after a restart, and also when the item reached nobody. A handover that
+   exists is never above the count, so it does not matter by which way it leaves the store, by sync or into a
+   backup.
 5. **The receiver begins when it holds the handover** and the giver's chain up to it, and not before. The item is
    signed, so any device may carry it.
 6. **Nothing is ever taken back.** The role returns only by a handover from the device that holds it.
 
-**If the giver goes down between 3 and 5**, the objects are frozen until the item reaches the receiver. That is no
-worse than today, where they are frozen whenever their deciding device is off. If it goes down between 3 and 4, it
-finds at its next start a handover in its store that is one above the count, raises the count and sends the item.
+**If the giver goes down between 4 and 5**, the objects are frozen until the item reaches the receiver. That is no
+worse than today, where they are frozen whenever their deciding device is off. If it goes down before 4, nothing was
+handed over, the number is used up, and it goes on deciding.
 
 ### Who decides, read from the chains alone
 
@@ -122,6 +133,10 @@ clock (AGENTS.md R25), and not the order in which anything arrived. For one obje
   one branch. That is the existing rule that a fork holds nothing by itself
   ([Identity.md](../Identity.md#device-lifecycle)), applied to the role. The screen says *held: this device's
   record has two versions*, on every device that holds both.
+- **What the receiver had decided under that handover is held** on every device that holds both branches, however
+  long ago it was decided. If the cut names the branch with the handover, it is in order again. If the cut names
+  the other, all of it stays held for review. That is a fourth case in which a *done* is taken back, beside the
+  three in [Objects.md](../Objects.md#the-deciding-device-is-fixed).
 - **What the giver signs for the object above its handover is refused**, as from any device that does not decide.
   What the receiver signs for it below its taking is refused too.
 - **Where a chain that the answer needs is not held**, the device does not know who decides. It accepts no decision
@@ -148,46 +163,60 @@ which is restarted on a train decides nothing until it is home. So the giver has
 place that putting the store back does not reach.
 
 - **The count.** A port may offer *a count that only rises and that putting the store back does not put back*. The
-  giver raises it to the handover's number in step 4. It is raised once for each handover, not for each write.
-- **At every start, before anything is decided,** the device reads the count and compares it with the highest
-  handover in its store. The check is in the program and not in the store, so a store put back to before the first
-  handover is caught as well.
-  - *Equal*, or no count and no handover: it goes on, alone and without a network too.
-  - *The store is one ahead:* step 4 was cut off. It raises the count.
-  - *The store is behind:* the store was put back. **The device decides nothing, for any object**, until it holds
-    its own chain again up to the handover that has the count's number. Those are its own signed items, and it gets
-    them from the receiver, which held the chain up to the handover, or from any device that carries them. The
-    screen says so.
-  - *The store has handovers and there is no count:* the count was lost. The device decides nothing by itself
-    again. You remove it and add the machine as a new device.
-- **A handover that reached nobody and was then lost with the store** leaves the count one above what anybody holds.
-  The receiver still holds its taking, and the giver's chain up to the link that the handover followed. The giver
-  takes that chain back from it. Its screen then says *this PC handed its work to the phone on Tuesday and no
-  longer has the record*, and with your yes it writes that handover again: the same number, behind the same link,
-  with the same taking. It never does so by itself. Should the first one turn up after all and differ, the two are
-  a fork, and the objects are frozen until a cut.
-- **The count has to live where the device's signing key lives.** A disk image that is put onto another machine
-  finds no count there. If the signing key travelled with the image, that machine would be the device, with its key
-  and without its memory. **So only a device whose signing key can't leave its hardware, and whose count is kept by
-  the same hardware, may hand over.** On another machine the image has no key and is no device at all. On the same
-  machine the count is there.
-- **A device without such hardware hands nothing over.** It decides as today, and may receive. What it receives
+  giver raises it once for each offer, in step 1, and not for each write. What it takes to raise it is kept where an
+  unlocked device's secrets are, so that being on the machine is not enough.
+- **A device is one that keeps a count from the day it is added, or never.** The event that adds the device says so,
+  and so does its store from its first day. A handover from a device that was not added so does not stand. A device
+  that was added without it becomes one only by being added anew. This is what makes a disk image on another
+  machine harmless, whatever state it is from: every store of this device says that it keeps a count, that machine
+  has none, and the start stops. Were the mark something the device learned later, an image from before that day
+  would start on another machine as the PC, and decide while the phone holds the PC's later handover.
+- **It does not depend on where the keys are.** The key that signs a chain's items is a working key, and today the
+  store keeps it ([ADR-076](ADR-076-the-owners-door.md)). Were every such key in the hardware, an image elsewhere
+  could sign nothing and the mark would not be needed. That costs a signature by the chip for every write a device
+  decides, and [ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md) has not settled it. The mark holds
+  either way.
+- **At every start, before anything is signed,** a device that keeps a count reads it and compares it with the
+  highest number its store has noted. The check is in the program and the mark is in every state of the store, so
+  a store put back to before the first handover is caught as well.
+  - *Equal:* it goes on, alone and without a network too.
+  - *The store noted that it was about to raise the count, and the count is one above:* step 1 was cut off. The
+    store notes the number as used up, and it goes on.
+  - *The count is above what the store noted:* the store was put back. **The device signs no item on its chain**,
+    and so decides nothing, for any object, until every number above its store's has been settled (next point).
+    Deciding nothing would not be enough: an approval, a withdrawal or a certificate signed from the old state
+    forks its chain below the handover, and that takes the receiver's work out of order.
+  - *There is no count:* the count was lost, or this is another machine. The device signs nothing again. You remove
+    it and add the machine as a new device.
+- **Settling a number.** For each number between the store's and the count, the device needs one of three:
+  - *The handover of that number*, and its own chain up to it. They are its own signed items, and it gets them from
+    the receiver, which held the chain up to the handover, or from any device that carries them.
+  - *The taking of that number, where the handover was lost with the store.* The receiver holds it, and the giver's
+    chain up to the link that the handover followed. The giver takes that chain back. Its screen says *this PC
+    handed its work to the phone on Tuesday and no longer has the record*, and with your yes it writes the handover
+    again. It is the same item as the first, so a first one that turns up after all changes nothing. There is one
+    taking of a number at most, so it can name no other receiver. It never does so by itself.
+  - *Every home device of yours has answered that it signed no taking of that number.* Then the offer came to
+    nothing and the number is used up.
+  - **Where none of the three is reached, the device stays stopped**, and you remove it and add the machine anew.
+    That is also the end when another program on the machine raised the count: the device waits for a handover
+    that never was.
+- **A device that keeps no count hands nothing over.** It decides as today, and may receive. What it receives
   stays with it until it is removed, and the page says so before you hand anything to it.
 - **A copied key is not this case.** Whoever holds a device's key in two places can make a fork today, and can
   after this. A fork freezes, and a removal ends it.
 
 **A second net, for every device.** A device that is shown an item of its own chain that it does not hold knows
-that its store was put back or that its key is in two places. It stops deciding, for every object, until it holds
-its chain up to that item, and says so on the screen. After a start it asks the devices it can reach for the end of
-its own chain before it decides the first time, and waits a few seconds for an answer, never for a device that is
+that its store was put back or that its key is in two places. It signs no item, and so decides nothing, until it
+holds its chain up to that item, and says so on the screen. After a start it asks the devices it can reach for the
+end of its own chain before it signs the first time, and waits a few seconds for an answer, never for a device that is
 not there. ADR-032 left this to the identity broker. It prevents nothing by itself, and it shortens the time in
 which a device that was put back decides, with a handover or without.
 
 **What is not known.** Whether Windows lets a confined process keep such a count in the TPM, and what each use
-costs in time. Whether a device's signing key will be in the TPM at all
-([ADR-146](ADR-146-who-reaches-the-chip-and-the-security-keys.md) is not settled). What a phone's platform offers,
-and whether its own backup puts it back. **P67 begins with that trial on the owner's machines**, and a machine on
-which it fails does not hand over.
+costs in time. Whether a counter that is deleted and made anew there starts at the highest value any counter of that
+chip ever had, as the chip's specification says. What a phone's platform offers, and whether its own backup puts it
+back. **P67 begins with that trial on the owner's machines**, and a machine on which it fails does not hand over.
 
 ### Removals, suspensions and the handover
 
@@ -210,6 +239,9 @@ which it fails does not hand over.
     two devices decide until they meet. That is the same as removing a device that is still running, which the
     design accepts today, and the rule above then holds the phone's part.
   - It costs a wait at a removal, which is rare and which you do yourself.
+  - **Both steps are what a device does, and no rule.** A removal that was signed for an event made elsewhere
+    skips them. What has to be safe by itself is the rule: the heir decides from its start, and a receiver whose
+    handover is above that start is held.
 - **A receiver that is removed** passes the role to its heir, also for what was handed to it above its cut. The
   heir starts those objects at the handover, and what the removed receiver decided for them is held.
 - **A receiver that is suspended** leaves the objects frozen until the lift or a removal. A giver sees only the
@@ -269,7 +301,7 @@ is. **The second version has not been reviewed.** P67 is not built before it has
 
 | What the review found | The answer |
 |---|---|
-| A store that is put back forgets the handover, and then two live devices decide | [A store that is put back](#a-store-that-is-put-back): a count outside the store, kept by the hardware that keeps the signing key. The review's first direction, asking another device at each start, is not taken, and that section says why |
+| A store that is put back forgets the handover, and then two live devices decide | [A store that is put back](#a-store-that-is-put-back): a count outside the store, on a device that is marked as keeping one from the day it is added. The review's first direction, asking another device at each start, is not taken, and that section says why |
 | An effect has to name the handover it was decided under | [Effects, and what was under way](#effects-and-what-was-under-way) |
 | Who decides when two entries stand at one place must not depend on what arrived first | [Who decides, read from the chains alone](#who-decides-read-from-the-chains-alone): a fork at or below a handover freezes the object until a cut |
 | The receiver's yes was not in the handover, and the receiver may be suspended or removed by then | The taking, and [Removals, suspensions and the handover](#removals-suspensions-and-the-handover) |
@@ -281,12 +313,19 @@ is. **The second version has not been reviewed.** P67 is not built before it has
 - **An heir and a receiver could both decide.** The PC hands over to the phone, and before the phone has met your
   server you remove the PC there and name the server as heir. The answer is that a removal asks first and an heir
   tells first.
-- **A disk image on another machine** has the store and not the count. The answer is that the count and the signing
-  key are kept by the same hardware.
+- **A disk image on another machine** has the store and not the count. The answer is that a device keeps a count
+  from the day it is added, and that a start without the count stops.
 
-**The price, which the first version did not have.** Handing over needs hardware that keeps the signing key and a
-count. A device without it decides as today and hands nothing over. So P67 waits for the trial named above and for
-what ADR-146 settles, and until then a PC that is off keeps what it decides, as now.
+**Changed on 2026-12-29 after a second review of this version:** the number comes from the count and is taken before
+the offer; the mark at adding in place of "the signing key in the same hardware"; a device that was put back signs
+nothing; what becomes of the receiver's work at a fork; how a number is settled; a handover that is the same item
+when written again.
+
+**The price, which the first version did not have.** Handing over needs hardware that keeps a count, and a device
+that was added as one that keeps it. A device without it decides as today and hands nothing over. **If a phone's
+platform gives no such count, a phone takes the role and can't give it back**: the PC hands over in the evening, and
+in the morning the role returns only by removing the phone. That decides whether P67 gives what was asked for, and
+it is put to the owner with the trial's result.
 
 ## Limits
 
@@ -295,15 +334,21 @@ what ADR-146 settles, and until then a PC that is off keeps what it decides, as 
   phone up, and what needs your yes can be sent from it. Work that goes on unattended wants a machine that stays on.
 - **The handover needs the receiver to be on at that moment.** A PC that is shut down while the phone is off hands
   nothing over.
-- **The handover needs hardware** that keeps the device's signing key and a count. Which machines have it, and
-  whether NeuronCore can reach it there, is not known.
-- **A device that was put back decides nothing until it has its handovers again**, also for objects it never handed
-  over. It can't tell which those are.
-- **A fork freezes.** Whoever holds a copy of a giver's key can freeze what that device handed over, until a cut. It
-  could already set aside that device's own work by a fork.
+- **The handover needs hardware** that keeps a count. Which machines have it, and whether NeuronCore can reach it
+  there, is not known. A device that is yours today hands over only after it was added anew.
+- **A device that was put back signs nothing until every number is settled**, also for objects it never handed
+  over. It can't tell which those are. Where a number can't be settled, the machine is added anew.
+- **A receiver that is put back** forgets that it took the role, which is safe. But its next item forks its chain
+  below the taking, and what it received is frozen until a cut.
+- **A device that only one device of yours knows of**, and that then took a handover whose record was lost, is not
+  asked when a number is settled. The log is made fresh first, and this is what is left of it.
+- **A fork freezes.** Whoever holds a copy of a giver's key can freeze what that device handed over, and take what
+  the receiver decided under it out of order, until a cut. It could already set aside that device's own work by a
+  fork.
 - **A virtual machine whose chip is put back together with its disk** has a count that was put back too. Nothing
-  here catches that before the device meets another. The second net and the freeze at a fork are what is left.
-- **Clearing the chip ends the device.** The key and the count go with it, and the machine is added as a new device.
+  here catches that before the device meets another. The second net, the freeze at a fork and the holding that
+  an effect names are what is left. The page that offers a handover says so on a machine that it can see is virtual.
+- **Clearing the chip ends the device.** The count goes with it, and the machine is added as a new device.
 - An object with several hosts, or a deciding device that moves by a vote of the others, stays deferred with quorum
   consensus.
 - How many objects one handover may list, where it does not hand over everything, is settled by the package
@@ -334,6 +379,12 @@ order as since [ADR-151](ADR-151-one-answer-for-the-replacements-of-a-root-key.m
   device that holds the same items.
 - **Heirs.** An heir and a receiver that has been given the removal never both decide. What an heir decides after
   you told it to start without an answer is held or in order by the same rule on every device.
+
+Cases that the second review named, each of them in the harness: a number offered to two receivers one after the
+other, and a handover written again; a stop between writing the handover and anything after it, with sync running;
+an image from before the first handover that is started without a count; a device that was put back and is asked
+to sign an item that is no decision; a fork that appears below a handover after the receiver decided; a removal
+that asked nobody.
 
 Between whole simulated installations: a goodbye, a shutdown that is cut off at every step of the handover, a store
 put back at every step with the count kept, a device that says goodbye and stays, and an effect under way.
