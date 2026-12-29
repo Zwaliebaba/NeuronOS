@@ -26,7 +26,17 @@ What it answers (ADR-105, and "What it rests on" in ADR-144):
 5. Is a key of the TPM kept as a file, so that a copy put back after the key was deleted works again? This is tried
    with a test key's own file.
 6. Does a program confined as NeuronCore's broker is reach the TPM, and if not, what does Windows refuse it?
-   KeyChipConfined-*.exe beside this file does that, in eight ways from not confined to confined as `Chip` is meant.
+   KeyChipConfined-*.exe beside this file does that, in eleven ways from not confined to confined as `Chip` is meant.
+
+    python TryKeyChip.py --count
+
+is a trial of its own and no part of the ordinary run: can NeuronCore keep a count in the TPM that only goes up, which a
+disk put back from a backup can't set back (ADR-154)? It makes a counter in the TPM, raises it, deletes it, makes it anew to
+see that it doesn't begin lower, lets KeyChipConfined raise it from each confinement, and deletes it again. It uses no key
+and gives no authorization that could be wrong, so the TPM's count of wrong tries stays as it is. WHAT STAYS: nothing that
+can be seen or takes room. But a TPM begins every new counter at the highest value any of its counters ever had, so that
+number in the TPM is about twenty higher afterwards, for good. It is a number of 64 bits and nothing else reads it. What it
+prints is also written to TryKeyChipCount.txt.
 
 The curve arithmetic below is only here to check the TPM's answers against a second source. It is not constant-time
 and must never be used for a real key.
@@ -82,6 +92,73 @@ LOCKOUT_PROPERTIES = ("wrong tries counted now", "tries before it locks", "secon
 PERMANENT_PROPERTY = 0x200
 PERMANENT_BITS = ((0, "the owner's"), (1, "the endorsement's"), (2, "THE ONE THAT RESETS THE COUNT OF WRONG TRIES"))
 IN_LOCKOUT_BIT = 9
+
+# The count (TPM 2.0 Library, parts 2 and 3). Two places in the part of the TPM that its owner gives out, picked for this
+# trial: "NC", and the next one for a confined program to make and delete.
+COUNT_INDEX = 0x01804E43
+CONFINED_COUNT_INDEX = 0x01804E44
+# A counter, written and read with its own authorization, and a wrong one is never counted as a wrong try (TPMA_NV_NO_DA).
+COUNT_ATTRIBUTES = 0x02040014
+NV_WRITTEN = 0x20000000
+TPM_RH_OWNER = 0x40000001
+TPM_RS_PW = 0x40000009
+TPM_RC_NO_SUCH_HANDLE = 0x18B
+NV_PROPERTIES = ((0x202, "places in use"), (0x20A, "counters in use"), (0x20B, "counters still to be had"))
+
+
+def tpm_command(code, handles, authorization=None, parameters=b""):
+    """One command to the TPM. With an authorization it goes as a password, which is all that a trial needs."""
+    body = b"".join(struct.pack(">I", handle) for handle in handles)
+    if authorization is not None:
+        session = struct.pack(">IHBH", TPM_RS_PW, 0, 0, len(authorization)) + authorization
+        body += struct.pack(">I", len(session)) + session
+    body += parameters
+    return struct.pack(">HII", 0x8001 if authorization is None else 0x8002, 10 + len(body), code) + body
+
+
+def make_count_command(index, authorization):
+    """TPM2_NV_DefineSpace, with the owner's authorization, which has to be empty."""
+    public = struct.pack(">IHIHH", index, 0x000B, COUNT_ATTRIBUTES, 0, 8)
+    parameters = struct.pack(">H", len(authorization)) + authorization + struct.pack(">H", len(public)) + public
+    return tpm_command(0x12A, [TPM_RH_OWNER], b"", parameters)
+
+
+def raise_count_command(index, authorization):
+    return tpm_command(0x134, [index, index], authorization)
+
+
+def read_count_command(index, authorization):
+    return tpm_command(0x14E, [index, index], authorization, struct.pack(">HH", 8, 0))
+
+
+def look_at_count_command(index):
+    return tpm_command(0x169, [index])
+
+
+def delete_count_command(index):
+    return tpm_command(0x122, [TPM_RH_OWNER, index], b"")
+
+
+def answer_code(answer):
+    if len(answer) < 10:
+        raise ValueError(f"the TPM answered {len(answer)} bytes")
+    return struct.unpack(">I", answer[6:10])[0]
+
+
+def count_in(answer):
+    """The count in the answer to a reading."""
+    if answer_code(answer) != 0 or len(answer) < 24 or struct.unpack(">H", answer[14:16])[0] != 8:
+        raise ValueError(f"the TPM answered {answer[:24].hex()}")
+    return int.from_bytes(answer[16:24], "big")
+
+
+def is_this_trials_count(answer, index):
+    """Whether what stands at a place is a counter as this trial makes one."""
+    if answer_code(answer) != 0 or len(answer) < 26:
+        return False
+    found, _, attributes, policy_size, size = struct.unpack(">IHIHH", answer[12:26])
+    return found == index and attributes & ~NV_WRITTEN == COUNT_ATTRIBUTES and policy_size == 0 and size == 8
+
 
 # P-256 (FIPS 186-4, D.1.2.3; SEC 2, 2.4.2).
 P = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
@@ -283,6 +360,175 @@ class KeyStore:
 
     def free(self, handle):
         self.dll.NCryptFreeObject(handle)
+
+
+class Tpm:
+    """The TPM through Windows's own service for it."""
+
+    def __init__(self):
+        self.tbs = ctypes.WinDLL("tbs.dll")
+        self.context = ctypes.c_void_p()
+        parameters = (ctypes.c_uint32 * 2)(2, 1 << 2)  # TBS_CONTEXT_PARAMS2: version 2, TPM 2.0
+        status = self.tbs.Tbsi_Context_Create(parameters, ctypes.byref(self.context))
+        if status != 0:
+            raise Refused("Tbsi_Context_Create", status)
+
+    def send(self, command):
+        answer, size = ctypes.create_string_buffer(4096), ctypes.c_uint32(4096)
+        status = self.tbs.Tbsip_Submit_Command(self.context, 0, 200, command, len(command), answer, ctypes.byref(size))
+        if status != 0:
+            raise Refused("Tbsip_Submit_Command", status)
+        return answer.raw[: size.value]
+
+    def close(self):
+        self.tbs.Tbsip_Context_Close(self.context)
+
+
+def check_count(report, tpm, program):
+    """Makes a counter in the TPM, raises it, and deletes it. `tpm` has send(); `program` runs the confined trial or is None."""
+    flags = read_properties(tpm.send(struct.pack(">HIIIII", 0x8001, 22, 0x17A, 6, PERMANENT_PROPERTY, 1)), PERMANENT_PROPERTY, 1)[0]
+    if flags is None or flags & 1:
+        report.say("          the owner's authorization of this TPM is set or can't be seen: nothing is tried, so that none is wrong")
+        return False
+
+    def say_room(when):
+        try:
+            answer = tpm.send(struct.pack(">HIIIII", 0x8001, 22, 0x17A, 6, NV_PROPERTIES[0][0], NV_PROPERTIES[-1][0] - NV_PROPERTIES[0][0] + 1))
+            pairs = dict(struct.unpack(">II", answer[19 + 8 * i : 27 + 8 * i]) for i in range(struct.unpack(">I", answer[15:19])[0]))
+            report.say(f"          the TPM {when}: " + ", ".join(f"{name} {pairs.get(number)}" for number, name in NV_PROPERTIES))
+        except (Refused, ValueError, struct.error) as error:
+            report.say(f"          the TPM's room can't be read {when} ({error})")
+
+    def step(name, command, expected=0):
+        def body():
+            start = time.perf_counter()
+            code = answer_code(tpm.send(command))
+            return code == expected, f"the TPM answered 0x{code:X}, in {(time.perf_counter() - start) * 1000:.0f} ms"
+
+        return report.check(name, body)
+
+    def is_absent(index):
+        return answer_code(tpm.send(look_at_count_command(index))) == TPM_RC_NO_SUCH_HANDLE
+
+    def clear(index):
+        """True if nothing stands at the place, after deleting what an earlier trial left there."""
+        answer = tpm.send(look_at_count_command(index))
+        if answer_code(answer) == TPM_RC_NO_SUCH_HANDLE:
+            return True
+        if not is_this_trials_count(answer, index):
+            report.say(f"  FAILED  place 0x{index:08X} of the TPM holds something that is not this trial's. Nothing is tried")
+            report.results["the places are free"] = False
+            return False
+        report.say(f"          place 0x{index:08X} holds a counter that an earlier trial left")
+        return step("deleting it", delete_count_command(index))
+
+    def say_wrong_tries(when):
+        try:
+            tries = read_properties(
+                tpm.send(struct.pack(">HIIIII", 0x8001, 22, 0x17A, 6, FIRST_LOCKOUT_PROPERTY, 1)), FIRST_LOCKOUT_PROPERTY, 1
+            )[0]
+            report.say(f"          wrong tries that the TPM counts {when}: {tries}")
+        except (Refused, ValueError) as error:
+            report.say(f"          the TPM's count of wrong tries can't be read {when} ({error})")
+
+    say_wrong_tries("before")
+    say_room("before")
+    if not (clear(COUNT_INDEX) and clear(CONFINED_COUNT_INDEX)):
+        return False
+    authorization = secrets.token_bytes(32)
+    if not step("MAKING A COUNTER IN THE TPM, without administrator rights", make_count_command(COUNT_INDEX, authorization)):
+        report.say("          nothing was made")
+        return False
+    try:
+        values = []
+
+        def raises():
+            times = []
+            for _ in range(3):
+                start = time.perf_counter()
+                code = answer_code(tpm.send(raise_count_command(COUNT_INDEX, authorization)))
+                times.append(time.perf_counter() - start)
+                if code != 0:
+                    return False, f"the TPM answered 0x{code:X}"
+                values.append(count_in(tpm.send(read_count_command(COUNT_INDEX, authorization))))
+            is_good = values[1] == values[0] + 1 and values[2] == values[1] + 1
+            return is_good, f"it read {values}, {milliseconds(times)}"
+
+        if not report.check("raising it three times, by one each", raises):
+            return False
+        say_room("with the counter")
+        if not step("deleting it", delete_count_command(COUNT_INDEX)):
+            return False
+        authorization = secrets.token_bytes(32)
+        if not step("making it anew", make_count_command(COUNT_INDEX, authorization)):
+            return False
+
+        def begins_higher():
+            code = answer_code(tpm.send(raise_count_command(COUNT_INDEX, authorization)))
+            if code != 0:
+                return False, f"the TPM answered 0x{code:X}"
+            values.append(count_in(tpm.send(read_count_command(COUNT_INDEX, authorization))))
+            return values[-1] > values[-2], f"it read {values[-1]} after {values[-2]}"
+
+        report.check("A COUNTER MADE ANEW DOES NOT BEGIN LOWER", begins_higher)
+        if program is not None:
+            second = secrets.token_bytes(32)
+            commands = (
+                ("raise", raise_count_command(COUNT_INDEX, authorization)),
+                ("read", read_count_command(COUNT_INDEX, authorization)),
+                ("make", make_count_command(CONFINED_COUNT_INDEX, second)),
+                ("delete", delete_count_command(CONFINED_COUNT_INDEX)),
+            )
+            program(",".join(f"{name}={command.hex()}" for name, command in commands))
+            report.check(
+                "the count after the confined programs",
+                lambda: (True, f"it reads {count_in(tpm.send(read_count_command(COUNT_INDEX, authorization)))} after {values[-1]}"),
+            )
+    finally:
+        step("deleting the counter", delete_count_command(COUNT_INDEX))
+        if not is_absent(CONFINED_COUNT_INDEX):
+            step("deleting the counter that a confined program left", delete_count_command(CONFINED_COUNT_INDEX))
+        report.check("nothing of the trial is left in the TPM", lambda: (is_absent(COUNT_INDEX) and is_absent(CONFINED_COUNT_INDEX), "looked"))
+        say_room("after")
+        say_wrong_tries("after")
+    return True
+
+
+def run_count(report):
+    """The trial of the count, on this PC's TPM."""
+    try:
+        tpm = Tpm()
+    except (Refused, OSError) as error:
+        report.say(f"  FAILED  opening the TPM through Windows: {error}")
+        return False
+    program = pathlib.Path(__file__).resolve().with_name(f"KeyChipConfined-{machine()}.exe")
+
+    def confined(commands):
+        if not program.exists():
+            report.say(f"          {program.name} is not beside this script: no confined program was tried")
+            return
+        try:
+            done = subprocess.run(
+                [str(program), "count", commands], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900, check=False
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            report.say(f"          the confined trial did not run: {error}")
+            return
+        for line in done.stdout.decode("ascii", "replace").splitlines():
+            report.say("          " + line)
+
+    try:
+        try:
+            check_count(report, tpm, confined)
+        except (Refused, ValueError, struct.error) as error:
+            report.results["the trial of the count"] = False
+            report.say(f"  FAILED  the trial of the count: {error}")
+    finally:
+        tpm.close()
+    failed = [name for name, is_good in report.results.items() if not is_good]
+    report.say()
+    report.say("RESULT: " + ("the TPM keeps a count for NeuronCore." if not failed else "not everything works. Failed: " + "; ".join(failed) + "."))
+    return not failed
 
 
 def tpm_properties(first, count):
@@ -866,12 +1112,13 @@ def main():
     parser.add_argument("--look", action="store_true", help="only look for a kept lockout authorization")
     parser.add_argument("--clean", action="store_true", help="list the test keys that earlier runs left, and delete them")
     parser.add_argument("--yes", action="store_true", help="with --clean: delete without asking")
+    parser.add_argument("--count", action="store_true", help="a trial of its own: keep a count in the TPM, and delete it")
     arguments = parser.parse_args()
     is_rehearsal = arguments.rehearse
     if sys.platform != "win32":
         sys.exit("This runs on Windows only.")
     report = Report()
-    report.say(f"TryKeyChip 5, Windows {platform.version()}, {machine()}, Python {platform.python_version()}")
+    report.say(f"TryKeyChip 6, Windows {platform.version()}, {machine()}, Python {platform.python_version()}")
     if arguments.look:
         say_account(report)
         look_for_lockout_authorization(report)
@@ -882,8 +1129,12 @@ def main():
         except Refused as error:
             report.say(f"  FAILED  {error}")
             return 1
-    is_good = run(report, is_rehearsal, 5 if arguments.wrong_tries else 1)
-    path = pathlib.Path(__file__).resolve().with_suffix(".txt")
+    if arguments.count:
+        is_good = run_count(report)
+        path = pathlib.Path(__file__).resolve().with_name("TryKeyChipCount.txt")
+    else:
+        is_good = run(report, is_rehearsal, 5 if arguments.wrong_tries else 1)
+        path = pathlib.Path(__file__).resolve().with_suffix(".txt")
     try:
         path.write_text("\n".join(report.lines) + "\n", encoding="utf-8")
         print(f"\nAlso written to {path}")

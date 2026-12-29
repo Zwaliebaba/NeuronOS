@@ -1,8 +1,11 @@
 // Tries whether a program confined as NeuronCore's services are (ADR-025) reaches the TPM through Windows's key store, and
-// if not, what stops it. Run by TryKeyChip.py: KeyChipConfined <tpm|software>. It starts itself again in eight ways, from
+// if not, what stops it. Run by TryKeyChip.py: KeyChipConfined <tpm|software>. It starts itself again in eleven ways, from
 // not confined at all to confined as `Chip` would be (ADR-146, with the second fence of ADR-147), and each start says what
 // it reached and what Windows refused. A trial for the owner's PC, no part of the product. It ends with 0 if a start in an
 // AppContainer reached the keys.
+//
+// KeyChipConfined count <commands> is another trial, which TryKeyChip.py --count starts: each way sends the TPM the commands
+// that the script wrote, for a counter in it (ADR-154).
 //
 // It makes test keys whose names begin "NeuronCore confined trial" and deletes them. It never gives a wrong authorization,
 // changes no setting, and sends the TPM one command of its own, which only reads.
@@ -16,6 +19,7 @@
 #include <sddl.h>
 #include <userenv.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -302,6 +306,73 @@ void SayWhatIsRefused()
   Win32Step("writing a file in its folder for data, which is deleted at once", ErrorIf(written == INVALID_HANDLE_VALUE));
   if (written != INVALID_HANDLE_VALUE)
     CloseHandle(written);
+}
+
+/// Sends the TPM the commands that TryKeyChip.py wrote, each as name=hex with commas between, and says how each went. They
+/// raise and read a counter that the script made, and make and delete one of this program's own (ADR-154).
+bool TryCount(const std::wstring& _commands)
+{
+  const HMODULE tbs = LoadLibraryExW(L"tbs.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (tbs == nullptr)
+  {
+    Win32Step("loading Windows's library for the TPM, tbs.dll", ErrorIf(true));
+    return false;
+  }
+  using Create = UINT32(WINAPI*)(const void*, void**);
+  using Close = UINT32(WINAPI*)(void*);
+  using Submit = UINT32(WINAPI*)(void*, UINT32, UINT32, const BYTE*, UINT32, BYTE*, UINT32*);
+  const auto create = reinterpret_cast<Create>(reinterpret_cast<void*>(GetProcAddress(tbs, "Tbsi_Context_Create")));
+  const auto close = reinterpret_cast<Close>(reinterpret_cast<void*>(GetProcAddress(tbs, "Tbsip_Context_Close")));
+  const auto submit = reinterpret_cast<Submit>(reinterpret_cast<void*>(GetProcAddress(tbs, "Tbsip_Submit_Command")));
+  if (create == nullptr || close == nullptr || submit == nullptr)
+    return false;
+  const std::array<UINT32, 2> parameters = {2, 1u << 2}; // TBS_CONTEXT_PARAMS2: version 2, a TPM 2.0
+  void* context = nullptr;
+  if (!Step("opening the TPM's service (Tbsi_Context_Create)", static_cast<SECURITY_STATUS>(create(parameters.data(), &context))))
+    return false;
+  bool isGood = true;
+  std::size_t at = 0;
+  while (at < _commands.size())
+  {
+    const std::size_t end = std::min(_commands.find(L',', at), _commands.size());
+    const std::size_t equals = _commands.find(L'=', at);
+    if (equals == std::wstring::npos || equals >= end || end - equals > 1024)
+      break;
+    std::string name;
+    for (std::size_t index = at; index < equals && name.size() < 16; ++index)
+      name.push_back(_commands[index] >= L'a' && _commands[index] <= L'z' ? static_cast<char>(_commands[index]) : '?');
+    std::vector<BYTE> command;
+    const auto digit = [](wchar_t _letter) -> BYTE
+    {
+      return static_cast<BYTE>(_letter >= L'0' && _letter <= L'9' ? _letter - L'0' : _letter >= L'a' && _letter <= L'f' ? _letter - L'a' + 10 : 0);
+    };
+    for (std::size_t index = equals + 1; index + 1 < end; index += 2)
+      command.push_back(static_cast<BYTE>(digit(_commands[index]) << 4 | digit(_commands[index + 1])));
+    std::array<BYTE, 512> answer{};
+    auto answerBytes = static_cast<UINT32>(answer.size());
+    const UINT32 sent = submit(context, 0, 200, command.data(), static_cast<UINT32>(command.size()), answer.data(), &answerBytes);
+    unsigned long code = 0xFFFFFFFF;
+    if (sent == 0 && answerBytes >= 10)
+      code = (static_cast<unsigned long>(answer[6]) << 24) | (static_cast<unsigned long>(answer[7]) << 16) |
+             (static_cast<unsigned long>(answer[8]) << 8) | answer[9];
+    std::string says = "the counter: " + name;
+    if (sent != 0)
+      says += " (Windows answered " + Hex(sent) + ")";
+    else if (code != 0)
+      says += " (the TPM answered " + Hex(code) + ")";
+    else if (name == "read" && answerBytes >= 24)
+    {
+      unsigned long long count = 0;
+      for (std::size_t index = 16; index < 24; ++index)
+        count = count << 8 | answer[index];
+      says += ", it reads " + std::to_string(count);
+    }
+    Say(std::string("  ") + (sent == 0 && code == 0 ? "ok      " : "REFUSED ") + says);
+    isGood = isGood && sent == 0 && code == 0;
+    at = end + 1;
+  }
+  close(context);
+  return isGood;
 }
 
 /// What a program that was broken into could do beside its job: use the account's software keys, and write to the one
@@ -753,6 +824,77 @@ DWORD RunConfined(std::wstring& _path, PSID _container, const Way& _way, const s
   return result;
 }
 
+std::vector<Way> Ways()
+{
+  const std::vector<const wchar_t*> none;
+  const std::vector<const wchar_t*> two = {L"lpacCryptoServices", L"registryRead"};
+  // Measured on the owner's x64 PC with versions 3 and 4: the TPM's key store needs what windows are made of (PCPKsp.dll names
+  // SHELL32.dll). The TPM's device admits Authenticated Users, every AppContainer and one capability (S-1-15-3-9, shared user
+  // certificates). So the second fence shuts it, as it holds writing to the account, the logon and Everyone, and a less
+  // privileged AppContainer reaches it only with that capability, which also opened a key made outside the container. These
+  // ways try the fence with Authenticated Users as a fourth name, and what each way that works reaches beside the TPM.
+  // From the least confined to the most, as the last that works is the one to go on with.
+  return {
+    {"1, not confined, to compare", Container::None, none, Profile::Open, false, Token::AsItIs, false},
+    {"2, not confined, the second fence with a fourth name, and nothing else", Container::None, none, Profile::Open, false,
+     Token::FencedWithSignedIn, false},
+    {"3, ordinary AppContainer, only the profile's folder open, the token of SecurityKey, all other limits (way 7 of version 4)",
+     Container::Ordinary, none, Profile::FolderOpen, false, Token::Lowered, true},
+    {"4, way 3 with the second fence with a fourth name", Container::Ordinary, none, Profile::FolderOpen, false,
+     Token::FencedWithSignedIn, true},
+    {"5, less privileged AppContainer, two capabilities and the one that the TPM's device names, the token of SecurityKey, all other "
+     "limits (way 10 of version 4)",
+     Container::LessPrivileged, two, Profile::FolderOpen, false, Token::Lowered, true, true},
+    {"6, way 5 with no capability but the one that the TPM's device names", Container::LessPrivileged, none, Profile::FolderOpen, false,
+     Token::Lowered, true, true},
+    {"7, way 6 with the second fence with a fourth name", Container::LessPrivileged, none, Profile::FolderOpen, false,
+     Token::FencedWithSignedIn, true, true},
+    {"8, way 5 with the second fence with a fourth name", Container::LessPrivileged, two, Profile::FolderOpen, false,
+     Token::FencedWithSignedIn, true, true},
+    // Without what windows are made of the TPM's key store doesn't load. A counter needs only Windows's service for the TPM.
+    {"9, way 3 without what windows are made of", Container::Ordinary, none, Profile::FolderOpen, true, Token::Lowered, true},
+    {"10, way 6 without what windows are made of", Container::LessPrivileged, none, Profile::FolderOpen, true, Token::Lowered, true,
+     true},
+    {"11, way 7 without what windows are made of", Container::LessPrivileged, none, Profile::FolderOpen, true,
+     Token::FencedWithSignedIn, true, true},
+  };
+}
+
+/// Has each way raise and read the counter that TryKeyChip.py made, and make and delete one of its own.
+int CountTrial(const std::wstring& _commands)
+{
+  std::wstring path(32'768, L'\0');
+  path.resize(GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())));
+  PSID container = nullptr;
+  HRESULT made = CreateAppContainerProfile(CONTAINER_NAME, CONTAINER_NAME, L"NeuronCore trial", nullptr, 0, &container);
+  if (made == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
+    made = DeriveAppContainerSidFromAppContainerName(CONTAINER_NAME, &container);
+  if (FAILED(made) || !Grant(path, container))
+  {
+    Say("the AppContainer can't be made or given this program's file");
+    return 2;
+  }
+  std::vector<std::vector<std::uint8_t>> deviceCapabilities = SayWhoReachesTheTpm();
+  std::string reached;
+  std::string refused;
+  for (const Way& way : Ways())
+  {
+    Say(std::string("way ") + way.says + ":");
+    DWORD ended = ERROR_GEN_FAILURE;
+    if (way.container != Container::None && !MakeProfileAnew(container, way.profile))
+      Say("  its profile can't be prepared");
+    else
+      ended = RunConfined(path, container, way, L"countchild tpm " + _commands + L" x", deviceCapabilities);
+    const std::string digits(way.says, std::string(way.says).find(','));
+    (ended == 0 ? reached : refused) += ((ended == 0 ? reached : refused).empty() ? "" : ", ") + digits;
+  }
+  Say("KEPT THE COUNT: " + (reached.empty() ? std::string("no way") : "way " + reached));
+  Say("DID NOT: " + (refused.empty() ? std::string("no way") : "way " + refused));
+  FreeSid(container);
+  DeleteAppContainerProfile(CONTAINER_NAME);
+  return reached.empty() ? 1 : 0;
+}
+
 int Trial(const std::wstring& _kind, const wchar_t* _provider)
 {
   std::wstring path(32'768, L'\0');
@@ -787,32 +929,7 @@ int Trial(const std::wstring& _kind, const wchar_t* _provider)
   std::vector<std::vector<std::uint8_t>> deviceCapabilities;
   if (_kind == L"tpm")
     deviceCapabilities = SayWhoReachesTheTpm();
-  const std::vector<const wchar_t*> none;
-  const std::vector<const wchar_t*> two = {L"lpacCryptoServices", L"registryRead"};
-  // Measured on the owner's x64 PC with versions 3 and 4: the TPM's key store needs what windows are made of (PCPKsp.dll names
-  // SHELL32.dll). The TPM's device admits Authenticated Users, every AppContainer and one capability (S-1-15-3-9, shared user
-  // certificates). So the second fence shuts it, as it holds writing to the account, the logon and Everyone, and a less
-  // privileged AppContainer reaches it only with that capability, which also opened a key made outside the container. These
-  // ways try the fence with Authenticated Users as a fourth name, and what each way that works reaches beside the TPM.
-  // From the least confined to the most, as the last that works is the one to go on with.
-  const std::vector<Way> ways = {
-    {"1, not confined, to compare", Container::None, none, Profile::Open, false, Token::AsItIs, false},
-    {"2, not confined, the second fence with a fourth name, and nothing else", Container::None, none, Profile::Open, false,
-     Token::FencedWithSignedIn, false},
-    {"3, ordinary AppContainer, only the profile's folder open, the token of SecurityKey, all other limits (way 7 of version 4)",
-     Container::Ordinary, none, Profile::FolderOpen, false, Token::Lowered, true},
-    {"4, way 3 with the second fence with a fourth name", Container::Ordinary, none, Profile::FolderOpen, false,
-     Token::FencedWithSignedIn, true},
-    {"5, less privileged AppContainer, two capabilities and the one that the TPM's device names, the token of SecurityKey, all other "
-     "limits (way 10 of version 4)",
-     Container::LessPrivileged, two, Profile::FolderOpen, false, Token::Lowered, true, true},
-    {"6, way 5 with no capability but the one that the TPM's device names", Container::LessPrivileged, none, Profile::FolderOpen, false,
-     Token::Lowered, true, true},
-    {"7, way 6 with the second fence with a fourth name", Container::LessPrivileged, none, Profile::FolderOpen, false,
-     Token::FencedWithSignedIn, true, true},
-    {"8, way 5 with the second fence with a fourth name", Container::LessPrivileged, two, Profile::FolderOpen, false,
-     Token::FencedWithSignedIn, true, true},
-  };
+  const std::vector<Way> ways = Ways();
   const Way* enough = nullptr;
   std::string reached;
   std::string refused;
@@ -885,12 +1002,16 @@ int wmain(int _argumentCount, wchar_t** _arguments)
 {
   const std::vector<std::wstring> arguments(_arguments, _arguments + _argumentCount);
   const bool isChild = arguments.size() == 5;
+  if (arguments.size() == 3 && arguments[1] == L"count" && arguments[2].size() < 4000)
+    return CountTrial(arguments[2]);
   if (!isChild && arguments.size() != 2)
     return 2;
   const std::wstring& kind = arguments[isChild ? 2 : 1];
   if (kind != L"tpm" && kind != L"software")
     return 2;
   const wchar_t* const provider = kind == L"tpm" ? MS_PLATFORM_CRYPTO_PROVIDER : MS_KEY_STORAGE_PROVIDER;
+  if (isChild && arguments[1] == L"countchild")
+    return TryCount(arguments[3]) ? 0 : 1;
   if (isChild && arguments[1] == L"child")
     return TryKeys(provider, arguments[3], arguments[4], kind == L"tpm") ? 0 : 1;
   if (isChild && arguments[1] == L"drop")
