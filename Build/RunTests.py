@@ -42,14 +42,15 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # What uses the real machine: a whole suite, or one class of a suite as <Suite>::<Class>.
 ALONE = ("InstanceCoreTests", "IpcTests", "LauncherCoreTests", "PlatformTests", "SystemTests::RealInstallationsTests")
 
-# The suites that hold the most minutes, which start first so that none of them is left over at the end. The order is all
-# this decides: a suite that is not named here is still run.
-LONGEST = ("BrokerCoreTests", "SystemTests", "RuntimeServiceCoreTests", "ObjectStoreCoreTests", "NccCoreTests", "RulesTests",
+# The suites that start first, so that none of them is left over at the end: RulesTests before all, because one of its
+# tests alone takes most of an hour under AddressSanitizer, and then those that hold the most minutes. The order is all this
+# decides: a suite that is not named here is still run.
+LONGEST = ("RulesTests", "BrokerCoreTests", "SystemTests", "RuntimeServiceCoreTests", "ObjectStoreCoreTests", "NccCoreTests",
            "SessionTests")
 
 BATCH_TESTS = 25
 LIST_SECONDS_MAX = 600
-BATCH_SECONDS_MAX = 60 * 60
+BATCH_SECONDS_MAX = 100 * 60
 SLOWEST_SHOWN = 15
 TRX = "{http://microsoft.com/schemas/VisualStudio/TeamTest/2010}"
 
