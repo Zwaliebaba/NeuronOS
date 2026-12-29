@@ -102,6 +102,9 @@ def rehearse(output):
           time.sleep(APART_SECONDS)
       statuses = [part.finish(seconds=run.RUN_SECONDS_MAX + package.FIREWALL_SECONDS_MAX) for part in parts]
       if statuses != [0, 0]:
+        for machine in ends:  # what the two stores hold is what tells why
+          shutil.copytree(pathlib.Path(temporary) / machine / PACKAGE_NAME / "Run", output / "Failed" / machine, dirs_exist_ok=True)
+        note(f"the two installations as they ended are in {output / 'Failed'}")
         raise Failure(f"the two parts ended with {statuses[0]} and {statuses[1]}")
     finally:
       for part in parts:

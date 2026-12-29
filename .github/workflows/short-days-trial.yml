@@ -1,0 +1,35 @@
+name: Short days trial
+on:
+  push:
+    branches: [claude/project-thread-kcfzsk]
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: windows-11-vs2026-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: microsoft/setup-msbuild@v2
+        with:
+          msbuild-architecture: arm64
+      - shell: pwsh
+        run: |
+          msbuild NeuronCore.slnx "/t:Launcher;ObjectStore;Gate;Broker;Placement;RuntimeService;Instance;Tools\Fixture;Tools\ShortDayStore;Tools\WorkspaceRuntime" /p:Configuration=Debug /p:Platform=ARM64 /m /nologo /v:minimal /warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "no build" }
+          msbuild NeuronCore.slnx "/t:Apps\Tally;Apps\Ledger;Apps\Caller" /p:Configuration=Debug /p:Platform=x64 /m /nologo /v:minimal /warnaserror
+          if ($LASTEXITCODE -ne 0) { throw "no apps" }
+      - shell: pwsh
+        run: python Build\PrepareOldVersions.py --rehearse
+      - if: always()
+        shell: pwsh
+        run: Get-ChildItem OldVersions\Failed -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName) $($_.Length)" }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stores
+          path: OldVersions/Failed
+          if-no-files-found: ignore
