@@ -152,6 +152,10 @@ constexpr StoreRules SHORT{.history = {.isDroppingOn = true, .periodDays = 2},
   return STATE;
 }
 
+/// Longer than one of the short days, so that the store keeps its count and notes on which day each write was made: without
+/// that a version stays for good (ADR-130). The script waits as long.
+constexpr std::uint64_t BETWEEN_WRITES = 11 * SECOND;
+
 /// Each installation is stopped, told to write once more, and started again, as the script does it.
 void WriteOnceMoreOnBoth(SimulatedPair& _pair)
 {
@@ -161,7 +165,7 @@ void WriteOnceMoreOnBoth(SimulatedPair& _pair)
     _pair.StartCallerAgain(side);
     _pair.Launch(side);
   }
-  _pair.Simulation().RunFor(30 * SECOND);
+  _pair.Simulation().RunFor(BETWEEN_WRITES);
 }
 
 /// The versions of the journal in the order they were signed.
@@ -347,11 +351,11 @@ public:
   {
     // The product's 90 days, on the days of the store that the run is packed with.
     constexpr StoreRules RUN{.history = {}, .days = ShortDayStore::SHORT_DAYS};
-    constexpr std::uint64_t SETTLING = 510 * SECOND; // as Build/RunOldVersions.py waits
+    constexpr std::uint64_t SETTLING = 600 * SECOND; // as Build/RunOldVersions.py waits
     SimulatedPair pair(3, {}, HomesOfTheShortDays(), nullptr, nullptr, RUN);
     pair.HaveWorkspaceMade();
     pair.LaunchBoth();
-    pair.Simulation().RunFor(30 * SECOND);
+    pair.Simulation().RunFor(BETWEEN_WRITES);
     for (int round = 0; round != 3; ++round)
     {
       WriteOnceMoreOnBoth(pair);

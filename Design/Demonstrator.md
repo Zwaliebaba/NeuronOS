@@ -372,7 +372,7 @@ part without a keyboard and ends with `the rehearsal passed`.
 ## Old versions, with short days
 
 The content of a version goes 90 days after the version was replaced, unless it was itself the value for 90 days
-([ADR-130](ADR/ADR-130-old-versions-go-after-a-time.md)). This run shows both on two machines in about 25 minutes, with a
+([ADR-130](ADR/ADR-130-old-versions-go-after-a-time.md)). This run shows both on two machines in half an hour, with a
 store whose day lasts three seconds.
 
 **It uses two test programs.** `Tools/ShortDayStore` is the object store as it is, with that day written in its code. The
@@ -402,7 +402,7 @@ after that. Keep both machines awake.
 
 1. Each machine writes four times, and starts its installation again for each write. The first machine decides the ledger,
    which keeps each version as a whole value, so that makes eight versions, seven of them replaced within moments.
-2. They wait eight and a half minutes. Each then prints what its store holds: `gone` for the versions that were replaced
+2. They wait ten minutes. Each then prints what its store holds: `gone` for the versions that were replaced
    quickly. The very first ones may stay: a store gives up nothing of which it did not see how long it stood.
 3. Each writes once more. Version 8 was the value for 90 of the short days before that, so it has to stay. Version 9 was
    replaced at once, so it has to go.

@@ -9,7 +9,7 @@ It runs from the package that Build/PrepareOldVersions.py makes, on each of the 
   python RunOldVersions.py second     on the other one
   python RunOldVersions.py clean      what a closed window left
 
-Start both within a minute of each other. They find each other on the network, and then need nobody for about 25 minutes:
+Start both within a minute of each other. They find each other on the network, and then need nobody for half an hour:
 each writes four times, waits, looks at what its store gave up, writes once more, waits and looks again, and writes a last
 time on what is left. Or say where they are, on both: --address <this machine> --peer <the other one>.
 
@@ -37,9 +37,12 @@ RULES = ("in", "finding")
 FIRST_ROUNDS = 4  # each round is one write of each machine
 # A day is three seconds (Tools/ShortDayStore/ShortDays.h), so the 90 days take 270. Before they begin and after they end the
 # store looks once a minute, asks its broker and the device that decides, and lets go at the look after that.
-SETTLING_SECONDS = 510
+SETTLING_SECONDS = 600
+# Between two writes. A store notes the day of a write once it keeps a count of its days, which it does after its first day,
+# and what was written without a noted day stays for good (ADR-130). So each life of the installation has to outlast a day.
+PAUSE_SECONDS = 10
 CALLER_SECONDS_MAX = 180
-LINGER_SECONDS = 90  # the other machine may be this much behind, and its last write needs this one
+LINGER_SECONDS = 150  # the other machine may be this much behind, and its last write needs this one
 RUN_SECONDS_MAX = 2400
 # Of the versions in the order they were made, by place: the value during the first wait, the one that the two writes
 # after it replaced at once, and the value during the second wait.
@@ -120,9 +123,10 @@ class Machine:
       raise Failure(f"the {self._half.name} " + ("had to be ended" if status is None else f"stopped with status {status}"))
 
   def await_write(self):
-    """The caller ends well once its write is at the other machine too."""
+    """The caller ends well once its write is at the other machine too. Then a few of the short days pass."""
     if not self.installation.wait_for(base.CALLER_ENDED, CALLER_SECONDS_MAX):
       raise Failure("the program did not write, or the other machine did not take it. Its lines above say how far it came")
+    time.sleep(PAUSE_SECONDS)
 
   def write_again(self, look=None):
     """Stops, looks at what the store holds if that is asked, and writes once more on it."""

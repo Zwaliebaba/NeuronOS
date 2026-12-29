@@ -19,6 +19,8 @@ int main()
   {
     return static_cast<int>(Neuron::ObjectStoreCore::EXIT_NOT_STARTED);
   }
+  [[maybe_unused]] const auto written =
+    (*port)->WriteLine("TEST STORE: a day lasts three seconds here. Never start it on an installation you want to keep.");
   Neuron::ObjectStoreCore::ObjectStore store(**port, Neuron::ObjectStoreCore::HELD_BYTES_MAX, Neuron::ObjectStoreCore::RewriteRule{},
                                              Neuron::ObjectStoreCore::HistoryRule{}, Neuron::ShortDayStore::SHORT_DAYS);
   return static_cast<int>(Neuron::Platform::RunProgram(**port, store));

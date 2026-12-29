@@ -202,7 +202,7 @@ jobs:
         run: python Build\PrepareInstallations.py --rehearse
 
       # The run with short days, in which old versions go on two machines, from two copies on this one (Design/Demonstrator.md,
-      # "Old versions, with short days"; ADR-130). It takes about 25 minutes, nearly all of it waiting, so it is here and not
+      # "Old versions, with short days"; ADR-130). It takes half an hour, nearly all of it waiting, so it is here and not
       # in build.yml.
       - name: Rehearse the run with short days
         if: ${{ !cancelled() && matrix.part == 'rest' && steps.build.outcome == 'success' }}
@@ -297,7 +297,7 @@ jobs:
         run: python Build\PrepareInstallations.py --rehearse
 
       # The run with short days, in which old versions go on two machines, from two copies on this one (Design/Demonstrator.md,
-      # "Old versions, with short days"; ADR-130). It takes about 25 minutes, nearly all of it waiting, so it is here and not
+      # "Old versions, with short days"; ADR-130). It takes half an hour, nearly all of it waiting, so it is here and not
       # in build.yml.
       - name: Rehearse the run with short days
         if: ${{ !cancelled() }}

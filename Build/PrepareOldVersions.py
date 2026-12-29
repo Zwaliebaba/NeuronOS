@@ -8,7 +8,7 @@ the workspace that a person would make at a screen. It is a package of its own, 
 
   python Build\\PrepareOldVersions.py               makes OldVersions\\ in the repository's folder
   python Build\\PrepareOldVersions.py --rehearse    the same, then both machines' parts on this machine from two copies,
-                                                    about 25 minutes; takes an administrator
+                                                    half an hour; takes an administrator
 
 EVERY KEY IN THE PACKAGE IS PUBLIC, and its store drops in minutes what the product keeps for 90 days.
 

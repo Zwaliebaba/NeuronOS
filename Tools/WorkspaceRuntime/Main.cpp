@@ -17,6 +17,8 @@ int main()
   {
     return static_cast<int>(Neuron::RuntimeServiceCore::RuntimeExit::BadStart);
   }
+  [[maybe_unused]] const auto written =
+    (*port)->WriteLine("TEST RUNTIME: it makes the workspace by itself, and says that this machine costs nothing.");
   Neuron::FixtureCore::WorkspaceMaker program(**port);
   return static_cast<int>(Neuron::Platform::RunProgram(**port, program));
 }
