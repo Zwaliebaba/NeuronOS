@@ -191,6 +191,7 @@ private:
   std::deque<Crypto::Hash256> m_toAsk;                                    // objects
   Crypto::Hash256 m_askedLast{};                                          // the object whose turn was last
   std::optional<Asked> m_asked;
+  std::set<Crypto::Hash256> m_askedAgain; // since the last look, objects whose answer came too late once: at most AGING_ASKS_MAX
   /// The day the broker last gave a verdict on an object, in this life. At most one for each object the store holds.
   std::map<Crypto::Hash256, std::uint64_t> m_answeredDay;
   /// By device, the versions it said stood long whose change is not here yet, in the order they came. At most

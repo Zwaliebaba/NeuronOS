@@ -28,6 +28,7 @@ You can't yet set up an installation of your own, with keys of your own. The scr
 | Suspend the second PC, lift that, and remove it | [On two PCs](#on-two-pcs) | In CI, both halves on one machine. Never between two |
 | See two PCs work with the network cut and back, x64 or ARM64 | [On two PCs](#on-two-pcs) | In CI, both halves on one machine. Never between two |
 | Back up, lose every device, and come back | [Backup and recovery](#backup-and-recovery) | In CI, all on one machine. Never between two |
+| See old versions go on two PCs, with days of three seconds | [Old versions, with short days](Demonstrator.md#old-versions-with-short-days) | In CI, both halves on one machine. Never between two |
 | Look at the workspace in a window | [The screen](#the-screen) | The pages for adding a device were used on two real PCs on 2026-12-26. The rest has run on a simulated display only |
 
 ## Words you will meet

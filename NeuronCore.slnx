@@ -341,6 +341,12 @@
       <BuildType Solution="Fuzz|*" Project="Debug" />
       <Build Solution="Fuzz|*" Project="false" />
     </Project>
+    <Project Path="Tools/ShortDayStore/ShortDayStore.vcxproj" Id="e25f0b87-1d6c-4a93-b84e-60c7d9315fa2">
+      <BuildType Solution="Asan|*" Project="Debug" />
+      <Build Solution="Asan|*" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
     <Project Path="Tools/SigningRuntime/SigningRuntime.vcxproj" Id="b7a4d2e1-6c35-4f0a-8e9b-2d1f7a6c3e54">
       <BuildType Solution="Asan|*" Project="Debug" />
       <Build Solution="Asan|*" Project="false" />
@@ -348,6 +354,12 @@
       <Build Solution="Fuzz|*" Project="false" />
     </Project>
     <Project Path="Tools/StandIn/StandIn.vcxproj" Id="7c0e8b52-3d4a-4f6e-9b1d-5a2c6e8f9a10">
+      <BuildType Solution="Asan|*" Project="Debug" />
+      <Build Solution="Asan|*" Project="false" />
+      <BuildType Solution="Fuzz|*" Project="Debug" />
+      <Build Solution="Fuzz|*" Project="false" />
+    </Project>
+    <Project Path="Tools/WorkspaceRuntime/WorkspaceRuntime.vcxproj" Id="3c9e61d4-85ab-4f27-9d10-7b52e8f4a6c1">
       <BuildType Solution="Asan|*" Project="Debug" />
       <Build Solution="Asan|*" Project="false" />
       <BuildType Solution="Fuzz|*" Project="Debug" />
