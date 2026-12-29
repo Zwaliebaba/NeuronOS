@@ -12,16 +12,16 @@
 
 typedef enum NcViewEventKind : uint32_t
 {
-  NcViewEventRoom = 1,        // the frame is `across` by `down` steps now; told first, before anything else
-  NcViewEventPressed = 2,     // on `item` of the list, with `button`
-  NcViewEventReleased = 3,    // the same; a press counts when it is let go on the item it began on
-  NcViewEventScrolled = 4,    // over `item`, by `across` and `down` steps
-  NcViewEventKey = 5,         // `key` with `modifiers`: a command, and not what it writes
-  NcViewEventText = 6,        // the bytes, in UTF-8: what to write
-  NcViewEventFocus = 7,       // the person's keys go to this view: `across` is 1, or 0 when they no longer do
-  NcViewEventPressesLost = 8, // give up whatever a press or a key began, and finish none of it
-  NcViewEventRefused = 9,     // the last list breaks a rule of ADR-120 and is not shown
-  NcViewEventClosed = 10      // the person closed it: end the program. One that doesn't is ended a little later
+  NcViewEventKindRoom = 1,        // the frame is `across` by `down` steps now; told first, before anything else
+  NcViewEventKindPressed = 2,     // on `item` of the list, with `button`
+  NcViewEventKindReleased = 3,    // the same; a press counts when it is let go on the item it began on
+  NcViewEventKindScrolled = 4,    // over `item`, by `across` and `down` steps
+  NcViewEventKindKey = 5,         // `key` with `modifiers`: a command, and not what it writes
+  NcViewEventKindText = 6,        // the bytes, in UTF-8: what to write
+  NcViewEventKindFocus = 7,       // the person's keys go to this view: `across` is 1, or 0 when they no longer do
+  NcViewEventKindPressesLost = 8, // give up whatever a press or a key began, and finish none of it
+  NcViewEventKindRefused = 9,     // the last list breaks a rule of ADR-120 and is not shown
+  NcViewEventKindClosed = 10      // the person closed it: end the program. One that doesn't is ended a little later
 } NcViewEventKind;
 
 // Bits of NcViewEvent::modifiers.
