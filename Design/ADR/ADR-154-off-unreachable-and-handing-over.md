@@ -5,8 +5,10 @@ Packages P66 and P67.
 
 **The goodbye (P66)** was reviewed for security on 2026-12-26 and may be built. **The handover (P67)** did not pass
 that review. The owner decided on 2026-12-29 that what a device decides may change hands without a removal, once the
-design passes review (D26). The handover below is a second version that answers the review. **It has not been
-reviewed, and P67 is not built before it has been.**
+design passes review (D26). The handover below is a second version that answers the review. **Its design passed a
+second security review on 2026-12-29**, a review by reading. That allows the trial of the count on the owner's
+machines, and the rule in the harness. The handover in the product waits for the trial's answer, and each part of
+its code is reviewed before it merges.
 
 ## Context
 
@@ -74,8 +76,8 @@ the goodbye only says how far that got. None of these times was measured.
 ### Handing over what a device decides
 
 **Second version, 2026-12-29.** The owner decided D26 on 2026-12-29: *yes, once the design passes review*. The first
-version did not pass its security review. This one answers what that review found, and is reviewed again before P67
-is built. What changed is under [What the second version changes](#what-the-second-version-changes).
+version did not pass its security review. This one answers what that review found, and passed a second review on
+2026-12-29. What changed is under [What the second version changes](#what-the-second-version-changes).
 
 **A deciding device may hand the role to another device of yours, by a statement that it signs itself.** The reason
 the role is fixed is that two devices must never both put writes in order. A device that is only cut off could go on
@@ -301,7 +303,7 @@ already have sent is *needs checking*, and is never sent again by itself ([Failu
 ## What the second version changes
 
 The security review of 2026-12-26 did not clear the first version. This is what it asked for, and where the answer
-is. **The second version has not been reviewed.** P67 is not built before it has been.
+is. The second version passed its review on 2026-12-29, after the changes named below.
 
 | What the review found | The answer |
 |---|---|
