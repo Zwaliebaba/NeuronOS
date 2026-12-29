@@ -234,9 +234,9 @@ int main(void)
     {
       continue;
     }
-    if (event.kind == NcViewEventRefused || event.kind == NcViewEventClosed)
+    if (event.kind == NcViewEventKindRefused || event.kind == NcViewEventKindClosed)
     {
-      printf("impostor: %s\n", event.kind == NcViewEventRefused ? "refused" : "closed");
+      printf("impostor: %s\n", event.kind == NcViewEventKindRefused ? "refused" : "closed");
       fflush(stdout);
       Imitate();
     }

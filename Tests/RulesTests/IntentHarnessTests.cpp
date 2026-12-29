@@ -50,7 +50,7 @@ enum class Handover : std::uint8_t
 };
 
 // The requests that can be on the network. A request names the receiver its intent is bound to.
-enum Message : std::size_t
+enum class Message : std::size_t
 {
   FirstToBound,
   RetryToBound,
@@ -62,6 +62,14 @@ enum Message : std::size_t
   LookUpToHeirForBound,
   MessageCount
 };
+
+using enum Message;
+
+// Where a request stands in State::inFlight.
+constexpr std::size_t SlotOf(Message _message)
+{
+  return static_cast<std::size_t>(_message);
+}
 
 struct Receiver
 {
@@ -89,7 +97,7 @@ struct State
   // that was meant for the bound receiver.
   std::uint8_t runs = 0;
   bool hasHeirRunFirstSend = false;
-  std::array<bool, MessageCount> inFlight{};
+  std::array<bool, static_cast<std::size_t>(Message::MessageCount)> inFlight{};
   bool isDoneInFlight = false;
   bool isCheckInFlight = false;
   bool isNeverInFlight = false;
@@ -299,7 +307,7 @@ struct Model
         State sent = _state;
         sent.isBoundToHeir = asBound;
         sent.wasSent = Rules::AfterAttempt(progress, Rules::AttemptEnd::TimedOut).wasSent;
-        sent.inFlight[message] = true;
+        sent.inFlight[SlotOf(message)] = true;
         Visit(_state, sent, step == Rules::CallerStep::SendFirst ? "the caller sends, unmarked" : "the caller sends a marked retry");
       }
       State restarted = _state;
@@ -328,12 +336,12 @@ struct Model
     if (_state.status == CallerStatus::NeedsChecking)
     {
       State asked = _state;
-      asked.inFlight[_state.isBoundToHeir ? LookUpToHeirAsBound : LookUpToBound] = true;
+      asked.inFlight[SlotOf(_state.isBoundToHeir ? LookUpToHeirAsBound : LookUpToBound)] = true;
       Visit(_state, asked, "the caller looks it up at the receiver it is bound to");
       if (_state.knowsHeir && !_state.isBoundToHeir)
       {
         asked = _state;
-        asked.inFlight[LookUpToHeirForBound] = true;
+        asked.inFlight[SlotOf(LookUpToHeirForBound)] = true;
         Visit(_state, asked, "the caller looks it up at the heir");
       }
       for (const bool isDone : {true, false})
@@ -348,12 +356,13 @@ struct Model
     }
 
     // The network: a request arrives, once more or for the first time. One that is never delivered is lost.
-    for (std::size_t message = 0; message < MessageCount; ++message)
+    for (std::size_t slot = 0; slot < _state.inFlight.size(); ++slot)
     {
-      if (!_state.inFlight[message])
+      if (!_state.inFlight[slot])
       {
         continue;
       }
+      const Message message = static_cast<Message>(slot);
       if (message == LookUpToBound)
       {
         DeliverLookUp(_state, LookUpToBound, BOUND, "a lookup arrives at the bound receiver");
@@ -361,20 +370,20 @@ struct Model
       }
       if (message == LookUpToHeirAsBound || message == LookUpToHeirForBound)
       {
-        DeliverLookUp(_state, static_cast<Message>(message), HEIR, "a lookup arrives at the heir");
+        DeliverLookUp(_state, message, HEIR, "a lookup arrives at the heir");
         continue;
       }
       const bool isForHeir = message != FirstToBound && message != RetryToBound;
       if (!isForHeir)
       {
-        Deliver(_state, static_cast<Message>(message), BOUND, "a request arrives at the bound receiver");
-        Deliver(_state, static_cast<Message>(message), HEIR,
+        Deliver(_state, message, BOUND, "a request arrives at the bound receiver");
+        Deliver(_state, message, HEIR,
                 _state.handover != Handover::None ? "a request for the bound receiver arrives at its heir"
                                                   : "a request for the bound receiver arrives at another device");
       }
       else
       {
-        Deliver(_state, static_cast<Message>(message), HEIR, "a request arrives at the heir");
+        Deliver(_state, message, HEIR, "a request arrives at the heir");
       }
     }
 
@@ -535,13 +544,15 @@ public:
     Assert::IsTrue(isReached(
       [](const State& _state)
       {
-        return _state.status == CallerStatus::Done && _state.runs == 1 && _state.inFlight[RetryToBound] && !_state.inFlight[FirstToBound];
+        return _state.status == CallerStatus::Done && _state.runs == 1 && _state.inFlight[SlotOf(RetryToBound)] &&
+               !_state.inFlight[SlotOf(FirstToBound)];
       }));
     Assert::IsTrue(isReached([](const State& _state) { return _state.hasHeirRunFirstSend && _state.effects == 1; }));
     // And a lookup ends in either answer.
     Assert::IsTrue(isReached([](const State& _state) { return _state.status == CallerStatus::NeverHappened && _state.runs == 0; }));
-    Assert::IsTrue(isReached([](const State& _state)
-                             { return _state.status == CallerStatus::Done && _state.inFlight[LookUpToBound] && _state.runs == 1; }));
+    Assert::IsTrue(
+      isReached([](const State& _state)
+                { return _state.status == CallerStatus::Done && _state.inFlight[SlotOf(LookUpToBound)] && _state.runs == 1; }));
   }
 
   // Each thing a receiver holds to before it says that an intent never happens, taken away alone: the answer is then

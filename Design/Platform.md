@@ -343,8 +343,8 @@ Decided later, as design documents or ADRs. Not to be read as decided by omissio
   ([ADR-113](ADR/ADR-113-reading-back-and-removing.md)). Repairing a damaged store is open.
 - **More platforms** after Linux. macOS, and phones. A phone's platform limits what runs in the
   background, whether a UDP datagram can be received there, and whether downloaded code may run at
-  all. What a phone can do as a narrow client before its platform has a port is an open topic
-  ([Vision.md](Vision.md#open-topics)).
+  all. The owner decided on 2026-12-29 that a phone gets a full port, after milestone 2 (D25), and
+  what its store rules allow is among the [open topics](Vision.md#open-topics).
 - **Import and export** between NeuronCore and the platform.
 - **Other programs under your account**, and whether anything can be done about them. This is the
   commonest attack on a desktop, far commoner than a stolen bag: a program that runs as you can read
