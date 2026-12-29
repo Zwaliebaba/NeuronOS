@@ -27,6 +27,10 @@ process that ended early can't pass as a short one.
 `InstanceCoreTests` and the class `RealInstallationsTests`. They wait on the real clock. All other suites run on the
 simulated platform, whose clock does not know how busy the machine is.
 
+`RulesTests` starts before every other suite, and its test of every order of root key replacements (ADR-151) is six tests, one
+for each first event. As one test it took 40 to 80 minutes under AddressSanitizer. In the night of 2026-12-29 it started late
+and ran on after all else had ended, so the job reached its limit of two hours with no test failed.
+
 **3. The suites are split over two jobs, not three.** `SERVICE_SUITES` names those of the first.
 
 **4. A run is skipped when its files have passed.** The first job hashes every file but Markdown and looks for a run of

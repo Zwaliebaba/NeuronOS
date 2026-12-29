@@ -49,7 +49,7 @@ static NcDrawBox Units(int32_t _x, int32_t _y, int32_t _width, int32_t _height)
 
 static bool Show(const Board* _board)
 {
-  static uint8_t bytes[LIST_ROOM_BYTES];
+  static uint8_t g_bytes[LIST_ROOM_BYTES];
   const int32_t width = _board->width / NC_DRAW_STEPS;
   const int32_t inside = width > 48 ? width - 48 : 0;
   char title[64];
@@ -62,7 +62,7 @@ static bool Show(const Board* _board)
     snprintf(title, sizeof title, "The tally");
   }
 
-  NcDrawList list = NcDrawStart(bytes, sizeof bytes);
+  NcDrawList list = NcDrawStart(g_bytes, sizeof g_bytes);
   NcDrawBegin(&list, ITEM_BOARD, NcDrawRoleGroup, 0, Units(0, 0, width, 200), "Board");
   NcDrawBegin(&list, ITEM_TITLE, NcDrawRoleHeading, 0, Units(24, 24, inside, 36), title);
   NcDrawText(&list, 0, 0, inside * NC_DRAW_STEPS, NcDrawAlignmentStart, 24 * NC_DRAW_STEPS, 700, INK, title);
@@ -132,14 +132,14 @@ static void Record(Board* _board)
 
 int main(void)
 {
-  static uint8_t text[TEXT_ROOM_BYTES];
+  static uint8_t g_text[TEXT_ROOM_BYTES];
   Board board = {.width = 0};
   uint32_t pressedItem = 0;
   while (true)
   {
     NcViewEvent event = {};
     uint32_t textBytes = 0;
-    const NcResult result = NcViewNext(NC_IMPORT(NcView), EVENT_WAIT_NANOSECONDS, &event, text, sizeof text, &textBytes);
+    const NcResult result = NcViewNext(NC_IMPORT(NcView), EVENT_WAIT_NANOSECONDS, &event, g_text, sizeof g_text, &textBytes);
     bool isChanged = false;
     bool isAsked = false;
     if (result.outcome == NcOutcomeTimedOut)
@@ -150,11 +150,11 @@ int main(void)
     {
       return 1;
     }
-    else if (event.kind == NcViewEventClosed)
+    else if (event.kind == NcViewEventKindClosed)
     {
       return 0;
     }
-    else if (event.kind == NcViewEventRoom)
+    else if (event.kind == NcViewEventKindRoom)
     {
       board.width = event.across;
       if (!board.isKnown)
@@ -163,25 +163,25 @@ int main(void)
       }
       isChanged = true;
     }
-    else if (event.kind == NcViewEventFocus)
+    else if (event.kind == NcViewEventKindFocus)
     {
       board.hasFocus = event.across != 0;
       isChanged = true;
     }
-    else if (event.kind == NcViewEventPressed)
+    else if (event.kind == NcViewEventKindPressed)
     {
       pressedItem = event.button == BUTTON_PRIMARY ? event.item : 0;
     }
-    else if (event.kind == NcViewEventReleased)
+    else if (event.kind == NcViewEventKindReleased)
     {
       isAsked = event.button == BUTTON_PRIMARY && event.item == ITEM_RECORD && pressedItem == ITEM_RECORD;
       pressedItem = 0;
     }
-    else if (event.kind == NcViewEventPressesLost)
+    else if (event.kind == NcViewEventKindPressesLost)
     {
       pressedItem = 0;
     }
-    else if (event.kind == NcViewEventKey)
+    else if (event.kind == NcViewEventKindKey)
     {
       isAsked = (event.key == KEY_ENTER || event.key == KEY_SPACE) && event.modifiers == 0;
     }

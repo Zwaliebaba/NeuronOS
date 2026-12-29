@@ -161,6 +161,8 @@
     <ClCompile Include="OwnerBox.cpp" />
     <ClCompile Include="StandInProgram.cpp" />
     <ClCompile Include="StandInScript.cpp" />
+    <ClCompile Include="VersionList.cpp" />
+    <ClCompile Include="WorkspaceMaker.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
@@ -176,6 +178,8 @@
     <ClInclude Include="OwnerBox.h" />
     <ClInclude Include="StandInProgram.h" />
     <ClInclude Include="StandInScript.h" />
+    <ClInclude Include="VersionList.h" />
+    <ClInclude Include="WorkspaceMaker.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\AppPackage\AppPackage.vcxproj">

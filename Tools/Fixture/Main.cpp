@@ -14,6 +14,7 @@
 #include "Tools/FixtureCore/InstallationWriter.h"
 #include "Tools/FixtureCore/JoinedSteps.h"
 #include "Tools/FixtureCore/StandInScript.h"
+#include "Tools/FixtureCore/VersionList.h"
 
 #include <cstddef>
 #include <cstdio>
@@ -113,13 +114,29 @@ void Say(std::string_view _what, std::string_view _subject = {})
   return {reinterpret_cast<const std::uint8_t*>(_path.data()), _path.size()};
 }
 
-void PrintName(const Neuron::Crypto::Hash256& _name)
+void PrintHex(const Neuron::Crypto::Hash256& _name)
 {
   for (const std::uint8_t byte : _name)
   {
     std::printf("%02x", byte);
   }
+}
+
+void PrintName(const Neuron::Crypto::Hash256& _name)
+{
+  PrintHex(_name);
   std::printf("\n");
+}
+
+/// A line for each version: its name, whether its content is here or gone, and whether it stood long. Then what went.
+void PrintVersions(const Neuron::FixtureCore::VersionList& _list)
+{
+  for (const Neuron::FixtureCore::ListedVersion& version : _list.versions)
+  {
+    PrintHex(version.name);
+    std::printf(" %s %s\n", version.isGivenUp ? "gone" : "here", version.hasStoodLong ? "long" : "brief");
+  }
+  std::printf("chunks gone %zu\n", _list.droppedChunkCount);
 }
 
 /// How a step ended that says whether the installation held what it reads.
@@ -247,6 +264,17 @@ void PrintName(const Neuron::Crypto::Hash256& _name)
     return EndOfStep(Neuron::FixtureCore::RunJoinedStep(*port, *_options.joined, *merge, *caller, STORE_TIMEOUT_NANOSECONDS),
                      _options.installationFolder, "the installation does not hold yet what this step reads");
   }
+  if (_options.areVersionsAsked)
+  {
+    const auto list = Neuron::FixtureCore::ReadVersionList(*port, STORE_TIMEOUT_NANOSECONDS);
+    if (!list)
+    {
+      Say("can't read the object store of", _options.installationFolder);
+      return EXIT_NOT_RUN;
+    }
+    PrintVersions(*list);
+    return EXIT_DONE;
+  }
   const auto names = Neuron::FixtureCore::ReadChangeNames(*port, STORE_TIMEOUT_NANOSECONDS);
   if (!names)
   {
@@ -295,7 +323,8 @@ int main()
   {
     Say(options.error());
     Say("usage: Fixture --seed <n> --center <folder> --edge <folder> --merge <component> --central <component>"
-        " [--caller <component> [--both-ways]] [--time <seconds>] [--center-pin <six letters or more>]");
+        " [--caller <component> [--both-ways]] [--both-home] [--time <seconds>]"
+        " [--center-pin <six letters or more>]");
     return EXIT_NOT_RUN;
   }
   const auto mergeComponent = ReadFile(options->mergeComponent);
@@ -328,7 +357,9 @@ int main()
                                                         .centralComponent = *centralComponent,
                                                         .callerComponent = *callerComponent,
                                                         .helperComponents = {},
+                                                        .isEdgeHome = options->isBothHome,
                                                         .isBothWays = options->isBothWays,
+                                                        .isCentralWhole = options->isBothHome,
                                                         .centerOnlySeed = centerOnlySeed,
                                                         .centerLockTyped = options->centerPin});
   if (!state)

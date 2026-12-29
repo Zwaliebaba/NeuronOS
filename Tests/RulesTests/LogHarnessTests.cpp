@@ -151,6 +151,7 @@ struct Reading
 struct Explorer
 {
   std::span<const MenuItem> menu;
+  std::span<const MenuItem> firstOf; // What the first event is taken from.
   std::size_t depth = 0;
   // Up to how many added events the holders are checked.
   std::size_t holdersDepth = 0;
@@ -982,7 +983,7 @@ struct Explorer
   {
     const std::size_t slot = AddedCount();
     const std::uint32_t maskCount = 1u << slot;
-    for (const MenuItem& item : menu)
+    for (const MenuItem& item : slot == 0 ? firstOf : menu)
     {
       for (std::uint32_t mask = 0; mask < maskCount; ++mask)
       {
@@ -1034,12 +1035,14 @@ struct Explorer
   }
 };
 
-void Run(std::span<const MenuItem> _menu, std::size_t _depth, std::size_t _holdersDepth)
+// Every log whose first added event is one of _firstOf and whose others are any of _menu.
+void Run(std::span<const MenuItem> _menu, std::span<const MenuItem> _firstOf, std::size_t _depth, std::size_t _holdersDepth)
 {
   for (const bool isLaterHashLower : {false, true})
   {
     Explorer explorer;
     explorer.menu = _menu;
+    explorer.firstOf = _firstOf;
     explorer.depth = _depth;
     explorer.holdersDepth = _holdersDepth;
     explorer.isLaterHashLower = isLaterHashLower;
@@ -1063,19 +1066,52 @@ TEST_CLASS(LogHarnessTests)
 public:
   TEST_METHOD(EveryOrderingOfDeviceEvents)
   {
-    Run(DEVICE_MENU, LOG_HARNESS_DEPTH, HOLDERS_DEPTH);
+    Run(DEVICE_MENU, DEVICE_MENU, LOG_HARNESS_DEPTH, HOLDERS_DEPTH);
   }
 
   TEST_METHOD(EveryOrderingOfRootKeyEvents)
   {
-    Run(ROOT_MENU, LOG_HARNESS_DEPTH, HOLDERS_DEPTH);
+    Run(ROOT_MENU, ROOT_MENU, LOG_HARNESS_DEPTH, HOLDERS_DEPTH);
   }
 
-  TEST_METHOD(EveryOrderingOfReplacementsWithHoldersToTheEnd)
+  // The holders cost too much to be checked at the last event of the two menus above, and three replacements are what it
+  // takes for each to be void beside the next (ADR-151). This menu is small enough to check them at every depth. It is one
+  // test for each first event, because all of them in one took over an hour under the address sanitizer (ADR-150).
+  TEST_METHOD(EveryOrderingOfReplacementsAfterKey1ReplacesKey2ByKey3)
   {
-    // The holders cost too much to be checked at the last event of the two menus above, and three replacements are what
-    // it takes for each to be void beside the next (ADR-151). This menu is small enough to check them at every depth.
-    Run(REPLACEMENT_MENU, REPLACEMENT_DEPTH, REPLACEMENT_DEPTH);
+    RunReplacementsAfter<0>();
+  }
+
+  TEST_METHOD(EveryOrderingOfReplacementsAfterKey1ReplacesKey2ByKey5)
+  {
+    RunReplacementsAfter<1>();
+  }
+
+  TEST_METHOD(EveryOrderingOfReplacementsAfterKey2ReplacesKey1ByKey4)
+  {
+    RunReplacementsAfter<2>();
+  }
+
+  TEST_METHOD(EveryOrderingOfReplacementsAfterKey3ReplacesKey1ByKey4)
+  {
+    RunReplacementsAfter<3>();
+  }
+
+  TEST_METHOD(EveryOrderingOfReplacementsAfterKey3AddsADevice)
+  {
+    RunReplacementsAfter<4>();
+  }
+
+  TEST_METHOD(EveryOrderingOfReplacementsAfterKey5AddsADevice)
+  {
+    RunReplacementsAfter<5>();
+  }
+
+private:
+  template <std::size_t FIRST> static void RunReplacementsAfter()
+  {
+    static_assert(REPLACEMENT_MENU.size() == 6, "every event of the menu needs a test that begins with it");
+    Run(REPLACEMENT_MENU, std::span<const MenuItem>(REPLACEMENT_MENU).subspan(FIRST, 1), REPLACEMENT_DEPTH, REPLACEMENT_DEPTH);
   }
 };
 

@@ -144,21 +144,25 @@ public:
       FixtureCore::ReadFixtureOptions(R"(--seed 1 --center "C:\a b\center" --edge edge --merge m.ncc --central c.ncc --time 1800000000)");
     Assert::IsTrue(options.has_value() && options->seed == 1 && options->centerFolder == R"(C:\a b\center)" &&
                    options->callerComponent.empty() && options->issuedAtSeconds == ISSUED_AT_SECONDS);
-    for (const std::string_view line : {"--seed 1 --center a --edge b --merge m",                       // no central component
-                                        "--center a --edge b --merge m --central c",                    // no seed
-                                        "--seed x --center a --edge b --merge m --central c",           // not a number
-                                        "--seed 1 --center a --edge a --merge m --central c",           // one folder for both
-                                        "--seed 1 --seed 2 --center a --edge b --merge m --central c",  // twice
-                                        "--seed 1 --center a --edge b --merge m --central c --time 0",  // no time
-                                        "--seed 1 --center \"a --edge b --merge m --central c",         // a quote that is not closed
-                                        "--seed 1 --center a --edge b --merge m --central c --other d", // unknown
+    for (const std::string_view line : {"--seed 1 --center a --edge b --merge m",                         // no central component
+                                        "--center a --edge b --merge m --central c",                      // no seed
+                                        "--seed x --center a --edge b --merge m --central c",             // not a number
+                                        "--seed 1 --center a --edge a --merge m --central c",             // one folder for both
+                                        "--seed 1 --seed 2 --center a --edge b --merge m --central c",    // twice
+                                        "--seed 1 --center a --edge b --merge m --central c --time 0",    // no time
+                                        "--seed 1 --center \"a --edge b --merge m --central c",           // a quote that is not closed
+                                        "--seed 1 --center a --edge b --merge m --central c --other d",   // unknown
+                                        "--seed 1 --center a --edge b --merge m --central c --both-ways", // no caller
                                         "--seed 1 --center a --edge b --merge m --central c --center-pin 12345", // too short for a PIN
-                                        "--seed 1 --center a --edge b --merge m --central c --both-ways"})       // no caller
+                                        "--seed 1 --center a --alone --merge m --central c --both-home",         // one machine
+                                        "--seed 1 --center a --edge b --merge m --central c --both-home --both-home"}) // twice
     {
       Assert::IsFalse(FixtureCore::ReadFixtureOptions(line).has_value());
     }
     const auto both = FixtureCore::ReadFixtureOptions("--seed 1 --center a --edge b --merge m --central c --caller d --both-ways");
-    Assert::IsTrue(both.has_value() && both->isBothWays && !options->isBothWays);
+    Assert::IsTrue(both.has_value() && both->isBothWays && !both->isBothHome && !options->isBothWays);
+    const auto home = FixtureCore::ReadFixtureOptions("--seed 1 --center a --edge b --merge m --central c --both-home");
+    Assert::IsTrue(home.has_value() && home->isBothHome && !home->isBothWays);
     const auto locked = FixtureCore::ReadFixtureOptions("--seed 1 --center a --edge b --merge m --central c --center-pin 482913");
     Assert::IsTrue(locked.has_value() && locked->centerPin == "482913" && options->centerPin.empty());
   }
@@ -177,6 +181,8 @@ public:
     Assert::IsTrue(FixtureCore::ReadStandInOptions("--joined takeover --installation a --merge m --caller c").has_value());
     const auto asked = FixtureCore::ReadStandInOptions("--name-of a");
     Assert::IsTrue(asked.has_value() && asked->isNameAsked && asked->installationFolder == "a");
+    const auto versions = FixtureCore::ReadStandInOptions("--versions a");
+    Assert::IsTrue(versions.has_value() && versions->areVersionsAsked && !versions->isNameAsked && versions->installationFolder == "a");
     for (const std::string& line : {recover,                                                             // whose identity
                                     named + "0",                                                         // a digit too many
                                     std::string("--stand-in checkpoint-node --installation a --seed 1"), // whom it serves
@@ -184,6 +190,7 @@ public:
                                     std::string("--identity lift --installation a"),                     // no seed
                                     std::string("--joined takeover --installation a --merge m"),         // no caller
                                     std::string("--name-of a --changes b"),                              // two folders
+                                    std::string("--versions a --serves b --name-of c"),                  // two questions
                                     std::string("--identity check --joined grant --installation a --seed 1 --merge m --caller c")})
     {
       Assert::IsFalse(FixtureCore::ReadStandInOptions(line).has_value());

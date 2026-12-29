@@ -16,8 +16,10 @@
 
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <map>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -34,7 +36,13 @@ struct HeldInstallation
   std::vector<std::pair<Crypto::Hash256, Encoding::Token>> tokens;
 };
 
-/// The installation is opened on the port already, and is stopped.
+/// Hands every record that the installation's object store holds to `_look`, in their order. The installation is opened on
+/// the port already, and is stopped.
+[[nodiscard]] std::expected<void, FixtureFault> ReadRecords(Platform::Port& _port,
+                                                            const std::function<void(std::span<const std::uint8_t>)>& _look,
+                                                            std::uint64_t _timeoutNanoseconds) noexcept;
+
+/// The same installation, read as what it holds.
 [[nodiscard]] std::expected<HeldInstallation, FixtureFault> ReadHeldInstallation(Platform::Port& _port,
                                                                                  std::uint64_t _timeoutNanoseconds) noexcept;
 

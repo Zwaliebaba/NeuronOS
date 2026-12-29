@@ -137,6 +137,8 @@ PROJECTS = {
   "Pack": "Tools/Pack",
   "StandIn": "Tools/StandIn",
   "SigningRuntime": "Tools/SigningRuntime",
+  "ShortDayStore": "Tools/ShortDayStore",
+  "WorkspaceRuntime": "Tools/WorkspaceRuntime",
   "CoreLibraryTests": "Tests/CoreLibraryTests",
   "CryptoTests": "Tests/CryptoTests",
   "PCodeTests": "Tests/PCodeTests",
@@ -200,7 +202,7 @@ TEST_PROJECTS = {name for name in PROJECTS if name.endswith("Tests")}
 # (ADR-025). It is an application, so it has no Asan.
 TEST_PROGRAM_PROJECTS = {"PortProbe", "LauncherProbe"}
 TOOL_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(TOOLS_DIRECTORY + "/")}
-APPLICATION_PROJECTS = {"Pasm", "Ncc", "PortProbe", "LauncherProbe", "Launcher", "Gate", "Placement", "Screen", "SecurityKey", "Broker", "ObjectStore", "RuntimeService", "Instance", "Fixture", "StandIn", "SigningRuntime", "Intake", "HandIn", "Pack"}
+APPLICATION_PROJECTS = {"Pasm", "Ncc", "PortProbe", "LauncherProbe", "Launcher", "Gate", "Placement", "Screen", "SecurityKey", "Broker", "ObjectStore", "RuntimeService", "Instance", "Fixture", "StandIn", "SigningRuntime", "ShortDayStore", "WorkspaceRuntime", "Intake", "HandIn", "Pack"}
 # A fuzz target is an executable of its own in Fuzz/, built in the Fuzz configuration and in nothing else (ADR-022).
 FUZZ_PROJECTS = {name for name, directory in PROJECTS.items() if directory.startswith(FUZZ_DIRECTORY + "/")}
 # An app is C that ncc compiles into a component: a Utility project in Apps/ that MSVC compiles nothing in, built in
@@ -360,6 +362,10 @@ ALLOWED_DEPENDENCIES = {
   "StandIn": {"AppPackage", "FixtureCore", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # The runtime's service with the fixture's root keys as signer, for the two-machine test.
   "SigningRuntime": {"AppPackage", "FixtureCore", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  # The object store with short days, and the runtime that makes a workspace without a person, for the run that shows old
+  # versions going (ADR-130).
+  "ShortDayStore": {"ObjectStoreCore", "Sync", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  "WorkspaceRuntime": {"AppPackage", "FixtureCore", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "Runtime", "Merge", "Rules", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
   # An app references the compiler that builds it, and nothing else: its C links nothing of NeuronCore (ADR-027).
   "Hello": {APP_COMPILER},
   "Board": {APP_COMPILER},
@@ -367,7 +373,8 @@ ALLOWED_DEPENDENCIES = {
   "Ledger": {APP_COMPILER},
   "Tally": {APP_COMPILER},
   # Two whole installations, simulated in one process, so every service is linked here and nowhere else (ADR-070).
-  "SystemTests": {"AppPackage", "IntakeCore", "PackCore", "LauncherCore", "GateCore", "BrokerCore", "PlacementCore", "ScreenCore", "ObjectStoreCore", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "InstanceCore", "FixtureCore", "SimulatedPlatform", "NccCore", "ComponentWriter", "Session", "Sync", "Merge", "Rules", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
+  # Of ShortDayStore, a program, it includes the one header that says how long a day is there.
+  "SystemTests": {"ShortDayStore", "AppPackage", "IntakeCore", "PackCore", "LauncherCore", "GateCore", "BrokerCore", "PlacementCore", "ScreenCore", "ObjectStoreCore", "RuntimeServiceCore", "Views", "WorkspaceCore", "Drawing", "InstanceCore", "FixtureCore", "SimulatedPlatform", "NccCore", "ComponentWriter", "Session", "Sync", "Merge", "Rules", "Runtime", "Ipc", "Encoding", "Platform", "PCode", "Crypto", "CoreLibrary"},
 }
 
 # AGENTS.md §2's one sanctioned subdirectory: <Project>/<Platform>/, in the project that implements the platform
