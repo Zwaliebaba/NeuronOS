@@ -45,6 +45,8 @@ env:
   # The Debug|x64 and the Asan|x64 jobs each run as two parts: `services` runs these suites, which hold about half of the
   # minutes, and `rest` every other one, so a new suite is run without being named here. build.yml has the same line.
   SERVICE_SUITES: BrokerCoreTests RuntimeServiceCoreTests
+  # Asan|x64 has a third part, `long`, for these: under AddressSanitizer they are over half of what was `rest`.
+  LONG_SUITES: RulesTests SystemTests
 
 jobs:
   # Whether a run has already passed on exactly these files, Markdown aside, in which case the jobs below are skipped
@@ -333,13 +335,13 @@ jobs:
           path: TestResults
           if-no-files-found: ignore
 
-  # The same two parts as Debug|x64 (ADR-150).
+  # The parts of Debug|x64, with `long` taken out of `rest` (ADR-150).
   asan:
     name: Asan|x64 (${{ matrix.part }})
     needs: tested
     if: needs.tested.outputs.tested != 'true'
     runs-on: windows-2025-vs2026
-    # Runners have differed by 1.8 times.
+    # Runners have differed by two times.
     timeout-minutes: 150
 
     strategy:
@@ -347,9 +349,11 @@ jobs:
       matrix:
         include:
           - part: services
-            choice: --only
+            choice: --only ($env:SERVICE_SUITES -split ' ')
+          - part: long
+            choice: --only ($env:LONG_SUITES -split ' ')
           - part: rest
-            choice: --except
+            choice: --except ($env:SERVICE_SUITES -split ' ') ($env:LONG_SUITES -split ' ')
 
     env:
       CONFIGURATION: Asan
@@ -380,7 +384,7 @@ jobs:
       # there have no result, and the script names them and prints the report.
       - name: Run the unit tests under AddressSanitizer
         shell: pwsh
-        run: python Build\RunTests.py --configuration $env:CONFIGURATION --platform $env:PLATFORM ${{ matrix.choice }} ($env:SERVICE_SUITES -split ' ')
+        run: python Build\RunTests.py --configuration $env:CONFIGURATION --platform $env:PLATFORM ${{ matrix.choice }}
 
       # Crypto is built optimized in Asan, because every suite waits for it (ADR-141), and an optimizer may take away the
       # very access the sanitizer would have reported. So Crypto is built once more as it was written, and its own suite
