@@ -32,6 +32,8 @@ for each first event. As one test it took 40 to 80 minutes under AddressSanitize
 and ran on after all else had ended, so the job reached its limit of two hours with no test failed.
 
 **3. The suites are split over two jobs, not three.** `SERVICE_SUITES` names those of the first.
+Under AddressSanitizer they are three since 2026-12-30: `RulesTests` and `SystemTests` have a job of their own. In two, the
+longer job took 69 minutes on a fast runner and 130 on one half as fast, with a limit of 150.
 
 **4. A run is skipped when its files have passed.** The first job hashes every file but Markdown and looks for a run of
 this workflow, on a commit of this repository, that passed as a whole on the same hash in the last three days. A run

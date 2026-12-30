@@ -518,7 +518,7 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 |---|---|
 | **Windows**, **Debug\|x64**, run as two jobs | `CheckProjectFiles.py` → build the solution as the projects say → `RunTests.py`, in the same two parts → the demonstrator → the two-machine package for ARM64, and the rehearsal of the two-machine test |
 | **Windows**, **Debug\|ARM64** | build the solution on an ARM64 runner → the ARM64 ncc makes each app's component byte for byte as the x64 ncc does → the suites whose result can differ by processor → the demonstrator → the two-machine rehearsal → build `CryptoTests` in `Release` and run it (ADR-139) |
-| **Windows**, **Asan\|x64**, run as two jobs | build the solution in `Asan`, one project at a time → `RunTests.py`, in the same two parts; the second then builds `Crypto` unoptimized and runs `CryptoTests` once more (ADR-141) |
+| **Windows**, **Asan\|x64**, run as three jobs | build the solution in `Asan`, one project at a time → `RunTests.py`, in the same two parts, with `LONG_SUITES` taken out of the second into a job of their own; the second then builds `Crypto` unoptimized and runs `CryptoTests` once more (ADR-141) |
 | **Windows**, **Fuzz\|x64** | build ncc and Pasm → build the solution in `Fuzz` → `RunFuzz.py`: each fuzz target for 60 s from seeds ncc and Pasm make (ADR-022) |
 
 **A red night is repaired before anything else is merged.** What only the nightly jobs find can be on `main` for up to a day. A change that touches memory by hand, a parser, a port, an atomic or what is specific to ARM64 can be tried before it is merged: start `nightly.yml` by hand on its branch.
