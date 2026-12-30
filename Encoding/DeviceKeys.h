@@ -30,10 +30,23 @@ inline constexpr Crypto::Hash256 KEPT_TIME_FLOOR{2};
 // 3 and 4 are the owner's boxes (Encoding/OwnerRequest.h), and 6 is the machines that are known by their keys
 // (Encoding/KnownMachines.h).
 inline constexpr Crypto::Hash256 KEPT_MACHINE_KEYS{5};
+// 15 is the standing key of a device that has a lock (ADR-144). It is the one secret that is kept outside the lock
+// record, because a locked device has to sign with it.
+inline constexpr Crypto::Hash256 KEPT_STANDING_KEYS{15};
+// 16 is the news this device has locked for (ADR-144): the suspensions and removals of itself that it was told or
+// found, so that it locks once for each and can be unlocked after.
+inline constexpr Crypto::Hash256 KEPT_NEWS_LOCKED_FOR{16};
 
 inline constexpr std::uint16_t DEVICE_KEYS_VERSION = 2;
 inline constexpr std::size_t DEVICE_KEYS_BYTES_MAX = 4096;
 inline constexpr std::uint16_t MACHINE_KEYS_VERSION = 1;
+inline constexpr std::uint16_t STANDING_KEYS_VERSION = 1;
+inline constexpr std::size_t STANDING_KEYS_BYTES_MAX = std::size_t{64} * 1024;
+/// As large as a StandingCertificate and a SignatureRecord may be (Encoding/StandingCertificate.h, Encoding/SigningChain.h).
+inline constexpr std::size_t STANDING_KEYS_PART_BYTES_MAX = std::size_t{16} * 1024;
+inline constexpr std::uint16_t NEWS_LOCKED_FOR_VERSION = 1;
+inline constexpr std::size_t NEWS_LOCKED_FOR_MAX = 64;
+inline constexpr std::size_t NEWS_LOCKED_FOR_BYTES_MAX = 4096;
 inline constexpr std::uint16_t TIME_FLOOR_VERSION = 1;
 inline constexpr std::size_t TIME_FLOOR_BYTES_MAX = 32;
 
@@ -103,6 +116,35 @@ struct MachineKeys
 
 [[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteMachineKeys(const MachineKeys& _keys) noexcept;
 [[nodiscard]] std::expected<MachineKeys, EncodingFault> ReadMachineKeys(std::span<const std::uint8_t> _bytes) noexcept;
+
+/// The standing key of a device, as it is kept in the clear beside the lock record (ADR-144): what a locked device
+/// proves its sessions with. Whoever reads the store has it, and it is worth a locked device's sessions and nothing
+/// else. The certificate of the working key that signed for it is with the store's credentials, by its name.
+struct StandingKeys
+{
+  std::vector<std::uint8_t> certificate; // a StandingCertificate
+  std::vector<std::uint8_t> signatures;  // the SignatureRecord of the working key over it
+  /// One for each key of the group the certificate names, in the same order.
+  std::vector<SigningSecret> secrets;
+
+  bool operator==(const StandingKeys&) const = default;
+};
+
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteStandingKeys(const StandingKeys& _keys) noexcept;
+[[nodiscard]] std::expected<StandingKeys, EncodingFault> ReadStandingKeys(std::span<const std::uint8_t> _bytes) noexcept;
+
+/// The key events a device has locked for, by name: suspensions and removals of itself (ADR-144). A device that a
+/// person unlocked locks when it learns of one, once, and is not locked by the same news again. The oldest makes way
+/// for a new one when the list is full, and then that old one locks the device once more if it is told again.
+struct NewsLockedFor
+{
+  std::vector<Crypto::Hash256> events; // oldest first, 1 to NEWS_LOCKED_FOR_MAX
+
+  bool operator==(const NewsLockedFor&) const = default;
+};
+
+[[nodiscard]] std::expected<std::vector<std::uint8_t>, EncodingFault> WriteNewsLockedFor(const NewsLockedFor& _news) noexcept;
+[[nodiscard]] std::expected<NewsLockedFor, EncodingFault> ReadNewsLockedFor(std::span<const std::uint8_t> _bytes) noexcept;
 
 /// The time floor as it was last made durable (Design/Identity.md, "When a suspension bites").
 struct TimeFloor

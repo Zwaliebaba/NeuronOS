@@ -47,6 +47,15 @@ void AddHosting(ShownObject& _outObject, const ShownHosting& _hosting) noexcept
   }
 }
 
+std::optional<Encoding::DeviceLockKind> FirstTypedWay(const ShownLock& _lock) noexcept
+{
+  if (std::ranges::contains(_lock.waysIn, Encoding::DeviceLockKind::StandIn))
+  {
+    return Encoding::DeviceLockKind::StandIn;
+  }
+  return std::nullopt;
+}
+
 const ShownTask* FindTask(const ShownWorkspace& _workspace, const Crypto::Hash256& _task) noexcept
 {
   const auto found = std::ranges::find(_workspace.tasks, _task, &ShownTask::task);

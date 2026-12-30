@@ -10,6 +10,7 @@
 // machine's keys. Nothing here asks that again.
 #pragma once
 
+#include "BrokerCore/KeyLock.h"
 #include "BrokerCore/MachineSigner.h"
 #include "BrokerCore/Neighbor.h"
 #include "BrokerCore/TrustedClock.h"
@@ -52,7 +53,8 @@ public:
   using OnEnd = std::function<void(bool, std::string_view)>;
 
   /// All of them outlive this.
-  Adopting(Platform::Port& _port, Neighbor& _store, const TrustedClock& _clock, const MachineSigner& _signer) noexcept;
+  Adopting(Platform::Port& _port, Neighbor& _store, const TrustedClock& _clock, const MachineSigner& _signer,
+           const KeyLock& _lock) noexcept;
 
   Adopting(const Adopting&) = delete;
   Adopting& operator=(const Adopting&) = delete;
@@ -69,6 +71,7 @@ private:
   Neighbor& m_store;
   const TrustedClock& m_clock;
   const MachineSigner& m_signer;
+  const KeyLock& m_lock; // what the machine's keys are kept under, and the device's will be
   std::optional<Adoption> m_adoption;
   OnEnd m_onEnd;
 };

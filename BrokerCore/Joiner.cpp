@@ -65,12 +65,12 @@ constexpr std::uint32_t GATE_ANSWER_BYTES_MAX = 64;
 } // namespace
 
 Joiner::Joiner(Platform::Port& _port, Neighbor& _gate, Neighbor& _store, PeerSessions& _sessions, const TrustedClock& _clock,
-               const MachineSigner& _signer) noexcept
+               const MachineSigner& _signer, const KeyLock& _lock) noexcept
   : m_port(_port),
     m_gate(_gate),
     m_sessions(_sessions),
     m_signer(_signer),
-    m_adopting(_port, _store, _clock, _signer)
+    m_adopting(_port, _store, _clock, _signer, _lock)
 {
 }
 

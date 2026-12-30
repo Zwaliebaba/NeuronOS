@@ -10,6 +10,7 @@
 #include "BrokerCore/KeyLog.h"
 #include "BrokerCore/LogSyncs.h"
 #include "BrokerCore/Signer.h"
+#include "BrokerCore/KeyLock.h"
 #include "BrokerCore/TrustedClock.h"
 #include "BrokerCore/Unwrapper.h"
 #include "Crypto/Hash256.h"
@@ -43,7 +44,7 @@ struct LocalIdentity
   /// This device.
   [[nodiscard]] const Crypto::Hash256& Self() const noexcept
   {
-    return signer->Name().device;
+    return signer != nullptr ? signer->Name().device : lockedSelf;
   }
 
   /// The other devices this one speaks with: yours, and neither removed nor suspended.
@@ -88,7 +89,12 @@ struct LocalIdentity
   /// The device came back from a backup that is not judged yet, or not verified, and only reads (ADR-083): it asks and
   /// answers no other device, decides nothing and sends nothing. BrokerCore/Restoring.h sets it.
   bool isReadOnly = false;
-  bool hasFixtureKeys = false;          // its keys lie open in the store, which only fixture keys do (ADR-076)
+  /// Its keys lie open in the store, or under a lock that anybody opens, which only fixture keys do (ADR-076, ADR-144).
+  bool hasFixtureKeys = false;
+  KeyLock lock; // what the store keeps its keys under (BrokerCore/KeyLock.h)
+  /// The device, where its keys are under a lock that is shut (ADR-144). Such an identity has no signer and no
+  /// unwrapper: it judges what sync brings, by the log, and signs and opens nothing.
+  Crypto::Hash256 lockedSelf{};
   std::unique_ptr<Signer> signer;       // there once the identity has been read whole
   std::unique_ptr<Unwrapper> unwrapper; // and so is this
 };

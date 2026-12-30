@@ -75,8 +75,14 @@ enum class HashKind : std::uint32_t
   OutsideQuestion = 59,
   OutsideStatement = 60,
   TaskRegions = 61,
+  // How a locked device shows who it is (ADR-144). Nothing but a session accepts a signature over either.
+  StandingCertificate = 62,      // what a working key signs for a standing key
+  LockedSessionCertificate = 63, // what a standing key signs for a session key
+  // The salt a root security key is asked with for the secret that opens a device's lock (ADR-144). It is no hash that
+  // anything signs, and the security key gives its secret for the recovery key under another name and another salt.
+  DeviceLockSecretSalt = 64,
   // The name of the place at which a new machine and the device that adds it meet on one network, over the pairing's
-  // first number (ADR-153). 62 to 64 are other packages'.
+  // first number (ADR-153).
   PairingPlace = 65,
   // A name for the judged log of key events as it stands, which a store compares and nothing is looked up by (ADR-130).
   IdentityTurn = 66

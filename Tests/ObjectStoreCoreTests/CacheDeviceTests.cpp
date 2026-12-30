@@ -384,10 +384,12 @@ public:
     house.world.SwitchOff(0);
     const auto state = [&house, &home](const Sync::CompareChains& _stated)
     {
-      const auto served = house.world.Ask(
-        house.phone,
-        Encoding::BrokerToStore{Encoding::ServeSync{
-          .device = home, .message = ObjectStoreCoreTests::Written(Sync::WriteSyncRequest(_stated)), .scope = Encoding::EveryObject{}}});
+      const auto served =
+        house.world.Ask(house.phone, Encoding::BrokerToStore{Encoding::ServeSync{
+                                       .device = home,
+                                       .message = ObjectStoreCoreTests::Written(Sync::WriteSyncRequest(_stated)),
+                                       .scope = Encoding::EveryObject{},
+                                       .isBelieved = true}}); // it is the device itself that states it, and not a locked one (ADR-144)
       Assert::IsTrue(SyncWorld::ResultsOf<Encoding::SyncServed>(served) != nullptr);
     };
 

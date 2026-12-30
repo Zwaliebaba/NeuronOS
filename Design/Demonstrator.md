@@ -198,7 +198,7 @@ took from the other one. **Before each step, wait until the last one's lines hav
 | `lift` | the first | `> lifted, signed by the root key`. Nothing is typed at the second machine: it prints that `a suspension of this device was lifted, and it starts again under a new working key`, and then the first prints `ledger: posted 1, total 3` |
 | `write` | the second | `program 1 ended with status 0`, and on the first `ledger: posted 1, total 4` |
 | `remove` | the first | `> removed, signed by the root key, with this machine as the heir` |
-| `write` | the second | `the post is owed` and `writes owed: 1`. **No new `ledger` line** on the first |
+| `write` | the second | `This device was removed from your devices.`, and then `caller: record: needs checking (detail 13)`: the first machine told it of the removal ([ADR-144](ADR/ADR-144-unlocking-a-device.md#a-suspended-or-removed-device)), and it refuses the write itself. Where the write is quicker than the news, it prints `the post is owed` and `writes owed: 1` as after `suspend`. Either way **no new `ledger` line** on the first |
 | `restart` | both | `> started again`, and in the minute after it still no new `ledger` line on the first |
 
 Then type `stop` on the second machine and on the first. The first prints `> the ledger says 4`.

@@ -50,6 +50,9 @@ public:
 
   void AskStore(const Encoding::RuntimeToStore& _request, OnStoreAnswer _onAnswer) noexcept;
   void AskBroker(const Encoding::RuntimeToBroker& _request, OnBrokerAnswer _onAnswer) noexcept;
+  /// The same for what a person takes a while over, as a security key that is plugged in and touched: the call waits
+  /// that long for its answer and no longer.
+  void AskBrokerFor(std::uint64_t _waitNanoseconds, const Encoding::RuntimeToBroker& _request, OnBrokerAnswer _onAnswer) noexcept;
   void AskScreen(const Encoding::RuntimeToScreen& _request, OnScreenAnswer _onAnswer) noexcept;
   void AskLauncher(const Encoding::LauncherCall& _request, OnLauncherAnswer _onAnswer) noexcept;
   void StartInstance(std::uint64_t _instance, const Encoding::StartInstance& _request, OnInstanceAnswer _onAnswer) noexcept;
@@ -65,7 +68,7 @@ public:
 
 private:
   void Ask(Neighbor _to, std::expected<std::vector<std::uint8_t>, Encoding::EncodingFault> _record, OnRecord _onRecord,
-           std::uint64_t _instance = 0) noexcept;
+           std::uint64_t _instance = 0, std::uint64_t _waitNanoseconds = 0) noexcept;
   void End(std::uint64_t _tag, std::span<const std::uint8_t> _record) noexcept;
 
   Moment m_now;

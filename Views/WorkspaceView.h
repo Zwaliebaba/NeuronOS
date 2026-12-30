@@ -11,6 +11,7 @@
 #include "Views/ListMaker.h"
 #include "Views/QuestionView.h"
 #include "Views/ShownWorkspace.h"
+#include "Views/TypedSecret.h"
 
 #include <cstdint>
 #include <map>
@@ -352,6 +353,19 @@ struct SetWeightsWish
   bool operator==(const SetWeightsWish&) const = default;
 };
 
+/// Open the lock of this device by one way in (ADR-144). Whoever takes the wish wipes what was typed.
+struct UnlockWish
+{
+  Encoding::DeviceLockKind kind = Encoding::DeviceLockKind::StandIn;
+  TypedSecret typed;
+  bool operator==(const UnlockWish&) const = default;
+};
+/// Lock this device now: everything on it ends and starts again locked.
+struct LockWish
+{
+  bool operator==(const LockWish&) const = default;
+};
+
 // The switch to new root keys, after one was stolen or an event was forged (ADR-078, ADR-148).
 
 /// Ask what there is to choose from. Nothing is changed until a switch is handed in.
@@ -415,15 +429,17 @@ struct SignSwitchWish
   bool operator==(const SignSwitchWish&) const = default;
 };
 
-using WorkspaceWish = std::variant<
-  CreateTaskWish, SetGoalWish, FinishWish, GiveNameWish, ClearNameWish, MarkSensitiveWish, HostWish, StopHostingWish, SuspendWish, LiftWish,
-  RemoveWish, BackUpNowWish, ForgetNodeWish, IntroduceNodeWish, ConfirmNodeWish, StopAddingWish, OpenServingWish, TypeDeviceCodeWish,
-  GiveRoomWish, EndServingWish, StopServingWish, JoinWish, ConfirmJoinWish, StopJoiningWish, MakeNewKeysWish, OpenPairingWish,
-  TypeJoinCodeWish, AddDeviceWish, EndPairingWish, ContinueFromBackupWish, OpenRecoveryKeyWish, LockRecoveryKeyWish, CloseRecoveryKeyWish,
-  LookAtRootKeyWish, MakeRootKeyWish, ReplaceRootKeyWish, ApproveFirstWish, GoOnWithKeyWish, GiveUpKeyWish, UseOtherKeyWish, BringInAppWish,
-  DropPackageWish, LookAtPackageWish, PickAppWish, OfferVersionWish, PickForViewWish, MakeForViewWish, PreferWish, DescribeWish,
-  SetWeightsWish, NumbersCheckedWish, ComeBackWish, LetReadWish, BecomeDeviceWish, StopComingBackWish, BeginSwitchWish, StopSwitchWish,
-  SwitchKeyWish, SwitchEventWish, SwitchRestWish, SwitchKeepWish, SwitchNewKeyWish, SwitchBringBackWish, PrepareSwitchWish, SignSwitchWish>;
+using WorkspaceWish =
+  std::variant<CreateTaskWish, SetGoalWish, FinishWish, GiveNameWish, ClearNameWish, MarkSensitiveWish, HostWish, StopHostingWish,
+               SuspendWish, LiftWish, RemoveWish, BackUpNowWish, ForgetNodeWish, IntroduceNodeWish, ConfirmNodeWish, StopAddingWish,
+               OpenServingWish, TypeDeviceCodeWish, GiveRoomWish, EndServingWish, StopServingWish, JoinWish, ConfirmJoinWish,
+               StopJoiningWish, MakeNewKeysWish, OpenPairingWish, TypeJoinCodeWish, AddDeviceWish, EndPairingWish, ContinueFromBackupWish,
+               OpenRecoveryKeyWish, LockRecoveryKeyWish, CloseRecoveryKeyWish, LookAtRootKeyWish, MakeRootKeyWish, ReplaceRootKeyWish,
+               ApproveFirstWish, GoOnWithKeyWish, GiveUpKeyWish, UseOtherKeyWish, BringInAppWish, DropPackageWish, LookAtPackageWish,
+               PickAppWish, OfferVersionWish, PickForViewWish, MakeForViewWish, PreferWish, DescribeWish, SetWeightsWish,
+               NumbersCheckedWish, ComeBackWish, LetReadWish, BecomeDeviceWish, StopComingBackWish, BeginSwitchWish, StopSwitchWish,
+               SwitchKeyWish, SwitchEventWish, SwitchRestWish, SwitchKeepWish, SwitchNewKeyWish, SwitchBringBackWish, PrepareSwitchWish,
+               SignSwitchWish, UnlockWish, LockWish>;
 
 struct WorkspacePicture
 {
@@ -475,6 +491,7 @@ private:
     RootKey, // that is being replaced
     Restore, // of this device from a backup
     Machine, // the only one where this machine is no device
+    Lock,    // the only one where this device is locked
     Switch   // to new root keys
   };
   struct Scroll
@@ -514,6 +531,7 @@ private:
   [[nodiscard]] static std::int32_t DrawBackup(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawAddNode(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawMachine(ListMaker& _maker, const ShownMachine& _machine, std::int32_t _width) noexcept;
+  [[nodiscard]] std::int32_t DrawLock(ListMaker& _maker, const ShownLock& _lock, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawServing(ListMaker& _maker, const ShownServing& _serving, std::int32_t _y, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawJoining(ListMaker& _maker, const ShownMachine& _machine, std::int32_t _y, std::int32_t _width) noexcept;
   [[nodiscard]] std::int32_t DrawNumbers(ListMaker& _maker, const ShownWorkspace& _workspace, std::int32_t _width) noexcept;
@@ -537,6 +555,8 @@ private:
   [[nodiscard]] bool TakeText(const std::vector<std::uint8_t>& _text) noexcept;
   /// What is pressed on the pages for joining and for adding a device. False when it is none of that.
   [[nodiscard]] bool ActOnJoining(Control _control, const ShownWorkspace& _workspace) noexcept;
+  /// The same for the lock of this device.
+  [[nodiscard]] bool ActOnLock(const Target& _target) noexcept;
   /// The same for coming back after a loss, and for what is written down for it.
   [[nodiscard]] bool ActOnComingBack(Control _control, const ShownWorkspace& _workspace) noexcept;
   /// Holds what was typed back against what it has to be.
@@ -580,6 +600,8 @@ private:
   bool m_isCheckingNumbers = false;                          // they are typed back, and so not shown
   bool m_isComingBack = false;                               // the page for it is open, at a machine that is no device
   bool m_isAskingToJoin = false;                             // the page for it is open, at a machine that is no device
+  TypedSecret m_typedForLock;                                // in no field: it is a secret
+  bool m_isLockSeen = false;                                 // what is typed went to its page by itself once
   std::map<Target, TextField> m_fields;
   std::optional<Target> m_focus;
   std::optional<Target> m_pointed;

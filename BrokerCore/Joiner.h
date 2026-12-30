@@ -51,7 +51,7 @@ public:
 
   /// All of them outlive this.
   Joiner(Platform::Port& _port, Neighbor& _gate, Neighbor& _store, PeerSessions& _sessions, const TrustedClock& _clock,
-         const MachineSigner& _signer) noexcept;
+         const MachineSigner& _signer, const KeyLock& _lock) noexcept;
 
   Joiner(const Joiner&) = delete;
   Joiner& operator=(const Joiner&) = delete;

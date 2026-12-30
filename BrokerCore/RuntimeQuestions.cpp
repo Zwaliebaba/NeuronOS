@@ -319,8 +319,16 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::AwaitDev
     Reject(_call, DetailOf(Encoding::ServiceDetail::DeviceUnknown));
     return;
   }
+  if (m_parts.sessions.IsLockedThere(device))
+  {
+    // It is there, locked. Nobody waits out a deadline to learn that (ADR-144). The device itself is looked for
+    // meanwhile, so that a copy of its standing key does not stand in its way for long.
+    m_parts.sessions.LookFor(device);
+    Say(_call, {.outcome = PCode::Outcome::Unreachable, .detail = DetailOf(Encoding::ServiceDetail::DeviceLocked), .results = {}});
+    return;
+  }
   m_parts.watch.Await(device, _deadlineNanoseconds,
-                      [this, _call](bool _isReached)
+                      [this, _call, device](bool _isReached)
                       {
                         if (_isReached)
                         {
@@ -328,7 +336,12 @@ void RuntimeQuestions::Serve(Ipc::IncomingCallId _call, const Encoding::AwaitDev
                         }
                         else
                         {
-                          Say(_call, {.outcome = PCode::Outcome::Unreachable, .detail = 0, .results = {}});
+                          // Whoever waited for a device that is here locked is told so (ADR-144): the way opens when
+                          // somebody unlocks it, and not when the network comes back.
+                          const bool isLocked = m_parts.sessions.IsLockedThere(device);
+                          Say(_call, {.outcome = PCode::Outcome::Unreachable,
+                                      .detail = isLocked ? DetailOf(Encoding::ServiceDetail::DeviceLocked) : 0,
+                                      .results = {}});
                         }
                       });
 }

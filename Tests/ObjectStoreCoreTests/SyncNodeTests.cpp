@@ -370,9 +370,10 @@ public:
     Assert::IsTrue(world.Write(HOME, object));
     const auto ask = [&world](const Sync::SyncRequest& _request, const Encoding::SyncScope& _scope)
     {
-      const auto served =
-        world.Ask(HOME, Encoding::BrokerToStore{Encoding::ServeSync{
-                          .device = world.NodeAt(1).device, .message = Written(Sync::WriteSyncRequest(_request)), .scope = _scope}});
+      const auto served = world.Ask(
+        HOME,
+        Encoding::BrokerToStore{Encoding::ServeSync{
+          .device = world.NodeAt(1).device, .message = Written(Sync::WriteSyncRequest(_request)), .scope = _scope, .isBelieved = true}});
       const auto* results = SyncWorld::ResultsOf<Encoding::SyncServed>(served);
       Assert::IsTrue(results != nullptr);
       return results == nullptr ? Encoding::SyncServed{} : *results;

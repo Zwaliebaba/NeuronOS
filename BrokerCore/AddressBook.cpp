@@ -215,6 +215,15 @@ void AddressBook::NoteSeen(const Crypto::Hash256& _device, const Encoding::PeerA
   }
 }
 
+void AddressBook::NoteLocked(const Crypto::Hash256& _device) noexcept
+{
+  if (Known* known = Find(_device))
+  {
+    ++known->turn; // the pause that began with the try stands
+  }
+  GiveBack();
+}
+
 void AddressBook::GiveBack() noexcept
 {
   m_allowance = std::min(m_allowance + 1, DIAL_ALLOWANCE_MAX);

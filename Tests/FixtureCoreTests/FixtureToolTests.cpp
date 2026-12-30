@@ -153,7 +153,8 @@ public:
                                         "--seed 1 --center \"a --edge b --merge m --central c",           // a quote that is not closed
                                         "--seed 1 --center a --edge b --merge m --central c --other d",   // unknown
                                         "--seed 1 --center a --edge b --merge m --central c --both-ways", // no caller
-                                        "--seed 1 --center a --alone --merge m --central c --both-home",  // one machine
+                                        "--seed 1 --center a --edge b --merge m --central c --center-pin 12345", // too short for a PIN
+                                        "--seed 1 --center a --alone --merge m --central c --both-home",         // one machine
                                         "--seed 1 --center a --edge b --merge m --central c --both-home --both-home"}) // twice
     {
       Assert::IsFalse(FixtureCore::ReadFixtureOptions(line).has_value());
@@ -162,6 +163,8 @@ public:
     Assert::IsTrue(both.has_value() && both->isBothWays && !both->isBothHome && !options->isBothWays);
     const auto home = FixtureCore::ReadFixtureOptions("--seed 1 --center a --edge b --merge m --central c --both-home");
     Assert::IsTrue(home.has_value() && home->isBothHome && !home->isBothWays);
+    const auto locked = FixtureCore::ReadFixtureOptions("--seed 1 --center a --edge b --merge m --central c --center-pin 482913");
+    Assert::IsTrue(locked.has_value() && locked->centerPin == "482913" && options->centerPin.empty());
   }
 
   TEST_METHOD(TheTwoMachineTestsCommandLinesAreReadOrRefused)

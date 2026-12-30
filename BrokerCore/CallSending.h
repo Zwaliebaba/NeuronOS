@@ -86,6 +86,8 @@ private:
 
   void Say(const Sending& _sending, Encoding::RuntimeToBrokerAnswer&& _answer) noexcept;
   void End(const Sending& _sending, PCode::Outcome _outcome, std::uint32_t _detail = 0) noexcept;
+  /// Ends a call that could not be handed to its receiver: unreachable, with detail 86 where that device is here locked.
+  void EndNotSent(const Sending& _sending) noexcept;
 
   ServingParts& m_parts;
   CallReceiving& m_receiving;

@@ -30,8 +30,9 @@ constexpr Crypto::Hash256 NAME{5};
 struct Bench
 {
   std::vector<std::pair<Encoding::RuntimeToScreen, ScreenFallbackKeys::OnHeard>> asked;
+  std::uint32_t typedCount = 0;
   ScreenFallbackKeys keys{[this](const Encoding::RuntimeToScreen& _request, ScreenFallbackKeys::OnHeard _onHeard)
-                          { asked.emplace_back(_request, std::move(_onHeard)); }};
+                          { asked.emplace_back(_request, std::move(_onHeard)); }, [this] { ++typedCount; }};
   std::uint32_t openedCount = 0;
   std::optional<Encoding::KeyGroup> opened;
   std::uint32_t nextCount = 0;
@@ -88,6 +89,27 @@ public:
   {
     Bench bench;
     Assert::IsFalse(bench.keys.IsStandIn());
+  }
+
+  TEST_METHOD(AKeyThatWasTypedSaysThatSomebodyIsHereAndNothingElseOfASittingDoes)
+  {
+    // The idle lock goes by it (ADR-144). An open window alone says nothing: nobody may be at it.
+    Bench bench;
+    bench.SayOpened();
+    Assert::AreEqual(0u, bench.typedCount, L"a key that nobody asked for counted as somebody's typing");
+    bench.Open();
+    bench.asked.back().second(true);
+    Assert::AreEqual(0u, bench.typedCount, L"an open window counted as somebody being here");
+    bench.SayOpened();
+    Assert::AreEqual(1u, bench.typedCount);
+    bench.MakeNext();
+    bench.keys.OnSaid(Encoding::NextFallbackKeyMade{.commitment = NEXT});
+    bench.Sign();
+    bench.keys.OnSaid(Encoding::FallbackKeySigned{.record = {9, 8}});
+    bench.Open();
+    bench.keys.OnSaid(Encoding::FallbackKeyGivenUp{});
+    bench.keys.OnScreenGone();
+    Assert::AreEqual(1u, bench.typedCount, L"what the screen did by itself counted as somebody being here");
   }
 
   TEST_METHOD(TheScreenIsAskedAndWhatItSaysLaterIsTheAnswer)

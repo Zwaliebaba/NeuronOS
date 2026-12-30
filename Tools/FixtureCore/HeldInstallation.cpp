@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "Tools/FixtureCore/HeldInstallation.h"
 #include "Crypto/HashKind.h"
+#include "Encoding/DeviceLock.h"
 #include "Encoding/StoreRecord.h"
 #include "Platform/Event.h"
 
@@ -29,7 +30,8 @@ void Look(std::span<const std::uint8_t> _record, HeldInstallation& _held) noexce
     {
       if (kept->service == Encoding::KeepingService::Broker && kept->name == Encoding::KEPT_DEVICE_KEYS)
       {
-        if (auto keys = Encoding::ReadDeviceKeys(*kept->value))
+        // Under the lock of a fixture, which the secret everybody knows opens (ADR-144).
+        if (auto keys = Encoding::ReadKeptDeviceKeys(*kept->value))
         {
           _held.keys = std::move(*keys);
         }

@@ -27,6 +27,8 @@
 #include "Encoding/Credentials.h"
 #include "Encoding/DeviceAddresses.h"
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/DeviceLock.h"
+#include "Encoding/LockDesk.h"
 #include "Encoding/Datagram.h"
 #include "Encoding/Effect.h"
 #include "Encoding/EncodingFault.h"
@@ -52,6 +54,7 @@
 #include "Encoding/SecurityKeyRecords.h"
 #include "Encoding/ServedMachines.h"
 #include "Encoding/SessionCertificate.h"
+#include "Encoding/StandingCertificate.h"
 #include "Encoding/SessionContent.h"
 #include "Encoding/StartedPrograms.h"
 #include "Encoding/StoreRecord.h"
@@ -197,7 +200,7 @@ void CheckSecurityKeySignature(std::span<const std::uint8_t> _bytes) noexcept
 
 using Check = void (*)(std::span<const std::uint8_t>) noexcept;
 
-constexpr std::array<Check, 88> CHECKS{
+constexpr std::array<Check, 97> CHECKS{
   CheckRecord<Encoding::ReadKeyEvent, Encoding::WriteKeyEvent>,
   CheckRecord<Encoding::ReadWorkingKeyCertificate, Encoding::WriteWorkingKeyCertificate>,
   CheckRecord<Encoding::ReadToken, Encoding::WriteToken>,
@@ -285,7 +288,16 @@ constexpr std::array<Check, 88> CHECKS{
   CheckRecord<Encoding::ReadAuditMark, Encoding::WriteAuditMark>,
   CheckRecord<Encoding::ReadRootKeyRequest, Encoding::WriteRootKeyRequest>,
   CheckRecord<Encoding::ReadRootKeyResult, Encoding::WriteRootKeyResult>,
-  CheckRecord<Encoding::ReadRootKeyBook, Encoding::WriteRootKeyBook>};
+  CheckRecord<Encoding::ReadRootKeyBook, Encoding::WriteRootKeyBook>,
+  CheckRecord<Encoding::ReadDeviceLockRecord, Encoding::WriteDeviceLockRecord>,
+  CheckRecord<Encoding::ReadLockRequest, Encoding::WriteLockRequest>,
+  CheckRecord<Encoding::ReadLockResult, Encoding::WriteLockResult>,
+  CheckRecord<Encoding::ReadStandingCertificate, Encoding::WriteStandingCertificate>,
+  CheckRecord<Encoding::ReadLockedSessionCertificate, Encoding::WriteLockedSessionCertificate>,
+  CheckRecord<Encoding::ReadLockedSessionProof, Encoding::WriteLockedSessionProof>,
+  CheckRecord<Encoding::ReadStandingKeys, Encoding::WriteStandingKeys>,
+  CheckRecord<Encoding::ReadNewsLockedFor, Encoding::WriteNewsLockedFor>,
+  CheckRecord<Encoding::ReadSecurityKeyLockDetail, Encoding::WriteSecurityKeyLockDetail>};
 
 } // namespace
 } // namespace Neuron::EncodingFuzz

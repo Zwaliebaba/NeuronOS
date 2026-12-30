@@ -7,6 +7,7 @@
 #include "Crypto/HashKind.h"
 #include "Crypto/X25519.h"
 #include "Encoding/SessionCertificate.h"
+#include "Encoding/StandingCertificate.h"
 #include "Encoding/WorkingKeyCertificate.h"
 #include "Session/PeerName.h"
 #include "Session/SessionIdentity.h"
@@ -45,6 +46,59 @@ namespace Neuron::BrokerCoreTests
           .sessionSignatures = std::move(signatures)};
 }
 
+/// The proof of a device that is locked (ADR-144), for a test to change before it is signed: the working key signs for a
+/// standing key, and that one for the session key.
+struct LockedProofParts
+{
+  Encoding::StandingCertificate standing;
+  Encoding::LockedSessionCertificate session;
+};
+
+/// The standing key that the tests give a device.
+[[nodiscard]] inline TestKey StandingKeyOf(const Household::Device& _device)
+{
+  return _device.deviceKey.Beside(100); // device keys are numbered from 10, working keys from 20
+}
+
+[[nodiscard]] inline LockedProofParts LockedPartsOf(const Household::Device& _device, const Crypto::SessionPublicKey& _sessionKey)
+{
+  return {.standing = {.signer = _device.Signer(),
+                       .standingKeys = StandingKeyOf(_device).Group(),
+                       .issuedAtNanoseconds = WALL_START - HOUR,
+                       .expiresAtNanoseconds = WALL_START + 29 * DAY},
+          .session = {.device = _device.name,
+                      .standingCertificate = {}, // filled in when the proof is made, unless the test has
+                      .sessionKey = _sessionKey,
+                      .issuedAtNanoseconds = WALL_START - HOUR,
+                      .expiresAtNanoseconds = WALL_START + DAY}};
+}
+
+[[nodiscard]] inline Encoding::LockedSessionProof LockedProofOf(const Household::Device& _device, LockedProofParts _parts,
+                                                                const TestKey& _standingSignedBy, const TestKey& _sessionSignedBy)
+{
+  Bytes standing = *Encoding::WriteStandingCertificate(_parts.standing);
+  if (_parts.session.standingCertificate == Hash256{})
+  {
+    _parts.session.standingCertificate = Crypto::HashOf(Crypto::HashKind::StandingCertificate, standing);
+  }
+  Bytes session = *Encoding::WriteLockedSessionCertificate(_parts.session);
+  Bytes standingSignatures = _standingSignedBy.Sign(Crypto::HashOf(Crypto::HashKind::StandingCertificate, standing));
+  Bytes sessionSignatures = _sessionSignedBy.Sign(Crypto::HashOf(Crypto::HashKind::LockedSessionCertificate, session));
+  return {.machineKeys = _device.deviceKey.Group(),
+          .workingKeyCertificate = _device.certificate.item,
+          .workingKeySignatures = _device.certificate.signatures,
+          .standingCertificate = std::move(standing),
+          .standingSignatures = std::move(standingSignatures),
+          .sessionCertificate = std::move(session),
+          .sessionSignatures = std::move(sessionSignatures)};
+}
+
+[[nodiscard]] inline Encoding::LockedSessionProof LockedProofOf(const Household::Device& _device,
+                                                                const Crypto::SessionPublicKey& _sessionKey)
+{
+  return LockedProofOf(_device, LockedPartsOf(_device, _sessionKey), _device.workingKey, StandingKeyOf(_device));
+}
+
 /// What the certificate of a machine that is no device says, for a test to change.
 [[nodiscard]] inline Encoding::MachineSessionCertificate MachineCertificateOf(const TestKey& _machine,
                                                                               const Crypto::SessionPublicKey& _sessionKey)
@@ -72,12 +126,14 @@ namespace Neuron::BrokerCoreTests
 class HouseholdIdentity final : public Session::SessionIdentity
 {
 public:
-  HouseholdIdentity(const Household& _household, std::size_t _device)
+  HouseholdIdentity(const Household& _household, std::size_t _device, bool _isLocked = false)
   {
     const Household::Device& device = _household.devices[_device];
     Crypto::SessionPublicKey publicKey{};
-    auto key = Drawn(static_cast<std::uint8_t>(60 + _device), publicKey);
-    key->proof = *Encoding::WriteSessionProof(SessionProofOf(device, SessionCertificateOf(device, publicKey), device.workingKey));
+    auto key = Drawn(static_cast<std::uint8_t>((_isLocked ? 80 : 60) + _device), publicKey);
+    key->proof = _isLocked
+                   ? *Encoding::WriteLockedSessionProof(LockedProofOf(device, publicKey))
+                   : *Encoding::WriteSessionProof(SessionProofOf(device, SessionCertificateOf(device, publicKey), device.workingKey));
     m_key = std::move(key);
   }
   explicit HouseholdIdentity(const TestKey& _machine)
@@ -96,6 +152,11 @@ public:
   [[nodiscard]] std::optional<Session::PeerName> OwnerOf(Session::HandshakeRole /*_role*/, const Crypto::SessionPublicKey& /*_sessionKey*/,
                                                          std::span<const std::uint8_t> _proof) noexcept override
   {
+    if (const auto locked = Encoding::ReadLockedSessionProof(_proof))
+    {
+      const auto shown = Encoding::ReadLockedSessionCertificate(locked->sessionCertificate);
+      return shown ? std::optional(Session::PeerName{.kind = Session::PeerKind::Locked, .name = shown->device}) : std::nullopt;
+    }
     const auto proof = Encoding::ReadSessionProof(_proof);
     if (proof && proof->workingKeyCertificate.empty())
     {

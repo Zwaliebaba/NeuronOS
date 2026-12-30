@@ -9,6 +9,7 @@
     <ClCompile Include="CallRecordTests.cpp" />
     <ClCompile Include="ChangeTests.cpp" />
     <ClCompile Include="DeviceKeysTests.cpp" />
+    <ClCompile Include="DeviceLockTests.cpp" />
     <ClCompile Include="ChunkTests.cpp" />
     <ClCompile Include="DatagramTests.cpp" />
     <ClCompile Include="EffectTests.cpp" />

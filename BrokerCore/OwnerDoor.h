@@ -6,7 +6,7 @@
 //
 // Until a screen is built, a development tool leaves requests in a kept value while the installation is stopped. The
 // door carries each out once when the broker starts, and keeps the answers. It looks there only where the device's keys
-// lie open in the store, which is so for fixture keys and for nothing else.
+// lie open in the store or under a stand-in's lock (ADR-144), which is so for fixture keys and for nothing else.
 #pragma once
 
 #include "BrokerCore/IdentityDesk.h"

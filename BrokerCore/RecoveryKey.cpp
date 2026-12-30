@@ -378,7 +378,7 @@ bool RecoveryKey::IsRootKey(const Crypto::Hash256& _name) const noexcept
 bool RecoveryKey::MayUse(Encoding::LockSecretKind _kind) const noexcept
 {
   // A stand-in protects nothing, so it is taken only where nothing is protected: where the device's own keys lie open
-  // in the store, which is so for fixture keys and for nothing else.
+  // in the store or under a stand-in's lock (ADR-144), which is so for fixture keys and for nothing else.
   return _kind != Encoding::LockSecretKind::StandIn || m_parts.identity.hasFixtureKeys;
 }
 

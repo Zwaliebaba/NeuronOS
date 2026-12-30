@@ -260,7 +260,8 @@ nothing in the product can sign with one yet.
   writes kept value 4, the outbox: that number, and the latest answers that fit in one kept value.
 - A crash between a request's effect and the outbox carries the request out again, which rule 3 allows.
 - **The broker looks at the inbox only where its device keys lie open in the store**, which is so for fixture keys and
-  for nothing else. A build that holds a real identity seals its keys and never reads it.
+  for nothing else. Since [ADR-144](ADR-144-unlocking-a-device.md) that is: or where the device's own lock is a
+  stand-in's. A build that holds a real identity seals its keys and never reads it.
 - A root key's signature needs a stop and a start on each side: prepare, stop, the tool signs with the fixture's
   software root key and leaves the submit, start.
 

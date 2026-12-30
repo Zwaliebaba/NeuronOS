@@ -6,6 +6,7 @@
 #include "Tests/SystemTests/SimulatedPair.h"
 
 #include "Encoding/DeviceKeys.h"
+#include "Encoding/DeviceLock.h"
 #include "Encoding/StoreRecord.h"
 
 #include <cstdint>
@@ -61,7 +62,9 @@ public:
     // Its keys were made once and are in its store. It has no device keys, and nothing else of an identity.
     const auto keys = KeptBy(pair, Side::Newcomer, Encoding::KEPT_MACHINE_KEYS);
     Assert::AreEqual(std::size_t{1}, keys.size());
-    Assert::IsTrue(Encoding::ReadMachineKeys(keys[0]).has_value());
+    // Under a lock from the first write on: nothing of them was ever in the store in the clear (ADR-144).
+    Assert::IsTrue(Encoding::IsDeviceLockRecord(keys[0]), L"a machine's keys lie open in its store");
+    Assert::IsTrue(Encoding::ReadKeptMachineKeys(keys[0]).has_value());
     Assert::IsTrue(KeptBy(pair, Side::Newcomer, Encoding::KEPT_DEVICE_KEYS).empty());
 
     // The installation stays up with a broker that serves nothing, and stops when it is asked.

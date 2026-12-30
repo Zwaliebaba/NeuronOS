@@ -8,6 +8,8 @@
 // power cut.
 #pragma once
 
+#include "LauncherCore/SecurityKeyLimit.h"
+#include "Encoding/SecurityKeyRecords.h"
 #include "BrokerCore/PeerSessions.h"
 #include "Encoding/BrokerGateCalls.h"
 #include "Encoding/Datagram.h"
@@ -101,6 +103,9 @@ struct Installation
   std::function<Bytes(std::span<const std::uint8_t>)> securityKey;
   bool isNobodyTouching = false; // nobody touches it, and Windows's window stays
   std::size_t openAskCount = 0;  // the windows that stand
+  /// The launcher's own limit on how often a security key is asked. Without one it always asks.
+  std::optional<LauncherCore::SecurityKeyLimit> securityKeyLimit;
+  bool isKeyAnswered = false; // what the last process that asked would end with
 };
 
 /// The machine that the test plays, by its session.
@@ -109,6 +114,8 @@ struct Stranger
   std::size_t device = LAPTOP; // the one it says it is
   /// With this it is no device: a machine that has this key and shows it.
   std::optional<TestKey> machineKey;
+  /// It is the device, locked (ADR-144): it shows a standing key and not the working key.
+  bool isLocked = false;
   /// Whom it takes for a peer beside the household's devices.
   std::vector<Session::PeerName> alsoPeers;
   /// Set while it stands on the way to the broker at this place, in whose stead it is reached.
@@ -234,6 +241,7 @@ private:
     std::optional<Platform::ChannelId> stray;
     std::vector<Platform::ChannelId> asking; // the processes that ask a security key
     bool isStopMade = false;
+    std::vector<Ipc::CallArrived> slow; // what its store has not answered yet (StoreStandIn::isSlowToServe)
   };
   struct Travelling
   {
@@ -349,6 +357,15 @@ private:
       {
         if (const auto* arrived = std::get_if<Ipc::CallArrived>(&*event))
         {
+          const Installation& installation = *m_state.installations[_place];
+          const bool isSlow = neighbor == STORE && (installation.store.isSlowToServe || installation.store.isSlowToCommit);
+          if (const auto request = Encoding::ReadBrokerToStore(isSlow ? arrived->record : Bytes{});
+              request && ((installation.store.isSlowToServe && std::holds_alternative<Encoding::ServeSync>(*request)) ||
+                          (installation.store.isSlowToCommit && std::holds_alternative<Encoding::CommitEntries>(*request))))
+          {
+            m_ends[_place].slow.push_back(*arrived);
+            continue;
+          }
           auto answer = Serve(_place, neighbor, arrived->record);
           m_state.isBroken = m_state.isBroken || !answer;
           static_cast<void>(calls.Answer(arrived->call, std::move(answer).value_or(Bytes{})).has_value());
@@ -441,6 +458,19 @@ private:
     {
       return Encoding::WriteLauncherAnswer(Encoding::LauncherAnswer::NoScreen);
     }
+    if (installation.securityKeyLimit)
+    {
+      if (installation.openAskCount != 0)
+      {
+        return Encoding::WriteLauncherAnswer(Encoding::LauncherAnswer::TooMany);
+      }
+      if (!installation.securityKeyLimit->MayStart(m_port.MonotonicNanoseconds()))
+      {
+        return Encoding::WriteLauncherAnswer(Encoding::LauncherAnswer::TooSoon);
+      }
+      installation.securityKeyLimit->OnStarted(m_port.MonotonicNanoseconds());
+      installation.isKeyAnswered = false;
+    }
     const auto pair = m_port.CreateChannelPair();
     static_cast<void>(m_port.HandChannel(pair->second, m_ends[_place].process, ask->question).has_value());
     m_ends[_place].asking.push_back(pair->first);
@@ -456,17 +486,31 @@ private:
     if (const auto* message = std::get_if<Platform::MessageArrived>(&_event);
         message != nullptr && std::ranges::contains(asking, message->channel) && !installation.isNobodyTouching)
     {
-      static_cast<void>(m_port.Send(message->channel, installation.securityKey(message->bytes)).has_value());
+      const Bytes said = installation.securityKey(message->bytes);
+      const auto answer = Encoding::ReadSecurityKeyAnswer(said);
+      installation.isKeyAnswered = answer && answer->outcome == Encoding::SecurityKeyOutcome::Answered;
+      static_cast<void>(m_port.Send(message->channel, said).has_value());
     }
     if (const auto* closed = std::get_if<Platform::ChannelClosed>(&_event); closed != nullptr)
     {
-      installation.openAskCount -= std::erase(asking, closed->channel);
+      const std::size_t endedCount = std::erase(asking, closed->channel);
+      installation.openAskCount -= endedCount;
+      if (endedCount != 0 && installation.securityKeyLimit)
+      {
+        installation.securityKeyLimit->OnEnded(installation.isKeyAnswered, m_port.MonotonicNanoseconds());
+      }
     }
   }
 
   void MakeCalls(std::size_t _place) noexcept
   {
     Installation& installation = *m_state.installations[_place];
+    for (const Ipc::CallArrived& late : installation.store.isSlowToServe || installation.store.isSlowToCommit
+                                          ? std::vector<Ipc::CallArrived>{}
+                                          : std::exchange(m_ends[_place].slow, {}))
+    {
+      static_cast<void>(m_ends[_place].links[STORE]->Calls().Answer(late.call, *Serve(_place, STORE, late.record)).has_value());
+    }
     for (RuntimeAsked& asked : installation.runtimeAsked)
     {
       Make(_place, RUNTIME, asked, &Encoding::WriteRuntimeToBroker, &Encoding::ReadRuntimeToBrokerAnswer);
@@ -538,7 +582,7 @@ private:
     }
     else
     {
-      m_identity.emplace(m_state.household, stranger.device);
+      m_identity.emplace(m_state.household, stranger.device, stranger.isLocked);
     }
     m_endpoint = std::make_unique<Session::Endpoint>(self, *m_identity, m_randomness);
     SetStrangersPeers();

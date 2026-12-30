@@ -25,6 +25,7 @@
 #include "RuntimeServiceCore/CallBook.h"
 #include "RuntimeServiceCore/ComingBack.h"
 #include "RuntimeServiceCore/DeviceAdding.h"
+#include "RuntimeServiceCore/LockSeat.h"
 #include "RuntimeServiceCore/MachineDesk.h"
 #include "RuntimeServiceCore/ObjectReader.h"
 #include "RuntimeServiceCore/PackageDesk.h"
@@ -257,6 +258,8 @@ private:
   void AskDesk(Encoding::OwnerDesk _desk, std::vector<std::uint8_t> _body,
                std::function<void(const Encoding::OwnerAnswer&)> _then) noexcept;
   void AskPairing(const Encoding::PairingRequest& _request, MachineDesk::OnPairing _then) noexcept;
+  void AskLock(const Encoding::LockRequest& _request, LockSeat::OnLock _then) noexcept;
+  void TellSeat(Encoding::SeatState _seat, LockSeat::OnSeat _then) noexcept;
   void AskRootKeys(const Encoding::RootKeyRequest& _request, BrokerRootKeys::OnAnswer _then) noexcept;
   /// Has an event put into words, asked about, signed and submitted. The last is called once it counts.
   void PrepareEvent(const Encoding::KeyEventWish& _wish, Then _onDone = {}) noexcept;
@@ -312,6 +315,7 @@ private:
   BrokerRootKeys m_brokerKeys;                                // before whatever uses them
   RootKeyDesk m_keys;
   MachineDesk m_machine;
+  LockSeat m_lock;
   ComingBack m_comingBack;
   Switching m_switching;
   ScreenFallbackKeys m_screenKeys; // the fallback key in the screen's process, where no stand-in is handed in

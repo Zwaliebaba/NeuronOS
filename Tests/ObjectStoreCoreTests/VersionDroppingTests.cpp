@@ -218,6 +218,48 @@ public:
     Assert::IsFalse(world.NodeAt(0).isBroken || world.NodeAt(1).isBroken);
   }
 
+  TEST_METHOD(NothingGoesOnTheAnswerOfADecidingDeviceThatIsLocked)
+  {
+    // Whoever has the locked device could say that no version stood long (ADR-144), and the others would drop them.
+    SyncWorld world(4, 2, {}, ObjectStoreCore::HELD_BYTES_MAX, {}, {}, SHORT, SHORT_DAYS);
+    Begin(world);
+    const Hash256 value = world.MustCreateValue(0);
+    for (std::size_t version = 0; version != 4; ++version)
+    {
+      Assert::IsTrue(world.Write(0, value));
+    }
+    Assert::IsTrue(world.RunUntilHolds(1, value, 4, 60 * SECOND));
+    world.NodeAt(0).isLocked = true;
+    const auto answeredCount = std::make_shared<std::size_t>(0);
+    world.NodeAt(1).rewriteFrom = 0;
+    world.NodeAt(1).rewriteAnswer = [answeredCount](const Bytes&, Bytes _answer)
+    {
+      const auto read = Sync::ReadSyncAnswer(_answer);
+      const auto* stood = read ? std::get_if<Sync::StoodAnswered>(&*read) : nullptr;
+      *answeredCount += stood != nullptr && std::ranges::contains(stood->answers, Sync::Stood::NotLong) ? 1 : 0;
+      return _answer;
+    };
+    world.RunFor(4 * SHORT_DAYS.dayNanoseconds);
+    const std::vector<Hash256> writes = WritesOf(world, 1, value);
+    Assert::AreEqual(std::size_t{4}, writes.size());
+    Assert::IsTrue(*answeredCount != 0, L"the locked device was not asked or let nothing go, and the test shows nothing");
+    for (const Hash256& version : writes)
+    {
+      Assert::IsTrue(NotesOf(world, 1, version).content == ObjectStoreCore::VersionContent::Here,
+                     L"a version went on a locked device's word");
+      Assert::IsFalse(NotesOf(world, 1, version).notLongBy.has_value(), L"a locked device's word was noted");
+    }
+    // Unlocked it says the same, and they go.
+    world.NodeAt(0).isLocked = false;
+    world.RunFor(SHORT_DAYS.dayNanoseconds);
+    Assert::IsTrue(NotesOf(world, 1, writes[1]).content == ObjectStoreCore::VersionContent::GivenUp &&
+                     NotesOf(world, 1, writes[2]).content == ObjectStoreCore::VersionContent::GivenUp,
+                   L"nothing went once the deciding device was unlocked");
+    Assert::IsTrue(NotesOf(world, 1, writes[3]).content == ObjectStoreCore::VersionContent::Here);
+    world.RequireWhole(1);
+    Assert::IsFalse(world.NodeAt(0).isBroken || world.NodeAt(1).isBroken);
+  }
+
   TEST_METHOD(AWordIsTakenFromAHomeDeviceAndNotFromACacheDeviceOrASuspendedOne)
   {
     enum class Speaker : std::uint8_t
@@ -268,6 +310,36 @@ public:
                      std::format(L"speaker {}: its word was taken, or a home device's was not", static_cast<int>(speaker)).c_str());
       Assert::IsFalse(world.NodeAt(1).isBroken);
     }
+  }
+
+  TEST_METHOD(ALockedDevicesWordIsNotTakenAndPutsOutNoneThatItSaidBefore)
+  {
+    // As above, by way of a home device that is locked (ADR-144). Whoever has it could speak of many versions, and of
+    // one device's words only the latest stand: those it said itself would no longer keep what they kept.
+    SyncWorld world(3, 3, {}, ObjectStoreCore::HELD_BYTES_MAX, {}, {}, SHORT, SHORT_DAYS);
+    Begin(world);
+    const Hash256 value = world.MustCreateValue(0);
+    Assert::IsTrue(world.Write(0, value));
+    Assert::IsTrue(world.Write(0, value));
+    Assert::IsTrue(world.RunUntilHolds(1, value, 2, 2 * MINUTE) && world.RunUntilHolds(2, value, 2, 2 * MINUTE));
+    world.Cut(0, 1);
+    const std::set<Hash256> third{world.NodeAt(2).device};
+    const auto saidCount = SayStoodLong(world, 1, 2);
+    Assert::IsTrue(world.Write(0, value));
+    Assert::IsTrue(world.RunUntilHolds(1, value, 3, 5 * MINUTE));
+    world.RunFor(2 * MINUTE);
+    const std::size_t saidBefore = *saidCount;
+    Assert::IsTrue(NotesOf(world, 1, WritesOf(world, 1, value)[1]).stoodLongBy == third, L"the word it said unlocked was not taken");
+
+    world.NodeAt(2).isLocked = true;
+    Assert::IsTrue(world.Write(0, value));
+    Assert::IsTrue(world.RunUntilHolds(1, value, 4, 5 * MINUTE), L"the locked device's items were not taken");
+    world.RunFor(2 * MINUTE);
+    Assert::IsTrue(*saidCount > saidBefore, L"the locked device said nothing");
+    const std::vector<Hash256> writes = WritesOf(world, 1, value);
+    Assert::IsTrue(NotesOf(world, 1, writes[2]).stoodLongBy.empty(), L"a locked device's word was taken");
+    Assert::IsTrue(NotesOf(world, 1, writes[1]).stoodLongBy == third, L"what the device said unlocked was put out");
+    Assert::IsFalse(world.NodeAt(1).isBroken);
   }
 
   TEST_METHOD(AnAnswerThatSaysAVersionStoodLongThatItCouldNotSpeakOfIsNotTaken)

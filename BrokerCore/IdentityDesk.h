@@ -48,6 +48,9 @@ public:
   /// Reads a request and carries it out. The answer is given once, now or after the store has answered.
   void Serve(std::span<const std::uint8_t> _body, std::uint64_t _deadlineNanoseconds, OnAnswer&& _onAnswer) noexcept;
 
+  /// What a locked device serves of this desk (ADR-144): an event with its signatures is taken, judged by the log and
+  /// kept by the store, which needs no key of the device. Everything else is answered with detail 86.
+  void ServeLocked(std::span<const std::uint8_t> _body, OnAnswer&& _onAnswer) noexcept;
   /// Takes a switch or a replacement of a root key that another device handed over (ADR-148), as one that sync brought:
   /// nobody at this device made it, so nobody here is asked to show the new root keys of a switch, and the rules decide
   /// between a replacement and the one that is held here (ADR-151). It counts by its signatures alone. Anything else is

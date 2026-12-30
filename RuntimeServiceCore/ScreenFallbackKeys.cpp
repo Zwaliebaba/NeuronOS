@@ -10,8 +10,9 @@
 namespace Neuron::RuntimeServiceCore
 {
 
-ScreenFallbackKeys::ScreenFallbackKeys(AskScreen _ask) noexcept
-  : m_ask(std::move(_ask))
+ScreenFallbackKeys::ScreenFallbackKeys(AskScreen _ask, std::function<void()> _onTyped) noexcept
+  : m_ask(std::move(_ask)),
+    m_onTyped(std::move(_onTyped))
 {
 }
 
@@ -105,6 +106,10 @@ void ScreenFallbackKeys::OnSaid(const Encoding::ScreenToRuntime& _said) noexcept
   {
     if (auto onOpened = std::exchange(m_onOpened, nullptr))
     {
+      if (m_onTyped)
+      {
+        m_onTyped(); // only for a key that was asked for: what the screen says unasked is nobody's typing
+      }
       m_opened.emplace();
       m_opened->keys.push_back({.algorithm = opened->algorithm, .bytes = opened->publicKey});
       const Encoding::KeyGroup group = *m_opened;

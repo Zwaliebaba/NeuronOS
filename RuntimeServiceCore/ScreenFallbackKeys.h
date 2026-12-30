@@ -28,7 +28,9 @@ public:
   /// Asks the screen. The answer comes later, and where there is no screen it is that nothing was heard.
   using AskScreen = std::function<void(const Encoding::RuntimeToScreen&, OnHeard)>;
 
-  explicit ScreenFallbackKeys(AskScreen _ask) noexcept;
+  /// `_onTyped` is called when a person has typed the key that was asked for. The runtime hears no key of that, which
+  /// goes to the screen's own window, so this is how it knows that somebody is here (ADR-144). Empty for nobody.
+  explicit ScreenFallbackKeys(AskScreen _ask, std::function<void()> _onTyped = {}) noexcept;
 
   [[nodiscard]] bool IsStandIn() const noexcept override;
   void Open(std::span<const Crypto::Hash256> _commitments, OnOpened _onOpened) noexcept override;
@@ -47,6 +49,7 @@ private:
   void Fail() noexcept;
 
   AskScreen m_ask;
+  std::function<void()> m_onTyped;
   std::optional<Encoding::KeyGroup> m_opened;
   OnOpened m_onOpened;
   OnNext m_onNext;

@@ -117,8 +117,10 @@ Encoding::BrokerToStoreAnswer StoreSync::Serve(const Encoding::ServeSync& _reque
   if (const auto* stated = std::get_if<Sync::CompareChains>(&*request))
   {
     // A device this store has no key event of yet is answered, since the broker let it through, but nothing is kept
-    // of what it states.
-    if (const auto found = m_peers.find(_request.device); found != m_peers.end())
+    // of what it states. The same goes for a device that is locked (ADR-144): behind its session there may be a thief,
+    // who would state that it holds everything, and a cache device would then drop what is nowhere else (ADR-117).
+    // What it stated before, when it was believed, stays as it was.
+    if (const auto found = m_peers.find(_request.device); found != m_peers.end() && _request.isBelieved)
     {
       TakeStatement(found->second, *stated, shared, _nowNanoseconds);
     }
@@ -658,9 +660,10 @@ void StoreSync::TakeDeciderAnswer(const Crypto::Hash256& _device, Peer& _peer, s
   auto message = carried == nullptr ? std::unexpected(Encoding::EncodingFault::Truncated) : Sync::ReadSyncAnswer(carried->message);
   const auto* answered = message ? std::get_if<Sync::StoodAnswered>(&*message) : nullptr;
   // Who speaks is checked here, as for a word that a version stood long: a home device by the key events here, which
-  // no event here suspends or removes. That it is the object's decider is for the aging to check.
-  if (answered == nullptr || !question || question->device != _device || _peer.role != Encoding::DeviceRole::Home || _peer.isSuspended ||
-      _peer.isRemoved)
+  // no event here suspends or removes. That it is the object's decider is for the aging to check. The word of a locked
+  // device counts for nothing (ADR-144): on this one content goes that may be nowhere else. It is asked again later.
+  if (answered == nullptr || !carried->isBelieved || !question || question->device != _device || _peer.role != Encoding::DeviceRole::Home ||
+      _peer.isSuspended || _peer.isRemoved)
   {
     return;
   }
@@ -681,7 +684,13 @@ void StoreSync::TakeItemsAnswer(const Crypto::Hash256& _device, std::span<const 
   }
   m_fetching.TakeAnswer(_device, *fetched);
   m_keeping.NoteFetchAnswered();
-  TakeWords(_device, m_fetching.TakeHeardStoodLong());
+  // Taken in any case, so that they are not left for the next device's. A locked device's word counts for nothing
+  // (ADR-144): it would put out what the device itself said before.
+  const std::vector<Crypto::Hash256> heard = m_fetching.TakeHeardStoodLong();
+  if (carried->isBelieved)
+  {
+    TakeWords(_device, heard);
+  }
 }
 
 void StoreSync::RunRound(const Crypto::Hash256& _device, Peer& _peer, std::uint64_t _nowNanoseconds, Ipc::Connection& _broker) noexcept
@@ -940,6 +949,11 @@ void StoreSync::TakeAnswer(Peer& _peer, std::span<const std::uint8_t> _record, s
     EndRound(_peer, RoundEnd::Refused, _nowNanoseconds); // what the other store sent is not an answer
     return;
   }
+  if (!carried->isBelieved && !_peer.cursorsBelieved)
+  {
+    _peer.cursorsBelieved = _peer.cursors;
+    _peer.round->NoteNotBelieved();
+  }
   _peer.round->TakePeerAnswer(std::move(*message));
   TakeChangedObjects(_peer);
 }
@@ -962,7 +976,7 @@ void StoreSync::TakeChangedObjects(Peer& _peer) noexcept
   // The device that answered, which is not the one whose chain the changes are of.
   const std::vector<Crypto::Hash256> heard = _peer.round->TakeHeardStoodLong();
   const auto answerer = std::ranges::find_if(m_peers, [&_peer](const auto& _one) noexcept { return &_one.second == &_peer; });
-  if (answerer != m_peers.end())
+  if (answerer != m_peers.end() && !_peer.cursorsBelieved) // which are set aside once a locked device answered (ADR-144)
   {
     TakeWords(answerer->first, heard);
   }
@@ -982,6 +996,18 @@ void StoreSync::EndRound(Peer& _peer, RoundEnd _end, std::uint64_t _nowNanosecon
   const bool hasMadeProgress = _peer.round->HasMadeProgress();
   const bool wasAsked = _peer.isRoundAsked;
   _peer.round.reset();
+  if (_peer.cursorsBelieved)
+  {
+    // The items a locked peer gave are kept, each on its own proof. Its lists are read anew from where the device
+    // itself was read to. Where the log gained a weighty event meanwhile, that still starts them over.
+    const bool isStartedOver = _peer.cursors.startOverCount != _peer.cursorsBelieved->startOverCount;
+    _peer.cursors = std::move(*_peer.cursorsBelieved);
+    _peer.cursorsBelieved.reset();
+    if (isStartedOver)
+    {
+      _peer.cursors.StartKeyEventsOver();
+    }
+  }
   _peer.ask.reset();
   _peer.call.reset(); // its answer, if one comes, is for nobody
   _peer.asked.clear();
