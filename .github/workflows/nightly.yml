@@ -70,7 +70,7 @@ jobs:
         run: python3 Build/FindTestedTree.py
 
   # The suites run in two jobs, several test processes at a time (ADR-150). Each job builds the whole solution. `rest`
-  # goes on with the demonstrator and the two-machine test.
+  # goes on with the demonstrator and the two-machine test, `services` with the run with short days.
   windows:
     name: Debug|x64 (${{ matrix.part }})
     needs: tested
@@ -205,9 +205,9 @@ jobs:
 
       # The run with short days, in which old versions go on two machines, from two copies on this one (Design/Demonstrator.md,
       # "Old versions, with short days"; ADR-130). It takes half an hour, nearly all of it waiting, so it is here and not
-      # in build.yml.
+      # in build.yml, and in `services`, the shorter part. It needs the build and nothing of the steps above.
       - name: Rehearse the run with short days
-        if: ${{ !cancelled() && matrix.part == 'rest' && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part == 'services' && steps.build.outcome == 'success' }}
         shell: pwsh
         run: python Build\PrepareOldVersions.py --rehearse
 
