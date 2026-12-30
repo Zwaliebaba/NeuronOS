@@ -516,7 +516,7 @@ Code that only its author has reviewed is not yet trusted with a real secret.
 
 | Job | Steps |
 |---|---|
-| **Windows**, **Debug\|x64**, run as two jobs | `CheckProjectFiles.py` → build the solution as the projects say → `RunTests.py`, in the same two parts → the demonstrator → the two-machine package for ARM64, and the rehearsal of the two-machine test |
+| **Windows**, **Debug\|x64**, run as two jobs | `CheckProjectFiles.py` → build the solution as the projects say → `RunTests.py`, in the same two parts → the demonstrator → the two-machine package for ARM64, and the rehearsal of the two-machine test; the first part goes on with the rehearsal of the run with short days |
 | **Windows**, **Debug\|ARM64** | build the solution on an ARM64 runner → the ARM64 ncc makes each app's component byte for byte as the x64 ncc does → the suites whose result can differ by processor → the demonstrator → the two-machine rehearsal → build `CryptoTests` in `Release` and run it (ADR-139) |
 | **Windows**, **Asan\|x64**, run as three jobs | build the solution in `Asan`, one project at a time → `RunTests.py`, in the same two parts, with `LONG_SUITES` taken out of the second into a job of their own; the second then builds `Crypto` unoptimized and runs `CryptoTests` once more (ADR-141) |
 | **Windows**, **Fuzz\|x64** | build ncc and Pasm → build the solution in `Fuzz` → `RunFuzz.py`: each fuzz target for 60 s from seeds ncc and Pasm make (ADR-022) |
